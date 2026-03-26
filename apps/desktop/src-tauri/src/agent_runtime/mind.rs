@@ -167,12 +167,22 @@ fn category_keywords(category: &str) -> Vec<String> {
 
 // ─── AstralMind ─────────────────────────────────────────────────────────────
 
+/// UADP authentication state — shared across all Cosmos services.
+#[derive(Debug, Clone, Default)]
+struct UadpAuth {
+    email: String,
+    passkey: String,
+    token: String,
+    expires_at: u64,
+}
+
 pub struct AstralMind {
     config: MindConfig,
     http: reqwest::Client,
     registry: Arc<RwLock<ServiceRegistry>>,
     discovered: Arc<RwLock<bool>>,
     registry_path: Option<std::path::PathBuf>,
+    auth: Arc<RwLock<UadpAuth>>,
 }
 
 impl AstralMind {
@@ -183,12 +193,16 @@ impl AstralMind {
         let registry_path: Option<std::path::PathBuf> = dirs::data_dir()
             .map(|d| d.join("astral").join("uadp_registry.json"));
 
+        let auth_email = std::env::var("UADP_USER_EMAIL")
+            .unwrap_or_else(|_| "jose.espana@perseusoft.tech".into());
+
         Self {
             config,
             http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap(),
             registry: Arc::new(RwLock::new(ServiceRegistry::default())),
             discovered: Arc::new(RwLock::new(false)),
             registry_path,
+            auth: Arc::new(RwLock::new(UadpAuth { email: auth_email, ..Default::default() })),
         }
     }
 
@@ -246,6 +260,73 @@ impl AstralMind {
             }
             Err(e) => eprintln!("[mind] failed to serialize registry: {}", e),
         }
+    }
+
+    // ── UADP Authentication ───────────────────────────────────────────────
+
+    /// Ensure we have a valid auth token. Registers + logs in if needed.
+    async fn ensure_auth(&self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        {
+            let auth = self.auth.read().await;
+            if !auth.token.is_empty() && auth.expires_at > now + 60 {
+                return; // Token still valid
+            }
+        }
+
+        eprintln!("[auth] authenticating...");
+        let mut auth = self.auth.write().await;
+
+        // Pick any Cosmos service to auth against (they share the same user DB)
+        let base = "http://localhost:4001";
+
+        // Step 1: Register (idempotent — returns passkey even if already registered)
+        if auth.passkey.is_empty() {
+            let reg_url = format!("{}/uadp/v1/auth/register", base);
+            let body = serde_json::json!({ "email": auth.email });
+            if let Ok(resp) = self.http.post(&reg_url).json(&body).send().await {
+                if let Ok(data) = resp.json::<serde_json::Value>().await {
+                    if let Some(pk) = data["passkey"].as_str() {
+                        auth.passkey = pk.to_string();
+                        eprintln!("[auth] registered — got passkey");
+                    }
+                }
+            }
+        }
+
+        if auth.passkey.is_empty() {
+            eprintln!("[auth] failed to get passkey");
+            return;
+        }
+
+        // Step 2: Login to get token
+        let login_url = format!("{}/uadp/v1/auth/login", base);
+        let body = serde_json::json!({ "email": auth.email, "passkey": auth.passkey });
+        if let Ok(resp) = self.http.post(&login_url).json(&body).send().await {
+            if let Ok(data) = resp.json::<serde_json::Value>().await {
+                if let Some(token) = data["token"].as_str() {
+                    auth.token = token.to_string();
+                    let expires_in = data["expires_in"].as_u64().unwrap_or(3600);
+                    auth.expires_at = now + expires_in;
+                    eprintln!("[auth] logged in — token valid for {}s", expires_in);
+                }
+            }
+        }
+    }
+
+    /// Get the current auth token (empty string if not authenticated).
+    async fn get_token(&self) -> String {
+        self.auth.read().await.token.clone()
+    }
+
+    /// Force re-authentication (e.g., after a 401).
+    async fn force_reauth(&self) {
+        {
+            let mut auth = self.auth.write().await;
+            auth.token.clear();
+            auth.expires_at = 0;
+        }
+        self.ensure_auth().await;
     }
 
     // ── UADP Discovery ──────────────────────────────────────────────────
@@ -527,6 +608,7 @@ impl AstralMind {
         eprintln!("[mind] input: {}", input.content);
 
         self.ensure_discovered().await;
+        self.ensure_auth().await;
 
         let query = Self::extract_query(&input.content);
 
@@ -691,11 +773,15 @@ impl AstralMind {
             "query": query
         }));
 
+        // Get auth token for requests
+        let token = self.get_token().await;
+
         // Execute all service calls in parallel
         let futs: Vec<_> = services.iter().map(|svc| {
             let svc = svc.clone();
             let q = query.to_string();
             let http = self.http.clone();
+            let auth_token = token.clone();
             async move {
                 // Call the service
                 let base = &svc.base_url;
@@ -707,7 +793,7 @@ impl AstralMind {
                     let url = format!("{}{}", base, default_ep);
                     eprintln!("[mind] → {} {}", svc.id, url);
                     let data = match http.get(&url)
-                        .header("Authorization", "Bearer dev-token")
+                        .header("Authorization", format!("Bearer {}", auth_token))
                         .timeout(std::time::Duration::from_secs(5))
                         .send().await
                     {
@@ -739,7 +825,7 @@ impl AstralMind {
                     };
                     eprintln!("[mind] → {} search q={}", svc.id, attempt);
                     if let Ok(resp) = http.get(&url)
-                        .header("Authorization", "Bearer dev-token")
+                        .header("Authorization", format!("Bearer {}", auth_token))
                         .timeout(std::time::Duration::from_secs(4))
                         .send().await
                     {
@@ -758,7 +844,7 @@ impl AstralMind {
                 for ep in &svc.endpoints {
                     let url = format!("{}{}", base, ep.path);
                     if let Ok(resp) = http.get(&url)
-                        .header("Authorization", "Bearer dev-token")
+                        .header("Authorization", format!("Bearer {}", auth_token))
                         .timeout(std::time::Duration::from_secs(3))
                         .send().await
                     {
@@ -779,7 +865,7 @@ impl AstralMind {
                     for fb in &fallbacks {
                         let url = format!("{}{}", base, fb);
                         if let Ok(resp) = http.get(&url)
-                            .header("Authorization", "Bearer dev-token")
+                            .header("Authorization", format!("Bearer {}", auth_token))
                             .timeout(std::time::Duration::from_secs(3))
                             .send().await
                         {

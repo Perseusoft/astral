@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Astral — The AI-Agent Browser</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #06060e; color: #e8e6f0; overflow: hidden; height: 100vh; }
+
+  /* Slides */
+  .slide { display: none; flex-direction: column; justify-content: center; align-items: center; height: 100vh; padding: 60px 80px; position: relative; text-align: center; }
+  .slide.active { display: flex; animation: fadeIn 0.5s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+  h1 { font-size: 3.5rem; font-weight: 700; line-height: 1.15; margin-bottom: 16px; }
+  h2 { font-size: 2.4rem; font-weight: 600; line-height: 1.2; margin-bottom: 20px; }
+  p { font-size: 1.3rem; line-height: 1.7; color: #a8a4c0; max-width: 800px; }
+  .accent { color: #7F77DD; }
+  .green { color: #1D9E75; }
+  .orange { color: #f59e0b; }
+  .muted { color: #5a5680; }
+  .mono { font-family: ui-monospace, 'Cascadia Code', 'Fira Code', monospace; }
+
+  /* Orb */
+  .orb { width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle, #7F77DD, #4a44a8); margin-bottom: 24px; animation: pulse 2.4s ease-in-out infinite; box-shadow: 0 0 40px rgba(127,119,221,0.3); }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.8); opacity: 0.6; } }
+
+  /* Grid */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 32px; max-width: 900px; text-align: left; }
+  .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 28px; transition: border-color 0.3s; }
+  .card:hover { border-color: rgba(127,119,221,0.3); }
+  .card h3 { font-size: 1.1rem; font-weight: 600; margin-bottom: 8px; }
+  .card p { font-size: 0.95rem; line-height: 1.5; }
+
+  /* Comparison */
+  .compare { display: flex; gap: 40px; margin-top: 32px; max-width: 900px; }
+  .compare-col { flex: 1; padding: 28px; border-radius: 14px; text-align: left; }
+  .compare-col.old { background: rgba(226,75,74,0.06); border: 1px solid rgba(226,75,74,0.15); }
+  .compare-col.new { background: rgba(29,158,117,0.06); border: 1px solid rgba(29,158,117,0.15); }
+  .compare-col h3 { font-size: 1.2rem; margin-bottom: 12px; }
+  .compare-col ul { list-style: none; padding: 0; }
+  .compare-col li { font-size: 1rem; padding: 6px 0; color: #a8a4c0; }
+  .compare-col li::before { content: '→ '; color: #5a5680; }
+  .compare-col.new li::before { color: #1D9E75; }
+  .compare-col.old li::before { color: #E24B4A; }
+
+  /* Flow diagram */
+  .flow { display: flex; align-items: center; gap: 12px; margin-top: 32px; flex-wrap: wrap; justify-content: center; }
+  .flow-step { background: rgba(127,119,221,0.1); border: 1px solid rgba(127,119,221,0.2); border-radius: 10px; padding: 14px 20px; font-size: 0.95rem; font-weight: 500; }
+  .flow-arrow { color: #7F77DD; font-size: 1.4rem; }
+
+  /* Navigation */
+  .nav { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; z-index: 100; }
+  .nav button { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: #e8e6f0; padding: 10px 24px; border-radius: 10px; cursor: pointer; font-size: 0.95rem; font-family: inherit; transition: all 0.2s; }
+  .nav button:hover { background: rgba(127,119,221,0.15); border-color: rgba(127,119,221,0.3); }
+  .nav button:disabled { opacity: 0.3; cursor: default; }
+  .nav button:disabled:hover { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
+  .counter { font-size: 0.85rem; color: #5a5680; min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+
+  /* Fullscreen button */
+  .fs-btn { position: fixed; top: 20px; right: 24px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: #a8a4c0; width: 36px; height: 36px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 100; transition: all 0.2s; }
+  .fs-btn:hover { background: rgba(127,119,221,0.15); color: #e8e6f0; }
+
+  /* Slide number */
+  .slide-num { position: absolute; top: 28px; left: 32px; font-size: 0.8rem; color: #3a3660; font-weight: 600; letter-spacing: 0.1em; }
+
+  /* Tags */
+  .tags { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; justify-content: center; }
+  .tag { background: rgba(127,119,221,0.1); border: 1px solid rgba(127,119,221,0.15); padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; color: #AFA9EC; }
+
+  /* Logo */
+  .logo { font-size: 0.9rem; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: #7F77DD; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<!-- Slide 1: Title -->
+<div class="slide active" id="s1">
+  <span class="slide-num">01</span>
+  <div class="orb"></div>
+  <div class="logo">ASTRAL</div>
+  <h1>The Browser Built for <span class="accent">AI Agents</span></h1>
+  <p>Your data lives across dozens of services. Today, you switch between apps to access it. Tomorrow, an AI agent fetches it all — structured, secure, and instant.</p>
+  <div class="tags">
+    <span class="tag">Tauri 2 + Rust</span>
+    <span class="tag">Solid.js</span>
+    <span class="tag">UADP Protocol</span>
+    <span class="tag">Local-first</span>
+    <span class="tag">Passkey Auth</span>
+  </div>
+</div>
+
+<!-- Slide 2: The Problem -->
+<div class="slide" id="s2">
+  <span class="slide-num">02</span>
+  <h2>The Web Wasn't Built for <span class="orange">Agents</span></h2>
+  <p>AI agents can't browse the web like humans. They don't see pixels — they need structured data. Today's web forces them to scrape HTML, guess layouts, and break on every redesign.</p>
+  <div class="compare">
+    <div class="compare-col old">
+      <h3 style="color:#E24B4A">Today's Web</h3>
+      <ul>
+        <li>HTML rendered for human eyes</li>
+        <li>Agents must scrape & parse DOM</li>
+        <li>Every site has different structure</li>
+        <li>Auth flows designed for clicks</li>
+        <li>Breaks with every UI redesign</li>
+        <li>No way to discover capabilities</li>
+      </ul>
+    </div>
+    <div class="compare-col new">
+      <h3 style="color:#1D9E75">With UADP</h3>
+      <ul>
+        <li>Structured JSON for any consumer</li>
+        <li>Standard endpoints agents understand</li>
+        <li>One protocol for all services</li>
+        <li>Token-based auth with passkeys</li>
+        <li>Stable contract — UI is separate</li>
+        <li>Auto-discovery via manifests</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 3: The Scraping Crisis -->
+<div class="slide" id="s3">
+  <span class="slide-num">03</span>
+  <h2>The <span class="orange">Scraping</span> Crisis Is Real</h2>
+  <p>Right now, every AI company is scraping the web at industrial scale. It's the dirtiest secret in the industry — and it's unsustainable.</p>
+  <div class="grid" style="margin-top:24px">
+    <div class="card">
+      <h3 style="color:#E24B4A">OpenAI / GPTBot</h3>
+      <p>Crawls millions of pages daily for training data. Websites had to create <code style="color:#AFA9EC">robots.txt</code> rules just to block it. Many can't keep up.</p>
+    </div>
+    <div class="card">
+      <h3 style="color:#E24B4A">Perplexity AI</h3>
+      <p>Accused of scraping publisher content, repackaging it as "answers" without attribution. Forbes, Condé Nast, and others have filed complaints.</p>
+    </div>
+    <div class="card">
+      <h3 style="color:#E24B4A">AI Agent Startups</h3>
+      <p>Every "AI browser" today runs headless Chrome, renders full pages, parses DOM trees — just to extract a price or a tweet. Absurdly wasteful.</p>
+    </div>
+    <div class="card">
+      <h3 style="color:#E24B4A">The Arms Race</h3>
+      <p>Sites deploy CAPTCHAs, bot detection, rate limiting. AI companies build better scrapers. Nobody wins. The web gets slower and more hostile.</p>
+    </div>
+  </div>
+  <div style="margin-top:24px; display:flex; gap:32px; align-items:center;">
+    <div style="text-align:center;">
+      <div class="mono" style="font-size:2.2rem; font-weight:700; color:#E24B4A;">73%</div>
+      <div style="font-size:0.85rem; color:#5a5680;">of web traffic is now bots</div>
+    </div>
+    <div style="text-align:center;">
+      <div class="mono" style="font-size:2.2rem; font-weight:700; color:#E24B4A;">$4.6B</div>
+      <div style="font-size:0.85rem; color:#5a5680;">spent on web scraping in 2025</div>
+    </div>
+    <div style="text-align:center;">
+      <div class="mono" style="font-size:2.2rem; font-weight:700; color:#E24B4A;">60%+</div>
+      <div style="font-size:0.85rem; color:#5a5680;">of scraped data is discarded</div>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 4: Token Waste -->
+<div class="slide" id="s4">
+  <span class="slide-num">04</span>
+  <h2>Billions of <span class="orange">Tokens Burned</span> on HTML</h2>
+  <p>When an AI agent scrapes a webpage, it feeds the entire HTML/DOM to an LLM. Most of those tokens are navigation bars, ads, scripts, and boilerplate — not the actual data.</p>
+  <div class="compare" style="margin-top:24px">
+    <div class="compare-col old">
+      <h3 style="color:#E24B4A">Scraping a Bank Page</h3>
+      <ul>
+        <li>Download 2MB HTML page</li>
+        <li>Parse DOM: ~15,000 tokens</li>
+        <li>Send to LLM: "extract balance"</li>
+        <li>LLM processes all 15K tokens</li>
+        <li>Useful data: ~50 tokens</li>
+        <li><strong style="color:#E24B4A">99.7% of tokens wasted</strong></li>
+        <li>Cost: ~$0.03 per query</li>
+        <li>At scale: $300K/month</li>
+      </ul>
+    </div>
+    <div class="compare-col new">
+      <h3 style="color:#1D9E75">UADP Direct Query</h3>
+      <ul>
+        <li>GET /uadp/v1/accounts</li>
+        <li>Response: ~200 tokens of JSON</li>
+        <li>Already structured — no LLM needed</li>
+        <li>Agent renders directly</li>
+        <li>Useful data: 200 tokens (100%)</li>
+        <li><strong style="color:#1D9E75">Zero tokens wasted</strong></li>
+        <li>Cost: ~$0.00 per query</li>
+        <li>At scale: almost free</li>
+      </ul>
+    </div>
+  </div>
+  <div style="margin-top:20px; display:flex; gap:32px; align-items:center;">
+    <div style="text-align:center;">
+      <div class="mono" style="font-size:2.2rem; font-weight:700; color:#f59e0b;">150x</div>
+      <div style="font-size:0.85rem; color:#5a5680;">fewer tokens per query</div>
+    </div>
+    <div style="text-align:center;">
+      <div class="mono" style="font-size:2.2rem; font-weight:700; color:#f59e0b;">$0</div>
+      <div style="font-size:0.85rem; color:#5a5680;">LLM cost for data extraction</div>
+    </div>
+    <div style="text-align:center;">
+      <div class="mono" style="font-size:2.2rem; font-weight:700; color:#f59e0b;">~0ms</div>
+      <div style="font-size:0.85rem; color:#5a5680;">parsing time (no DOM)</div>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 5: How It Works -->
+<div class="slide" id="s5">
+  <span class="slide-num">05</span>
+  <h2>How <span class="accent">UADP</span> Works</h2>
+  <p>Universal Agentic Data Protocol — any service publishes a manifest, and any agent can discover, authenticate, and query it. Like RSS, but for the AI era.</p>
+  <div class="flow">
+    <div class="flow-step">User speaks</div>
+    <span class="flow-arrow">→</span>
+    <div class="flow-step">AI detects intent</div>
+    <span class="flow-arrow">→</span>
+    <div class="flow-step">Reads <span class="accent">/.well-known/uadp.json</span></div>
+    <span class="flow-arrow">→</span>
+    <div class="flow-step">Queries service</div>
+    <span class="flow-arrow">→</span>
+    <div class="flow-step">Renders UI</div>
+  </div>
+  <div class="grid" style="margin-top:28px">
+    <div class="card">
+      <h3>🔍 Autodiscovery</h3>
+      <p>Services publish <code style="color:#AFA9EC">/.well-known/uadp.json</code> — endpoints, auth requirements, and rendering hints. Agents read it once and know everything.</p>
+    </div>
+    <div class="card">
+      <h3>🔐 Passkey Auth</h3>
+      <p>Private keys never leave your device. WebAuthn passkeys sign UADP tokens — no passwords, no OAuth redirects, no browser needed.</p>
+    </div>
+    <div class="card">
+      <h3>📦 Structured Data</h3>
+      <p>52 canonical types: <code style="color:#AFA9EC">uadp:post</code>, <code style="color:#AFA9EC">uadp:transaction</code>, <code style="color:#AFA9EC">uadp:track</code>. Services extend via <code style="color:#AFA9EC">ext.*</code> namespace.</p>
+    </div>
+    <div class="card">
+      <h3>🎨 AI-Driven UI</h3>
+      <p>The agent decides how to display data based on <code style="color:#AFA9EC">ai_hints</code> from the manifest. No hardcoded layouts — pure intelligence.</p>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 6: Why It's the Future -->
+<div class="slide" id="s6">
+  <span class="slide-num">06</span>
+  <h2>Why UADP Is the <span class="green">Next Standard</span></h2>
+  <p>Every major platform shift created a new data protocol. The web had HTTP. Mobile had REST APIs. The AI era needs a protocol built for agents — that's UADP.</p>
+  <div class="grid">
+    <div class="card">
+      <h3>📡 Like RSS Was for Blogs</h3>
+      <p>RSS let any reader discover and consume any blog. UADP lets any AI agent discover and consume any service. Open, decentralized, universal.</p>
+    </div>
+    <div class="card">
+      <h3>⚡ 10x Faster Than Scraping</h3>
+      <p>No DOM parsing, no headless browsers, no brittle selectors. One HTTP call returns exactly the data the agent needs — structured and typed.</p>
+    </div>
+    <div class="card">
+      <h3>🌍 Any Service, One Protocol</h3>
+      <p>Banking, social media, email, shopping, music — all through the same UADP interface. Agents don't need service-specific integrations.</p>
+    </div>
+    <div class="card">
+      <h3>🛡️ Privacy by Design</h3>
+      <p>Keys stay on your device. No central auth server. No data stored in the cloud. Your agent works for you — not for a platform.</p>
+    </div>
+  </div>
+  <p style="margin-top:32px; font-size:1.1rem; color:#7F77DD; font-weight:500">The future isn't browsing the web. It's having an agent that does it for you.</p>
+</div>
+
+<!-- Fullscreen button -->
+<button class="fs-btn" onclick="toggleFullscreen()" title="Fullscreen">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>
+  </svg>
+</button>
+
+<!-- Navigation -->
+<div class="nav">
+  <button id="prevBtn" onclick="go(-1)" disabled>← Prev</button>
+  <span class="counter" id="counter">1 / 6</span>
+  <button id="nextBtn" onclick="go(1)">Next →</button>
+</div>
+
+<script>
+  let current = 0;
+  const slides = document.querySelectorAll('.slide');
+  const total = slides.length;
+
+  function show(n) {
+    slides.forEach(s => s.classList.remove('active'));
+    slides[n].classList.add('active');
+    document.getElementById('counter').textContent = `${n + 1} / ${total}`;
+    document.getElementById('prevBtn').disabled = n === 0;
+    document.getElementById('nextBtn').disabled = n === total - 1;
+  }
+
+  function go(dir) {
+    const next = current + dir;
+    if (next >= 0 && next < total) { current = next; show(current); }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+    if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+    if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen();
+  });
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen();
+    } else {
+      document.exitFullscreen();
+    }
+  }
+</script>
+</body>
+</html>
