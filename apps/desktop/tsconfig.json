@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@astral/uadp-core": ["../../packages/uadp-core/src"],
+      "@astral/uadp-renderer": ["../../packages/uadp-renderer/src"],
+      "@astral/astral-ui": ["../../packages/astral-ui/src"]
+    }
+  },
+  "include": ["src"]
+}

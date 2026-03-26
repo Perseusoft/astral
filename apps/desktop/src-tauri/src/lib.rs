@@ -1,0 +1,7 @@
+//! Shared library for the Astral desktop application.
+//!
+//! Contains Tauri command modules exposed to the frontend via IPC.
+
+pub mod agent_runtime;
+pub mod commands;
+pub mod sentinel;

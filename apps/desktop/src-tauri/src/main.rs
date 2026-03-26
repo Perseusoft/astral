@@ -1,0 +1,51 @@
+//! Tauri entry point for the Astral desktop application.
+//!
+//! Sets up the Tauri runtime, registers IPC command handlers,
+//! and launches the application window.
+
+// Prevents additional console window on Windows in release.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod agent_runtime;
+mod commands;
+mod sentinel;
+
+use agent_runtime::commands::{
+    agent_get_models, agent_send_design_delta, agent_send_text, agent_set_model,
+    uadp_register_domain, uadp_list_services,
+};
+use agent_runtime::mind::{AstralMind, MindConfig};
+use agent_runtime::AgentState;
+
+fn main() {
+    // Load .env file for development
+    dotenvy::dotenv().ok();
+
+    // Load agent configuration from environment variables.
+    let config = MindConfig::from_env();
+
+    // Create clients for sentinel and UADP.
+    let sentinel_base = std::env::var("SENTINEL_BASE_URL")
+        .unwrap_or_else(|_| "http://localhost:4020/v1".into());
+    let device_id = std::env::var("ASTRAL_DEVICE_ID")
+        .unwrap_or_else(|_| "dev-device".into());
+
+    let sentinel = sentinel::SentinelClient::new(&sentinel_base, &device_id);
+
+    // Create the AstralMind orchestrator.
+    let mind = AstralMind::new(config, sentinel);
+
+    tauri::Builder::default()
+        .manage(AgentState { mind })
+        .invoke_handler(tauri::generate_handler![
+            commands::ping::ping,
+            agent_send_text,
+            agent_send_design_delta,
+            agent_get_models,
+            agent_set_model,
+            uadp_register_domain,
+            uadp_list_services,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error running tauri");
+}

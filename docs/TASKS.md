@@ -1,0 +1,209 @@
+# Astral — Task Board
+
+> Última actualización: Marzo 2026  
+> Stack: Tauri 2 · Rust · Solid.js · TypeScript · UADP Protocol
+
+---
+
+## Cómo usar este archivo
+
+- `[ ]` = pendiente
+- `[x]` = completado  
+- `[~]` = en progreso
+- Cada tarea tiene un prefijo de área: `[RUST]` `[TS]` `[PROTO]` `[INFRA]` `[DOC]`
+
+---
+
+## M1 — Shell básico
+> **Meta:** La ventana de Astral abre, muestra una interfaz de chat básica, Tauri IPC funciona.
+
+- [ ] `[INFRA]` Inicializar monorepo con `pnpm workspaces` + `Cargo workspace`
+- [ ] `[INFRA]` Configurar `apps/desktop` con Tauri 2 + Solid.js + Vite
+- [ ] `[INFRA]` Configurar `apps/mobile` con Tauri 2 mobile (Android target)
+- [ ] `[INFRA]` Configurar `packages/uadp-core` como paquete TypeScript compartido
+- [ ] `[INFRA]` Configurar `packages/uadp-renderer` como paquete Solid compartido
+- [ ] `[INFRA]` Configurar `crates/uadp-client` como crate Rust compartido
+- [ ] `[INFRA]` Configurar `crates/identity-broker` como crate Rust compartido
+- [ ] `[INFRA]` Configurar `crates/agent-runtime` como crate Rust compartido
+- [ ] `[TS]` Ventana básica con chat input + área de mensajes en Solid.js
+- [ ] `[TS]` Tailwind CSS configurado con dark mode
+- [ ] `[RUST]` Comando Tauri básico `ping` que responde desde Rust
+- [ ] `[TS]` Hook `useTauriCommand` tipado para todos los invoke()
+- [ ] `[INFRA]` GitHub Actions: CI que compila en Ubuntu
+- [ ] `[DOC]` `README.md` con descripción del proyecto y link a docs/
+
+---
+
+## M2 — Identity Broker (passkeys)
+> **Meta:** Usuario puede registrar un passkey y usarlo para "login". Token UADP se genera y loggea.
+
+- [ ] `[RUST]` Agregar `webauthn-rs` y `passkey-rs` al crate `identity-broker`
+- [ ] `[RUST]` `keystore.rs`: guardar/cargar passkeys en SQLite local (sqlx)
+- [ ] `[RUST]` `webauthn.rs`: registro de passkey (`register_begin` + `register_complete`)
+- [ ] `[RUST]` `webauthn.rs`: assertion de passkey (`authenticate_begin` + `authenticate_complete`)
+- [ ] `[RUST]` `token.rs`: construir y firmar UADP token con el passkey
+- [ ] `[RUST]` Comandos Tauri: `passkey_register`, `passkey_authenticate`, `token_generate`
+- [ ] `[TS]` Hook `usePasskey` que llama los comandos Tauri
+- [ ] `[TS]` Pantalla de login: "Crear passkey" + "Login con passkey"
+- [ ] `[TS]` Mostrar token UADP generado en consola (debug mode)
+- [ ] `[RUST]` Test unitario: registro + autenticación completos
+
+---
+
+## M3 — Autodiscovery + Manifest
+> **Meta:** App fetchea `/.well-known/uadp.json` de un servidor mock, parsea ai_hints, loggea capacidades.
+
+- [ ] `[PROTO]` Crear servidor mock Node.js con manifest UADP para Twitter (datos fake)
+- [ ] `[PROTO]` Crear servidor mock con manifest UADP para un banco demo
+- [ ] `[RUST]` `manifest.rs`: fetch + parse de `/.well-known/uadp.json`
+- [ ] `[RUST]` `manifest.rs`: validación de schema (campos requeridos)
+- [ ] `[RUST]` `manifest.rs`: caché de manifests en SQLite con TTL
+- [ ] `[RUST]` `manifest.rs`: verificación de `hints_version` y refresh
+- [ ] `[TS]` Parsear `ai_hints` y exponerlos al agente via Tauri IPC
+- [ ] `[TS]` UI: panel "Servicios conectados" que muestra capacidades del manifest
+- [ ] `[RUST]` Test: fetch + parse de manifest válido e inválido
+
+---
+
+## M4 — UADP Client + Scraping Adapter
+> **Meta:** App pide el feed de Twitter (scraping), recibe `uadp:post[]`, loggea los objetos.
+
+- [ ] `[RUST]` `client.rs`: HTTP client con UADP token en header Authorization
+- [ ] `[RUST]` `client.rs`: lógica de routing: native UADP vs scraping fallback
+- [ ] `[RUST]` `scraping.rs`: integrar `scraper` crate para HTML extraction
+- [ ] `[PROTO]` Escribir `adapters/twitter.yaml`: reglas de extracción del feed
+- [ ] `[RUST]` `scraping.rs`: aplicar reglas YAML y normalizar a `uadp:post`
+- [ ] `[RUST]` Comando Tauri: `uadp_fetch` con service + action + params
+- [ ] `[TS]` Hook `useUADPFetch` que llama `uadp_fetch`
+- [ ] `[RUST]` Test: extracción de HTML fijo → `uadp:post[]` correcto
+- [ ] `[RUST]` Test: objeto normalizado tiene todos los campos base requeridos
+
+---
+
+## M5 — Render Engine (ComponentConfig + Solid)
+> **Meta:** `uadp:post[]` se renderiza en pantalla. El usuario puede cambiar config con texto.
+
+- [ ] `[TS]` Definir `ComponentConfig` schema completo en `packages/uadp-core`
+- [ ] `[TS]` Definir `UserProfile` schema en `packages/uadp-core`
+- [ ] `[TS]` Configs por defecto para todos los tipos base en `uadp-renderer/defaults/`
+- [ ] `[TS]` `Post.tsx`: componente Solid para `uadp:post`
+- [ ] `[TS]` `Transaction.tsx`: componente Solid para `uadp:transaction`
+- [ ] `[TS]` `Article.tsx`: componente Solid para `uadp:article`
+- [ ] `[TS]` `Unknown.tsx`: fallback que muestra `label` del objeto
+- [ ] `[TS]` `FieldRenderer.tsx`: renderiza un campo según `FieldConfig`
+- [ ] `[TS]` `AstralComponent`: auto-dispatch `uadp_type` → componente correcto
+- [ ] `[TS]` `useUserProfile`: hook con `getConfig` y `updateConfig`
+- [ ] `[TS]` `ServiceView`: renderiza lista de objetos UADP con su config
+- [ ] `[TS]` CSS base: layouts (`card`, `row`, `compact`, `expanded`), tokens de color
+- [ ] `[TS]` Test: `<Post>` renderiza con config por defecto sin errores
+- [ ] `[TS]` Test: cambiar `theme.accent` actualiza solo el nodo de color (no re-render completo)
+
+---
+
+## M6 — Agent Runtime
+> **Meta:** Usuario escribe "muéstrame mi feed", agente llama la acción correcta y renderiza el resultado. Usuario dice "ponlo en dos columnas" y la config cambia.
+
+- [ ] `[RUST]` `llm.rs`: cliente para Anthropic API (`claude-sonnet-4-6`)
+- [ ] `[RUST]` `intent.rs`: detectar intención del usuario (fetch_data vs config_change vs chat)
+- [ ] `[RUST]` `planner.rs`: dado intent + manifest, decidir qué acción UADP llamar
+- [ ] `[RUST]` `config_command.rs`: convertir comando de voz a `ComponentConfigPatch`
+- [ ] `[RUST]` `context.rs`: gestionar historial de conversación (últimos N mensajes)
+- [ ] `[RUST]` Comando Tauri: `agent_process` (message + context → AgentResponse)
+- [ ] `[RUST]` Comando Tauri: `agent_config_command` (command + type + config → patch)
+- [ ] `[TS]` Hook `useAgent` que llama `agent_process` y maneja la respuesta
+- [ ] `[TS]` Chat UI: mensajes del usuario + respuestas del agente + datos renderizados
+- [ ] `[TS]` Integrar `applyVoiceCommand` en el chat flow
+
+---
+
+## M7 — Streaming en tiempo real
+> **Meta:** Los items del feed aparecen uno a uno mientras llegan, como tokens de LLM.
+
+- [ ] `[RUST]` `client.rs`: soporte SSE en el UADP client
+- [ ] `[RUST]` Emitir evento Tauri `uadp:item` por cada objeto que llega del stream
+- [ ] `[RUST]` Emitir `uadp:stream_end` y `uadp:stream_error`
+- [ ] `[TS]` Hook `useUADPStream` que escucha eventos Tauri
+- [ ] `[TS]` `ServiceView` actualizado para usar stream en lugar de fetch único
+- [ ] `[TS]` `LoadingSkeleton` animado mientras el stream no termina
+- [ ] `[TS]` Test: 50 items streameados uno a uno sin degradación de FPS
+
+---
+
+## M8 — Sincronización de perfil entre dispositivos
+> **Meta:** Usuario cambia config en desktop, abre Astral en el móvil, ve la misma config.
+
+- [ ] `[RUST]` Servidor UADP de perfil (simple, puede ser un endpoint en el mock server)
+- [ ] `[RUST]` `profile_load`: descarga perfil post-login con UADP token
+- [ ] `[RUST]` `profile_sync`: sube perfil modificado (debounced, cada 3 segundos)
+- [ ] `[RUST]` Merge de conflictos: `last_write_wins` por campo
+- [ ] `[TS]` `useUserProfile` completo con load + sync
+- [ ] `[TS]` Indicador visual "sincronizando..." cuando hay cambios pendientes
+- [ ] `[TS]` Test: cambio en desktop aparece en segunda instancia (simula móvil)
+
+---
+
+## M9 — Adapter de banco demo
+> **Meta:** Usuario dice "muéstrame mi balance", agente fetchea y renderiza `uadp:account` + `uadp:transaction[]`.
+
+- [ ] `[PROTO]` Servidor mock bancario con endpoints UADP nativos (no scraping)
+- [ ] `[PROTO]` Manifest bancario con `security_tier: elevated`
+- [ ] `[RUST]` Soporte para tokens de corta vida (15 min) en servicios elevated
+- [ ] `[RUST]` Re-autenticación automática cuando el token expira
+- [ ] `[TS]` `Transaction.tsx` completo: monto, dirección, merchant, estado
+- [ ] `[TS]` Formato de moneda respetando `locale` del ai_hints
+- [ ] `[TS]` `Account.tsx`: balance prominente + IBAN mascarado
+
+---
+
+## M10 — Audio (voz in + voz out)
+> **Meta:** Usuario habla, el agente responde en voz. "Léeme los titulares de hoy."
+
+- [ ] `[RUST]` Integrar `tauri-plugin-audio` o equivalente
+- [ ] `[RUST]` Speech-to-text: capturar audio del micrófono y transcribir
+- [ ] `[RUST]` Text-to-speech: sintetizar respuestas del agente
+- [ ] `[TS]` Botón de micrófono en la UI del chat
+- [ ] `[TS]` Indicador de "escuchando..." animado
+- [ ] `[TS]` Configuración de voz en preferencias del usuario
+
+---
+
+## M11 — Demo video
+> **Meta:** Video de 3 minutos que muestra todo funcionando. Login → feed → banco → personalización por voz.
+
+- [ ] `[DOC]` Guión del demo
+- [ ] `[DOC]` Preparar datos de prueba realistas
+- [ ] Grabar demo: login con passkey (Face ID / Windows Hello)
+- [ ] Grabar demo: "muéstrame mi feed de Twitter"
+- [ ] Grabar demo: "ponlo en dos columnas con color verde"
+- [ ] Grabar demo: "cuánto tengo en mi cuenta"
+- [ ] Grabar demo: abrir en móvil → misma configuración
+- [ ] Editar y publicar
+
+---
+
+## Backlog — Para después del demo
+
+- [ ] `[TS]` Editor visual de ComponentConfig (drag & drop de campos)
+- [ ] `[PROTO]` Adapter Amazon: búsqueda + detalle de producto + órdenes
+- [ ] `[PROTO]` Adapter YouTube: feed de suscripciones + historial
+- [ ] `[RUST]` Soporte para múltiples cuentas del mismo servicio
+- [ ] `[PROTO]` Spec pública UADP v1.0 (IETF Internet-Draft)
+- [ ] `[INFRA]` Builds de release automatizados para todas las plataformas
+- [ ] `[INFRA]` Auto-update via Tauri updater plugin
+- [ ] `[TS]` Modo offline: cache de últimos datos con IndexedDB
+- [ ] `[TS]` Notificaciones push via SSE persistente
+- [ ] `[TS]` Compartir layouts entre usuarios
+
+---
+
+## Notas de arquitectura
+
+Ver los documentos en `docs/` para contexto completo:
+
+| Documento | Qué cubre |
+|---|---|
+| `UADP_Architecture_v0.1.docx` | Protocolo base, autenticación, autodiscovery |
+| `UADP_Schema_Registry_v0.1.docx` | Tipos canónicos y common actions por categoría |
+| `UADP_Flexibility_v0.1.docx` | ext.*, ai_hints, degradación graceful |
+| `Astral_Repo_Guide_v0.1.docx` | Stack, estructura del repo, milestones |
+| `Astral_RenderLayer_v0.1.docx` | ComponentConfig, Solid engine, sincronización |

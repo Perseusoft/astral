@@ -1,0 +1,136 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+Astral is an AI-agent-driven browser — not a traditional web browser. It uses UADP (Universal Agentic Data Protocol) to let AI agents access user data via structured JSON instead of rendering HTML. The webview renders UADP-generated UI components, not arbitrary web pages.
+
+**Language convention**: Documentation is in Spanish, all code and commit messages are in English.
+
+## Documentation
+
+All project specs live in `docs/`:
+
+| File | Contents |
+|------|----------|
+| `docs/Astral_Repo_Guide.md` | Stack decisions, repo structure, build commands, dependency versions, CI/CD |
+| `docs/UADP_Architecture.md` | Protocol design, authentication model, autodiscovery (`/.well-known/uadp.json`), data format, pagination |
+| `docs/UADP_Schema_Registry.md` | 10 service categories, 52 canonical schema types (`uadp:post`, `uadp:transaction`, etc.), common actions per service |
+| `docs/UADP_Flexibility.md` | Extension namespace (`ext.*`), `ai_hints` for agents, graceful degradation |
+| `docs/Astral_RenderLayer.md` | ComponentConfig as serializable JSON, Solid.js engine, UserProfile sync |
+| `docs/TASKS.md` | Milestone task board (M1–M11), prefix tags `[RUST]` `[TS]` `[PROTO]` `[INFRA]` `[DOC]` |
+| `docs/SETUP_UBUNTU.md` | Ubuntu dev environment setup |
+
+## Tech Stack
+
+| Layer | Technology | Language |
+|-------|-----------|----------|
+| Shell / OS bridge | Tauri 2.x | Rust |
+| Identity Broker | webauthn-rs + passkey-rs | Rust |
+| UADP Client | Custom crate (HTTP + scraping fallback) | Rust |
+| Agent Runtime | Anthropic API (claude-sonnet-4-6) | Rust |
+| Render Engine | Solid.js + ComponentConfig | TypeScript |
+| App Shell | React 19 (routing, chat UI) | TypeScript |
+| State | Zustand 5 | TypeScript |
+| Styling | Tailwind CSS 4 | CSS |
+| Bundler | Vite 6 | — |
+| Database | SQLite via sqlx (local only) | Rust |
+| Testing | cargo test, Vitest, Playwright | Rust + TS |
+| Package manager | pnpm (TS), Cargo workspaces (Rust) | — |
+
+## Build & Run Commands
+
+```bash
+# Install JS/TS dependencies (monorepo-wide)
+pnpm install
+
+# Build all Rust crates (first build ~5 min, subsequent ~30s)
+cargo build
+
+# Run desktop app in dev mode (hot reload: Vite HMR for TS, auto-recompile for Rust ~15s)
+cd apps/desktop && cargo tauri dev
+
+# Production build (outputs .msi/.dmg/.AppImage/.deb)
+cd apps/desktop && cargo tauri build
+
+# Mobile
+cd apps/mobile && cargo tauri android dev
+cd apps/mobile && cargo tauri ios dev    # macOS only
+```
+
+## Testing
+
+```bash
+# Rust
+cargo test --all                          # all crates
+cargo test -p identity-broker             # single crate
+cargo test -p uadp-client -- test_name    # single test
+
+# TypeScript
+pnpm vitest                               # all TS tests
+pnpm vitest run path/to/file              # single file
+```
+
+## Architecture
+
+**Monorepo** with Cargo workspaces (Rust) + pnpm workspaces (TS):
+
+```
+apps/
+  desktop/          Tauri desktop app (Win/Mac/Linux)
+    src-tauri/      Rust backend: commands/, identity/, uadp/, agent/, db/
+    src/            Frontend: React shell + Solid.js renderer
+  mobile/           Tauri mobile (Android/iOS), shares ~90% frontend with desktop
+
+crates/             Shared Rust crates
+  identity-broker   WebAuthn passkeys, per-platform key storage, UADP token signing
+  uadp-client       HTTP client for UADP endpoints, token injection, scraping adapter
+  agent-runtime     LLM client (Anthropic), intent detection, action planning
+
+packages/           Shared TypeScript packages
+  uadp-core         UADP types, schema registry, manifest parser, ComponentConfig schema
+  uadp-renderer     Solid.js component library (one per UADP schema type)
+  astral-ui         Design system tokens and primitives
+
+adapters/           YAML scraping adapters per service (Twitter, Amazon, etc.)
+```
+
+**Data flow**: User speaks/types → Agent Runtime (Tauri IPC) → UADP Client → Service (signed token) → UADP+JSON → Render Engine (ComponentConfig) → UI
+
+**Key design decisions**:
+- Private keys never leave the device (Secure Enclave / TPM / StrongBox / libfido2)
+- ComponentConfig is serializable JSON — user-customizable via voice, syncs across devices
+- Non-UADP services accessed via scraping adapters that normalize HTML into UADP schema
+- UADP autodiscovery via `/.well-known/uadp.json` manifests
+- Every UADP object has guaranteed base fields (`uadp_type`, `id`, `ts`, `label`, `ext`) plus service extensions in `ext.*`
+
+## Tauri IPC Pattern
+
+All Rust↔Frontend communication goes through typed Tauri commands:
+
+```rust
+// Rust side: #[tauri::command] in src-tauri/src/commands/
+#[tauri::command]
+async fn uadp_fetch(service: String, action: String, params: Value) -> Result<UadpResponse, String> { ... }
+```
+
+```typescript
+// TS side: invoke() with typed wrapper
+const response = await invoke<UadpResponse>('uadp_fetch', { service, action, params });
+```
+
+Frontend never accesses private keys or crypto directly — all security-sensitive ops stay in Rust.
+
+## Current State
+
+Pre-alpha / architecture phase. Specs are complete. Development starts at M1 (basic shell). See `docs/TASKS.md` for the full milestone board.
+
+## Agent Design Principles
+
+Following Anthropic's building effective agents guidance:
+- **Start simple**: single LLM call with good prompting before adding multi-step workflows
+- **Routing pattern**: classify intent → route to specialized handler (fetch_data vs config_change vs chat)
+- **Orchestrator-workers**: agent decides which UADP actions to call based on manifest + user intent
+- **Transparency**: always show the agent's planning steps to the user
+- **Tool documentation (ACI)**: clear descriptions, unambiguous parameter names, examples of correct usage

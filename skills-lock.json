@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "skills": {
+    "understanding-tauri-architecture": {
+      "source": "dchuk/claude-code-tauri-skills",
+      "sourceType": "github",
+      "computedHash": "8246fabd39dbd1c0f43e85bd2f6235667182e483c693bf770fe40d29fba977f8"
+    }
+  }
+}

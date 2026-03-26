@@ -1,0 +1,16 @@
+{
+  "name": "pre-commit-validation",
+  "description": "Runs cargo clippy and cargo test before commits to catch issues early",
+  "trigger": "PreToolUse",
+  "matcher": "Bash",
+  "hooks": [
+    {
+      "type": "command",
+      "command": "cargo clippy --all -- -D warnings 2>&1 | tail -10"
+    },
+    {
+      "type": "command",
+      "command": "cargo test --all 2>&1 | tail -10"
+    }
+  ]
+}

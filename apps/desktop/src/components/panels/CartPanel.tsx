@@ -1,0 +1,242 @@
+import { type Component, For, Show } from 'solid-js';
+import { cartStore } from '../../store/cart';
+
+const SVC_COLORS: Record<string, string> = {
+  nova: '#3b82f6', orbit: '#34d399', market: '#f59e0b', stream: '#ef4444',
+  lyra: '#ec4899', echo: '#818cf8', herald: '#2dd4bf', zinc: '#a78bfa',
+  pulse: '#fb923c', beacon: '#22d3ee', compass: '#a3e635', atlas: '#38bdf8',
+  flame: '#f97316', vortex: '#c084fc',
+};
+
+const CartPanel: Component = () => {
+  const shops = () => cartStore.byShop;
+
+  return (
+    <div style={{
+      position: 'fixed', top: '0', right: '0', bottom: '0',
+      width: '360px', "max-width": '100vw',
+      background: 'var(--bg)',
+      "border-left": '1px solid var(--border-subtle)',
+      "box-shadow": '-8px 0 32px rgba(0,0,0,0.4)',
+      "z-index": '9999',
+      display: 'flex', "flex-direction": 'column',
+      animation: 'slide-in-right 200ms ease-out forwards',
+    }}>
+      {/* Header */}
+      <div style={{
+        height: '48px', "flex-shrink": '0',
+        display: 'flex', "align-items": 'center', "justify-content": 'space-between',
+        padding: '0 16px',
+        "border-bottom": '1px solid var(--border-subtle)',
+      }}>
+        <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
+          <span style={{ "font-size": '16px' }}>🛒</span>
+          <span style={{ "font-size": '14px', "font-weight": '600', color: 'var(--text-primary)' }}>Cart</span>
+          <Show when={cartStore.count > 0}>
+            <span style={{
+              "font-size": '10px', color: 'var(--text-muted)',
+              background: 'var(--surface-2)', padding: '2px 6px', "border-radius": '10px',
+            }}>
+              {cartStore.count} item{cartStore.count !== 1 ? 's' : ''}
+            </span>
+          </Show>
+        </div>
+        <div style={{ display: 'flex', gap: '4px' }}>
+          <Show when={cartStore.count > 0}>
+            <button
+              onClick={() => cartStore.clearCart()}
+              style={{
+                background: 'none', border: 'none', color: 'var(--text-muted)',
+                cursor: 'pointer', "font-size": '10px', padding: '4px 8px',
+              }}
+            >
+              Clear all
+            </button>
+          </Show>
+          <button
+            onClick={() => cartStore.setOpen(false)}
+            style={{
+              width: '28px', height: '28px', display: 'flex', "align-items": 'center', "justify-content": 'center',
+              background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', "font-size": '16px',
+            }}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      {/* Cart content */}
+      <div style={{ flex: '1', overflow: 'auto', padding: '12px' }}>
+        <Show
+          when={cartStore.count > 0}
+          fallback={
+            <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center', height: '200px', gap: '8px' }}>
+              <span style={{ "font-size": '36px', opacity: '0.3' }}>🛒</span>
+              <span style={{ "font-size": '12px', color: 'var(--text-muted)' }}>Your cart is empty</span>
+            </div>
+          }
+        >
+          {/* Group by shop */}
+          <For each={shops()}>
+            {(shop) => {
+              const shopColor = () => SVC_COLORS[shop.serviceId] || '#7F77DD';
+              return (
+                <div style={{ "margin-bottom": '16px' }}>
+                  {/* Shop header */}
+                  <div style={{
+                    display: 'flex', "align-items": 'center', gap: '8px',
+                    "margin-bottom": '8px', "padding-bottom": '6px',
+                    "border-bottom": `2px solid ${shopColor()}30`,
+                  }}>
+                    <div style={{
+                      width: '8px', height: '8px', "border-radius": '50%',
+                      background: shopColor(),
+                    }} />
+                    <span style={{
+                      "font-size": '12px', "font-weight": '600',
+                      color: shopColor(),
+                      "text-transform": 'capitalize',
+                    }}>
+                      {shop.shopName}
+                    </span>
+                    <span style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-left": 'auto' }}>
+                      {shop.items.length} item{shop.items.length > 1 ? 's' : ''}
+                    </span>
+                  </div>
+
+                  {/* Items */}
+                  <For each={shop.items}>
+                    {(item) => (
+                      <div style={{
+                        display: 'flex', gap: '10px', padding: '8px',
+                        background: 'var(--surface-1)', "border-radius": '8px',
+                        "margin-bottom": '6px', border: '1px solid var(--border-subtle)',
+                      }}>
+                        {/* Image */}
+                        <Show when={item.image} fallback={
+                          <div style={{
+                            width: '48px', height: '48px', "flex-shrink": '0', "border-radius": '6px',
+                            background: 'var(--surface-2)', display: 'flex', "align-items": 'center', "justify-content": 'center',
+                          }}>
+                            <span style={{ "font-size": '16px', opacity: '0.3' }}>📦</span>
+                          </div>
+                        }>
+                          <img
+                            src={item.image}
+                            style={{
+                              width: '48px', height: '48px', "flex-shrink": '0',
+                              "border-radius": '6px', "object-fit": 'cover', background: '#fff',
+                            }}
+                          />
+                        </Show>
+
+                        {/* Info */}
+                        <div style={{ flex: '1', "min-width": '0' }}>
+                          <div style={{
+                            "font-size": '11px', "font-weight": '500', color: 'var(--text-primary)',
+                            overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
+                          }}>
+                            {item.name}
+                          </div>
+                          <div class="mono" style={{ "font-size": '13px', "font-weight": '700', color: 'var(--text-primary)', "margin-top": '2px' }}>
+                            ${(item.price * item.quantity).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                          </div>
+
+                          {/* Quantity controls */}
+                          <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '4px' }}>
+                            <button
+                              onClick={() => cartStore.updateQuantity(item.id, item.quantity - 1)}
+                              style={{
+                                width: '22px', height: '22px', "border-radius": '4px',
+                                display: 'flex', "align-items": 'center', "justify-content": 'center',
+                                background: 'var(--surface-2)', border: '1px solid var(--border-subtle)',
+                                color: 'var(--text-secondary)', cursor: 'pointer', "font-size": '12px',
+                              }}
+                            >
+                              −
+                            </button>
+                            <span class="mono" style={{ "font-size": '12px', color: 'var(--text-primary)', "min-width": '16px', "text-align": 'center' }}>
+                              {item.quantity}
+                            </span>
+                            <button
+                              onClick={() => cartStore.updateQuantity(item.id, item.quantity + 1)}
+                              style={{
+                                width: '22px', height: '22px', "border-radius": '4px',
+                                display: 'flex', "align-items": 'center', "justify-content": 'center',
+                                background: 'var(--surface-2)', border: '1px solid var(--border-subtle)',
+                                color: 'var(--text-secondary)', cursor: 'pointer', "font-size": '12px',
+                              }}
+                            >
+                              +
+                            </button>
+
+                            {/* Remove */}
+                            <button
+                              onClick={() => cartStore.removeFromCart(item.id)}
+                              style={{
+                                "margin-left": 'auto',
+                                background: 'none', border: 'none',
+                                color: 'var(--red)', cursor: 'pointer', "font-size": '10px',
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </For>
+
+                  {/* Shop subtotal */}
+                  <div style={{
+                    display: 'flex', "justify-content": 'space-between', "align-items": 'center',
+                    padding: '8px 10px', "margin-top": '4px',
+                    background: `${shopColor()}08`, "border-radius": '6px',
+                    border: `1px solid ${shopColor()}15`,
+                  }}>
+                    <span style={{ "font-size": '11px', color: 'var(--text-secondary)' }}>Subtotal</span>
+                    <span class="mono" style={{ "font-size": '14px', "font-weight": '700', color: shopColor() }}>
+                      ${shop.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
+              );
+            }}
+          </For>
+        </Show>
+      </div>
+
+      {/* Footer — Grand total + Checkout */}
+      <Show when={cartStore.count > 0}>
+        <div style={{
+          "flex-shrink": '0', padding: '12px 16px',
+          "border-top": '1px solid var(--border-subtle)',
+          background: 'var(--surface-1)',
+        }}>
+          <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center', "margin-bottom": '10px' }}>
+            <span style={{ "font-size": '13px', "font-weight": '500', color: 'var(--text-secondary)' }}>Total</span>
+            <span class="mono" style={{ "font-size": '18px', "font-weight": '700', color: 'var(--text-primary)' }}>
+              ${cartStore.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+            </span>
+          </div>
+
+          <button style={{
+            width: '100%', padding: '12px', "border-radius": '10px',
+            background: 'var(--accent)', color: '#fff', border: 'none',
+            cursor: 'pointer', "font-size": '14px', "font-weight": '600',
+          }}>
+            Checkout ({cartStore.count} item{cartStore.count !== 1 ? 's' : ''})
+          </button>
+
+          <Show when={shops().length > 1}>
+            <div style={{ "font-size": '10px', color: 'var(--text-muted)', "text-align": 'center', "margin-top": '6px' }}>
+              Items from {shops().length} different shops
+            </div>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+export default CartPanel;
