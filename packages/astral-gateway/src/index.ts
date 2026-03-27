@@ -1,0 +1,50 @@
+import { Elysia } from "elysia";
+import { cors } from "@elysiajs/cors";
+import { config } from "./config.js";
+import { chatRoutes } from "./routes/chat.js";
+
+const app = new Elysia()
+  // ─── Global middleware ──────────────────────────────────────────────────
+  .use(
+    cors({
+      origin: config.allowedOrigins,
+      methods: ["GET", "POST", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"],
+    })
+  )
+
+  // ─── Global error handler ──────────────────────────────────────────────
+  .onError(({ error, set }) => {
+    const status = (error as any).status;
+    if (status) set.status = status;
+    if (!set.status || set.status === 200) set.status = 500;
+    return { error: error.message ?? "Internal Server Error" };
+  })
+
+  // ─── Chat routes ──────────────────────────────────────────────────────
+  .use(chatRoutes)
+
+  // ─── Health check ─────────────────────────────────────────────────────
+  .get("/health", () => ({
+    status: "ok",
+    service: "astral-gateway",
+    version: "0.1.0",
+  }))
+
+  // ─── Start ────────────────────────────────────────────────────────────
+  .listen(config.port);
+
+console.log(`
+  ╔══════════════════════════════════════════════╗
+  ║         astral-gateway v0.1.0                ║
+  ║         http://localhost:${config.port}               ║
+  ║                                              ║
+  ║  Chat:    POST /v1/chat                      ║
+  ║  Stream:  POST /v1/chat/stream               ║
+  ║  Health:  GET  /health                       ║
+  ║                                              ║
+  ║  Deploy:  astral-gateway.perseusoft.tech      ║
+  ╚══════════════════════════════════════════════╝
+`);
+
+export type App = typeof app;

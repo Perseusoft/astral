@@ -1,0 +1,88 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Hero from "../components/Hero.astro";
+import Features from "../components/Features.astro";
+import DownloadSection from "../components/DownloadSection.astro";
+import Footer from "../components/Footer.astro";
+---
+
+<BaseLayout title="Astral — The AI-Agent-Driven Browser">
+  <Navigation currentPage="home" />
+
+  <main class="pt-20">
+    <Hero />
+
+    <!-- How it works -->
+    <section class="px-6 py-16 lg:px-8">
+      <div class="mx-auto max-w-4xl reveal">
+        <div class="rounded-2xl border border-white/[0.06] bg-[#0d0a1a] p-8 font-mono text-sm overflow-x-auto relative">
+          <!-- Decorative top bar -->
+          <div class="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-[#FF7A3D]/30 to-transparent"></div>
+          <div class="flex gap-2 mb-4 pb-3 border-b border-white/[0.04]">
+            <div class="h-3 w-3 rounded-full bg-[#FF7A3D]/40"></div>
+            <div class="h-3 w-3 rounded-full bg-[#FFB84D]/40"></div>
+            <div class="h-3 w-3 rounded-full bg-[#00C9DB]/40"></div>
+          </div>
+          <p class="text-gray-500 mb-3"># How Astral works</p>
+          <p class="text-gray-300">
+            <span class="text-[#FFB84D]">User:</span> "Show me my bank balance and latest tweets"
+          </p>
+          <p class="text-gray-500 mt-4 mb-1">
+            <span class="text-[#FF7A3D]/60">↓</span> Agent Runtime detects intent
+          </p>
+          <p class="text-gray-300">
+            <span class="text-[#FF7A3D]">[mind]</span> matched 2 services: <span class="text-[#00C9DB]">orbit</span> (banking), <span class="text-[#00C9DB]">nova</span> (social)
+          </p>
+          <p class="text-gray-500 mt-1">
+            <span class="text-[#FF7A3D]/60">↓</span> UADP autodiscovery via /.well-known/uadp.json
+          </p>
+          <p class="text-gray-300">
+            <span class="text-[#FFB84D]">[auth]</span> passkey signed → UADP token valid for 3600s
+          </p>
+          <p class="text-gray-300">
+            <span class="text-[#00C9DB]">[uadp]</span> orbit → 2 accounts &middot; nova → 20 posts
+          </p>
+          <p class="text-gray-500 mt-1">
+            <span class="text-[#FF7A3D]/60">↓</span> ComponentConfig → UI rendered
+          </p>
+          <p class="text-gray-300 terminal-cursor">
+            <span class="text-[#FF7A3D]">[render]</span> 2 panels: BankAccountCard + SocialFeed
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <Features />
+    <DownloadSection />
+  </main>
+
+  <Footer />
+</BaseLayout>
+
+<!-- Scroll reveal observer -->
+<script>
+  const observer = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("visible");
+        }
+      });
+    },
+    { threshold: 0.1, rootMargin: "0px 0px -50px 0px" }
+  );
+
+  document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
+
+  // Card glow mouse tracking
+  document.querySelectorAll(".card-glow").forEach((card) => {
+    card.addEventListener("mousemove", (e) => {
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      (e.currentTarget as HTMLElement).style.setProperty("--mouse-x", x + "%");
+      (e.currentTarget as HTMLElement).style.setProperty("--mouse-y", y + "%");
+    });
+  });
+</script>

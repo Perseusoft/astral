@@ -1,0 +1,164 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+            rust_target: aarch64-apple-darwin
+            artifact_name: astral-macos-aarch64
+          - platform: macos-latest
+            args: --target x86_64-apple-darwin
+            rust_target: x86_64-apple-darwin
+            artifact_name: astral-macos-x86_64
+          - platform: ubuntu-22.04
+            args: ''
+            rust_target: ''
+            artifact_name: astral-linux
+          - platform: windows-latest
+            args: ''
+            rust_target: ''
+            artifact_name: astral-windows
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libfido2-dev \
+            libudev-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev
+
+      - run: pnpm install
+
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          args: ${{ matrix.args }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/**/*.dmg
+            apps/desktop/src-tauri/target/release/bundle/**/*.msi
+            apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
+            apps/desktop/src-tauri/target/release/bundle/**/*.deb
+            apps/desktop/src-tauri/target/*/release/bundle/**/*.dmg
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Install AWS CLI
+        run: |
+          sudo apt-get update && sudo apt-get install -y awscli
+
+      - name: Prepare and upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          echo "=== Artifacts downloaded ==="
+          find artifacts -type f | head -50
+
+          # Create version directory structure
+          DEST="astral-releases/${VERSION}"
+
+          # Upload all installers with public-read, organized by version
+          for f in $(find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" \)); do
+            filename=$(basename "$f")
+
+            # Determine platform prefix from parent artifact name
+            parent_dir=$(echo "$f" | cut -d'/' -f2)
+            case "$parent_dir" in
+              astral-macos-aarch64*) prefix="Astral_${VERSION}_aarch64" ;;
+              astral-macos-x86_64*)  prefix="Astral_${VERSION}_x86_64" ;;
+              astral-linux*)         prefix="Astral_${VERSION}_linux" ;;
+              astral-windows*)       prefix="Astral_${VERSION}_windows" ;;
+              *)                     prefix="Astral_${VERSION}" ;;
+            esac
+
+            # Get extension
+            ext="${filename##*.}"
+            dest_name="${prefix}.${ext}"
+
+            echo "Uploading: ${dest_name}"
+            aws s3 cp "$f" "s3://${R2_BUCKET}/${DEST}/${dest_name}" \
+              --endpoint-url "${R2_ENDPOINT}"
+          done
+
+          # Create a latest.json manifest
+          cat > /tmp/latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "base_url": "https://downloads.perseusoft.tech/astral-releases/${VERSION}",
+            "assets": {
+              "macos_arm": "Astral_${VERSION}_aarch64.dmg",
+              "macos_intel": "Astral_${VERSION}_x86_64.dmg",
+              "windows": "Astral_${VERSION}_windows.msi",
+              "linux_appimage": "Astral_${VERSION}_linux.AppImage",
+              "linux_deb": "Astral_${VERSION}_linux.deb"
+            }
+          }
+          EOF
+
+          # Upload latest.json at root and versioned path
+          aws s3 cp /tmp/latest.json "s3://${R2_BUCKET}/astral-releases/latest.json" \
+            --endpoint-url "${R2_ENDPOINT}" \
+            --content-type "application/json"
+
+          aws s3 cp /tmp/latest.json "s3://${R2_BUCKET}/${DEST}/latest.json" \
+            --endpoint-url "${R2_ENDPOINT}" \
+            --content-type "application/json"
+
+          echo "=== Upload complete ==="
+          echo "Downloads at: https://downloads.perseusoft.tech/astral-releases/${VERSION}/"

@@ -1,0 +1,9 @@
+services:
+  astral-landing:
+    build:
+      context: ../../
+      dockerfile: apps/landing/Dockerfile
+    ports:
+      - "58420:58420"
+    restart: unless-stopped
+    container_name: astral-landing

@@ -1,0 +1,195 @@
+import { createSignal, For, onMount, Show } from "solid-js";
+
+interface Message {
+  role: "user" | "assistant";
+  content: string;
+}
+
+const GATEWAY_URL = import.meta.env.PUBLIC_GATEWAY_URL ?? "https://astral-gateway.perseusoft.tech";
+
+const SUGGESTIONS = [
+  "What is UADP?",
+  "How do passkeys work in Astral?",
+  "What services are available?",
+  "How do I install Astral?",
+  "What is the agent runtime?",
+  "How does autodiscovery work?",
+];
+
+export default function ChatPlayground() {
+  const [messages, setMessages] = createSignal<Message[]>([]);
+  const [input, setInput] = createSignal("");
+  const [loading, setLoading] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+  const [showSuggestions, setShowSuggestions] = createSignal(true);
+  let chatEnd: HTMLDivElement | undefined;
+
+  onMount(() => {
+    setMessages([
+      {
+        role: "assistant",
+        content:
+          "Welcome to the Astral Playground! Ask me anything about Astral, the UADP protocol, or how to get started.",
+      },
+    ]);
+  });
+
+  function scrollToBottom() {
+    setTimeout(() => chatEnd?.scrollIntoView({ behavior: "smooth" }), 50);
+  }
+
+  async function send(text: string) {
+    if (!text.trim() || loading()) return;
+
+    setInput("");
+    setError(null);
+    setShowSuggestions(false);
+    const userMsg: Message = { role: "user", content: text.trim() };
+    setMessages((prev) => [...prev, userMsg]);
+    setLoading(true);
+    scrollToBottom();
+
+    try {
+      const history = messages()
+        .filter((m) => m.role !== "assistant" || messages().indexOf(m) > 0)
+        .concat(userMsg)
+        .slice(-20);
+
+      const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: history }),
+      });
+
+      if (res.status === 422) {
+        const data = (await res.json()) as any;
+        setMessages((prev) => [...prev, { role: "assistant", content: data.message }]);
+        return;
+      }
+
+      if (res.status === 429) {
+        setError("Rate limit reached. Please wait a moment before trying again.");
+        return;
+      }
+
+      if (!res.ok) {
+        setError(`Request failed (${res.status})`);
+        return;
+      }
+
+      const data = (await res.json()) as any;
+      setMessages((prev) => [...prev, { role: "assistant", content: data.content }]);
+    } catch (e: any) {
+      setError(e.message ?? "Failed to connect to gateway");
+    } finally {
+      setLoading(false);
+      scrollToBottom();
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send(input());
+    }
+  }
+
+  return (
+    <div class="flex flex-col h-[600px] max-w-3xl mx-auto rounded-2xl border border-white/[0.06] bg-[#0d0a1a] overflow-hidden shadow-2xl shadow-black/30">
+      {/* Header */}
+      <div class="flex items-center gap-3 border-b border-white/[0.06] px-5 py-3 bg-[#0a0a14]">
+        <img src="/logo-icon-flat.svg" alt="" class="h-5 w-5" />
+        <span class="text-sm font-semibold bg-gradient-to-r from-[#FFB84D] to-[#FF7A3D] bg-clip-text text-transparent">
+          Astral Assistant
+        </span>
+        <div class="ml-auto flex items-center gap-2">
+          <span class="h-2 w-2 rounded-full bg-[#00C9DB] animate-pulse" />
+          <span class="text-xs text-gray-500">UADP Playground</span>
+        </div>
+      </div>
+
+      {/* Messages */}
+      <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <For each={messages()}>
+          {(msg) => (
+            <div class={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+              <div
+                class={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  msg.role === "user"
+                    ? "bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] text-[#0a0a14] font-medium rounded-br-md"
+                    : "bg-white/[0.04] text-gray-300 border border-white/[0.06] rounded-bl-md"
+                }`}
+              >
+                {msg.content}
+              </div>
+            </div>
+          )}
+        </For>
+
+        {/* Suggestions */}
+        <Show when={showSuggestions() && !loading()}>
+          <div class="pt-2">
+            <p class="text-xs text-gray-500 mb-2">Try asking:</p>
+            <div class="flex flex-wrap gap-2">
+              <For each={SUGGESTIONS}>
+                {(q) => (
+                  <button
+                    class="rounded-full border border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5 text-xs text-gray-400 transition hover:border-[#FF7A3D]/25 hover:text-[#FFB84D] hover:bg-[#FF7A3D]/5"
+                    onClick={() => send(q)}
+                  >
+                    {q}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+
+        <Show when={loading()}>
+          <div class="flex justify-start">
+            <div class="bg-white/[0.04] border border-white/[0.06] rounded-2xl rounded-bl-md px-4 py-3 text-sm">
+              <span class="inline-flex gap-1 text-[#FFB84D]">
+                <span class="animate-bounce" style="animation-delay: 0ms">.</span>
+                <span class="animate-bounce" style="animation-delay: 150ms">.</span>
+                <span class="animate-bounce" style="animation-delay: 300ms">.</span>
+              </span>
+            </div>
+          </div>
+        </Show>
+
+        <Show when={error()}>
+          <div class="text-center text-sm text-[#FF7A3D] bg-[#FF7A3D]/10 border border-[#FF7A3D]/20 rounded-xl px-4 py-2">
+            {error()}
+          </div>
+        </Show>
+
+        <div ref={chatEnd} />
+      </div>
+
+      {/* Input */}
+      <div class="border-t border-white/[0.06] px-4 py-3 bg-[#0a0a14]">
+        <div class="flex items-center gap-3">
+          <input
+            type="text"
+            value={input()}
+            onInput={(e) => setInput(e.currentTarget.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Ask about Astral or UADP..."
+            disabled={loading()}
+            class="flex-1 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-2.5 text-sm text-white placeholder-gray-500 outline-none transition focus:border-[#FF7A3D]/40 focus:ring-1 focus:ring-[#FF7A3D]/20 disabled:opacity-50"
+          />
+          <button
+            onClick={() => send(input())}
+            disabled={loading() || !input().trim()}
+            class="rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-5 py-2.5 text-sm font-semibold text-[#0a0a14] transition hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            Send
+          </button>
+        </div>
+        <p class="mt-2 text-center text-xs text-gray-500">
+          This assistant only answers questions about Astral and the UADP protocol.
+        </p>
+      </div>
+    </div>
+  );
+}

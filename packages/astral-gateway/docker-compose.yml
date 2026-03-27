@@ -1,0 +1,13 @@
+services:
+  astral-gateway:
+    build:
+      context: ../../
+      dockerfile: packages/astral-gateway/Dockerfile
+    ports:
+      - "47893:47893"
+    env_file:
+      - .env
+    environment:
+      - GATEWAY_PORT=47893
+    restart: unless-stopped
+    container_name: astral-gateway

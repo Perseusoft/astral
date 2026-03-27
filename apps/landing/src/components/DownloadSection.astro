@@ -1,0 +1,96 @@
+---
+import { getLatestRelease } from "../lib/releases";
+
+const release = await getLatestRelease();
+
+const platforms = [
+  {
+    name: "macOS",
+    sub: "Apple Silicon",
+    icon: `<svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>`,
+    download: release?.macosArm,
+    ext: ".dmg",
+  },
+  {
+    name: "macOS",
+    sub: "Intel",
+    icon: `<svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>`,
+    download: release?.macosIntel,
+    ext: ".dmg",
+  },
+  {
+    name: "Windows",
+    sub: "x64",
+    icon: `<svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M3 12V6.75l6-1.32v6.48L3 12zm6.73-.07l8.27-.9V3.31l-8.27 1.33v7.29zM18 12.25l-8.27.83v7.02l8.27 1.39V12.25zM9 13.11l-6 .78v5.36l6 .85v-6.99z"/></svg>`,
+    download: release?.windows,
+    ext: ".msi",
+  },
+  {
+    name: "Linux",
+    sub: "AppImage",
+    icon: `<svg class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8 2h8l4 6v8l-4 6H8l-4-6V8l4-6z"/><circle cx="12" cy="12" r="3"/></svg>`,
+    download: release?.linuxAppImage,
+    ext: ".AppImage",
+  },
+  {
+    name: "Linux",
+    sub: "Debian/Ubuntu",
+    icon: `<svg class="h-8 w-8" viewBox="0 0 24 24" fill="currentColor"><path d="M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 4.807-3.17 6.298-.076 1.092-.3 1.953-1.05 3.02-.885 1.051-2.127 2.75-2.716 4.521-.278.832-.41 1.684-.287 2.489a.424.424 0 00-.11.135c-.26.268-.45.6-.663.839-.199.199-.485.267-.797.4-.313.136-.658.269-.864.68-.09.189-.136.394-.132.602 0 .199.027.4.055.536.058.399.116.728.04.97-.249.68-.28 1.145-.106 1.484.174.334.535.47.94.601.81.2 1.91.135 2.774.6.926.466 1.866.67 2.616.47.526-.116.97-.464 1.208-.946.587-.003 1.23-.269 2.26-.334.699-.058 1.574.267 2.577.2.025.134.063.198.114.333l.003.003c.391.778 1.113 1.368 1.884 1.43.39.033.77-.396 1.04-.326.45.116.916.035 1.34-.287.423-.321.672-.748.725-1.205.21-.18.315-.396.315-.597.015-.199-.063-.396-.115-.469-.053-.066-.14-.27-.14-.27-.528-.933-.853-1.467-.614-2.163.165-.064.32-.12.466-.195.147-.075.282-.15.405-.239.074-.046.138-.088.195-.124.096.024.192.037.288.04.15 0 .304-.022.454-.065.293.062.6.055.89-.028.399-.115.699-.396.824-.731.024-.047.044-.096.06-.15.097-.153.162-.315.19-.483.056-.35-.017-.714-.191-.995a2.25 2.25 0 00-.191-.334c.01-.046.014-.092.011-.128-.038-.308-.206-.628-.47-.849-.145-.122-.327-.23-.514-.3l-.003-.003c-.098-.062-.197-.118-.3-.173l-.013-.012c-.078-.064-.17-.164-.258-.254a3.347 3.347 0 01-.49-.615c-.18-.29-.397-.53-.613-.675z"/></svg>`,
+    download: release?.linuxDeb,
+    ext: ".deb",
+  },
+];
+---
+
+<section id="download" class="relative px-6 py-24 lg:px-8">
+  <!-- Background glow -->
+  <div class="absolute inset-0 -z-10">
+    <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-[400px] w-[600px] rounded-full bg-[#FF7A3D]/5 blur-[120px]"></div>
+  </div>
+
+  <div class="mx-auto max-w-4xl text-center reveal">
+    <h2 class="text-3xl font-bold sm:text-4xl">
+      Download <span class="bg-gradient-to-r from-[#FFB84D] to-[#FF7A3D] bg-clip-text text-transparent">Astral</span>
+    </h2>
+    <p class="mt-4 text-gray-400">
+      {release
+        ? `Version ${release.version} — ${release.date}`
+        : "Pre-alpha — installers coming soon"}
+    </p>
+
+    <div class="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {platforms.map((p) => (
+        <div class="flex flex-col justify-between min-h-[120px] rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5 text-left overflow-hidden transition hover:border-[#FF7A3D]/20 hover:bg-[#FF7A3D]/[0.02]">
+          <div class="flex items-center gap-3 mb-4">
+            <div class="text-[#FFB84D]/80 shrink-0">
+              <Fragment set:html={p.icon} />
+            </div>
+            <div class="min-w-0">
+              <h3 class="font-semibold text-white text-sm truncate">{p.name}</h3>
+              <span class="text-xs text-gray-500 truncate block">{p.sub}</span>
+            </div>
+          </div>
+          {p.download ? (
+            <a
+              href={p.download.url}
+              class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-4 py-2.5 text-sm font-medium text-[#0a0a14] transition hover:opacity-90 shrink-0"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" />
+              </svg>
+              Download {p.ext}
+            </a>
+          ) : (
+            <span class="inline-flex w-full items-center justify-center rounded-xl border border-white/[0.06] px-4 py-2.5 text-sm text-gray-600 shrink-0 whitespace-nowrap">
+              Coming soon
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+
+    <p class="mt-8 text-sm text-gray-500">
+      Distributed by PerseuSoft. Source code is not publicly available.
+    </p>
+  </div>
+</section>
