@@ -22,11 +22,16 @@ const InputBar: Component = () => {
     [['email', 'emails', 'mail', 'inbox'], 'echo', '/uadp/v1/search'],
     [['news', 'article', 'blog', 'blogs'], 'herald', '/uadp/v1/search'],
   ];
+  const UADP_BASE = import.meta.env.VITE_UADP_BASE_URL || '';
   const PORTS: Record<string, number> = {
     nova: 4001, pulse: 4002, orbit: 4003, zinc: 4004, market: 4005,
     stream: 4006, echo: 4007, herald: 4008, lyra: 4009, vortex: 4010,
     beacon: 4011, compass: 4012, flame: 4013, atlas: 4014,
   };
+  function svcUrl(svcId: string, path: string): string {
+    if (UADP_BASE) return `${UADP_BASE}/${svcId}${path}`;
+    return `http://localhost:${PORTS[svcId]}${path}`;
+  }
   const STOP = new Set(['i','want','to','see','show','shoe','me','my','the','a','an','about','and','or','but','in','on','for','with','from','of','at','tell','give','get','find','search','look','watch','buy','is','are','was','be','have','has','do','does','not','im','can','need','think','know','videos','video','tweets','tweet','posts','news','blogs','blog','savings','balance','account','products','new','some','really','just','also','maybe','one','please','let','make']);
 
   async function browserProcess(content: string) {
@@ -55,27 +60,26 @@ const InputBar: Component = () => {
     agentStatus.setFetching();
 
     const results = await Promise.all(services.map(async (svc) => {
-      const port = PORTS[svc.id];
-      if (!port) return null;
+      if (!PORTS[svc.id] && !UADP_BASE) return null;
       const words = query.split(' ').filter(w => w.length > 2);
       const queries = [query, ...words.slice(0, words.length - 1).map((_, i) => words.slice(0, words.length - i).join('+'))];
       for (const w of words) { if (!queries.includes(w)) queries.push(w); }
       if (svc.ep.includes('search') && query) {
         for (const q of queries) {
           try {
-            const resp = await fetch(`http://localhost:${port}${svc.ep}?q=${q.replace(/ /g, '+')}`, { headers: { 'Authorization': 'Bearer dev-token' } });
+            const resp = await fetch(`${svcUrl(svc.id, svc.ep)}?q=${q.replace(/ /g, '+')}`, { headers: { 'Authorization': 'Bearer dev-token' } });
             const data = await resp.json();
             if (Array.isArray(data?.items) && data.items.length > 0) return { id: svc.id, data };
           } catch {}
         }
       }
       try {
-        const resp = await fetch(`http://localhost:${port}${svc.ep}`, { headers: { 'Authorization': 'Bearer dev-token' } });
+        const resp = await fetch(svcUrl(svc.id, svc.ep), { headers: { 'Authorization': 'Bearer dev-token' } });
         const data = await resp.json();
         if (data && (data.items?.length > 0 || data.type)) return { id: svc.id, data };
       } catch {}
       try {
-        const resp = await fetch(`http://localhost:${port}/uadp/v1/feed`, { headers: { 'Authorization': 'Bearer dev-token' } });
+        const resp = await fetch(svcUrl(svc.id, '/uadp/v1/feed'), { headers: { 'Authorization': 'Bearer dev-token' } });
         return { id: svc.id, data: await resp.json() };
       } catch { return null; }
     }));

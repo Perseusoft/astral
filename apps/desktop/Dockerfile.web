@@ -13,6 +13,9 @@ RUN pnpm install --frozen-lockfile --filter @astral/desktop...
 
 COPY apps/desktop/ apps/desktop/
 COPY packages/ packages/
+
+# Production env vars baked into the build
+ENV VITE_UADP_BASE_URL=https://uadp.perseusoft.tech
 RUN cd apps/desktop && pnpm build
 
 FROM nginx:alpine

@@ -20,8 +20,9 @@ export const config = {
     anonymous: 5,
   },
 
-  /** CORS allowed origins. */
+  /** CORS allowed origins. Tauri apps use tauri://localhost or https://tauri.localhost */
   allowedOrigins: (process.env.GATEWAY_ALLOWED_ORIGINS ?? "http://localhost:1420,http://localhost:4321")
     .split(",")
-    .map((o) => o.trim()),
+    .map((o) => o.trim())
+    .concat(["tauri://localhost", "https://tauri.localhost"]),
 } as const;
