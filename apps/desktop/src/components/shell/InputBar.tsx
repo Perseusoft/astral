@@ -51,8 +51,7 @@ const InputBar: Component = () => {
       .join(' ');
 
     if (services.length === 0) {
-      chatStore.addMessage('assistant', `I can help with videos (Stream), tweets (Nova), banking (Orbit), products (Market), music (Lyra), emails (Echo), news (Herald). What would you like?`);
-      setProcessing(false); agentStatus.setIdle();
+      // No UADP services matched — gateway handles the chat response
       return;
     }
     const msgId = chatStore.messages[chatStore.messages.length - 1]?.id;
@@ -89,8 +88,47 @@ const InputBar: Component = () => {
     const summary = count > 0
       ? `Found data from ${results.filter(r => r).map(r => r!.id).join(', ')}.`
       : 'No results found.';
-    if (msgId) chatStore.updateMessage(msgId, summary);
-    setProcessing(false); agentStatus.setIdle();
+    if (msgId && count > 0) chatStore.updateMessage(msgId, summary);
+  }
+
+  const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || 'https://astral-gateway.perseusoft.tech';
+  const isTauri = () => !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
+
+  /** Web-only: send chat to the gateway LLM and fetch UADP data in parallel. */
+  async function webProcess(content: string) {
+    const msgId = chatStore.messages[chatStore.messages.length - 1]?.id;
+
+    // Chat via gateway + UADP data fetch in parallel
+    const chatPromise = (async () => {
+      try {
+        agentStatus.setStreaming();
+        const history = chatStore.messages
+          .filter(m => m.content)
+          .map(m => ({ role: m.role, content: m.content }))
+          .slice(-20);
+        const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messages: history }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (msgId) chatStore.updateMessage(msgId, data.content || 'No response.');
+        } else if (res.status === 422) {
+          const data = await res.json();
+          if (msgId) chatStore.updateMessage(msgId, data.message);
+        } else {
+          if (msgId) chatStore.updateMessage(msgId, `Gateway error (${res.status})`);
+        }
+      } catch (e) {
+        if (msgId) chatStore.updateMessage(msgId, `Could not reach gateway: ${e}`);
+      }
+    })();
+
+    // Also try to fetch UADP data (non-blocking)
+    const dataPromise = browserProcess(content);
+
+    await Promise.all([chatPromise, dataPromise]);
   }
 
   async function handleSubmit() {
@@ -102,10 +140,10 @@ const InputBar: Component = () => {
     chatStore.addMessage('user', content);
     chatStore.addMessage('assistant', '');
     try {
-      if ((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__) {
+      if (isTauri()) {
         await invoke('agent_send_text', { content, agentId: 'default' });
       } else {
-        await browserProcess(content);
+        await webProcess(content);
         return;
       }
     } catch (e) {
