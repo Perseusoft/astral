@@ -83,7 +83,7 @@ impl UadpClient {
     /// Fetch data from a native UADP endpoint.
     async fn fetch_native(
         &self,
-        service: &str,
+        _service: &str,
         action: &str,
         params: Value,
         manifest: &Manifest,

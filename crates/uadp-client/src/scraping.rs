@@ -28,6 +28,7 @@ pub enum ScrapingError {
 /// In production, this loads YAML rules from `adapters/<service>.yaml` and uses
 /// them to navigate and extract structured data. For M1, this returns placeholder data.
 pub struct ScrapingAdapter {
+    #[allow(dead_code)]
     http: reqwest::Client,
 }
 
