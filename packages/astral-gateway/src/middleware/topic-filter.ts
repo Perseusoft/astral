@@ -11,14 +11,28 @@ const OFF_TOPIC_PATTERNS = [
 
 /** Keywords that confirm the request is about Astral/UADP. */
 const ON_TOPIC_KEYWORDS = [
+  // Astral/UADP core
   "astral", "uadp", "browser", "agent", "agentic",
   "service", "manifest", "protocol", "cosmos", "sentinel",
   "passkey", "component", "render", "discovery",
+  // Service names
   "nova", "pulse", "orbit", "zinc", "market", "stream",
   "echo", "herald", "lyra", "vortex", "beacon", "compass",
   "flame", "atlas", "download", "install", "gateway",
   "tauri", "webauthn", "ipc", "playground",
   "perseusoft", "configurar", "instalar", "descargar",
+  // Data queries (users searching for content via services)
+  "video", "videos", "tweet", "tweets", "post", "posts",
+  "bank", "balance", "account", "transaction", "transfer",
+  "product", "products", "shop", "shopping", "price", "buy",
+  "music", "song", "songs", "playlist", "album",
+  "email", "emails", "mail", "inbox", "correo",
+  "news", "article", "blog", "blogs", "noticias",
+  "photo", "photos", "reel", "reels", "stories",
+  "map", "maps", "directions", "food", "delivery",
+  "calendar", "event", "travel", "flight",
+  "watch", "search", "find", "show", "muestra", "busca",
+  "ver", "mostrar", "dame", "quiero",
 ];
 
 /**
