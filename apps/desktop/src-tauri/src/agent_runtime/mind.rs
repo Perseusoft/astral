@@ -135,14 +135,28 @@ impl ServiceRegistry {
     }
 }
 
-// ─── Cosmos bootstrap (known local services) ───────────────────────────────
+// ─── UADP service bootstrap ─────────────────────────────────────────────────
 
-const COSMOS_PORTS: &[(&str, u16)] = &[
+/// Known UADP services. In dev mode, connects to localhost ports.
+/// In production, connects to UADP_BASE_URL (e.g. https://uadp.perseusoft.tech).
+const COSMOS_SERVICES: &[(&str, u16)] = &[
     ("nova", 4001), ("pulse", 4002), ("orbit", 4003), ("zinc", 4004),
     ("market", 4005), ("stream", 4006), ("echo", 4007), ("herald", 4008),
     ("lyra", 4009), ("vortex", 4010), ("beacon", 4011), ("compass", 4012),
     ("flame", 4013), ("atlas", 4014),
 ];
+
+/// Returns the base URL for a service. Uses UADP_BASE_URL env if set,
+/// otherwise falls back to localhost:port for local dev.
+fn service_base_url(id: &str, port: u16) -> String {
+    if let Ok(base) = std::env::var("UADP_BASE_URL") {
+        // Production: https://uadp.perseusoft.tech/nova
+        format!("{}/{}", base.trim_end_matches('/'), id)
+    } else {
+        // Dev: http://localhost:4001
+        format!("http://localhost:{}", port)
+    }
+}
 
 /// Fallback keywords per category (used when manifest doesn't have key_concepts).
 fn category_keywords(category: &str) -> Vec<String> {
@@ -452,10 +466,10 @@ impl AstralMind {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(800)).build().unwrap();
 
-        let futs: Vec<_> = COSMOS_PORTS.iter().map(|&(id, port)| {
+        let futs: Vec<_> = COSMOS_SERVICES.iter().map(|&(id, port)| {
             let c = client.clone();
             async move {
-                let base_url = format!("http://localhost:{}", port);
+                let base_url = service_base_url(id, port);
                 let url = format!("{}/.well-known/uadp.json", base_url);
                 let resp = c.get(&url).send().await.ok()?;
                 let manifest: serde_json::Value = resp.json().await.ok()?;

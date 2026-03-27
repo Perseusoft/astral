@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use crate::agent_runtime::intent::{Action, ActionType};
 use super::ActionResult;
 
-/// Port mapping for Cosmos services.
-fn cosmos_ports() -> HashMap<&'static str, u16> {
+/// Port mapping for UADP services (used for local dev fallback).
+fn service_ports() -> HashMap<&'static str, u16> {
     let mut m = HashMap::new();
     m.insert("nova", 4001);
     m.insert("pulse", 4002);
@@ -24,6 +24,15 @@ fn cosmos_ports() -> HashMap<&'static str, u16> {
     m.insert("flame", 4013);
     m.insert("atlas", 4014);
     m
+}
+
+/// Returns base URL for a service. Uses UADP_BASE_URL for production.
+fn service_base_url(id: &str, port: u16) -> String {
+    if let Ok(base) = std::env::var("UADP_BASE_URL") {
+        format!("{}/{}", base.trim_end_matches('/'), id)
+    } else {
+        format!("http://localhost:{}", port)
+    }
 }
 
 /// Executes actions from an [`IntentPlan`] against UADP/Cosmos services.
@@ -52,7 +61,7 @@ impl ActionExecutor {
         match action.action_type {
             ActionType::UadpCall => {
                 let service_id = action.service_id.clone().unwrap_or_else(|| "unknown".into());
-                let ports = cosmos_ports();
+                let ports = service_ports();
 
                 let port = match ports.get(service_id.as_str()) {
                     Some(p) => *p,
@@ -66,9 +75,10 @@ impl ActionExecutor {
                     }
                 };
 
-                // Build URL from service port + endpoint path
+                // Build URL from service base + endpoint path
                 let endpoint = action.action_name.clone();
-                let url = format!("http://localhost:{}{}", port, &endpoint);
+                let base = service_base_url(&service_id, port);
+                let url = format!("{}{}", base, &endpoint);
 
                 // Get method from params or default to GET
                 let method = action.params.get("method")
