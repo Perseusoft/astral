@@ -16,7 +16,7 @@ const App: Component = () => {
       background: 'var(--bg)', color: 'var(--text-primary)',
     }}>
       {/* Single unified top bar — logo + presence + controls */}
-      <Topbar />
+      <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 
       {/* Middle: Canvas + Chat sidebar */}
       <div style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>

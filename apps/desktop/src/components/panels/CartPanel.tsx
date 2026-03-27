@@ -79,7 +79,7 @@ const CartPanel: Component = () => {
           {/* Group by shop */}
           <For each={shops()}>
             {(shop) => {
-              const shopColor = () => SVC_COLORS[shop.serviceId] || '#7F77DD';
+              const shopColor = () => SVC_COLORS[shop.serviceId] || '#FF7A3D';
               return (
                 <div style={{ "margin-bottom": '16px' }}>
                   {/* Shop header */}

@@ -12,7 +12,7 @@ const PresenceStrip: Component = () => {
       "align-items": 'center',
       "justify-content": 'space-between',
       padding: '0 16px 0 12px',
-      background: isActive() ? 'rgba(127,119,221,0.04)' : 'var(--bg)',
+      background: isActive() ? 'rgba(255,122,61,0.04)' : 'var(--bg)',
       "border-bottom": '1px solid var(--border-subtle)',
       transition: 'background 0.3s ease',
     }}>
@@ -21,7 +21,7 @@ const PresenceStrip: Component = () => {
         <div style={{ width: '18px', height: '18px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
           <div style={{
             position: 'absolute', inset: '0', "border-radius": '50%',
-            border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(127,119,221,0.3)',
+            border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(255,122,61,0.3)',
             transition: 'border-color 0.3s ease',
           }} />
           <div

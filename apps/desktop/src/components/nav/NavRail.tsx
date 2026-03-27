@@ -26,12 +26,22 @@ const NavRail: Component = () => {
       class="w-14 shrink-0 flex flex-col items-center py-3 gap-1 overflow-hidden"
       style={{ background: 'var(--c-surface)', "border-right": '1px solid var(--c-edge)' }}
     >
-      {/* Logo */}
+      {/* Brand logo */}
       <div
         class="w-9 h-9 rounded-lg flex items-center justify-center mb-3"
-        style={{ background: 'rgba(240,192,64,0.12)' }}
+        style={{ background: 'rgba(255,122,61,0.12)' }}
       >
-        <span class="mono font-bold text-sm" style={{ color: 'var(--c-accent)' }}>A</span>
+        <svg viewBox="0 0 64 64" width="20" height="20">
+          <defs>
+            <linearGradient id="nav-a-grad" x1="0.5" y1="1" x2="0.5" y2="0">
+              <stop offset="0" stop-color="#FFB84D"/>
+              <stop offset="0.5" stop-color="#FF7A3D"/>
+              <stop offset="1" stop-color="#00C9DB"/>
+            </linearGradient>
+          </defs>
+          <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#nav-a-grad)"/>
+          <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
+        </svg>
       </div>
 
       {/* Services */}

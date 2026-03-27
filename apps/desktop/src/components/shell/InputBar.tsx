@@ -133,7 +133,7 @@ const InputBar: Component = () => {
         width: isActive() ? '500px' : '300px',
         height: isActive() ? '60px' : '30px',
         transform: 'translate(-50%, -50%)',
-        background: `radial-gradient(ellipse, ${isActive() ? 'rgba(127,119,221,0.15)' : 'rgba(127,119,221,0.05)'}, transparent 70%)`,
+        background: `radial-gradient(ellipse, ${isActive() ? 'rgba(255,122,61,0.15)' : 'rgba(255,122,61,0.05)'}, transparent 70%)`,
         "border-radius": '50%',
         "pointer-events": 'none',
         transition: 'all 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
@@ -155,9 +155,9 @@ const InputBar: Component = () => {
           padding: '0 6px 0 18px',
           "border-radius": '22px',
           background: focused() ? 'rgba(255,255,255,0.07)' : hovered() ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.03)',
-          border: `1px solid ${focused() ? 'rgba(127,119,221,0.4)' : hovered() ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.08)'}`,
+          border: `1px solid ${focused() ? 'rgba(255,122,61,0.4)' : hovered() ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.08)'}`,
           "box-shadow": focused()
-            ? '0 0 0 3px rgba(127,119,221,0.1), 0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.05)'
+            ? '0 0 0 3px rgba(255,122,61,0.1), 0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.05)'
             : hovered()
             ? '0 4px 16px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.03)'
             : '0 2px 8px rgba(0,0,0,0.15)',
@@ -174,8 +174,16 @@ const InputBar: Component = () => {
           transition: 'opacity 0.3s ease',
         }}>
           <Show when={processing()} fallback={
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5">
-              <path d="M12 2L13.09 8.26L18 6L14.74 10.91L21 12L14.74 13.09L18 18L13.09 15.74L12 22L10.91 15.74L6 18L9.26 13.09L3 12L9.26 10.91L6 6L10.91 8.26Z" />
+            <svg viewBox="0 0 64 64" width="16" height="16">
+              <defs>
+                <linearGradient id="input-a-grad" x1="0.5" y1="1" x2="0.5" y2="0">
+                  <stop offset="0" stop-color="#FFB84D"/>
+                  <stop offset="0.5" stop-color="#FF7A3D"/>
+                  <stop offset="1" stop-color="#00C9DB"/>
+                </linearGradient>
+              </defs>
+              <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#input-a-grad)"/>
+              <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
             </svg>
           }>
             <div class="animate-orb" style={{ width: '10px', height: '10px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -215,7 +223,7 @@ const InputBar: Component = () => {
             color: 'var(--text-muted)', cursor: 'pointer',
             transition: 'all 0.2s ease',
           }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'rgba(127,119,221,0.1)'; }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'rgba(255,122,61,0.1)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.background = 'transparent'; }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -238,7 +246,7 @@ const InputBar: Component = () => {
               border: hasText() ? 'none' : '1px solid var(--border-subtle)',
               transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
               transform: hasText() ? 'scale(1)' : 'scale(0.9)',
-              "box-shadow": hasText() ? '0 2px 8px rgba(127,119,221,0.4)' : 'none',
+              "box-shadow": hasText() ? '0 2px 8px rgba(255,122,61,0.4)' : 'none',
             }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

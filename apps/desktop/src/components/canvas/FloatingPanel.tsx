@@ -24,7 +24,7 @@ const FloatingPanel: Component<Props> = (props) => {
   let savedPos = { x: 0, y: 0, w: 0, h: 0 };
   let searchRef: HTMLInputElement | undefined;
 
-  const color = () => SVC[props.panel.serviceId] || '#7F77DD';
+  const color = () => SVC[props.panel.serviceId] || '#FF7A3D';
 
   // Filter items by search query
   const filteredItems = createMemo(() => {
@@ -125,7 +125,7 @@ const FloatingPanel: Component<Props> = (props) => {
       width: `${props.panel.width}px`,
       height: props.panel.minimized ? '36px' : `${props.panel.height}px`,
       "z-index": props.panel.zIndex,
-      background: '#080810', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
+      background: '#0a0a14', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',

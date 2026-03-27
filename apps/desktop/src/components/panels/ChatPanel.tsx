@@ -118,6 +118,7 @@ const ChatPanel: Component<Props> = (props) => {
       "flex-direction": 'column',
       background: 'var(--bg)',
       "border-left": '1px solid var(--border-subtle)',
+      animation: 'chat-slide-in 300ms cubic-bezier(0.22, 1, 0.36, 1)',
     }}>
       {/* Header */}
       <div style={{
@@ -210,19 +211,19 @@ const ChatPanel: Component<Props> = (props) => {
                       "word-break": 'break-word',
                       "white-space": 'pre-wrap',
                       background: isUser
-                        ? 'rgba(127,119,221,0.12)'
+                        ? 'rgba(255,122,61,0.12)'
                         : isStreaming()
                         ? 'rgba(255,255,255,0.05)'
                         : 'var(--surface-1)',
                       color: isUser ? 'var(--text-primary)' : 'var(--text-secondary)',
                       border: isUser
-                        ? '1px solid rgba(127,119,221,0.2)'
+                        ? '1px solid rgba(255,122,61,0.2)'
                         : isStreaming()
-                        ? '1px solid rgba(127,119,221,0.15)'
+                        ? '1px solid rgba(255,122,61,0.15)'
                         : '1px solid var(--border-subtle)',
                       "border-radius": isUser ? '12px 12px 2px 12px' : '2px 12px 12px 12px',
                       "box-shadow": isStreaming()
-                        ? '0 0 12px rgba(127,119,221,0.08)'
+                        ? '0 0 12px rgba(255,122,61,0.08)'
                         : '0 1px 3px rgba(0,0,0,0.1)',
                       transition: 'border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease',
                     }}

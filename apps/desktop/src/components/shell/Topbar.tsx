@@ -4,7 +4,12 @@ import { theme, toggleTheme } from '../../store/theme';
 import { agentStatus } from '../../store/agent-status';
 import { cartStore } from '../../store/cart';
 
-const Topbar: Component = () => {
+interface Props {
+  chatHidden: boolean;
+  onShowChat: () => void;
+}
+
+const Topbar: Component<Props> = (props) => {
   const isActive = () => agentStatus.status !== 'idle';
 
   return (
@@ -12,15 +17,25 @@ const Topbar: Component = () => {
       height: '40px', "flex-shrink": '0',
       display: 'flex', "align-items": 'center', "justify-content": 'space-between',
       padding: '0 12px 0 12px',
-      background: isActive() ? 'rgba(127,119,221,0.03)' : 'var(--bg)',
+      background: isActive() ? 'rgba(255,122,61,0.03)' : 'var(--bg)',
       "border-bottom": '1px solid var(--border-subtle)',
       transition: 'background 0.3s ease',
     }}>
       {/* Left: Logo + Orb + Status */}
       <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
-        {/* Logo */}
-        <div style={{ width: '22px', height: '22px', "border-radius": '6px', background: 'var(--accent-bg)', display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
-          <span class="mono" style={{ "font-size": '10px', "font-weight": 'bold', color: 'var(--accent)' }}>A</span>
+        {/* Astral brand logo */}
+        <div style={{ width: '24px', height: '24px', "border-radius": '6px', background: 'var(--accent-bg)', display: 'flex', "align-items": 'center', "justify-content": 'center', padding: '3px' }}>
+          <svg viewBox="0 0 64 64" width="16" height="16">
+            <defs>
+              <linearGradient id="a-grad-tb" x1="0.5" y1="1" x2="0.5" y2="0">
+                <stop offset="0" stop-color="#FFB84D"/>
+                <stop offset="0.5" stop-color="#FF7A3D"/>
+                <stop offset="1" stop-color="#00C9DB"/>
+              </linearGradient>
+            </defs>
+            <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#a-grad-tb)"/>
+            <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
+          </svg>
         </div>
 
         <div style={{ width: '1px', height: '14px', background: 'var(--border-subtle)' }} />
@@ -29,7 +44,7 @@ const Topbar: Component = () => {
         <div style={{ width: '16px', height: '16px', position: 'relative', display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
           <div style={{
             position: 'absolute', inset: '0', "border-radius": '50%',
-            border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(127,119,221,0.25)',
+            border: isActive() ? '1.5px solid var(--accent)' : '1.5px solid rgba(255,122,61,0.25)',
             transition: 'border-color 0.3s ease',
           }} />
           <div
@@ -54,8 +69,28 @@ const Topbar: Component = () => {
         </Show>
       </div>
 
-      {/* Right: cart + theme toggle + settings */}
+      {/* Right: chat toggle + cart + theme toggle + settings */}
       <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
+        {/* Show chat button (only when hidden) */}
+        <Show when={props.chatHidden}>
+          <button
+            onClick={props.onShowChat}
+            style={{
+              width: '28px', height: '28px', "border-radius": '6px',
+              display: 'flex', "align-items": 'center', "justify-content": 'center',
+              background: 'rgba(255,122,61,0.1)', border: '1px solid rgba(255,122,61,0.2)',
+              cursor: 'pointer', color: 'var(--accent)',
+              transition: 'all 150ms',
+              animation: 'fadeIn 0.3s ease',
+            }}
+            title="Show chat"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+            </svg>
+          </button>
+        </Show>
+
         {/* Cart button */}
         <button
           onClick={() => cartStore.toggleCart()}
