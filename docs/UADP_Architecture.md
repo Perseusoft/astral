@@ -192,44 +192,91 @@ Write scopes always require an explicit per-action confirmation from the user be
 Every UADP-compatible service exposes a static JSON manifest at the well-known URI path. This follows the established pattern of RFC 8615 (Well-Known URIs), the same mechanism used by OpenID Connect (.well-known/openid-configuration) and ACME (.well-known/acme-challenge).
 
 
-The manifest tells the Agentic Browser everything it needs to know: what data is available, what scopes exist, what formats are supported, and how to authenticate.
+The manifest tells the Agentic Browser everything it needs to know: what data is available, what scopes exist, how to authenticate, how to search, how to render, and how to link across services. As of v0.2, the manifest includes prescriptive rendering hints, search behavior, pagination strategy, real-time channels, cache policies, and cross-service links.
 
 ```
 {
+  "service_id": "twitter",
+  "service_name": "Twitter",
   "uadp_version": "1.0",
-  "provider": {
-    "name": "Twitter",
-    "domain": "twitter.com",
-    "icon": "https://twitter.com/favicon.ico"
-  },
-  "auth": {
-    "methods": ["webauthn"],
-    "challenge_endpoint": "/uadp/v1/auth/challenge",
-    "register_endpoint": "/uadp/v1/auth/register"
-  },
-  "endpoints": {
-    "feed": "/uadp/v1/feed",
-    "profile": "/uadp/v1/profile",
-    "notifications": "/uadp/v1/notifications",
-    "search": "/uadp/v1/search"
-  },
-  "scopes": [
-    { "name": "feed:read", "description": "Read your home feed" },
-    { "name": "notifications:read", "description": "Read notifications" },
-    { "name": "dm:read", "description": "Read direct messages", "elevated": true }
+  "category": "uadp:reading_social",
+  "base_url": "/uadp/v1",
+
+  "endpoints": [
+    { "path": "/uadp/v1/feed", "method": "GET", "description": "Home timeline", "auth_required": true },
+    { "path": "/uadp/v1/search", "method": "GET", "description": "Search posts", "auth_required": true },
+    { "path": "/uadp/v1/post/create", "method": "POST", "description": "Create post", "auth_required": true,
+      "body_params": { "body": "string", "media_urls": "string[]" } }
   ],
-  "formats": ["uadp+json", "graphql"],
-  "schema_registry": "https://schema.uadp.org/v1/",
-  "pagination": {
-    "strategy": "cursor",
-    "default_page_size": 20,
-    "max_page_size": 100
+
+  "ai_hints": {
+    "persona": "Twitter is a text-based social network for real-time conversations.",
+    "language": "en",
+    "rendering": {
+      "layout": "timeline",
+      "accent": "#1DA1F2",
+      "card": {
+        "title": "$.author.name",
+        "subtitle": "$.author.handle",
+        "body": "$.body",
+        "avatar": "$.author.avatar_url",
+        "meta": ["$.likes | number", "$.reposts | number", "$.replies_count | number"]
+      },
+      "detail": {
+        "body": "$.body",
+        "fields": [{ "label": "Tags", "value": "$.tags" }, { "label": "Posted", "value": "$.ts | date" }]
+      },
+      "actions": [
+        { "label": "Like", "icon": "heart", "endpoint": "/uadp/v1/post/:id/like", "method": "POST" },
+        { "label": "Repost", "icon": "repeat", "endpoint": "/uadp/v1/post/:id/repost", "method": "POST" }
+      ],
+      "empty_state": { "icon": "message-circle", "message": "No posts found." }
+    },
+    "user_goals": ["See my timeline", "Search posts about a topic", "Create a new post"],
+    "safety_rules": ["Do not cache DMs longer than the session."],
+    "accessibility": {
+      "card_aria_label": "Post by $.author.name: $.body",
+      "high_contrast_accent": "#0a7abf"
+    }
   },
-  "rate_limits": {
-    "requests_per_minute": 60,
-    "burst": 10
-  }
+
+  "search": {
+    "endpoint": "/uadp/v1/search",
+    "param": "q",
+    "fields_searched": ["body", "author.name", "tags"],
+    "min_length": 2,
+    "sort_options": ["relevance", "recent", "popular"]
+  },
+
+  "pagination": { "strategy": "cursor", "default_page_size": 20, "max_page_size": 100 },
+
+  "realtime": [
+    { "transport": "sse", "endpoint": "/uadp/v1/feed/stream", "event_types": ["new_post", "like"],
+      "event_schema": "uadp:post", "trigger": "on_view_open" }
+  ],
+
+  "cache": {
+    "/uadp/v1/feed": { "max_age_seconds": 30, "offline_safe": false },
+    "/uadp/v1/search": { "max_age_seconds": 120, "offline_safe": true }
+  },
+
+  "security_tier": "standard",
+  "versioning": { "hints_version": "2.0.0", "last_updated": 1743300000, "changelog": "v2: prescriptive rendering." }
 }
+```
+
+**New in v0.2 — manifest-level features:**
+
+| Block | Purpose |
+| --- | --- |
+| `ai_hints.rendering` | Prescriptive UI specification: layout, card field mapping, detail view, actions (see UADP_Flexibility.md §2.3) |
+| `search` | Machine-readable search behavior: endpoint, param name, fields searched, filters, sort options |
+| `pagination` | Pagination strategy (cursor/offset/page), default and max page size |
+| `realtime` | SSE/WebSocket channels: endpoint, event types, when to connect |
+| `cache` | Per-endpoint cache policy: max age, offline safety |
+| `cross_service_links` | Declared relationships between services (Market purchase → Orbit transaction) |
+| `security_tier` | `standard` or `elevated` (banking/gov — shorter token TTL, biometric confirmation) |
+| `versioning` | Semantic version of ai_hints for cache invalidation |
 
 ### 5.2 Schema registry
 

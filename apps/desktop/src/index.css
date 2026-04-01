@@ -7,10 +7,10 @@
   --surface-2: rgba(255,255,255,0.07);
   --border-subtle: rgba(255,255,255,0.06);
   --border-default: rgba(255,255,255,0.10);
-  --text-primary: rgba(255,255,255,0.85);
-  --text-secondary: rgba(255,255,255,0.50);
-  --text-muted: rgba(255,255,255,0.25);
-  --text-ghost: rgba(255,255,255,0.15);
+  --text-primary: rgba(255,255,255,1);
+  --text-secondary: rgba(255,255,255,0.75);
+  --text-muted: rgba(255,255,255,0.45);
+  --text-ghost: rgba(255,255,255,0.30);
 
   /* Brand accent colors */
   --accent: #FF7A3D;
@@ -23,6 +23,59 @@
   /* Status */
   --green: #1D9E75;
   --red: #E24B4A;
+
+  /* Theme-aware shadow tokens */
+  --shadow-panel: 0 8px 32px rgba(0,0,0,0.5);
+  --shadow-cart: -8px 0 32px rgba(0,0,0,0.4);
+  --input-bg-focused: rgba(255,255,255,0.07);
+  --input-bg-hover: rgba(255,255,255,0.05);
+  --input-bg-rest: rgba(255,255,255,0.03);
+  --input-border-focused: rgba(255,122,61,0.4);
+  --input-border-default: rgba(255,255,255,0.12);
+  --input-border-rest: rgba(255,255,255,0.08);
+
+  /* Legacy --c-* aliases (deprecated — use canonical tokens above) */
+  --c-base: var(--bg);
+  --c-surface: var(--surface-1);
+  --c-accent: var(--accent);
+  --c-primary: var(--text-primary);
+  --c-muted: var(--text-muted);
+  --c-dim: var(--text-ghost);
+  --c-edge: var(--border-default);
+  --c-edge-hover: rgba(255,255,255,0.18);
+  --c-hover: rgba(255,255,255,0.06);
+  --c-ok: var(--green);
+  --c-err: var(--red);
+}
+
+[data-theme="light"] {
+  --bg: #f5f5f7;
+  --surface-1: rgba(0,0,0,0.03);
+  --surface-2: rgba(0,0,0,0.06);
+  --border-subtle: rgba(0,0,0,0.06);
+  --border-default: rgba(0,0,0,0.12);
+  --text-primary: rgba(0,0,0,0.87);
+  --text-secondary: rgba(0,0,0,0.55);
+  --text-muted: rgba(0,0,0,0.35);
+  --text-ghost: rgba(0,0,0,0.18);
+  --accent: #D96A2F;
+  --accent-bg: rgba(255,122,61,0.10);
+  --accent-text: #C05820;
+  --amber: #D9952E;
+  --tangerine: #D96A2F;
+  --horizon: #0098A8;
+  --green: #0D8A5E;
+  --red: #D43030;
+  --shadow-panel: 0 8px 32px rgba(0,0,0,0.12);
+  --shadow-cart: -8px 0 32px rgba(0,0,0,0.1);
+  --input-bg-focused: rgba(0,0,0,0.06);
+  --input-bg-hover: rgba(0,0,0,0.04);
+  --input-bg-rest: rgba(0,0,0,0.02);
+  --input-border-focused: rgba(217,106,47,0.4);
+  --input-border-default: rgba(0,0,0,0.12);
+  --input-border-rest: rgba(0,0,0,0.08);
+  --c-edge-hover: rgba(0,0,0,0.18);
+  --c-hover: rgba(0,0,0,0.05);
 }
 
 html, body, #root {
@@ -86,6 +139,12 @@ body {
   60% { opacity: 1; transform: scale(1.01) translateY(-2px); }
   100% { opacity: 1; transform: scale(1) translateY(0); }
 }
+@keyframes dialog-in {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
+  60% { opacity: 1; transform: translate(-50%, -50%) scale(1.02); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+.animate-dialog-in { animation: dialog-in 400ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards; opacity: 0; }
 @keyframes pop-in {
   0% { opacity: 0; transform: scale(0.8); }
   70% { transform: scale(1.03); }
@@ -127,6 +186,40 @@ body {
 .dot-1 { animation: act-dots 1.2s ease-in-out infinite; }
 .dot-2 { animation: act-dots 1.2s ease-in-out 0.2s infinite; }
 .dot-3 { animation: act-dots 1.2s ease-in-out 0.4s infinite; }
+
+/* ─── Icon buttons — used everywhere (topbar, panels, chat) ──────────── */
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: none; cursor: pointer;
+  color: var(--text-primary);
+  transition: all 150ms ease;
+}
+.icon-btn:hover {
+  color: var(--accent) !important;
+  background: var(--accent-bg) !important;
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ─── Global: ALL buttons get focus indicator ──────────────────────── */
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ─── Global: ALL buttons in panels get hover orange ─────────────────── */
+button:not(.icon-btn) {
+  transition: color 150ms ease, background 150ms ease;
+}
+button:not(.icon-btn):hover {
+  color: var(--accent);
+}
 
 /* Scrollbar */
 ::-webkit-scrollbar { width: 5px; }

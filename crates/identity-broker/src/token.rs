@@ -25,8 +25,8 @@ pub struct UadpToken {
 
 impl UadpToken {
     /// Serialize the token to a JSON string for use in HTTP headers.
-    pub fn serialize(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+    pub fn serialize(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
     }
 
     /// Deserialize a token from a JSON string.
@@ -55,7 +55,7 @@ mod tests {
             expires_at: 2000,
         };
 
-        let serialized = token.serialize();
+        let serialized = token.serialize().unwrap();
         let deserialized = UadpToken::deserialize(&serialized).unwrap();
         assert_eq!(deserialized.service, "example.com");
         assert_eq!(deserialized.scopes, vec!["read:feed"]);

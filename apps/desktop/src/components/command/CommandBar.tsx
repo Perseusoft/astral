@@ -1,6 +1,6 @@
 import { type Component, createSignal } from 'solid-js';
-import { invoke } from '@tauri-apps/api/core';
 import { chatStore } from '../../store/chat';
+import { agentSendText } from '../../lib/commands';
 
 const CommandBar: Component = () => {
   const [value, setValue] = createSignal('');
@@ -23,7 +23,7 @@ const CommandBar: Component = () => {
     chatStore.addMessage('user', content);
     chatStore.addMessage('assistant', '');
     try {
-      await invoke('agent_send_text', { content, agentId: 'default' });
+      await agentSendText(content);
     } catch (e) {
       chatStore.addMessage('assistant', `Error: ${e}`);
     } finally {

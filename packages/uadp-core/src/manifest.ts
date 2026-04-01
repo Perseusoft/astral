@@ -1,12 +1,54 @@
 import { z } from 'zod';
+import {
+  PrescriptiveRenderingSchema,
+  RenderCapabilitiesSchema,
+} from './rendering';
 
 // ---------------------------------------------------------------------------
-// AI Hints — optional instructions from the service to the agent
+// AI Hints — instructions from the service to the agent (v3)
 // ---------------------------------------------------------------------------
+
+export const AiHintsVersioningSchema = z.object({
+  hints_version: z.string(),
+  last_updated: z.number(),
+  changelog: z.string().optional(),
+});
+
+export type AiHintsVersioning = z.infer<typeof AiHintsVersioningSchema>;
 
 export const AiHintsSchema = z.object({
+  // Identity
   hints_version: z.string(),
-  instructions: z.string(),
+  persona: z.string().optional(),
+  language: z.string().optional(),
+  locale_notes: z.string().optional(),
+
+  // Versioning
+  versioning: AiHintsVersioningSchema.optional(),
+
+  // Prescriptive rendering (v3 — composable, AI-aware)
+  rendering: PrescriptiveRenderingSchema.optional(),
+
+  // Key concepts — explains ext fields to the AI
+  key_concepts: z.record(z.string(), z.string()).optional(),
+
+  // User goals — common intents for this service
+  user_goals: z.array(z.string()).optional(),
+
+  // Safety rules — hard constraints the agent must follow
+  safety_rules: z.array(z.string()).optional(),
+
+  // Proactive suggestions — when to volunteer info
+  proactive_suggestions: z.array(z.string()).optional(),
+
+  // Render components — legacy text hints (v1 compat)
+  render_components: z.record(z.string(), z.string()).optional(),
+
+  // Required render capabilities (#10) — what the browser must support
+  required_capabilities: RenderCapabilitiesSchema.optional(),
+
+  // Free-form instructions (v1 compat)
+  instructions: z.string().optional(),
 });
 
 export type AiHints = z.infer<typeof AiHintsSchema>;
@@ -16,7 +58,7 @@ export type AiHints = z.infer<typeof AiHintsSchema>;
 // ---------------------------------------------------------------------------
 
 export const PaginationConfigSchema = z.object({
-  strategy: z.string(),
+  strategy: z.enum(['cursor', 'offset', 'page']),
   default_page_size: z.number(),
   max: z.number().optional(),
 });
@@ -28,18 +70,39 @@ export type PaginationConfig = z.infer<typeof PaginationConfigSchema>;
 // ---------------------------------------------------------------------------
 
 export const AuthConfigSchema = z.object({
-  type: z.string(),
+  type: z.enum(['webauthn', 'oauth2', 'api_key', 'national_eid']),
   challenge_endpoint: z.string(),
+  scopes_elevated: z.array(z.string()).optional(),
 });
 
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
 
 // ---------------------------------------------------------------------------
-// UadpManifest — matches /.well-known/uadp.json
+// Realtime config — SSE/WebSocket streaming
+// ---------------------------------------------------------------------------
+
+export const RealtimeConfigSchema = z.object({
+  transport: z.enum(['sse', 'websocket', 'polling']),
+  endpoint: z.string(),
+  events: z.array(z.string()).optional(),
+});
+
+export type RealtimeConfig = z.infer<typeof RealtimeConfigSchema>;
+
+// ---------------------------------------------------------------------------
+// UadpManifest — matches /.well-known/uadp.json (v3)
 // ---------------------------------------------------------------------------
 
 export const UadpManifestSchema = z.object({
-  provider: z.string(),
+  uadp_version: z.string().optional().default('1.0'),
+  provider: z.union([
+    z.string(),
+    z.object({
+      name: z.string(),
+      domain: z.string(),
+      logo_url: z.string().optional(),
+    }),
+  ]),
   category: z.string(),
   schema_types: z.array(z.string()),
   actions: z.array(z.string()),
@@ -48,6 +111,12 @@ export const UadpManifestSchema = z.object({
   pagination: PaginationConfigSchema,
   ai_hints: AiHintsSchema.optional(),
   security_tier: z.enum(['standard', 'elevated']),
+  token_ttl_seconds: z.number().optional(),
+  write_confirmation: z
+    .enum(['none', 'user_confirm', 'biometric_per_action'])
+    .optional(),
+  realtime: RealtimeConfigSchema.optional(),
+  purchase_confirmation: z.enum(['required', 'optional']).optional(),
 });
 
 export type UadpManifest = z.infer<typeof UadpManifestSchema>;

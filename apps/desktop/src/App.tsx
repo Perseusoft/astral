@@ -4,6 +4,7 @@ import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
+import WelcomeDialog from './components/shell/WelcomeDialog';
 import { cartStore } from './store/cart';
 
 const App: Component = () => {
@@ -30,6 +31,9 @@ const App: Component = () => {
 
       {/* Input Bar — fixed bottom */}
       <InputBar />
+
+      {/* Welcome dialog — shown on first launch */}
+      <WelcomeDialog />
 
       {/* Cart overlay */}
       <Show when={cartStore.open}>

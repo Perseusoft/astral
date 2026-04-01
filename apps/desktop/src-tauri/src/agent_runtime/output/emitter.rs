@@ -25,14 +25,14 @@ impl ResponseEmitter {
             ResponseOutput::Text(text) => {
                 app.emit("agent:response", serde_json::json!({
                     "type": "text",
-                    "content": text,
+                    "text": text,
                 }))
                 .map_err(|e| MindError::EmitError(e.to_string()))?;
             }
             ResponseOutput::Voice { text } => {
                 app.emit("agent:response", serde_json::json!({
                     "type": "voice",
-                    "content": text,
+                    "text": text,
                 }))
                 .map_err(|e| MindError::EmitError(e.to_string()))?;
             }
@@ -54,7 +54,7 @@ impl ResponseEmitter {
                 if let Some(text) = text {
                     app.emit("agent:response", serde_json::json!({
                         "type": "text",
-                        "content": text,
+                        "text": text,
                     }))
                     .map_err(|e| MindError::EmitError(e.to_string()))?;
                 }

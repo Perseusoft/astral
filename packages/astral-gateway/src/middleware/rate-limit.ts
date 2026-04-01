@@ -26,8 +26,11 @@ if (typeof timer === "object" && "unref" in timer) timer.unref();
 export const chatRateLimit = new Elysia({ name: "chat-rate-limit" }).onBeforeHandle(
   ({ set, request, auth }: { set: any; request: Request; auth: GatewayAuth }) => {
     const url = new URL(request.url);
+    // Use the LAST entry of x-forwarded-for (the closest proxy) to prevent
+    // IP spoofing via a client-controlled first entry.
+    const forwarded = request.headers.get("x-forwarded-for");
     const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+      (forwarded ? forwarded.split(",").pop()?.trim() : undefined) ??
       request.headers.get("x-real-ip") ??
       url.hostname;
 

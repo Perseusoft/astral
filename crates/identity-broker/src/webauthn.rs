@@ -82,7 +82,7 @@ impl IdentityBroker {
         ring::rand::SecureRandom::fill(&rng, &mut challenge_bytes)
             .map_err(|e| IdentityError::WebAuthn(format!("failed to generate challenge: {e}")))?;
 
-        let challenge = base64_encode(&challenge_bytes);
+        let challenge = hex_encode(&challenge_bytes);
 
         // Save registration state so we can complete later
         let reg_state = serde_json::json!({
@@ -169,11 +169,9 @@ impl IdentityBroker {
     }
 }
 
-/// Simple hex encoding helper. In production, this would use proper base64url encoding.
-fn base64_encode(data: &[u8]) -> String {
-    data.iter()
-        .map(|b| format!("{:02x}", b))
-        .collect::<String>()
+/// Hex encoding helper. TODO: Replace with proper base64url encoding for WebAuthn compliance.
+fn hex_encode(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{:02x}", b)).collect::<String>()
 }
 
 #[cfg(test)]

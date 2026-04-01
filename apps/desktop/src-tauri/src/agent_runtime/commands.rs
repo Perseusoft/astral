@@ -19,6 +19,7 @@ pub struct AgentState {
 #[tauri::command]
 pub async fn agent_send_text(
     content: String,
+    mode: String,
     agent_id: String,
     state: State<'_, AgentState>,
     app: AppHandle,
@@ -26,7 +27,7 @@ pub async fn agent_send_text(
     let input = InputNormalizer::normalize_text(content);
     state
         .mind
-        .process(input, agent_id, app)
+        .process(input, mode, agent_id, app)
         .await
         .map_err(|e| e.to_string())
 }
@@ -42,7 +43,7 @@ pub async fn agent_send_design_delta(
     let input = InputNormalizer::normalize_design(component_type, delta);
     state
         .mind
-        .process(input, "default".into(), app)
+        .process(input, "uadp".into(), "default".into(), app)
         .await
         .map_err(|e| e.to_string())
 }

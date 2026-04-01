@@ -66,11 +66,21 @@ jobs:
 
       - run: pnpm install
 
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
       - name: Use production env
-        run: cp apps/desktop/.env.production apps/desktop/.env
+        run: |
+          if [ -f apps/desktop/.env.production ]; then
+            cp apps/desktop/.env.production apps/desktop/.env
+          else
+            echo "WARNING: .env.production not found, using defaults"
+          fi
 
       - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v0.5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

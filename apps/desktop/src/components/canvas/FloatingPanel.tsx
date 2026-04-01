@@ -1,15 +1,11 @@
-import { type Component, Show, For, createSignal, createMemo } from 'solid-js';
+import { type Component, Show, For, createSignal, createMemo, createEffect, onCleanup } from 'solid-js';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { cartStore } from '../../store/cart';
 import { t } from '../../i18n';
-
-const SVC: Record<string, string> = {
-  nova: '#3b82f6', orbit: '#34d399', market: '#f59e0b', stream: '#ef4444',
-  lyra: '#ec4899', echo: '#818cf8', herald: '#2dd4bf', zinc: '#a78bfa',
-  pulse: '#fb923c', beacon: '#22d3ee', compass: '#a3e635', atlas: '#38bdf8',
-  flame: '#f97316', vortex: '#c084fc',
-};
+import { isTauri } from '../../lib/platform';
+import { SERVICE_COLORS } from '@astral/uadp-core';
+import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
 
 interface Props { panel: PanelType }
 
@@ -23,8 +19,15 @@ const FloatingPanel: Component<Props> = (props) => {
   let resizeStart = { x: 0, y: 0, w: 0, h: 0 };
   let savedPos = { x: 0, y: 0, w: 0, h: 0 };
   let searchRef: HTMLInputElement | undefined;
+  let cleanupDrag: (() => void) | null = null;
+  let cleanupResize: (() => void) | null = null;
 
-  const color = () => SVC[props.panel.serviceId] || '#FF7A3D';
+  onCleanup(() => {
+    if (cleanupDrag) cleanupDrag();
+    if (cleanupResize) cleanupResize();
+  });
+
+  const color = () => SERVICE_COLORS[props.panel.serviceId] || '#FF7A3D';
 
   // Filter items by search query
   const filteredItems = createMemo(() => {
@@ -47,12 +50,18 @@ const FloatingPanel: Component<Props> = (props) => {
   });
 
   // Auto-detect content type from data
-  // Content type driven by UADP hints — zero hardcoded service IDs
+  // Content type driven by UADP type + hints — zero hardcoded service IDs
   const contentType = createMemo(() => {
     const items = props.panel.items;
     if (items.length === 0) return 'empty';
     const hints = props.panel.hints;
     const category = (hints.category || '') as string;
+
+    // 0. Detect from uadp_type directly (most reliable)
+    const uType = items[0]?.uadpType;
+    if (uType === 'uadp:video') return 'video';
+    if (uType === 'uadp:product') return 'product';
+    if (uType === 'uadp:media_post' || uType === 'uadp:reel' || uType === 'uadp:story') return 'pulse';
 
     // 1. Category from manifest (most reliable — the service tells us what it is)
     if (category.includes('banking') || category.includes('finance')) return 'finance';
@@ -79,7 +88,7 @@ const FloatingPanel: Component<Props> = (props) => {
     if (d.body && d.author) return 'social';
     if (d.price !== undefined) return 'product';
     if (d.subject && d.sender) return 'email';
-    if (d.body_markdown || d.headline) return 'article';
+    if (d.body_md || d.headline) return 'article';
     return 'generic';
   });
 
@@ -90,18 +99,20 @@ const FloatingPanel: Component<Props> = (props) => {
     setDragging(true);
     dragStart = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
     const onMove = (ev: MouseEvent) => dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
-    const onUp = () => { setDragging(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    const onUp = () => { setDragging(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cleanupDrag = null; };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    cleanupDrag = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
   }
 
   function onResizeStart(e: MouseEvent) {
     e.preventDefault(); e.stopPropagation(); setResizing(true);
     resizeStart = { x: e.clientX, y: e.clientY, w: props.panel.width, h: props.panel.height };
     const onMove = (ev: MouseEvent) => dataStore.resizePanel(props.panel.id, resizeStart.w + ev.clientX - resizeStart.x, resizeStart.h + ev.clientY - resizeStart.y);
-    const onUp = () => { setResizing(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    const onUp = () => { setResizing(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cleanupResize = null; };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    cleanupResize = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
   }
 
   function toggleMaximize() {
@@ -125,7 +136,7 @@ const FloatingPanel: Component<Props> = (props) => {
       width: `${props.panel.width}px`,
       height: props.panel.minimized ? '36px' : `${props.panel.height}px`,
       "z-index": props.panel.zIndex,
-      background: '#0a0a14', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
+      background: 'var(--bg)', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
@@ -150,17 +161,28 @@ const FloatingPanel: Component<Props> = (props) => {
           </span>
         </div>
         <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
-          {/* Bookshelf icon */}
-          <div style={{ display: 'flex', "align-items": 'center', "margin-right": '4px', opacity: '0.3' }} title="Panel library">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={color()} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          {/* Service indicator */}
+          <div class="icon-btn" style={{ width: '20px', height: '20px', opacity: '0.5', cursor: 'default' }} title={props.panel.serviceId}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={color()} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
               <path d="M8 7h6" /><path d="M8 11h4" />
             </svg>
           </div>
-          <HdrBtn onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>🔍</HdrBtn>
-          <HdrBtn onClick={() => dataStore.toggleMinimize(props.panel.id)}>_</HdrBtn>
-          <HdrBtn onClick={toggleMaximize}>{maximized() ? '⊟' : '⊞'}</HdrBtn>
-          <HdrBtn onClick={() => dataStore.closePanel(props.panel.id)}>×</HdrBtn>
+          <HdrBtn aria-label="Search" onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </HdrBtn>
+          <HdrBtn aria-label="Minimize panel" onClick={() => dataStore.toggleMinimize(props.panel.id)}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+          </HdrBtn>
+          <HdrBtn aria-label="Maximize panel" onClick={toggleMaximize}>
+            {maximized()
+              ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              : <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            }
+          </HdrBtn>
+          <HdrBtn aria-label="Close panel" onClick={() => dataStore.closePanel(props.panel.id)}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </HdrBtn>
         </div>
       </div>
 
@@ -171,7 +193,7 @@ const FloatingPanel: Component<Props> = (props) => {
           padding: '4px 10px', "border-bottom": '1px solid var(--border-subtle)',
           background: 'var(--surface-1)',
         }}>
-          <span style={{ "font-size": '11px', color: 'var(--text-ghost)' }}>🔍</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <input
             ref={searchRef}
             type="text"
@@ -185,44 +207,29 @@ const FloatingPanel: Component<Props> = (props) => {
             }}
           />
           <Show when={searchQuery()}>
-            <button onClick={() => setSearchQuery('')} style={{
-              background: 'none', border: 'none', cursor: 'pointer',
-              color: 'var(--text-ghost)', "font-size": '10px',
-            }}>✕</button>
+            <button class="icon-btn" onClick={() => setSearchQuery('')} style={{ width: '18px', height: '18px' }}>
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
           </Show>
         </div>
       </Show>
 
       {/* Body — auto-renders based on content type */}
-      <Show when={!props.panel.minimized}>
+      {/* Music panels use display:none instead of unmount to keep playback alive when minimized */}
+      <Show when={!props.panel.minimized || contentType() === 'music'}>
+        <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
         <Show when={searchQuery() && filteredItems().length === 0}>
           <div style={{
             display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center',
             padding: '24px 16px', gap: '8px',
           }}>
-            <span style={{ "font-size": '24px', opacity: '0.3' }}>🔍</span>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1.5" style={{ opacity: '0.5' }}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <span style={{ "font-size": '12px', color: 'var(--text-muted)' }}>No results for "{searchQuery()}"</span>
             <button
               onClick={() => {
-                // Put the search in the main input bar and submit via Astral
-                const input = document.querySelector('input[placeholder]') as HTMLInputElement;
-                if (input) {
-                  const text = `search ${props.panel.title.toLowerCase()} for ${searchQuery()}`;
-                  // Use native setter to bypass Solid's value binding, then fire input event
-                  const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-                  if (nativeSetter) {
-                    nativeSetter.call(input, text);
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                  } else {
-                    input.value = text;
-                  }
-                  input.focus();
-                  // Auto-submit after a tick so Solid picks up the value
-                  setTimeout(() => {
-                    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-                  }, 50);
-                }
+                const text = `search ${props.panel.title.toLowerCase()} for ${searchQuery()}`;
+                window.dispatchEvent(new CustomEvent('astral:submit-query', { detail: { text } }));
                 setSearchQuery('');
                 setSearchOpen(false);
               }}
@@ -242,14 +249,52 @@ const FloatingPanel: Component<Props> = (props) => {
 
         <Show when={!searchQuery() || filteredItems().length > 0}>
         <div style={{ flex: '1', overflow: 'auto' }}>
-          <Show when={contentType() === 'video'}><VideoLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'finance'}><FinanceLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'pulse'}><PulseLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'social'}><SocialLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'product'}><ProductLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'music'}><MusicLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'email' || contentType() === 'article'}><ArticleLayout items={filteredItems()} color={color()} /></Show>
-          <Show when={contentType() === 'generic' || contentType() === 'empty'}><GenericLayout items={filteredItems()} color={color()} /></Show>
+          {/* Music uses legacy layout (playback state management) */}
+          <Show when={contentType() === 'music'}><MusicLayout items={filteredItems()} color={color()} panelId={props.panel.id} /></Show>
+
+          {/* All other types: use AstralComponent ONLY when a real renderer exists, otherwise legacy layouts */}
+          <Show when={contentType() !== 'music'}>
+            {(() => {
+              const items = filteredItems();
+              // Check if the first item has a uadp_type with a REAL registered component (not UnknownComponent)
+              const uadpType = items.length > 0 ? items[0].uadpType : null;
+              const hasRegisteredRenderer = uadpType ? resolveComponent(uadpType) !== UnknownComponent : false;
+
+              if (hasRegisteredRenderer) {
+                return (
+                  <div style={{ display: 'flex', "flex-direction": 'column', gap: '8px', padding: '8px' }}>
+                    <For each={items}>
+                      {(item) => {
+                        const uadpObj = {
+                          ...item.data,
+                          uadp_type: item.uadpType,
+                          id: item.data.id as string ?? item.id,
+                          ts: item.data.ts as number ?? item.receivedAt,
+                          label: (item.data.label ?? item.data.title ?? item.data.name ?? item.data.subject ?? '') as string,
+                        };
+                        const itemConfig = defaultConfigs[item.uadpType] ?? defaultConfigs['uadp:unknown'];
+                        const themedConfig = { ...itemConfig, theme: { ...itemConfig.theme, accent: color() } };
+                        return <AstralComponent data={uadpObj as any} config={themedConfig} />;
+                      }}
+                    </For>
+                  </div>
+                );
+              }
+
+              // Fallback to legacy layouts — these already work well for video, finance, etc.
+              return (
+                <>
+                  <Show when={contentType() === 'video'}><VideoLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'finance'}><FinanceLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'pulse'}><PulseLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'social'}><SocialLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'product'}><ProductLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'email' || contentType() === 'article'}><ArticleLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'generic' || contentType() === 'empty'}><GenericLayout items={items} color={color()} /></Show>
+                </>
+              );
+            })()}
+          </Show>
         </div>
         </Show>
 
@@ -260,22 +305,20 @@ const FloatingPanel: Component<Props> = (props) => {
             </svg>
           </div>
         </Show>
+        </div>
       </Show>
     </div>
   );
 };
 
 // ============ Header button ============
-const HdrBtn: Component<{ onClick: () => void; children: any }> = (props) => (
-  <button onMouseDown={(e: MouseEvent) => e.stopPropagation()} onClick={props.onClick} style={{
-    width: '22px', height: '22px', "border-radius": '4px', display: 'flex', "align-items": 'center', "justify-content": 'center',
-    background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-ghost)', "font-size": '11px',
+const HdrBtn: Component<{ onClick: () => void; children: any; 'aria-label'?: string }> = (props) => (
+  <button class="icon-btn" aria-label={props['aria-label']} onMouseDown={(e: MouseEvent) => e.stopPropagation()} onClick={props.onClick} style={{
+    width: '22px', height: '22px', "font-size": '11px',
   }}>{props.children}</button>
 );
 
 // ============ VIDEO LAYOUT — Hero + Grid with animations ============
-const isTauri = () => !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
-
 const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
   const [heroIdx, setHeroIdx] = createSignal(0);
   const [playing, setPlaying] = createSignal(false);
@@ -311,26 +354,24 @@ const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
             <div style={{ position: 'relative', cursor: 'pointer' }} onClick={() => {
               const id = ytId(hero());
               if (!id) return;
-              if (isTauri()) {
-                window.open(`https://www.youtube.com/watch?v=${id}`, '_blank');
-              } else {
-                setPlaying(true);
-              }
+              setPlaying(true);
             }}>
-              <img src={s(hero().data.thumbnail_url)} style={{ width: '100%', height: '200px', "object-fit": 'cover', display: 'block' }} />
+              <img src={s(hero().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
               <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.3)' }}>
-                <div style={{ width: '48px', height: '48px', "border-radius": '50%', background: props.color, display: 'flex', "align-items": 'center', "justify-content": 'center', "box-shadow": `0 4px 20px ${props.color}60` }}>
-                  <span style={{ color: '#fff', "font-size": '20px', "margin-left": '3px' }}>▶</span>
+                <div style={{ width: '48px', height: '48px', "border-radius": '50%', background: props.color, display: 'flex', "align-items": 'center', "justify-content": 'center', "box-shadow": `0 4px 20px ${props.color}60`, transition: 'transform 200ms ease' }}
+                  onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.1)'}
+                  onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--text-primary)" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                 </div>
               </div>
               <Show when={hero().data.duration_seconds}>
-                <span class="mono" style={{ position: 'absolute', bottom: '8px', right: '8px', "font-size": '11px', padding: '2px 8px', "border-radius": '4px', background: 'rgba(0,0,0,0.8)', color: '#fff' }}>
+                <span class="mono" style={{ position: 'absolute', bottom: '8px', right: '8px', "font-size": '11px', padding: '2px 8px', "border-radius": '4px', background: 'rgba(0,0,0,0.8)', color: 'var(--text-primary)' }}>
                   {fmtDur(hero().data.duration_seconds)}
                 </span>
               </Show>
               <div style={{ position: 'absolute', top: '8px', left: '8px', display: 'flex', "align-items": 'center', gap: '4px', padding: '2px 8px', "border-radius": '4px', background: 'rgba(0,0,0,0.7)' }}>
-                <span style={{ color: '#f00', "font-size": '12px' }}>▶</span>
-                <span style={{ color: '#fff', "font-size": '9px', "font-weight": '500' }}>YouTube</span>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="#f00" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span style={{ color: 'var(--text-primary)', "font-size": '9px', "font-weight": '500' }}>YouTube</span>
               </div>
             </div>
           }>
@@ -338,16 +379,16 @@ const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
             <div style={{ position: 'relative' }}>
               <iframe
                 src={`https://www.youtube.com/embed/${ytId(hero())}?autoplay=1&rel=0&modestbranding=1`}
-                style={{ width: '100%', height: '240px', border: 'none' }}
+                style={{ width: '100%', "aspect-ratio": '16/9', border: 'none' }}
                 allow="autoplay; encrypted-media; fullscreen"
                 allowfullscreen
               />
-              <button onClick={() => setPlaying(false)} style={{
-                position: 'absolute', top: '6px', right: '6px', width: '24px', height: '24px',
-                "border-radius": '50%', background: 'rgba(0,0,0,0.7)', border: 'none',
-                color: '#fff', cursor: 'pointer', "font-size": '12px',
-                display: 'flex', "align-items": 'center', "justify-content": 'center',
-              }}>×</button>
+              <button class="icon-btn" onClick={() => setPlaying(false)} style={{
+                position: 'absolute', top: '6px', right: '6px', width: '28px', height: '28px',
+                "border-radius": '50%', background: 'rgba(0,0,0,0.7)',
+              }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
             </div>
           </Show>
           {/* Hero info */}
@@ -374,10 +415,10 @@ const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
             }}>
               <img src={s(item.data.thumbnail_url)} style={{ width: '100%', height: '80px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
               <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.25)' }}>
-                <span style={{ color: '#fff', "font-size": '16px' }}>▶</span>
+                <span style={{ color: 'var(--text-primary)', "font-size": '16px' }}>▶</span>
               </div>
               <Show when={item.data.duration_seconds}>
-                <span class="mono" style={{ position: 'absolute', bottom: '2px', right: '2px', "font-size": '8px', padding: '1px 4px', "border-radius": '2px', background: 'rgba(0,0,0,0.8)', color: '#fff' }}>
+                <span class="mono" style={{ position: 'absolute', bottom: '2px', right: '2px', "font-size": '8px', padding: '1px 4px', "border-radius": '2px', background: 'rgba(0,0,0,0.8)', color: 'var(--text-primary)' }}>
                   {fmtDur(item.data.duration_seconds)}
                 </span>
               </Show>
@@ -870,39 +911,20 @@ const SocialLayout: Component<{ items: DataItem[]; color: string }> = (props) =>
         </div>
       </Show>
 
-      {/* Normal view */}
+      {/* Normal view — always scrollable feed, adapts card size to width */}
       <Show when={!threadItem()}>
-        {/* WIDE: vertical feed */}
-        <Show when={isWide()}>
-          <div style={{ flex: '1', overflow: 'auto', padding: '8px' }}>
-            <For each={sorted()}>{(item, i) => (
-              <div class="animate-fade-up" style={{ "animation-delay": `${i() * 60}ms`, "margin-bottom": '8px' }}>
-                <TweetCard item={item} color={props.color} full={false} onComment={() => setThreadItem(item)} expanded={expanded() === item.id} onExpand={() => setExpanded(e => e === item.id ? null : item.id)} />
-              </div>
-            )}</For>
-          </div>
-        </Show>
-
-        {/* NARROW: carousel */}
-        <Show when={!isWide()}>
-          <div style={{ flex: '1', overflow: 'auto', padding: '10px' }}>
-            <Show when={sorted()[idx()]}>
-              <div class={direction() === 'right' ? 'animate-slide-right' : 'animate-slide-left'} data-key={animKey()}>
-                <TweetCard item={sorted()[idx()]} color={props.color} full={false} onComment={() => setThreadItem(sorted()[idx()])} expanded={expanded() === sorted()[idx()].id} onExpand={() => setExpanded(e => e === sorted()[idx()].id ? null : sorted()[idx()].id)} />
-              </div>
-            </Show>
-          </div>
-          <div style={{ display: 'flex', "align-items": 'center', "justify-content": 'space-between', padding: '6px 12px', "border-top": '1px solid var(--border-subtle)', background: 'var(--surface-1)' }}>
-            <NavBtn onClick={() => go('left')} disabled={idx() === 0}>←</NavBtn>
-            <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
-              <For each={sorted().slice(0, 10)}>{(_, i) => (
-                <div onClick={() => { setDirection(i() > idx() ? 'right' : 'left'); setIdx(i()); setExpanded(null); setAnimKey(k => k + 1); }} style={{ width: idx() === i() ? '14px' : '5px', height: '5px', "border-radius": '3px', cursor: 'pointer', background: idx() === i() ? 'var(--accent)' : 'var(--text-ghost)', transition: 'all 200ms ease' }} />
-              )}</For>
-              <Show when={sorted().length > 10}><span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>+{sorted().length - 10}</span></Show>
+        <div style={{ flex: '1', overflow: 'auto', padding: '8px' }}>
+          <For each={sorted()}>{(item, i) => (
+            <div class="animate-fade-up" style={{ "animation-delay": `${Math.min(i(), 8) * 60}ms`, "margin-bottom": '8px' }}>
+              <TweetCard item={item} color={props.color} full={false} onComment={() => setThreadItem(item)} expanded={expanded() === item.id} onExpand={() => setExpanded(e => e === item.id ? null : item.id)} />
             </div>
-            <NavBtn onClick={() => go('right')} disabled={idx() >= sorted().length - 1}>→</NavBtn>
-          </div>
-        </Show>
+          )}</For>
+          <Show when={sorted().length > 20}>
+            <div style={{ padding: '12px', "text-align": 'center', "font-size": '11px', color: 'var(--text-muted)' }}>
+              Showing {sorted().length} posts
+            </div>
+          </Show>
+        </div>
       </Show>
     </div>
   );
@@ -1222,7 +1244,8 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   <Show when={img}>
                     <img src={img} style={{
                       width: '100%',
-                      height: isVideo ? '280px' : '240px',
+                      "aspect-ratio": isVideo ? '9/16' : '1',
+                      "max-height": '500px',
                       "object-fit": 'cover', display: 'block',
                     }} loading="lazy" />
                   </Show>
@@ -1234,7 +1257,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                     </div>
                   </Show>
                   <Show when={d.duration_seconds}>
-                    <span class="mono" style={{ position: 'absolute', bottom: '6px', right: '6px', "font-size": '10px', padding: '2px 6px', "border-radius": '4px', background: 'rgba(0,0,0,0.75)', color: '#fff' }}>
+                    <span class="mono" style={{ position: 'absolute', bottom: '6px', right: '6px', "font-size": '10px', padding: '2px 6px', "border-radius": '4px', background: 'rgba(0,0,0,0.75)', color: 'var(--text-primary)' }}>
                       {fmtDuration(Number(d.duration_seconds))}
                     </span>
                   </Show>
@@ -1260,10 +1283,27 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
 
                   {/* Caption */}
                   <Show when={caption}>
-                    <p style={{ "font-size": '11px', color: 'var(--text-secondary)', "line-height": '1.4' }}>
+                    <p style={{ "font-size": '12px', color: 'var(--text-secondary)', "line-height": '1.5' }}>
                       <Show when={author.name}><span style={{ "font-weight": '600', color: 'var(--text-primary)' }}>{author.name} </span></Show>
-                      {caption.length > 100 ? caption.slice(0, 100) + '...' : caption}
+                      {caption.length > 300 ? caption.slice(0, 300) + '...' : caption}
                     </p>
+                  </Show>
+
+                  {/* Tags */}
+                  <Show when={d.tags && (d.tags as string[]).length > 0}>
+                    <div style={{ display: 'flex', "flex-wrap": 'wrap', gap: '4px', "margin-top": '4px' }}>
+                      <For each={(d.tags as string[]).slice(0, 6)}>{(tag) => (
+                        <span style={{ "font-size": '11px', color: props.color }}>{`#${tag}`}</span>
+                      )}</For>
+                    </div>
+                  </Show>
+
+                  {/* Location */}
+                  <Show when={d.location}>
+                    <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '4px' }}>
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={{ display: 'inline', "vertical-align": 'middle', "margin-right": '3px' }}><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                      {s(d.location as unknown)}
+                    </div>
                   </Show>
                 </div>
               </div>
@@ -1527,7 +1567,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
 };
 
 // ============ MUSIC LAYOUT — Music player with now playing + track list ============
-const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
+const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: string }> = (props) => {
   const [playingIdx, setPlayingIdx] = createSignal<number | null>(null);
 
   const nowPlaying = () => playingIdx() !== null ? props.items[playingIdx()!] : null;
@@ -1549,9 +1589,78 @@ const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
 
   const [shuffle, setShuffle] = createSignal(false);
   const [repeat, setRepeat] = createSignal<'off' | 'all' | 'one'>('off');
+  const [paused, setPaused] = createSignal(false);
+  const [elapsed, setElapsed] = createSignal(0);
+  let progressTimer: ReturnType<typeof setInterval> | null = null;
+
+  function startProgress() {
+    stopProgress();
+    setPaused(false);
+    progressTimer = setInterval(() => setElapsed(e => e + 1), 1000);
+  }
+  function stopProgress() {
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  }
+  function resumeProgress() {
+    stopProgress();
+    setPaused(false);
+    progressTimer = setInterval(() => setElapsed(e => e + 1), 1000);
+  }
+
+  onCleanup(() => stopProgress());
+
+  const isPlaying = () => playingIdx() !== null && !paused();
+  const hasTrack = () => playingIdx() !== null;
+
+  const progressPct = () => {
+    const dur = Number(npData().duration_seconds || 0);
+    if (!dur || !hasTrack()) return 0;
+    return Math.min(100, (elapsed() / dur) * 100);
+  };
+
+  const elapsedFmt = () => fmtDuration(elapsed());
+
+  // Export now-playing info for the mini player in Topbar
+  createEffect(() => {
+    if (hasTrack()) {
+      (window as any).__astral_now_playing = {
+        title: s(npData().title) || s(npData().name) || '',
+        artist: npArtist(),
+        cover: npCover(),
+        playing: isPlaying(),
+        elapsed: elapsed(),
+        duration: Number(npData().duration_seconds || 0),
+        color: props.color,
+        panelId: props.panelId,
+        onToggle: () => togglePlay(),
+        onNext: () => next(),
+        onPrev: () => prev(),
+      };
+    } else {
+      (window as any).__astral_now_playing = null;
+    }
+    // Dispatch event so Topbar can react
+    window.dispatchEvent(new CustomEvent('astral:nowplaying'));
+  });
 
   function play(idx: number) {
-    setPlayingIdx(playingIdx() === idx ? null : idx);
+    if (playingIdx() === idx) {
+      // Toggle pause/resume on same track
+      togglePlay();
+    } else {
+      setPlayingIdx(idx);
+      setElapsed(0);
+      startProgress();
+    }
+  }
+
+  function togglePlay() {
+    if (paused()) {
+      resumeProgress();
+    } else {
+      setPaused(true);
+      stopProgress();
+    }
   }
   function next() {
     const cur = playingIdx();
@@ -1563,10 +1672,11 @@ const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
     } else if (repeat() === 'all') {
       setPlayingIdx(0);
     }
+    startProgress();
   }
   function prev() {
     const cur = playingIdx();
-    if (cur !== null && cur > 0) setPlayingIdx(cur - 1);
+    if (cur !== null && cur > 0) { setPlayingIdx(cur - 1); startProgress(); }
   }
   function toggleRepeat() {
     setRepeat(r => r === 'off' ? 'all' : r === 'all' ? 'one' : 'off');
@@ -1574,8 +1684,8 @@ const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
 
   return (
     <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
-      {/* Now Playing card */}
-      <Show when={nowPlaying()}>
+      {/* Now Playing card — shows when a track is selected (even if paused) */}
+      <Show when={hasTrack() && nowPlaying()}>
         <div class="animate-scale-in" style={{
           margin: '8px', "border-radius": '14px', overflow: 'hidden',
           background: `linear-gradient(145deg, ${props.color}20, #0a0a12)`,
@@ -1596,7 +1706,7 @@ const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                 position: 'absolute', inset: '-3px', "border-radius": '13px',
                 border: `2px solid ${props.color}40`,
                 "border-top-color": props.color,
-                animation: playingIdx() !== null ? 'spin 3s linear infinite' : 'none',
+                animation: isPlaying() ? 'spin 3s linear infinite' : 'none',
               }} />
             </div>
 
@@ -1612,8 +1722,8 @@ const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
               <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "margin-top": '8px' }}>
                 <MusicBtn onClick={() => setShuffle(s => !s)} size={22} active={shuffle()}>⇄</MusicBtn>
                 <MusicBtn onClick={prev} size={24}>⏮</MusicBtn>
-                <MusicBtn onClick={() => play(playingIdx()!)} size={32} accent={props.color}>
-                  {playingIdx() !== null ? '⏸' : '▶'}
+                <MusicBtn onClick={togglePlay} size={32} accent={props.color}>
+                  {isPlaying() ? '⏸' : '▶'}
                 </MusicBtn>
                 <MusicBtn onClick={next} size={24}>⏭</MusicBtn>
                 <MusicBtn onClick={toggleRepeat} size={22} active={repeat() !== 'off'}>
@@ -1627,13 +1737,25 @@ const MusicLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
             </div>
           </div>
 
-          {/* Progress bar */}
-          <div style={{ height: '3px', background: 'var(--surface-2)', "margin": '0 12px 8px' }}>
-            <div style={{ height: '100%', width: '35%', background: props.color, "border-radius": '2px', transition: 'width 300ms ease' }} />
+          {/* Progress bar + time */}
+          <div style={{ padding: '0 12px 6px', display: 'flex', "align-items": 'center', gap: '8px' }}>
+            <span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)', "min-width": '30px' }}>{elapsedFmt()}</span>
+            <div style={{ flex: '1', height: '3px', background: 'var(--surface-2)', "border-radius": '2px', overflow: 'hidden', cursor: 'pointer' }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pct = (e.clientX - rect.left) / rect.width;
+                const dur = Number(npData().duration_seconds || 0);
+                if (dur) setElapsed(Math.floor(pct * dur));
+              }}>
+              <div style={{ height: '100%', width: `${progressPct()}%`, background: props.color, "border-radius": '2px', transition: 'width 1s linear' }} />
+            </div>
+            <span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)', "min-width": '30px', "text-align": 'right' }}>
+              {npData().duration_seconds ? fmtDuration(Number(npData().duration_seconds)) : ''}
+            </span>
           </div>
 
           {/* SoundCloud embed (hidden visual, plays audio) */}
-          <Show when={npSc()}>
+          <Show when={npSc() && isPlaying()}>
             <iframe
               width="100%" height="0" scrolling="no" frameborder="no" allow="autoplay"
               src={`https://w.soundcloud.com/player/?url=${encodeURIComponent(npSc())}&color=%23${props.color.replace('#','')}&auto_play=true&hide_related=true&show_comments=false&show_user=false&show_reposts=false&visual=false`}
@@ -1747,21 +1869,21 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
                         "box-shadow": `0 4px 12px ${props.color}50`,
                         animation: 'spin 3s linear infinite',
                       }}>
-                        <span style={{ color: '#fff', "font-size": '14px' }}>♫</span>
+                        <span style={{ color: 'var(--text-primary)', "font-size": '14px' }}>♫</span>
                       </div>
                     </Show>
                   </div>
 
                   {/* Duration badge */}
                   <Show when={d.duration_seconds}>
-                    <span class="mono" style={{ position: 'absolute', bottom: '4px', right: '4px', "font-size": '9px', padding: '1px 5px', "border-radius": '3px', background: 'rgba(0,0,0,0.75)', color: '#fff' }}>
+                    <span class="mono" style={{ position: 'absolute', bottom: '4px', right: '4px', "font-size": '9px', padding: '1px 5px', "border-radius": '3px', background: 'rgba(0,0,0,0.75)', color: 'var(--text-primary)' }}>
                       {fmtDuration(Number(d.duration_seconds))}
                     </span>
                   </Show>
 
                   {/* SC badge */}
                   <Show when={hasSc}>
-                    <span style={{ position: 'absolute', top: '4px', right: '4px', "font-size": '7px', padding: '1px 4px', "border-radius": '3px', background: '#ff5500', color: '#fff', "font-weight": '600' }}>SC</span>
+                    <span style={{ position: 'absolute', top: '4px', right: '4px', "font-size": '7px', padding: '1px 4px', "border-radius": '3px', background: '#ff5500', color: 'var(--text-primary)', "font-weight": '600' }}>SC</span>
                   </Show>
                 </div>
 
@@ -1845,14 +1967,14 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) =
               <Show when={s(readingItem()!.data.author_name)}>
                 <span>By {s(readingItem()!.data.author_name)}</span>
               </Show>
-              <Show when={readingItem()!.data.read_time_min}>
-                <span>· {String(readingItem()!.data.read_time_min)} min read</span>
+              <Show when={readingItem()!.data.read_time_s}>
+                <span>· {String(readingItem()!.data.read_time_s)}s read</span>
               </Show>
             </div>
 
             {/* Body — render markdown as text (basic) */}
             <div style={{ "font-size": '13px', "line-height": '1.75', color: 'var(--text-secondary)', "white-space": 'pre-wrap', "word-break": 'break-word' }}>
-              {renderMarkdown(s(readingItem()!.data.body_markdown) || s(readingItem()!.data.body) || s(readingItem()!.data.content) || s(readingItem()!.data.summary))}
+              {renderMarkdown(s(readingItem()!.data.body_md) || s(readingItem()!.data.body_markdown) || s(readingItem()!.data.body) || s(readingItem()!.data.content) || s(readingItem()!.data.summary))}
             </div>
           </div>
         </div>
@@ -1864,7 +1986,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) =
           <For each={props.items}>{(item, i) => {
             const d = item.data;
             const img = s(d.image_url) || s(d.thumbnail_url) || s(d.cover_url) || '';
-            const hasBody = !!(d.body_markdown || d.body || d.content);
+            const hasBody = !!(d.body_md || d.body_markdown || d.body || d.content);
 
             return (
               <div
@@ -1910,7 +2032,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '5px' }}>
                     <Show when={s(d.author_name)}><span style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{s(d.author_name)}</span></Show>
                     <Show when={s(d.category)}><span style={{ "font-size": '9px', padding: '2px 6px', "border-radius": '4px', background: props.color + '15', color: props.color, "font-weight": '500' }}>{s(d.category)}</span></Show>
-                    <Show when={d.read_time_min}><span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{String(d.read_time_min)} min</span></Show>
+                    <Show when={d.read_time_s}><span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{String(d.read_time_s)}s</span></Show>
                     <Show when={hasBody}><span style={{ "font-size": '9px', color: 'var(--accent-text)', "font-weight": '500' }}>Read →</span></Show>
                   </div>
                 </div>

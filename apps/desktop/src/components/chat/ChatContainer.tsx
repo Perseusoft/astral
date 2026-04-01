@@ -1,6 +1,6 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup } from 'solid-js';
-import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { agentSendText } from '../../lib/commands';
 import MessageList from './MessageList';
 import ChatInput from './ChatInput';
 import { chatStore } from '../../store/chat';
@@ -82,7 +82,7 @@ const ChatContainer: Component = () => {
     setStreaming(true);
 
     try {
-      await invoke('agent_send_text', { content, agentId: 'default' });
+      await agentSendText(content);
     } catch (e) {
       const errMsg = String(e);
       chatStore.updateMessage(placeholderId, `⚠ ${errMsg}`);

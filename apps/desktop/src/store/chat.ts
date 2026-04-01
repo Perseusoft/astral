@@ -1,10 +1,23 @@
 import { createStore } from 'solid-js/store';
 
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd?: number;
+  model?: string;
+  services_called?: string[];
+  search_mode?: 'uadp' | 'web';
+  response_time_ms?: number;
+  result_count?: number;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
+  usage?: TokenUsage;
 }
 
 export interface ChatState {
@@ -29,13 +42,21 @@ function createChatStore() {
     return id;
   }
 
-  function updateMessage(id: string, content: string): void {
+  function updateMessage(id: string, content: string, usage?: TokenUsage): void {
     setState(
       'messages',
       (msg) => msg.id === id,
       'content',
       content,
     );
+    if (usage) {
+      setState(
+        'messages',
+        (msg) => msg.id === id,
+        'usage',
+        usage,
+      );
+    }
   }
 
   function clearMessages(): void {
@@ -45,6 +66,12 @@ function createChatStore() {
   return {
     get messages() {
       return state.messages;
+    },
+    get totalTokens() {
+      return state.messages.reduce((sum, m) => sum + (m.usage?.total_tokens ?? 0), 0);
+    },
+    get totalCost() {
+      return state.messages.reduce((sum, m) => sum + (m.usage?.cost_usd ?? 0), 0);
     },
     addMessage,
     updateMessage,

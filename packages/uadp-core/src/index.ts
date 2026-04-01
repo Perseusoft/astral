@@ -35,7 +35,10 @@ export {
   ThemeConfigSchema,
   ExtFieldDisplaySchema,
   ComponentConfigSchema,
+  LayoutSectionSchema,
+  SavedLayoutSchema,
   UserPreferencesSchema,
+  ServiceConnectionSchema,
   UserProfileSchema,
 } from './component-config';
 
@@ -44,24 +47,97 @@ export type {
   ThemeConfig,
   ExtFieldDisplay,
   ComponentConfig,
+  LayoutSection,
+  SavedLayout,
   UserPreferences,
+  ServiceConnection,
   UserProfile,
 } from './component-config';
+
+// Rendering types (v3 — AI-driven rendering)
+export {
+  LayoutTypeSchema,
+  FormatPipeSchema,
+  ConditionalFieldSchema,
+  CardFieldSchema,
+  CardMappingSchema,
+  DetailViewSchema,
+  ActionDeclarationSchema,
+  ComposableViewSchema,
+  LayoutFragmentSchema,
+  LayoutFragmentsSchema,
+  ContextRuleSchema,
+  SmartGroupingSchema,
+  AiRenderHintsSchema,
+  DerivedFieldSchema,
+  AiTransformSchema,
+  DensityRuleSchema,
+  AdaptiveDensitySchema,
+  InteractionActionSchema,
+  InteractionModelSchema,
+  RenderCapabilitiesSchema,
+  CrossServiceSourceSchema,
+  CrossServiceViewSchema,
+  EmptyStateSchema,
+  PrescriptiveRenderingSchema,
+} from './rendering';
+
+export type {
+  LayoutType,
+  FormatPipe,
+  ConditionalField,
+  CardField,
+  CardMapping,
+  DetailView,
+  ActionDeclaration,
+  ComposableView,
+  LayoutFragment,
+  LayoutFragments,
+  ContextRule,
+  SmartGrouping,
+  AiRenderHints,
+  DerivedField,
+  AiTransform,
+  DensityRule,
+  AdaptiveDensity,
+  InteractionAction,
+  InteractionModel,
+  RenderCapabilities,
+  CrossServiceSource,
+  CrossServiceView,
+  EmptyState,
+  PrescriptiveRendering,
+} from './rendering';
 
 // Manifest types
 export {
   AiHintsSchema,
+  AiHintsVersioningSchema,
   PaginationConfigSchema,
   AuthConfigSchema,
+  RealtimeConfigSchema,
   UadpManifestSchema,
 } from './manifest';
 
 export type {
   AiHints,
+  AiHintsVersioning,
   PaginationConfig,
   AuthConfig,
+  RealtimeConfig,
   UadpManifest,
 } from './manifest';
+
+// Service registry
+export {
+  UADP_SERVICES,
+  SERVICE_BY_ID,
+  SERVICE_PORTS,
+  SERVICE_COLORS,
+  SERVICE_IDS,
+} from './services';
+
+export type { UadpServiceDef } from './services';
 
 // Action types
 export {

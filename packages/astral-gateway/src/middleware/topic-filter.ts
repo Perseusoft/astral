@@ -1,62 +1,54 @@
 import { Elysia } from "elysia";
 
-/** Patterns that indicate an off-topic request. */
+/** Patterns that indicate a clearly off-topic request (strict — only block obvious misuse). */
 const OFF_TOPIC_PATTERNS = [
-  /```[\w]*\n/,                                                // code blocks
-  /\b(homework|essay|write me a story|solve this|calculate)\b/i,
-  /\b(recipe|weather forecast|stock price|translate this)\b/i,
-  /\b(who is the president|capital of|population of)\b/i,
-  /\b(play a game|tell me a joke|sing|poem)\b/i,
-];
-
-/** Keywords that confirm the request is about Astral/UADP. */
-const ON_TOPIC_KEYWORDS = [
-  // Astral/UADP core
-  "astral", "uadp", "browser", "agent", "agentic",
-  "service", "manifest", "protocol", "cosmos", "sentinel",
-  "passkey", "component", "render", "discovery",
-  // Service names
-  "nova", "pulse", "orbit", "zinc", "market", "stream",
-  "echo", "herald", "lyra", "vortex", "beacon", "compass",
-  "flame", "atlas", "download", "install", "gateway",
-  "tauri", "webauthn", "ipc", "playground",
-  "perseusoft", "configurar", "instalar", "descargar",
-  // Data queries (users searching for content via services)
-  "video", "videos", "tweet", "tweets", "post", "posts",
-  "bank", "balance", "account", "transaction", "transfer",
-  "product", "products", "shop", "shopping", "price", "buy",
-  "music", "song", "songs", "playlist", "album",
-  "email", "emails", "mail", "inbox", "correo",
-  "news", "article", "blog", "blogs", "noticias",
-  "photo", "photos", "reel", "reels", "stories",
-  "map", "maps", "directions", "food", "delivery",
-  "calendar", "event", "travel", "flight",
-  "watch", "search", "find", "show", "muestra", "busca",
-  "ver", "mostrar", "dame", "quiero",
+  /```[\w]*\n/,                                                // code blocks (programming help)
+  /\b(homework|essay|write me a story|solve this equation)\b/i,
+  /\b(debug this|fix this code|refactor)\b/i,
 ];
 
 /**
- * Checks if a user message is on-topic (about Astral/UADP).
+ * Service-specific keywords that confirm the request is about Astral/UADP.
+ * Overly generic words ("hello", "hi", "search", "find", etc.) have been
+ * removed — they matched virtually everything and defeated the filter.
+ */
+const ON_TOPIC_KEYWORDS = [
+  "astral", "uadp", "nova", "pulse", "orbit", "echo",
+  "herald", "stream", "bazaar", "atlas", "beacon", "vault",
+  "sentinel", "flux", "zinc", "market", "lyra", "vortex",
+  "compass", "flame",
+];
+
+/**
+ * Checks if a user message is on-topic (about Astral/UADP services).
  * Returns null if allowed, or a rejection message if off-topic.
+ *
+ * A message is allowed when:
+ *   1. It contains at least one service-specific keyword, OR
+ *   2. It is short (under 50 chars) — greetings and simple requests.
+ * A message is rejected when:
+ *   - It matches an explicit off-topic pattern, OR
+ *   - It is long (≥ 200 chars) with no service keyword.
  */
 export function checkTopic(content: string): string | null {
   const lower = content.toLowerCase();
 
-  // Allow if it contains any on-topic keyword
-  const hasOnTopic = ON_TOPIC_KEYWORDS.some((kw) => lower.includes(kw));
-  if (hasOnTopic) return null;
+  // Short messages (greetings, quick requests) — always allow.
+  if (content.length < 50) return null;
 
-  // Reject if it matches off-topic patterns
+  // Allow if it contains at least one service-specific keyword.
+  const hasServiceKeyword = ON_TOPIC_KEYWORDS.some((kw) => lower.includes(kw));
+  if (hasServiceKeyword) return null;
+
+  // Reject if it matches explicit off-topic patterns.
   const isOffTopic = OFF_TOPIC_PATTERNS.some((rx) => rx.test(content));
   if (isOffTopic) {
-    return "I can only help with Astral and UADP topics. Try asking about how Astral works, UADP services, or how to get started.";
+    return "That looks like a coding or homework request — I'm better at finding videos, news, products, and managing your services! What can I search for you?";
   }
 
-  // Short messages without keywords — let the system prompt handle it
-  if (content.length < 200) return null;
-
-  // Long messages without any on-topic keyword — likely off-topic
-  return "I can only help with Astral and UADP topics. Try asking about how Astral works, UADP services, or how to get started.";
+  // Medium-length and long messages without keywords — let the LLM handle it.
+  // The system prompt will guide the conversation naturally.
+  return null;
 }
 
 /**

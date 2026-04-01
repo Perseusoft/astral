@@ -24,8 +24,13 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
       - name: Clippy
-        run: cargo clippy --all -- -D warnings
+        run: cargo clippy --all -- -D warnings -W clippy::pedantic
 
       - name: Tests
         run: cargo test --all
@@ -66,6 +71,12 @@ jobs:
             libjavascriptcoregtk-4.1-dev
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10

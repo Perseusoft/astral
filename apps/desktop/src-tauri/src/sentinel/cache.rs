@@ -204,7 +204,7 @@ impl SentinelCache {
             "INSERT INTO cache_meta (key, value, updated_at) VALUES ('last_sync', ?1, unixepoch())
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         )
-        .bind(timestamp.to_string())
+        .bind(timestamp)
         .execute(&self.pool)
         .await?;
         Ok(())

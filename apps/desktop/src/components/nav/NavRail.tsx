@@ -1,22 +1,8 @@
 import { type Component, For } from 'solid-js';
 import { dataStore } from '../../store/data';
+import { UADP_SERVICES } from '@astral/uadp-core';
 
-const SERVICES = [
-  { id: 'nova', label: 'Social', color: '#3b82f6' },
-  { id: 'orbit', label: 'Banking', color: '#34d399' },
-  { id: 'market', label: 'Shopping', color: '#f59e0b' },
-  { id: 'stream', label: 'Video', color: '#ef4444' },
-  { id: 'lyra', label: 'Music', color: '#ec4899' },
-  { id: 'echo', label: 'Email', color: '#818cf8' },
-  { id: 'herald', label: 'News', color: '#2dd4bf' },
-  { id: 'zinc', label: 'Payments', color: '#a78bfa' },
-  { id: 'pulse', label: 'Health', color: '#fb923c' },
-  { id: 'beacon', label: 'Alerts', color: '#22d3ee' },
-  { id: 'compass', label: 'Maps', color: '#a3e635' },
-  { id: 'atlas', label: 'Travel', color: '#38bdf8' },
-  { id: 'flame', label: 'Food', color: '#f97316' },
-  { id: 'vortex', label: 'Cloud', color: '#c084fc' },
-];
+const SERVICES = UADP_SERVICES;
 
 const NavRail: Component = () => {
   const active = () => dataStore.filter;

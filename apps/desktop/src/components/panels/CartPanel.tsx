@@ -1,18 +1,16 @@
 import { type Component, For, Show } from 'solid-js';
 import { cartStore } from '../../store/cart';
-
-const SVC_COLORS: Record<string, string> = {
-  nova: '#3b82f6', orbit: '#34d399', market: '#f59e0b', stream: '#ef4444',
-  lyra: '#ec4899', echo: '#818cf8', herald: '#2dd4bf', zinc: '#a78bfa',
-  pulse: '#fb923c', beacon: '#22d3ee', compass: '#a3e635', atlas: '#38bdf8',
-  flame: '#f97316', vortex: '#c084fc',
-};
+import { SERVICE_COLORS } from '@astral/uadp-core';
 
 const CartPanel: Component = () => {
   const shops = () => cartStore.byShop;
 
   return (
-    <div style={{
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Shopping cart"
+      style={{
       position: 'fixed', top: '0', right: '0', bottom: '0',
       width: '360px', "max-width": '100vw',
       background: 'var(--bg)',
@@ -79,7 +77,7 @@ const CartPanel: Component = () => {
           {/* Group by shop */}
           <For each={shops()}>
             {(shop) => {
-              const shopColor = () => SVC_COLORS[shop.serviceId] || '#FF7A3D';
+              const shopColor = () => SERVICE_COLORS[shop.serviceId] || '#FF7A3D';
               return (
                 <div style={{ "margin-bottom": '16px' }}>
                   {/* Shop header */}
@@ -145,6 +143,7 @@ const CartPanel: Component = () => {
                           {/* Quantity controls */}
                           <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '4px' }}>
                             <button
+                              aria-label="Decrease quantity"
                               onClick={() => cartStore.updateQuantity(item.id, item.quantity - 1)}
                               style={{
                                 width: '22px', height: '22px', "border-radius": '4px',
@@ -159,6 +158,7 @@ const CartPanel: Component = () => {
                               {item.quantity}
                             </span>
                             <button
+                              aria-label="Increase quantity"
                               onClick={() => cartStore.updateQuantity(item.id, item.quantity + 1)}
                               style={{
                                 width: '22px', height: '22px', "border-radius": '4px',
@@ -172,6 +172,7 @@ const CartPanel: Component = () => {
 
                             {/* Remove */}
                             <button
+                              aria-label="Remove item"
                               onClick={() => cartStore.removeFromCart(item.id)}
                               style={{
                                 "margin-left": 'auto',

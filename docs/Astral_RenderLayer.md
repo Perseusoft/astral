@@ -7,7 +7,7 @@ Astral
 Render Layer Architecture
 
 
-ComponentConfig System  ·  Solid.js Engine  ·  User Profile Sync  —  v0.1
+ComponentConfig System  ·  Solid.js Engine  ·  User Profile Sync  ·  AI-Driven Rendering  —  v0.2
 
 
 Astral Render Layer es la innovación real del proyecto — componentes como datos serializables, no como código
@@ -31,11 +31,128 @@ La distinción fundamental: en React el componente es código que el developer e
 | Capa | Qué es | Quién la define | Cómo cambia |
 | --- | --- | --- | --- |
 | Primitivas Solid | createSignal, createEffect, JSX → DOM directo. Sin VDOM. | Solid.js (externo) | No cambia. Es el motor. |
-| Componentes base | Un componente Solid por cada uadp_type. Post, Transaction, Article... | Equipo de Astral | Nuevos componentes al agregar tipos UADP. |
-| ComponentConfig (nuevo) | JSON que describe cómo el usuario quiere ver cada tipo. | El usuario via el agente | Cambia por voz. Se guarda en perfil UADP. |
+| Componentes base | Un componente Solid por cada `layout` type. Timeline, VideoGallery, MusicPlayer... | Equipo de Astral | Nuevos layouts al agregar categorías UADP. |
+| Composable Views (v3) | Vistas alternativas (tabla, chart, comparación, kanban) que la IA activa según intent del usuario. | El servicio via manifest | Se declaran en `rendering.composable_views`. La IA elige cuál activar. |
+| Layout Fragments (v3) | Secciones independientes (header, main, sidebar, footer) que la IA puede reorganizar por dispositivo/contexto. | El servicio via manifest | Se declaran en `rendering.fragments`. La IA reordena/oculta según capabilities. |
+| AI Render Hints (v3) | Reglas contextuales que la IA evalúa: cuándo agrupar, cuándo destacar, cuándo cambiar de vista. | El servicio via manifest | Se declaran en `rendering.ai_render_hints`. |
+| AI Transform (v3) | Campos derivados (fórmulas o AI-computed) que se calculan antes del render. | El servicio via manifest | Se declaran en `rendering.ai_transform`. |
+| UADP Rendering Hints (v2) | El servicio declara en `ai_hints.rendering` qué layout usar y cómo mapear campos. | El servicio via manifest | Se actualiza con el manifest. El browser lo lee directamente. |
+| ComponentConfig | JSON que describe las preferencias del usuario sobre cómo personalizar la vista. | El usuario via el agente | Cambia por voz. Se guarda en perfil UADP. Override sobre rendering hints. |
+| Render Capabilities (v3) | El browser declara qué puede renderizar (pantalla, touch, voz, charts, maps). El agente adapta el rendering. | El browser al iniciar sesión | Se envía al agente. El agente decide sin if/else en el browser. |
 
 
-## 3.  ComponentConfig — el schema
+### 2.1  Flujo de decisión de rendering (v3)
+
+```
+Servicio publica manifest
+  └─ ai_hints.rendering.layout = "video_gallery"
+  └─ ai_hints.rendering.card = { title: "$.title", image: "$.thumbnail_url", ... }
+  └─ ai_hints.rendering.detail = { media: "$.youtube_url", media_type: "video_embed" }
+  └─ ai_hints.rendering.composable_views = [{ id: "stats", layout: "chart", ... }]  ← NEW v3
+  └─ ai_hints.rendering.fragments = { header: {...}, main: {...}, sidebar: {...} }   ← NEW v3
+  └─ ai_hints.rendering.ai_render_hints = { context_rules: [...], smart_grouping: {...} }  ← NEW v3
+  └─ ai_hints.rendering.ai_transform = { derived_fields: [...] }  ← NEW v3
+  └─ ai_hints.rendering.interaction_model = { tap: "open_detail", swipe_left: {...} }  ← NEW v3
+
+Browser envía render_capabilities al agente  ← NEW v3
+  └─ { screen: true, touch: false, max_columns: 3, platform: "desktop", ... }
+
+Agente evalúa + decide
+  └─ Lee context_rules → decide si cambiar layout o destacar items
+  └─ Lee composable_views → ¿el intent del usuario pide una vista alternativa?
+  └─ Lee fragments → ¿hay que ocultar/reorganizar secciones por capabilities?
+  └─ Calcula ai_transform.derived_fields → campos calculados antes del render
+  └─ Aplica adaptive_density → ajusta density según viewport/dataset
+  └─ Selecciona interaction_model según platform (touch vs desktop)
+
+Browser recibe datos + hints + decisiones del agente
+  └─ Lee rendering.layout → selecciona el componente visual (VideoGallery)
+  └─ Lee rendering.card → mapea campos del item a posiciones UI (con conditional fields)
+  └─ Lee rendering.detail → configura la vista expandida
+  └─ Aplica ComponentConfig del usuario (si existe) → overrides de tema, density, campos visibles
+  └─ Renderiza AI pipes (| ai:summarize, | ai:sentiment_emoji) con fallback a raw value
+
+Resultado: cero if/else en el browser. El servicio define, la IA adapta, el usuario personaliza, el browser ejecuta.
+```
+
+Evolución:
+- v1: browser adivinaba layout con `if (category.includes('banking'))` — 15 ramas.
+- v2: servicio dice `layout: "finance_dashboard"` — el browser renderiza directamente.
+- v3: servicio declara opciones, la IA decide cuál usar según contexto + capabilities — el browser solo ejecuta.
+
+
+## 3.  Render Capabilities — Negociación Browser-Agente (v3)
+
+
+El browser declara qué puede renderizar. El agente usa esto para tomar decisiones de rendering sin que el browser tenga lógica condicional.
+
+
+Detección de capabilities — al iniciar sesión
+
+```typescript
+// apps/desktop/src/lib/capabilities.ts
+
+import type { RenderCapabilities } from '@astral/uadp-core';
+
+export function detectCapabilities(): RenderCapabilities {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  return {
+    screen: true,
+    touch,
+    voice_output: 'speechSynthesis' in window,
+    voice_input: 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window,
+    max_columns: vw >= 1200 ? 3 : vw >= 768 ? 2 : 1,
+    viewport_width: vw,
+    viewport_height: vh,
+    supports_video_embed: true,
+    supports_charts: true,
+    supports_maps: true,
+    dark_mode: window.matchMedia('(prefers-color-scheme: dark)').matches,
+    accessibility_level: 'wcag_aa',
+    animation_support: reduced ? 'reduced' : 'full',
+    platform: touch ? (vw < 768 ? 'mobile' : 'tablet') : 'desktop',
+  };
+}
+```
+
+El agente recibe esto al inicio y lo usa en todas las decisiones de rendering. El browser no necesita if/else por dispositivo — el agente ya tomó esas decisiones.
+
+
+## 4.  Cross-Service View — Vistas Unificadas (v3)
+
+
+El usuario puede crear vistas que mezclan datos de múltiples servicios. Esto se configura en el perfil del usuario, no en los manifests individuales.
+
+
+Ejemplo: vista financiera unificada
+
+```typescript
+// El usuario dice: "quiero ver todos mis gastos juntos — PKO, Revolut y PayPal"
+// El agente genera este CrossServiceView en el perfil:
+
+const financialView: CrossServiceView = {
+  id: 'all_finances',
+  name: 'Mi resumen financiero',
+  sources: [
+    { service: 'pkobp', action: 'transactions.list', uadp_type: 'uadp:transaction' },
+    { service: 'revolut', action: 'transactions.list', uadp_type: 'uadp:transaction',
+      field_mapping: { 'ext.revolut.category': 'category' } },
+    { service: 'paypal', action: 'transactions.list', uadp_type: 'uadp:transaction' },
+  ],
+  unified_layout: 'finance_dashboard',
+  merge_strategy: 'interleave_by_ts',
+  ai_instructions: 'Group by category, sum totals per service, highlight any transaction > 500 PLN',
+};
+```
+
+El browser llama a los 3 servicios en paralelo, el agente aplica field_mapping para normalizar campos, los mezcla según merge_strategy, y los renderiza con un solo layout.
+
+
+## 5.  ComponentConfig — el schema
 
 
 ComponentConfig es el corazón de la innovación. Es un objeto JSON puro, sin código ejecutable, que describe completamente cómo renderizar un tipo UADP. Se puede serializar, guardar, sincronizar, versionar, y compartir.
@@ -75,6 +192,17 @@ export interface ComponentConfig {
 ```
   // Extensiones del servicio (de ai_hints)
   ext_display?: Record<string, ExtFieldDisplay>;
+
+  // --- New in v2 ---
+
+  // Interaction model (#9) — gesture and interaction mapping
+  interaction_model?: InteractionModel;
+
+  // Adaptive density (#6) — auto-adjust density based on context
+  adaptive_density?: AdaptiveDensity;
+
+  // Active composable view — which alternative view is currently active
+  active_view?: string;  // composable_view id or null for default
 }
 ```
 ```
@@ -84,6 +212,8 @@ export interface FieldConfig {
   position: 'header' | 'body' | 'footer' | 'meta';
   style?: 'normal' | 'muted' | 'bold' | 'accent';
   format?: string;             // ej: 'relative_time', 'currency_pln', 'truncate_120'
+                               // AI pipes: 'ai:summarize', 'ai:sentiment_emoji', 'ai:translate'
+  show_when?: string;          // conditional visibility: "$.direction == 'out'"  (v3)
 }
 ```
 ```
@@ -370,6 +500,14 @@ export interface UserProfile {
 ```
   // Servicios conectados
   services: ServiceConnection[];
+
+  // --- New in v3 ---
+
+  // Cross-service views — unified rendering from multiple services
+  cross_service_views?: CrossServiceView[];
+
+  // Render capabilities — device/browser capabilities (detected at session start)
+  render_capabilities?: RenderCapabilities;
 }
 ```
 ```
@@ -572,4 +710,146 @@ Cuando Solid empiece a ser un límite — que pasará en algún momento — la m
 Solid es el motor que te lleva al demo. La Astral Render Layer — ComponentConfig, serializable, voice-driven, cross-device — es la innovación que nadie más tiene. Eso se construye ahora.
 
 
-— End of Astral Render Layer Architecture v0.1 —
+## 10.  AI-Driven Rendering Pipeline (v3)
+
+
+La nueva pipeline de rendering tiene 6 etapas. Cada etapa es independiente — si falla, la siguiente usa valores por defecto.
+
+
+Pipeline completo v3
+
+```
+1. CAPABILITIES (browser → agent)
+   Browser detecta: screen, touch, viewport, charts support, accessibility
+   Envía RenderCapabilities al agente via Tauri IPC
+
+2. MANIFEST (service → agent)
+   Agente lee ai_hints.rendering del manifest
+   Extrae: layout, card, detail, composable_views, fragments,
+           ai_render_hints, ai_transform, interaction_model, adaptive_density
+
+3. AI DECISIONS (agent evaluates)
+   - Evalúa context_rules contra datos + capabilities
+   - ¿El intent del usuario pide un composable_view? → activa vista alternativa
+   - ¿Hay fragments? → reorganiza según platform (hide sidebar on mobile)
+   - Calcula derived_fields de ai_transform
+   - Evalúa adaptive_density rules → selecciona density
+   - Selecciona interaction_model gestures según touch/platform
+   - Aplica AI pipes (| ai:summarize) con timeout + fallback
+
+4. USER OVERRIDES (profile → agent)
+   ComponentConfig del usuario se aplica sobre las decisiones del agente
+   El usuario SIEMPRE tiene la última palabra:
+   - density explícito override adaptive_density
+   - active_view override composable_view selection
+   - fields visibility override conditional fields
+   - theme override service accent
+
+5. RENDER (browser executes)
+   Browser recibe la config final (merged hints + AI decisions + user overrides)
+   Solid renderiza con fine-grained reactivity
+   Cada cambio del agente actualiza solo los DOM nodes afectados
+
+6. CROSS-SERVICE (if applicable)
+   Si hay un CrossServiceView activo:
+   - Fetch datos de N servicios en paralelo
+   - Aplicar field_mapping para normalizar
+   - Merge según merge_strategy
+   - Renderizar con unified_layout + unified card mapping
+```
+
+
+### 10.1  Orden de precedencia
+
+Cuando hay conflictos entre capas, el orden de precedencia es (de menor a mayor):
+
+| Prioridad | Fuente | Ejemplo |
+| --- | --- | --- |
+| 1 (lowest) | Defaults del tipo UADP | `density: "comfortable"` |
+| 2 | Service manifest `ai_hints.rendering` | `density: "compact"` |
+| 3 | AI context decisions | `adaptive_density` → `"compact"` por viewport |
+| 4 | AI render hints | `context_rules` → cambiar a vista compare |
+| 5 (highest) | User ComponentConfig | `density: "spacious"` — user wins |
+
+
+### 10.2  Graceful degradation por nivel
+
+| Nivel | Qué tiene el servicio | Qué hace el browser |
+| --- | --- | --- |
+| Full v3 | layout + card + composable_views + fragments + ai_render_hints + ai_transform | Experiencia completa: AI adapta todo |
+| v2 | layout + card + detail | Rendering directo sin AI adaptations |
+| v1 | category string | Fallback a layout heuristics |
+| Level 0 | Nada (scraping) | Agent infiere estructura → renderiza como uadp:article |
+
+
+## 11.  Estructura de archivos del Render Layer (v3)
+
+
+Estructura de archivos
+
+```
+packages/
+├── uadp-core/                        # Tipos compartidos
+│   └── src/
+│       ├── rendering.ts                  # NEW: all v3 rendering types
+│       │   ├── LayoutType, FormatPipe
+│       │   ├── ConditionalField, CardMapping, DetailView
+│       │   ├── ComposableView, LayoutFragments
+│       │   ├── AiRenderHints, ContextRule, SmartGrouping
+│       │   ├── AiTransform, DerivedField
+│       │   ├── AdaptiveDensity, InteractionModel
+│       │   ├── RenderCapabilities, CrossServiceView
+│       │   └── PrescriptiveRendering (full spec)
+│       ├── component-config.ts           # ComponentConfig v2 + UserProfile v2
+│       ├── manifest.ts                   # UadpManifest v3 + AiHints v3
+│       ├── types.ts                      # Base UADP object types
+│       ├── services.ts                   # Service registry
+│       ├── actions.ts                    # Agent response types
+│       └── index.ts                      # Re-exports everything
+│
+├── uadp-renderer/                    # Solid components
+│   └── src/
+│       ├── index.ts                      # AstralComponent + registry
+│       ├── components/
+│       │   ├── Post.tsx                  # uadp:post
+│       │   ├── Transaction.tsx           # uadp:transaction
+│       │   ├── Article.tsx               # uadp:article
+│       │   ├── Product.tsx               # uadp:product
+│       │   ├── MediaPost.tsx             # uadp:media_post
+│       │   ├── SearchResult.tsx          # uadp:search_result
+│       │   └── Unknown.tsx               # fallback: muestra label
+│       ├── composable/                   # NEW: composable view components
+│       │   ├── TableView.tsx             # table layout
+│       │   ├── ChartView.tsx             # chart layout (bar, line, pie)
+│       │   ├── ComparisonView.tsx        # side-by-side comparison
+│       │   ├── KanbanView.tsx            # kanban board
+│       │   ├── StatsRow.tsx              # horizontal metrics row
+│       │   └── MapView.tsx               # geographic view
+│       ├── fragments/                    # NEW: layout fragment components
+│       │   ├── FragmentRenderer.tsx       # dispatches fragment by type
+│       │   ├── BalanceSummary.tsx         # finance header fragment
+│       │   ├── QuickActions.tsx           # action bar fragment
+│       │   └── BudgetChart.tsx            # budget visualization
+│       ├── primitives/                   # átomos reutilizables
+│       │   ├── FieldRenderer.tsx         # renderiza un campo según config
+│       │   ├── ConditionalField.tsx       # NEW: field with show_when
+│       │   ├── AiPipeRenderer.tsx         # NEW: renders AI pipe results
+│       │   ├── ActionBar.tsx             # botones de acción
+│       │   ├── MediaRenderer.tsx         # imagen/video lazy
+│       │   └── LoadingSkeleton.tsx       # skeleton mientras carga
+│       ├── defaults/                     # ComponentConfig por defecto
+│       │   ├── post.default.ts
+│       │   ├── transaction.default.ts
+│       │   └── index.ts
+│       └── styles/
+│           ├── base.css                  # variables CSS, tokens
+│           └── layouts.css               # card, row, compact, expanded
+│
+└── astral-ui/                        # Design system
+    └── src/
+        ├── tokens.ts                     # colores, spacing, tipografía
+        └── primitives/                   # Button, Input, Card, etc.
+```
+
+
+— End of Astral Render Layer Architecture v0.2 —

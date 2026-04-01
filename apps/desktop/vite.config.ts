@@ -13,6 +13,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(__dirname, './src'),
+      '@astral/uadp-core': resolve(__dirname, '../../packages/uadp-core/src'),
+      '@astral/uadp-renderer': resolve(__dirname, '../../packages/uadp-renderer/src'),
+      '@astral/astral-ui': resolve(__dirname, '../../packages/astral-ui/src'),
     },
   },
 

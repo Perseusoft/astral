@@ -1,0 +1,896 @@
+{
+  "version": "2.8",
+  "children": [
+    {
+      "type": "frame",
+      "id": "bi8Au",
+      "x": 0,
+      "y": 0,
+      "name": "Frame",
+      "clip": true,
+      "width": 800,
+      "height": 600,
+      "fill": "#FFFFFF",
+      "layout": "none"
+    },
+    {
+      "type": "frame",
+      "id": "6rnIR",
+      "x": 900,
+      "y": 0,
+      "name": "Astral Logo Design",
+      "width": 1200,
+      "height": 900,
+      "fill": "#060612",
+      "layout": "none",
+      "children": [
+        {
+          "type": "text",
+          "id": "YdDV4",
+          "x": 40,
+          "y": 32,
+          "name": "title",
+          "fill": "#5A7080",
+          "content": "ASTRAL — LOGO DESIGN",
+          "fontFamily": "Inter",
+          "fontSize": 13,
+          "fontWeight": "600",
+          "letterSpacing": 3
+        },
+        {
+          "type": "frame",
+          "id": "nN4tE",
+          "x": 80,
+          "y": 100,
+          "name": "Primary Icon",
+          "width": 300,
+          "height": 300,
+          "layout": "none",
+          "children": [
+            {
+              "type": "ellipse",
+              "id": "8rhqz",
+              "x": 0,
+              "y": 0,
+              "name": "glow",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FF7A3D20",
+                    "position": 0.2
+                  },
+                  {
+                    "color": "#FF7A3D00",
+                    "position": 0.9
+                  }
+                ]
+              },
+              "width": 300,
+              "height": 300
+            },
+            {
+              "type": "ellipse",
+              "id": "t9YZC",
+              "x": 40,
+              "y": 40,
+              "name": "mainCircle",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#0d0a1a",
+                    "position": 0
+                  },
+                  {
+                    "color": "#060612",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 220,
+              "height": 220,
+              "stroke": {
+                "thickness": 1.5,
+                "fill": "#FF7A3D30"
+              }
+            },
+            {
+              "type": "path",
+              "id": "vaHU8",
+              "x": 81,
+              "y": 67,
+              "name": "A-Shape",
+              "geometry": "M65 6l60 119-24 0-36-83-36 83-24 0z",
+              "fillRule": "evenodd",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "linear",
+                "enabled": true,
+                "rotation": 180,
+                "size": {
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB84D",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FF7A3D",
+                    "position": 0.45
+                  },
+                  {
+                    "color": "#00C9DB",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 130,
+              "height": 130,
+              "effect": {
+                "type": "shadow",
+                "shadowType": "outer",
+                "color": "#FF7A3D44",
+                "blur": 20,
+                "spread": 3
+              }
+            },
+            {
+              "type": "ellipse",
+              "id": "WTart",
+              "x": 142,
+              "y": 166,
+              "name": "Portal Dot",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFFFFF",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB84D",
+                    "position": 0.4
+                  },
+                  {
+                    "color": "#FF7A3D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 16,
+              "height": 16,
+              "effect": {
+                "type": "shadow",
+                "shadowType": "outer",
+                "color": "#FFB84D50",
+                "blur": 18,
+                "spread": 3
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "yjnHL",
+          "x": 420,
+          "y": 200,
+          "name": "wordmark",
+          "fill": "#F0EDE6",
+          "content": "ASTRAL",
+          "fontFamily": "Inter",
+          "fontSize": 56,
+          "fontWeight": "700",
+          "letterSpacing": 10
+        },
+        {
+          "type": "text",
+          "id": "Vlpfd",
+          "x": 424,
+          "y": 270,
+          "name": "tagline",
+          "fill": "#FF7A3D",
+          "content": "AGENTIC BROWSER",
+          "fontFamily": "Inter",
+          "fontSize": 15,
+          "fontWeight": "500",
+          "letterSpacing": 6
+        },
+        {
+          "type": "text",
+          "id": "GwFe5",
+          "x": 424,
+          "y": 310,
+          "name": "desc",
+          "fill": "#5A7080",
+          "content": "Your AI window to the digital world",
+          "fontFamily": "Inter",
+          "fontSize": 13,
+          "letterSpacing": 1
+        },
+        {
+          "type": "rectangle",
+          "id": "vshVB",
+          "x": 40,
+          "y": 460,
+          "name": "divider1",
+          "fill": "#FF7A3D12",
+          "width": 1120,
+          "height": 1
+        },
+        {
+          "type": "text",
+          "id": "qjxMW",
+          "x": 80,
+          "y": 490,
+          "name": "lbl1",
+          "fill": "#5A7080",
+          "content": "HORIZONTAL LOCKUP",
+          "fontFamily": "Inter",
+          "fontSize": 11,
+          "fontWeight": "600",
+          "letterSpacing": 2
+        },
+        {
+          "type": "frame",
+          "id": "cI2DG",
+          "x": 80,
+          "y": 525,
+          "name": "Small Icon",
+          "width": 48,
+          "height": 48,
+          "layout": "none",
+          "children": [
+            {
+              "type": "path",
+              "id": "paVCn",
+              "x": 4,
+              "y": 4,
+              "name": "A-Shape",
+              "geometry": "M20 2l18 36-7 0-11-25-11 25-7 0z",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "linear",
+                "enabled": true,
+                "rotation": 180,
+                "size": {
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB84D",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FF7A3D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 40,
+              "height": 40,
+              "effect": {
+                "type": "shadow",
+                "shadowType": "outer",
+                "color": "#FF7A3D44",
+                "blur": 10,
+                "spread": 1
+              }
+            },
+            {
+              "type": "ellipse",
+              "id": "CzyuO",
+              "x": 23.5,
+              "y": 32.5,
+              "name": "Portal Dot",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFFFFF",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB84D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 5,
+              "height": 5
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "gYVSf",
+          "x": 148,
+          "y": 533,
+          "name": "lockupText",
+          "fill": "#F0EDE6",
+          "content": "ASTRAL",
+          "fontFamily": "Inter",
+          "fontSize": 32,
+          "fontWeight": "700",
+          "letterSpacing": 6
+        },
+        {
+          "type": "text",
+          "id": "ls9PF",
+          "x": 150,
+          "y": 572,
+          "name": "lockupTag",
+          "fill": "#FF7A3D",
+          "content": "AGENTIC BROWSER",
+          "fontFamily": "Inter",
+          "fontSize": 10,
+          "fontWeight": "500",
+          "letterSpacing": 4
+        },
+        {
+          "type": "text",
+          "id": "aYv7I",
+          "x": 500,
+          "y": 490,
+          "name": "lbl2",
+          "fill": "#5A7080",
+          "content": "APP ICON",
+          "fontFamily": "Inter",
+          "fontSize": 11,
+          "fontWeight": "600",
+          "letterSpacing": 2
+        },
+        {
+          "type": "frame",
+          "id": "lcrEE",
+          "x": 500,
+          "y": 525,
+          "name": "App Icon",
+          "width": 120,
+          "height": 120,
+          "fill": {
+            "type": "gradient",
+            "gradientType": "linear",
+            "enabled": true,
+            "rotation": 180,
+            "size": {
+              "height": 1
+            },
+            "colors": [
+              {
+                "color": "#0e0a1a",
+                "position": 0
+              },
+              {
+                "color": "#060612",
+                "position": 1
+              }
+            ]
+          },
+          "cornerRadius": 28,
+          "stroke": {
+            "thickness": 1,
+            "fill": "#FF7A3D25"
+          },
+          "layout": "none",
+          "children": [
+            {
+              "type": "path",
+              "id": "o8xjp",
+              "x": 20,
+              "y": 16,
+              "name": "A-Shape",
+              "geometry": "M38 4l35 69-14 0-21-48-21 48-14 0z",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB84D",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FF7A3D",
+                    "position": 0.6
+                  },
+                  {
+                    "color": "#00C9DB",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 76,
+              "height": 76,
+              "effect": {
+                "type": "shadow",
+                "shadowType": "outer",
+                "color": "#FF7A3D55",
+                "blur": 16,
+                "spread": 2
+              }
+            },
+            {
+              "type": "ellipse",
+              "id": "oeCwJ",
+              "x": 55,
+              "y": 72,
+              "name": "Portal Dot",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFFFFF",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB84D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 10,
+              "height": 10
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "wN273",
+          "x": 700,
+          "y": 490,
+          "name": "lbl3",
+          "fill": "#5A7080",
+          "content": "FAVICON",
+          "fontFamily": "Inter",
+          "fontSize": 11,
+          "fontWeight": "600",
+          "letterSpacing": 2
+        },
+        {
+          "type": "frame",
+          "id": "sIawm",
+          "x": 700,
+          "y": 525,
+          "name": "Favicon 32px",
+          "width": 64,
+          "height": 64,
+          "fill": "#080810",
+          "cornerRadius": 8,
+          "stroke": {
+            "thickness": 1,
+            "fill": "#FF7A3D20"
+          },
+          "layout": "none",
+          "children": [
+            {
+              "type": "path",
+              "id": "ZB3JG",
+              "x": 4,
+              "y": 2,
+              "name": "A-Shape",
+              "geometry": "M26 3l24 47-10 0-14-33-14 33-10 0z",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "linear",
+                "enabled": true,
+                "rotation": 180,
+                "size": {
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB84D",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FF7A3D",
+                    "position": 0.5
+                  },
+                  {
+                    "color": "#00C9DB",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 52,
+              "height": 52,
+              "effect": {
+                "type": "shadow",
+                "shadowType": "outer",
+                "color": "#FF7A3D44",
+                "blur": 10,
+                "spread": 1
+              }
+            },
+            {
+              "type": "ellipse",
+              "id": "hRI8C",
+              "x": 28.5,
+              "y": 40,
+              "name": "Portal Dot",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFFFFF",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FFB84D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 7,
+              "height": 7
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "GeLTE",
+          "x": 830,
+          "y": 490,
+          "name": "lbl4",
+          "fill": "#5A7080",
+          "content": "MONOCHROME",
+          "fontFamily": "Inter",
+          "fontSize": 11,
+          "fontWeight": "600",
+          "letterSpacing": 2
+        },
+        {
+          "type": "frame",
+          "id": "PYBsZ",
+          "x": 830,
+          "y": 521,
+          "name": "Monochrome",
+          "width": 64,
+          "height": 64,
+          "fill": "#FFFFFF",
+          "cornerRadius": 8,
+          "layout": "none",
+          "children": [
+            {
+              "type": "path",
+              "id": "D9Ij4",
+              "x": 6,
+              "y": 6,
+              "name": "A-Shape",
+              "geometry": "M26 3l24 47-10 0-14-33-14 33-10 0z",
+              "fill": "#060612",
+              "width": 52,
+              "height": 52
+            },
+            {
+              "type": "ellipse",
+              "id": "H0XTG",
+              "x": 28.5,
+              "y": 40,
+              "name": "Portal Dot",
+              "fill": "#FFFFFF",
+              "width": 7,
+              "height": 7
+            }
+          ]
+        },
+        {
+          "type": "rectangle",
+          "id": "9hDOL",
+          "x": 40,
+          "y": 680,
+          "name": "divider2",
+          "fill": "#FF7A3D12",
+          "width": 1120,
+          "height": 1
+        },
+        {
+          "type": "text",
+          "id": "NDG6P",
+          "x": 80,
+          "y": 710,
+          "name": "lblPal",
+          "fill": "#5A7080",
+          "content": "COLOR PALETTE",
+          "fontFamily": "Inter",
+          "fontSize": 11,
+          "fontWeight": "600",
+          "letterSpacing": 2
+        },
+        {
+          "type": "frame",
+          "id": "PTHbt",
+          "x": 80,
+          "y": 745,
+          "name": "sw1",
+          "width": 72,
+          "height": 72,
+          "fill": "#060612",
+          "cornerRadius": 14,
+          "stroke": {
+            "thickness": 1,
+            "fill": "#FF7A3D25"
+          },
+          "layout": "none"
+        },
+        {
+          "type": "text",
+          "id": "njunu",
+          "x": 80,
+          "y": 826,
+          "name": "sw1l",
+          "fill": "#64748B",
+          "content": "#060612\nVoid",
+          "lineHeight": 1.5,
+          "fontFamily": "Inter",
+          "fontSize": 10,
+          "fontWeight": "500"
+        },
+        {
+          "type": "frame",
+          "id": "efsrQ",
+          "x": 172,
+          "y": 745,
+          "name": "sw2",
+          "width": 72,
+          "height": 72,
+          "fill": "#FF7A3D",
+          "cornerRadius": 14,
+          "layout": "none"
+        },
+        {
+          "type": "text",
+          "id": "E38OS",
+          "x": 172,
+          "y": 826,
+          "name": "sw2l",
+          "fill": "#64748B",
+          "content": "#FF7A3D\nAccretion",
+          "lineHeight": 1.5,
+          "fontFamily": "Inter",
+          "fontSize": 10,
+          "fontWeight": "500"
+        },
+        {
+          "type": "frame",
+          "id": "C7TVT",
+          "x": 264,
+          "y": 745,
+          "name": "sw3",
+          "width": 72,
+          "height": 72,
+          "fill": "#FFB84D",
+          "cornerRadius": 14,
+          "layout": "none"
+        },
+        {
+          "type": "text",
+          "id": "unoDB",
+          "x": 264,
+          "y": 826,
+          "name": "sw3l",
+          "fill": "#64748B",
+          "content": "#FFB84D\nAmber",
+          "lineHeight": 1.5,
+          "fontFamily": "Inter",
+          "fontSize": 10,
+          "fontWeight": "500"
+        },
+        {
+          "type": "frame",
+          "id": "ohbfK",
+          "x": 356,
+          "y": 745,
+          "name": "sw4",
+          "width": 72,
+          "height": 72,
+          "fill": "#00C9DB",
+          "cornerRadius": 14,
+          "layout": "none"
+        },
+        {
+          "type": "text",
+          "id": "2Akn4",
+          "x": 356,
+          "y": 826,
+          "name": "sw4l",
+          "fill": "#64748B",
+          "content": "#00C9DB\nHorizon",
+          "lineHeight": 1.5,
+          "fontFamily": "Inter",
+          "fontSize": 10,
+          "fontWeight": "500"
+        },
+        {
+          "type": "frame",
+          "id": "i3iGs",
+          "x": 448,
+          "y": 745,
+          "name": "sw5",
+          "width": 72,
+          "height": 72,
+          "fill": "#F0EDE6",
+          "cornerRadius": 14,
+          "layout": "none"
+        },
+        {
+          "type": "text",
+          "id": "DCrO5",
+          "x": 448,
+          "y": 826,
+          "name": "sw5l",
+          "fill": "#64748B",
+          "content": "#F0EDE6\nText",
+          "lineHeight": 1.5,
+          "fontFamily": "Inter",
+          "fontSize": 10,
+          "fontWeight": "500"
+        },
+        {
+          "type": "text",
+          "id": "YCBd8",
+          "x": 620,
+          "y": 710,
+          "name": "lblLight",
+          "fill": "#5A7080",
+          "content": "ON LIGHT BACKGROUND",
+          "fontFamily": "Inter",
+          "fontSize": 11,
+          "fontWeight": "600",
+          "letterSpacing": 2
+        },
+        {
+          "type": "frame",
+          "id": "dUDE6",
+          "x": 620,
+          "y": 745,
+          "name": "Light Version",
+          "width": 240,
+          "height": 140,
+          "fill": "#F8F7F4",
+          "cornerRadius": 20,
+          "stroke": {
+            "thickness": 1,
+            "fill": "#E8E6E0"
+          },
+          "layout": "none",
+          "children": [
+            {
+              "type": "text",
+              "id": "zSHLO",
+              "x": 96,
+              "y": 32,
+              "name": "lightTxt",
+              "fill": "#060612",
+              "content": "ASTRAL",
+              "fontFamily": "Inter",
+              "fontSize": 22,
+              "fontWeight": "700",
+              "letterSpacing": 4
+            },
+            {
+              "type": "text",
+              "id": "54ljA",
+              "x": 96,
+              "y": 62,
+              "name": "lightSub",
+              "fill": "#FF7A3D",
+              "content": "Agentic Browser",
+              "fontFamily": "Inter",
+              "fontSize": 11,
+              "fontWeight": "500",
+              "letterSpacing": 2
+            },
+            {
+              "type": "path",
+              "id": "0DYF9",
+              "x": 24,
+              "y": 18,
+              "name": "A-Shape",
+              "geometry": "M28 3l26 51-11 0-15-36-15 36-11 0z",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "linear",
+                "enabled": true,
+                "rotation": 180,
+                "size": {
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FF7A3D",
+                    "position": 0
+                  },
+                  {
+                    "color": "#E8552D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 56,
+              "height": 56
+            },
+            {
+              "type": "ellipse",
+              "id": "4uBXz",
+              "x": 50,
+              "y": 59,
+              "name": "Portal Dot",
+              "fill": {
+                "type": "gradient",
+                "gradientType": "radial",
+                "enabled": true,
+                "rotation": 0,
+                "size": {
+                  "width": 1,
+                  "height": 1
+                },
+                "colors": [
+                  {
+                    "color": "#FFB84D",
+                    "position": 0
+                  },
+                  {
+                    "color": "#FF7A3D",
+                    "position": 1
+                  }
+                ]
+              },
+              "width": 8,
+              "height": 8
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -19,7 +19,14 @@ use agent_runtime::AgentState;
 
 fn main() {
     // Load .env file for development
+    // Try multiple locations: cwd, parent dirs, and the src-tauri dir
     dotenvy::dotenv().ok();
+    // Also try apps/desktop/.env (when running from repo root via cargo tauri dev)
+    let _ = dotenvy::from_filename("apps/desktop/.env");
+    let _ = dotenvy::from_filename("../../apps/desktop/.env");
+    // Also try the src-tauri .env
+    let _ = dotenvy::from_filename("apps/desktop/src-tauri/.env");
+    let _ = dotenvy::from_filename("../../apps/desktop/src-tauri/.env");
 
     // Load agent configuration from environment variables.
     let config = MindConfig::from_env();

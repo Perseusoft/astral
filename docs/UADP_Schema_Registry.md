@@ -7,16 +7,35 @@ UADP
 Schema Registry & Autodiscovery Reference
 
 
-Universal Agentic Data Protocol  —  v0.1 Draft
+Universal Agentic Data Protocol  —  v0.2 Draft
 
 
-10 Page Categories  ·  52 Schema Types  ·  Common Actions per Service
+10 Page Categories  ·  52 Schema Types  ·  12 Layout Types  ·  8 Composable Views  ·  Common Actions per Service
 
 
 ## Introduction
 
 
 This document defines the canonical UADP page categories, schema types, and common actions. Every service that implements UADP must declare its categories, supported schema types, and available actions in its /.well-known/uadp.json autodiscovery manifest.
+
+As of v0.3, each service must also declare a `rendering.layout` in `ai_hints` that maps to one of the 12 canonical layout types (see UADP_Flexibility.md §2.3). The layout type tells the agentic browser which visual component to use — eliminating the need for category-based heuristics.
+
+Additionally, services can declare `composable_views` — alternative layouts the AI activates based on user intent (see UADP_Flexibility.md §7).
+
+| Category | Recommended Layout | Recommended Composable Views |
+| --- | --- | --- |
+| Text Social (`uadp:reading_social`) | `timeline` | `stats_row`, `chart` (engagement) |
+| Visual Social (`uadp:visual_social`) | `media_grid` | `stats_row` (analytics) |
+| Banking / Finance | `finance_dashboard` | `chart` (spending), `table` (export), `stats_row` |
+| Video | `video_gallery` | `table` (watch history), `chart` (view stats) |
+| Music / Audio | `music_player` | `stats_row` (listening stats) |
+| Commerce | `product_catalog` | `comparison`, `chart` (price history), `table` |
+| News / Publishing | `article_reader` | `table` (headlines), `stats_row` |
+| Email | `email_inbox` | `table` (sort/filter), `stats_row` (unread) |
+| Messaging | `chat_threads` | — |
+| VOD / Streaming | `poster_grid` | `table` (watchlist), `stats_row` |
+| Transport / Delivery | `trip_list` | `map`, `calendar`, `table` |
+| Calendar / Productivity | `calendar_agenda` | `kanban`, `table`, `stats_row` |
 
 
 The AI agent reads this manifest at login time. It uses the schema types to understand the structure of any response, and the actions list to know what operations are available without prior knowledge of the service.
@@ -632,4 +651,24 @@ Examples: Google Maps, Airbnb, Booking.com, Uber, Lyft, Tripadvisor, Ryanair, PK
 | 11 | Maps & Travel | place, route, booking, transport | Standard + booking confirm | Traffic: yes |
 
 
-— End of UADP Schema Registry v0.1 —
+## Composable View Types — Reference
+
+
+As of v0.3, these composable view layouts are available for services to declare as alternative rendering modes:
+
+| Composable Layout | Visual Pattern | Best For |
+| --- | --- | --- |
+| `table` | Sortable rows and columns | Data export, filtering, comparison lists |
+| `chart` | Bar, line, pie, area, scatter charts | Spending trends, engagement metrics, price history |
+| `card_single` | Single card with AI-generated summary | Recommendations, deal summaries, account overviews |
+| `comparison` | Side-by-side cards with aligned fields | Product comparison, plan comparison |
+| `kanban` | Drag-and-drop columns by status | Task management, order tracking stages |
+| `map` | Geographic pins with card popups | Store locator, delivery tracking, place discovery |
+| `calendar` | Calendar grid with event markers | Booking dates, payment schedules, event planning |
+| `stats_row` | Horizontal row of key metrics | Dashboard summaries, quick account overview |
+
+
+The AI agent activates composable views based on user intent. Each service declares which views are available and under what conditions the AI should consider activating them (via `activate_when` hints).
+
+
+— End of UADP Schema Registry v0.3 —

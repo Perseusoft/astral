@@ -1,4 +1,5 @@
 import { createStore, produce } from 'solid-js/store';
+import { SERVICE_BY_ID } from '@astral/uadp-core';
 
 export interface DataItem {
   id: string;
@@ -53,7 +54,9 @@ function createDataStore() {
   });
 
   function addRawData(serviceId: string, data: unknown, hints?: RenderHints) {
+    console.log(`[dataStore] addRawData called: svc=${serviceId} dataType=${typeof data} keys=${data && typeof data === 'object' ? Object.keys(data as any).join(',') : 'n/a'}`);
     const items = extractItems(serviceId, data);
+    console.log(`[dataStore] extracted ${items.length} items, types: ${items.slice(0,3).map(i => i.uadpType).join(', ')}`);
     if (items.length === 0) return;
 
     const renderHints: RenderHints = hints || {};
@@ -71,7 +74,7 @@ function createDataStore() {
       const panel: FloatingPanel = {
         id: `panel-${serviceId}-${Date.now()}`,
         serviceId,
-        title: serviceId.charAt(0).toUpperCase() + serviceId.slice(1),
+        title: SERVICE_BY_ID[serviceId]?.label || serviceId.charAt(0).toUpperCase() + serviceId.slice(1),
         items,
         viewMode: hintsToViewMode(renderHints, items),
         hints: renderHints,

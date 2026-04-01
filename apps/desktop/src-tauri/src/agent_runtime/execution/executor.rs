@@ -89,11 +89,15 @@ impl ActionExecutor {
                 let params = action.params.get("params").cloned()
                     .unwrap_or(serde_json::json!({}));
 
+                // DEV ONLY: read token from env; replace with identity-broker token signing in production.
+                let dev_token = std::env::var("UADP_DEV_TOKEN").unwrap_or_else(|_| "dev-token".into());
+                let auth_header = format!("Bearer {}", dev_token);
+
                 let result = match method.as_str() {
                     "POST" => {
                         self.http.post(&url)
                             .header("Content-Type", "application/json")
-                            .header("Authorization", "Bearer dev-token")
+                            .header("Authorization", &auth_header)
                             .json(&params)
                             .send()
                             .await
@@ -101,7 +105,7 @@ impl ActionExecutor {
                     _ => {
                         // For GET, convert params to query string
                         let mut req = self.http.get(&url)
-                            .header("Authorization", "Bearer dev-token");
+                            .header("Authorization", &auth_header);
                         if let Some(obj) = params.as_object() {
                             for (k, v) in obj {
                                 let val = match v {

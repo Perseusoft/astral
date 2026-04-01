@@ -6,11 +6,11 @@ import { z } from 'zod';
 
 export const UadpObjectSchema = z.object({
   uadp_type: z.string(),
-  uadp_version: z.string(),
+  uadp_version: z.string().optional().default('1.0'),
   id: z.string(),
   ts: z.number(),
   label: z.string(),
-  ext: z.record(z.string(), z.record(z.string(), z.unknown())),
+  ext: z.record(z.unknown()).optional().default({}),
 });
 
 export type UadpObject = z.infer<typeof UadpObjectSchema>;
@@ -21,6 +21,7 @@ export type UadpObject = z.infer<typeof UadpObjectSchema>;
 
 export const UadpResponseSchema = z.object({
   items: z.array(UadpObjectSchema),
+  next_cursor: z.string().optional(),
   cursor: z.string().optional(),
   total: z.number().optional(),
 });
@@ -46,7 +47,7 @@ export type Author = z.infer<typeof AuthorSchema>;
 // ---------------------------------------------------------------------------
 
 export const MoneySchema = z.object({
-  amount: z.number(),
+  value: z.number(),
   currency: z.string(),
 });
 

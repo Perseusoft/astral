@@ -1,9 +1,11 @@
-import { type Component, createSignal, Show } from 'solid-js';
-import { invoke } from '@tauri-apps/api/core';
+import { type Component, createSignal, Show, onMount, onCleanup } from 'solid-js';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
+import { isTauri } from '../../lib/platform';
+import { agentSendText } from '../../lib/commands';
+import { searchMode } from '../../store/search-mode';
 
 const InputBar: Component = () => {
   const [value, setValue] = createSignal('');
@@ -12,123 +14,163 @@ const InputBar: Component = () => {
   const [hovered, setHovered] = createSignal(false);
   let inputRef: HTMLInputElement | undefined;
 
-  // Service keyword map — same logic as Rust backend
-  const SVC_MAP: [string[], string, string][] = [
-    [['video', 'videos', 'watch', 'stream', 'youtube'], 'stream', '/uadp/v1/search'],
-    [['tweet', 'tweets', 'post', 'posts', 'social'], 'nova', '/uadp/v1/search'],
-    [['saving', 'savings', 'account', 'balance', 'bank'], 'orbit', '/uadp/v1/accounts'],
-    [['product', 'products', 'shop', 'shopping', 'price'], 'market', '/uadp/v1/search'],
-    [['music', 'song', 'songs', 'playlist'], 'lyra', '/uadp/v1/search'],
-    [['email', 'emails', 'mail', 'inbox'], 'echo', '/uadp/v1/search'],
-    [['news', 'article', 'blog', 'blogs'], 'herald', '/uadp/v1/search'],
-  ];
-  const UADP_BASE = import.meta.env.VITE_UADP_BASE_URL || '';
-  const PORTS: Record<string, number> = {
-    nova: 4001, pulse: 4002, orbit: 4003, zinc: 4004, market: 4005,
-    stream: 4006, echo: 4007, herald: 4008, lyra: 4009, vortex: 4010,
-    beacon: 4011, compass: 4012, flame: 4013, atlas: 4014,
-  };
-  function svcUrl(svcId: string, path: string): string {
-    if (UADP_BASE) return `${UADP_BASE}/${svcId}${path}`;
-    return `http://localhost:${PORTS[svcId]}${path}`;
-  }
-  const STOP = new Set(['i','want','to','see','show','shoe','me','my','the','a','an','about','and','or','but','in','on','for','with','from','of','at','tell','give','get','find','search','look','watch','buy','is','are','was','be','have','has','do','does','not','im','can','need','think','know','videos','video','tweets','tweet','posts','news','blogs','blog','savings','balance','account','products','new','some','really','just','also','maybe','one','please','let','make']);
+  onMount(() => {
+    const handleExternalQuery = (e: CustomEvent<{ text: string }>) => {
+      setValue(e.detail.text);
+      // Submit after Solid picks up the new value
+      setTimeout(() => handleSubmit(), 0);
+    };
+    window.addEventListener('astral:submit-query', handleExternalQuery as EventListener);
+    onCleanup(() => window.removeEventListener('astral:submit-query', handleExternalQuery as EventListener));
 
-  async function browserProcess(content: string) {
-    const lower = content.toLowerCase();
-    const services: { id: string; ep: string }[] = [];
-    const seen = new Set<string>();
-    for (const [kws, svcId, ep] of SVC_MAP) {
-      for (const kw of kws) {
-        if (lower.includes(kw) && !seen.has(svcId)) {
-          services.push({ id: svcId, ep }); seen.add(svcId); break;
-        }
-      }
-    }
-    const query = content.split(/\s+/)
-      .map(w => w.replace(/[.,!?]/g, '').toLowerCase())
-      .filter(w => w.length > 2 && !STOP.has(w))
-      .join(' ');
+    // Auto-focus the input on launch
+    setTimeout(() => inputRef?.focus(), 300);
 
-    if (services.length === 0) {
-      // No UADP services matched — gateway handles the chat response
-      return;
-    }
-    const msgId = chatStore.messages[chatStore.messages.length - 1]?.id;
-    if (msgId) chatStore.updateMessage(msgId, `Searching ${services.map(s => s.id).join(', ')}...`);
-    agentStatus.setFetching();
-
-    const results = await Promise.all(services.map(async (svc) => {
-      if (!PORTS[svc.id] && !UADP_BASE) return null;
-      const words = query.split(' ').filter(w => w.length > 2);
-      const queries = [query, ...words.slice(0, words.length - 1).map((_, i) => words.slice(0, words.length - i).join('+'))];
-      for (const w of words) { if (!queries.includes(w)) queries.push(w); }
-      if (svc.ep.includes('search') && query) {
-        for (const q of queries) {
-          try {
-            const resp = await fetch(`${svcUrl(svc.id, svc.ep)}?q=${q.replace(/ /g, '+')}`, { headers: { 'Authorization': 'Bearer dev-token' } });
-            const data = await resp.json();
-            if (Array.isArray(data?.items) && data.items.length > 0) return { id: svc.id, data };
-          } catch {}
-        }
-      }
-      try {
-        const resp = await fetch(svcUrl(svc.id, svc.ep), { headers: { 'Authorization': 'Bearer dev-token' } });
-        const data = await resp.json();
-        if (data && (data.items?.length > 0 || data.type)) return { id: svc.id, data };
-      } catch {}
-      try {
-        const resp = await fetch(svcUrl(svc.id, '/uadp/v1/feed'), { headers: { 'Authorization': 'Bearer dev-token' } });
-        return { id: svc.id, data: await resp.json() };
-      } catch { return null; }
-    }));
-
-    let count = 0;
-    for (const r of results) { if (r) { dataStore.addRawData(r.id, r.data); count++; } }
-    const summary = count > 0
-      ? `Found data from ${results.filter(r => r).map(r => r!.id).join(', ')}.`
-      : 'No results found.';
-    if (msgId && count > 0) chatStore.updateMessage(msgId, summary);
-  }
-
-  const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || 'https://astral-gateway.perseusoft.tech';
-  const isTauri = () => !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
-
-  /** Web-only: send chat to the gateway LLM and fetch UADP data in parallel. */
-  async function webProcess(content: string) {
-    const msgId = chatStore.messages[chatStore.messages.length - 1]?.id;
-
-    // Chat via gateway + UADP data fetch in parallel
-    const chatPromise = (async () => {
-      try {
-        agentStatus.setStreaming();
-        const history = chatStore.messages
-          .filter(m => m.content)
-          .map(m => ({ role: m.role, content: m.content }))
-          .slice(-20);
-        const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messages: history }),
+    // Dynamic greeting from the LLM on first open (not hardcoded)
+    if (chatStore.messages.length === 0 && !isTauri()) {
+      const greetingId = chatStore.addMessage('assistant', '');
+      fetch(`${GATEWAY_URL}/v1/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'greet me, introduce yourself briefly' }],
+        }),
+      })
+        .then(res => res.json())
+        .then(result => {
+          chatStore.updateMessage(greetingId, result.content || 'Hey! I\'m Astral. What can I find for you?');
+        })
+        .catch(() => {
+          chatStore.updateMessage(greetingId, 'Hey! I\'m Astral, your AI agent. Tell me what you\'re looking for!');
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (msgId) chatStore.updateMessage(msgId, data.content || 'No response.');
-        } else if (res.status === 422) {
-          const data = await res.json();
-          if (msgId) chatStore.updateMessage(msgId, data.message);
-        } else {
-          if (msgId) chatStore.updateMessage(msgId, `Gateway error (${res.status})`);
-        }
-      } catch (e) {
-        if (msgId) chatStore.updateMessage(msgId, `Could not reach gateway: ${e}`);
+    }
+  });
+
+  // In Tauri mode, all queries go through Rust AstralMind via IPC (agent_send_text).
+  // AstralMind handles UADP autodiscovery, service matching, and data fetching.
+  // In web mode, queries go through the gateway's agentic LLM flow.
+
+  const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || (window.location.hostname === 'localhost' ? 'http://localhost:4030' : 'https://astral-gateway.perseusoft.tech');
+
+  /**
+   * Web-only: agentic flow via gateway.
+   * The LLM decides what UADP services to call, gateway executes them,
+   * returns chat response + data results.
+   */
+  async function webProcess(content: string, mode: string) {
+    const msgId = chatStore.messages[chatStore.messages.length - 1]?.id;
+
+    // Thinking status messages that progress over time
+    const thinkingMessages = [
+      'Thinking...',
+      'Thinking deeply...',
+      'Searching services...',
+      'Still working on it...',
+      'Processing multiple sources...',
+    ];
+    let thinkingIdx = 0;
+    const thinkingInterval = setInterval(() => {
+      thinkingIdx++;
+      if (thinkingIdx < thinkingMessages.length && msgId) {
+        chatStore.updateMessage(msgId, thinkingMessages[thinkingIdx]);
       }
-    })();
+    }, 3000);
 
-    // Also try to fetch UADP data (non-blocking)
-    const dataPromise = browserProcess(content);
+    try {
+      agentStatus.setFetching();
+      if (msgId) chatStore.updateMessage(msgId, thinkingMessages[0]);
 
-    await Promise.all([chatPromise, dataPromise]);
+      const history = chatStore.messages
+        .filter(m => m.content && !thinkingMessages.includes(m.content))
+        .map(m => ({
+          role: m.role,
+          // Truncate long assistant messages to avoid blowing up the context
+          content: m.role === 'assistant' && m.content.length > 500
+            ? m.content.slice(0, 500) + '...'
+            : m.content,
+        }))
+        .slice(-10);
+
+      console.log('[astral] sending to gateway:', { url: `${GATEWAY_URL}/v1/chat`, messages: history.length, lastMsg: history[history.length - 1]?.content?.slice(0, 50) });
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 90000);
+
+      const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: history, mode }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+
+      if (res.status === 422) {
+        const err = await res.json();
+        if (msgId) chatStore.updateMessage(msgId, err.message);
+        return;
+      }
+
+      if (res.status === 429) {
+        if (msgId) chatStore.updateMessage(msgId, 'Too many requests. Please wait a moment and try again.');
+        return;
+      }
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const errMsg = body?.error || `Error (${res.status})`;
+        if (errMsg.includes('429') || errMsg.includes('Rate limit') || errMsg.includes('Too Many')) {
+          if (msgId) chatStore.updateMessage(msgId, 'The AI is busy right now. Please try again in a minute.');
+        } else {
+          if (msgId) chatStore.updateMessage(msgId, `Something went wrong. Please try again.`);
+        }
+        return;
+      }
+
+      const result = await res.json();
+      console.log('[astral] gateway response:', { content: result.content?.slice(0, 80), dataCount: result.data?.length ?? 0, model: result.model, usage: result.usage });
+
+      // Update chat with the agent's response
+      if (msgId) {
+        const usage = result.usage ? {
+          prompt_tokens: result.usage.prompt_tokens,
+          completion_tokens: result.usage.completion_tokens,
+          total_tokens: (result.usage.prompt_tokens ?? 0) + (result.usage.completion_tokens ?? 0),
+          services_called: result.data?.filter((d: any) => d.success).map((d: any) => d.serviceId) ?? [],
+        } : undefined;
+        chatStore.updateMessage(msgId, result.content || 'Done.', usage);
+      }
+
+      // Render data panels from UADP services (decided by the LLM)
+      if (result.data && Array.isArray(result.data)) {
+        const categoryMap: Record<string, string> = {
+          nova: 'social:reading', pulse: 'social:visual', orbit: 'banking', zinc: 'banking',
+          market: 'commerce', stream: 'media:video', echo: 'messaging', herald: 'news',
+          lyra: 'media:music', vortex: 'media:vod', beacon: 'communication:email',
+          compass: 'transport', flame: 'food:delivery', atlas: 'productivity:calendar',
+        };
+        for (const svcResult of result.data) {
+          if (svcResult.success && svcResult.data) {
+            console.log(`[astral] Rendering panel: ${svcResult.serviceId}`, svcResult.data);
+            dataStore.addRawData(svcResult.serviceId, svcResult.data, { category: categoryMap[svcResult.serviceId] || '' });
+          } else {
+            console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);
+          }
+        }
+        console.log(`[astral] Total panels: ${dataStore.panels.length}`);
+      } else {
+        console.log('[astral] No data array in response');
+      }
+    } catch (e: any) {
+      console.error('[astral] Gateway error:', e?.message || e, `URL: ${GATEWAY_URL}/v1/chat`);
+      if (e?.name === 'AbortError') {
+        if (msgId) chatStore.updateMessage(msgId, 'Request timed out. The AI might be overloaded — try again in a moment.');
+      } else {
+        if (msgId) chatStore.updateMessage(msgId, `Could not reach the gateway (${GATEWAY_URL}). ${e?.message || 'Check your connection.'}`);
+      }
+    } finally {
+      clearInterval(thinkingInterval);
+    }
   }
 
   async function handleSubmit() {
@@ -139,14 +181,23 @@ const InputBar: Component = () => {
     agentStatus.setThinking(content);
     chatStore.addMessage('user', content);
     chatStore.addMessage('assistant', '');
+
+    const mode = searchMode();
+    console.log(`[astral] submit: "${content}" (mode: ${mode})`);
+    console.log(`[astral] history: ${chatStore.messages.length} messages`);
+    console.log(`[astral] gateway: ${GATEWAY_URL}`);
+
     try {
       if (isTauri()) {
-        await invoke('agent_send_text', { content, agentId: 'default' });
+        console.log('[astral] → agentSendText (Tauri IPC)');
+        await agentSendText(content, mode);
       } else {
-        await webProcess(content);
+        console.log('[astral] → webProcess (Gateway HTTP)');
+        await webProcess(content, mode);
         return;
       }
     } catch (e) {
+      console.error('[astral] submit error:', e);
       chatStore.addMessage('assistant', `Error: ${e}`);
     } finally {
       setProcessing(false);
@@ -158,16 +209,19 @@ const InputBar: Component = () => {
   const hasText = () => value().trim().length > 0;
 
   return (
-    <div style={{
-      height: '80px',
-      "flex-shrink": '0',
-      display: 'flex',
-      "align-items": 'center',
-      "justify-content": 'center',
-      padding: '0 24px',
-      background: 'transparent',
-      position: 'relative',
-    }}>
+    <div
+      onClick={() => inputRef?.focus()}
+      style={{
+        height: '80px',
+        "flex-shrink": '0',
+        display: 'flex',
+        "align-items": 'center',
+        "justify-content": 'center',
+        padding: '0 24px',
+        background: 'transparent',
+        position: 'relative',
+        cursor: 'text',
+      }}>
       {/* Ambient glow behind the input */}
       <div class={isActive() ? 'input-glow-active' : 'input-glow-idle'} style={{
         position: 'absolute',
@@ -258,7 +312,9 @@ const InputBar: Component = () => {
         {/* Right side buttons */}
         <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
           {/* Mic button */}
-          <button style={{
+          <button
+            aria-label="Voice input"
+            style={{
             width: '32px', height: '32px', "border-radius": '50%',
             display: 'flex', "align-items": 'center', "justify-content": 'center',
             background: 'transparent', border: 'none',

@@ -10,6 +10,10 @@ use super::ComponentConfigDelta;
 
 /// Debounces [`ComponentConfigDelta`] events, merging those that arrive
 /// within `window_ms` of each other into a single accumulated delta.
+///
+/// SAFETY: uses `std::sync::Mutex` deliberately — `push` and `flush` are
+/// synchronous and never hold the lock across an `.await` point. Do NOT
+/// add async operations inside the lock without switching to `tokio::sync::Mutex`.
 pub struct DesignDebouncer {
     window_ms: u64,
     state: Mutex<DebouncerState>,
