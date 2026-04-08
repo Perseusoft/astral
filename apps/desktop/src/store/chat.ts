@@ -10,6 +10,8 @@ export interface TokenUsage {
   search_mode?: 'uadp' | 'web';
   response_time_ms?: number;
   result_count?: number;
+  search_queries?: string[];
+  pages_crawled?: number;
 }
 
 export interface Message {

@@ -389,6 +389,12 @@ const ChatPanel: Component<Props> = (props) => {
                         <Show when={msg.usage!.result_count}>
                           {` \u00B7 ${msg.usage!.result_count} results`}
                         </Show>
+                        <Show when={msg.usage!.pages_crawled !== undefined && msg.usage!.pages_crawled! > 0}>
+                          {` \u00B7 ${msg.usage!.pages_crawled} pages crawled`}
+                        </Show>
+                        <Show when={msg.usage!.search_queries && msg.usage!.search_queries!.length > 0}>
+                          {` \u00B7 ${msg.usage!.search_queries!.length} search${msg.usage!.search_queries!.length !== 1 ? 'es' : ''}`}
+                        </Show>
                       </span>
                     </Show>
                   </div>

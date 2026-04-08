@@ -811,6 +811,8 @@ impl AstralMind {
         user_input: &str,
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
+        let uadp_start = std::time::Instant::now();
+
         // Tell frontend we're searching
         let svc_names: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
         let svc_sources: Vec<String> = services.iter()
@@ -1020,7 +1022,24 @@ impl AstralMind {
             (self.call_llm_with_persona(&summary_prompt).await, None)
         };
 
-        self.emit_response_with_usage(&llm_response, usage, app);
+        let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
+        let services_called: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
+        let total_items: usize = results.iter()
+            .filter_map(|(_, data)| data.get("items").and_then(|v| v.as_array()).map(|a| a.len()))
+            .sum();
+
+        // Attach UADP-specific metrics for benchmark comparison
+        let final_usage = usage.map(|mut u| {
+            u["search_mode"] = serde_json::json!("uadp");
+            u["response_time_ms"] = serde_json::json!(uadp_elapsed_ms);
+            u["result_count"] = serde_json::json!(total_items);
+            u["services_called"] = serde_json::json!(services_called);
+            u["pages_crawled"] = serde_json::json!(0); // UADP doesn't crawl pages
+            u["search_queries"] = serde_json::json!([query]);
+            u
+        });
+
+        self.emit_response_with_usage(&llm_response, final_usage, app);
 
         Ok(())
     }
@@ -1353,122 +1372,12 @@ impl AstralMind {
         Ok(())
     }
 
-    // ── Web search (DuckDuckGo) ─────────────────────────────────────────
+    // ── Web search (Anthropic web_search tool) ────────────────────────────
 
-    /// Fetch search results from DuckDuckGo HTML (free, no API key).
-    async fn web_search(&self, query: &str) -> Vec<serde_json::Value> {
-        let url = format!(
-            "https://html.duckduckgo.com/html/?q={}",
-            urlencoding::encode(query)
-        );
-
-        tracing::info!("[mind:web] searching DuckDuckGo: {}", query);
-
-        let resp = match self
-            .http
-            .get(&url)
-            .header("User-Agent", "Mozilla/5.0 (compatible; Astral/1.0)")
-            .timeout(std::time::Duration::from_secs(8))
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!("[mind:web] DuckDuckGo request failed: {}", e);
-                return Vec::new();
-            }
-        };
-
-        let html = resp.text().await.unwrap_or_default();
-
-        // Parse results using regex
-        let link_re = regex::Regex::new(
-            r#"class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#,
-        )
-        .expect("link_re is a valid static pattern");
-        let snippet_re =
-            regex::Regex::new(r#"class="result__snippet">(.*?)</span>"#)
-                .expect("snippet_re is a valid static pattern");
-        let tag_re = regex::Regex::new(r"<[^>]+>")
-            .expect("tag_re is a valid static pattern");
-
-        let links: Vec<_> = link_re.captures_iter(&html).collect();
-        let snippets: Vec<_> = snippet_re.captures_iter(&html).collect();
-
-        let mut items = Vec::new();
-        for (i, cap) in links.iter().enumerate().take(10) {
-            let raw_url = &cap[1];
-            // DDG wraps URLs: //duckduckgo.com/l/?uddg=https%3A%2F%2F...
-            let url = if let Some(pos) = raw_url.find("uddg=") {
-                let encoded = &raw_url[pos + 5..];
-                let decoded = encoded.split('&').next().unwrap_or(encoded);
-                urlencoding::decode(decoded)
-                    .unwrap_or_default()
-                    .to_string()
-            } else {
-                raw_url.to_string()
-            };
-
-            // Strip HTML tags from title
-            let title_html = &cap[2];
-            let title = tag_re
-                .replace_all(title_html, "")
-                .trim()
-                .to_string();
-
-            let snippet = snippets
-                .get(i)
-                .map(|s| {
-                    tag_re
-                        .replace_all(&s[1], "")
-                        .trim()
-                        .to_string()
-                })
-                .unwrap_or_default();
-
-            // Extract domain
-            let domain = url::Url::parse(&url)
-                .map(|u| {
-                    u.host_str()
-                        .unwrap_or("")
-                        .replace("www.", "")
-                        .to_string()
-                })
-                .unwrap_or_default();
-
-            // Use SystemTime for a stable timestamp without an extra dependency
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-
-            if !title.is_empty() && !url.is_empty() {
-                items.push(serde_json::json!({
-                    "uadp_type": "uadp:web_result",
-                    "id": format!("web-{}-{}", i, ts),
-                    "ts": ts,
-                    "label": title,
-                    "title": title,
-                    "url": url,
-                    "snippet": snippet,
-                    "source_domain": domain,
-                    "favicon_url": format!(
-                        "https://www.google.com/s2/favicons?domain={}&sz=32",
-                        domain
-                    ),
-                }));
-            }
-        }
-
-        tracing::info!(
-            "[mind:web] found {} results for '{}'",
-            items.len(),
-            query
-        );
-        items
-    }
-
-    /// Process a web search query — fetch from DuckDuckGo, emit results, summarize with LLM.
+    /// Process a web search query using Anthropic's native web_search tool.
+    /// This is the realistic benchmark: Claude searches the web, reads pages,
+    /// and synthesizes — exactly how current AI assistants work.
+    /// We track every token to compare against UADP's structured JSON approach.
     async fn process_web_search(
         &self,
         query: &str,
@@ -1476,6 +1385,18 @@ impl AstralMind {
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         let start = std::time::Instant::now();
+
+        let anthropic_key = match std::env::var("ANTHROPIC_API_KEY").ok() {
+            Some(k) if !k.is_empty() && k.starts_with("sk-ant-") => k,
+            _ => {
+                self.emit_response("Web search requires an Anthropic API key. Set ANTHROPIC_API_KEY in .env", app);
+                return Ok(());
+            }
+        };
+
+        // Use a capable model for web search (tool use requires at least haiku)
+        let claude_model = std::env::var("CLAUDE_MODEL")
+            .unwrap_or_else(|_| "claude-haiku-4-5".into());
 
         // Tell frontend we're searching
         let _ = app.emit(
@@ -1486,75 +1407,224 @@ impl AstralMind {
             }),
         );
 
-        let items = self.web_search(query).await;
+        // Build the request with Anthropic's native web_search tool
+        let body = serde_json::json!({
+            "model": claude_model,
+            "max_tokens": 1024,
+            "system": format!(
+                "{}\n\n\
+                 You are in WEB SEARCH mode. Use the web_search tool to find real information.\n\
+                 Search thoroughly, then synthesize what you found.\n\
+                 Always cite sources with their domain names.\n\
+                 Respond in the same language the user writes in.",
+                Self::ASTRAL_PERSONA
+            ),
+            "tools": [
+                {
+                    "type": "web_search_20250305",
+                    "name": "web_search",
+                    "max_uses": 5
+                }
+            ],
+            "messages": [
+                {"role": "user", "content": user_input}
+            ]
+        });
+
+        tracing::info!("[mind:web] → Claude web_search ({}) query: {}", claude_model, user_input);
+
+        let resp = match self.http.post("https://api.anthropic.com/v1/messages")
+            .header("x-api-key", &anthropic_key)
+            .header("anthropic-version", "2025-01-01")
+            .header("content-type", "application/json")
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(30))
+            .send().await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!("[mind:web] Anthropic request failed: {}", e);
+                self.emit_response(&format!("Web search failed: {}", e), app);
+                return Ok(());
+            }
+        };
+
         let elapsed_ms = start.elapsed().as_millis();
+        let text = resp.text().await.unwrap_or_default();
+        let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
 
-        // Emit results
-        let _ = app.emit(
-            "agent:action_result",
-            serde_json::json!({
-                "results": [{
-                    "action": "web_search",
-                    "service": "web",
-                    "success": !items.is_empty(),
-                    "data": { "items": items },
-                    "hints": { "category": "web" }
-                }]
-            }),
-        );
+        // Check for API errors
+        if let Some(err) = raw["error"]["message"].as_str() {
+            tracing::error!("[mind:web] Claude error: {}", err);
+            self.emit_response(&format!("Web search error: {}", err), app);
+            return Ok(());
+        }
 
-        // Build summary for LLM
-        let mut data_summary = format!(
-            "Web search ({} results, {}ms):",
-            items.len(),
-            elapsed_ms
-        );
-        for item in items.iter().take(5) {
-            let title = item["title"].as_str().unwrap_or("");
-            let domain = item["source_domain"].as_str().unwrap_or("");
-            let snippet = item["snippet"].as_str().unwrap_or("");
-            data_summary.push_str(&format!("\n  - {} ({})", title, domain));
-            if !snippet.is_empty() {
-                data_summary.push_str(&format!(
-                    "\n    {}",
-                    &snippet[..snippet.len().min(100)]
-                ));
+        // Extract usage metrics
+        let usage = raw.get("usage").map(|u| {
+            let input_tokens = u["input_tokens"].as_u64().unwrap_or(0);
+            let output_tokens = u["output_tokens"].as_u64().unwrap_or(0);
+            let total = input_tokens + output_tokens;
+
+            // Pricing per MTok
+            let (input_rate, output_rate) = if claude_model.contains("haiku") {
+                (0.80, 4.00)
+            } else if claude_model.contains("sonnet") {
+                (3.00, 15.00)
+            } else {
+                (15.00, 75.00)
+            };
+            let cost = (input_tokens as f64 * input_rate / 1_000_000.0)
+                     + (output_tokens as f64 * output_rate / 1_000_000.0);
+
+            tracing::info!(
+                "[mind:web] ← Claude web_search: {} in + {} out = {} tokens (${:.6}) [{}] in {}ms",
+                input_tokens, output_tokens, total, cost, claude_model, elapsed_ms
+            );
+
+            cost
+        });
+
+        // Parse content blocks — extract web results and text response
+        let content = raw["content"].as_array();
+        let mut response_text = String::new();
+        let mut web_results: Vec<serde_json::Value> = Vec::new();
+        let mut search_queries_used: Vec<String> = Vec::new();
+        let mut pages_crawled = 0u64;
+
+        if let Some(blocks) = content {
+            for block in blocks {
+                let block_type = block["type"].as_str().unwrap_or("");
+
+                match block_type {
+                    "text" => {
+                        if let Some(t) = block["text"].as_str() {
+                            response_text.push_str(t);
+                        }
+                    }
+                    "web_search_tool_result" => {
+                        // Extract search results from the tool result
+                        if let Some(search_content) = block["content"].as_array() {
+                            for item in search_content {
+                                let item_type = item["type"].as_str().unwrap_or("");
+                                match item_type {
+                                    "web_search_result" => {
+                                        let title = item["title"].as_str().unwrap_or("").to_string();
+                                        let url = item["url"].as_str().unwrap_or("").to_string();
+                                        let snippet = item["encrypted_content"].as_str()
+                                            .or_else(|| item["page_snippet"].as_str())
+                                            .unwrap_or("").to_string();
+
+                                        let domain = url::Url::parse(&url)
+                                            .map(|u| u.host_str().unwrap_or("").replace("www.", ""))
+                                            .unwrap_or_default();
+
+                                        let ts = std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .unwrap_or_default().as_secs();
+
+                                        if !title.is_empty() {
+                                            pages_crawled += 1;
+                                            web_results.push(serde_json::json!({
+                                                "uadp_type": "uadp:web_result",
+                                                "id": format!("web-{}-{}", web_results.len(), ts),
+                                                "ts": ts,
+                                                "label": title,
+                                                "title": title,
+                                                "url": url,
+                                                "snippet": snippet,
+                                                "source_domain": domain,
+                                                "favicon_url": format!(
+                                                    "https://www.google.com/s2/favicons?domain={}&sz=32",
+                                                    domain
+                                                ),
+                                            }));
+                                        }
+                                    }
+                                    "web_search_query" => {
+                                        if let Some(q) = item["query"].as_str() {
+                                            search_queries_used.push(q.to_string());
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    "server_tool_use" => {
+                        // The search tool invocation itself — log the query
+                        if block["name"].as_str() == Some("web_search") {
+                            if let Some(q) = block["input"]["query"].as_str() {
+                                search_queries_used.push(q.to_string());
+                                tracing::info!("[mind:web] search query: '{}'", q);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
 
-        let summary_prompt = format!(
-            "The user asked: '{}'\n\n{}\n\n\
-             Respond as Astral. These are REAL web results, not UADP data. \
-             Mention 2-3 specific results with their source (domain). \
-             Suggest the user click on the results to read more. \
-             Keep it to 2-3 sentences. Same language as user.",
-            user_input, data_summary
+        tracing::info!(
+            "[mind:web] {} results, {} searches ({:?}), {}ms",
+            web_results.len(), search_queries_used.len(), search_queries_used, elapsed_ms
         );
 
-        let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
-        let claude_model = std::env::var("CLAUDE_MODEL")
-            .unwrap_or_else(|_| "claude-haiku-4-5".into());
+        // Emit web results as data panels (so the user can see them)
+        if !web_results.is_empty() {
+            let _ = app.emit(
+                "agent:action_result",
+                serde_json::json!({
+                    "results": [{
+                        "action": "web_search",
+                        "service": "web",
+                        "success": true,
+                        "data": { "items": &web_results },
+                        "hints": {
+                            "category": "web",
+                            "rendering": {
+                                "layout": "list",
+                                "default_view": "list"
+                            }
+                        }
+                    }]
+                }),
+            );
+        }
 
-        let (response, usage) = if let Some(ref key) = anthropic_key {
-            if !key.is_empty() && key.starts_with("sk-ant-") {
-                self.call_anthropic(key, &claude_model, Self::ASTRAL_PERSONA, &summary_prompt)
-                    .await
-            } else {
-                (self.call_llm_with_persona(&summary_prompt).await, None)
-            }
+        // Build usage JSON with full web search metrics
+        let input_tokens = raw.pointer("/usage/input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let output_tokens = raw.pointer("/usage/output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let total_tokens = input_tokens + output_tokens;
+
+        let (input_rate, output_rate) = if claude_model.contains("haiku") {
+            (0.80, 4.00)
+        } else if claude_model.contains("sonnet") {
+            (3.00, 15.00)
         } else {
-            (self.call_llm_with_persona(&summary_prompt).await, None)
+            (15.00, 75.00)
         };
+        let cost = (input_tokens as f64 * input_rate / 1_000_000.0)
+                 + (output_tokens as f64 * output_rate / 1_000_000.0);
 
-        // Attach web-specific metrics to usage
-        let final_usage = usage.map(|mut u| {
-            u["search_mode"] = serde_json::json!("web");
-            u["response_time_ms"] = serde_json::json!(elapsed_ms);
-            u["result_count"] = serde_json::json!(items.len());
-            u
+        let final_usage = serde_json::json!({
+            "search_mode": "web",
+            "prompt_tokens": input_tokens,
+            "completion_tokens": output_tokens,
+            "total_tokens": total_tokens,
+            "cost_usd": cost,
+            "model": claude_model,
+            "response_time_ms": elapsed_ms,
+            "result_count": web_results.len(),
+            "search_queries": search_queries_used,
+            "pages_crawled": pages_crawled,
         });
 
-        self.emit_response_with_usage(&response, final_usage, app);
+        if response_text.is_empty() {
+            response_text = "I searched the web but couldn't synthesize a response. Check the results panel!".to_string();
+        }
+
+        self.emit_response_with_usage(&response_text, Some(final_usage), app);
         Ok(())
     }
 
