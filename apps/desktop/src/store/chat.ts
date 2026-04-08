@@ -12,6 +12,7 @@ export interface TokenUsage {
   result_count?: number;
   search_queries?: string[];
   pages_crawled?: number;
+  llm_calls?: number;
 }
 
 export interface Message {

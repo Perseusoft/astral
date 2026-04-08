@@ -55,6 +55,41 @@ struct UadpEndpoint {
     supports_search: bool,
 }
 
+/// Preview field mapping from the manifest — how to extract compact previews.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct UadpPreviewFields {
+    title: String,      // e.g. "$.title" or "$.author.name"
+    snippet: String,    // e.g. "$.body" or "$.description"
+    image: Option<String>,
+    meta: Vec<String>,
+}
+
+/// Response schema from manifest — describes the shape of search responses.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct UadpResponseSchema {
+    /// Keys that hold result arrays, e.g. ["items"] or ["tracks", "artists"]
+    result_keys: Vec<String>,
+    /// UADP types returned, e.g. ["uadp:post"] or ["uadp:track", "uadp:artist"]
+    result_types: Vec<String>,
+}
+
+/// Search configuration from the manifest's `search` block.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct UadpSearch {
+    /// Search endpoint path, e.g. "/uadp/v1/search"
+    endpoint: String,
+    /// Query parameter name, e.g. "q"
+    param: String,
+    /// Semantic tags for cross-service relevance, e.g. ["video", "streaming", "tutorials"]
+    domain_tags: Vec<String>,
+    /// Base relevance weight (0.0–1.0) for cross-service ranking
+    relevance_weight: f64,
+    /// Response schema — what keys and types the search returns
+    response_schema: Option<UadpResponseSchema>,
+    /// Preview fields — how to extract compact previews for search results
+    preview_fields: Option<UadpPreviewFields>,
+}
+
 /// A registered UADP service — discovered from `/.well-known/uadp.json`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct UadpServiceEntry {
@@ -74,6 +109,8 @@ struct UadpServiceEntry {
     keywords: Vec<String>,
     /// Whether this is a local Cosmos service or an external domain
     source: ServiceSource,
+    /// Search config from manifest — endpoint + param + domain_tags + weight
+    search: Option<UadpSearch>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -91,15 +128,24 @@ struct ServiceRegistry {
 }
 
 impl ServiceRegistry {
-    /// Find services whose keywords match the user input.
+    /// Find services whose keywords match the user input (word-boundary matching).
     fn match_services(&self, input: &str) -> Vec<&UadpServiceEntry> {
-        let lower = input.to_lowercase();
+        // Split input into words for exact word matching (not substring)
+        let input_words: Vec<String> = input.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 1)
+            .map(String::from)
+            .collect();
+
         let mut found = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
         for svc in self.services.values() {
             for kw in &svc.keywords {
-                if lower.contains(kw.as_str()) && !seen.contains(&svc.id) {
+                // Match if any input word equals the keyword
+                // or if the keyword is contained as a full word in the input
+                let matched = input_words.iter().any(|w| w == kw || w.starts_with(kw.as_str()));
+                if matched && !seen.contains(&svc.id) {
                     tracing::debug!("[registry] keyword '{}' → {} ({})", kw, svc.id, svc.base_url);
                     found.push(svc);
                     seen.insert(svc.id.clone());
@@ -158,25 +204,13 @@ fn service_base_url(id: &str, port: u16) -> String {
     }
 }
 
-/// Fallback keywords per category (used when manifest doesn't have key_concepts).
-fn category_keywords(category: &str) -> Vec<String> {
-    match category {
-        c if c.contains("video") => vec!["video", "videos", "watch", "stream", "youtube", "clip", "tutorial"],
-        c if c.contains("social") && c.contains("reading") => vec!["tweet", "tweets", "post", "posts", "social", "timeline", "tuit"],
-        c if c.contains("social") && c.contains("visual") => vec!["instagram", "insta", "reels", "reel", "tiktok", "photos", "stories", "selfie", "social media", "fotos"],
-        c if c.contains("social") => vec!["post", "posts", "social", "feed", "social media"],
-        c if c.contains("banking") || c.contains("finance") => vec!["saving", "savings", "account", "balance", "bank", "banking", "transaction", "transfer", "money"],
-        c if c.contains("commerce") || c.contains("shopping") => vec!["product", "products", "shop", "shopping", "price", "store", "order", "comprar"],
-        c if c.contains("music") || c.contains("audio") => vec!["music", "song", "songs", "playlist", "track", "listen", "album", "spotify", "hear"],
-        c if c.contains("email") || c.contains("messaging") => vec!["email", "emails", "mail", "inbox", "correo"],
-        c if c.contains("news") || c.contains("publishing") => vec!["news", "article", "articles", "blog", "headline", "press", "noticia", "read"],
-        c if c.contains("payment") => vec!["payment", "payments", "pay", "invoice", "billing", "pago"],
-        c if c.contains("map") || c.contains("navigation") => vec!["map", "maps", "location", "directions", "navigate", "mapa"],
-        c if c.contains("travel") => vec!["travel", "flight", "hotel", "booking", "trip", "viaje"],
-        c if c.contains("food") || c.contains("delivery") => vec!["food", "restaurant", "delivery", "eat", "comida"],
-        c if c.contains("storage") || c.contains("cloud") => vec!["file", "files", "cloud", "storage", "drive", "document", "archivo"],
-        _ => vec![],
-    }.into_iter().map(String::from).collect()
+/// Extract keywords from a UADP category string.
+/// Splits on ":" and non-alphanumeric chars, e.g. "uadp:reading_social" → ["reading", "social"]
+fn category_to_keywords(category: &str) -> Vec<String> {
+    category.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2)
+        .map(|w| w.to_lowercase())
+        .collect()
 }
 
 // ─── AstralMind ─────────────────────────────────────────────────────────────
@@ -190,6 +224,19 @@ struct UadpAuth {
     passkey: String,
     token: String,
     expires_at: u64,
+}
+
+/// The LLM's decision about how to handle a user message.
+#[derive(Debug, Default)]
+struct LlmPlan {
+    /// True if this is a greeting/question/chat — no data needed.
+    is_conversation: bool,
+    /// Service IDs to query (e.g. ["stream", "market"]).
+    services: Vec<String>,
+    /// Clean search query extracted from the user message (e.g. "macbook pro").
+    query: String,
+    /// Token usage from the planning call — accumulated into final response usage.
+    plan_usage: Option<serde_json::Value>,
 }
 
 pub struct AstralMind {
@@ -301,8 +348,16 @@ impl AstralMind {
         tracing::debug!("[auth] authenticating...");
         let mut auth = self.auth.write().await;
 
-        // Pick any Cosmos service to auth against (they share the same user DB)
-        let base = "http://localhost:4001";
+        // Use first discovered service with an auth endpoint, or UADP_BASE_URL
+        let base = {
+            let reg = self.registry.read().await;
+            reg.services.values()
+                .find(|s| s.endpoints.iter().any(|e| e.path.contains("auth")))
+                .map(|s| s.base_url.clone())
+                .unwrap_or_else(|| {
+                    service_base_url("nova", 4001) // fallback for initial bootstrap
+                })
+        };
 
         // Step 1: Register (idempotent — returns passkey even if already registered)
         if auth.passkey.is_empty() {
@@ -419,32 +474,82 @@ impl AstralMind {
                 .cloned().unwrap_or_default(),
         });
 
-        // Build keywords from: name, category, key_concepts
+        // Parse search config from manifest FIRST (needed for keyword extraction below)
+        let search = manifest.get("search").and_then(|s| {
+            let endpoint = s.get("endpoint").and_then(|v| v.as_str())?.to_string();
+            let param = s.get("param").and_then(|v| v.as_str()).unwrap_or("q").to_string();
+
+            // New fields: domain_tags, relevance_weight, response_schema, preview_fields
+            let domain_tags = s.get("domain_tags")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+
+            let relevance_weight = s.get("relevance_weight")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.5);
+
+            let response_schema = s.get("response_schema").and_then(|rs| {
+                let result_keys: Vec<String> = rs.get("result_keys")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let result_types: Vec<String> = rs.get("result_types")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                if result_keys.is_empty() { None }
+                else { Some(UadpResponseSchema { result_keys, result_types }) }
+            });
+
+            let preview_fields = s.get("preview_fields").and_then(|pf| {
+                let title = pf.get("title").and_then(|v| v.as_str())?.to_string();
+                let snippet = pf.get("snippet").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let image = pf.get("image").and_then(|v| v.as_str()).map(String::from);
+                let meta = pf.get("meta")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                Some(UadpPreviewFields { title, snippet, image, meta })
+            });
+
+            Some(UadpSearch {
+                endpoint, param, domain_tags, relevance_weight,
+                response_schema, preview_fields,
+            })
+        });
+
+        // Build keywords entirely from manifest data — no hardcoded mappings.
+        // Sources: id, name, category, domain_tags, key_concepts, user_goals, persona
         let mut keywords: Vec<String> = vec![id.to_lowercase()];
-        // Add name words
-        for word in name.to_lowercase().split_whitespace() {
-            if word.len() > 2 && !keywords.contains(&word.to_string()) {
-                keywords.push(word.to_string());
+        let mut add_keyword = |word: &str| {
+            let w = word.to_lowercase();
+            if w.len() > 2 && !keywords.contains(&w) {
+                keywords.push(w);
             }
+        };
+
+        // From service name
+        for word in name.split_whitespace() { add_keyword(word); }
+
+        // From category (e.g. "uadp:reading_social" → "reading", "social")
+        for kw in category_to_keywords(&category) { add_keyword(&kw); }
+
+        // From search.domain_tags (new UADP spec — primary keyword source)
+        if let Some(ref s) = search {
+            for tag in &s.domain_tags { add_keyword(tag); }
         }
-        // Add key_concepts from manifest
-        if let Some(concepts) = ai_hints.get("key_concepts").and_then(|v| v.as_array()) {
-            for c in concepts {
-                if let Some(s) = c.as_str() {
-                    for word in s.to_lowercase().split_whitespace() {
-                        if word.len() > 2 && !keywords.contains(&word.to_string()) {
-                            keywords.push(word.to_string());
-                        }
-                    }
-                }
-            }
-        }
-        // Add category-based keywords as fallback
-        for kw in category_keywords(&category) {
-            if !keywords.contains(&kw) {
-                keywords.push(kw);
-            }
-        }
+
+        // NOTE: key_concepts is technical documentation for the LLM (e.g. "aspect_ratio",
+        // "media_type: image, video, or carousel"). These are data field descriptions,
+        // not service identity — they cause false keyword matches across services.
+        // Keywords for routing come from: id, name, category, domain_tags only.
+
+        // NOTE: user_goals and persona are intentionally NOT used for keyword matching.
+        // They contain generic verbs/articles ("browse", "view", "the") that cause
+        // false matches across services. Keywords come from:
+        //   id, name, category, domain_tags, key_concepts
+        // user_goals and persona are used for LLM context (build_persona), not routing.
 
         UadpServiceEntry {
             id: id.to_string(),
@@ -455,6 +560,7 @@ impl AstralMind {
             hints,
             keywords,
             source,
+            search,
         }
     }
 
@@ -540,6 +646,202 @@ impl AstralMind {
         self.save_registry().await;
 
         true
+    }
+
+    // ── LLM-driven routing plan ──────────────────────────────────────────
+
+    /// Ask the LLM to analyze the user message and produce a routing plan.
+    /// This replaces all hardcoded keyword matching, stop words, and relevance scoring.
+    async fn ask_llm_for_plan(&self, user_input: &str) -> LlmPlan {
+        let anthropic_key = match std::env::var("ANTHROPIC_API_KEY").ok() {
+            Some(k) if !k.is_empty() && k.starts_with("sk-ant-") => k,
+            _ => return self.fallback_plan(user_input).await,
+        };
+        let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
+
+        // Build service catalog from discovered manifests
+        let catalog = {
+            let reg = self.registry.read().await;
+            if reg.services.is_empty() {
+                return LlmPlan { is_conversation: true, ..Default::default() };
+            }
+            reg.services.values().map(|svc| {
+                let has_search = svc.search.is_some();
+                let persona = svc.hints.get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                format!("- id:{} name:{} category:{} searchable:{} — {}",
+                    svc.id, svc.name, svc.category, has_search, persona)
+            }).collect::<Vec<_>>().join("\n")
+        };
+
+        let history = self.get_history_context().await;
+        let history_block = if history.is_empty() {
+            String::new()
+        } else {
+            format!("\nConversation history:\n{}\n", history)
+        };
+
+        let prompt = format!(
+            "Available UADP services:\n{}\n{}\nUser message: \"{}\"\n\n\
+             Reply ONLY with JSON, no markdown:\n\
+             {{\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}}\n\n\
+             Rules:\n\
+             - \"query\" = ONLY the topic/subject, lowercase. NEVER include format words (videos, articles, music, photos, posts, news, emails).\n\
+             - Examples: 'quiero ver videos de macbook pro' → query:'macbook pro' | 'show me news about AI' → query:'AI' | 'busca canciones de bad bunny' → query:'bad bunny'\n\
+             - Pick 1-3 services. The service type already handles the format (stream=video, herald=news, lyra=music).\n\
+             - conversation=true ONLY for greetings/small talk/questions about Astral.\n\
+             - Fix typos. Translate search terms to English if the service is English-only.\n\
+             - Use conversation history for context references.\n\
+             - No specific topic? → query:'latest'",
+            catalog, history_block, user_input
+        );
+
+        let (response, plan_usage) = self.call_anthropic(
+            &anthropic_key, &claude_model,
+            "You route user requests to UADP services. Reply with ONLY valid JSON.",
+            &prompt,
+        ).await;
+
+        // Parse the JSON response
+        let trimmed = response.trim();
+        let json_str = if let Some(start) = trimmed.find('{') {
+            if let Some(end) = trimmed.rfind('}') {
+                &trimmed[start..=end]
+            } else { trimmed }
+        } else { trimmed };
+
+        match serde_json::from_str::<serde_json::Value>(json_str) {
+            Ok(plan) => {
+                let is_conversation = plan["conversation"].as_bool().unwrap_or(false);
+                let services: Vec<String> = plan["services"].as_array()
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                    .unwrap_or_default();
+                let query = plan["query"].as_str().unwrap_or("latest").to_string();
+
+                LlmPlan { is_conversation, services, query, plan_usage }
+            }
+            Err(e) => {
+                tracing::warn!("[mind] failed to parse LLM plan: {} — response: {}", e, &response[..response.len().min(200)]);
+                self.fallback_plan(user_input).await
+            }
+        }
+    }
+
+    /// Fallback plan when no Anthropic key is available — uses basic keyword matching.
+    async fn fallback_plan(&self, input: &str) -> LlmPlan {
+        let query = Self::extract_query(input);
+        let reg = self.registry.read().await;
+        let matched: Vec<String> = reg.match_services(input).iter().map(|s| s.id.clone()).collect();
+
+        if matched.is_empty() && Self::is_conversational(input) {
+            return LlmPlan { is_conversation: true, ..Default::default() };
+        }
+
+        LlmPlan {
+            is_conversation: false,
+            services: if matched.is_empty() {
+                // Cross-service search fallback
+                reg.services.values()
+                    .filter(|s| s.search.is_some())
+                    .map(|s| s.id.clone())
+                    .collect()
+            } else {
+                matched
+            },
+            query,
+            plan_usage: None,
+        }
+    }
+
+    // ── Data extraction helpers ──────────────────────────────────────────
+
+    /// Fallback keys to look for data arrays when no response_schema is available.
+    const FALLBACK_DATA_KEYS: &'static [&'static str] = &[
+        "items", "posts", "videos", "tracks", "products", "transactions",
+        "accounts", "emails", "messages", "articles", "orders", "events",
+        "rides", "titles", "results", "data", "content", "feed",
+        "conversations", "notifications", "playlists", "artists",
+    ];
+
+    /// Count data items in a UADP response.
+    /// Uses response_schema.result_keys if available, otherwise scans fallback keys.
+    fn count_data_items(data: &serde_json::Value) -> usize {
+        Self::extract_data_array(data).map(|a| a.len()).unwrap_or(0)
+    }
+
+    /// Count data items using a service's response_schema for precision.
+    fn count_data_items_with_schema(data: &serde_json::Value, svc: &UadpServiceEntry) -> usize {
+        if let Some(ref search) = svc.search {
+            if let Some(ref schema) = search.response_schema {
+                // Use the manifest-declared result_keys
+                let mut total = 0;
+                for key in &schema.result_keys {
+                    if let Some(arr) = data.get(key.as_str()).and_then(|v| v.as_array()) {
+                        total += arr.len();
+                    }
+                }
+                if total > 0 { return total; }
+            }
+        }
+        // Fallback: scan known keys
+        Self::count_data_items(data)
+    }
+
+    /// Extract the main data array from a UADP response.
+    fn extract_data_array(data: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+        for key in Self::FALLBACK_DATA_KEYS {
+            if let Some(arr) = data.get(*key).and_then(|v| v.as_array()) {
+                if !arr.is_empty() {
+                    return Some(arr);
+                }
+            }
+        }
+        None
+    }
+
+    /// Compute relevance score for a service given a user query.
+    /// Uses domain_tags from the manifest for semantic matching + relevance_weight.
+    fn compute_relevance(svc: &UadpServiceEntry, query: &str) -> f64 {
+        let base_weight = svc.search.as_ref()
+            .map(|s| s.relevance_weight)
+            .unwrap_or(0.5);
+
+        // Check if query terms match domain_tags
+        let query_lower = query.to_lowercase();
+        let tag_bonus: f64 = svc.search.as_ref()
+            .map(|s| {
+                let matches = s.domain_tags.iter()
+                    .filter(|tag| query_lower.contains(tag.as_str()))
+                    .count();
+                matches as f64 * 0.2 // +0.2 per matching tag
+            })
+            .unwrap_or(0.0);
+
+        (base_weight + tag_bonus).min(1.0)
+    }
+
+    // ── JsonPath resolver ────────────────────────────────────────────────
+
+    /// Resolve a simple JsonPath expression like "$.author.name" against a JSON value.
+    /// Supports dot notation only (no arrays, filters, or wildcards).
+    /// Strips optional leading "$." prefix and pipe formatters (e.g. "$.likes | number").
+    fn resolve_jsonpath(item: &serde_json::Value, path: &str) -> Option<String> {
+        // Strip "$." prefix and " | format" suffix
+        let clean = path.trim_start_matches("$.");
+        let field_path = clean.split('|').next().unwrap_or(clean).trim();
+
+        let mut current = item;
+        for segment in field_path.split('.') {
+            current = current.get(segment)?;
+        }
+
+        match current {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            serde_json::Value::Bool(b) => Some(b.to_string()),
+            _ => Some(current.to_string()),
+        }
     }
 
     // ── Query extraction (unchanged) ────────────────────────────────────
@@ -632,175 +934,54 @@ impl AstralMind {
         {
             let mut hist = self.history.write().await;
             hist.push(input.content.clone());
-            if hist.len() > 10 { hist.remove(0); } // keep last 10
+            if hist.len() > 10 { hist.remove(0); }
         }
 
-        // Web mode — search DuckDuckGo instead of UADP services
+        // Web mode — Anthropic web search
         if mode == "web" {
             let query = Self::extract_query(&input.content);
             return self.process_web_search(&query, &input.content, &app).await;
         }
 
-        // 0. Detect conversational inputs — skip service matching and discovery
-        if Self::is_conversational(&input.content) {
-            tracing::debug!("[mind] conversational input detected, going straight to LLM");
+        self.ensure_discovered().await;
+        self.ensure_auth().await;
+
+        // ── LLM-driven routing ─────────────────────────────────────────
+        // Instead of hardcoded keyword matching, give the LLM the full
+        // service catalog (from autodiscovery) and let it decide:
+        //   1. Is this conversational or a data request?
+        //   2. Which services to query?
+        //   3. What search terms to use?
+        //
+        // One cheap Haiku call replaces: is_conversational(), match_services(),
+        // extract_query(), compute_relevance(), category_keywords(), stop_words.
+
+        let plan = self.ask_llm_for_plan(&input.content).await;
+        tracing::info!("[mind] LLM plan: {:?}", plan);
+
+        if plan.is_conversation {
             let history_ctx = self.get_history_context().await;
             return self.process_conversation_with_history(&input.content, &history_ctx, &app).await;
         }
 
-        self.ensure_discovered().await;
-        self.ensure_auth().await;
+        if plan.services.is_empty() {
+            // LLM couldn't find relevant services — conversational response
+            return self.process_conversation(&input.content, &app).await;
+        }
 
-        // Extract query with context from conversation history
-        let query = self.extract_query_with_context(&input.content).await;
-
-        // 1. Match against registered services (Cosmos + external)
-        let matched: Vec<UadpServiceEntry>;
-        {
+        // Resolve service IDs to entries
+        let services: Vec<UadpServiceEntry> = {
             let reg = self.registry.read().await;
-            matched = reg.match_services(&input.content).into_iter().cloned().collect();
-        }
-
-        tracing::debug!("[mind] matched {} services for query '{}': {:?}",
-            matched.len(), query, matched.iter().map(|s| &s.id).collect::<Vec<_>>());
-
-        if !matched.is_empty() {
-            return self.process_matched_services(&matched, &query, &input.content, &app).await;
-        }
-
-        // 2. No keyword match — go straight to conversational LLM
-        //    The LLM can suggest which services to use, or just chat naturally.
-        //    Discovery is too slow for interactive use.
-        tracing::debug!("[mind] no services matched, going to conversational LLM");
-        return self.process_conversation(&input.content, &app).await;
-
-        // NOTE: UADP discovery code below is kept but bypassed for now.
-        //       It can be triggered manually via uadp_register_domain.
-
-        // 3. Old path — try UADP discovery (disabled for speed)
-        #[allow(unreachable_code)]
-        tracing::debug!("[mind] no services matched, attempting UADP discovery...");
-
-        // Emit discovery status
-        let _ = app.emit("agent:discovering", serde_json::json!({
-            "query": &input.content,
-            "status": "searching"
-        }));
-
-        // Ask LLM for domain suggestions
-        let domains = self.suggest_domains(&input.content).await;
-
-        if !domains.is_empty() {
-            let _ = app.emit("agent:discovering", serde_json::json!({
-                "query": &input.content,
-                "status": "probing",
-                "domains": &domains
-            }));
-
-            // Probe domains in parallel
-            let futs: Vec<_> = domains.iter().map(|domain| {
-                self.discover_domain(domain)
-            }).collect();
-
-            let results = futures::future::join_all(futs).await;
-            let discovered_count = results.iter().filter(|&&r| r).count();
-
-            if discovered_count > 0 {
-                tracing::debug!("[discovery] discovered {} new UADP services!", discovered_count);
-
-                let _ = app.emit("agent:discovering", serde_json::json!({
-                    "query": &input.content,
-                    "status": "found",
-                    "count": discovered_count,
-                    "domains": &domains
-                }));
-
-                // Re-match with newly discovered services
-                let new_matched: Vec<UadpServiceEntry>;
-                {
-                    let reg = self.registry.read().await;
-                    new_matched = reg.match_services(&input.content).into_iter().cloned().collect();
-                }
-
-                if !new_matched.is_empty() {
-                    return self.process_matched_services(&new_matched, &query, &input.content, &app).await;
-                }
-
-                // Even if keywords don't match, try calling the newly discovered services
-                let newly_added: Vec<UadpServiceEntry>;
-                {
-                    let reg = self.registry.read().await;
-                    newly_added = domains.iter()
-                        .filter_map(|d| {
-                            let id = d.replace('.', "-").replace('/', "-");
-                            reg.services.get(&id).cloned()
-                        })
-                        .collect();
-                }
-
-                if !newly_added.is_empty() {
-                    return self.process_matched_services(&newly_added, &query, &input.content, &app).await;
-                }
-            }
-        }
-
-        let _ = app.emit("agent:discovering", serde_json::json!({
-            "query": &input.content,
-            "status": "none_found"
-        }));
-
-        // 3. No services at all — pure conversation
-        tracing::debug!("[mind] no UADP services found, using LLM for conversation");
-
-        // Build a registry summary for the LLM
-        let registry_summary = {
-            let reg = self.registry.read().await;
-            let svc_list: Vec<String> = reg.services.values()
-                .map(|s| format!("{} ({})", s.name, s.category))
-                .collect();
-            if svc_list.is_empty() {
-                "No services connected.".to_string()
-            } else {
-                format!("Connected services: {}", svc_list.join(", "))
-            }
+            plan.services.iter()
+                .filter_map(|id| reg.services.get(id).cloned())
+                .collect()
         };
 
-        let system = format!(
-            "{}\n\n{}\n\n\
-             If the user asks for data, suggest which services could help (videos on Stream, banking on Orbit, etc.).\n\
-             If the user is just chatting, be friendly and warm.",
-            Self::ASTRAL_PERSONA, registry_summary
-        );
-
-        let body = serde_json::json!({
-            "model": self.config.llm_model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": input.content}
-            ],
-            "max_tokens": self.config.llm_max_tokens,
-            "temperature": self.config.llm_temperature,
-        });
-
-        let url = format!("{}/chat/completions", self.config.llm_endpoint.trim_end_matches('/'));
-        let mut req = self.http.post(&url).json(&body);
-        if let Some(ref key) = self.config.llm_api_key { req = req.bearer_auth(key); }
-
-        match req.send().await {
-            Ok(resp) => {
-                let text = resp.text().await.unwrap_or_default();
-                let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-                let content = raw["choices"][0]["message"]["content"].as_str()
-                    .or_else(|| raw["choices"][0]["message"]["reasoning_content"].as_str())
-                    .unwrap_or("Hey! I'm Astral. Tell me what you're looking for — videos, music, shopping, banking, news, or anything else!");
-                self.emit_response(content, &app);
-            }
-            Err(e) => {
-                self.emit_response(&format!("Error: {}", e), &app);
-            }
+        if services.is_empty() {
+            return self.process_conversation(&input.content, &app).await;
         }
 
-        Ok(())
+        self.process_matched_services(&services, &plan.query, &input.content, &app, plan.plan_usage).await
     }
 
     /// Process services that matched the user query — call them in parallel, emit results.
@@ -810,6 +991,7 @@ impl AstralMind {
         query: &str,
         user_input: &str,
         app: &tauri::AppHandle,
+        prior_usage: Option<serde_json::Value>,
     ) -> Result<(), MindError> {
         let uadp_start = std::time::Instant::now();
 
@@ -828,106 +1010,84 @@ impl AstralMind {
         // Get auth token for requests
         let token = self.get_token().await;
 
-        // Execute all service calls in parallel
+        // Execute all service calls in parallel — use manifest search config
         let futs: Vec<_> = services.iter().map(|svc| {
             let svc = svc.clone();
             let q = query.to_string();
             let http = self.http.clone();
             let auth_token = token.clone();
             async move {
-                // Call the service
                 let base = &svc.base_url;
-                let search_ep = ServiceRegistry::search_endpoint(&svc);
-                let default_ep = ServiceRegistry::default_endpoint(&svc);
 
-                // Non-search endpoints
-                if search_ep.is_none() || q == "latest" {
-                    let url = format!("{}{}", base, default_ep);
-                    tracing::debug!("[mind] → {} {}", svc.id, url);
-                    let data = match http.get(&url)
-                        .header("Authorization", format!("Bearer {}", auth_token))
-                        .timeout(std::time::Duration::from_secs(5))
-                        .send().await
-                    {
-                        Ok(r) => r.json().await.unwrap_or_default(),
-                        Err(e) => serde_json::json!({"error": e.to_string()}),
-                    };
-                    return (svc, data);
-                }
-
-                let search_path = &search_ep.unwrap().path;
-
-                // Build list of URLs to try — search with query first, then feeds without query
-                let mut urls_to_try: Vec<String> = Vec::new();
-
-                // 1. Search endpoint with query variations
-                let words: Vec<&str> = q.split_whitespace().collect();
-                let mut queries = vec![q.replace(' ', "+")];
-                for i in (1..words.len()).rev() {
-                    queries.push(words[..i].join("+"));
-                }
-
-                for attempt in &queries {
-                    let url = if search_path.contains('?') {
-                        format!("{}{}&q={}", base, search_path, attempt)
-                    } else {
-                        format!("{}{}?q={}", base, search_path, attempt)
-                    };
-                    urls_to_try.push(url);
-                }
-
-                // 2. Feed endpoints without query (from manifest — skip auth and parameterized)
-                for ep in &svc.endpoints {
-                    if ep.method != "GET" { continue; }
-                    if ep.path.contains("auth") || ep.path.contains(":id") || ep.path.contains(":cat") { continue; }
-                    if ep.path.contains("search") { continue; } // already tried
-                    let url = format!("{}{}", base, ep.path);
-                    if !urls_to_try.contains(&url) {
-                        urls_to_try.push(url);
+                // Helper to make an authed GET request and parse JSON
+                let fetch = |url: String| {
+                    let http = http.clone();
+                    let token = auth_token.clone();
+                    async move {
+                        http.get(&url)
+                            .header("Authorization", format!("Bearer {}", token))
+                            .timeout(std::time::Duration::from_secs(5))
+                            .send().await.ok()?
+                            .json::<serde_json::Value>().await.ok()
                     }
-                }
+                };
 
-                // 3. Common feed paths as last resort
-                for fb in &["/uadp/v1/feed", "/uadp/v1/feed/latest", "/uadp/v1/recently-played",
-                    "/uadp/v1/trending", "/uadp/v1/liked", "/uadp/v1/products/search?q=popular"] {
-                    let url = format!("{}{}", base, fb);
-                    if !urls_to_try.contains(&url) {
-                        urls_to_try.push(url);
-                    }
-                }
+                // Search using the manifest's search endpoint.
+                // The query is already cleaned by extract_query_with_context (LLM-powered),
+                // so we trust it and send it directly — no brute-force retry loops.
+                if q != "latest" {
+                    if let Some(ref search) = svc.search {
+                        let url = format!("{}{}?{}={}",
+                            base, search.endpoint, search.param,
+                            urlencoding::encode(&q));
+                        tracing::debug!("[mind] → {} search: {}", svc.id, url);
 
-                // Try each URL until we find data
-                for url in &urls_to_try {
-                    tracing::debug!("[mind] → {} trying: {}", svc.id, url);
-                    if let Ok(resp) = http.get(url)
-                        .header("Authorization", format!("Bearer {}", auth_token))
-                        .timeout(std::time::Duration::from_secs(4))
-                        .send().await
-                    {
-                        if let Ok(d) = resp.json::<serde_json::Value>().await {
-                            let count = d.get("items").and_then(|v| v.as_array()).map(|a| a.len())
-                                .or_else(|| d.get("accounts").and_then(|v| v.as_array()).map(|a| a.len()))
-                                .or_else(|| d.get("tracks").and_then(|v| v.as_array()).map(|a| a.len()))
-                                .unwrap_or(0);
+                        if let Some(d) = fetch(url).await {
+                            let count = Self::count_data_items(&d);
                             if count > 0 {
-                                tracing::debug!("[mind] → {} ✓ {} items from {}", svc.id, count, url);
+                                tracing::debug!("[mind] → {} ✓ {} items via manifest search", svc.id, count);
+                                return (svc, d);
+                            }
+                            tracing::debug!("[mind] → {} 0 results for '{}'", svc.id, q);
+                        }
+                    }
+                }
+
+                // 2. Fallback to feed endpoints ONLY if this service was keyword-matched
+                //    (not during cross-service search — we don't want to dump unfiltered feeds)
+                if svc.search.is_none() {
+                    for ep in &svc.endpoints {
+                        if ep.method != "GET" { continue; }
+                        if ep.path.contains("auth") || ep.path.contains(":id") || ep.path.contains(":cat") { continue; }
+                        if ep.path.contains("search") || ep.path.contains("stream") { continue; }
+
+                        let url = format!("{}{}", base, ep.path);
+                        tracing::debug!("[mind] → {} feed: {}", svc.id, url);
+
+                        if let Some(d) = fetch(url).await {
+                            let count = Self::count_data_items(&d);
+                            if count > 0 {
+                                tracing::debug!("[mind] → {} ✓ {} items via feed endpoint", svc.id, count);
                                 return (svc, d);
                             }
                         }
                     }
                 }
 
+                tracing::debug!("[mind] → {} no data found", svc.id);
                 (svc, serde_json::json!({}))
             }
         }).collect();
 
         let results = futures::future::join_all(futs).await;
 
-        // Emit results with hints
+        // Only emit results for services that actually found data
         for (svc, data) in &results {
-            let item_count = data.get("items").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+            let item_count = Self::count_data_items(data);
+            if item_count == 0 { continue; } // Skip empty results — don't open empty panels
+
             let has_error = data.get("error").and_then(|v| v.as_str()).is_some();
-            tracing::debug!("[mind] emitting {} → {} items, error={}", svc.id, item_count, has_error);
+            tracing::debug!("[mind] emitting {} → {} items", svc.id, item_count);
 
             let _ = app.emit("agent:action_result", serde_json::json!({
                 "results": [{
@@ -944,34 +1104,45 @@ impl AstralMind {
         // Build data-aware summary for LLM
         let mut data_summary = String::new();
         for (svc, data) in &results {
-            let items = data.get("items").and_then(|v| v.as_array());
-            let count = items.map(|a| a.len()).unwrap_or(0);
+            let items_arr = Self::extract_data_array(data);
+            let count = items_arr.map(|a| a.len()).unwrap_or(0);
 
             data_summary.push_str(&format!("\n{} ({}):", svc.name, svc.category));
 
-            if svc.category.contains("banking") {
-                if let Some(items) = items {
-                    for acc in items.iter().take(3) {
-                        let label = acc["label"].as_str().or(acc["type"].as_str()).unwrap_or("Account");
-                        let bal = acc["balance"].get("value").and_then(|v| v.as_f64())
-                            .or(acc["balance"].as_f64()).unwrap_or(0.0);
-                        data_summary.push_str(&format!("\n  - {} ${:.2} MXN", label, bal));
-                    }
-                }
-            } else if count > 0 {
+            if count > 0 {
                 data_summary.push_str(&format!(" {} items found.", count));
-                if let Some(items) = items {
+                if let Some(items) = items_arr {
                     for item in items.iter().take(3) {
-                        let title = item["title"].as_str().or(item["label"].as_str()).unwrap_or("");
+                        // Use preview_fields from manifest if available
+                        let title = if let Some(ref search) = svc.search {
+                            if let Some(ref pf) = search.preview_fields {
+                                Self::resolve_jsonpath(item, &pf.title)
+                            } else { None }
+                        } else { None };
+
+                        // Fallback: try common UADP base fields (label is guaranteed)
+                        let title = title
+                            .or_else(|| item["label"].as_str().map(String::from))
+                            .or_else(|| item["title"].as_str().map(String::from))
+                            .or_else(|| item["name"].as_str().map(String::from))
+                            .or_else(|| item["subject"].as_str().map(String::from))
+                            .unwrap_or_default();
+
                         if !title.is_empty() {
-                            data_summary.push_str(&format!("\n  - {}", title));
-                            if let Some(ch) = item["channel"].as_object() {
-                                if let Some(name) = ch.get("name").and_then(|v| v.as_str()) {
-                                    data_summary.push_str(&format!(" — {}", name));
-                                }
-                            }
-                            if let Some(views) = item["views"].as_f64() {
-                                data_summary.push_str(&format!(" ({:.0} views)", views));
+                            data_summary.push_str(&format!("\n  - {}", &title[..title.len().min(100)]));
+
+                            // Snippet from preview_fields or fallback
+                            let snippet = if let Some(ref search) = svc.search {
+                                if let Some(ref pf) = search.preview_fields {
+                                    if !pf.snippet.is_empty() {
+                                        Self::resolve_jsonpath(item, &pf.snippet)
+                                    } else { None }
+                                } else { None }
+                            } else { None };
+
+                            if let Some(snip) = snippet {
+                                let short = &snip[..snip.len().min(60)];
+                                data_summary.push_str(&format!(" — {}", short));
                             }
                         }
                     }
@@ -1012,9 +1183,10 @@ impl AstralMind {
         let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
         let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
 
+        let persona = self.build_persona().await;
         let (llm_response, usage) = if let Some(ref key) = anthropic_key {
             if !key.is_empty() && key.starts_with("sk-ant-") {
-                self.call_anthropic(key, &claude_model, Self::ASTRAL_PERSONA, &summary_prompt).await
+                self.call_anthropic(key, &claude_model, &persona, &summary_prompt).await
             } else {
                 (self.call_llm_with_persona(&summary_prompt).await, None)
             }
@@ -1025,16 +1197,35 @@ impl AstralMind {
         let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
         let services_called: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
         let total_items: usize = results.iter()
-            .filter_map(|(_, data)| data.get("items").and_then(|v| v.as_array()).map(|a| a.len()))
+            .map(|(_, data)| Self::count_data_items(data))
             .sum();
 
-        // Attach UADP-specific metrics for benchmark comparison
+        // Accumulate tokens from ALL LLM calls in this pipeline (plan + summary)
         let final_usage = usage.map(|mut u| {
+            // Add prior usage (from the LLM routing plan call)
+            if let Some(ref prior) = prior_usage {
+                let prior_input = prior["prompt_tokens"].as_u64().unwrap_or(0);
+                let prior_output = prior["completion_tokens"].as_u64().unwrap_or(0);
+                let prior_cost = prior["cost_usd"].as_f64().unwrap_or(0.0);
+
+                let summary_input = u["prompt_tokens"].as_u64().unwrap_or(0);
+                let summary_output = u["completion_tokens"].as_u64().unwrap_or(0);
+                let summary_cost = u["cost_usd"].as_f64().unwrap_or(0.0);
+
+                u["prompt_tokens"] = serde_json::json!(prior_input + summary_input);
+                u["completion_tokens"] = serde_json::json!(prior_output + summary_output);
+                u["total_tokens"] = serde_json::json!(prior_input + prior_output + summary_input + summary_output);
+                u["cost_usd"] = serde_json::json!(prior_cost + summary_cost);
+                u["llm_calls"] = serde_json::json!(2); // plan + summary
+            } else {
+                u["llm_calls"] = serde_json::json!(1);
+            }
+
             u["search_mode"] = serde_json::json!("uadp");
             u["response_time_ms"] = serde_json::json!(uadp_elapsed_ms);
             u["result_count"] = serde_json::json!(total_items);
             u["services_called"] = serde_json::json!(services_called);
-            u["pages_crawled"] = serde_json::json!(0); // UADP doesn't crawl pages
+            u["pages_crawled"] = serde_json::json!(0);
             u["search_queries"] = serde_json::json!([query]);
             u
         });
@@ -1047,34 +1238,59 @@ impl AstralMind {
     // ── LLM helper ──────────────────────────────────────────────────────
 
     /// Astral system prompt — used for all LLM calls
-    const ASTRAL_PERSONA: &'static str = "\
+    const ASTRAL_PERSONA_BASE: &'static str = "\
         You are Astral, the AI agent inside the Astral browser by PerseuSoft. \
         Your name is Astral — always refer to yourself as Astral.\n\
         You are warm, friendly, enthusiastic, and conversational — like a smart friend who knows all the services.\n\
-        You can help users find videos (Stream), check banking (Orbit), shop for products (Market), \
-        read news (Herald), play music (Lyra), manage email (Echo), check calendar (Atlas), \
-        get directions (Compass), order food (Flame), and more.\n\
         Keep responses to 2-3 sentences. Be specific — mention actual titles, names, and numbers from the data.\n\
         Always respond in the same language the user writes in.\n\
         Never say 'Data loaded' or generic robot messages. Be a friend.";
 
-    /// Call LLM with Astral persona. Supports Anthropic (Claude) and OpenAI-compatible APIs.
+    /// Build persona dynamically from discovered services — no hardcoded service names.
+    async fn build_persona(&self) -> String {
+        let reg = self.registry.read().await;
+        if reg.services.is_empty() {
+            return Self::ASTRAL_PERSONA_BASE.to_string();
+        }
+
+        let capabilities: Vec<String> = reg.services.values()
+            .map(|svc| {
+                // Use persona from manifest if available, otherwise name + category
+                let desc = svc.hints.get("description")
+                    .and_then(|v| v.as_str())
+                    .map(|s| {
+                        // Take first sentence of persona
+                        s.split('.').next().unwrap_or(s).trim().to_string()
+                    })
+                    .unwrap_or_else(|| format!("{} ({})", svc.name, svc.category));
+                format!("- {}: {}", svc.name, desc)
+            })
+            .collect();
+
+        format!(
+            "{}\n\nYour connected services:\n{}",
+            Self::ASTRAL_PERSONA_BASE,
+            capabilities.join("\n")
+        )
+    }
+
+    /// Call LLM with Astral persona (built dynamically from discovered services).
     async fn call_llm_with_persona(&self, prompt: &str) -> String {
-        // Check for Anthropic API key first (preferred)
+        let persona = self.build_persona().await;
+
         let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
         let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
 
         if let Some(ref api_key) = anthropic_key {
             if !api_key.is_empty() && api_key.starts_with("sk-ant-") {
                 tracing::info!("[mind] Using Claude ({}) via Anthropic API", claude_model);
-                let (text, _usage) = self.call_anthropic(api_key, &claude_model, Self::ASTRAL_PERSONA, prompt).await;
+                let (text, _usage) = self.call_anthropic(api_key, &claude_model, &persona, prompt).await;
                 return text;
             }
         }
 
         tracing::info!("[mind] Using OpenAI-compat ({}) — no ANTHROPIC_API_KEY found", self.config.llm_model);
 
-        // Fallback to OpenAI-compatible endpoint (NVIDIA, etc.)
         if self.config.llm_api_key.as_ref().map_or(true, |k| k.is_empty()) {
             return "I found some results for you! Check the panels on the left.".to_string();
         }
@@ -1083,7 +1299,7 @@ impl AstralMind {
             let ov = self.model_override.read().await;
             ov.clone().unwrap_or_else(|| self.config.llm_model.clone())
         };
-        self.call_openai_compat(&model, Self::ASTRAL_PERSONA, prompt).await
+        self.call_openai_compat(&model, &persona, prompt).await
     }
 
     /// Call Anthropic Messages API (Claude). Returns (text, usage_json).
@@ -1254,7 +1470,7 @@ impl AstralMind {
              Vary your greetings — never repeat the same one. \
              When users ask what you can do, list your capabilities with enthusiasm.\n\
              If the user seems to want data but you're not sure which service, suggest options.",
-            Self::ASTRAL_PERSONA, registry_summary
+            Self::ASTRAL_PERSONA_BASE, registry_summary
         );
 
         let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
@@ -1288,40 +1504,48 @@ impl AstralMind {
     /// Extract a search query using conversation context.
     /// If the user says "videos and blogs" after mentioning "macbook pro", the query is "macbook pro".
     async fn extract_query_with_context(&self, input: &str) -> String {
-        let basic = Self::extract_query(input);
-        if basic != "latest" && !basic.is_empty() {
-            return basic;
-        }
-
-        // Basic extraction failed — use history context
         let history = self.get_history_context().await;
-        if history.is_empty() {
-            return basic;
-        }
 
-        // Ask Claude to extract the topic from context
+        // Always use Claude to extract the search query — it handles:
+        // - Typo correction ("vidos" → "videos")
+        // - Intent extraction ("i want to see videos about new macbook pro" → "macbook pro")
+        // - Context from conversation history
+        // This is a single cheap Haiku call (~100 tokens) that replaces brute-force retry loops.
         let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
         if let Some(ref key) = anthropic_key {
             if !key.is_empty() && key.starts_with("sk-ant-") {
                 let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
+
+                let history_block = if history.is_empty() {
+                    String::new()
+                } else {
+                    format!("Previous messages:\n{}\n\n", history)
+                };
+
                 let prompt = format!(
-                    "Previous messages:\n{}\n\nCurrent message: \"{}\"\n\n\
-                     Extract the main topic/subject the user wants to search for. \
-                     Reply with ONLY the search keywords (2-4 words max). No explanation.",
-                    history, input
+                    "{}User message: \"{}\"\n\n\
+                     Extract the search keywords the user wants to find. Rules:\n\
+                     - Fix obvious typos (e.g. 'vidos' → 'videos' is NOT a keyword, it describes the format)\n\
+                     - Remove format/medium words (videos, photos, articles, posts, music, emails) — those are handled by service routing\n\
+                     - Keep only the TOPIC: what the user is searching FOR, not what type of content\n\
+                     - 1-4 words max\n\
+                     - If the message is generic (just 'show me videos'), reply with 'latest'\n\
+                     Reply with ONLY the search keywords. No explanation.",
+                    history_block, input
                 );
                 let (result, _) = self.call_anthropic(key, &claude_model,
-                    "You extract search queries from conversations. Reply with ONLY the keywords.",
+                    "You extract search queries. Reply with ONLY the keywords, nothing else.",
                     &prompt).await;
-                let cleaned = result.trim().trim_matches('"').to_string();
+                let cleaned = result.trim().trim_matches('"').trim_matches('`').to_string();
                 if !cleaned.is_empty() && cleaned.len() < 50 {
-                    tracing::info!("[mind] context-aware query: '{}' (from: '{}')", cleaned, input);
+                    tracing::info!("[mind] LLM query: '{}' (from: '{}')", cleaned, input);
                     return cleaned;
                 }
             }
         }
 
-        basic
+        // Fallback to basic extraction if no API key
+        Self::extract_query(input)
     }
 
     /// Process conversation with history context
@@ -1352,7 +1576,7 @@ impl AstralMind {
              Vary your greetings — never repeat the same one. \
              Use the conversation history to maintain context and continuity.\
              If the user seems to want data but you're not sure which service, suggest options based on what they asked before.",
-            Self::ASTRAL_PERSONA, registry_summary, history_block
+            Self::ASTRAL_PERSONA_BASE, registry_summary, history_block
         );
 
         let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
@@ -1417,7 +1641,7 @@ impl AstralMind {
                  Search thoroughly, then synthesize what you found.\n\
                  Always cite sources with their domain names.\n\
                  Respond in the same language the user writes in.",
-                Self::ASTRAL_PERSONA
+                Self::ASTRAL_PERSONA_BASE
             ),
             "tools": [
                 {
@@ -1435,7 +1659,7 @@ impl AstralMind {
 
         let resp = match self.http.post("https://api.anthropic.com/v1/messages")
             .header("x-api-key", &anthropic_key)
-            .header("anthropic-version", "2025-01-01")
+            .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
             .json(&body)
             .timeout(std::time::Duration::from_secs(30))

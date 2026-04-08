@@ -215,11 +215,11 @@ const FloatingPanel: Component<Props> = (props) => {
       </Show>
 
       {/* Body — auto-renders based on content type */}
-      {/* Music panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={!props.panel.minimized || contentType() === 'music'}>
+      {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
+      <Show when={!props.panel.minimized || contentType() === 'music' || contentType() === 'video'}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
-        <Show when={searchQuery() && filteredItems().length === 0}>
+        <Show when={contentType() !== 'video' && searchQuery() && filteredItems().length === 0}>
           <div style={{
             display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center',
             padding: '24px 16px', gap: '8px',
@@ -247,7 +247,14 @@ const FloatingPanel: Component<Props> = (props) => {
           </div>
         </Show>
 
-        <Show when={!searchQuery() || filteredItems().length > 0}>
+        {/* Video layout handles its own filtering — always show it */}
+        <Show when={contentType() === 'video'}>
+          <div style={{ flex: '1', overflow: 'hidden', display: 'flex', "flex-direction": 'column' }}>
+            <VideoLayout items={props.panel.items} filterQuery={searchQuery()} color={color()} />
+          </div>
+        </Show>
+
+        <Show when={contentType() !== 'video' && (!searchQuery() || filteredItems().length > 0)}>
         <div style={{ flex: '1', overflow: 'auto' }}>
           {/* Music uses legacy layout (playback state management) */}
           <Show when={contentType() === 'music'}><MusicLayout items={filteredItems()} color={color()} panelId={props.panel.id} /></Show>
@@ -284,7 +291,6 @@ const FloatingPanel: Component<Props> = (props) => {
               // Fallback to legacy layouts — these already work well for video, finance, etc.
               return (
                 <>
-                  <Show when={contentType() === 'video'}><VideoLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'finance'}><FinanceLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'pulse'}><PulseLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'social'}><SocialLayout items={items} color={color()} /></Show>
@@ -318,13 +324,30 @@ const HdrBtn: Component<{ onClick: () => void; children: any; 'aria-label'?: str
   }}>{props.children}</button>
 );
 
-// ============ VIDEO LAYOUT — Hero + Grid with animations ============
-const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
-  const [heroIdx, setHeroIdx] = createSignal(0);
+// ============ VIDEO LAYOUT — Player + Scrollable list ============
+// Architecture: The player (top) is completely independent from the list (bottom).
+// Searching/filtering the list does NOT affect the playing video.
+// Clicking a video in the list selects it as the active video and starts playback.
+const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: string }> = (props) => {
+  // The currently selected video — stored as a stable reference, NOT an index into filtered list
+  const [activeVideo, setActiveVideo] = createSignal<DataItem>(props.items[0]);
+
+  // Filter the list based on panel search — player is NOT affected
+  const listItems = createMemo(() => {
+    const q = (props.filterQuery || '').toLowerCase().trim();
+    if (!q) return props.items;
+    return props.items.filter(item => {
+      const d = item.data;
+      return [s(d.title), s(d.label), s(d.description), chName(d)]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+  });
   const [playing, setPlaying] = createSignal(false);
-  const [heroAnim, setHeroAnim] = createSignal(0);
-  const hero = () => props.items[heroIdx()] || props.items[0];
-  const rest = () => props.items.filter((_, i) => i !== heroIdx());
+  const [playerKey, setPlayerKey] = createSignal(0); // force iframe remount on video change
+
+  const chName = (d: Record<string, unknown>) => {
+    const ch = d.channel; if (typeof ch === 'object' && ch) return s((ch as any).name) || ''; return '';
+  };
 
   const ytId = (item: DataItem) => {
     const d = item.data;
@@ -335,50 +358,33 @@ const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
     return '';
   };
 
+  // Check if a video is playable (has a valid YouTube ID or stream URL)
+  const isPlayable = (item: DataItem) => !!ytId(item) || !!s(item.data.stream_url) || !!s(item.data.video_url);
+
   const fmtDur = (secs: unknown) => {
-    const s = Number(secs || 0); if (!s) return '';
-    const m = Math.floor(s / 60); const sec = s % 60;
+    const n = Number(secs || 0); if (!n) return '';
+    const m = Math.floor(n / 60); const sec = n % 60;
     return m >= 60 ? `${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}:${String(sec).padStart(2,'0')}` : `${m}:${String(sec).padStart(2,'0')}`;
   };
 
-  const chName = (d: Record<string, unknown>) => {
-    const ch = d.channel; if (typeof ch === 'object' && ch) return s((ch as any).name) || ''; return '';
+  // Select a video and start playing
+  const selectVideo = (item: DataItem) => {
+    setActiveVideo(item);
+    setPlaying(true);
+    setPlayerKey(k => k + 1);
   };
 
   return (
-    <div style={{ padding: '0' }}>
-      {/* Hero video — first item, big, with fade animation */}
-      <Show when={hero()}>
-        <div class="animate-scale-in" data-key={heroAnim()} style={{ position: 'relative', background: '#000' }}>
-          <Show when={playing() && ytId(hero())} fallback={
-            <div style={{ position: 'relative', cursor: 'pointer' }} onClick={() => {
-              const id = ytId(hero());
-              if (!id) return;
-              setPlaying(true);
-            }}>
-              <img src={s(hero().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
-              <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.3)' }}>
-                <div style={{ width: '48px', height: '48px', "border-radius": '50%', background: props.color, display: 'flex', "align-items": 'center', "justify-content": 'center', "box-shadow": `0 4px 20px ${props.color}60`, transition: 'transform 200ms ease' }}
-                  onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.1)'}
-                  onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--text-primary)" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                </div>
-              </div>
-              <Show when={hero().data.duration_seconds}>
-                <span class="mono" style={{ position: 'absolute', bottom: '8px', right: '8px', "font-size": '11px', padding: '2px 8px', "border-radius": '4px', background: 'rgba(0,0,0,0.8)', color: 'var(--text-primary)' }}>
-                  {fmtDur(hero().data.duration_seconds)}
-                </span>
-              </Show>
-              <div style={{ position: 'absolute', top: '8px', left: '8px', display: 'flex', "align-items": 'center', gap: '4px', padding: '2px 8px', "border-radius": '4px', background: 'rgba(0,0,0,0.7)' }}>
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="#f00" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                <span style={{ color: 'var(--text-primary)', "font-size": '9px', "font-weight": '500' }}>YouTube</span>
-              </div>
-            </div>
-          }>
-            {/* YouTube embed — works in real browsers, not in WebKitGTK */}
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
+      {/* ─── PLAYER AREA (fixed, never affected by search) ─── */}
+      <Show when={activeVideo()}>
+        <div style={{ "flex-shrink": '0', background: '#000' }}>
+          {/* Playing state with YouTube embed */}
+          <Show when={playing() && ytId(activeVideo())}>
             <div style={{ position: 'relative' }}>
               <iframe
-                src={`https://www.youtube.com/embed/${ytId(hero())}?autoplay=1&rel=0&modestbranding=1`}
+                data-key={playerKey()}
+                src={`https://www.youtube.com/embed/${ytId(activeVideo())}?autoplay=1&rel=0&modestbranding=1`}
                 style={{ width: '100%', "aspect-ratio": '16/9', border: 'none' }}
                 allow="autoplay; encrypted-media; fullscreen"
                 allowfullscreen
@@ -391,45 +397,103 @@ const VideoLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
               </button>
             </div>
           </Show>
-          {/* Hero info */}
-          <div style={{ padding: '10px 12px' }}>
-            <div style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)', "line-height": '1.3' }}>{s(hero().data.title) || s(hero().data.label)}</div>
-            <div style={{ display: 'flex', gap: '8px', "margin-top": '4px', "font-size": '11px', color: 'var(--text-muted)' }}>
-              <Show when={chName(hero().data)}><span>{chName(hero().data)}</span></Show>
-              <Show when={hero().data.views}><span>{Number(hero().data.views).toLocaleString()} views</span></Show>
+          {/* Thumbnail state — clickable to play (YouTube) or static preview (non-YouTube) */}
+          <Show when={!playing() || !ytId(activeVideo())}>
+            <div style={{ position: 'relative', cursor: isPlayable(activeVideo()) ? 'pointer' : 'default' }} onClick={() => {
+              if (ytId(activeVideo())) setPlaying(true);
+            }}>
+              <img src={s(activeVideo().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
+              <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.3)' }}>
+                <Show when={isPlayable(activeVideo())} fallback={
+                  <div style={{ padding: '6px 14px', "border-radius": '8px', background: 'rgba(0,0,0,0.7)', display: 'flex', "align-items": 'center', gap: '6px' }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                    <span style={{ color: 'var(--text-muted)', "font-size": '11px' }}>Preview only</span>
+                  </div>
+                }>
+                  <div style={{ width: '48px', height: '48px', "border-radius": '50%', background: props.color, display: 'flex', "align-items": 'center', "justify-content": 'center', "box-shadow": `0 4px 20px ${props.color}60`, transition: 'transform 200ms ease' }}
+                    onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.1)'}
+                    onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--text-primary)" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  </div>
+                </Show>
+              </div>
+              <Show when={activeVideo().data.duration_seconds}>
+                <span class="mono" style={{ position: 'absolute', bottom: '8px', right: '8px', "font-size": '11px', padding: '2px 8px', "border-radius": '4px', background: 'rgba(0,0,0,0.8)', color: 'var(--text-primary)' }}>
+                  {fmtDur(activeVideo().data.duration_seconds)}
+                </span>
+              </Show>
+            </div>
+          </Show>
+          {/* Now playing info */}
+          <div style={{ padding: '8px 12px', "border-bottom": '1px solid rgba(255,255,255,0.06)' }}>
+            <div style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)', "line-height": '1.3' }}>{s(activeVideo().data.title) || s(activeVideo().data.label)}</div>
+            <div style={{ display: 'flex', gap: '8px', "margin-top": '3px', "font-size": '11px', color: 'var(--text-muted)' }}>
+              <Show when={chName(activeVideo().data)}><span>{chName(activeVideo().data)}</span></Show>
+              <Show when={activeVideo().data.views}><span>{Number(activeVideo().data.views).toLocaleString()} views</span></Show>
             </div>
           </div>
         </div>
       </Show>
 
-      {/* Rest — thumbnail grid */}
-      <Show when={rest().length > 0}>
-        <div style={{ display: 'grid', "grid-template-columns": 'repeat(auto-fill, minmax(140px, 1fr))', gap: '2px', padding: '2px' }}>
-          <For each={rest()}>{(item, i) => (
+      {/* ─── VIDEO LIST (scrollable, filtered by panel search — does NOT affect player) ─── */}
+      <div style={{ flex: '1', "overflow-y": 'auto', "min-height": '0' }}>
+        <Show when={props.filterQuery && listItems().length === 0}>
+          <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', padding: '20px 16px', gap: '6px' }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1.5" style={{ opacity: '0.5' }}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>No results for "{props.filterQuery}"</span>
+          </div>
+        </Show>
+        <For each={listItems()}>{(item, i) => {
+          const isActive = () => activeVideo()?.id === item.id;
+          return (
             <div
-              class="animate-fade-up hover-lift"
-              style={{ position: 'relative', cursor: 'pointer', background: '#111', "border-radius": '4px', overflow: 'hidden', "animation-delay": `${i() * 50}ms` }}
-              onClick={() => {
-              const realIdx = props.items.findIndex(i => i.id === item.id);
-              if (realIdx >= 0) { setHeroIdx(realIdx); setPlaying(false); setHeroAnim(k => k + 1); }
-            }}>
-              <img src={s(item.data.thumbnail_url)} style={{ width: '100%', height: '80px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
-              <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.25)' }}>
-                <span style={{ color: 'var(--text-primary)', "font-size": '16px' }}>▶</span>
+              style={{
+                display: 'flex', gap: '8px', padding: '6px 8px', cursor: 'pointer',
+                background: isActive() ? 'rgba(255,255,255,0.06)' : 'transparent',
+                "border-left": isActive() ? `2px solid ${props.color}` : '2px solid transparent',
+                transition: 'background 150ms ease',
+              }}
+              onMouseEnter={(e) => { if (!isActive()) e.currentTarget.style.background = 'rgba(255,255,255,0.03)'; }}
+              onMouseLeave={(e) => { if (!isActive()) e.currentTarget.style.background = 'transparent'; }}
+              onClick={() => selectVideo(item)}
+            >
+              {/* Thumbnail */}
+              <div style={{ position: 'relative', "flex-shrink": '0', width: '120px', "border-radius": '4px', overflow: 'hidden' }}>
+                <img src={s(item.data.thumbnail_url)} style={{ width: '100%', height: '68px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                <Show when={isActive() && playing()}>
+                  <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.5)' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill={props.color} stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  </div>
+                </Show>
+                <Show when={!isActive() || !playing()}>
+                  <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.2)' }}>
+                    <span style={{ color: '#fff', "font-size": '14px', opacity: '0.8' }}>▶</span>
+                  </div>
+                </Show>
+                <Show when={item.data.duration_seconds}>
+                  <span class="mono" style={{ position: 'absolute', bottom: '2px', right: '2px', "font-size": '9px', padding: '1px 4px', "border-radius": '2px', background: 'rgba(0,0,0,0.85)', color: '#fff' }}>
+                    {fmtDur(item.data.duration_seconds)}
+                  </span>
+                </Show>
               </div>
-              <Show when={item.data.duration_seconds}>
-                <span class="mono" style={{ position: 'absolute', bottom: '2px', right: '2px', "font-size": '8px', padding: '1px 4px', "border-radius": '2px', background: 'rgba(0,0,0,0.8)', color: 'var(--text-primary)' }}>
-                  {fmtDur(item.data.duration_seconds)}
-                </span>
-              </Show>
-              <div style={{ padding: '4px 6px' }}>
-                <div style={{ "font-size": '10px', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{s(item.data.title) || s(item.data.label)}</div>
-                <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{chName(item.data)}</div>
+              {/* Info */}
+              <div style={{ flex: '1', "min-width": '0', display: 'flex', "flex-direction": 'column', "justify-content": 'center', gap: '2px' }}>
+                <div style={{
+                  "font-size": '11px', "font-weight": isActive() ? '600' : '500',
+                  color: isActive() ? props.color : 'var(--text-primary)',
+                  overflow: 'hidden', "text-overflow": 'ellipsis',
+                  display: '-webkit-box', "-webkit-line-clamp": '2', "-webkit-box-orient": 'vertical',
+                  "line-height": '1.3',
+                }}>{s(item.data.title) || s(item.data.label)}</div>
+                <div style={{ "font-size": '10px', color: 'var(--text-ghost)' }}>{chName(item.data)}</div>
+                <Show when={item.data.views}>
+                  <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{Number(item.data.views).toLocaleString()} views</div>
+                </Show>
               </div>
             </div>
-          )}</For>
-        </div>
-      </Show>
+          );
+        }}</For>
+      </div>
     </div>
   );
 };
