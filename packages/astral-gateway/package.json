@@ -8,8 +8,9 @@
     "test": "bun test"
   },
   "dependencies": {
-    "elysia": "^1.2.0",
+    "@astral/uadp-core": "workspace:*",
     "@elysiajs/cors": "^1.2.0",
+    "elysia": "^1.2.0",
     "jose": "^6.0.0"
   },
   "devDependencies": {

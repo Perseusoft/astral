@@ -15,9 +15,6 @@ use super::MindError;
 
 #[derive(Debug, Clone)]
 pub struct MindConfig {
-    pub llm_endpoint: String,
-    pub llm_model: String,
-    pub llm_api_key: Option<String>,
     pub llm_max_tokens: u32,
     pub llm_temperature: f32,
     pub context_max_tokens: usize,
@@ -29,11 +26,6 @@ pub struct MindConfig {
 impl MindConfig {
     pub fn from_env() -> Self {
         Self {
-            llm_endpoint: std::env::var("MIND_LLM_ENDPOINT")
-                .unwrap_or_else(|_| "https://integrate.api.nvidia.com/v1".into()),
-            llm_model: std::env::var("MIND_LLM_MODEL")
-                .unwrap_or_else(|_| "meta/llama-3.3-70b-instruct".into()),
-            llm_api_key: std::env::var("MIND_LLM_API_KEY").ok(),
             llm_max_tokens: std::env::var("MIND_LLM_MAX_TOKENS")
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(4096),
             llm_temperature: std::env::var("MIND_LLM_TEMPERATURE")
@@ -266,7 +258,7 @@ pub struct AstralMind {
 
 impl AstralMind {
     pub fn new(config: MindConfig, _sentinel: SentinelClient) -> Self {
-        tracing::debug!("[mind] model={}", config.llm_model);
+        tracing::debug!("[mind] LLM routing via gateway");
 
         // Try to resolve a persistent registry path
         let registry_path: Option<std::path::PathBuf> = dirs::data_dir()
@@ -696,11 +688,6 @@ impl AstralMind {
     /// Ask the LLM to analyze the user message and produce a routing plan.
     /// This replaces all hardcoded keyword matching, stop words, and relevance scoring.
     async fn ask_llm_for_plan(&self, user_input: &str) -> LlmPlan {
-        let anthropic_key = match std::env::var("ANTHROPIC_API_KEY").ok() {
-            Some(k) if !k.is_empty() && k.starts_with("sk-ant-") => k,
-            _ => return self.fallback_plan(user_input).await,
-        };
-        let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
 
         // Build service catalog from discovered manifests
         let catalog = {
@@ -758,10 +745,10 @@ impl AstralMind {
             catalog, history_block, user_input
         );
 
-        let (response, plan_usage) = self.call_anthropic(
-            &anthropic_key, &claude_model,
+        let (response, plan_usage) = self.call_gateway(
             "You route user requests to UADP services. Reply with ONLY valid JSON.",
             &prompt,
+            None,
         ).await;
 
         // Parse the JSON response
@@ -1238,19 +1225,8 @@ impl AstralMind {
         );
 
         // Call LLM with usage tracking
-        let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
-        let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
-
         let persona = self.build_persona().await;
-        let (llm_response, usage) = if let Some(ref key) = anthropic_key {
-            if !key.is_empty() && key.starts_with("sk-ant-") {
-                self.call_anthropic(key, &claude_model, &persona, &summary_prompt).await
-            } else {
-                (self.call_llm_with_persona(&summary_prompt).await, None)
-            }
-        } else {
-            (self.call_llm_with_persona(&summary_prompt).await, None)
-        };
+        let (llm_response, usage) = self.call_gateway(&persona, &summary_prompt, None).await;
 
         let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
         let services_called: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
@@ -1334,79 +1310,60 @@ impl AstralMind {
         )
     }
 
-    /// Call LLM with Astral persona (built dynamically from discovered services).
+    /// Call LLM with Astral persona via gateway.
     async fn call_llm_with_persona(&self, prompt: &str) -> String {
         let persona = self.build_persona().await;
-
-        let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
-        let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
-
-        if let Some(ref api_key) = anthropic_key {
-            if !api_key.is_empty() && api_key.starts_with("sk-ant-") {
-                tracing::info!("[mind] Using Claude ({}) via Anthropic API", claude_model);
-                let (text, _usage) = self.call_anthropic(api_key, &claude_model, &persona, prompt).await;
-                return text;
-            }
-        }
-
-        tracing::info!("[mind] Using OpenAI-compat ({}) — no ANTHROPIC_API_KEY found", self.config.llm_model);
-
-        if self.config.llm_api_key.as_ref().map_or(true, |k| k.is_empty()) {
-            return "I found some results for you! Check the panels on the left.".to_string();
-        }
-
-        let model = {
-            let ov = self.model_override.read().await;
-            ov.clone().unwrap_or_else(|| self.config.llm_model.clone())
-        };
-        self.call_openai_compat(&model, &persona, prompt).await
+        let (text, _usage) = self.call_gateway(&persona, prompt, None).await;
+        text
     }
 
-    /// Call Anthropic Messages API (Claude). Returns (text, usage_json).
-    async fn call_anthropic(&self, api_key: &str, model: &str, system: &str, user_msg: &str) -> (String, Option<serde_json::Value>) {
-        let body = serde_json::json!({
-            "model": model,
-            "max_tokens": 300,
+    /// Call the Astral Gateway's LLM proxy — ALL LLM calls go through here.
+    /// No API keys on the client. Gateway handles provider routing + key management.
+    /// Returns (response_text, usage_json).
+    async fn call_gateway(&self, system: &str, user_msg: &str, tools: Option<serde_json::Value>) -> (String, Option<serde_json::Value>) {
+        let gateway_url = std::env::var("ASTRAL_GATEWAY_URL")
+            .unwrap_or_else(|_| "https://astral-gateway.perseusoft.tech".into());
+
+        let mut body = serde_json::json!({
             "system": system,
-            "messages": [
-                {"role": "user", "content": user_msg}
-            ]
+            "user": user_msg,
+            "max_tokens": 300
         });
 
-        tracing::info!("[mind] → Claude ({}) prompt: {}...", model, &user_msg[..user_msg.len().min(80)]);
+        if let Some(t) = tools {
+            body["tools"] = t;
+        }
 
-        match self.http.post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", api_key)
-            .header("anthropic-version", "2023-06-01")
+        tracing::info!("[mind] → gateway LLM: {}...", &user_msg[..user_msg.len().min(80)]);
+
+        match self.http.post(format!("{}/v1/llm", gateway_url))
             .header("content-type", "application/json")
             .json(&body)
-            .timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(20))
             .send().await
         {
             Ok(resp) => {
                 let text = resp.text().await.unwrap_or_default();
                 let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
 
-                // Build usage info
-                let usage_json = raw.get("usage").map(|usage| {
-                    let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
-                    let output_tokens = usage["output_tokens"].as_u64().unwrap_or(0);
-                    let total = input_tokens + output_tokens;
+                if let Some(err) = raw["error"].as_str() {
+                    tracing::error!("[mind] gateway error: {}", err);
+                    return ("Something went wrong. Please try again.".to_string(), None);
+                }
 
-                    // Pricing per MTok
-                    let (input_rate, output_rate) = if model.contains("haiku") {
-                        (0.80, 4.00)
-                    } else if model.contains("sonnet") {
-                        (3.00, 15.00)
-                    } else {
-                        (15.00, 75.00)
-                    };
-                    let cost = (input_tokens as f64 * input_rate / 1_000_000.0)
-                             + (output_tokens as f64 * output_rate / 1_000_000.0);
+                let content = raw["content"].as_str().unwrap_or("").to_string();
+                let model = raw["model"].as_str().unwrap_or("unknown").to_string();
+                let provider = raw["provider"].as_str().unwrap_or("unknown").to_string();
+
+                let usage = raw.get("usage").map(|u| {
+                    let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
+                    let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
+                    let total = u["total_tokens"].as_u64().unwrap_or(input_tokens + output_tokens);
+                    let cost = u["cost_usd"].as_f64().unwrap_or(0.0);
 
                     tracing::info!(
-                        "[mind] ← Claude: {} in + {} out = {} tokens (${:.6}) [{}]",
-                        input_tokens, output_tokens, total, cost, model
+                        "[mind] ← {} ({}): {} in + {} out = {} tokens (${:.6})",
+                        provider, model, input_tokens, output_tokens, total, cost
                     );
 
                     serde_json::json!({
@@ -1418,58 +1375,15 @@ impl AstralMind {
                     })
                 });
 
-                // Anthropic response: { "content": [{"type": "text", "text": "..."}] }
-                if let Some(content) = raw["content"].as_array() {
-                    if let Some(first) = content.first() {
-                        if let Some(response_text) = first["text"].as_str() {
-                            tracing::info!("[mind] ← Claude: {}", &response_text[..response_text.len().min(120)]);
-                            return (response_text.to_string(), usage_json);
-                        }
-                    }
+                if content.is_empty() {
+                    return ("I found some results! Check the panels.".to_string(), usage);
                 }
 
-                if let Some(err) = raw["error"]["message"].as_str() {
-                    tracing::error!("[mind] Claude error: {}", err);
-                }
-
-                ("I found some results! Take a look at the panels.".to_string(), None)
+                (content, usage)
             }
             Err(e) => {
-                tracing::error!("[mind] Claude request failed: {}", e);
-                ("I found some results! Check the panels on the left.".to_string(), None)
-            }
-        }
-    }
-
-    /// Call OpenAI-compatible API (NVIDIA, Mistral, etc.)
-    async fn call_openai_compat(&self, model: &str, system: &str, user_msg: &str) -> String {
-        let url = format!("{}/chat/completions", self.config.llm_endpoint.trim_end_matches('/'));
-        let body = serde_json::json!({
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user_msg}
-            ],
-            "max_tokens": 250,
-            "temperature": 0.8,
-        });
-
-        let mut req = self.http.post(&url).json(&body)
-            .timeout(std::time::Duration::from_secs(15));
-        if let Some(ref key) = self.config.llm_api_key { req = req.bearer_auth(key); }
-
-        match req.send().await {
-            Ok(resp) => {
-                let text = resp.text().await.unwrap_or_default();
-                let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-                raw["choices"][0]["message"]["content"].as_str()
-                    .or_else(|| raw["choices"][0]["message"]["reasoning_content"].as_str())
-                    .unwrap_or("I found some results! Take a look at the panels.")
-                    .to_string()
-            }
-            Err(e) => {
-                tracing::warn!("[mind] OpenAI-compat call failed: {}", e);
-                "I found some results! Check the panels on the left.".to_string()
+                tracing::error!("[mind] gateway request failed: {}", e);
+                ("Could not reach the gateway. Please check your connection.".to_string(), None)
             }
         }
     }
@@ -1533,18 +1447,7 @@ impl AstralMind {
             Self::ASTRAL_PERSONA_BASE, registry_summary
         );
 
-        let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
-        let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
-
-        let (response, usage) = if let Some(ref key) = anthropic_key {
-            if !key.is_empty() && key.starts_with("sk-ant-") {
-                self.call_anthropic(key, &claude_model, &system, content).await
-            } else {
-                (self.call_openai_compat(&self.config.llm_model, &system, content).await, None)
-            }
-        } else {
-            (self.call_openai_compat(&self.config.llm_model, &system, content).await, None)
-        };
+        let (response, usage) = self.call_gateway(&system, content, None).await;
 
         self.emit_response_with_usage(&response, usage, app);
         Ok(())
@@ -1566,45 +1469,40 @@ impl AstralMind {
     async fn extract_query_with_context(&self, input: &str) -> String {
         let history = self.get_history_context().await;
 
-        // Always use Claude to extract the search query — it handles:
+        // Always use gateway to extract the search query — it handles:
         // - Typo correction ("vidos" → "videos")
         // - Intent extraction ("i want to see videos about new macbook pro" → "macbook pro")
         // - Context from conversation history
-        // This is a single cheap Haiku call (~100 tokens) that replaces brute-force retry loops.
-        let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
-        if let Some(ref key) = anthropic_key {
-            if !key.is_empty() && key.starts_with("sk-ant-") {
-                let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
+        // This is a single cheap call (~100 tokens) that replaces brute-force retry loops.
+        let history_block = if history.is_empty() {
+            String::new()
+        } else {
+            format!("Previous messages:\n{}\n\n", history)
+        };
 
-                let history_block = if history.is_empty() {
-                    String::new()
-                } else {
-                    format!("Previous messages:\n{}\n\n", history)
-                };
-
-                let prompt = format!(
-                    "{}User message: \"{}\"\n\n\
-                     Extract the search keywords the user wants to find. Rules:\n\
-                     - Fix obvious typos (e.g. 'vidos' → 'videos' is NOT a keyword, it describes the format)\n\
-                     - Remove format/medium words (videos, photos, articles, posts, music, emails) — those are handled by service routing\n\
-                     - Keep only the TOPIC: what the user is searching FOR, not what type of content\n\
-                     - 1-4 words max\n\
-                     - If the message is generic (just 'show me videos'), reply with 'latest'\n\
-                     Reply with ONLY the search keywords. No explanation.",
-                    history_block, input
-                );
-                let (result, _) = self.call_anthropic(key, &claude_model,
-                    "You extract search queries. Reply with ONLY the keywords, nothing else.",
-                    &prompt).await;
-                let cleaned = result.trim().trim_matches('"').trim_matches('`').to_string();
-                if !cleaned.is_empty() && cleaned.len() < 50 {
-                    tracing::info!("[mind] LLM query: '{}' (from: '{}')", cleaned, input);
-                    return cleaned;
-                }
-            }
+        let prompt = format!(
+            "{}User message: \"{}\"\n\n\
+             Extract the search keywords the user wants to find. Rules:\n\
+             - Fix obvious typos (e.g. 'vidos' → 'videos' is NOT a keyword, it describes the format)\n\
+             - Remove format/medium words (videos, photos, articles, posts, music, emails) — those are handled by service routing\n\
+             - Keep only the TOPIC: what the user is searching FOR, not what type of content\n\
+             - 1-4 words max\n\
+             - If the message is generic (just 'show me videos'), reply with 'latest'\n\
+             Reply with ONLY the search keywords. No explanation.",
+            history_block, input
+        );
+        let (result, _) = self.call_gateway(
+            "You extract search queries. Reply with ONLY the keywords, nothing else.",
+            &prompt,
+            None,
+        ).await;
+        let cleaned = result.trim().trim_matches('"').trim_matches('`').to_string();
+        if !cleaned.is_empty() && cleaned.len() < 50 {
+            tracing::info!("[mind] LLM query: '{}' (from: '{}')", cleaned, input);
+            return cleaned;
         }
 
-        // Fallback to basic extraction if no API key
+        // Fallback to basic extraction if gateway is unreachable
         Self::extract_query(input)
     }
 
@@ -1639,28 +1537,16 @@ impl AstralMind {
             Self::ASTRAL_PERSONA_BASE, registry_summary, history_block
         );
 
-        let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok();
-        let claude_model = std::env::var("CLAUDE_MODEL").unwrap_or_else(|_| "claude-haiku-4-5".into());
-
-        let (response, usage) = if let Some(ref key) = anthropic_key {
-            if !key.is_empty() && key.starts_with("sk-ant-") {
-                self.call_anthropic(key, &claude_model, &system, content).await
-            } else {
-                (self.call_openai_compat(&self.config.llm_model, &system, content).await, None)
-            }
-        } else {
-            (self.call_openai_compat(&self.config.llm_model, &system, content).await, None)
-        };
+        let (response, usage) = self.call_gateway(&system, content, None).await;
 
         self.emit_response_with_usage(&response, usage, app);
         Ok(())
     }
 
-    // ── Web search (Anthropic web_search tool) ────────────────────────────
+    // ── Web search (gateway web_search tool) ─────────────────────────────
 
-    /// Process a web search query using Anthropic's native web_search tool.
-    /// This is the realistic benchmark: Claude searches the web, reads pages,
-    /// and synthesizes — exactly how current AI assistants work.
+    /// Process a web search query using the gateway's web_search tool.
+    /// All LLM calls go through the gateway — no direct Anthropic key needed on the client.
     /// We track every token to compare against UADP's structured JSON approach.
     async fn process_web_search(
         &self,
@@ -1669,18 +1555,6 @@ impl AstralMind {
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         let start = std::time::Instant::now();
-
-        let anthropic_key = match std::env::var("ANTHROPIC_API_KEY").ok() {
-            Some(k) if !k.is_empty() && k.starts_with("sk-ant-") => k,
-            _ => {
-                self.emit_response("Web search requires an Anthropic API key. Set ANTHROPIC_API_KEY in .env", app);
-                return Ok(());
-            }
-        };
-
-        // Use a capable model for web search (tool use requires at least haiku)
-        let claude_model = std::env::var("CLAUDE_MODEL")
-            .unwrap_or_else(|_| "claude-haiku-4-5".into());
 
         // Tell frontend we're searching
         let _ = app.emit(
@@ -1691,162 +1565,82 @@ impl AstralMind {
             }),
         );
 
-        // Build the request with Anthropic's native web_search tool
-        let body = serde_json::json!({
-            "model": claude_model,
-            "max_tokens": 1024,
-            "system": format!(
-                "{}\n\n\
-                 You are in WEB SEARCH mode. Use the web_search tool to find real information.\n\
-                 Search thoroughly, then synthesize what you found.\n\
-                 Always cite sources with their domain names.\n\
-                 Respond in the same language the user writes in.",
-                Self::ASTRAL_PERSONA_BASE
-            ),
-            "tools": [
-                {
-                    "type": "web_search_20250305",
-                    "name": "web_search",
-                    "max_uses": 5
-                }
-            ],
-            "messages": [
-                {"role": "user", "content": user_input}
-            ]
-        });
+        let system = format!(
+            "{}\n\n\
+             You are in WEB SEARCH mode. Use the web_search tool to find real information.\n\
+             Search thoroughly, then synthesize what you found.\n\
+             Always cite sources with their domain names.\n\
+             Respond in the same language the user writes in.",
+            Self::ASTRAL_PERSONA_BASE
+        );
 
-        tracing::info!("[mind:web] → Claude web_search ({}) query: {}", claude_model, user_input);
-
-        let resp = match self.http.post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", &anthropic_key)
-            .header("anthropic-version", "2023-06-01")
-            .header("content-type", "application/json")
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(30))
-            .send().await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!("[mind:web] Anthropic request failed: {}", e);
-                self.emit_response(&format!("Web search failed: {}", e), app);
-                return Ok(());
+        let tools = serde_json::json!([
+            {
+                "type": "web_search_20250305",
+                "name": "web_search",
+                "max_uses": 5
             }
-        };
+        ]);
+
+        tracing::info!("[mind:web] → gateway web_search query: {}", user_input);
+
+        let (response_text_raw, gateway_usage) = self.call_gateway(&system, user_input, Some(tools)).await;
 
         let elapsed_ms = start.elapsed().as_millis();
-        let text = resp.text().await.unwrap_or_default();
-        let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
 
-        // Check for API errors
-        if let Some(err) = raw["error"]["message"].as_str() {
-            tracing::error!("[mind:web] Claude error: {}", err);
-            self.emit_response(&format!("Web search error: {}", err), app);
-            return Ok(());
-        }
+        // Parse gateway response — may embed web_results in usage or as structured content
+        // The gateway normalises the tool result back to a plain text + optional web_results array.
+        let response_json: serde_json::Value = serde_json::from_str(&response_text_raw).unwrap_or_default();
 
-        // Extract usage metrics
-        let usage = raw.get("usage").map(|u| {
-            let input_tokens = u["input_tokens"].as_u64().unwrap_or(0);
-            let output_tokens = u["output_tokens"].as_u64().unwrap_or(0);
-            let total = input_tokens + output_tokens;
-
-            // Pricing per MTok
-            let (input_rate, output_rate) = if claude_model.contains("haiku") {
-                (0.80, 4.00)
-            } else if claude_model.contains("sonnet") {
-                (3.00, 15.00)
-            } else {
-                (15.00, 75.00)
-            };
-            let cost = (input_tokens as f64 * input_rate / 1_000_000.0)
-                     + (output_tokens as f64 * output_rate / 1_000_000.0);
-
-            tracing::info!(
-                "[mind:web] ← Claude web_search: {} in + {} out = {} tokens (${:.6}) [{}] in {}ms",
-                input_tokens, output_tokens, total, cost, claude_model, elapsed_ms
-            );
-
-            cost
-        });
-
-        // Parse content blocks — extract web results and text response
-        let content = raw["content"].as_array();
-        let mut response_text = String::new();
         let mut web_results: Vec<serde_json::Value> = Vec::new();
         let mut search_queries_used: Vec<String> = Vec::new();
         let mut pages_crawled = 0u64;
 
-        if let Some(blocks) = content {
-            for block in blocks {
-                let block_type = block["type"].as_str().unwrap_or("");
+        // If the gateway returns structured JSON with web_results, use that.
+        // Otherwise treat the entire response as the text reply.
+        let mut response_text = if let Some(text) = response_json["content"].as_str() {
+            text.to_string()
+        } else {
+            response_text_raw.clone()
+        };
 
-                match block_type {
-                    "text" => {
-                        if let Some(t) = block["text"].as_str() {
-                            response_text.push_str(t);
-                        }
-                    }
-                    "web_search_tool_result" => {
-                        // Extract search results from the tool result
-                        if let Some(search_content) = block["content"].as_array() {
-                            for item in search_content {
-                                let item_type = item["type"].as_str().unwrap_or("");
-                                match item_type {
-                                    "web_search_result" => {
-                                        let title = item["title"].as_str().unwrap_or("").to_string();
-                                        let url = item["url"].as_str().unwrap_or("").to_string();
-                                        let snippet = item["encrypted_content"].as_str()
-                                            .or_else(|| item["page_snippet"].as_str())
-                                            .unwrap_or("").to_string();
-
-                                        let domain = url::Url::parse(&url)
-                                            .map(|u| u.host_str().unwrap_or("").replace("www.", ""))
-                                            .unwrap_or_default();
-
-                                        let ts = std::time::SystemTime::now()
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .unwrap_or_default().as_secs();
-
-                                        if !title.is_empty() {
-                                            pages_crawled += 1;
-                                            web_results.push(serde_json::json!({
-                                                "uadp_type": "uadp:web_result",
-                                                "id": format!("web-{}-{}", web_results.len(), ts),
-                                                "ts": ts,
-                                                "label": title,
-                                                "title": title,
-                                                "url": url,
-                                                "snippet": snippet,
-                                                "source_domain": domain,
-                                                "favicon_url": format!(
-                                                    "https://www.google.com/s2/favicons?domain={}&sz=32",
-                                                    domain
-                                                ),
-                                            }));
-                                        }
-                                    }
-                                    "web_search_query" => {
-                                        if let Some(q) = item["query"].as_str() {
-                                            search_queries_used.push(q.to_string());
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                    }
-                    "server_tool_use" => {
-                        // The search tool invocation itself — log the query
-                        if block["name"].as_str() == Some("web_search") {
-                            if let Some(q) = block["input"]["query"].as_str() {
-                                search_queries_used.push(q.to_string());
-                                tracing::info!("[mind:web] search query: '{}'", q);
-                            }
-                        }
-                    }
-                    _ => {}
+        if let Some(results) = response_json["web_results"].as_array() {
+            for item in results {
+                let title = item["title"].as_str().unwrap_or("").to_string();
+                let url = item["url"].as_str().unwrap_or("").to_string();
+                let snippet = item["snippet"].as_str().unwrap_or("").to_string();
+                let domain = url::Url::parse(&url)
+                    .map(|u| u.host_str().unwrap_or("").replace("www.", ""))
+                    .unwrap_or_default();
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default().as_secs();
+                if !title.is_empty() {
+                    pages_crawled += 1;
+                    web_results.push(serde_json::json!({
+                        "uadp_type": "uadp:web_result",
+                        "id": format!("web-{}-{}", web_results.len(), ts),
+                        "ts": ts,
+                        "label": title,
+                        "title": title,
+                        "url": url,
+                        "snippet": snippet,
+                        "source_domain": domain,
+                        "favicon_url": format!(
+                            "https://www.google.com/s2/favicons?domain={}&sz=32",
+                            domain
+                        ),
+                    }));
                 }
             }
+        }
+
+        if let Some(queries) = response_json["search_queries"].as_array() {
+            search_queries_used = queries.iter()
+                .filter_map(|q| q.as_str().map(String::from))
+                .collect();
+        } else {
+            search_queries_used.push(query.to_string());
         }
 
         tracing::info!(
@@ -1876,33 +1670,13 @@ impl AstralMind {
             );
         }
 
-        // Build usage JSON with full web search metrics
-        let input_tokens = raw.pointer("/usage/input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-        let output_tokens = raw.pointer("/usage/output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-        let total_tokens = input_tokens + output_tokens;
-
-        let (input_rate, output_rate) = if claude_model.contains("haiku") {
-            (0.80, 4.00)
-        } else if claude_model.contains("sonnet") {
-            (3.00, 15.00)
-        } else {
-            (15.00, 75.00)
-        };
-        let cost = (input_tokens as f64 * input_rate / 1_000_000.0)
-                 + (output_tokens as f64 * output_rate / 1_000_000.0);
-
-        let final_usage = serde_json::json!({
-            "search_mode": "web",
-            "prompt_tokens": input_tokens,
-            "completion_tokens": output_tokens,
-            "total_tokens": total_tokens,
-            "cost_usd": cost,
-            "model": claude_model,
-            "response_time_ms": elapsed_ms,
-            "result_count": web_results.len(),
-            "search_queries": search_queries_used,
-            "pages_crawled": pages_crawled,
-        });
+        // Build usage JSON — merge gateway usage with web search metrics
+        let mut final_usage = gateway_usage.unwrap_or_else(|| serde_json::json!({}));
+        final_usage["search_mode"] = serde_json::json!("web");
+        final_usage["response_time_ms"] = serde_json::json!(elapsed_ms);
+        final_usage["result_count"] = serde_json::json!(web_results.len());
+        final_usage["search_queries"] = serde_json::json!(search_queries_used);
+        final_usage["pages_crawled"] = serde_json::json!(pages_crawled);
 
         if response_text.is_empty() {
             response_text = "I searched the web but couldn't synthesize a response. Check the results panel!".to_string();
@@ -1953,6 +1727,6 @@ impl AstralMind {
 
     pub async fn model(&self) -> String {
         self.model_override.read().await.clone()
-            .unwrap_or_else(|| self.config.llm_model.clone())
+            .unwrap_or_else(|| "gateway".to_string())
     }
 }

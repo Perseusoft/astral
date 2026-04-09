@@ -2,6 +2,7 @@ import { Elysia } from "elysia";
 import { cors } from "@elysiajs/cors";
 import { config } from "./config.js";
 import { chatRoutes } from "./routes/chat.js";
+import { llmRoutes } from "./routes/llm.js";
 
 const app = new Elysia()
   // ─── Global middleware ──────────────────────────────────────────────────
@@ -24,6 +25,9 @@ const app = new Elysia()
   // ─── Chat routes ──────────────────────────────────────────────────────
   .use(chatRoutes)
 
+  // ─── LLM proxy routes (used by Tauri desktop) ────────────────────────
+  .use(llmRoutes)
+
   // ─── Health check ─────────────────────────────────────────────────────
   .get("/health", () => ({
     status: "ok",
@@ -41,6 +45,7 @@ console.log(`
   ║                                              ║
   ║  Chat:    POST /v1/chat                      ║
   ║  Stream:  POST /v1/chat/stream               ║
+  ║  LLM:     POST /v1/llm                       ║
   ║  Health:  GET  /health                       ║
   ║                                              ║
   ║  Deploy:  astral-gateway.perseusoft.tech      ║
