@@ -6,10 +6,13 @@
     ".": "./src/index.tsx",
     "./defaults": "./src/defaults/index.ts"
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "dependencies": {
-    "solid-js": "^1.9.0",
-    "@astral/uadp-core": "workspace:*"
+    "@astral/uadp-core": "workspace:*",
+    "@tauri-apps/plugin-opener": "^2.5.3",
+    "solid-js": "^1.9.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0"

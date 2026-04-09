@@ -28,7 +28,7 @@ const CartPanel: Component = () => {
         "border-bottom": '1px solid var(--border-subtle)',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
-          <span style={{ "font-size": '16px' }}>🛒</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-primary)" stroke-width="1.5"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 002 1.58h9.78a2 2 0 001.95-1.57l1.65-7.43H5.12"/></svg>
           <span style={{ "font-size": '14px', "font-weight": '600', color: 'var(--text-primary)' }}>Cart</span>
           <Show when={cartStore.count > 0}>
             <span style={{
@@ -69,7 +69,7 @@ const CartPanel: Component = () => {
           when={cartStore.count > 0}
           fallback={
             <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center', height: '200px', gap: '8px' }}>
-              <span style={{ "font-size": '36px', opacity: '0.3' }}>🛒</span>
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1" style={{ opacity: '0.3' }}><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 002 1.58h9.78a2 2 0 001.95-1.57l1.65-7.43H5.12"/></svg>
               <span style={{ "font-size": '12px', color: 'var(--text-muted)' }}>Your cart is empty</span>
             </div>
           }

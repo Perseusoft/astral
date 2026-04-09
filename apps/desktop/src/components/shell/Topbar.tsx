@@ -6,6 +6,7 @@ import { agentStatus } from '../../store/agent-status';
 import { cartStore } from '../../store/cart';
 import { dataStore } from '../../store/data';
 import { welcomeStore } from '../../store/welcome';
+import { notifOpen, setNotifOpen } from '../../App';
 
 interface Props {
   chatHidden: boolean;
@@ -115,14 +116,21 @@ const Topbar: Component<Props> = (props) => {
               padding: '0 12px', "max-width": '380px',
               animation: 'fadeIn 0.3s ease',
             }}>
-              {/* Cover art + track info — click to restore panel */}
+              {/* Cover art + track info — click to restore/reopen panel */}
               <div
                 style={{ display: 'flex', "align-items": 'center', gap: '8px', cursor: 'pointer' }}
                 onClick={() => {
                   const id = np()?.panelId;
                   if (id) {
-                    dataStore.toggleMinimize(id);
-                    dataStore.bringToFront(id);
+                    // Check if panel still exists
+                    const exists = dataStore.panels.some(p => p.id === id);
+                    if (exists) {
+                      // Panel exists — un-minimize and bring to front
+                      const panel = dataStore.panels.find(p => p.id === id);
+                      if (panel?.minimized) dataStore.toggleMinimize(id);
+                      dataStore.bringToFront(id);
+                    }
+                    // If panel was closed, the now_playing is already cleared
                   }
                 }}
                 title="Click to show music panel"
@@ -200,23 +208,40 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Cart button */}
         <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={`Cart (${cartStore.count})`}
-          style={cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}}>
+          style={{ position: 'relative', ...(cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}) }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" />
             <path d="M2.05 2.05h2l2.66 12.42a2 2 0 002 1.58h9.78a2 2 0 001.95-1.57l1.65-7.43H5.12" />
           </svg>
           <Show when={cartStore.count > 0}>
             <span style={{
-              position: 'absolute', top: '-2px', right: '-2px',
-              "min-width": '14px', height: '14px',
-              "border-radius": '7px', "font-size": '9px', "font-weight": '700',
+              position: 'absolute', top: '-4px', right: '-4px',
+              "min-width": '16px', height: '16px',
+              "border-radius": '8px', "font-size": '9px', "font-weight": '700',
               background: '#f59e0b', color: '#000',
               display: 'flex', "align-items": 'center', "justify-content": 'center',
-              padding: '0 3px', "line-height": '1',
+              padding: '0 4px', "line-height": '1',
+              "box-shadow": '0 1px 4px rgba(0,0,0,0.3)',
             }}>
               {cartStore.count}
             </span>
           </Show>
+        </button>
+
+        {/* Notifications bell */}
+        <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title="Notifications" style={{ position: 'relative' }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>
+          </svg>
+          <span style={{
+            position: 'absolute', top: '-4px', right: '-4px',
+            "min-width": '16px', height: '16px',
+            "border-radius": '8px', "font-size": '9px', "font-weight": '700',
+            background: '#ef4444', color: '#fff',
+            display: 'flex', "align-items": 'center', "justify-content": 'center',
+            padding: '0 4px', "line-height": '1',
+            "box-shadow": '0 1px 4px rgba(0,0,0,0.3)',
+          }}>3</span>
         </button>
 
         {/* Theme toggle */}

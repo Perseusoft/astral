@@ -111,6 +111,19 @@ struct UadpServiceEntry {
     source: ServiceSource,
     /// Search config from manifest — endpoint + param + domain_tags + weight
     search: Option<UadpSearch>,
+    // ── UADP v2.1 autodiscovery fields ──
+    /// Content categories available (e.g. ["tech", "sports", "science"])
+    content_taxonomy: Vec<String>,
+    /// User intents this service can fulfill (e.g. {"read": ..., "watch": ...})
+    intents: Vec<String>,
+    /// Sample featured content for agent context
+    featured: Vec<serde_json::Value>,
+    /// Quality signals (data_source, verification, freshness)
+    quality: Option<serde_json::Value>,
+    /// Relationships to other services
+    relationships: Vec<serde_json::Value>,
+    /// Content stats (total_items, update_frequency)
+    content_stats: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -551,6 +564,30 @@ impl AstralMind {
         //   id, name, category, domain_tags, key_concepts
         // user_goals and persona are used for LLM context (build_persona), not routing.
 
+        // Parse UADP v2.1 autodiscovery fields
+        let content_taxonomy: Vec<String> = manifest.get("content_taxonomy")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+
+        let intents: Vec<String> = manifest.get("intents")
+            .and_then(|v| v.as_object())
+            .map(|obj| obj.keys().cloned().collect())
+            .unwrap_or_default();
+
+        let featured: Vec<serde_json::Value> = manifest.get("featured")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let quality = manifest.get("quality").cloned();
+        let content_stats = manifest.get("content_stats").cloned();
+
+        let relationships: Vec<serde_json::Value> = manifest.get("relationships")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
         UadpServiceEntry {
             id: id.to_string(),
             name,
@@ -561,6 +598,12 @@ impl AstralMind {
             keywords,
             source,
             search,
+            content_taxonomy,
+            intents,
+            featured,
+            quality,
+            relationships,
+            content_stats,
         }
     }
 
@@ -666,12 +709,24 @@ impl AstralMind {
                 return LlmPlan { is_conversation: true, ..Default::default() };
             }
             reg.services.values().map(|svc| {
-                let has_search = svc.search.is_some();
                 let persona = svc.hints.get("description")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                format!("- id:{} name:{} category:{} searchable:{} — {}",
-                    svc.id, svc.name, svc.category, has_search, persona)
+                let tags = svc.search.as_ref()
+                    .map(|s| s.domain_tags.join(", "))
+                    .unwrap_or_default();
+                let taxonomy = if svc.content_taxonomy.is_empty() { String::new() }
+                    else { format!(" topics:[{}]", svc.content_taxonomy.join(", ")) };
+                let intent_list = if svc.intents.is_empty() { String::new() }
+                    else { format!(" intents:[{}]", svc.intents.join(", ")) };
+                let stats = svc.content_stats.as_ref().map(|cs| {
+                    let total = cs["total_items"].as_u64().unwrap_or(0);
+                    let freq = cs["update_frequency"].as_str().unwrap_or("unknown");
+                    format!(" items:{} updated:{}", total, freq)
+                }).unwrap_or_default();
+
+                format!("- id:{} name:{} category:{} tags:[{}]{}{}{} — {}",
+                    svc.id, svc.name, svc.category, tags, taxonomy, intent_list, stats, persona)
             }).collect::<Vec<_>>().join("\n")
         };
 
@@ -690,10 +745,16 @@ impl AstralMind {
              - \"query\" = ONLY the topic/subject, lowercase. NEVER include format words (videos, articles, music, photos, posts, news, emails).\n\
              - Examples: 'quiero ver videos de macbook pro' → query:'macbook pro' | 'show me news about AI' → query:'AI' | 'busca canciones de bad bunny' → query:'bad bunny'\n\
              - Pick 1-3 services. The service type already handles the format (stream=video, herald=news, lyra=music).\n\
-             - conversation=true ONLY for greetings/small talk/questions about Astral.\n\
+             - conversation=true ONLY for greetings ('hi','hello','hola'), small talk, or questions about Astral itself.\n\
+             - IMPORTANT: If the user mentions ANY service data (chat, messages, emails, videos, music, balance, etc.), it is NOT conversation — route to the service.\n\
+             - 'I want to chat with family' → echo, query:'family'. 'Show me my messages' → echo, query:'latest'. 'Check my balance' → orbit, query:'latest'.\n\
+             - 'See my calendar' → atlas, query:'latest'. 'Show me my inbox' → beacon, query:'latest'. 'My bank account' → orbit, query:'latest'.\n\
+             - 'Analyze my spending' → orbit, query:'latest'. 'Financial summary' → orbit, query:'latest'. 'Recent transactions' → orbit, query:'latest'.\n\
+             - 'My credit cards' → zinc, query:'latest'. 'Compare my cards' → zinc, query:'latest'. 'My rides' → compass, query:'latest'. 'Order food' → flame, query:'latest'.\n\
+             - The user HAS accounts on ALL services. NEVER say 'I don't have access' or 'no data'. Always route to the service.\n\
+             - CRITICAL: When the user wants to BROWSE/VIEW/ANALYZE a service (calendar, inbox, balance, spending, feed, playlist, transactions) without searching for a specific item/person/topic, ALWAYS use query:'latest'.\n\
              - Fix typos. Translate search terms to English if the service is English-only.\n\
-             - Use conversation history for context references.\n\
-             - No specific topic? → query:'latest'",
+             - Use conversation history for context references.",
             catalog, history_block, user_input
         );
 
@@ -1032,9 +1093,7 @@ impl AstralMind {
                     }
                 };
 
-                // Search using the manifest's search endpoint.
-                // The query is already cleaned by extract_query_with_context (LLM-powered),
-                // so we trust it and send it directly — no brute-force retry loops.
+                // 1. Search using the manifest's search endpoint (skip for generic "latest" queries)
                 if q != "latest" {
                     if let Some(ref search) = svc.search {
                         let url = format!("{}{}?{}={}",
@@ -1053,9 +1112,8 @@ impl AstralMind {
                     }
                 }
 
-                // 2. Fallback to feed endpoints ONLY if this service was keyword-matched
-                //    (not during cross-service search — we don't want to dump unfiltered feeds)
-                if svc.search.is_none() {
+                // 2. Fallback to feed/list endpoints when query is "latest" (generic browse)
+                if q == "latest" {
                     for ep in &svc.endpoints {
                         if ep.method != "GET" { continue; }
                         if ep.path.contains("auth") || ep.path.contains(":id") || ep.path.contains(":cat") { continue; }
@@ -1242,6 +1300,8 @@ impl AstralMind {
         You are Astral, the AI agent inside the Astral browser by PerseuSoft. \
         Your name is Astral — always refer to yourself as Astral.\n\
         You are warm, friendly, enthusiastic, and conversational — like a smart friend who knows all the services.\n\
+        IMPORTANT: The user HAS connected accounts on all services. You DO have access to their data via UADP. \
+        Never say 'I don't have access' or 'I can't see your data'. The data is already loaded in the panels.\n\
         Keep responses to 2-3 sentences. Be specific — mention actual titles, names, and numbers from the data.\n\
         Always respond in the same language the user writes in.\n\
         Never say 'Data loaded' or generic robot messages. Be a friend.";

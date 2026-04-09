@@ -36,14 +36,16 @@ const FloatingPanel: Component<Props> = (props) => {
     return props.panel.items.filter(item => {
       const d = item.data;
       const text = [
-        d.title, d.name, d.label, d.body, d.content, d.caption,
+        d.title, d.name, d.label, d.body, d.body_text, d.content, d.caption,
         d.description, d.subject, d.summary, d.headline,
         typeof d.artist === 'object' ? (d.artist as any)?.name : d.artist,
         typeof d.author === 'object' ? (d.author as any)?.name || (d.author as any)?.handle : d.author,
         typeof d.channel === 'object' ? (d.channel as any)?.name : d.channel,
         typeof d.album === 'object' ? (d.album as any)?.name : d.album,
+        typeof d.from === 'object' ? `${(d.from as any)?.name} ${(d.from as any)?.address}` : d.from,
+        typeof d.sender === 'object' ? (d.sender as any)?.name : d.sender,
         ...(Array.isArray(d.tags) ? d.tags as string[] : []),
-        d.category, d.merchant_name, d.merchant,
+        d.category, d.merchant_name, d.merchant, d.folder,
       ].filter(Boolean).join(' ').toLowerCase();
       return text.includes(q);
     });
@@ -60,12 +62,22 @@ const FloatingPanel: Component<Props> = (props) => {
     // 0. Detect from uadp_type directly (most reliable)
     const uType = items[0]?.uadpType;
     if (uType === 'uadp:video') return 'video';
+    if (uType === 'uadp:title') return 'vod';
     if (uType === 'uadp:product') return 'product';
     if (uType === 'uadp:media_post' || uType === 'uadp:reel' || uType === 'uadp:story') return 'pulse';
+    if (uType === 'uadp:conversation' || uType === 'uadp:message' || uType === 'uadp:inbox_summary') return 'chat';
+    if (uType === 'uadp:calendar_event') return 'calendar';
+    if (uType === 'uadp:food_order' || uType === 'uadp:restaurant') return 'food';
+    if (uType === 'uadp:ride' || uType === 'uadp:transport' || uType === 'uadp:route') return 'rides';
 
     // 1. Category from manifest (most reliable — the service tells us what it is)
+    if (category.includes('messaging') || category.includes('chat')) return 'chat';
+    if (category.includes('calendar') || category.includes('schedule') || category.includes('agenda')) return 'calendar';
+    if (category.includes('food') || category.includes('delivery') || category.includes('restaurant')) return 'food';
+    if (category.includes('transport') || category.includes('ride') || category.includes('taxi')) return 'rides';
     if (category.includes('banking') || category.includes('finance')) return 'finance';
     if (category.includes('music') || category.includes('audio')) return 'music';
+    if (category.includes('vod') || category.includes('movie') || category.includes('series')) return 'vod';
     if (category.includes('visual_social') || category.includes('instagram') || category.includes('tiktok')) return 'pulse';
     if (category.includes('video') || category.includes('stream')) return 'video';
     if (category.includes('social') || category.includes('reading_social') || category.includes('twitter')) return 'social';
@@ -180,7 +192,14 @@ const FloatingPanel: Component<Props> = (props) => {
               : <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
             }
           </HdrBtn>
-          <HdrBtn aria-label="Close panel" onClick={() => dataStore.closePanel(props.panel.id)}>
+          <HdrBtn aria-label="Close panel" onClick={() => {
+            // Clear now-playing if closing a music panel
+            if (contentType() === 'music') {
+              (window as any).__astral_now_playing = null;
+              window.dispatchEvent(new CustomEvent('astral:nowplaying'));
+            }
+            dataStore.closePanel(props.panel.id);
+          }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </HdrBtn>
         </div>
@@ -219,7 +238,7 @@ const FloatingPanel: Component<Props> = (props) => {
       <Show when={!props.panel.minimized || contentType() === 'music' || contentType() === 'video'}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
-        <Show when={contentType() !== 'video' && searchQuery() && filteredItems().length === 0}>
+        <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && searchQuery() && filteredItems().length === 0}>
           <div style={{
             display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center',
             padding: '24px 16px', gap: '8px',
@@ -254,20 +273,53 @@ const FloatingPanel: Component<Props> = (props) => {
           </div>
         </Show>
 
-        <Show when={contentType() !== 'video' && (!searchQuery() || filteredItems().length > 0)}>
+        {/* Chat layout — independent, full body */}
+        <Show when={contentType() === 'chat'}>
+          <div style={{ flex: '1', overflow: 'hidden', display: 'flex', "flex-direction": 'column', "padding-bottom": '4px' }}>
+            <ChatLayout items={props.panel.items} filterQuery={searchQuery()} color={color()} />
+          </div>
+        </Show>
+
+        {/* Calendar layout — independent */}
+        <Show when={contentType() === 'calendar'}>
+          <div style={{ flex: '1', overflow: 'hidden', display: 'flex', "flex-direction": 'column' }}>
+            <CalendarLayout items={props.panel.items} filterQuery={searchQuery()} color={color()} />
+          </div>
+        </Show>
+
+        {/* Food layout — independent */}
+        <Show when={contentType() === 'food'}>
+          <div style={{ flex: '1', overflow: 'hidden', display: 'flex', "flex-direction": 'column' }}>
+            <FoodLayout items={props.panel.items} filterQuery={searchQuery()} color={color()} />
+          </div>
+        </Show>
+
+        {/* Rides layout — independent */}
+        <Show when={contentType() === 'rides'}>
+          <div style={{ flex: '1', overflow: 'hidden', display: 'flex', "flex-direction": 'column' }}>
+            <RidesLayout items={props.panel.items} filterQuery={searchQuery()} color={color()} />
+          </div>
+        </Show>
+
+        <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && (!searchQuery() || filteredItems().length > 0)}>
         <div style={{ flex: '1', overflow: 'auto' }}>
           {/* Music uses legacy layout (playback state management) */}
           <Show when={contentType() === 'music'}><MusicLayout items={filteredItems()} color={color()} panelId={props.panel.id} /></Show>
 
           {/* All other types: use AstralComponent ONLY when a real renderer exists, otherwise legacy layouts */}
+          {/* Exception: article and product use legacy layouts because they have detail/reading views */}
           <Show when={contentType() !== 'music'}>
             {(() => {
               const items = filteredItems();
-              // Check if the first item has a uadp_type with a REAL registered component (not UnknownComponent)
               const uadpType = items.length > 0 ? items[0].uadpType : null;
               const hasRegisteredRenderer = uadpType ? resolveComponent(uadpType) !== UnknownComponent : false;
 
-              if (hasRegisteredRenderer) {
+              // Force legacy layouts for types that need detail/interaction views
+              const useLegacy = contentType() === 'article' || contentType() === 'product'
+                || contentType() === 'finance' || contentType() === 'social' || contentType() === 'pulse'
+                || contentType() === 'vod' || contentType() === 'email' || contentType() === 'chat';
+
+              if (hasRegisteredRenderer && !useLegacy) {
                 return (
                   <div style={{ display: 'flex', "flex-direction": 'column', gap: '8px', padding: '8px' }}>
                     <For each={items}>
@@ -295,7 +347,9 @@ const FloatingPanel: Component<Props> = (props) => {
                   <Show when={contentType() === 'pulse'}><PulseLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'social'}><SocialLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'product'}><ProductLayout items={items} color={color()} /></Show>
-                  <Show when={contentType() === 'email' || contentType() === 'article'}><ArticleLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'vod'}><VodLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'email'}><EmailLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'article'}><ArticleLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'generic' || contentType() === 'empty'}><GenericLayout items={items} color={color()} /></Show>
                 </>
               );
@@ -501,6 +555,8 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
 // ============ FINANCE LAYOUT — Balance widget ============
 const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
   const [tab, setTab] = createSignal<'overview' | 'transactions' | 'analytics'>('overview');
+  const [hideAmounts, setHideAmounts] = createSignal(false);
+  const [fetchedTx, setFetchedTx] = createSignal<DataItem[]>([]);
 
   const accounts = createMemo(() => {
     const seen = new Set<string>();
@@ -510,15 +566,56 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
       if (seen.has(key)) return false; seen.add(key); return true;
     });
   });
+
+  // Fetch transactions from UADP endpoints for each account
+  createEffect(() => {
+    const accs = accounts();
+    if (accs.length === 0) return;
+
+    const panel = dataStore.panels.find(p => p.items.some(i => i.id === accs[0].id));
+    const serviceId = panel?.serviceId || 'orbit';
+    const uadpBase = (import.meta as any).env?.VITE_UADP_BASE_URL || 'https://uadp.perseusoft.tech';
+
+    const fetchAll = async () => {
+      const allTx: DataItem[] = [];
+      for (const acc of accs) {
+        const accId = s(acc.data.id) || acc.id;
+        try {
+          const res = await fetch(`${uadpBase}/${serviceId}/uadp/v1/accounts/${encodeURIComponent(accId)}/transactions`);
+          const data = await res.json();
+          const items = (data.items || []).map((tx: any, i: number) => ({
+            id: tx.id || `tx-${accId}-${i}`,
+            serviceId,
+            uadpType: tx.uadp_type || 'uadp:transaction',
+            data: tx,
+            receivedAt: Date.now(),
+          }));
+          allTx.push(...items);
+        } catch (e) { console.warn(`[finance] failed to fetch tx for ${accId}:`, e); }
+      }
+      setFetchedTx(allTx);
+    };
+    fetchAll();
+  });
+
   const transactions = createMemo(() => {
-    const seen = new Set<string>();
-    return props.items.filter(i => {
+    // Combine transactions from props.items + fetched transactions
+    const fromProps = props.items.filter(i => {
       if (i.data.amount === undefined || i.data.balance !== undefined) return false;
+      return true;
+    });
+    const all = [...fromProps, ...fetchedTx()];
+    const seen = new Set<string>();
+    return all.filter(i => {
       const key = String((i.data as any).id || i.id);
       if (seen.has(key)) return false; seen.add(key); return true;
     });
   });
   const total = createMemo(() => accounts().reduce((s, a) => s + numVal(a.data.balance), 0));
+
+  // Format money — respects hide toggle
+  const fmtMoney = (amount: number, prefix = '$') =>
+    hideAmounts() ? `${prefix}••••••` : `${prefix}${amount.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
 
   // Analytics computations
   const spending = createMemo(() => transactions().filter(tx => {
@@ -600,13 +697,32 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
 
   return (
     <div style={{ height: '100%', display: 'flex', "flex-direction": 'column' }}>
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: '4px', padding: '8px 8px 0', "flex-shrink": '0' }}>
+      {/* Tabs + hide toggle */}
+      <div style={{ display: 'flex', gap: '4px', padding: '8px 8px 0', "flex-shrink": '0', "align-items": 'center' }}>
         <button style={tabStyle('overview')} onClick={() => setTab('overview')}>Overview</button>
         <button style={tabStyle('transactions')} onClick={() => setTab('transactions')}>
           Transactions {transactions().length > 0 ? `(${transactions().length})` : ''}
         </button>
         <button style={tabStyle('analytics')} onClick={() => setTab('analytics')}>Analytics</button>
+        <div style={{ flex: '1' }} />
+        <button
+          onClick={() => setHideAmounts(h => !h)}
+          title={hideAmounts() ? 'Show amounts' : 'Hide amounts'}
+          style={{
+            background: hideAmounts() ? `${props.color}15` : 'rgba(255,255,255,0.04)',
+            border: `1px solid ${hideAmounts() ? props.color + '30' : 'rgba(255,255,255,0.06)'}`,
+            "border-radius": '6px', padding: '4px 8px', cursor: 'pointer',
+            color: hideAmounts() ? props.color : 'var(--text-muted)',
+            "font-size": '10px', display: 'flex', "align-items": 'center', gap: '4px',
+            transition: 'all 150ms',
+          }}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <Show when={hideAmounts()} fallback={<><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></>}>
+              <path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>
+            </Show>
+          </svg>
+        </button>
       </div>
 
       <div style={{ flex: '1', overflow: 'auto' }}>
@@ -617,7 +733,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             <div style={{ position: 'absolute', top: '-20px', right: '-20px', width: '80px', height: '80px', "border-radius": '50%', background: `${props.color}10`, filter: 'blur(20px)' }} />
             <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.12em', color: 'var(--text-muted)', "margin-bottom": '6px' }}>{t('panel.balance')}</div>
             <div class="mono" style={{ "font-size": '28px', "font-weight": '700', color: 'var(--text-primary)', "line-height": '1.1', position: 'relative' }}>
-              ${total().toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+              {fmtMoney(total())}
             </div>
             <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '3px' }}>MXN</div>
 
@@ -636,7 +752,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   >
                     <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color }} />
                     <span>{s(acc.data.label) || s(acc.data.type) || 'Account'}</span>
-                    <span class="mono" style={{ color: 'var(--text-primary)', "font-weight": '600' }}>${numVal(acc.data.balance).toLocaleString('es-MX', { minimumFractionDigits: 2 })}</span>
+                    <span class="mono" style={{ color: 'var(--text-primary)', "font-weight": '600' }}>{fmtMoney(numVal(acc.data.balance))}</span>
                   </div>
                 )}</For>
               </div>
@@ -649,13 +765,13 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
               <div style={{ flex: '1', padding: '10px 12px', "border-radius": '10px', background: 'rgba(29,158,117,0.08)', border: '1px solid rgba(29,158,117,0.15)' }}>
                 <div style={{ "font-size": '9px', color: '#1D9E75', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Income</div>
                 <div class="mono" style={{ "font-size": '16px', "font-weight": '700', color: '#1D9E75', "margin-top": '2px' }}>
-                  +${totalIncome().toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                  +{fmtMoney(totalIncome())}
                 </div>
               </div>
               <div style={{ flex: '1', padding: '10px 12px', "border-radius": '10px', background: 'rgba(226,75,74,0.08)', border: '1px solid rgba(226,75,74,0.15)' }}>
                 <div style={{ "font-size": '9px', color: '#E24B4A', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Spending</div>
                 <div class="mono" style={{ "font-size": '16px', "font-weight": '700', color: '#E24B4A', "margin-top": '2px' }}>
-                  -${totalSpending().toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                  -{fmtMoney(totalSpending())}
                 </div>
               </div>
             </div>
@@ -699,7 +815,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       </div>
                     </div>
                     <span class="mono" style={{ "font-size": '11px', "font-weight": '600', color: isIn ? '#1D9E75' : 'var(--text-primary)' }}>
-                      {isIn ? '+' : '-'}${Math.abs(amt).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                      {isIn ? '+' : '-'}{fmtMoney(Math.abs(amt))}
                     </span>
                   </div>
                 );
@@ -767,7 +883,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                     "font-size": '12px', "font-weight": '600', "flex-shrink": '0',
                     color: isIn ? '#1D9E75' : 'var(--text-primary)',
                   }}>
-                    {isIn ? '+' : '-'}${Math.abs(amt).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                    {isIn ? '+' : '-'}{fmtMoney(Math.abs(amt))}
                   </span>
                 </div>
               );
@@ -783,14 +899,14 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
               <div style={{ flex: '1', padding: '12px', "border-radius": '10px', background: 'rgba(29,158,117,0.08)', border: '1px solid rgba(29,158,117,0.15)', "text-align": 'center' }}>
                 <div style={{ "font-size": '9px', color: '#1D9E75', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Total Income</div>
                 <div class="mono" style={{ "font-size": '18px', "font-weight": '700', color: '#1D9E75', "margin-top": '4px' }}>
-                  +${totalIncome().toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                  +{fmtMoney(totalIncome())}
                 </div>
                 <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px' }}>{income().length} transactions</div>
               </div>
               <div style={{ flex: '1', padding: '12px', "border-radius": '10px', background: 'rgba(226,75,74,0.08)', border: '1px solid rgba(226,75,74,0.15)', "text-align": 'center' }}>
                 <div style={{ "font-size": '9px', color: '#E24B4A', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Total Spending</div>
                 <div class="mono" style={{ "font-size": '18px', "font-weight": '700', color: '#E24B4A', "margin-top": '4px' }}>
-                  -${totalSpending().toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                  -{fmtMoney(totalSpending())}
                 </div>
                 <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px' }}>{spending().length} transactions</div>
               </div>
@@ -808,7 +924,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                 "font-size": '15px', "font-weight": '700',
                 color: totalIncome() - totalSpending() >= 0 ? '#1D9E75' : '#E24B4A',
               }}>
-                {totalIncome() - totalSpending() >= 0 ? '+' : ''}${(totalIncome() - totalSpending()).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                {totalIncome() - totalSpending() >= 0 ? '+' : ''}{fmtMoney(totalIncome() - totalSpending())}
               </span>
             </div>
 
@@ -837,7 +953,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       <span style={{ "font-size": '11px', color: 'var(--text-primary)', flex: '1' }}>{cat}</span>
                       <span style={{ "font-size": '9px', color: 'var(--text-muted)', "min-width": '32px', "text-align": 'right' }}>{pct.toFixed(0)}%</span>
                       <span class="mono" style={{ "font-size": '11px', "font-weight": '600', color: 'var(--text-primary)', "min-width": '70px', "text-align": 'right' }}>
-                        ${info.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                        {fmtMoney(info.total)}
                       </span>
                       <span style={{ "font-size": '9px', color: 'var(--text-ghost)', "min-width": '20px', "text-align": 'right' }}>({info.count})</span>
                     </div>
@@ -962,17 +1078,9 @@ const SocialLayout: Component<{ items: DataItem[]; color: string }> = (props) =>
 
   return (
     <div ref={setupObserver} style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
-      {/* Thread fullscreen view */}
+      {/* Thread fullscreen view — loads replies from UADP endpoint */}
       <Show when={threadItem()}>
-        <div style={{ flex: '1', overflow: 'auto' }}>
-          <div style={{ padding: '8px 12px', "border-bottom": '1px solid var(--border-subtle)', display: 'flex', "align-items": 'center', gap: '8px' }}>
-            <button onClick={() => setThreadItem(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)', "font-size": '11px' }}>← Back</button>
-            <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>Thread</span>
-          </div>
-          <div style={{ padding: '16px', "max-width": '540px', margin: '0 auto' }}>
-            <TweetCard item={threadItem()!} color={props.color} full={true} onComment={() => {}} />
-          </div>
-        </div>
+        <ThreadView item={threadItem()!} color={props.color} onBack={() => setThreadItem(null)} />
       </Show>
 
       {/* Normal view — always scrollable feed, adapts card size to width */}
@@ -990,6 +1098,81 @@ const SocialLayout: Component<{ items: DataItem[]; color: string }> = (props) =>
           </Show>
         </div>
       </Show>
+    </div>
+  );
+};
+
+/** Thread view — loads replies from UADP /post/:id/thread endpoint */
+const ThreadView: Component<{ item: DataItem; color: string; onBack: () => void }> = (props) => {
+  const [replies, setReplies] = createSignal<DataItem[]>([]);
+  const [loading, setLoading] = createSignal(true);
+
+  // Fetch thread replies from UADP service
+  createEffect(() => {
+    const postId = props.item.data.id || props.item.id;
+    // Derive base URL from item's service — check dataStore for panel info
+    const panel = dataStore.panels.find(p => p.items.some(i => i.id === props.item.id));
+    if (!panel) { setLoading(false); return; }
+
+    // The service base URL is in the panel's serviceId — we need to call the UADP endpoint
+    // Use Tauri IPC or direct fetch. For now, use the agent command.
+    const serviceId = panel.serviceId;
+
+    // Build the thread URL from the UADP base
+    const uadpBase = (import.meta as any).env?.VITE_UADP_BASE_URL || 'https://uadp.perseusoft.tech';
+    const threadUrl = `${uadpBase}/${serviceId}/uadp/v1/post/${encodeURIComponent(postId as string)}/thread`;
+
+    fetch(threadUrl)
+      .then(r => r.json())
+      .then((data: any) => {
+        const replyItems: DataItem[] = (data.replies || []).map((reply: any, i: number) => ({
+          id: reply.id || `reply-${i}`,
+          serviceId,
+          uadpType: reply.uadp_type || 'uadp:post',
+          data: reply,
+          receivedAt: Date.now(),
+        }));
+        setReplies(replyItems);
+      })
+      .catch(e => console.error('[thread] fetch error:', e))
+      .finally(() => setLoading(false));
+  });
+
+  return (
+    <div style={{ flex: '1', overflow: 'auto' }}>
+      <div style={{ padding: '8px 12px', "border-bottom": '1px solid var(--border-subtle)', display: 'flex', "align-items": 'center', gap: '8px' }}>
+        <button onClick={props.onBack} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)', "font-size": '11px' }}>← Back</button>
+        <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>Thread · {replies().length} replies</span>
+      </div>
+
+      {/* Original post */}
+      <div style={{ padding: '12px 16px', "border-bottom": '1px solid var(--border-subtle)' }}>
+        <TweetCard item={props.item} color={props.color} full={true} onComment={() => {}} />
+      </div>
+
+      {/* Replies */}
+      <Show when={loading()}>
+        <div style={{ padding: '20px', "text-align": 'center', "font-size": '11px', color: 'var(--text-muted)' }}>Loading replies...</div>
+      </Show>
+
+      <Show when={!loading() && replies().length === 0}>
+        <div style={{ padding: '20px', "text-align": 'center', "font-size": '11px', color: 'var(--text-muted)' }}>No replies yet</div>
+      </Show>
+
+      <div style={{ padding: '0 8px' }}>
+        <For each={replies()}>{(reply, i) => (
+          <div class="animate-fade-up" style={{
+            "animation-delay": `${i() * 40}ms`,
+            "margin-left": '20px',
+            "border-left": `2px solid ${props.color}20`,
+            "padding-left": '12px',
+            "margin-top": '4px',
+            "margin-bottom": '4px',
+          }}>
+            <TweetCard item={reply} color={props.color} full={false} onComment={() => {}} />
+          </div>
+        )}</For>
+      </div>
     </div>
   );
 };
@@ -1990,6 +2173,1600 @@ const MusicBtn: Component<{ onClick: () => void; size: number; accent?: string; 
 );
 
 // ============ ARTICLE LAYOUT — List + inline reader ============
+// ============ CHAT INPUT — interactive message composer ============
+const ChatInput: Component<{ color: string; onSend: (text: string) => void }> = (props) => {
+  const [text, setText] = createSignal('');
+  const send = () => {
+    const t = text().trim();
+    if (!t) return;
+    props.onSend(t);
+    setText('');
+  };
+  return (
+    <div style={{
+      padding: '10px 12px 14px', display: 'flex', gap: '8px', "align-items": 'center',
+      "border-top": '1px solid rgba(255,255,255,0.06)', "flex-shrink": '0',
+    }}>
+      <input
+        type="text"
+        placeholder="Type a message..."
+        value={text()}
+        onInput={(e) => setText(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } }}
+        style={{
+          flex: '1', padding: '9px 16px', "border-radius": '22px',
+          background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
+          "font-size": '12px', color: 'var(--text-primary)', outline: 'none',
+          "font-family": 'inherit',
+        }}
+      />
+      <div
+        onClick={send}
+        style={{
+          width: '34px', height: '34px', "border-radius": '50%',
+          background: text().trim() ? props.color : 'rgba(255,255,255,0.08)',
+          display: 'flex', "align-items": 'center', "justify-content": 'center',
+          cursor: text().trim() ? 'pointer' : 'default', "flex-shrink": '0',
+          "box-shadow": text().trim() ? `0 2px 8px ${props.color}40` : 'none',
+          transition: 'all 150ms',
+        }}
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill={text().trim() ? '#fff' : 'var(--text-ghost)'} stroke="none"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+      </div>
+    </div>
+  );
+};
+
+// ============ CHAT LAYOUT — WhatsApp-style conversations ============
+const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: string }> = (props) => {
+  const [openConvId, setOpenConvId] = createSignal<string | null>(null);
+  const [messages, setMessages] = createSignal<any[]>([]);
+  const [loadingMsgs, setLoadingMsgs] = createSignal(false);
+
+  const sorted = createMemo(() =>
+    [...props.items].sort((a, b) => Number(b.data.ts || 0) - Number(a.data.ts || 0))
+  );
+
+  const convName = (d: Record<string, unknown>) =>
+    s(d.name) || s(d.conversation_name) || s(d.title) || 'Chat';
+
+  const lastMsg = (d: Record<string, unknown>) => {
+    const lm = d.last_message;
+    if (typeof lm === 'object' && lm) return s((lm as any).body) || s((lm as any).text) || '';
+    return s(d.body) || s(d.text) || '';
+  };
+
+  // Filter conversations by search query — only affects the list, not the open conversation
+  const filteredConvs = createMemo(() => {
+    const q = (props.filterQuery || '').toLowerCase().trim();
+    if (!q) return sorted();
+    return sorted().filter(item => {
+      const d = item.data;
+      const text = [
+        convName(d), lastMsg(d),
+        typeof d.members === 'object' && Array.isArray(d.members)
+          ? (d.members as any[]).map(m => typeof m === 'object' ? m.name : m).join(' ')
+          : '',
+      ].join(' ').toLowerCase();
+      return text.includes(q);
+    });
+  });
+
+  const openConv = () => props.items.find(i => i.id === openConvId());
+
+  const timeAgo = (ts: unknown) => {
+    const now = Date.now() / 1000;
+    const diff = now - Number(ts || 0);
+    if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+    return `${Math.floor(diff / 86400)}d`;
+  };
+
+  const avatarColor = (name: string) => {
+    const colors = ['#3b82f6', '#ef4444', '#22c55e', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    return colors[Math.abs(hash) % colors.length];
+  };
+
+  const openConversation = (item: DataItem) => {
+    setOpenConvId(item.id);
+    setLoadingMsgs(true);
+
+    // Try to fetch messages from UADP endpoint
+    const convId = s(item.data.id) || item.id;
+    const serviceId = dataStore.panels.find(p => p.items.some(i => i.id === item.id))?.serviceId || 'echo';
+    const uadpBase = (import.meta as any).env?.VITE_UADP_BASE_URL || 'https://uadp.perseusoft.tech';
+    const url = `${uadpBase}/${serviceId}/uadp/v1/conversation/${encodeURIComponent(convId)}`;
+
+    fetch(url)
+      .then(r => r.json())
+      .then((data: any) => {
+        const msgs = data.messages || data.items || [];
+        setMessages(msgs);
+      })
+      .catch(() => {
+        // Fallback: if the item itself has messages
+        const msgs = item.data.messages;
+        setMessages(Array.isArray(msgs) ? msgs as any[] : []);
+      })
+      .finally(() => setLoadingMsgs(false));
+  };
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
+      {/* ─── Conversation messages ─── */}
+      <Show when={openConv()}>
+        {(() => {
+          const d = openConv()!.data;
+          const name = convName(d);
+
+          return (
+            <div style={{ flex: '1', display: 'flex', "flex-direction": 'column', overflow: 'hidden' }}>
+              {/* Chat header */}
+              <div style={{
+                padding: '10px 12px', display: 'flex', "align-items": 'center', gap: '10px',
+                "border-bottom": '1px solid rgba(255,255,255,0.06)',
+                background: 'rgba(255,255,255,0.02)',
+              }}>
+                <button onClick={() => setOpenConvId(null)} style={{
+                  background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)',
+                  padding: '4px', display: 'flex',
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                </button>
+                <div style={{
+                  width: '28px', height: '28px', "border-radius": '50%',
+                  background: avatarColor(name), display: 'flex',
+                  "align-items": 'center', "justify-content": 'center',
+                  "font-size": '11px', "font-weight": '700', color: '#fff',
+                }}>{name.charAt(0).toUpperCase()}</div>
+                <div>
+                  <div style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)' }}>{name}</div>
+                  <Show when={d.members}>
+                    <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{(d.members as any[])?.length || 0} members</div>
+                  </Show>
+                </div>
+              </div>
+
+              {/* Messages */}
+              <div ref={(el) => {
+                // Auto-scroll to bottom when messages load or new message sent
+                createEffect(() => {
+                  messages(); // track dependency
+                  setTimeout(() => el.scrollTop = el.scrollHeight, 50);
+                });
+              }} style={{ flex: '1', overflow: 'auto', padding: '12px', display: 'flex', "flex-direction": 'column', gap: '4px' }}>
+                <Show when={loadingMsgs()}>
+                  <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-muted)' }}>Loading messages...</div>
+                </Show>
+                <Show when={!loadingMsgs() && messages().length === 0}>
+                  <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-muted)' }}>No messages loaded</div>
+                </Show>
+                <For each={messages()}>{(msg, i) => {
+                  const isMe = (msg.author?.id === 'alejandro' || msg.author?.name === 'Alejandro Vega');
+                  const msgAuthor = msg.author?.name || 'Unknown';
+
+                  return (
+                    <div class="animate-fade-up" style={{
+                      "animation-delay": `${Math.min(i(), 15) * 20}ms`,
+                      display: 'flex', "flex-direction": 'column',
+                      "align-items": isMe ? 'flex-end' : 'flex-start',
+                      "max-width": '85%',
+                      "align-self": isMe ? 'flex-end' : 'flex-start',
+                    }}>
+                      <Show when={!isMe}>
+                        <span style={{ "font-size": '9px', color: avatarColor(msgAuthor), "font-weight": '600', "margin-bottom": '1px', "padding-left": '8px' }}>
+                          {msgAuthor}
+                        </span>
+                      </Show>
+                      <div style={{
+                        padding: '8px 12px', "border-radius": isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                        background: isMe ? props.color : 'rgba(255,255,255,0.08)',
+                        color: isMe ? '#fff' : 'var(--text-primary)',
+                        "font-size": '12px', "line-height": '1.5',
+                      }}>
+                        {msg.body || msg.text || msg.content || ''}
+                      </div>
+                      <span style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px', padding: '0 8px' }}>
+                        {timeAgo(msg.ts)}
+                      </span>
+                    </div>
+                  );
+                }}</For>
+              </div>
+
+              {/* Input bar — interactive, simulates sending */}
+              <ChatInput color={props.color} onSend={(text) => {
+                setMessages(prev => [...prev, {
+                  uadp_type: 'uadp:message', id: `msg-${Date.now()}`,
+                  body: text, author: { id: 'alejandro', name: 'Alejandro Vega' },
+                  ts: Date.now() / 1000, read: true,
+                }]);
+              }} />
+            </div>
+          );
+        })()}
+      </Show>
+
+      {/* ─── Conversation list ─── */}
+      <Show when={!openConv()}>
+        <div style={{ flex: '1', overflow: 'auto' }}>
+          <Show when={props.filterQuery && filteredConvs().length === 0}>
+            <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', padding: '20px 16px', gap: '6px' }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1.5" style={{ opacity: '0.5' }}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <span style={{ "font-size": '11px', color: 'var(--text-muted)' }}>No chats matching "{props.filterQuery}"</span>
+            </div>
+          </Show>
+          <For each={filteredConvs()}>{(item, i) => {
+            const d = item.data;
+            const name = convName(d);
+            const unread = Number(d.unread_count || 0);
+            const isMuted = !!d.muted;
+
+            return (
+              <div
+                class="animate-fade-up"
+                style={{
+                  "animation-delay": `${Math.min(i(), 10) * 35}ms`,
+                  display: 'flex', "align-items": 'center', gap: '10px',
+                  padding: '10px 14px', cursor: 'pointer',
+                  "border-bottom": '1px solid rgba(255,255,255,0.03)',
+                  transition: 'background 150ms',
+                }}
+                onClick={() => openConversation(item)}
+                onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.04)'}
+                onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+              >
+                {/* Avatar */}
+                <div style={{
+                  width: '40px', height: '40px', "border-radius": '50%',
+                  background: avatarColor(name), display: 'flex',
+                  "align-items": 'center', "justify-content": 'center',
+                  "font-size": '15px', "font-weight": '700', color: '#fff',
+                  "flex-shrink": '0',
+                }}>{name.charAt(0).toUpperCase()}</div>
+
+                {/* Info */}
+                <div style={{ flex: '1', "min-width": '0' }}>
+                  <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "margin-bottom": '2px' }}>
+                    <span style={{ "font-size": '13px', "font-weight": unread ? '700' : '500', color: 'var(--text-primary)', flex: '1', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                      {name}
+                    </span>
+                    <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
+                      {timeAgo(d.last_message && typeof d.last_message === 'object' ? (d.last_message as any).ts : d.ts)}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
+                    <span style={{
+                      "font-size": '11px', color: unread ? 'var(--text-secondary)' : 'var(--text-ghost)',
+                      "font-weight": unread ? '500' : '400',
+                      overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1',
+                    }}>{lastMsg(d)}</span>
+                    <Show when={unread > 0}>
+                      <span style={{
+                        "min-width": '18px', height: '18px', "border-radius": '9px',
+                        background: isMuted ? 'var(--text-ghost)' : props.color,
+                        color: '#fff', "font-size": '10px', "font-weight": '700',
+                        display: 'flex', "align-items": 'center', "justify-content": 'center',
+                        padding: '0 5px', "flex-shrink": '0',
+                      }}>{unread}</span>
+                    </Show>
+                  </div>
+                </div>
+              </div>
+            );
+          }}</For>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+// ============ EMAIL LAYOUT — Inbox + Reading view ============
+// ============ RIDES LAYOUT — Uber style ride history + detail ============
+const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: string }> = (props) => {
+  const [selectedId, setSelectedId] = createSignal<string | null>(null);
+  const selected = () => props.items.find(i => i.id === selectedId());
+
+  const sorted = createMemo(() => {
+    const q = (props.filterQuery || '').toLowerCase().trim();
+    const all = [...props.items].sort((a, b) => Number(b.data.ts || 0) - Number(a.data.ts || 0));
+    if (!q) return all;
+    return all.filter(i => {
+      const d = i.data;
+      const origin = typeof d.origin === 'object' ? (d.origin as any)?.name : '';
+      const dest = typeof d.destination === 'object' ? (d.destination as any)?.name : '';
+      const driver = typeof d.driver === 'object' ? (d.driver as any)?.name : '';
+      return [origin, dest, driver, s(d.label), s(d.ride_type)]
+        .join(' ').toLowerCase().includes(q);
+    });
+  });
+
+  const locName = (loc: unknown) => typeof loc === 'object' && loc ? s((loc as any).name) || '' : '';
+  const fmtFare = (fare: unknown) => {
+    if (typeof fare === 'object' && fare) return `$${Number((fare as any).value || 0).toFixed(2)}`;
+    return typeof fare === 'number' ? `$${fare.toFixed(2)}` : '';
+  };
+  const fmtDur = (min: unknown) => {
+    const m = Number(min || 0); if (!m) return '';
+    return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+  };
+  const statusColor = (st: string) => {
+    if (st === 'completed') return '#22c55e';
+    if (st === 'cancelled') return '#ef4444';
+    if (st === 'in_progress' || st === 'arriving') return '#f59e0b';
+    return 'var(--text-muted)';
+  };
+  const rideIcon = (type: string) => {
+    if (type === 'premium' || type === 'black') return 'M12 2L4 7v6l8 5 8-5V7z'; // diamond
+    if (type === 'pool' || type === 'shared') return 'M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75'; // people
+    return 'M12 22c1 0 2-1 2-2H10c0 1 1 2 2 2zm7-5V11a7 7 0 00-5-6.71V3a2 2 0 00-4 0v1.29A7 7 0 005 11v6l-2 2v1h16v-1z'; // car
+  };
+
+  const timeAgo = (ts: unknown) => {
+    const now = Date.now() / 1000;
+    const diff = now - Number(ts || 0);
+    if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+    return new Date(Number(ts || 0) * 1000).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+  };
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
+      {/* ─── Ride detail ─── */}
+      <Show when={selected()}>
+        {(() => {
+          const d = selected()!.data;
+          const origin = locName(d.origin);
+          const dest = locName(d.destination);
+          const driver = typeof d.driver === 'object' && d.driver ? d.driver as any : null;
+
+          return (
+            <div style={{ flex: '1', overflow: 'auto' }}>
+              <button onClick={() => setSelectedId(null)} style={{
+                background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)',
+                "font-size": '11px', padding: '10px 14px', display: 'flex', "align-items": 'center', gap: '4px',
+              }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                Back to rides
+              </button>
+
+              {/* Map — OpenStreetMap embed */}
+              {(() => {
+                const oLat = typeof d.origin === 'object' ? (d.origin as any)?.lat : null;
+                const oLng = typeof d.origin === 'object' ? (d.origin as any)?.lng : null;
+                const dLat = typeof d.destination === 'object' ? (d.destination as any)?.lat : null;
+                const dLng = typeof d.destination === 'object' ? (d.destination as any)?.lng : null;
+                if (!oLat || !dLat) return null;
+
+                const midLat = ((oLat as number) + (dLat as number)) / 2;
+                const midLng = ((oLng as number) + (dLng as number)) / 2;
+                // Zoom based on distance
+                const dist = Math.sqrt(Math.pow((oLat as number) - (dLat as number), 2) + Math.pow((oLng as number) - (dLng as number), 2));
+                const zoom = dist > 0.1 ? 11 : dist > 0.05 ? 12 : 13;
+
+                const mapUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${Math.min(oLng as number, dLng as number) - 0.01},${Math.min(oLat as number, dLat as number) - 0.005},${Math.max(oLng as number, dLng as number) + 0.01},${Math.max(oLat as number, dLat as number) + 0.005}&layer=mapnik&marker=${oLat},${oLng}`;
+
+                return (
+                  <div style={{ position: 'relative', height: '150px', margin: '0 12px 12px', "border-radius": '12px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.06)' }}>
+                    <iframe
+                      src={mapUrl}
+                      style={{ width: '100%', height: '100%', border: 'none', filter: 'invert(0.9) hue-rotate(180deg) saturate(0.3) brightness(0.8)' }}
+                    />
+                    {/* Origin/Destination pins overlay */}
+                    <div style={{ position: 'absolute', top: '8px', left: '8px', display: 'flex', "flex-direction": 'column', gap: '4px' }}>
+                      <div style={{ display: 'flex', "align-items": 'center', gap: '4px', padding: '3px 8px', "border-radius": '6px', background: 'rgba(0,0,0,0.7)', "backdrop-filter": 'blur(4px)' }}>
+                        <div style={{ width: '6px', height: '6px', "border-radius": '50%', background: '#22c55e' }} />
+                        <span style={{ "font-size": '9px', color: '#fff', "font-weight": '500' }}>{origin}</span>
+                      </div>
+                      <div style={{ display: 'flex', "align-items": 'center', gap: '4px', padding: '3px 8px', "border-radius": '6px', background: 'rgba(0,0,0,0.7)', "backdrop-filter": 'blur(4px)' }}>
+                        <div style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color }} />
+                        <span style={{ "font-size": '9px', color: '#fff', "font-weight": '500' }}>{dest}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Route visualization */}
+              <div style={{ padding: '0 20px 16px', display: 'flex', gap: '12px' }}>
+                <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', "padding-top": '4px' }}>
+                  <div style={{ width: '10px', height: '10px', "border-radius": '50%', background: '#22c55e', "flex-shrink": '0' }} />
+                  <div style={{ width: '2px', flex: '1', "min-height": '30px', background: `linear-gradient(to bottom, #22c55e, ${props.color})` }} />
+                  <div style={{ width: '10px', height: '10px', "border-radius": '50%', background: props.color, "flex-shrink": '0' }} />
+                </div>
+                <div style={{ flex: '1' }}>
+                  <div style={{ "margin-bottom": '20px' }}>
+                    <div style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: '#22c55e', "font-weight": '600' }}>Pickup</div>
+                    <div style={{ "font-size": '14px', "font-weight": '600', color: 'var(--text-primary)' }}>{origin}</div>
+                  </div>
+                  <div>
+                    <div style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: props.color, "font-weight": '600' }}>Dropoff</div>
+                    <div style={{ "font-size": '14px', "font-weight": '600', color: 'var(--text-primary)' }}>{dest}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Stats row */}
+              <div style={{ display: 'flex', gap: '1px', margin: '0 16px 16px', "border-radius": '12px', overflow: 'hidden' }}>
+                {[
+                  { label: 'Fare', value: fmtFare(d.fare), icon: '12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6' },
+                  { label: 'Distance', value: d.distance_km ? `${Number(d.distance_km).toFixed(1)} km` : '', icon: 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z' },
+                  { label: 'Duration', value: fmtDur(d.duration_minutes), icon: 'M12 22c5.52 0 10-4.48 10-10S17.52 2 12 2 2 6.48 2 12s4.48 10 10 10z M12 6v6l4 2' },
+                ].map(stat => (
+                  <div style={{ flex: '1', padding: '12px 8px', background: 'rgba(255,255,255,0.03)', "text-align": 'center' }}>
+                    <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "text-transform": 'uppercase', "letter-spacing": '0.06em', "margin-bottom": '4px' }}>{stat.label}</div>
+                    <div style={{ "font-size": '15px', "font-weight": '700', color: 'var(--text-primary)' }}>{stat.value || '--'}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Driver card */}
+              <Show when={driver}>
+                <div style={{ margin: '0 16px 16px', padding: '14px', "border-radius": '12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                  <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
+                    <div style={{
+                      width: '40px', height: '40px', "border-radius": '50%', background: `${props.color}20`,
+                      display: 'flex', "align-items": 'center', "justify-content": 'center', "flex-shrink": '0',
+                    }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="1.5">
+                        <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                      </svg>
+                    </div>
+                    <div style={{ flex: '1' }}>
+                      <div style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)' }}>{driver.name}</div>
+                      <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '1px' }}>
+                        {driver.vehicle || ''} {driver.plate ? `· ${driver.plate}` : ''}
+                      </div>
+                    </div>
+                    <Show when={driver.rating}>
+                      <div style={{ display: 'flex', "align-items": 'center', gap: '3px', padding: '3px 8px', "border-radius": '6px', background: 'rgba(255,255,255,0.06)' }}>
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="#fbbf24" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        <span style={{ "font-size": '11px', "font-weight": '600', color: 'var(--text-primary)' }}>{Number(driver.rating).toFixed(1)}</span>
+                      </div>
+                    </Show>
+                  </div>
+                </div>
+              </Show>
+
+              {/* Status + ride type */}
+              <div style={{ display: 'flex', gap: '8px', padding: '0 16px', "margin-bottom": '8px' }}>
+                <span style={{
+                  padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": '600',
+                  "text-transform": 'uppercase', "letter-spacing": '0.04em',
+                  background: `${statusColor(s(d.status) || '')}15`, color: statusColor(s(d.status) || ''),
+                }}>{s(d.status)}</span>
+                <Show when={s(d.ride_type)}>
+                  <span style={{
+                    padding: '4px 10px', "border-radius": '6px', "font-size": '10px',
+                    background: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)',
+                    "text-transform": 'capitalize',
+                  }}>{s(d.ride_type)}</span>
+                </Show>
+              </div>
+            </div>
+          );
+        })()}
+      </Show>
+
+      {/* ─── Ride list ─── */}
+      <Show when={!selected()}>
+        <div style={{ flex: '1', overflow: 'auto', padding: '6px' }}>
+          <Show when={props.filterQuery && sorted().length === 0}>
+            <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-muted)' }}>
+              No rides matching "{props.filterQuery}"
+            </div>
+          </Show>
+          <For each={sorted()}>{(item, i) => {
+            const d = item.data;
+            const origin = locName(d.origin);
+            const dest = locName(d.destination);
+            const st = s(d.status) || '';
+
+            return (
+              <div
+                class="animate-fade-up"
+                style={{
+                  "animation-delay": `${Math.min(i(), 12) * 35}ms`,
+                  display: 'flex', gap: '10px', padding: '12px', "margin-bottom": '4px',
+                  "border-radius": '10px', background: 'rgba(255,255,255,0.02)',
+                  border: '1px solid rgba(255,255,255,0.04)',
+                  cursor: 'pointer', transition: 'all 150ms',
+                }}
+                onClick={() => setSelectedId(item.id)}
+                onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.transform = 'translateX(2px)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; e.currentTarget.style.transform = 'translateX(0)'; }}
+              >
+                {/* Ride type icon */}
+                <div style={{
+                  width: '36px', height: '36px', "border-radius": '10px', "flex-shrink": '0',
+                  background: `${props.color}12`, display: 'flex', "align-items": 'center', "justify-content": 'center',
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="1.5"><path d={rideIcon(s(d.ride_type) || '')}/></svg>
+                </div>
+
+                {/* Route info */}
+                <div style={{ flex: '1', "min-width": '0' }}>
+                  <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '3px' }}>
+                    <span style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1' }}>
+                      {origin} <span style={{ color: 'var(--text-ghost)' }}>&rarr;</span> {dest}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', "font-size": '10px', color: 'var(--text-muted)' }}>
+                    <span>{timeAgo(d.ts)}</span>
+                    <Show when={d.distance_km}><span>{Number(d.distance_km).toFixed(1)} km</span></Show>
+                    <Show when={d.duration_minutes}><span>{fmtDur(d.duration_minutes)}</span></Show>
+                  </div>
+                </div>
+
+                {/* Fare + status */}
+                <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'flex-end', gap: '3px', "flex-shrink": '0' }}>
+                  <span style={{ "font-size": '13px', "font-weight": '700', color: 'var(--text-primary)' }}>{fmtFare(d.fare)}</span>
+                  <span style={{
+                    "font-size": '8px', "text-transform": 'uppercase', "letter-spacing": '0.04em',
+                    padding: '2px 6px', "border-radius": '4px',
+                    background: `${statusColor(st)}15`, color: statusColor(st), "font-weight": '600',
+                  }}>{st}</span>
+                </div>
+              </div>
+            );
+          }}</For>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+// ============ FOOD LAYOUT — Uber Eats style restaurants + menu + cart ============
+const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: string }> = (props) => {
+  const [selectedRestId, setSelectedRestId] = createSignal<string | null>(null);
+  const [menuItems, setMenuItems] = createSignal<any[]>([]);
+  const [loadingMenu, setLoadingMenu] = createSignal(false);
+  const [tab, setTab] = createSignal<'restaurants' | 'orders'>('restaurants');
+
+  // Separate restaurants from orders
+  const restaurants = createMemo(() => {
+    const q = (props.filterQuery || '').toLowerCase().trim();
+    const all = props.items.filter(i => i.data.cuisine || i.data.menu || (!i.data.status && !i.data.total));
+    if (!q) return all;
+    return all.filter(i => {
+      const d = i.data;
+      return [s(d.name), s(d.cuisine), s(d.label)].join(' ').toLowerCase().includes(q);
+    });
+  });
+
+  const orders = createMemo(() =>
+    props.items.filter(i => i.data.status || i.data.total || i.uadpType === 'uadp:food_order')
+      .sort((a, b) => Number(b.data.ts || 0) - Number(a.data.ts || 0))
+  );
+
+  const selectedRest = () => props.items.find(i => (s(i.data.id) || i.id) === selectedRestId());
+
+  const openRestaurant = (item: DataItem) => {
+    const restId = s(item.data.id) || item.id;
+    setSelectedRestId(restId);
+    setLoadingMenu(true);
+    setMenuItems([]);
+
+    const panel = dataStore.panels.find(p => p.items.some(i => i.id === item.id));
+    const serviceId = panel?.serviceId || 'flame';
+    const uadpBase = (import.meta as any).env?.VITE_UADP_BASE_URL || 'https://uadp.perseusoft.tech';
+
+    fetch(`${uadpBase}/${serviceId}/uadp/v1/restaurants/${encodeURIComponent(restId)}/menu`)
+      .then(r => r.json())
+      .then((data: any) => {
+        const items = data.items || data.menu || data.categories?.flatMap((c: any) => c.items || []) || [];
+        setMenuItems(items);
+      })
+      .catch(() => setMenuItems([]))
+      .finally(() => setLoadingMenu(false));
+  };
+
+  const fmtPrice = (p: unknown) => {
+    const n = Number(p || 0);
+    return n > 0 ? `$${n.toFixed(2)}` : '';
+  };
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
+      {/* ─── Restaurant detail + menu ─── */}
+      <Show when={selectedRest()}>
+        {(() => {
+          const d = selectedRest()!.data;
+          const img = s(d.image_url) || s(d.cover_url) || '';
+
+          return (
+            <div style={{ flex: '1', overflow: 'auto' }}>
+              {/* Hero */}
+              <div style={{ position: 'relative', height: '140px', background: '#111' }}>
+                <Show when={img}>
+                  <img src={img} style={{ width: '100%', height: '100%', "object-fit": 'cover', display: 'block', filter: 'brightness(0.6)' }} />
+                </Show>
+                <button onClick={() => setSelectedRestId(null)} style={{
+                  position: 'absolute', top: '8px', left: '8px',
+                  background: 'rgba(0,0,0,0.5)', "backdrop-filter": 'blur(8px)',
+                  border: '1px solid rgba(255,255,255,0.1)', "border-radius": '20px',
+                  cursor: 'pointer', color: '#fff', "font-size": '11px', padding: '5px 14px',
+                  display: 'flex', "align-items": 'center', gap: '4px',
+                }}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                  Back
+                </button>
+                <div style={{ position: 'absolute', bottom: '12px', left: '14px', right: '14px' }}>
+                  <h2 style={{ "font-size": '18px', "font-weight": '800', color: '#fff', "margin-bottom": '4px' }}>{s(d.name) || s(d.label)}</h2>
+                  <div style={{ display: 'flex', gap: '8px', "font-size": '11px', color: 'rgba(255,255,255,0.7)' }}>
+                    <Show when={d.cuisine}><span>{s(d.cuisine)}</span></Show>
+                    <Show when={d.rating}><span>★ {Number(d.rating).toFixed(1)}</span></Show>
+                    <Show when={d.delivery_time}><span>{s(d.delivery_time)}</span></Show>
+                  </div>
+                </div>
+              </div>
+
+              {/* Menu items */}
+              <div style={{ padding: '8px' }}>
+                <Show when={loadingMenu()}>
+                  <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-muted)' }}>Loading menu...</div>
+                </Show>
+                <Show when={!loadingMenu() && menuItems().length === 0}>
+                  <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-ghost)' }}>Menu not available — try ordering from the restaurant directly</div>
+                </Show>
+                <For each={menuItems()}>{(item, i) => (
+                  <div class="animate-fade-up" style={{
+                    "animation-delay": `${Math.min(i(), 10) * 40}ms`,
+                    display: 'flex', gap: '10px', padding: '10px', "margin-bottom": '4px',
+                    "border-radius": '10px', background: 'rgba(255,255,255,0.02)',
+                    border: '1px solid rgba(255,255,255,0.04)',
+                    transition: 'background 150ms', cursor: 'pointer',
+                  }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.02)'}
+                  >
+                    <Show when={item.image_url}>
+                      <img src={item.image_url} style={{ width: '60px', height: '60px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} loading="lazy" />
+                    </Show>
+                    <div style={{ flex: '1', "min-width": '0' }}>
+                      <div style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)' }}>{item.name}</div>
+                      <Show when={item.description}>
+                        <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{item.description}</div>
+                      </Show>
+                      <div style={{ "font-size": '12px', "font-weight": '700', color: props.color, "margin-top": '4px' }}>{fmtPrice(item.price)}</div>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cartStore.addToCart({
+                          title: item.name, price: Number(item.price || 0),
+                          image_url: item.image_url, description: item.description,
+                          restaurant: s(d.name),
+                        }, 'flame', 'flame');
+                      }}
+                      style={{
+                        width: '30px', height: '30px', "border-radius": '50%',
+                        background: `${props.color}15`, border: `1px solid ${props.color}30`,
+                        cursor: 'pointer', display: 'flex', "align-items": 'center', "justify-content": 'center',
+                        "align-self": 'center', "flex-shrink": '0', transition: 'all 150ms',
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = props.color; (e.currentTarget.firstChild as any).style.stroke = '#fff'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = `${props.color}15`; (e.currentTarget.firstChild as any).style.stroke = props.color; }}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                    </button>
+                  </div>
+                )}</For>
+              </div>
+            </div>
+          );
+        })()}
+      </Show>
+
+      {/* ─── Restaurant list / Orders ─── */}
+      <Show when={!selectedRest()}>
+        {/* Tabs */}
+        <div style={{ display: 'flex', gap: '4px', padding: '8px 10px', "flex-shrink": '0', "border-bottom": '1px solid rgba(255,255,255,0.04)' }}>
+          <button onClick={() => setTab('restaurants')} style={{
+            padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
+            "font-size": '11px', "font-weight": tab() === 'restaurants' ? '600' : '400',
+            background: tab() === 'restaurants' ? `${props.color}20` : 'transparent',
+            color: tab() === 'restaurants' ? props.color : 'var(--text-muted)',
+          }}>Restaurants {restaurants().length > 0 ? `(${restaurants().length})` : ''}</button>
+          <button onClick={() => setTab('orders')} style={{
+            padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
+            "font-size": '11px', "font-weight": tab() === 'orders' ? '600' : '400',
+            background: tab() === 'orders' ? `${props.color}20` : 'transparent',
+            color: tab() === 'orders' ? props.color : 'var(--text-muted)',
+          }}>Orders {orders().length > 0 ? `(${orders().length})` : ''}</button>
+        </div>
+
+        <div style={{ flex: '1', overflow: 'auto', padding: '6px' }}>
+          {/* Restaurant grid */}
+          <Show when={tab() === 'restaurants'}>
+            <div style={{ display: 'grid', "grid-template-columns": 'repeat(auto-fill, minmax(140px, 1fr))', gap: '8px' }}>
+              <For each={restaurants()}>{(item, i) => {
+                const d = item.data;
+                const img = s(d.image_url) || s(d.cover_url) || '';
+                return (
+                  <div
+                    class="animate-fade-up"
+                    style={{
+                      "animation-delay": `${Math.min(i(), 12) * 40}ms`,
+                      "border-radius": '10px', overflow: 'hidden', cursor: 'pointer',
+                      background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.04)',
+                      transition: 'all 150ms',
+                    }}
+                    onClick={() => openRestaurant(item)}
+                    onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.3)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = 'none'; }}
+                  >
+                    <Show when={img} fallback={
+                      <div style={{ height: '80px', background: `linear-gradient(135deg, ${props.color}15, #111)`, display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8zM6 1v3M10 1v3M14 1v3"/></svg>
+                      </div>
+                    }>
+                      <img src={img} style={{ width: '100%', height: '80px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                    </Show>
+                    <div style={{ padding: '8px' }}>
+                      <div style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                        {s(d.name) || s(d.label)}
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px' }}>
+                        <Show when={d.cuisine}><span>{s(d.cuisine)}</span></Show>
+                        <Show when={d.rating}><span>★ {Number(d.rating).toFixed(1)}</span></Show>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }}</For>
+            </div>
+            <Show when={props.filterQuery && restaurants().length === 0}>
+              <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-muted)' }}>
+                No restaurants matching "{props.filterQuery}"
+              </div>
+            </Show>
+          </Show>
+
+          {/* Orders list */}
+          <Show when={tab() === 'orders'}>
+            <For each={orders()}>{(item, i) => {
+              const d = item.data;
+              const rest = typeof d.restaurant === 'object' && d.restaurant ? d.restaurant as any : null;
+              const statusColor = s(d.status) === 'delivered' ? '#22c55e' : s(d.status) === 'cancelled' ? '#ef4444' : '#f59e0b';
+              return (
+                <div class="animate-fade-up" style={{
+                  "animation-delay": `${Math.min(i(), 10) * 40}ms`,
+                  display: 'flex', gap: '10px', padding: '10px', "margin-bottom": '4px',
+                  "border-radius": '10px', background: 'rgba(255,255,255,0.02)',
+                  border: '1px solid rgba(255,255,255,0.04)',
+                }}>
+                  <Show when={rest?.image_url}>
+                    <img src={rest.image_url} style={{ width: '44px', height: '44px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} />
+                  </Show>
+                  <div style={{ flex: '1', "min-width": '0' }}>
+                    <div style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)' }}>{rest?.name || s(d.label)}</div>
+                    <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px' }}>
+                      {s(d.total) ? `$${Number(d.total).toFixed(2)}` : ''} · {rest?.cuisine || ''}
+                    </div>
+                  </div>
+                  <span style={{
+                    "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.04em',
+                    padding: '3px 8px', "border-radius": '4px', "align-self": 'center',
+                    background: `${statusColor}15`, color: statusColor, "font-weight": '600',
+                  }}>{s(d.status)}</span>
+                </div>
+              );
+            }}</For>
+            <Show when={orders().length === 0}>
+              <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-ghost)' }}>No past orders</div>
+            </Show>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+// ============ CALENDAR LAYOUT — Day/Week/Month views + event list ============
+const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color: string }> = (props) => {
+  const [view, setView] = createSignal<'list' | 'day' | 'week' | 'month'>('month');
+  const [selectedDate, setSelectedDate] = createSignal(new Date());
+
+  const events = createMemo(() => {
+    const q = (props.filterQuery || '').toLowerCase().trim();
+    const all = [...props.items].sort((a, b) => Number(a.data.start_ts || a.data.ts || 0) - Number(b.data.start_ts || b.data.ts || 0));
+    if (!q) return all;
+    return all.filter(item => {
+      const d = item.data;
+      return [s(d.title), s(d.label), s(d.location), s(d.description)]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+  });
+
+  const eventDate = (item: DataItem) => {
+    const ts = Number(item.data.start_ts || item.data.ts || 0);
+    return new Date(ts * 1000);
+  };
+
+  const fmtTime = (ts: unknown) => {
+    const d = new Date(Number(ts || 0) * 1000);
+    return d.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit', hour12: true });
+  };
+
+  const fmtDate = (d: Date) => d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
+
+  const isToday = (d: Date) => {
+    const now = new Date();
+    return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  };
+
+  const isSameDay = (a: Date, b: Date) =>
+    a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+
+  // Events for the selected date
+  const dayEvents = createMemo(() =>
+    events().filter(e => isSameDay(eventDate(e), selectedDate()))
+  );
+
+  // Build month grid
+  const monthDays = createMemo(() => {
+    const d = selectedDate();
+    const year = d.getFullYear(); const month = d.getMonth();
+    const first = new Date(year, month, 1);
+    const startDay = first.getDay(); // 0=Sun
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const days: { date: Date; inMonth: boolean; eventCount: number }[] = [];
+
+    // Previous month padding
+    for (let i = startDay - 1; i >= 0; i--) {
+      const dd = new Date(year, month, -i);
+      days.push({ date: dd, inMonth: false, eventCount: events().filter(e => isSameDay(eventDate(e), dd)).length });
+    }
+    // Current month
+    for (let i = 1; i <= daysInMonth; i++) {
+      const dd = new Date(year, month, i);
+      days.push({ date: dd, inMonth: true, eventCount: events().filter(e => isSameDay(eventDate(e), dd)).length });
+    }
+    // Next month padding to fill 6 rows
+    while (days.length < 42) {
+      const dd = new Date(year, month + 1, days.length - daysInMonth - startDay + 1);
+      days.push({ date: dd, inMonth: false, eventCount: events().filter(e => isSameDay(eventDate(e), dd)).length });
+    }
+    return days;
+  });
+
+  const prevMonth = () => setSelectedDate(d => new Date(d.getFullYear(), d.getMonth() - 1, 1));
+  const nextMonth = () => setSelectedDate(d => new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  const goToday = () => setSelectedDate(new Date());
+
+  const eventColor = (d: Record<string, unknown>) => {
+    const cat = s(d.category) || s(d.type) || '';
+    if (cat.includes('work') || cat.includes('meeting')) return '#3b82f6';
+    if (cat.includes('personal') || cat.includes('birthday')) return '#22c55e';
+    if (cat.includes('deadline')) return '#ef4444';
+    if (cat.includes('social')) return '#f59e0b';
+    return props.color;
+  };
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
+      {/* View switcher */}
+      <div style={{
+        display: 'flex', "align-items": 'center', gap: '4px', padding: '8px 12px',
+        "border-bottom": '1px solid rgba(255,255,255,0.06)', "flex-shrink": '0',
+      }}>
+        <For each={(['month', 'week', 'day', 'list'] as const)}>{(v) => (
+          <button onClick={() => setView(v)} style={{
+            padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": '600',
+            "text-transform": 'uppercase', "letter-spacing": '0.04em', cursor: 'pointer',
+            background: view() === v ? `${props.color}20` : 'transparent',
+            color: view() === v ? props.color : 'var(--text-muted)',
+            border: view() === v ? `1px solid ${props.color}30` : '1px solid transparent',
+            transition: 'all 150ms',
+          }}>{v}</button>
+        )}</For>
+        <div style={{ flex: '1' }} />
+        <button onClick={goToday} style={{
+          padding: '3px 8px', "border-radius": '4px', "font-size": '9px',
+          background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
+          color: 'var(--text-muted)', cursor: 'pointer',
+        }}>Today</button>
+      </div>
+
+      {/* ─── MONTH VIEW ─── */}
+      <Show when={view() === 'month'}>
+        <div style={{ "flex-shrink": '0', padding: '6px 12px' }}>
+          {/* Month nav */}
+          <div style={{ display: 'flex', "align-items": 'center', "margin-bottom": '8px' }}>
+            <button onClick={prevMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <span style={{ flex: '1', "text-align": 'center', "font-size": '13px', "font-weight": '700', color: 'var(--text-primary)' }}>
+              {selectedDate().toLocaleDateString('en', { month: 'long', year: 'numeric' })}
+            </span>
+            <button onClick={nextMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+          {/* Day headers */}
+          <div style={{ display: 'grid', "grid-template-columns": 'repeat(7, 1fr)', gap: '1px', "margin-bottom": '2px' }}>
+            <For each={['Su','Mo','Tu','We','Th','Fr','Sa']}>{(d) => (
+              <div style={{ "text-align": 'center', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '600', padding: '2px' }}>{d}</div>
+            )}</For>
+          </div>
+          {/* Day grid */}
+          <div style={{ display: 'grid', "grid-template-columns": 'repeat(7, 1fr)', gap: '1px' }}>
+            <For each={monthDays()}>{(day) => {
+              const selected = () => isSameDay(day.date, selectedDate());
+              const today = isToday(day.date);
+              return (
+                <div
+                  onClick={() => { setSelectedDate(day.date); setView('day'); }}
+                  style={{
+                    "aspect-ratio": '1', display: 'flex', "flex-direction": 'column',
+                    "align-items": 'center', "justify-content": 'center', gap: '1px',
+                    cursor: 'pointer', "border-radius": '6px',
+                    background: selected() ? `${props.color}20` : today ? 'rgba(255,255,255,0.04)' : 'transparent',
+                    border: today ? `1px solid ${props.color}40` : '1px solid transparent',
+                    color: day.inMonth ? 'var(--text-primary)' : 'var(--text-ghost)',
+                    transition: 'background 100ms',
+                  }}
+                  onMouseEnter={(e) => { if (!selected()) e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+                  onMouseLeave={(e) => { if (!selected()) e.currentTarget.style.background = today ? 'rgba(255,255,255,0.04)' : 'transparent'; }}
+                >
+                  <span style={{ "font-size": '11px', "font-weight": today ? '700' : '400' }}>{day.date.getDate()}</span>
+                  <Show when={day.eventCount > 0}>
+                    <div style={{ display: 'flex', gap: '1px' }}>
+                      <For each={Array.from({ length: Math.min(day.eventCount, 3) })}>{() => (
+                        <div style={{ width: '3px', height: '3px', "border-radius": '50%', background: props.color }} />
+                      )}</For>
+                    </div>
+                  </Show>
+                </div>
+              );
+            }}</For>
+          </div>
+        </div>
+        {/* Events for selected date below the grid */}
+        <div style={{ flex: '1', overflow: 'auto', padding: '4px 12px', "border-top": '1px solid rgba(255,255,255,0.04)' }}>
+          <div style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": '600', padding: '4px 0', "margin-bottom": '4px' }}>
+            {fmtDate(selectedDate())} {isToday(selectedDate()) ? '(Today)' : ''}
+          </div>
+          <Show when={dayEvents().length === 0}>
+            <div style={{ "font-size": '11px', color: 'var(--text-ghost)', padding: '8px 0' }}>No events</div>
+          </Show>
+          <For each={dayEvents()}>{(item) => (
+            <EventRow item={item} color={props.color} eventColor={eventColor(item.data)} fmtTime={fmtTime} />
+          )}</For>
+        </div>
+      </Show>
+
+      {/* ─── DAY VIEW ─── */}
+      <Show when={view() === 'day'}>
+        <div style={{ "flex-shrink": '0', padding: '8px 12px', display: 'flex', "align-items": 'center', gap: '8px', "border-bottom": '1px solid rgba(255,255,255,0.04)' }}>
+          <button onClick={() => setSelectedDate(d => new Date(d.getTime() - 86400000))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <span style={{ flex: '1', "text-align": 'center', "font-size": '13px', "font-weight": '700', color: 'var(--text-primary)' }}>
+            {selectedDate().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}
+            {isToday(selectedDate()) ? ' (Today)' : ''}
+          </span>
+          <button onClick={() => setSelectedDate(d => new Date(d.getTime() + 86400000))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
+        <div style={{ flex: '1', overflow: 'auto', padding: '8px 12px' }}>
+          <Show when={dayEvents().length === 0}>
+            <div style={{ "text-align": 'center', padding: '30px', "font-size": '11px', color: 'var(--text-ghost)' }}>No events for this day</div>
+          </Show>
+          <For each={dayEvents()}>{(item) => (
+            <EventRow item={item} color={props.color} eventColor={eventColor(item.data)} fmtTime={fmtTime} expanded />
+          )}</For>
+        </div>
+      </Show>
+
+      {/* ─── WEEK VIEW ─── */}
+      <Show when={view() === 'week'}>
+        <div style={{ flex: '1', overflow: 'auto', padding: '8px' }}>
+          <For each={Array.from({ length: 7 })}>{(_, dayIdx) => {
+            const dayDate = () => {
+              const start = new Date(selectedDate());
+              start.setDate(start.getDate() - start.getDay() + dayIdx());
+              return start;
+            };
+            const dayEvts = () => events().filter(e => isSameDay(eventDate(e), dayDate()));
+            const today = () => isToday(dayDate());
+
+            return (
+              <div style={{ "margin-bottom": '4px' }}>
+                <div style={{
+                  "font-size": '10px', "font-weight": '600', padding: '4px 8px',
+                  color: today() ? props.color : 'var(--text-muted)',
+                  background: today() ? `${props.color}10` : 'transparent',
+                  "border-radius": '4px',
+                }}>
+                  {dayDate().toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })}
+                  {today() ? ' (Today)' : ''}
+                </div>
+                <Show when={dayEvts().length === 0}>
+                  <div style={{ "font-size": '10px', color: 'var(--text-ghost)', padding: '2px 8px' }}>--</div>
+                </Show>
+                <For each={dayEvts()}>{(item) => (
+                  <EventRow item={item} color={props.color} eventColor={eventColor(item.data)} fmtTime={fmtTime} compact />
+                )}</For>
+              </div>
+            );
+          }}</For>
+        </div>
+      </Show>
+
+      {/* ─── LIST VIEW ─── */}
+      <Show when={view() === 'list'}>
+        <div style={{ flex: '1', overflow: 'auto', padding: '8px 12px' }}>
+          <Show when={events().length === 0}>
+            <div style={{ "text-align": 'center', padding: '30px', "font-size": '11px', color: 'var(--text-ghost)' }}>No events found</div>
+          </Show>
+          <For each={events()}>{(item, i) => (
+            <div class="animate-fade-up" style={{ "animation-delay": `${Math.min(i(), 15) * 30}ms` }}>
+              <EventRow item={item} color={props.color} eventColor={eventColor(item.data)} fmtTime={fmtTime} showDate />
+            </div>
+          )}</For>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+/** Event row — used across all calendar views */
+const EventRow: Component<{
+  item: DataItem; color: string; eventColor: string;
+  fmtTime: (ts: unknown) => string;
+  compact?: boolean; expanded?: boolean; showDate?: boolean;
+}> = (props) => {
+  const d = props.item.data;
+  return (
+    <div style={{
+      display: 'flex', gap: '8px', padding: props.compact ? '4px 8px' : '8px',
+      "margin-bottom": '3px', "border-radius": '8px',
+      background: 'rgba(255,255,255,0.02)',
+      "border-left": `3px solid ${props.eventColor}`,
+      transition: 'background 150ms', cursor: 'pointer',
+    }}
+      onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+      onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.02)'}
+    >
+      {/* Time column */}
+      <div style={{ "min-width": '50px', "flex-shrink": '0' }}>
+        <div style={{ "font-size": '11px', "font-weight": '600', color: 'var(--text-primary)' }}>
+          {props.fmtTime(d.start_ts || d.ts)}
+        </div>
+        <Show when={d.end_ts}>
+          <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{props.fmtTime(d.end_ts)}</div>
+        </Show>
+      </div>
+      {/* Event info */}
+      <div style={{ flex: '1', "min-width": '0' }}>
+        <div style={{ "font-size": props.compact ? '11px' : '12px', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+          {s(d.title) || s(d.label)}
+        </div>
+        <Show when={!props.compact && (s(d.location) || s(d.organizer))}>
+          <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '1px', display: 'flex', gap: '6px', "align-items": 'center' }}>
+            <Show when={s(d.location)}>
+              <span style={{ display: 'flex', "align-items": 'center', gap: '3px' }}>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                {s(d.location)}
+              </span>
+            </Show>
+            <Show when={s(d.organizer)}>
+              <span>{s(d.organizer)}</span>
+            </Show>
+          </div>
+        </Show>
+        <Show when={props.expanded && s(d.description)}>
+          <div style={{ "font-size": '11px', color: 'var(--text-secondary)', "margin-top": '6px', "line-height": '1.5' }}>{s(d.description)}</div>
+        </Show>
+        <Show when={props.showDate}>
+          <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px' }}>
+            {new Date(Number(d.start_ts || d.ts || 0) * 1000).toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })}
+          </div>
+        </Show>
+      </div>
+      {/* Category badge */}
+      <Show when={s(d.category) || s(d.type)}>
+        <span style={{ "font-size": '8px', "text-transform": 'uppercase', "letter-spacing": '0.05em', padding: '2px 5px', "border-radius": '3px', background: `${props.eventColor}15`, color: props.eventColor, "flex-shrink": '0', "align-self": 'flex-start', "margin-top": '2px' }}>
+          {s(d.category) || s(d.type)}
+        </span>
+      </Show>
+    </div>
+  );
+};
+
+const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
+  const [readingId, setReadingId] = createSignal<string | null>(null);
+  const readingItem = () => props.items.find(i => i.id === readingId());
+
+  const sorted = createMemo(() =>
+    [...props.items].sort((a, b) => Number(b.data.ts || 0) - Number(a.data.ts || 0))
+  );
+
+  const timeAgo = (ts: unknown) => {
+    const now = Date.now() / 1000;
+    const diff = now - Number(ts || 0);
+    if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+    if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
+    return new Date(Number(ts || 0) * 1000).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+  };
+
+  const senderName = (d: Record<string, unknown>) => {
+    const from = d.from;
+    if (typeof from === 'object' && from) return s((from as any).name) || s((from as any).address) || '';
+    return s(from) || '';
+  };
+
+  const senderInitial = (d: Record<string, unknown>) => {
+    const name = senderName(d);
+    return name ? name.charAt(0).toUpperCase() : '?';
+  };
+
+  // Deterministic color from sender name
+  const avatarColor = (name: string) => {
+    const colors = ['#3b82f6', '#ef4444', '#22c55e', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    return colors[Math.abs(hash) % colors.length];
+  };
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
+      {/* ─── Reading view ─── */}
+      <Show when={readingItem()}>
+        {(() => {
+          const d = readingItem()!.data;
+          const sender = senderName(d);
+          const senderAddr = typeof d.from === 'object' && d.from ? s((d.from as any).address) || '' : '';
+
+          return (
+            <div class="animate-slide-right" style={{ flex: '1', overflow: 'auto' }}>
+              {/* Header bar */}
+              <div style={{
+                padding: '10px 14px', display: 'flex', "align-items": 'center', gap: '10px',
+                "border-bottom": '1px solid rgba(255,255,255,0.06)',
+                background: 'rgba(255,255,255,0.02)',
+              }}>
+                <button onClick={() => setReadingId(null)} style={{
+                  background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
+                  "border-radius": '8px', cursor: 'pointer', color: 'var(--text-primary)',
+                  padding: '5px 12px', "font-size": '11px', display: 'flex', "align-items": 'center', gap: '4px',
+                  transition: 'background 150ms',
+                }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.1)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.06)'}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                  Inbox
+                </button>
+                <div style={{ flex: '1' }} />
+                <Show when={d.starred}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="#fbbf24" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                </Show>
+              </div>
+
+              {/* Email content */}
+              <div style={{ padding: '20px' }}>
+                {/* Subject */}
+                <h2 style={{ "font-size": '18px', "font-weight": '700', color: 'var(--text-primary)', "line-height": '1.3', "margin-bottom": '16px' }}>
+                  {s(d.subject) || s(d.label)}
+                </h2>
+
+                {/* Sender row */}
+                <div style={{ display: 'flex', "align-items": 'center', gap: '10px', "margin-bottom": '20px' }}>
+                  <div style={{
+                    width: '36px', height: '36px', "border-radius": '50%',
+                    background: avatarColor(sender), display: 'flex',
+                    "align-items": 'center', "justify-content": 'center',
+                    "font-size": '14px', "font-weight": '700', color: '#fff',
+                    "flex-shrink": '0',
+                  }}>{senderInitial(d)}</div>
+                  <div style={{ flex: '1', "min-width": '0' }}>
+                    <div style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)' }}>{sender}</div>
+                    <div style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
+                      {senderAddr} · {timeAgo(d.ts)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Body */}
+                <div style={{
+                  "font-size": '13px', color: 'var(--text-secondary)', "line-height": '1.8',
+                  "white-space": 'pre-wrap', "word-break": 'break-word',
+                  "padding-bottom": '24px',
+                  "border-bottom": '1px solid rgba(255,255,255,0.04)',
+                }}>
+                  {s(d.body_text) || s(d.body) || s(d.content) || 'No content'}
+                </div>
+
+                {/* Reply actions */}
+                <div style={{ display: 'flex', gap: '8px', "margin-top": '16px' }}>
+                  <button style={{
+                    flex: '1', padding: '9px', "border-radius": '8px',
+                    background: 'rgba(255,255,255,0.06)', color: 'var(--text-primary)',
+                    border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
+                    "font-size": '12px', display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '6px',
+                    transition: 'background 150ms',
+                  }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.1)'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.06)'}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
+                    Reply
+                  </button>
+                  <button style={{
+                    padding: '9px 14px', "border-radius": '8px',
+                    background: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)',
+                    border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
+                    "font-size": '12px', display: 'flex', "align-items": 'center', gap: '6px',
+                    transition: 'background 150ms',
+                  }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.1)'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.06)'}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>
+                    Forward
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </Show>
+
+      {/* ─── Inbox list ─── */}
+      <Show when={!readingItem()}>
+        <div style={{ flex: '1', overflow: 'auto' }}>
+          <For each={sorted()}>{(item, i) => {
+            const d = item.data;
+            const sender = senderName(d);
+            const isUnread = d.read === false || d.unread === true;
+
+            return (
+              <div
+                class="animate-fade-up"
+                style={{
+                  "animation-delay": `${Math.min(i(), 10) * 35}ms`,
+                  display: 'flex', "align-items": 'flex-start', gap: '10px',
+                  padding: '12px 14px', cursor: 'pointer',
+                  "border-bottom": '1px solid rgba(255,255,255,0.04)',
+                  background: isUnread ? 'rgba(255,255,255,0.03)' : 'transparent',
+                  "border-left": isUnread ? `3px solid ${props.color}` : '3px solid transparent',
+                  transition: 'background 150ms ease',
+                }}
+                onClick={() => setReadingId(item.id)}
+                onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
+                onMouseLeave={(e) => e.currentTarget.style.background = isUnread ? 'rgba(255,255,255,0.03)' : 'transparent'}
+              >
+                {/* Avatar */}
+                <div style={{
+                  width: '32px', height: '32px', "border-radius": '50%',
+                  background: avatarColor(sender), display: 'flex',
+                  "align-items": 'center', "justify-content": 'center',
+                  "font-size": '12px', "font-weight": '700', color: '#fff',
+                  "flex-shrink": '0', "margin-top": '2px',
+                }}>{senderInitial(d)}</div>
+
+                {/* Content */}
+                <div style={{ flex: '1', "min-width": '0' }}>
+                  <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '2px' }}>
+                    <span style={{
+                      "font-size": '12px', color: 'var(--text-primary)',
+                      "font-weight": isUnread ? '700' : '500',
+                      overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1',
+                    }}>{sender}</span>
+                    <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>{timeAgo(d.ts)}</span>
+                  </div>
+                  <div style={{
+                    "font-size": '12px', color: isUnread ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    "font-weight": isUnread ? '600' : '400',
+                    overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
+                    "margin-bottom": '2px',
+                  }}>{s(d.subject) || s(d.label)}</div>
+                  <div style={{
+                    "font-size": '11px', color: 'var(--text-ghost)',
+                    overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
+                  }}>{(s(d.body_text) || s(d.body) || '').slice(0, 80)}</div>
+                </div>
+
+                {/* Starred */}
+                <Show when={d.starred}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="#fbbf24" stroke="none" style={{ "flex-shrink": '0', "margin-top": '4px' }}>
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                  </svg>
+                </Show>
+              </div>
+            );
+          }}</For>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+// ============ VOD LAYOUT — Cinematic poster wall + immersive detail ============
+const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
+  const [selectedId, setSelectedId] = createSignal<string | null>(null);
+  const [hoveredId, setHoveredId] = createSignal<string | null>(null);
+  const selected = createMemo(() => {
+    const id = selectedId();
+    return id ? props.items.find(i => i.id === id) : null;
+  });
+
+  const fmtDur = (min: unknown) => {
+    const m = Number(min || 0); if (!m) return '';
+    return m >= 60 ? `${Math.floor(m/60)}h ${m%60}m` : `${m}m`;
+  };
+
+  const ratingColor = (r: number) => r >= 8 ? '#22c55e' : r >= 6 ? '#eab308' : '#ef4444';
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', height: '100%', background: '#08080c' }}>
+      {/* ─── DETAIL VIEW — immersive backdrop ─── */}
+      <Show when={selected()}>
+        {(() => {
+          const d = selected()!.data;
+          const poster = s(d.poster_url) || s(d.backdrop_url) || s(d.image_url) || s(d.thumbnail_url) || '';
+          const backdrop = s(d.backdrop_url) || poster;
+          const rating = Number(d.rating || 0);
+          const genres = s(d.genre) ? (s(d.genre) as string).split(/[,/]/).map(g => g.trim()) : [];
+
+          return (
+            <div style={{ flex: '1', overflow: 'auto' }}>
+              {/* Backdrop with gradient overlay */}
+              <div style={{ position: 'relative', height: '280px', overflow: 'hidden' }}>
+                <Show when={backdrop}>
+                  <img src={backdrop} style={{
+                    width: '100%', height: '100%', "object-fit": 'cover', display: 'block',
+                    filter: 'brightness(0.5) saturate(1.2)',
+                  }} />
+                </Show>
+                <div style={{ position: 'absolute', inset: '0', background: 'linear-gradient(to top, #08080c 0%, rgba(8,8,12,0.6) 50%, rgba(8,8,12,0.3) 100%)' }} />
+
+                {/* Back button overlay */}
+                <button onClick={() => setSelectedId(null)} style={{
+                  position: 'absolute', top: '10px', left: '10px',
+                  background: 'rgba(0,0,0,0.5)', "backdrop-filter": 'blur(8px)',
+                  border: '1px solid rgba(255,255,255,0.1)', "border-radius": '20px',
+                  cursor: 'pointer', color: '#fff', "font-size": '11px',
+                  padding: '5px 14px', display: 'flex', "align-items": 'center', gap: '4px',
+                  transition: 'background 150ms',
+                }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.15)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(0,0,0,0.5)'}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                  Back
+                </button>
+
+                {/* Title overlay at bottom of backdrop */}
+                <div style={{ position: 'absolute', bottom: '0', left: '0', right: '0', padding: '0 20px 16px' }}>
+                  <h2 style={{ "font-size": '22px', "font-weight": '800', color: '#fff', "margin-bottom": '8px', "line-height": '1.2', "letter-spacing": '-0.02em' }}>
+                    {s(d.title) || s(d.label)}
+                  </h2>
+                  <div style={{ display: 'flex', gap: '6px', "align-items": 'center', "flex-wrap": 'wrap' }}>
+                    <Show when={rating}>
+                      <span style={{
+                        padding: '2px 8px', "border-radius": '4px', "font-size": '11px', "font-weight": '700',
+                        background: ratingColor(rating), color: '#fff',
+                      }}>{rating.toFixed(1)}</span>
+                    </Show>
+                    <Show when={d.year}><span style={{ "font-size": '11px', color: 'rgba(255,255,255,0.6)' }}>{String(d.year)}</span></Show>
+                    <Show when={d.type}>
+                      <span style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.06em', padding: '2px 6px', "border-radius": '3px', border: '1px solid rgba(255,255,255,0.2)', color: 'rgba(255,255,255,0.7)' }}>
+                        {s(d.type)}
+                      </span>
+                    </Show>
+                    <Show when={d.duration_minutes}>
+                      <span style={{ "font-size": '11px', color: 'rgba(255,255,255,0.5)' }}>{fmtDur(d.duration_minutes)}</span>
+                    </Show>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ padding: '16px 20px' }}>
+                {/* Genre pills */}
+                <Show when={genres.length > 0}>
+                  <div style={{ display: 'flex', gap: '6px', "margin-bottom": '14px', "flex-wrap": 'wrap' }}>
+                    <For each={genres}>{(genre) => (
+                      <span style={{
+                        padding: '3px 10px', "border-radius": '12px', "font-size": '10px',
+                        background: `${props.color}15`, color: props.color, border: `1px solid ${props.color}30`,
+                      }}>{genre}</span>
+                    )}</For>
+                  </div>
+                </Show>
+
+                {/* Synopsis */}
+                <Show when={s(d.synopsis) || s(d.description)}>
+                  <p style={{ "font-size": '12px', color: 'rgba(255,255,255,0.65)', "line-height": '1.8', "margin-bottom": '20px' }}>
+                    {s(d.synopsis) || s(d.description)}
+                  </p>
+                </Show>
+
+                {/* Action buttons */}
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button style={{
+                    flex: '1', padding: '11px', "border-radius": '10px',
+                    background: '#fff', color: '#000', border: 'none',
+                    cursor: 'pointer', "font-size": '13px', "font-weight": '700',
+                    display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '8px',
+                    transition: 'opacity 150ms',
+                  }}
+                    onMouseEnter={(e) => e.currentTarget.style.opacity = '0.85'}
+                    onMouseLeave={(e) => e.currentTarget.style.opacity = '1'}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    Play
+                  </button>
+                  <button style={{
+                    padding: '11px 16px', "border-radius": '10px',
+                    background: 'rgba(255,255,255,0.08)', color: '#fff',
+                    border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
+                    "font-size": '13px', "font-weight": '500',
+                    display: 'flex', "align-items": 'center', gap: '6px',
+                    transition: 'background 150ms',
+                  }}
+                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.15)'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.08)'}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                    My List
+                  </button>
+                </div>
+
+                {/* ─── More Like This ─── */}
+                {(() => {
+                  const currentGenre = s(d.genre) || '';
+                  const mainGenre = currentGenre.split(/[,/]/)[0]?.trim() || '';
+                  const similar = mainGenre
+                    ? props.items.filter(i => i.id !== selected()!.id && (s(i.data.genre) || '').includes(mainGenre)).slice(0, 6)
+                    : [];
+                  const otherTitles = similar.length >= 3 ? similar : props.items.filter(i => i.id !== selected()!.id).slice(0, 6);
+
+                  return (
+                    <div style={{ "margin-top": '28px', "border-top": '1px solid rgba(255,255,255,0.06)', "padding-top": '18px' }}>
+                      <h3 style={{ "font-size": '15px', "font-weight": '700', color: 'rgba(255,255,255,0.85)', "margin-bottom": '14px' }}>
+                        {similar.length >= 3 ? `More ${mainGenre}` : 'More Like This'}
+                      </h3>
+                      <div style={{ display: 'grid', "grid-template-columns": 'repeat(3, 1fr)', gap: '8px' }}>
+                        <For each={otherTitles}>{(item) => {
+                          const td = item.data;
+                          const p = s(td.poster_url) || s(td.image_url) || s(td.thumbnail_url) || '';
+                          const r = Number(td.rating || 0);
+                          return (
+                            <div
+                              style={{ cursor: 'pointer', "border-radius": '8px', overflow: 'hidden', position: 'relative', transition: 'transform 150ms' }}
+                              onClick={() => setSelectedId(item.id)}
+                              onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.04)'}
+                              onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                            >
+                              <Show when={p} fallback={
+                                <div style={{ "aspect-ratio": '2/3', background: `linear-gradient(135deg, ${props.color}15, #111)`, display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
+                                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="1.5"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="m10 8 6 4-6 4z"/></svg>
+                                </div>
+                              }>
+                                <img src={p} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                              </Show>
+                              <div style={{ position: 'absolute', bottom: '0', left: '0', right: '0', padding: '6px 8px', background: 'linear-gradient(to top, rgba(0,0,0,0.9), transparent)' }}>
+                                <div style={{ "font-size": '11px', "font-weight": '600', color: '#fff', "line-height": '1.2' }}>{s(td.title) || s(td.label)}</div>
+                                <div style={{ "font-size": '9px', color: 'rgba(255,255,255,0.5)', "margin-top": '1px' }}>{String(td.year || '')}</div>
+                              </div>
+                              <Show when={r}>
+                                <span style={{ position: 'absolute', top: '4px', left: '4px', padding: '2px 5px', "border-radius": '4px', "font-size": '9px', "font-weight": '700', background: ratingColor(r), color: '#fff' }}>{r.toFixed(1)}</span>
+                              </Show>
+                            </div>
+                          );
+                        }}</For>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          );
+        })()}
+      </Show>
+
+      {/* ─── POSTER WALL — cinematic grid ─── */}
+      <Show when={!selected()}>
+        <div style={{ flex: '1', overflow: 'auto', padding: '8px' }}>
+          <div style={{ display: 'grid', "grid-template-columns": 'repeat(auto-fill, minmax(160px, 1fr))', gap: '10px' }}>
+            <For each={props.items}>{(item, i) => {
+              const d = item.data;
+              const poster = s(d.poster_url) || s(d.image_url) || s(d.thumbnail_url) || '';
+              const rating = Number(d.rating || 0);
+              const isHovered = () => hoveredId() === item.id;
+
+              return (
+                <div
+                  class="animate-fade-up"
+                  style={{
+                    "animation-delay": `${Math.min(i(), 15) * 30}ms`,
+                    cursor: 'pointer', "border-radius": '8px', overflow: 'hidden',
+                    position: 'relative',
+                    transform: isHovered() ? 'scale(1.05)' : 'scale(1)',
+                    "z-index": isHovered() ? '10' : '1',
+                    "box-shadow": isHovered() ? `0 8px 30px rgba(0,0,0,0.6), 0 0 0 1px ${props.color}40` : '0 2px 8px rgba(0,0,0,0.3)',
+                    transition: 'transform 200ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 200ms ease',
+                  }}
+                  onClick={() => setSelectedId(item.id)}
+                  onMouseEnter={() => setHoveredId(item.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <Show when={poster} fallback={
+                    <div style={{
+                      "aspect-ratio": '2/3', display: 'flex', "flex-direction": 'column',
+                      "align-items": 'center', "justify-content": 'center', gap: '6px',
+                      background: `linear-gradient(160deg, ${props.color}18, #0f0f15 60%)`,
+                    }}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="1.5"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><path d="m10 8 6 4-6 4z"/></svg>
+                      <span style={{ "font-size": '9px', color: 'rgba(255,255,255,0.25)', "text-align": 'center', padding: '0 8px' }}>
+                        {s(d.title) || s(d.label)}
+                      </span>
+                    </div>
+                  }>
+                    <img src={poster} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                  </Show>
+
+                  {/* Hover overlay with info */}
+                  <div style={{
+                    position: 'absolute', inset: '0',
+                    background: isHovered() ? 'linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.3) 40%, transparent 70%)' : 'linear-gradient(to top, rgba(0,0,0,0.7) 0%, transparent 40%)',
+                    transition: 'background 200ms ease',
+                    display: 'flex', "flex-direction": 'column', "justify-content": 'flex-end',
+                    padding: '10px 12px',
+                  }}>
+                    {/* Rating badge */}
+                    <Show when={rating}>
+                      <span style={{
+                        position: 'absolute', top: '8px', left: '8px',
+                        padding: '3px 8px', "border-radius": '6px', "font-size": '12px', "font-weight": '800',
+                        background: ratingColor(rating), color: '#fff',
+                        "box-shadow": '0 2px 8px rgba(0,0,0,0.4)',
+                      }}>{rating.toFixed(1)}</span>
+                    </Show>
+
+                    {/* Title + meta */}
+                    <div style={{ "font-size": '13px', "font-weight": '700', color: '#fff', "line-height": '1.25', "margin-bottom": '3px', "letter-spacing": '-0.01em' }}>
+                      {s(d.title) || s(d.label)}
+                    </div>
+                    <div style={{ "font-size": '10px', color: 'rgba(255,255,255,0.55)', display: 'flex', gap: '5px', "align-items": 'center' }}>
+                      <Show when={d.year}><span>{String(d.year)}</span></Show>
+                      <Show when={d.year && d.genre}><span>·</span></Show>
+                      <Show when={d.genre}><span style={{ overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{s(d.genre)}</span></Show>
+                    </div>
+
+                    {/* Play icon on hover */}
+                    <Show when={isHovered()}>
+                      <div style={{
+                        position: 'absolute', top: '50%', left: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        width: '44px', height: '44px', "border-radius": '50%',
+                        background: 'rgba(255,255,255,0.95)', display: 'flex',
+                        "align-items": 'center', "justify-content": 'center',
+                        "box-shadow": '0 4px 16px rgba(0,0,0,0.5)',
+                      }}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" stroke="none"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                      </div>
+                    </Show>
+                  </div>
+                </div>
+              );
+            }}</For>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+};
+
 const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
   const [readingId, setReadingId] = createSignal<string | null>(null);
   const readingItem = () => props.items.find(i => i.id === readingId());

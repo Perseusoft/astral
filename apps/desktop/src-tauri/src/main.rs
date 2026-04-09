@@ -43,6 +43,7 @@ fn main() {
     let mind = AstralMind::new(config, sentinel);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(AgentState { mind })
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,

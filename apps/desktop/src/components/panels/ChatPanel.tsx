@@ -385,6 +385,17 @@ const ChatPanel: Component<Props> = (props) => {
                         </Show>
                         <Show when={msg.usage!.services_called && msg.usage!.services_called!.length > 0}>
                           {` \u00B7 ${msg.usage!.services_called!.length} service${msg.usage!.services_called!.length !== 1 ? 's' : ''}`}
+                          {' \u00B7 '}
+                          <span
+                            style={{ cursor: 'pointer', "text-decoration": 'underline', color: 'var(--accent)' }}
+                            onClick={() => {
+                              // Re-submit the original query to reopen panels
+                              const userMsg = chatStore.messages.find(m => m.timestamp < msg.timestamp && m.role === 'user');
+                              if (userMsg) {
+                                window.dispatchEvent(new CustomEvent('astral:submit-query', { detail: { text: userMsg.content } }));
+                              }
+                            }}
+                          >reopen</span>
                         </Show>
                         <Show when={msg.usage!.result_count}>
                           {` \u00B7 ${msg.usage!.result_count} results`}
