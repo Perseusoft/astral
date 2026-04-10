@@ -1336,8 +1336,25 @@ impl AstralMind {
 
         tracing::info!("[mind] → gateway LLM: {}...", &user_msg[..user_msg.len().min(80)]);
 
+        // HMAC challenge: sign current timestamp with the shared secret.
+        // The signature expires in 30s so capturing it in DevTools is useless.
+        let gateway_sig = {
+            let key = std::env::var("GATEWAY_API_KEY").unwrap_or_default();
+            if key.is_empty() {
+                String::new()
+            } else {
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH).unwrap().as_millis().to_string();
+                let hmac_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
+                let sig = ring::hmac::sign(&hmac_key, ts.as_bytes());
+                let hex: String = sig.as_ref().iter().map(|b| format!("{:02x}", b)).collect();
+                format!("{}.{}", ts, hex)
+            }
+        };
+
         match self.http.post(format!("{}/v1/llm", gateway_url))
             .header("content-type", "application/json")
+            .header("x-gateway-sig", &gateway_sig)
             .json(&body)
             .timeout(std::time::Duration::from_secs(20))
             .send().await
