@@ -17,7 +17,7 @@ const SEARCH_ENDPOINTS: Record<string, string[]> = {
   vortex:  ["/uadp/v1/catalog", "/uadp/v1/search"],
   beacon:  ["/uadp/v1/search", "/uadp/v1/inbox"],
   compass: ["/uadp/v1/search", "/uadp/v1/rides"],
-  flame:   ["/uadp/v1/restaurants/search", "/uadp/v1/orders"],
+  flame:   ["/uadp/v1/restaurants", "/uadp/v1/search", "/uadp/v1/orders"],
   atlas:   ["/uadp/v1/events", "/uadp/v1/search"],
 };
 
