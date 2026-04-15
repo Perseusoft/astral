@@ -9,7 +9,22 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
   const [streaming, setStreaming] = createSignal(false);
   const [streamMsgId, setStreamMsgId] = createSignal<string | null>(null);
   let scrollRef: HTMLDivElement | undefined;
+  let resizeObs: ResizeObserver | undefined;
   const unlisteners: UnlistenFn[] = [];
+
+  function attachAutoScroll() {
+    if (!scrollRef || typeof ResizeObserver === 'undefined') return;
+    const el = scrollRef;
+    resizeObs?.disconnect();
+    resizeObs = new ResizeObserver(() => {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distanceFromBottom > 120) return;
+      el.scrollTop = el.scrollHeight;
+    });
+    const inner = el.firstElementChild as Element | null;
+    if (inner) resizeObs.observe(inner);
+    resizeObs.observe(el);
+  }
 
   onMount(async () => {
     const u1 = await listen<{ token: string; done: boolean }>('agent:token', (e) => {
@@ -52,7 +67,7 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
     unlisteners.push(u4);
   });
 
-  onCleanup(() => unlisteners.forEach((fn) => fn()));
+  onCleanup(() => { unlisteners.forEach((fn) => fn()); resizeObs?.disconnect(); });
 
   createEffect(() => {
     const msgs = chatStore.messages;
@@ -96,7 +111,7 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
       </div>
 
       {/* Activity log */}
-      <div ref={scrollRef} class="max-h-[200px] overflow-y-auto px-4 py-2 space-y-1">
+      <div ref={(el) => { scrollRef = el; attachAutoScroll(); }} class="max-h-[200px] overflow-y-auto px-4 py-2 space-y-1">
         <Show
           when={chatStore.messages.length > 0}
           fallback={<p class="mono text-[12px] py-2" style={{ color: 'var(--c-dim)' }}>waiting for input...</p>}

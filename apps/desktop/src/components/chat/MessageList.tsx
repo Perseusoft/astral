@@ -1,30 +1,31 @@
-import { type Component, For, createEffect, onMount } from 'solid-js';
+import { type Component, For, onCleanup, onMount } from 'solid-js';
 import MessageBubble from './MessageBubble';
 import { chatStore } from '../../store/chat';
 
 const MessageList: Component = () => {
   let containerRef: HTMLDivElement | undefined;
+  let resizeObs: ResizeObserver | undefined;
 
-  function scrollToBottom() {
-    if (containerRef) {
-      containerRef.scrollTop = containerRef.scrollHeight;
-    }
+  function attachAutoScroll() {
+    if (!containerRef || typeof ResizeObserver === 'undefined') return;
+    const el = containerRef;
+    resizeObs?.disconnect();
+    resizeObs = new ResizeObserver(() => {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distanceFromBottom > 120) return;
+      el.scrollTop = el.scrollHeight;
+    });
+    const inner = el.firstElementChild as Element | null;
+    if (inner) resizeObs.observe(inner);
+    resizeObs.observe(el);
   }
 
-  onMount(() => {
-    scrollToBottom();
-  });
-
-  createEffect(() => {
-    const msgs = chatStore.messages;
-    const _len = msgs.length;
-    const _last = msgs[msgs.length - 1]?.content;
-    queueMicrotask(scrollToBottom);
-  });
+  onMount(() => { if (containerRef) containerRef.scrollTop = containerRef.scrollHeight; });
+  onCleanup(() => resizeObs?.disconnect());
 
   return (
     <div
-      ref={containerRef}
+      ref={(el) => { containerRef = el; attachAutoScroll(); }}
       class="flex-1 overflow-y-auto px-4 py-4 space-y-3"
     >
       <For each={chatStore.messages}>

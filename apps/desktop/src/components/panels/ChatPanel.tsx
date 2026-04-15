@@ -54,7 +54,25 @@ const ChatPanel: Component<Props> = (props) => {
   }
 
   let scrollRef: HTMLDivElement | undefined;
+  let resizeObs: ResizeObserver | undefined;
   const unlisteners: UnlistenFn[] = [];
+
+  /** Observe content size changes so streaming tokens (which don't always
+   *  re-trigger reactive effects predictably) still pin the view to bottom. */
+  function attachAutoScroll() {
+    if (!scrollRef || typeof ResizeObserver === 'undefined') return;
+    const el = scrollRef;
+    resizeObs?.disconnect();
+    resizeObs = new ResizeObserver(() => {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distanceFromBottom > 120) return; // user scrolled up reading history
+      el.scrollTop = el.scrollHeight;
+    });
+    // Observe the inner content (firstElementChild) so grows are detected
+    const inner = el.firstElementChild as Element | null;
+    if (inner) resizeObs.observe(inner);
+    resizeObs.observe(el);
+  }
 
   onMount(async () => {
     const hasTauri = !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
@@ -214,7 +232,7 @@ const ChatPanel: Component<Props> = (props) => {
     unlisteners.push(u4);
   });
 
-  onCleanup(() => unlisteners.forEach((fn) => fn()));
+  onCleanup(() => { unlisteners.forEach((fn) => fn()); resizeObs?.disconnect(); });
 
   /**
    * Auto-scroll to bottom whenever a message is added OR the content of
@@ -332,7 +350,7 @@ const ChatPanel: Component<Props> = (props) => {
       {/* Messages */}
       <div
         class="astral-chat-messages"
-        ref={scrollRef}
+        ref={(el) => { scrollRef = el; attachAutoScroll(); }}
         style={{
           flex: '1 1 0', "min-height": '0',
           "overflow-y": 'auto', padding: '12px',
