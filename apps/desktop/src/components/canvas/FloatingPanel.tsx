@@ -425,12 +425,62 @@ const HdrBtn: Component<{ onClick: () => void; children: any; 'aria-label'?: str
   }}>{props.children}</button>
 );
 
+/**
+ * Pick the most natural-sounding voice available. Quality tiers:
+ *  1. Neural / Premium / Enhanced / Online labelled voices (Edge, macOS, iOS)
+ *  2. Siri / Samantha / Ava / Allison (macOS/iOS premium)
+ *  3. Microsoft Natural (Windows)
+ *  4. Google US English (Chrome default)
+ *  5. Whatever the platform default is
+ */
+let voicesCache: SpeechSynthesisVoice[] | null = null;
+function getPreferredVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  if (!voicesCache || voicesCache.length === 0) voicesCache = window.speechSynthesis.getVoices();
+  const voices = voicesCache;
+  if (!voices || voices.length === 0) return null;
+  const en = voices.filter(v => /^en(-|_|$)/i.test(v.lang));
+  const pool = en.length > 0 ? en : voices;
+  const patterns: RegExp[] = [
+    /natural/i,           // Microsoft Neural "Natural"
+    /neural/i,
+    /premium|enhanced/i,  // macOS Premium/Enhanced
+    /online/i,            // Online-network voices are usually neural
+    /siri|ava|zoe|nora|evan/i,   // iOS/macOS high-quality
+    /samantha|allison|karen|moira|tessa|serena|veena/i, // macOS classics (still better than default)
+    /aria|jenny|guy|davis|sonia/i, // Microsoft Neural names
+  ];
+  for (const pat of patterns) {
+    const hit = pool.find(v => pat.test(v.name));
+    if (hit) return hit;
+  }
+  // Prefer non-"Google US English" robotic default
+  const nonGoogle = pool.find(v => !/google/i.test(v.name));
+  return nonGoogle ?? pool[0];
+}
+
+function listVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  const all = window.speechSynthesis.getVoices();
+  const en = all.filter(v => /^en(-|_|$)/i.test(v.lang));
+  return (en.length > 0 ? en : all).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 // ============ SYNTHESIS BODY — AI-generated markdown streaming ============
 const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) => {
   const synth = () => props.panel.synthesis!;
   const isSpeech = () => synth().action === 'speech';
   const [speaking, setSpeaking] = createSignal(false);
   const [speechProgress, setSpeechProgress] = createSignal(0); // 0..1
+  const [selectedVoice, setSelectedVoice] = createSignal<string | null>(null);
+  const [voicesReady, setVoicesReady] = createSignal(0); // tick to re-read voices
+  // Voices load async on Chromium — listen once.
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.onvoiceschanged = () => {
+      voicesCache = window.speechSynthesis.getVoices();
+      setVoicesReady(n => n + 1);
+    };
+  }
 
   const ACTION_META: Record<string, { label: string; icon: any }> = {
     summarize: { label: 'Summary', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg> },
@@ -441,21 +491,48 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
 
   function speak() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const text = synth().markdown.replace(/[*_`#>~-]+/g, '').replace(/\[(.+?)\]\(.+?\)/g, '$1');
+    // Strip markdown chrome so the reader doesn't say "asterisk asterisk"
+    const text = synth().markdown
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_~#>|]+/g, '')
+      .replace(/^\s*-\s+/gm, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
     if (!text) return;
     window.speechSynthesis.cancel();
     const total = text.length;
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.02;
-    utter.pitch = 1.0;
-    utter.onboundary = (e) => {
-      if (total > 0) setSpeechProgress(Math.min(1, e.charIndex / total));
-    };
-    utter.onend = () => { setSpeaking(false); setSpeechProgress(1); };
-    utter.onerror = () => setSpeaking(false);
+
+    // Split into sentences so browser doesn't cap at ~200 chars + gives natural pacing
+    const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
+    let charOffset = 0;
+    const voices = listVoices();
+    const picked = selectedVoice()
+      ? voices.find(v => v.voiceURI === selectedVoice() || v.name === selectedVoice()) ?? getPreferredVoice()
+      : getPreferredVoice();
+
     setSpeaking(true);
     setSpeechProgress(0);
-    window.speechSynthesis.speak(utter);
+
+    sentences.forEach((sent, i) => {
+      const base = charOffset;
+      const utter = new SpeechSynthesisUtterance(sent);
+      if (picked) utter.voice = picked;
+      // Slightly slower + small pitch variation for warmth; Edge/Safari neural voices read this well.
+      utter.rate = 0.98;
+      utter.pitch = 1.0;
+      utter.volume = 1.0;
+      utter.onboundary = (e) => {
+        if (total > 0) setSpeechProgress(Math.min(1, (base + e.charIndex) / total));
+      };
+      if (i === sentences.length - 1) {
+        utter.onend = () => { setSpeaking(false); setSpeechProgress(1); };
+        utter.onerror = () => setSpeaking(false);
+      }
+      charOffset += sent.length;
+      window.speechSynthesis.speak(utter);
+    });
   }
   function stop() {
     if (typeof window === 'undefined') return;
@@ -569,8 +646,34 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
             </Show>
           </button>
           <div style={{ flex: '1', "min-width": '0' }}>
-            <div style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-primary)' }}>
-              {speaking() ? 'Playing…' : speechProgress() >= 1 ? 'Played' : 'Listen'}
+            <div style={{ display: 'flex', "align-items": 'center', "justify-content": 'space-between', gap: '8px' }}>
+              <span style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-primary)' }}>
+                {speaking() ? 'Playing…' : speechProgress() >= 1 ? 'Played' : 'Listen'}
+              </span>
+              {/* Voice selector — quality tier dropdown */}
+              <Show when={(voicesReady() || true) && listVoices().length > 0}>
+                <select
+                  value={selectedVoice() ?? getPreferredVoice()?.voiceURI ?? ''}
+                  onChange={(e) => { setSelectedVoice(e.currentTarget.value || null); if (speaking()) { stop(); queueMicrotask(speak); } }}
+                  title="Voice"
+                  style={{
+                    "font-size": '10px',
+                    background: 'var(--surface-1)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                    padding: '2px 6px',
+                    "border-radius": '6px',
+                    "max-width": '180px',
+                    outline: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <For each={listVoices()}>{(v) => {
+                    const isPremium = /natural|neural|premium|enhanced|siri|ava|zoe|nora|aria|jenny|guy|davis|samantha/i.test(v.name);
+                    return <option value={v.voiceURI}>{isPremium ? '★ ' : ''}{v.name} ({v.lang})</option>;
+                  }}</For>
+                </select>
+              </Show>
             </div>
             <div style={{
               height: '3px', "border-radius": '3px', background: 'var(--border-subtle)',
