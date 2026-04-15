@@ -13,6 +13,8 @@ RUN pnpm install --frozen-lockfile --filter @astral/landing...
 # Copy source and build
 COPY apps/landing/ apps/landing/
 COPY packages/astral-ui/ packages/astral-ui/
+ARG PUBLIC_GA_MEASUREMENT_ID
+ENV PUBLIC_GA_MEASUREMENT_ID=$PUBLIC_GA_MEASUREMENT_ID
 RUN cd apps/landing && pnpm build
 
 # Production image

@@ -7,6 +7,7 @@ interface Props {
 }
 
 const { title, description = "Astral — The AI-agent-driven browser powered by UADP" } = Astro.props;
+const gaId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID ?? "G-0ESLGYLRJG";
 ---
 
 <!doctype html>
@@ -24,6 +25,17 @@ const { title, description = "Astral — The AI-agent-driven browser powered by 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <title>{title}</title>
+    {gaId && (
+      <>
+        <script async src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}></script>
+        <script is:inline define:vars={{ gaId }}>
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){dataLayer.push(arguments);}
+          gtag('js', new Date());
+          gtag('config', gaId, { anonymize_ip: true });
+        </script>
+      </>
+    )}
   </head>
   <body class="min-h-screen bg-[#0a0a14] text-white antialiased">
     <slot />
