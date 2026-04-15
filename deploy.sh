@@ -32,7 +32,9 @@ docker rm -f astral-landing astral-gateway astral-playground 2>/dev/null || true
 
 # ─── Build all 3 images ─────────────────────────────────────────────────
 echo "[2/4] Building astral-landing (nginx:58420)..."
-docker build -f apps/landing/Dockerfile -t astral-landing . 2>&1 | tail -3
+docker build \
+  --build-arg PUBLIC_GA_MEASUREMENT_ID="${PUBLIC_GA_MEASUREMENT_ID:-G-0ESLGYLRJG}" \
+  -f apps/landing/Dockerfile -t astral-landing . 2>&1 | tail -3
 
 echo "[3/4] Building astral-gateway (bun:47893)..."
 docker build -f packages/astral-gateway/Dockerfile -t astral-gateway . 2>&1 | tail -3
