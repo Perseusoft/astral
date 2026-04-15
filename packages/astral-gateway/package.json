@@ -12,7 +12,8 @@
     "@astral/uadp-core": "workspace:*",
     "@elysiajs/cors": "^1.2.0",
     "elysia": "^1.2.0",
-    "jose": "^6.0.0"
+    "jose": "^6.0.0",
+    "msedge-tts": "^2.0.5"
   },
   "devDependencies": {
     "bun-types": "latest",

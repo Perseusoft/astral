@@ -475,6 +475,7 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
   const [speechProgress, setSpeechProgress] = createSignal(0); // 0..1
   const [selectedVoice, setSelectedVoice] = createSignal<string | null>(null);
   const [voicesReady, setVoicesReady] = createSignal(0); // tick to re-read voices
+  const [edgeVoices, setEdgeVoices] = createSignal<{ id: string; lang: string; label: string }[]>([]);
   // Voices load async on Chromium — listen once.
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.onvoiceschanged = () => {
@@ -482,6 +483,15 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
       setVoicesReady(n => n + 1);
     };
   }
+  // Fetch Edge neural voice list once.
+  (async () => {
+    try {
+      const { listEdgeVoices, getDefaultEdgeVoice } = await import('../../lib/tts');
+      const voices = await listEdgeVoices();
+      setEdgeVoices(voices);
+      if (voices.length > 0 && !selectedVoice()) setSelectedVoice(getDefaultEdgeVoice());
+    } catch {}
+  })();
 
   const ACTION_META: Record<string, { label: string; icon: any }> = {
     summarize: { label: 'Summary', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg> },
@@ -490,9 +500,9 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
     speech:    { label: 'Voice', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg> },
   };
 
-  function speak() {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    // Strip markdown chrome so the reader doesn't say "asterisk asterisk"
+  let edgeHandle: any = null;
+  async function speak() {
+    // Strip markdown so the reader doesn't verbalize punctuation
     const text = synth().markdown
       .replace(/```[\s\S]*?```/g, '')
       .replace(/`([^`]+)`/g, '$1')
@@ -502,10 +512,25 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
       .replace(/\n{3,}/g, '\n\n')
       .trim();
     if (!text) return;
+    setSpeaking(true); setSpeechProgress(0);
+
+    // Prefer Edge TTS (neural, free). Fall back to Web Speech on failure.
+    try {
+      const { createEdgeTTS } = await import('../../lib/tts');
+      const voiceId = selectedVoice() ?? undefined;
+      const handle = await createEdgeTTS(text, voiceId && /^[a-z]{2}-[A-Z]{2}-/.test(voiceId) ? voiceId : undefined);
+      if (handle) {
+        edgeHandle = handle;
+        handle.onProgress(r => setSpeechProgress(r));
+        handle.onEnd(() => { setSpeaking(false); setSpeechProgress(1); edgeHandle = null; });
+        handle.play();
+        return;
+      }
+    } catch (e) { console.warn('[synth] Edge TTS failed, web speech fallback:', (e as Error).message); }
+
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) { setSpeaking(false); return; }
     window.speechSynthesis.cancel();
     const total = text.length;
-
-    // Split into sentences so browser doesn't cap at ~200 chars + gives natural pacing
     const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
     let charOffset = 0;
     const voices = listVoices();
@@ -513,20 +538,12 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
       ? voices.find(v => v.voiceURI === selectedVoice() || v.name === selectedVoice()) ?? getPreferredVoice()
       : getPreferredVoice();
 
-    setSpeaking(true);
-    setSpeechProgress(0);
-
     sentences.forEach((sent, i) => {
       const base = charOffset;
       const utter = new SpeechSynthesisUtterance(sent);
       if (picked) utter.voice = picked;
-      // Slightly slower + small pitch variation for warmth; Edge/Safari neural voices read this well.
-      utter.rate = 0.98;
-      utter.pitch = 1.0;
-      utter.volume = 1.0;
-      utter.onboundary = (e) => {
-        if (total > 0) setSpeechProgress(Math.min(1, (base + e.charIndex) / total));
-      };
+      utter.rate = 0.98; utter.pitch = 1.0;
+      utter.onboundary = (e) => { if (total > 0) setSpeechProgress(Math.min(1, (base + e.charIndex) / total)); };
       if (i === sentences.length - 1) {
         utter.onend = () => { setSpeaking(false); setSpeechProgress(1); };
         utter.onerror = () => setSpeaking(false);
@@ -536,11 +553,11 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
     });
   }
   function stop() {
-    if (typeof window === 'undefined') return;
-    window.speechSynthesis.cancel();
+    if (edgeHandle) { edgeHandle.stop(); edgeHandle = null; }
+    window.speechSynthesis?.cancel();
     setSpeaking(false);
   }
-  onCleanup(() => { try { window.speechSynthesis?.cancel(); } catch {} });
+  onCleanup(() => { try { edgeHandle?.stop(); window.speechSynthesis?.cancel(); } catch {} });
 
   // When streaming ends on a speech action, auto-play.
   createEffect(() => {
@@ -651,10 +668,10 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
               <span style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-primary)' }}>
                 {speaking() ? 'Playing…' : speechProgress() >= 1 ? 'Played' : 'Listen'}
               </span>
-              {/* Voice selector — quality tier dropdown */}
-              <Show when={(voicesReady() || true) && listVoices().length > 0}>
+              {/* Voice selector — Edge Neural (★) first, OS voices as fallback */}
+              <Show when={edgeVoices().length > 0 || (voicesReady() || true)}>
                 <select
-                  value={selectedVoice() ?? getPreferredVoice()?.voiceURI ?? ''}
+                  value={selectedVoice() ?? ''}
                   onChange={(e) => { setSelectedVoice(e.currentTarget.value || null); if (speaking()) { stop(); queueMicrotask(speak); } }}
                   title="Voice"
                   style={{
@@ -664,15 +681,25 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
                     color: 'var(--text-secondary)',
                     padding: '2px 6px',
                     "border-radius": '6px',
-                    "max-width": '180px',
+                    "max-width": '200px',
                     outline: 'none',
                     cursor: 'pointer',
                   }}
                 >
-                  <For each={listVoices()}>{(v) => {
-                    const isPremium = /natural|neural|premium|enhanced|siri|ava|zoe|nora|aria|jenny|guy|davis|samantha/i.test(v.name);
-                    return <option value={v.voiceURI}>{isPremium ? '★ ' : ''}{v.name} ({v.lang})</option>;
-                  }}</For>
+                  <Show when={edgeVoices().length > 0}>
+                    <optgroup label="★ Edge Neural (recommended)">
+                      <For each={edgeVoices()}>{(v) =>
+                        <option value={v.id}>{v.label}</option>
+                      }</For>
+                    </optgroup>
+                  </Show>
+                  <Show when={listVoices().length > 0}>
+                    <optgroup label="System voices">
+                      <For each={listVoices()}>{(v) =>
+                        <option value={v.voiceURI}>{v.name} ({v.lang})</option>
+                      }</For>
+                    </optgroup>
+                  </Show>
                 </select>
               </Show>
             </div>
@@ -4118,6 +4145,7 @@ const ReaderToolbar: Component<{
   const [running, setRunning] = createSignal<string | null>(null);
   const [speaking, setSpeaking] = createSignal(false);
   const [progress, setProgress] = createSignal(0);
+  let edgeHandle: any = null; // TTSHandle from lib/tts
   const selected = () => selectionStore.isSelected(props.item.id);
 
   function getReadableText(): string {
@@ -4136,16 +4164,32 @@ const ReaderToolbar: Component<{
       .trim();
   }
 
-  function speakInline() {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  async function speakInline() {
     const text = getReadableText();
     if (!text) return;
+    setSpeaking(true); setProgress(0);
+
+    // Try Edge TTS first (neural quality). Fall back to Web Speech on failure.
+    try {
+      const { createEdgeTTS } = await import('../../lib/tts');
+      const handle = await createEdgeTTS(text);
+      if (handle) {
+        edgeHandle = handle;
+        handle.onProgress(r => setProgress(r));
+        handle.onEnd(() => { setSpeaking(false); setProgress(1); edgeHandle = null; });
+        handle.play();
+        return;
+      }
+    } catch (e) {
+      console.warn('[reader] Edge TTS error, falling back to Web Speech:', (e as Error).message);
+    }
+    // Fallback — Web Speech API
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) { setSpeaking(false); return; }
     window.speechSynthesis.cancel();
     const total = text.length;
     const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
     const picked = getPreferredVoice();
     let charOffset = 0;
-    setSpeaking(true); setProgress(0);
     sentences.forEach((sent, i) => {
       const base = charOffset;
       const utter = new SpeechSynthesisUtterance(sent);
@@ -4161,10 +4205,11 @@ const ReaderToolbar: Component<{
     });
   }
   function stopInline() {
+    if (edgeHandle) { edgeHandle.stop(); edgeHandle = null; }
     window.speechSynthesis?.cancel();
     setSpeaking(false);
   }
-  onCleanup(() => { try { window.speechSynthesis?.cancel(); } catch {} });
+  onCleanup(() => { try { edgeHandle?.stop(); window.speechSynthesis?.cancel(); } catch {} });
 
   async function summarize() {
     if (running()) return;

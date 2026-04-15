@@ -3,6 +3,7 @@ import { cors } from "@elysiajs/cors";
 import { config } from "./config.js";
 import { chatRoutes } from "./routes/chat.js";
 import { llmRoutes } from "./routes/llm.js";
+import { ttsRoutes } from "./routes/tts.js";
 
 const app = new Elysia()
   // ─── Global middleware ──────────────────────────────────────────────────
@@ -27,6 +28,9 @@ const app = new Elysia()
 
   // ─── LLM proxy routes (used by Tauri desktop) ────────────────────────
   .use(llmRoutes)
+
+  // ─── TTS routes (Edge neural voices) ─────────────────────────────────
+  .use(ttsRoutes)
 
   // ─── Health check ─────────────────────────────────────────────────────
   .get("/health", () => ({
