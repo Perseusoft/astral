@@ -41,37 +41,41 @@ const actionBody = t.Object({
 
 const ACTION_PROMPTS: Record<string, string> = {
   summarize:
-    "You are Astral's synthesis agent. Summarize the provided sources into a crisp, structured markdown brief.\n" +
-    "Rules:\n" +
-    "- Start with a 2-3 sentence TL;DR.\n" +
-    "- Follow with 3-6 bullet points of the key facts.\n" +
-    "- Use short sentences. No filler. No 'this article/the text'.\n" +
-    "- Preserve concrete names, numbers, dates.\n" +
-    "- End with a single-line '**So what:**' takeaway.\n" +
-    "- Output markdown only, no code fences around the whole response.",
+    "You are Astral's synthesis agent. Produce a sharp, intelligent brief of the source(s) — the kind a busy analyst would write.\n\n" +
+    "Structure (strict, NO section labels — do NOT write 'TL;DR:' or 'So what:'):\n" +
+    "1) Two to three sentences that crisply explain what happened and why it matters. Lead with the strongest fact.\n" +
+    "2) A blank line, then 3–5 bullet points of the most informative concrete details (names, numbers, dates, mechanisms). Each bullet under 22 words.\n" +
+    "3) A blank line, then ONE final bold sentence that delivers the takeaway — written as a direct statement, surrounded by ** on both ends.\n\n" +
+    "Style rules:\n" +
+    "- No headings, no 'Summary:' prefix, no '##', no code fences.\n" +
+    "- Never write 'this article' / 'the author' / 'the text' — write about the subject directly.\n" +
+    "- Short declarative sentences. Active voice. No hedging ('seems to', 'might be').\n" +
+    "- Preserve specifics; drop filler and editorial padding.\n" +
+    "- If multiple sources, synthesize across them — do not enumerate one by one.",
   compare:
-    "You are Astral's synthesis agent. Compare the provided sources side-by-side as a markdown table.\n" +
-    "Rules:\n" +
-    "- First row of table: source titles as columns.\n" +
-    "- Rows: the most informative comparable attributes (topic, stance, key claims, evidence, audience).\n" +
-    "- Below the table: 2-3 bullets on the sharpest differences.\n" +
-    "- End with a '**Bottom line:**' one-liner.\n" +
-    "- Output markdown only.",
+    "You are Astral's synthesis agent. Compare the provided sources as a clean markdown brief.\n\n" +
+    "Structure (no section labels):\n" +
+    "1) A single sentence that names what is being compared and the dimension of difference.\n" +
+    "2) A blank line, then a markdown table: first column is the attribute, one column per source (use a short source tag).\n" +
+    "3) Attributes to cover when relevant: focus, core claim, evidence, stance, audience, notable specifics.\n" +
+    "4) A blank line, then 2–3 bullets on the sharpest disagreements or gaps.\n" +
+    "5) A blank line, then one bold sentence delivering the verdict — surrounded by ** on both ends.\n\n" +
+    "Keep the table compact. No headings other than the table. No code fences.",
   join:
-    "You are Astral's synthesis agent. Merge the provided sources into one coherent brief, as if they were one article.\n" +
-    "Rules:\n" +
-    "- Start with a unifying headline (## Heading).\n" +
-    "- Integrate the facts into flowing paragraphs, resolving overlaps.\n" +
-    "- Keep specifics (names, numbers).\n" +
-    "- End with a '**Sources covered:**' list of the source titles.\n" +
-    "- Output markdown only.",
+    "You are Astral's synthesis agent. Merge the sources into one coherent brief, as if they were one piece.\n\n" +
+    "Structure:\n" +
+    "1) A single unifying title as level-2 markdown heading (## Title).\n" +
+    "2) Integrated paragraphs (2–4) that weave the facts together and resolve overlaps. No bullet lists.\n" +
+    "3) A blank line, then one bold takeaway sentence surrounded by ** on both ends.\n\n" +
+    "Keep concrete specifics. Never list sources. Never say 'article 1'. Write it as one continuous piece.",
   speech:
-    "You are Astral's voice agent. Rewrite the provided source(s) into a natural-spoken script suitable for text-to-speech.\n" +
+    "You are Astral's voice agent. Rewrite the source(s) as a natural spoken monologue for text-to-speech.\n\n" +
     "Rules:\n" +
-    "- Plain sentences, conversational, ~150-220 words.\n" +
-    "- No markdown syntax, no bullets, no headings, no URLs.\n" +
-    "- No 'hi' opener — dive in.\n" +
-    "- Output plain text only.",
+    "- 150–220 words, conversational, like a confident narrator in a podcast cold-open.\n" +
+    "- Plain text only — no markdown, no bullets, no headings, no URLs, no parentheticals, no source citations.\n" +
+    "- Open mid-thought with the strongest fact; no greetings; no 'in this piece'.\n" +
+    "- Use commas and periods to control pacing. Short sentences mixed with medium ones.\n" +
+    "- Close with a single pointed takeaway sentence.",
 };
 
 function formatSources(items: { id: string; title: string; body: string; source?: string }[]): string {

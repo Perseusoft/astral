@@ -430,18 +430,31 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
   const synth = () => props.panel.synthesis!;
   const isSpeech = () => synth().action === 'speech';
   const [speaking, setSpeaking] = createSignal(false);
+  const [speechProgress, setSpeechProgress] = createSignal(0); // 0..1
+
+  const ACTION_META: Record<string, { label: string; icon: any }> = {
+    summarize: { label: 'Summary', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg> },
+    compare:   { label: 'Comparison', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3H4v18h6M14 3h6v18h-6M12 3v18"/></svg> },
+    join:      { label: 'Combined', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3v12a4 4 0 004 4h8M18 3v6"/><path d="m14 7 4-4 4 4"/></svg> },
+    speech:    { label: 'Voice', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg> },
+  };
 
   function speak() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const text = synth().markdown;
+    const text = synth().markdown.replace(/[*_`#>~-]+/g, '').replace(/\[(.+?)\]\(.+?\)/g, '$1');
     if (!text) return;
     window.speechSynthesis.cancel();
+    const total = text.length;
     const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 1.05;
+    utter.rate = 1.02;
     utter.pitch = 1.0;
-    utter.onend = () => setSpeaking(false);
+    utter.onboundary = (e) => {
+      if (total > 0) setSpeechProgress(Math.min(1, e.charIndex / total));
+    };
+    utter.onend = () => { setSpeaking(false); setSpeechProgress(1); };
     utter.onerror = () => setSpeaking(false);
     setSpeaking(true);
+    setSpeechProgress(0);
     window.speechSynthesis.speak(utter);
   }
   function stop() {
@@ -451,66 +464,152 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
   }
   onCleanup(() => { try { window.speechSynthesis?.cancel(); } catch {} });
 
+  // When streaming ends on a speech action, auto-play.
+  createEffect(() => {
+    if (synth().status === 'done' && isSpeech() && !speaking() && speechProgress() === 0) {
+      speak();
+    }
+  });
+
   return (
-    <div style={{ flex: '1', overflow: 'auto', padding: '14px 16px', display: 'flex', "flex-direction": 'column', gap: '10px' }}>
-      {/* Sources strip — chips for each source item */}
+    <div style={{ flex: '1', overflow: 'auto', display: 'flex', "flex-direction": 'column' }}>
+      {/* Hero strip — action label + status */}
+      <div style={{
+        padding: '14px 18px 10px 18px',
+        display: 'flex', "align-items": 'center', gap: '10px',
+        "border-bottom": `1px solid ${props.color}22`,
+        background: `linear-gradient(180deg, ${props.color}10 0%, transparent 100%)`,
+      }}>
+        <div style={{
+          width: '28px', height: '28px', "border-radius": '8px',
+          display: 'flex', "align-items": 'center', "justify-content": 'center',
+          background: `${props.color}22`, color: props.color, "flex-shrink": '0',
+        }}>
+          {ACTION_META[synth().action]?.icon}
+        </div>
+        <div style={{ "min-width": '0', flex: '1' }}>
+          <div style={{ "font-size": '12px', "font-weight": '600', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>
+            {ACTION_META[synth().action]?.label}
+          </div>
+          <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '1px' }}>
+            <Show when={synth().status === 'streaming'} fallback={
+              <Show when={synth().status === 'error'} fallback={
+                <>{props.panel.items.length} source{props.panel.items.length !== 1 ? 's' : ''} · {Math.round((synth().markdown?.length ?? 0) / 6)} words</>
+              }>
+                <span style={{ color: '#f87171' }}>⚠ {synth().error ?? 'Failed'}</span>
+              </Show>
+            }>
+              <span style={{ display: 'inline-flex', "align-items": 'center', gap: '5px' }}>
+                <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', display: 'inline-block' }} />
+                Thinking…
+              </span>
+            </Show>
+          </div>
+        </div>
+      </div>
+
+      {/* Source chips */}
       <Show when={props.panel.items.length > 0}>
-        <div style={{ display: 'flex', "flex-wrap": 'wrap', gap: '6px', "padding-bottom": '8px', "border-bottom": '1px solid var(--border-subtle)' }}>
+        <div style={{
+          display: 'flex', "flex-wrap": 'wrap', gap: '5px',
+          padding: '10px 18px', "border-bottom": '1px solid var(--border-subtle)',
+        }}>
+          <span style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', "margin-right": '4px', "align-self": 'center' }}>
+            Sources
+          </span>
           <For each={props.panel.items}>{(item) => {
             const title = (item.data.title as string) ?? (item.data.label as string) ?? (item.data.headline as string) ?? 'Source';
-            const short = title.length > 40 ? title.slice(0, 37) + '…' : title;
+            const short = title.length > 36 ? title.slice(0, 33) + '…' : title;
             return (
               <button
                 onClick={() => dataStore.spawnDetailPanel(item, props.panel.id)}
                 title={`Open ${title}`}
                 style={{
-                  "font-size": '10px', padding: '3px 8px', "border-radius": '999px',
-                  background: `${props.color}15`, border: `1px solid ${props.color}35`,
-                  color: props.color, cursor: 'pointer',
+                  "font-size": '10px', padding: '3px 9px', "border-radius": '999px',
+                  background: 'var(--surface-1)', border: `1px solid ${props.color}35`,
+                  color: 'var(--text-secondary)', cursor: 'pointer',
+                  transition: 'all 150ms ease', display: 'inline-flex', "align-items": 'center', gap: '4px',
                 }}
-              >↗ {short}</button>
+                onMouseEnter={(e) => { e.currentTarget.style.background = `${props.color}15`; e.currentTarget.style.color = props.color; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; e.currentTarget.style.color = 'var(--text-secondary)'; }}
+              >
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                {short}
+              </button>
             );
           }}</For>
         </div>
       </Show>
 
-      {/* Status + speech controls */}
-      <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
-        <Show when={synth().status === 'streaming'}>
-          <span style={{ "font-size": '10px', color: 'var(--text-ghost)', display: 'flex', "align-items": 'center', gap: '6px' }}>
-            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite' }} />
-            Thinking…
-          </span>
-        </Show>
-        <Show when={synth().status === 'error'}>
-          <span style={{ "font-size": '10px', color: '#f87171' }}>⚠ {synth().error ?? 'Failed'}</span>
-        </Show>
-        <Show when={synth().status === 'done' && synth().markdown}>
+      {/* Audio player for speech (or manual listen for any synthesis) */}
+      <Show when={synth().status === 'done' && synth().markdown}>
+        <div style={{
+          display: 'flex', "align-items": 'center', gap: '10px',
+          padding: '10px 18px',
+          "border-bottom": '1px solid var(--border-subtle)',
+          background: isSpeech() ? `${props.color}08` : 'transparent',
+        }}>
           <button
             onClick={() => speaking() ? stop() : speak()}
             style={{
-              display: 'flex', "align-items": 'center', gap: '5px',
-              "font-size": '10px', padding: '4px 10px', "border-radius": '999px',
-              background: speaking() ? `${props.color}30` : 'transparent',
-              border: `1px solid ${props.color}55`, color: props.color, cursor: 'pointer',
+              width: '34px', height: '34px', "border-radius": '50%',
+              background: props.color, border: 'none', color: '#fff',
+              cursor: 'pointer', "flex-shrink": '0',
+              display: 'flex', "align-items": 'center', "justify-content": 'center',
+              "box-shadow": `0 4px 14px ${props.color}55`,
+              transition: 'transform 120ms ease',
             }}
+            onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.06)'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
           >
-            {speaking() ? '■ Stop' : '▶ Listen'}
+            <Show when={speaking()} fallback={
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            }>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+            </Show>
           </button>
-        </Show>
-      </div>
+          <div style={{ flex: '1', "min-width": '0' }}>
+            <div style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-primary)' }}>
+              {speaking() ? 'Playing…' : speechProgress() >= 1 ? 'Played' : 'Listen'}
+            </div>
+            <div style={{
+              height: '3px', "border-radius": '3px', background: 'var(--border-subtle)',
+              "margin-top": '5px', overflow: 'hidden',
+            }}>
+              <div style={{
+                height: '100%',
+                width: `${Math.round(speechProgress() * 100)}%`,
+                background: props.color,
+                transition: 'width 160ms linear',
+              }} />
+            </div>
+          </div>
+        </div>
+      </Show>
 
-      {/* Markdown-ish body (basic render) */}
+      {/* Body */}
       <div
         style={{
+          flex: '1',
+          padding: '16px 20px',
+          "max-width": '660px',
+          margin: '0 auto',
           "font-size": isSpeech() ? '14px' : '13px',
-          "line-height": isSpeech() ? '1.75' : '1.6',
+          "line-height": isSpeech() ? '1.8' : '1.7',
           color: 'var(--text-primary)',
           "white-space": 'pre-wrap',
           "word-break": 'break-word',
+          "font-family": isSpeech() ? "'Georgia', serif" : 'inherit',
+          "letter-spacing": isSpeech() ? '0.005em' : 'normal',
         }}
       >
-        {renderMarkdown(synth().markdown) || <span style={{ color: 'var(--text-ghost)' }}>…</span>}
+        {renderMarkdown(synth().markdown) || (
+          <div style={{ display: 'flex', gap: '5px', "align-items": 'center' }}>
+            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0s' }} />
+            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.15s' }} />
+            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.3s' }} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -3905,46 +4004,129 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
   );
 };
 
+const hasArticleBody = (d: any): boolean =>
+  !!(d?.body_md || d?.body_markdown || d?.body || d?.content || d?.summary);
+
+const ReaderToolbar: Component<{
+  item: DataItem; color: string; panelId: string;
+  showBack: boolean; onBack: () => void;
+}> = (props) => {
+  const [running, setRunning] = createSignal<string | null>(null);
+  const selected = () => selectionStore.isSelected(props.item.id);
+
+  async function doAction(action: 'summarize' | 'speech') {
+    if (running()) return;
+    setRunning(action);
+    try {
+      const { runAgentAction } = await import('../../lib/agent-action');
+      await runAgentAction(action, [props.item]);
+    } finally { setRunning(null); }
+  }
+
+  return (
+    <div style={{
+      padding: '8px 12px',
+      "border-bottom": '1px solid var(--border-subtle)',
+      display: 'flex', "align-items": 'center', gap: '6px',
+      background: 'var(--surface-1)',
+    }}>
+      <Show when={props.showBack}>
+        <button onClick={props.onBack} style={{
+          background: 'none', border: 'none', cursor: 'pointer',
+          color: 'var(--text-secondary)', "font-size": '11px',
+          display: 'flex', "align-items": 'center', gap: '4px',
+        }}>← Back</button>
+      </Show>
+      <div style={{ flex: '1' }} />
+
+      <ToolbarBtn
+        label="Summarize" busy={running() === 'summarize'} color={props.color}
+        onClick={() => doAction('summarize')}
+        icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>}
+      />
+      <ToolbarBtn
+        label="Listen" busy={running() === 'speech'} color={props.color}
+        onClick={() => doAction('speech')}
+        icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>}
+      />
+      <button
+        title={selected() ? 'Deselect' : 'Add to selection'}
+        onClick={() => selectionStore.toggle(props.panelId, props.item)}
+        style={{
+          display: 'flex', "align-items": 'center', gap: '5px',
+          background: selected() ? props.color : 'transparent',
+          border: `1px solid ${selected() ? props.color : `${props.color}55`}`,
+          color: selected() ? '#fff' : props.color,
+          cursor: 'pointer', "font-size": '10px', "font-weight": '600',
+          padding: '4px 10px', "border-radius": '999px',
+        }}
+      >
+        <Show when={selected()} fallback={<span style={{ "font-size": '12px', "line-height": '1' }}>+</span>}>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5L20 7"/></svg>
+        </Show>
+        {selected() ? 'Selected' : 'Select'}
+      </button>
+    </div>
+  );
+};
+
+const ToolbarBtn: Component<{
+  label: string; icon: any; busy?: boolean; color: string; onClick: () => void;
+}> = (props) => (
+  <button
+    onClick={props.onClick}
+    disabled={props.busy}
+    title={props.label}
+    style={{
+      display: 'flex', "align-items": 'center', gap: '5px',
+      padding: '4px 10px', "border-radius": '999px',
+      background: props.busy ? `${props.color}25` : 'transparent',
+      border: `1px solid ${props.busy ? `${props.color}80` : 'var(--border-subtle)'}`,
+      color: props.busy ? props.color : 'var(--text-secondary)',
+      cursor: props.busy ? 'wait' : 'pointer',
+      "font-size": '10px', "font-weight": '500',
+      transition: 'all 150ms ease',
+    }}
+    onMouseEnter={(e) => {
+      if (!props.busy) {
+        e.currentTarget.style.background = `${props.color}18`;
+        e.currentTarget.style.color = props.color;
+        e.currentTarget.style.borderColor = `${props.color}55`;
+      }
+    }}
+    onMouseLeave={(e) => {
+      if (!props.busy) {
+        e.currentTarget.style.background = 'transparent';
+        e.currentTarget.style.color = 'var(--text-secondary)';
+        e.currentTarget.style.borderColor = 'var(--border-subtle)';
+      }
+    }}
+  >
+    <span style={props.busy ? { animation: 'spin 0.9s linear infinite' } as any : {}}>{props.icon}</span>
+    {props.label}
+  </button>
+);
+
 const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: string }> = (props) => {
-  const [readingId, setReadingId] = createSignal<string | null>(null);
+  // If panel opens with a single readable item (detail drill-down), boot straight into reading mode.
+  const initial = props.items.length === 1 && hasArticleBody(props.items[0].data)
+    ? props.items[0].id : null;
+  const [readingId, setReadingId] = createSignal<string | null>(initial);
   const readingItem = () => props.items.find(i => i.id === readingId());
-  // Auto-enter reading view when panel is a detail drill-down with one item
-  createEffect(() => {
-    if (props.items.length === 1 && readingId() === null) {
-      const one = props.items[0];
-      const hasBody = !!(one.data.body_md || one.data.body_markdown || one.data.body || one.data.content);
-      if (hasBody) setReadingId(one.id);
-    }
-  });
 
   return (
     <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
       {/* Reading mode — full article */}
       <Show when={readingItem()}>
         <div class="animate-slide-right" style={{ flex: '1', overflow: 'auto' }}>
-          {/* Back button */}
-          <div style={{ padding: '8px 12px', "border-bottom": '1px solid var(--border-subtle)', display: 'flex', "align-items": 'center', gap: '8px' }}>
-            <Show when={props.items.length > 1}>
-              <button onClick={() => setReadingId(null)} style={{
-                background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)',
-                "font-size": '11px', display: 'flex', "align-items": 'center', gap: '4px',
-              }}>← Back to list</button>
-            </Show>
-            <div style={{ flex: '1' }} />
-            <button
-              title={selectionStore.isSelected(readingItem()!.id) ? 'Deselect' : 'Select for AI action'}
-              onClick={() => selectionStore.toggle(props.panelId ?? '', readingItem()!)}
-              style={{
-                background: selectionStore.isSelected(readingItem()!.id) ? props.color : 'transparent',
-                border: `1px solid ${selectionStore.isSelected(readingItem()!.id) ? props.color : 'var(--border-subtle)'}`,
-                color: selectionStore.isSelected(readingItem()!.id) ? '#fff' : props.color,
-                cursor: 'pointer', "font-size": '10px', "font-weight": '500',
-                padding: '4px 10px', "border-radius": '999px',
-              }}
-            >
-              {selectionStore.isSelected(readingItem()!.id) ? '✓ Selected' : '+ Select'}
-            </button>
-          </div>
+          {/* Reader toolbar — back + agentic actions on this single item */}
+          <ReaderToolbar
+            item={readingItem()!}
+            color={props.color}
+            panelId={props.panelId ?? ''}
+            showBack={props.items.length > 1}
+            onBack={() => setReadingId(null)}
+          />
 
           {/* Article hero image */}
           <Show when={s(readingItem()!.data.image_url)}>
@@ -3989,7 +4171,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
           <For each={props.items}>{(item, i) => {
             const d = item.data;
             const img = s(d.image_url) || s(d.thumbnail_url) || s(d.cover_url) || '';
-            const hasBody = !!(d.body_md || d.body_markdown || d.body || d.content);
+            const hasBody = hasArticleBody(d);
 
             const selected = () => selectionStore.isSelected(item.id);
             return (
