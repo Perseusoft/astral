@@ -65,6 +65,7 @@ const FloatingPanel: Component<Props> = (props) => {
     if (uType === 'uadp:video') return 'video';
     if (uType === 'uadp:title') return 'vod';
     if (uType === 'uadp:product') return 'product';
+    if (uType === 'uadp:article' || uType === 'uadp:news' || uType === 'uadp:blog_post') return 'article';
     if (uType === 'uadp:media_post' || uType === 'uadp:reel' || uType === 'uadp:story') return 'pulse';
     if (uType === 'uadp:conversation' || uType === 'uadp:message' || uType === 'uadp:inbox_summary') return 'chat';
     if (uType === 'uadp:calendar_event') return 'calendar';
@@ -101,7 +102,7 @@ const FloatingPanel: Component<Props> = (props) => {
     if (d.body && d.author) return 'social';
     if (d.price !== undefined) return 'product';
     if (d.subject && d.sender) return 'email';
-    if (d.body_md || d.headline) return 'article';
+    if (d.body_md || d.body_markdown || d.headline) return 'article';
     return 'generic';
   });
 
@@ -4115,60 +4116,124 @@ const ReaderToolbar: Component<{
   showBack: boolean; onBack: () => void;
 }> = (props) => {
   const [running, setRunning] = createSignal<string | null>(null);
+  const [speaking, setSpeaking] = createSignal(false);
+  const [progress, setProgress] = createSignal(0);
   const selected = () => selectionStore.isSelected(props.item.id);
 
-  async function doAction(action: 'summarize' | 'speech') {
+  function getReadableText(): string {
+    const d = props.item.data as any;
+    const raw = d.body_md ?? d.body_markdown ?? d.body ?? d.content ?? d.summary ?? d.description ?? '';
+    const title = d.title ?? d.label ?? d.headline ?? '';
+    const head = title ? `${title}.\n\n` : '';
+    return (head + raw)
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/[*_~>|]+/g, '')
+      .replace(/^\s*-\s+/gm, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function speakInline() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const text = getReadableText();
+    if (!text) return;
+    window.speechSynthesis.cancel();
+    const total = text.length;
+    const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
+    const picked = getPreferredVoice();
+    let charOffset = 0;
+    setSpeaking(true); setProgress(0);
+    sentences.forEach((sent, i) => {
+      const base = charOffset;
+      const utter = new SpeechSynthesisUtterance(sent);
+      if (picked) utter.voice = picked;
+      utter.rate = 0.98; utter.pitch = 1.0;
+      utter.onboundary = (e) => { if (total > 0) setProgress(Math.min(1, (base + e.charIndex) / total)); };
+      if (i === sentences.length - 1) {
+        utter.onend = () => { setSpeaking(false); setProgress(1); };
+        utter.onerror = () => setSpeaking(false);
+      }
+      charOffset += sent.length;
+      window.speechSynthesis.speak(utter);
+    });
+  }
+  function stopInline() {
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+  }
+  onCleanup(() => { try { window.speechSynthesis?.cancel(); } catch {} });
+
+  async function summarize() {
     if (running()) return;
-    setRunning(action);
+    setRunning('summarize');
     try {
       const { runAgentAction } = await import('../../lib/agent-action');
-      await runAgentAction(action, [props.item]);
+      await runAgentAction('summarize', [props.item]);
     } finally { setRunning(null); }
   }
 
   return (
     <div style={{
-      padding: '8px 12px',
       "border-bottom": '1px solid var(--border-subtle)',
-      display: 'flex', "align-items": 'center', gap: '6px',
       background: 'var(--surface-1)',
     }}>
-      <Show when={props.showBack}>
-        <button onClick={props.onBack} style={{
-          background: 'none', border: 'none', cursor: 'pointer',
-          color: 'var(--text-secondary)', "font-size": '11px',
-          display: 'flex', "align-items": 'center', gap: '4px',
-        }}>← Back</button>
-      </Show>
-      <div style={{ flex: '1' }} />
-
-      <ToolbarBtn
-        label="Summarize" busy={running() === 'summarize'} color={props.color}
-        onClick={() => doAction('summarize')}
-        icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>}
-      />
-      <ToolbarBtn
-        label="Listen" busy={running() === 'speech'} color={props.color}
-        onClick={() => doAction('speech')}
-        icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>}
-      />
-      <button
-        title={selected() ? 'Deselect' : 'Add to selection'}
-        onClick={() => selectionStore.toggle(props.panelId, props.item)}
-        style={{
-          display: 'flex', "align-items": 'center', gap: '5px',
-          background: selected() ? props.color : 'transparent',
-          border: `1px solid ${selected() ? props.color : `${props.color}55`}`,
-          color: selected() ? '#fff' : props.color,
-          cursor: 'pointer', "font-size": '10px', "font-weight": '600',
-          padding: '4px 10px', "border-radius": '999px',
-        }}
-      >
-        <Show when={selected()} fallback={<span style={{ "font-size": '12px', "line-height": '1' }}>+</span>}>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5L20 7"/></svg>
+      <div style={{
+        padding: '8px 12px',
+        display: 'flex', "align-items": 'center', gap: '6px',
+      }}>
+        <Show when={props.showBack}>
+          <button onClick={props.onBack} style={{
+            background: 'none', border: 'none', cursor: 'pointer',
+            color: 'var(--text-secondary)', "font-size": '11px',
+            display: 'flex', "align-items": 'center', gap: '4px',
+          }}>← Back</button>
         </Show>
-        {selected() ? 'Selected' : 'Select'}
-      </button>
+        <div style={{ flex: '1' }} />
+
+        <ToolbarBtn
+          label="Summarize" busy={running() === 'summarize'} color={props.color}
+          onClick={summarize}
+          icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>}
+        />
+        <ToolbarBtn
+          label={speaking() ? 'Pause' : 'Listen'} busy={false} color={props.color}
+          onClick={() => speaking() ? stopInline() : speakInline()}
+          icon={speaking()
+            ? <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+            : <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>}
+        />
+        <button
+          title={selected() ? 'Deselect' : 'Add to selection'}
+          onClick={() => selectionStore.toggle(props.panelId, props.item)}
+          style={{
+            display: 'flex', "align-items": 'center', gap: '5px',
+            background: selected() ? props.color : 'transparent',
+            border: `1px solid ${selected() ? props.color : `${props.color}55`}`,
+            color: selected() ? '#fff' : props.color,
+            cursor: 'pointer', "font-size": '10px', "font-weight": '600',
+            padding: '4px 10px', "border-radius": '999px',
+          }}
+        >
+          <Show when={selected()} fallback={<span style={{ "font-size": '12px', "line-height": '1' }}>+</span>}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5L20 7"/></svg>
+          </Show>
+          {selected() ? 'Selected' : 'Select'}
+        </button>
+      </div>
+      {/* Inline speech progress bar */}
+      <Show when={speaking() || progress() > 0}>
+        <div style={{ height: '2px', background: 'var(--border-subtle)', overflow: 'hidden' }}>
+          <div style={{
+            height: '100%',
+            width: `${Math.round(progress() * 100)}%`,
+            background: props.color,
+            transition: 'width 160ms linear',
+          }} />
+        </div>
+      </Show>
     </div>
   );
 };
