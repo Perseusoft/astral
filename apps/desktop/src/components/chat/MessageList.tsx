@@ -16,9 +16,10 @@ const MessageList: Component = () => {
   });
 
   createEffect(() => {
-    // Access messages to track reactivity, then scroll
-    const _len = chatStore.messages.length;
-    scrollToBottom();
+    const msgs = chatStore.messages;
+    const _len = msgs.length;
+    const _last = msgs[msgs.length - 1]?.content;
+    queueMicrotask(scrollToBottom);
   });
 
   return (

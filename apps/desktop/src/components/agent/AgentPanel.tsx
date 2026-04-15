@@ -54,7 +54,14 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
 
   onCleanup(() => unlisteners.forEach((fn) => fn()));
 
-  createEffect(() => { const _len = chatStore.messages.length; if (scrollRef) scrollRef.scrollTop = scrollRef.scrollHeight; });
+  createEffect(() => {
+    const msgs = chatStore.messages;
+    const _len = msgs.length;
+    const _last = msgs[msgs.length - 1]?.content;
+    if (scrollRef) {
+      queueMicrotask(() => { if (scrollRef) scrollRef.scrollTop = scrollRef.scrollHeight; });
+    }
+  });
   createEffect(() => {
     const msgs = chatStore.messages;
     const last = msgs[msgs.length - 1];
