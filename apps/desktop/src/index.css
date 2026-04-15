@@ -125,6 +125,243 @@ body {
 .animate-ctx { animation: ctx-pulse 2s ease-in-out infinite; }
 .animate-fade-up { animation: fade-up 200ms ease forwards; opacity: 0; }
 
+/* Pulsing glow ring around the Astral icon when it wants attention. */
+@keyframes astral-icon-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.55), 0 0 0 0 rgba(255, 184, 77, 0.35);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(255, 122, 61, 0), 0 0 14px 4px rgba(255, 184, 77, 0.3);
+    transform: scale(1.08);
+  }
+}
+.astral-icon-pulse { animation: astral-icon-pulse 1.8s ease-in-out infinite; }
+
+/* Bouncing "tap me" hint bubble above the icon. */
+@keyframes astral-hint-bounce {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+
+/* ─── Input bar: default (desktop) sizing ───────────────────────────── */
+.astral-input-row {
+  height: 80px;
+  padding: 0 24px;
+}
+
+/* Keep the input text at 16px on touch devices to prevent iOS auto-zoom. */
+.astral-input-pill input {
+  font-size: 13px;
+}
+
+/* ─── Input bar: tablet tightening (≤768px) ─────────────────────────── */
+@media (max-width: 768px) {
+  .astral-input-row { padding: 0 12px; height: 72px; }
+  .astral-input-pill { gap: 6px !important; padding-left: 10px !important; }
+}
+
+/* ─── Chat sidebar + layout responsive ──────────────────────────────── */
+@media (max-width: 768px) {
+  /* Stack Canvas over Chat on phone/tablet — side-by-side 280px sidebar
+     doesn't work below ~768px. Canvas takes a capped height; chat takes
+     the rest of the viewport so the message stream is readable. */
+  .astral-main-split { flex-direction: column !important; }
+  .astral-canvas-wrap {
+    flex: 0 0 auto !important;
+    max-height: 40vh;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .astral-chat-panel {
+    width: 100% !important;
+    flex: 1 1 auto !important;
+    border-left: none !important;
+    border-top: none !important;
+  }
+}
+
+/* ─── Input bar: phone layout (≤480px) ──────────────────────────────── */
+@media (max-width: 480px) {
+  .astral-input-row { padding: 0 8px; height: 68px; }
+  .astral-input-pill {
+    max-width: 100% !important;
+    gap: 4px !important;
+    padding: 0 4px 0 6px !important;
+    height: 42px !important;
+  }
+  /* Input field — bump to 16px so iOS Safari doesn't auto-zoom on focus */
+  .astral-input-pill input { font-size: 16px !important; }
+  /* Pills: collapse to icon+chevron only (hide the text label) */
+  .pill-label { display: none !important; }
+  .astral-input-pill > div > button {
+    height: 28px !important;
+    padding: 0 6px !important;
+    gap: 3px !important;
+  }
+  /* Send button: bigger thumb target on phone */
+  .astral-input-pill button[title^="Send"] {
+    width: 38px !important;
+    height: 38px !important;
+  }
+}
+
+/* ─── Chat panel: mobile touch scroll fix + resizable desktop handle ── */
+.astral-chat-panel .astral-chat-messages {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+/* Resize handle — always-visible grip dots + wide hit zone so users
+   can find it without hovering. Turns orange on hover/drag. */
+.astral-chat-resize-handle {
+  position: absolute;
+  left: -5px;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: ew-resize;
+  z-index: 10;
+  user-select: none;
+  background: transparent;
+  transition: background 160ms ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* The vertical rail (visible by default) */
+.astral-chat-resize-handle::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 48px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: all 180ms ease;
+}
+/* Grip dots stacked vertically in the middle (always visible) */
+.astral-chat-resize-handle::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 28px;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.55) 1px, transparent 1.5px);
+  background-size: 4px 6px;
+  background-repeat: repeat-y;
+  background-position: center;
+  border-radius: 2px;
+  transition: opacity 180ms ease;
+  opacity: 0.7;
+}
+.astral-chat-resize-handle:hover,
+.astral-chat-resize-handle.dragging {
+  background: rgba(255, 122, 61, 0.12);
+}
+.astral-chat-resize-handle:hover::before,
+.astral-chat-resize-handle.dragging::before {
+  background: var(--accent);
+  height: 60px;
+  box-shadow: 0 0 12px rgba(255, 122, 61, 0.4);
+}
+.astral-chat-resize-handle:hover::after,
+.astral-chat-resize-handle.dragging::after {
+  opacity: 0;
+}
+
+/* Handle is mouse-only; on phone/tablet the chat stacks vertically, so
+   horizontal resize doesn't make sense. */
+@media (max-width: 768px) {
+  .astral-chat-resize-handle { display: none !important; }
+}
+
+/* ─── Canvas + floating panels responsive ───────────────────────────── */
+@media (max-width: 768px) {
+  /* Canvas swaps from "free-floating window system" → scrollable stack. */
+  .astral-canvas {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding: 8px !important;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  /* Every rendered UADP panel goes full-width, auto-height, and flows
+     in document order — no more absolute positioning on a too-small
+     viewport. Drag/resize handles stay out of the way. */
+  .astral-floating-panel {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: 420px !important;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35) !important;
+  }
+}
+
+/* ─── Floating Chat bubble (FAB) ────────────────────────────────────── */
+.astral-chat-fab {
+  position: fixed;
+  right: 18px;
+  bottom: 100px;
+  width: 52px;
+  height: 52px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #FF7A3D, #FFB84D);
+  color: #0a0a14;
+  cursor: pointer;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(255, 122, 61, 0.4), 0 0 0 4px rgba(255, 122, 61, 0.08);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+  animation: astral-fab-in 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.astral-chat-fab:hover {
+  transform: translateY(-2px) scale(1.04);
+  box-shadow: 0 12px 28px rgba(255, 122, 61, 0.5), 0 0 0 6px rgba(255, 122, 61, 0.1);
+}
+.astral-chat-fab:active {
+  transform: translateY(0) scale(0.96);
+}
+@keyframes astral-fab-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.8); }
+  to   { opacity: 1; transform: translateY(0)   scale(1); }
+}
+/* Unread indicator dot */
+.astral-chat-fab::after {
+  content: '';
+  position: absolute;
+  top: 8px; right: 10px;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #00C9DB;
+  border: 2px solid #0a0a14;
+  box-shadow: 0 0 0 0 rgba(0, 201, 219, 0.6);
+  animation: fab-pulse 2s ease-in-out infinite;
+}
+@keyframes fab-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 201, 219, 0.6); }
+  50%      { box-shadow: 0 0 0 6px rgba(0, 201, 219, 0); }
+}
+@media (max-width: 480px) {
+  .astral-chat-fab {
+    right: 14px;
+    bottom: 84px;
+    width: 48px;
+    height: 48px;
+  }
+}
+
 /* Panel & card entrance */
 @keyframes slide-in-right {
   from { opacity: 0; transform: translateX(20px); }

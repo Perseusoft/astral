@@ -54,9 +54,7 @@ function createDataStore() {
   });
 
   function addRawData(serviceId: string, data: unknown, hints?: RenderHints) {
-    console.log(`[dataStore] addRawData called: svc=${serviceId} dataType=${typeof data} keys=${data && typeof data === 'object' ? Object.keys(data as any).join(',') : 'n/a'}`);
     const items = extractItems(serviceId, data);
-    console.log(`[dataStore] extracted ${items.length} items, types: ${items.slice(0,3).map(i => i.uadpType).join(', ')}`);
     if (items.length === 0) return;
 
     const renderHints: RenderHints = hints || {};

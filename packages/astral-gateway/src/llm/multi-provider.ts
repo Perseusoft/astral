@@ -1,20 +1,23 @@
 /**
- * Multi-provider LLM client — routes to Claude, NVIDIA, OpenAI-compat based on config.
- * All API keys stay server-side. Clients never see them.
+ * Universal LLM completion helper used by /v1/llm.
+ *
+ * All requests go through the shared provider chain (Gemini → NVIDIA → …)
+ * configured via LLM_PROVIDER_CHAIN. API keys never leave the gateway.
  */
 
 import { config } from "../config.js";
+import { callChatCompletion, describeChain } from "./providers.js";
 
 export interface LlmRequest {
   system: string;
   user: string;
   max_tokens?: number;
   temperature?: number;
-  /** Optional: override provider for this call */
-  provider?: "anthropic" | "openai-compat";
-  /** Optional: override model */
+  /** Optional: force a specific provider id (must be in the configured chain). */
+  provider?: string;
+  /** Optional: override model for this call. */
   model?: string;
-  /** Optional: tools for tool_use (Anthropic web_search, etc.) */
+  /** Optional: tools for tool_use / function calling. */
   tools?: any[];
 }
 
@@ -28,174 +31,70 @@ export interface LlmResponse {
     total_tokens: number;
     cost_usd: number;
   };
-  /** Raw content blocks (for web search results, tool calls, etc.) */
   raw_blocks?: any[];
 }
 
-// Pricing per million tokens
+/** Rough pricing table ($/M tokens). Unknowns fall back to 0. */
 const PRICING: Record<string, [number, number]> = {
-  "claude-haiku-4-5": [0.80, 4.00],
-  "claude-sonnet-4-6": [3.00, 15.00],
-  "claude-opus-4-6": [15.00, 75.00],
-  // Defaults for unknown models
-  "default-anthropic": [1.00, 5.00],
-  "default-openai": [0.50, 2.00],
+  // Gemini free tier — nominal 0 cost
+  "gemini-2.0-flash": [0, 0],
+  "gemini-2.5-flash": [0, 0],
+  "gemini-1.5-flash": [0, 0],
+  // NVIDIA NIM (hosted) — free for developers, priced $0 here
+  "qwen/qwen2.5-coder-32b-instruct": [0, 0],
+  "meta/llama-3.3-70b-instruct": [0, 0],
+  "moonshotai/kimi-k2-instruct": [0, 0],
+  // Anthropic
+  "claude-haiku-4-5": [0.8, 4.0],
+  "claude-sonnet-4-6": [3.0, 15.0],
+  "claude-opus-4-6": [15.0, 75.0],
 };
 
-function computeCost(model: string, provider: string, input: number, output: number): number {
-  const key = PRICING[model] ? model : provider === "anthropic" ? "default-anthropic" : "default-openai";
-  const [inputRate, outputRate] = PRICING[key] || [0.50, 2.00];
-  return (input * inputRate / 1_000_000) + (output * outputRate / 1_000_000);
+function computeCost(model: string, input: number, output: number): number {
+  const [inR, outR] = PRICING[model] ?? [0, 0];
+  return (input * inR + output * outR) / 1_000_000;
 }
 
-/**
- * Detect provider from config or explicit request.
- */
-function resolveProvider(req: LlmRequest): "anthropic" | "openai-compat" {
-  if (req.provider) return req.provider;
-  const anthropicKey = process.env.ANTHROPIC_API_KEY || "";
-  if (anthropicKey && anthropicKey.startsWith("sk-ant-")) return "anthropic";
-  return "openai-compat";
-}
-
-/**
- * Call Anthropic Messages API.
- */
-async function callAnthropic(req: LlmRequest): Promise<LlmResponse> {
-  const apiKey = process.env.ANTHROPIC_API_KEY!;
-  const model = req.model || process.env.CLAUDE_MODEL || "claude-haiku-4-5";
-
-  const body: any = {
-    model,
-    max_tokens: req.max_tokens ?? config.llm.maxTokens,
-    system: req.system,
-    messages: [{ role: "user", content: req.user }],
-  };
-
-  if (req.tools && req.tools.length > 0) {
-    body.tools = req.tools;
-  }
-
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-
-  const data = await res.json() as any;
-
-  if (data.error) {
-    throw new Error(`Anthropic error: ${data.error.message}`);
-  }
-
-  // Extract text from content blocks
-  let content = "";
-  const rawBlocks: any[] = [];
-  if (Array.isArray(data.content)) {
-    for (const block of data.content) {
-      if (block.type === "text") content += block.text;
-      rawBlocks.push(block);
-    }
-  }
-
-  const inputTokens = data.usage?.input_tokens ?? 0;
-  const outputTokens = data.usage?.output_tokens ?? 0;
-
-  return {
-    content,
-    model: data.model ?? model,
-    provider: "anthropic",
-    usage: {
-      prompt_tokens: inputTokens,
-      completion_tokens: outputTokens,
-      total_tokens: inputTokens + outputTokens,
-      cost_usd: computeCost(model, "anthropic", inputTokens, outputTokens),
-    },
-    raw_blocks: rawBlocks.length > 1 ? rawBlocks : undefined,
-  };
-}
-
-/**
- * Call OpenAI-compatible API (NVIDIA NIM, Mistral, Gemini, etc.)
- */
-async function callOpenAICompat(req: LlmRequest): Promise<LlmResponse> {
-  const model = req.model || config.llm.model;
-  const endpoint = config.llm.endpoint;
-  const apiKey = config.llm.apiKey;
-
-  const body = {
-    model,
-    messages: [
-      { role: "system", content: req.system },
-      { role: "user", content: req.user },
-    ],
-    max_tokens: req.max_tokens ?? config.llm.maxTokens,
-    temperature: req.temperature ?? config.llm.temperature,
-  };
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-  };
-
-  const res = await fetch(`${endpoint}/chat/completions`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
-
-  const data = await res.json() as any;
-  const content = data.choices?.[0]?.message?.content ?? "";
-  const inputTokens = data.usage?.prompt_tokens ?? 0;
-  const outputTokens = data.usage?.completion_tokens ?? 0;
-
-  return {
-    content,
-    model: data.model ?? model,
-    provider: "openai-compat",
-    usage: {
-      prompt_tokens: inputTokens,
-      completion_tokens: outputTokens,
-      total_tokens: inputTokens + outputTokens,
-      cost_usd: computeCost(model, "openai-compat", inputTokens, outputTokens),
-    },
-  };
-}
-
-/**
- * Universal LLM call — routes to the right provider.
- */
 export async function llmComplete(req: LlmRequest): Promise<LlmResponse> {
-  const provider = resolveProvider(req);
+  const { raw, provider, model } = await callChatCompletion(
+    config.providers,
+    {
+      messages: [
+        { role: "system", content: req.system },
+        { role: "user", content: req.user },
+      ],
+      max_tokens: req.max_tokens ?? config.llm.maxTokens,
+      temperature: req.temperature ?? config.llm.temperature,
+      tools: req.tools,
+      model: req.model,
+    },
+    { forceProvider: req.provider }
+  );
 
-  if (provider === "anthropic") {
-    return callAnthropic(req);
-  }
-  return callOpenAICompat(req);
+  const choice = raw.choices?.[0];
+  const content = choice?.message?.content ?? "";
+  const inTok = raw.usage?.prompt_tokens ?? 0;
+  const outTok = raw.usage?.completion_tokens ?? 0;
+
+  return {
+    content,
+    model,
+    provider,
+    usage: {
+      prompt_tokens: inTok,
+      completion_tokens: outTok,
+      total_tokens: inTok + outTok,
+      cost_usd: computeCost(model, inTok, outTok),
+    },
+    raw_blocks: choice?.message?.tool_calls ? choice.message.tool_calls : undefined,
+  };
 }
 
 /**
- * Get available providers and their status.
+ * Public chain description — safe to expose (never includes API keys).
  */
 export function getProviders() {
-  const anthropicKey = process.env.ANTHROPIC_API_KEY || "";
-  const nvidiaKey = config.llm.apiKey || "";
-
   return {
-    anthropic: {
-      available: !!anthropicKey && anthropicKey.startsWith("sk-ant-"),
-      model: process.env.CLAUDE_MODEL || "claude-haiku-4-5",
-    },
-    "openai-compat": {
-      available: !!nvidiaKey,
-      endpoint: config.llm.endpoint,
-      model: config.llm.model,
-    },
+    chain: describeChain(config.providers),
   };
 }

@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "test:e2e": "bun run tests/e2e-providers.ts"
   },
   "dependencies": {
     "@astral/uadp-core": "workspace:*",

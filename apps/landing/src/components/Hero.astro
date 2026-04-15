@@ -47,7 +47,12 @@
     <!-- Description -->
     <p class="hero-enter hero-enter-delay-3 mx-auto mt-8 max-w-2xl text-lg leading-relaxed text-gray-400">
       Astral replaces traditional web browsing with intelligent agents that access your data through
-      <strong class="text-[#FFB84D] font-medium">UADP</strong> (Universal Agentic Data Protocol).
+      <a
+        href="https://github.com/joseespana/uadp-protocol"
+        target="_blank"
+        rel="noopener"
+        class="text-[#FFB84D] font-medium underline decoration-dotted decoration-[#FFB84D]/40 underline-offset-4 hover:text-[#FF7A3D] hover:decoration-[#FF7A3D] transition"
+      ><strong>UADP</strong></a> (Universal Agentic Data Protocol).
       No more tabs, no more forms &mdash; just tell your agent what you need.
     </p>
 
@@ -58,23 +63,32 @@
     <!-- CTAs -->
     <div class="hero-enter hero-enter-delay-4 mt-10 flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
       <a
-        href="#download"
+        href="/playground"
         class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 20 20" fill="currentColor">
-          <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" />
-        </svg>
-        Download Astral
-      </a>
-      <a
-        href="/playground"
-        class="group inline-flex items-center gap-2 rounded-xl border border-[#00C9DB]/25 bg-[#00C9DB]/5 px-8 py-3.5 text-base font-semibold text-[#00C9DB] transition-all duration-300 hover:bg-[#00C9DB]/10 hover:border-[#00C9DB]/40 hover:scale-[1.03] hover:-translate-y-0.5"
-      >
-        Try Playground
+        Try the Playground
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
           <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
         </svg>
       </a>
+      <a
+        href="#features"
+        class="group inline-flex items-center gap-2 rounded-xl border border-[#00C9DB]/25 bg-[#00C9DB]/5 px-8 py-3.5 text-base font-semibold text-[#00C9DB] transition-all duration-300 hover:bg-[#00C9DB]/10 hover:border-[#00C9DB]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+      >
+        Explore Features
+      </a>
+    </div>
+
+    <!-- Installers coming soon -->
+    <div class="hero-enter hero-enter-delay-4 mt-8 flex flex-wrap items-center justify-center gap-3 text-xs text-gray-500">
+      <span class="inline-flex items-center gap-2 rounded-full border border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5">
+        <span class="relative flex h-1.5 w-1.5">
+          <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#FFB84D] opacity-60"></span>
+          <span class="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#FFB84D]"></span>
+        </span>
+        <span>Desktop installers (macOS · Windows · Linux)</span>
+        <span class="font-semibold text-[#FFB84D]">coming soon</span>
+      </span>
     </div>
   </div>
 </section>

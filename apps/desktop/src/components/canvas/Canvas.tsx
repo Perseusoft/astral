@@ -7,7 +7,7 @@ const Canvas: Component = () => {
   const hasPanels = () => dataStore.panels.length > 0;
 
   return (
-    <div style={{
+    <div class="astral-canvas" style={{
       position: 'relative',
       width: '100%',
       height: '100%',

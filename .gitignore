@@ -19,7 +19,11 @@ Thumbs.db
 
 # Environment
 .env
-.env.local
+.env.*
+!.env.example
+
+# External reference repos (not part of this codebase)
+ref/
 
 # Tauri
 apps/desktop/src-tauri/target/

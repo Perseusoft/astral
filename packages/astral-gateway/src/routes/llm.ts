@@ -14,8 +14,19 @@
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
 
-const GATEWAY_API_KEY = process.env.GATEWAY_API_KEY || "";
+const GATEWAY_API_KEY = process.env.GATEWAY_API_KEY ?? "";
+if (!GATEWAY_API_KEY || GATEWAY_API_KEY.length < 32) {
+  throw new Error("GATEWAY_API_KEY must be set and be at least 32 characters");
+}
 const MAX_AGE_MS = 30_000; // Signatures valid for 30 seconds
+
+/** Constant-time hex string comparison to prevent timing attacks. */
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 /** Compute HMAC-SHA256 hex digest. */
 async function hmacSign(key: string, message: string): Promise<string> {
@@ -29,8 +40,6 @@ async function hmacSign(key: string, message: string): Promise<string> {
 
 /** Validate the X-Gateway-Sig header. Format: <unix_ms>.<hmac_hex> */
 async function validateSignature(headers: Record<string, string | undefined>): Promise<void> {
-  if (!GATEWAY_API_KEY) return; // No key = dev mode, open
-
   const sig = headers["x-gateway-sig"];
   if (!sig) {
     throw Object.assign(new Error("Unauthorized — missing X-Gateway-Sig"), { status: 401 });
@@ -50,9 +59,9 @@ async function validateSignature(headers: Record<string, string | undefined>): P
     throw Object.assign(new Error("Unauthorized — signature expired"), { status: 401 });
   }
 
-  // Verify HMAC
+  // Verify HMAC (timing-safe)
   const expectedHmac = await hmacSign(GATEWAY_API_KEY, timestamp);
-  if (clientHmac !== expectedHmac) {
+  if (!timingSafeEqualHex(clientHmac, expectedHmac)) {
     throw Object.assign(new Error("Unauthorized — invalid signature"), { status: 401 });
   }
 }
@@ -62,7 +71,7 @@ const llmBody = t.Object({
   user: t.String({ minLength: 1, maxLength: 16000 }),
   max_tokens: t.Optional(t.Number({ minimum: 1, maximum: 4096 })),
   temperature: t.Optional(t.Number({ minimum: 0, maximum: 2 })),
-  provider: t.Optional(t.Union([t.Literal("anthropic"), t.Literal("openai-compat")])),
+  provider: t.Optional(t.String({ maxLength: 32 })),
   model: t.Optional(t.String()),
   tools: t.Optional(t.Array(t.Any())),
 });
@@ -80,7 +89,7 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
         user: body.user,
         max_tokens: body.max_tokens,
         temperature: body.temperature,
-        provider: body.provider as any,
+        provider: body.provider,
         model: body.model,
         tools: body.tools,
       });
@@ -96,5 +105,8 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
     { body: llmBody }
   )
 
-  // ─── Provider info (public, no secrets) ────────────────────────────────
-  .get("/llm/providers", () => getProviders());
+  // ─── Provider info (gated behind HMAC — not strictly secret but no need to advertise) ──
+  .get("/llm/providers", async ({ headers }) => {
+    await validateSignature(headers as Record<string, string | undefined>);
+    return getProviders();
+  });

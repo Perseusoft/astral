@@ -1,12 +1,42 @@
-import { type Component, Show, createSignal, onMount, onCleanup } from 'solid-js';
+import { type Component, Show, For, createSignal, onMount, onCleanup } from 'solid-js';
 import { t } from '../../i18n';
 import { theme, toggleTheme } from '../../store/theme';
-import { searchMode, toggleMode } from '../../store/search-mode';
 import { agentStatus } from '../../store/agent-status';
 import { cartStore } from '../../store/cart';
 import { dataStore } from '../../store/data';
 import { welcomeStore } from '../../store/welcome';
+import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { notifOpen, setNotifOpen } from '../../App';
+
+const GATEWAY_URL =
+  (import.meta as any).env?.VITE_GATEWAY_URL ||
+  (typeof window !== 'undefined' && window.location.hostname === 'localhost'
+    ? 'http://localhost:4030'
+    : 'https://astral-gateway.perseusoft.tech');
+
+interface GatewayProvider {
+  id: string;
+  model?: string;
+  cooldown?: boolean;
+  cooldown_ms?: number;
+}
+
+// Friendly labels for the public provider ids returned by the gateway.
+const MODEL_LABELS: Record<string, string> = {
+  gemini:   'Gemini',
+  qwen:     'Qwen',
+  llama:    'Llama',
+  gptoss:   'GPT-OSS',
+  nemotron: 'Nemotron',
+  deepseek: 'DeepSeek',
+  turbo:    'Local',   // legacy alias
+  openai:   'OpenAI',
+  groq:     'Groq',
+};
+
+function labelFor(id: string): string {
+  return MODEL_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
 
 interface Props {
   chatHidden: boolean;
@@ -30,6 +60,8 @@ interface NowPlaying {
 const Topbar: Component<Props> = (props) => {
   const isActive = () => agentStatus.status !== 'idle';
   const [np, setNp] = createSignal<NowPlaying | null>(null);
+  const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
+  const [pickerOpen, setPickerOpen] = createSignal(false);
 
   const updateNp = () => setNp((window as any).__astral_now_playing || null);
 
@@ -37,11 +69,36 @@ const Topbar: Component<Props> = (props) => {
     window.addEventListener('astral:nowplaying', updateNp);
     // Poll for elapsed updates
     const interval = setInterval(updateNp, 1000);
+
+    // Load available models (aliased — never exposes internal provider names)
+    const loadProviders = () => {
+      fetch(`${GATEWAY_URL}/v1/chat/providers`)
+        .then((r) => r.json())
+        .then((data: { providers: GatewayProvider[] }) => setProviders(data.providers ?? []))
+        .catch(() => setProviders([]));
+    };
+    loadProviders();
+    // Refresh every 15s so cooldown badges clear themselves after recovery.
+    const refresh = setInterval(loadProviders, 15_000);
+
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('[data-model-picker]')) setPickerOpen(false);
+    };
+    document.addEventListener('click', onDocClick);
+
     onCleanup(() => {
       window.removeEventListener('astral:nowplaying', updateNp);
       clearInterval(interval);
+      clearInterval(refresh);
+      document.removeEventListener('click', onDocClick);
     });
   });
+
+  const currentLabel = () => {
+    const choice = modelChoice();
+    return choice ? labelFor(choice) : 'Auto';
+  };
 
   return (
     <div style={{
@@ -196,15 +253,8 @@ const Topbar: Component<Props> = (props) => {
 
       {/* Right: chat toggle + cart + theme toggle + settings */}
       <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
-        {/* Show chat button (only when hidden) */}
-        <Show when={props.chatHidden}>
-          <button class="icon-btn" onClick={props.onShowChat} title="Show chat"
-            style={{ background: 'rgba(255,122,61,0.1)', border: '1px solid rgba(255,122,61,0.2)', color: 'var(--accent)' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-            </svg>
-          </button>
-        </Show>
+        {/* Show-chat moved to a floating bubble (FAB) in App.tsx so the
+            topbar stays clean when the sidebar is collapsed. */}
 
         {/* Cart button */}
         <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={`Cart (${cartStore.count})`}
@@ -251,34 +301,8 @@ const Topbar: Component<Props> = (props) => {
           {theme() === 'dark' ? '☀' : '☾'}
         </button>
 
-        {/* Search mode toggle: UADP vs Web */}
-        <button
-          class="icon-btn"
-          onClick={toggleMode}
-          title={searchMode() === 'uadp' ? 'UADP Mode' : 'Web Mode'}
-          style={searchMode() === 'uadp'
-            ? { background: 'rgba(255,122,61,0.15)', border: '1px solid rgba(255,122,61,0.3)', color: 'var(--accent)' }
-            : { background: 'rgba(0,201,219,0.12)', border: '1px solid rgba(0,201,219,0.25)', color: '#00C9DB' }
-          }
-        >
-          {searchMode() === 'uadp'
-            ? (
-              /* UADP mode: simplified Astral triangular protocol icon */
-              <svg width="14" height="14" viewBox="0 0 64 64" fill="none">
-                <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="currentColor" />
-                <ellipse cx="32" cy="45" rx="4" ry="4" fill="currentColor" opacity="0.7" />
-              </svg>
-            )
-            : (
-              /* Web mode: globe icon */
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M2 12h20" />
-                <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
-              </svg>
-            )
-          }
-        </button>
+        {/* Search mode toggle moved to InputBar (next to send button) with
+            a clearer segmented control + help popover. */}
 
         {/* Help / Guide button */}
         <button class="icon-btn" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')}
@@ -290,10 +314,123 @@ const Topbar: Component<Props> = (props) => {
           </svg>
         </button>
 
-        {/* Settings */}
-        <button class="icon-btn" title="Settings">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3" /><path d="M12.22 2h-.44a2 2 0 00-2 2v.18a2 2 0 01-1 1.73l-.43.25a2 2 0 01-2 0l-.15-.08a2 2 0 00-2.73.73l-.22.38a2 2 0 00.73 2.73l.15.1a2 2 0 011 1.72v.51a2 2 0 01-1 1.74l-.15.09a2 2 0 00-.73 2.73l.22.38a2 2 0 002.73.73l.15-.08a2 2 0 012 0l.43.25a2 2 0 011 1.73V20a2 2 0 002 2h.44a2 2 0 002-2v-.18a2 2 0 011-1.73l.43-.25a2 2 0 012 0l.15.08a2 2 0 002.73-.73l.22-.39a2 2 0 00-.73-2.73l-.15-.08a2 2 0 01-1-1.74v-.5a2 2 0 011-1.74l.15-.09a2 2 0 00.73-2.73l-.22-.38a2 2 0 00-2.73-.73l-.15.08a2 2 0 01-2 0l-.43-.25a2 2 0 01-1-1.73V4a2 2 0 00-2-2z" /></svg>
-        </button>
+        {/* Model picker moved to InputBar (inline with the Astral logo),
+            matching the UX of other chat clients like Claude / ChatGPT. */}
+        <Show when={false}>
+        <div data-model-picker style={{ position: 'relative' }}>
+            <button
+              class="icon-btn"
+              title={`Model: ${currentLabel()}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPickerOpen(!pickerOpen());
+              }}
+              style={{
+                "min-width": '64px',
+                padding: '0 10px',
+                "font-size": '11px',
+                "font-weight": '600',
+                "letter-spacing": '0.02em',
+                display: 'flex',
+                "align-items": 'center',
+                gap: '6px',
+                color: modelChoice() ? 'var(--accent)' : 'var(--text-muted)',
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                <path d="M2 17l10 5 10-5" />
+                <path d="M2 12l10 5 10-5" />
+              </svg>
+              <span>{currentLabel()}</span>
+            </button>
+
+            <Show when={pickerOpen()}>
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: '0',
+                  "min-width": '160px',
+                  background: 'var(--bg-elevated, #1a1525)',
+                  border: '1px solid var(--border-subtle)',
+                  "border-radius": '10px',
+                  "box-shadow": '0 10px 30px rgba(0,0,0,0.35)',
+                  padding: '6px',
+                  "z-index": '100',
+                  display: 'flex',
+                  "flex-direction": 'column',
+                  gap: '2px',
+                }}
+              >
+                <button
+                  onClick={() => { setModelChoice(''); setPickerOpen(false); }}
+                  style={{
+                    display: 'flex', "align-items": 'center', "justify-content": 'space-between',
+                    padding: '8px 10px', "border-radius": '6px', border: 'none',
+                    background: modelChoice() === '' ? 'rgba(255,122,61,0.12)' : 'transparent',
+                    color: modelChoice() === '' ? 'var(--accent)' : 'var(--text-primary)',
+                    "font-size": '12px', "font-weight": '500', cursor: 'pointer',
+                    "text-align": 'left',
+                  }}
+                >
+                  <span>Auto</span>
+                  <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>fallback</span>
+                </button>
+
+                <For each={providers()}>
+                  {(p) => {
+                    const isHot = () => !!p.cooldown;
+                    const isSelected = () => modelChoice() === p.id;
+                    return (
+                      <button
+                        onClick={() => {
+                          // Allow selecting even if in cooldown — maybe the user
+                          // wants to retry manually. The gateway will surface
+                          // the provider's real error if still 429.
+                          setModelChoice(p.id);
+                          setPickerOpen(false);
+                        }}
+                        style={{
+                          display: 'flex', "align-items": 'center', "justify-content": 'space-between',
+                          padding: '8px 10px', "border-radius": '6px', border: 'none',
+                          background: isSelected() ? 'rgba(255,122,61,0.12)' : 'transparent',
+                          color: isSelected()
+                            ? 'var(--accent)'
+                            : isHot() ? 'var(--text-muted)' : 'var(--text-primary)',
+                          "font-size": '12px', "font-weight": '500', cursor: 'pointer',
+                          "text-align": 'left',
+                          opacity: isHot() ? '0.65' : '1',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', "align-items": 'center', gap: '6px' }}>
+                          <span>{labelFor(p.id)}</span>
+                          <Show when={isHot()}>
+                            <span style={{
+                              "font-size": '9px', "font-weight": '700',
+                              "letter-spacing": '0.04em', "text-transform": 'uppercase',
+                              padding: '1px 5px', "border-radius": '4px',
+                              background: 'rgba(226,75,74,0.15)',
+                              color: '#e2555a',
+                              border: '1px solid rgba(226,75,74,0.3)',
+                            }}>
+                              Quota out
+                            </span>
+                          </Show>
+                        </span>
+                        <Show when={isSelected()}>
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <path d="M20 6L9 17l-5-5" />
+                          </svg>
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </Show>
       </div>
     </div>
   );

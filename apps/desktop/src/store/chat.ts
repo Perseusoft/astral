@@ -6,6 +6,8 @@ export interface TokenUsage {
   total_tokens: number;
   cost_usd?: number;
   model?: string;
+  /** Public-aliased provider id from the gateway (e.g. "gemini", "turbo"). */
+  provider?: string;
   services_called?: string[];
   search_mode?: 'uadp' | 'web';
   response_time_ms?: number;

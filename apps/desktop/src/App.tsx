@@ -31,9 +31,9 @@ const App: Component = () => {
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 
-      {/* Middle: Canvas + Chat sidebar */}
-      <div style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>
-        <div style={{ flex: '1', "min-width": '0', overflow: 'auto' }}>
+      {/* Middle: Canvas + Chat sidebar — row on desktop, column on mobile */}
+      <div class="astral-main-split" style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>
+        <div class="astral-canvas-wrap" style={{ flex: '1', "min-width": '0', overflow: 'auto' }}>
           <Canvas />
         </div>
         <Show when={chatMode() === 'sidebar'}>
@@ -43,6 +43,21 @@ const App: Component = () => {
 
       {/* Input Bar — fixed bottom */}
       <InputBar />
+
+      {/* Floating chat bubble — surfaces when the sidebar is hidden.
+          Sits above the input bar so it's always a thumb away. */}
+      <Show when={chatMode() === 'hidden'}>
+        <button
+          class="astral-chat-fab"
+          onClick={() => setChatMode('sidebar')}
+          aria-label="Open chat"
+          title="Open chat"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+          </svg>
+        </button>
+      </Show>
 
       {/* Welcome dialog — shown on first launch */}
       <WelcomeDialog />

@@ -36,7 +36,6 @@ export interface ServiceResult {
 
 async function tryFetch(url: string): Promise<any | null> {
   try {
-    console.log(`[executor] trying: ${url}`);
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${process.env.UADP_DEV_TOKEN ?? "dev-token"}` },
       signal: AbortSignal.timeout(5000),
@@ -51,8 +50,6 @@ async function tryFetch(url: string): Promise<any | null> {
       || data?.restaurants?.length > 0
       || data?.tracks?.length > 0;
     if (hasData) {
-      const count = data.items?.length ?? data.accounts?.length ?? data.total ?? '?';
-      console.log(`[executor] ✓ ${url} → ${count} results`);
       return data;
     }
     return null;

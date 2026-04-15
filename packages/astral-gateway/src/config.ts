@@ -1,5 +1,7 @@
 /** Gateway configuration loaded from environment variables. */
 
+import { loadProviderChain, type ProviderConfig } from "./llm/providers.js";
+
 // --- Validate critical env vars before building the config object ---
 
 const port = parseInt(process.env.GATEWAY_PORT ?? "4030", 10);
@@ -11,19 +13,32 @@ if (isNaN(temperature)) throw new Error("GATEWAY_LLM_TEMPERATURE must be a numbe
 const maxTokens = parseInt(process.env.GATEWAY_LLM_MAX_TOKENS ?? "2000", 10);
 if (isNaN(maxTokens)) throw new Error("GATEWAY_LLM_MAX_TOKENS must be a number");
 
-const jwtSecret = process.env.JWT_SECRET ?? "dev-secret-change-in-production-minimum-32-chars!!";
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === "production") {
-  throw new Error("JWT_SECRET must be set in production");
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret || jwtSecret.length < 32) {
+  throw new Error("JWT_SECRET must be set and be at least 32 characters");
+}
+
+/** Ordered list of LLM providers. First one is tried first. */
+const providerChain: ProviderConfig[] = loadProviderChain();
+
+if (providerChain.length === 0 && process.env.NODE_ENV === "production") {
+  throw new Error(
+    "No LLM providers configured. Set LLM_PROVIDER_CHAIN (e.g. 'gemini,nvidia') and the matching LLM_<ID>_API_KEY vars."
+  );
 }
 
 export const config = {
   port,
 
-  /** LLM provider settings. */
+  /** LLM provider chain (Gemini → NVIDIA → …). Evaluated in order with fallback. */
+  providers: providerChain,
+
+  /** Shared LLM request defaults. */
   llm: {
-    endpoint: process.env.GATEWAY_LLM_ENDPOINT ?? "https://integrate.api.nvidia.com/v1",
-    model: process.env.GATEWAY_LLM_MODEL ?? "meta/llama-3.3-70b-instruct",
-    apiKey: process.env.GATEWAY_LLM_API_KEY ?? "",
+    /** First provider in the chain — used as the "default" for logs/back-compat. */
+    endpoint: providerChain[0]?.endpoint ?? "",
+    model: providerChain[0]?.model ?? "",
+    apiKey: providerChain[0]?.apiKey ?? "",
     maxTokens,
     /** Lower default (0.3) improves tool-calling reliability vs the old 0.7. */
     temperature,
@@ -41,9 +56,15 @@ export const config = {
   /** UADP services base URL. */
   uadpBaseUrl: process.env.UADP_BASE_URL ?? "https://uadp.perseusoft.tech",
 
-  /** CORS allowed origins. Tauri apps use tauri://localhost or https://tauri.localhost */
-  allowedOrigins: (process.env.GATEWAY_ALLOWED_ORIGINS ?? "http://localhost:1420,http://localhost:4321")
-    .split(",")
-    .map((o) => o.trim())
-    .concat(["tauri://localhost", "https://tauri.localhost"]),
+  /** CORS allowed origins. Tauri origins are only appended outside production. */
+  allowedOrigins: (() => {
+    const base = (process.env.GATEWAY_ALLOWED_ORIGINS ?? "http://localhost:1420,http://localhost:4321")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean);
+    if (process.env.NODE_ENV !== "production") {
+      base.push("tauri://localhost", "https://tauri.localhost");
+    }
+    return base;
+  })(),
 } as const;

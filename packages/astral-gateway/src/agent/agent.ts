@@ -5,8 +5,8 @@
 
 import { config } from "../config.js";
 import { getSystemPrompt } from "../llm/system-prompt.js";
-import { llmHeaders, llmUrl } from "../llm/client.js";
-import { buildTools } from "./tools.js";
+import { callChatCompletion, expectedProviderId } from "../llm/providers.js";
+import { buildTools, hasDataIntent } from "./tools.js";
 import { executeToolCall, type ServiceResult } from "./executor.js";
 import { executeWebSearch } from "./web-executor.js";
 
@@ -18,12 +18,14 @@ export interface AgentMessage {
 export interface AgentResponse {
   /** The assistant's text response. */
   content: string;
-  /** Model used. */
+  /** Model used (as reported by the provider). */
   model: string;
+  /** Which provider served the final response (gemini, nvidia, …). */
+  provider: string;
   /** Data fetched from UADP services (decided by the LLM). */
   data: ServiceResult[];
-  /** Token usage. */
-  usage: { prompt_tokens: number; completion_tokens: number };
+  /** Token usage accumulated across the agent loop. */
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   /** Total wall-clock time for the agent loop in milliseconds. */
   response_time_ms: number;
 }
@@ -37,33 +39,61 @@ export interface AgentResponse {
  */
 export async function agentChat(
   messages: AgentMessage[],
-  mode: "uadp" | "web" = "uadp"
+  mode: "uadp" | "web" = "uadp",
+  forceProvider?: string
 ): Promise<AgentResponse> {
   const startTime = Date.now();
-  const tools = buildTools(mode);
+
+  // Extract the latest user message for intent-aware tool filtering.
+  // This trims the ~5 KB of tool-definition prompt weight down to ~1 KB
+  // when the query clearly targets a single domain (videos, blogs, etc.).
+  const latestUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const tools = buildTools(mode, latestUser);
+  // Force tool use on the FIRST iteration when the user's message clearly
+  // has a data intent. Prevents smaller models (Qwen, sometimes Gemini)
+  // from dropping the tool call on follow-up turns just because there's
+  // prior conversation history.
+  const forceToolsFirstTurn = hasDataIntent(latestUser);
   const allData: ServiceResult[] = [];
+
+  // Pick the prompt variant that fits whichever provider is most likely to
+  // serve this request (Gemini gets strict single-service rules; Claude/others
+  // get the richer multi-service prompt).
+  const promptProvider = expectedProviderId(config.providers, forceProvider);
 
   // Build conversation with system prompt
   const conversation: any[] = [
-    { role: "system", content: getSystemPrompt(mode) },
+    { role: "system", content: getSystemPrompt(mode, promptProvider) },
     ...messages.filter((m) => m.role !== "system" as any),
   ];
 
-  let totalUsage = { prompt_tokens: 0, completion_tokens: 0 };
+  let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  let lastProvider = "";
+  let lastModel = "";
 
   // Agentic loop — keeps calling LLM until no more tool calls
   const MAX_ITERATIONS = 8;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await callLLM(conversation, tools);
+    // On turn 1, force tool use when intent is clear. After that, let the
+    // model decide freely (it needs "auto" to produce the final text answer
+    // once tool results are back).
+    const toolChoice: "required" | "auto" = i === 0 && forceToolsFirstTurn ? "required" : "auto";
+    const { raw: response, provider, model } = await callLLM(conversation, tools, forceProvider, toolChoice);
+    lastProvider = provider;
+    lastModel = model;
     const choice = response.choices?.[0];
-    totalUsage.prompt_tokens += response.usage?.prompt_tokens ?? 0;
-    totalUsage.completion_tokens += response.usage?.completion_tokens ?? 0;
+    const inTok = response.usage?.prompt_tokens ?? 0;
+    const outTok = response.usage?.completion_tokens ?? 0;
+    totalUsage.prompt_tokens += inTok;
+    totalUsage.completion_tokens += outTok;
+    totalUsage.total_tokens += inTok + outTok;
 
     // No tool calls — we have the final response
     if (!choice?.message?.tool_calls || choice.message.tool_calls.length === 0) {
       return {
         content: choice?.message?.content ?? "Here are your results.",
-        model: response.model ?? config.llm.model,
+        model,
+        provider,
         data: allData,
         usage: totalUsage,
         response_time_ms: Date.now() - startTime,
@@ -72,8 +102,6 @@ export async function agentChat(
 
     // Execute all tool calls for this iteration in parallel
     const toolCalls = choice.message.tool_calls;
-    console.log(`[agent] iteration ${i + 1}: ${toolCalls.length} tool call(s):`,
-      toolCalls.map((tc: any) => tc.function.name));
 
     // Add assistant message with tool calls to conversation first
     conversation.push(choice.message);
@@ -85,12 +113,10 @@ export async function agentChat(
           ? JSON.parse(tc.function.arguments)
           : tc.function.arguments;
 
-        console.log(`[agent] → ${tc.function.name}(${JSON.stringify(args)})`);
         const result =
           tc.function.name === "web_search"
             ? await executeWebSearch(args.query as string)
             : await executeToolCall(tc.function.name, args);
-        console.log(`[agent] ← ${tc.function.name}: ${result.success ? `${result.data?.items?.length ?? "?"} items` : result.error}`);
 
         return { tc, result };
       })
@@ -116,72 +142,44 @@ export async function agentChat(
   }
 
   // Max iterations reached — get final response without tools
-  const finalResponse = await callLLM(conversation, []);
+  const { raw: finalResponse, provider: finalProvider, model: finalModel } = await callLLM(
+    conversation,
+    [],
+    forceProvider
+  );
   const finalChoice = finalResponse.choices?.[0];
-  totalUsage.prompt_tokens += finalResponse.usage?.prompt_tokens ?? 0;
-  totalUsage.completion_tokens += finalResponse.usage?.completion_tokens ?? 0;
+  const inTok = finalResponse.usage?.prompt_tokens ?? 0;
+  const outTok = finalResponse.usage?.completion_tokens ?? 0;
+  totalUsage.prompt_tokens += inTok;
+  totalUsage.completion_tokens += outTok;
+  totalUsage.total_tokens += inTok + outTok;
 
   return {
     content: finalChoice?.message?.content ?? "Here are your results.",
-    model: finalResponse.model ?? config.llm.model,
+    model: finalModel || lastModel,
+    provider: finalProvider || lastProvider,
     data: allData,
     usage: totalUsage,
     response_time_ms: Date.now() - startTime,
   };
 }
 
-/** Call the LLM API (OpenAI-compatible) with timeout and retry logic. */
-async function callLLM(messages: any[], tools: any[]): Promise<any> {
-  const body: any = {
-    model: config.llm.model,
-    messages,
-    max_tokens: config.llm.maxTokens,
-    temperature: config.llm.temperature,
-  };
-
-  if (tools.length > 0) {
-    body.tools = tools;
-    body.tool_choice = "auto";
-    body.parallel_tool_calls = true;
-  }
-
-  const maxRetries = 3;
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000); // 30s timeout
-
-    try {
-      const res = await fetch(llmUrl("/chat/completions"), {
-        method: "POST",
-        headers: llmHeaders(),
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      // Retry on 5xx errors (except on last attempt)
-      if (res.status >= 500 && attempt < maxRetries - 1) {
-        console.warn(`[agent] LLM returned ${res.status}, retrying (attempt ${attempt + 1}/${maxRetries})...`);
-        await new Promise<void>((r) => setTimeout(r, 1000 * (attempt + 1))); // exponential backoff
-        continue;
-      }
-
-      if (!res.ok) {
-        const text = await res.text();
-        if (res.status === 429) {
-          throw Object.assign(new Error("Rate limit reached. Please wait a moment and try again."), { status: 429 });
-        }
-        throw new Error(`LLM error (${res.status}): ${text}`);
-      }
-
-      return res.json();
-    } catch (err: any) {
-      if (err.name === "AbortError" && attempt < maxRetries - 1) {
-        console.warn(`[agent] LLM request timed out, retrying (attempt ${attempt + 1}/${maxRetries})...`);
-        continue;
-      }
-      throw err;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
+/** Call the LLM via the provider chain. Optional forceProvider pins one id. */
+async function callLLM(
+  messages: any[],
+  tools: any[],
+  forceProvider?: string,
+  toolChoice: "auto" | "required" | "none" = "auto"
+) {
+  return callChatCompletion(
+    config.providers,
+    {
+      messages,
+      tools,
+      max_tokens: config.llm.maxTokens,
+      temperature: config.llm.temperature,
+      tool_choice: toolChoice,
+    },
+    { forceProvider }
+  );
 }

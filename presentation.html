@@ -73,6 +73,14 @@
   /* Slide number */
   .slide-num { position: absolute; top: 28px; left: 32px; font-size: 0.8rem; color: #FF7A3D; font-weight: 600; letter-spacing: 0.1em; opacity: 0.5; }
 
+  /* Powered by */
+  .powered-by { position: fixed; bottom: 36px; left: 32px; display: flex; align-items: center; gap: 10px; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; color: #6b6590; text-decoration: none; z-index: 100; transition: color 0.2s, opacity 0.2s; opacity: 0.8; }
+  .powered-by:hover { color: #FFB84D; opacity: 1; }
+  .powered-by img { width: 22px; height: 22px; object-fit: contain; filter: drop-shadow(0 0 6px rgba(255, 184, 77, 0.25)); }
+  .powered-by .pb-label { font-weight: 500; color: #5a5680; }
+  .powered-by .pb-name { background: linear-gradient(135deg, #FFB84D, #FF7A3D, #00C9DB); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; font-weight: 700; }
+  .powered-by .pb-year { color: #5a5680; font-weight: 500; margin-left: 4px; }
+
   /* Tags */
   .tags { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; justify-content: center; }
   .tag { background: rgba(255,122,61,0.08); border: 1px solid rgba(255,122,61,0.15); padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; color: #FFB84D; }
@@ -311,6 +319,14 @@
   </p>
 </div>
 
+<!-- Powered by Perseusoft -->
+<a class="powered-by" href="https://perseusoft.tech" target="_blank" rel="noopener">
+  <img src="assets/perseusoft-icon.png" alt="Perseusoft">
+  <span class="pb-label">Powered by</span>
+  <span class="pb-name">Perseusoft</span>
+  <span class="pb-year" id="pb-year"></span>
+</a>
+
 <!-- Fullscreen button -->
 <button class="fs-btn" onclick="toggleFullscreen()" title="Fullscreen">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -326,6 +342,9 @@
 </div>
 
 <script>
+  // Auto-update year in the "Powered by" footer
+  document.getElementById('pb-year').textContent = `© ${new Date().getFullYear()}`;
+
   let current = 0;
   const slides = document.querySelectorAll('.slide');
   const total = slides.length;

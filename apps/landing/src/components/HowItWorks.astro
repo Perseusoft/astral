@@ -1,0 +1,155 @@
+---
+/**
+ * Animated "How Astral works" flow — responsive:
+ *  · Desktop  : 5 stages in a horizontal row with animated connectors.
+ *  · Mobile   : stacked vertically with top-to-bottom beams.
+ * Every stage fades in with a small delay, and a light "beam" loops
+ * along the connectors so the flow feels alive without being noisy.
+ */
+
+/** Tiny stroke icons — keeps this component icon-lib-free. */
+function glyphSvg(kind: string): string {
+  const common = `width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"`;
+  switch (kind) {
+    case "speech":
+      return `<svg ${common}><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>`;
+    case "brain":
+      return `<svg ${common}><path d="M9.5 2a2.5 2.5 0 00-2.45 2H5a3 3 0 00-2.83 4 3 3 0 00-.17 5A3 3 0 005 18h2.05a2.5 2.5 0 004.9 0H14a3 3 0 002.83-2 3 3 0 00.17-5 3 3 0 00-2-5h-2.05A2.5 2.5 0 0010 2"/></svg>`;
+    case "globe":
+      return `<svg ${common}><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20"/></svg>`;
+    case "key":
+      return `<svg ${common}><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15L19 4M18 5l3 3M15 8l3 3"/></svg>`;
+    case "panels":
+      return `<svg ${common}><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="13" y="3" width="8" height="10" rx="2"/><rect x="13" y="15" width="8" height="6" rx="2"/></svg>`;
+    default:
+      return "";
+  }
+}
+
+const stages = [
+  { id: "ask",    label: "Ask",      title: "User",     line: `"Show me my bank balance and latest tweets"`, color: "#FFB84D", glyph: "speech" },
+  { id: "mind",   label: "Mind",     title: "Intent",   line: "Matched 2 services: orbit, nova",              color: "#FF7A3D", glyph: "brain"  },
+  { id: "uadp",   label: "UADP",     title: "Discover", line: "/.well-known/uadp.json → manifests",            color: "#C084FC", glyph: "globe"  },
+  { id: "auth",   label: "Auth",     title: "Passkey",  line: "Token valid for 3600s",                         color: "#34D399", glyph: "key"    },
+  { id: "render", label: "Render",   title: "UI",       line: "2 panels: BankAccountCard + SocialFeed",        color: "#00C9DB", glyph: "panels" },
+];
+---
+
+<section class="px-6 py-20 lg:px-8">
+  <div class="mx-auto max-w-6xl">
+    <div class="mb-14 text-center reveal">
+      <h2 class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+        How Astral works
+      </h2>
+      <p class="mt-3 text-gray-400 max-w-2xl mx-auto text-base sm:text-lg">
+        One sentence goes in. Structured, rendered data comes out. Everything in between is the agent.
+      </p>
+    </div>
+
+    {/* Desktop / tablet — horizontal row */}
+    <div class="hidden md:flex items-stretch gap-2 lg:gap-3 reveal">
+      {stages.map((s, i) => (
+        <>
+          <div
+            class="how-stage flex-1 min-w-0 rounded-2xl border border-white/[0.06] bg-[#0d0a1a]/60 p-5 backdrop-blur-sm"
+            style={`--stage-color: ${s.color}; animation-delay: ${i * 120}ms`}
+          >
+            <div class="flex items-center gap-2 mb-3">
+              <span
+                class="inline-flex h-7 w-7 items-center justify-center rounded-lg"
+                style={`background: ${s.color}18; color: ${s.color}`}
+              >
+                <Fragment set:html={glyphSvg(s.glyph)} />
+              </span>
+              <span class="text-[10px] font-bold uppercase tracking-widest" style={`color: ${s.color}`}>
+                {s.label}
+              </span>
+            </div>
+            <div class="text-sm font-semibold text-white mb-1">{s.title}</div>
+            <p class="text-xs leading-relaxed text-gray-400 font-mono break-words">{s.line}</p>
+          </div>
+
+          {i < stages.length - 1 && (
+            <div class="flex items-center px-1 shrink-0">
+              <div class="how-arrow relative h-0.5 w-6 lg:w-10 rounded-full bg-white/10 overflow-hidden">
+                <span class="absolute inset-0 how-beam"></span>
+              </div>
+            </div>
+          )}
+        </>
+      ))}
+    </div>
+
+    {/* Mobile — vertical stack */}
+    <div class="md:hidden flex flex-col gap-3 reveal">
+      {stages.map((s, i) => (
+        <>
+          <div
+            class="how-stage rounded-2xl border border-white/[0.06] bg-[#0d0a1a]/60 p-4"
+            style={`--stage-color: ${s.color}; animation-delay: ${i * 100}ms`}
+          >
+            <div class="flex items-center gap-2 mb-2 flex-wrap">
+              <span
+                class="inline-flex h-7 w-7 items-center justify-center rounded-lg"
+                style={`background: ${s.color}18; color: ${s.color}`}
+              >
+                <Fragment set:html={glyphSvg(s.glyph)} />
+              </span>
+              <span class="text-[10px] font-bold uppercase tracking-widest" style={`color: ${s.color}`}>{s.label}</span>
+              <span class="text-sm font-semibold text-white">— {s.title}</span>
+            </div>
+            <p class="text-xs leading-relaxed text-gray-400 font-mono break-words">{s.line}</p>
+          </div>
+          {i < stages.length - 1 && (
+            <div class="flex justify-center">
+              <div class="how-arrow-v relative h-5 w-0.5 rounded-full bg-white/10 overflow-hidden">
+                <span class="absolute inset-0 how-beam-v"></span>
+              </div>
+            </div>
+          )}
+        </>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  @keyframes how-stage-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.98); }
+    to   { opacity: 1; transform: translateY(0)   scale(1); }
+  }
+  .how-stage {
+    opacity: 0;
+    animation: how-stage-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    transition: border-color 0.3s ease, transform 0.3s ease;
+  }
+  .how-stage:hover {
+    border-color: color-mix(in srgb, var(--stage-color) 35%, transparent);
+    transform: translateY(-2px);
+  }
+
+  /* Horizontal connector beam */
+  @keyframes how-beam-slide {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  .how-beam {
+    background: linear-gradient(90deg, transparent, #FFB84D, transparent);
+    animation: how-beam-slide 2.4s linear infinite;
+  }
+
+  /* Vertical connector beam (mobile) */
+  @keyframes how-beam-slide-v {
+    0%   { transform: translateY(-100%); }
+    100% { transform: translateY(100%); }
+  }
+  .how-beam-v {
+    background: linear-gradient(180deg, transparent, #FFB84D, transparent);
+    animation: how-beam-slide-v 2.4s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .how-stage { animation: none; opacity: 1; }
+    .how-beam, .how-beam-v { animation: none; }
+  }
+</style>

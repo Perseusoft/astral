@@ -4,6 +4,7 @@ import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
+import { EXAMPLE_QUERIES } from '../../lib/example-queries';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -13,16 +14,53 @@ interface Props {
 const ChatPanel: Component<Props> = (props) => {
   const [streaming, setStreaming] = createSignal(false);
   const [streamMsgId, setStreamMsgId] = createSignal<string | null>(null);
+
+  /** Desktop resize handle: drag the left edge to widen/narrow the sidebar. */
+  const WIDTH_KEY = 'astral:chat-width';
+  const MIN_W = 260;
+  const MAX_W = 560;
+  const readStoredWidth = (): number => {
+    if (typeof window === 'undefined') return 320;
+    const raw = Number(localStorage.getItem(WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_W && raw <= MAX_W) return raw;
+    return 320;
+  };
+  const [chatWidth, setChatWidth] = createSignal<number>(readStoredWidth());
+  const [isResizing, setIsResizing] = createSignal(false);
+
+  function onResizeStart(e: MouseEvent) {
+    e.preventDefault();
+    setIsResizing(true);
+    const startX = e.clientX;
+    const startW = chatWidth();
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'ew-resize';
+    const onMove = (ev: MouseEvent) => {
+      // Dragging the handle leftwards (negative deltaX) grows the chat.
+      const next = Math.min(MAX_W, Math.max(MIN_W, startW - (ev.clientX - startX)));
+      setChatWidth(next);
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = '';
+      try { localStorage.setItem(WIDTH_KEY, String(chatWidth())); } catch {}
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
   let scrollRef: HTMLDivElement | undefined;
   const unlisteners: UnlistenFn[] = [];
 
   onMount(async () => {
     const hasTauri = !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
-    console.log('[ChatPanel] onMount, hasTauri:', hasTauri);
     if (!hasTauri) return;
 
     const u1 = await listen<{ token: string; done: boolean }>('agent:token', (e) => {
-      console.log('[ChatPanel] agent:token received, done:', e.payload.done);
       if (!e.payload.done) {
         setStreaming(true);
         agentStatus.setStreaming();
@@ -40,7 +78,6 @@ const ChatPanel: Component<Props> = (props) => {
     const thinkingPhrases = ['Thinking...', 'Thinking deeply...', 'Searching services...', 'Still working on it...', 'Processing multiple sources...', 'Searching', ''];
 
     const u2 = await listen<{ text: string; usage?: { prompt_tokens: number; completion_tokens: number } }>('agent:response', (e) => {
-      console.log('[ChatPanel] agent:response received:', e.payload.text?.slice(0, 80), 'streamMsgId:', streamMsgId());
       if (!e.payload.text) return;
 
       // Find the target message
@@ -81,8 +118,6 @@ const ChatPanel: Component<Props> = (props) => {
     unlisteners.push(u2);
 
     const u3 = await listen<{ results: any[] }>('agent:action_result', (e) => {
-      console.log('[ChatPanel] agent:action_result received!', e.payload.results?.length, 'results');
-      console.log('[ChatPanel] payload:', JSON.stringify(e.payload).slice(0, 500));
       if (e.payload.results) {
         agentStatus.setFetching();
         const services: string[] = [];
@@ -181,9 +216,33 @@ const ChatPanel: Component<Props> = (props) => {
 
   onCleanup(() => unlisteners.forEach((fn) => fn()));
 
+  /**
+   * Auto-scroll to bottom whenever a message is added OR the content of
+   * the last message changes (streaming, post-fetch updates).
+   * Tracking just `.length` missed updates to existing messages — so a
+   * thinking-dots message growing into a full answer wouldn't scroll.
+   * We also skip the jump if the user has scrolled up >120px (reading
+   * history), to avoid yanking them back down mid-read.
+   */
   createEffect(() => {
-    const _len = chatStore.messages.length;
-    if (scrollRef) setTimeout(() => { if (scrollRef) scrollRef.scrollTop = scrollRef.scrollHeight; }, 50);
+    const msgs = chatStore.messages;
+    const last = msgs[msgs.length - 1];
+    // Track reactivity of both length and the last message's content.
+    const _signature = `${msgs.length}:${last?.content?.length ?? 0}`;
+    void _signature;
+
+    if (!scrollRef) return;
+    const el = scrollRef;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const userIsReading = distanceFromBottom > 120;
+    if (userIsReading) return;
+
+    // Two frames: let SolidJS commit DOM, then scroll.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (scrollRef) scrollRef.scrollTop = scrollRef.scrollHeight;
+      });
+    });
   });
 
   createEffect(() => {
@@ -204,15 +263,24 @@ const ChatPanel: Component<Props> = (props) => {
   });
 
   return (
-    <div style={{
-      width: '280px',
+    <div class="astral-chat-panel" style={{
+      width: `${chatWidth()}px`,
       "flex-shrink": '0',
       display: 'flex',
       "flex-direction": 'column',
       background: 'var(--bg)',
       "border-left": '1px solid var(--border-subtle)',
+      position: 'relative',
       animation: 'chat-slide-in 300ms cubic-bezier(0.22, 1, 0.36, 1)',
     }}>
+      {/* Resize handle — drag the left edge to widen the sidebar (desktop only) */}
+      <div
+        class={`astral-chat-resize-handle ${isResizing() ? 'dragging' : ''}`}
+        onMouseDown={onResizeStart}
+        role="separator"
+        aria-label="Resize chat panel"
+      />
+
       {/* Header */}
       <div style={{
         height: '36px', "flex-shrink": '0',
@@ -263,18 +331,80 @@ const ChatPanel: Component<Props> = (props) => {
 
       {/* Messages */}
       <div
+        class="astral-chat-messages"
         ref={scrollRef}
         style={{
-          flex: '1', "overflow-y": 'auto', padding: '12px',
+          flex: '1 1 0', "min-height": '0',
+          "overflow-y": 'auto', padding: '12px',
           display: 'flex', "flex-direction": 'column', gap: '6px',
         }}
       >
         <Show
           when={chatStore.messages.length > 0}
           fallback={
-            <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center', height: '100%', gap: '8px' }}>
+            <div style={{
+              display: 'flex', "flex-direction": 'column', "align-items": 'center',
+              "justify-content": 'center', height: '100%', gap: '14px', padding: '16px 8px',
+            }}>
               <div class="animate-orb" style={{ width: '20px', height: '20px', "border-radius": '50%', background: 'var(--accent)', opacity: '0.3' }} />
               <span style={{ "font-size": '11px', color: 'var(--text-ghost)' }}>{t('chat.empty')}</span>
+
+              {/* Example query chips — one per UADP service */}
+              <div style={{
+                "margin-top": '8px', "padding-top": '14px',
+                "border-top": '1px solid var(--border-subtle)',
+                display: 'flex', "flex-direction": 'column',
+                "align-items": 'center', gap: '8px', width: '100%',
+              }}>
+                <span style={{
+                  "font-size": '10px', color: 'var(--text-ghost)',
+                  "letter-spacing": '0.12em', "text-transform": 'uppercase',
+                }}>
+                  Try asking
+                </span>
+                <div style={{
+                  display: 'flex', "flex-wrap": 'wrap',
+                  "justify-content": 'center', gap: '6px', "max-width": '100%',
+                }}>
+                  <For each={EXAMPLE_QUERIES}>
+                    {(ex) => (
+                      <button
+                        onClick={() => {
+                          window.dispatchEvent(
+                            new CustomEvent('astral:submit-query', { detail: { text: ex.query } })
+                          );
+                        }}
+                        title={ex.query}
+                        style={{
+                          display: 'inline-flex', "align-items": 'center', gap: '5px',
+                          padding: '5px 10px', "border-radius": '999px',
+                          background: `${ex.color}10`,
+                          border: `1px solid ${ex.color}30`,
+                          color: 'var(--text-secondary)',
+                          "font-size": '11px', "font-weight": '500',
+                          cursor: 'pointer',
+                          transition: 'all 180ms ease',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = `${ex.color}22`;
+                          e.currentTarget.style.borderColor = `${ex.color}60`;
+                          e.currentTarget.style.color = 'var(--text-primary)';
+                          e.currentTarget.style.transform = 'translateY(-1px)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = `${ex.color}10`;
+                          e.currentTarget.style.borderColor = `${ex.color}30`;
+                          e.currentTarget.style.color = 'var(--text-secondary)';
+                          e.currentTarget.style.transform = 'translateY(0)';
+                        }}
+                      >
+                        <span style={{ color: ex.color, "font-weight": '700' }}>{ex.glyph}</span>
+                        {ex.label}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
             </div>
           }
         >
@@ -373,15 +503,37 @@ const ChatPanel: Component<Props> = (props) => {
                           </span>
                           {' \u00B7 '}
                         </Show>
+                        <Show when={msg.usage!.provider}>
+                          {(() => {
+                            const p = msg.usage!.provider!;
+                            const m = msg.usage!.model;
+                            const label = p === 'gemini' ? 'Gemini' : p === 'turbo' ? 'Local' : p.charAt(0).toUpperCase() + p.slice(1);
+                            const color = p === 'gemini' ? '#4285F4' : p === 'turbo' ? '#76b900' : 'var(--accent)';
+                            // Hide model when backend has aliased it to the same string (e.g. "turbo").
+                            const showModel = m && m !== p;
+                            return (
+                              <>
+                                <span style={{
+                                  display: 'inline-flex', "align-items": 'center', gap: '3px',
+                                  padding: '1px 6px', "border-radius": '4px',
+                                  background: `${color}22`, color,
+                                  "font-weight": '600', "font-size": '8.5px',
+                                  "letter-spacing": '0.03em',
+                                  "margin-right": '4px',
+                                }}>
+                                  <span style={{ width: '4px', height: '4px', "border-radius": '50%', background: color }} />
+                                  {label}{showModel ? ` · ${m}` : ''}
+                                </span>
+                              </>
+                            );
+                          })()}
+                        </Show>
                         {msg.usage!.total_tokens.toLocaleString()} tokens
                         <Show when={msg.usage!.cost_usd !== undefined && msg.usage!.cost_usd! > 0}>
                           {` \u00B7 $${msg.usage!.cost_usd!.toFixed(6)}`}
                         </Show>
                         <Show when={msg.usage!.response_time_ms}>
                           {` \u00B7 ${(msg.usage!.response_time_ms! / 1000).toFixed(1)}s`}
-                        </Show>
-                        <Show when={msg.usage!.model}>
-                          {` \u00B7 ${msg.usage!.model}`}
                         </Show>
                         <Show when={msg.usage!.services_called && msg.usage!.services_called!.length > 0}>
                           {` \u00B7 ${msg.usage!.services_called!.length} service${msg.usage!.services_called!.length !== 1 ? 's' : ''}`}

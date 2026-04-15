@@ -1,18 +1,35 @@
-import { type Component, createSignal, Show, onMount, onCleanup } from 'solid-js';
+import { type Component, createSignal, Show, For, onMount, onCleanup } from 'solid-js';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { agentSendText } from '../../lib/commands';
-import { searchMode } from '../../store/search-mode';
+import { searchMode, setMode } from '../../store/search-mode';
+import { modelChoice, setModelChoice } from '../../store/model-choice';
+import { EXAMPLE_QUERIES } from '../../lib/example-queries';
+import { labelForProvider } from '../../lib/model-labels';
+
+interface GatewayProvider {
+  id: string;
+  cooldown?: boolean;
+  cooldown_ms?: number;
+}
 
 const InputBar: Component = () => {
   const [value, setValue] = createSignal('');
   const [processing, setProcessing] = createSignal(false);
   const [focused, setFocused] = createSignal(false);
   const [hovered, setHovered] = createSignal(false);
+  const [examplesOpen, setExamplesOpen] = createSignal(false);
+  const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
+  const [modePickerOpen, setModePickerOpen] = createSignal(false);
+  const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
+  /** One-time "press me" hint shown until the user has opened the examples. */
+  const [hintVisible, setHintVisible] = createSignal(false);
   let inputRef: HTMLInputElement | undefined;
+
+  const HINT_STORAGE_KEY = 'astral:examples-hint-dismissed';
 
   onMount(() => {
     const handleExternalQuery = (e: CustomEvent<{ text: string }>) => {
@@ -22,6 +39,34 @@ const InputBar: Component = () => {
     };
     window.addEventListener('astral:submit-query', handleExternalQuery as EventListener);
     onCleanup(() => window.removeEventListener('astral:submit-query', handleExternalQuery as EventListener));
+
+    // Close popovers when clicking anywhere outside their roots.
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('[data-examples-root]')) setExamplesOpen(false);
+      if (!target.closest('[data-model-picker-root]')) setModelPickerOpen(false);
+      if (!target.closest('[data-mode-picker-root]')) setModePickerOpen(false);
+    };
+    document.addEventListener('click', onDocClick);
+    onCleanup(() => document.removeEventListener('click', onDocClick));
+
+    // Fetch available providers for the model picker. Refresh every 15s
+    // so cooldown badges clear themselves after recovery.
+    const loadProviders = () => {
+      fetch(`${GATEWAY_URL}/v1/chat/providers`)
+        .then((r) => r.json())
+        .then((data: { providers: GatewayProvider[] }) => setProviders(data.providers ?? []))
+        .catch(() => setProviders([]));
+    };
+    loadProviders();
+    const refreshProviders = setInterval(loadProviders, 15_000);
+    onCleanup(() => clearInterval(refreshProviders));
+
+    // Show the "press me" hint once, a short moment after first launch.
+    if (localStorage.getItem(HINT_STORAGE_KEY) !== '1') {
+      const id = setTimeout(() => setHintVisible(true), 1500);
+      onCleanup(() => clearTimeout(id));
+    }
 
     // Auto-focus the input on launch
     setTimeout(() => inputRef?.focus(), 300);
@@ -91,15 +136,18 @@ const InputBar: Component = () => {
         }))
         .slice(-10);
 
-      console.log('[astral] sending to gateway:', { url: `${GATEWAY_URL}/v1/chat`, messages: history.length, lastMsg: history[history.length - 1]?.content?.slice(0, 50) });
-
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 90000);
 
+      const choice = modelChoice();
       const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: history, mode }),
+        body: JSON.stringify({
+          messages: history,
+          mode,
+          ...(choice ? { provider: choice } : {}),
+        }),
         signal: controller.signal,
       });
 
@@ -118,17 +166,30 @@ const InputBar: Component = () => {
 
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        const errMsg = body?.error || `Error (${res.status})`;
-        if (errMsg.includes('429') || errMsg.includes('Rate limit') || errMsg.includes('Too Many')) {
-          if (msgId) chatStore.updateMessage(msgId, 'The AI is busy right now. Please try again in a minute.');
+        const errMsg: string = body?.error || `Error (${res.status})`;
+        // Distinguish quota vs generic rate-limit — helps the user pick
+        // another model from the dropdown instead of just "wait a minute".
+        const isQuotaOut =
+          /RESOURCE_EXHAUSTED|quota|limit.?:.?0|free_tier/i.test(errMsg);
+        const isRateLimit =
+          errMsg.includes('429') || /rate ?limit|too many/i.test(errMsg);
+
+        const picked = choice || 'Auto';
+        let msg: string;
+        if (isQuotaOut && choice === 'gemini') {
+          msg = `Gemini free tier is out of quota right now. Switch to Qwen or Llama from the model selector (top right) to keep going.`;
+        } else if (isQuotaOut) {
+          msg = `${picked} is out of quota right now. Try another model from the top-right selector.`;
+        } else if (isRateLimit) {
+          msg = `The AI is busy right now. Please try again in a minute.`;
         } else {
-          if (msgId) chatStore.updateMessage(msgId, `Something went wrong. Please try again.`);
+          msg = `Something went wrong. Please try again.`;
         }
+        if (msgId) chatStore.updateMessage(msgId, msg);
         return;
       }
 
       const result = await res.json();
-      console.log('[astral] gateway response:', { content: result.content?.slice(0, 80), dataCount: result.data?.length ?? 0, model: result.model, usage: result.usage });
 
       // Update chat with the agent's response
       if (msgId) {
@@ -137,6 +198,10 @@ const InputBar: Component = () => {
           completion_tokens: result.usage.completion_tokens,
           total_tokens: (result.usage.prompt_tokens ?? 0) + (result.usage.completion_tokens ?? 0),
           services_called: result.data?.filter((d: any) => d.success).map((d: any) => d.serviceId) ?? [],
+          model: result.model,
+          provider: result.provider,
+          response_time_ms: result.response_time_ms,
+          search_mode: mode as 'uadp' | 'web',
         } : undefined;
         chatStore.updateMessage(msgId, result.content || 'Done.', usage);
       }
@@ -151,15 +216,11 @@ const InputBar: Component = () => {
         };
         for (const svcResult of result.data) {
           if (svcResult.success && svcResult.data) {
-            console.log(`[astral] Rendering panel: ${svcResult.serviceId}`, svcResult.data);
             dataStore.addRawData(svcResult.serviceId, svcResult.data, { category: categoryMap[svcResult.serviceId] || '' });
           } else {
             console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);
           }
         }
-        console.log(`[astral] Total panels: ${dataStore.panels.length}`);
-      } else {
-        console.log('[astral] No data array in response');
       }
     } catch (e: any) {
       console.error('[astral] Gateway error:', e?.message || e, `URL: ${GATEWAY_URL}/v1/chat`);
@@ -183,16 +244,11 @@ const InputBar: Component = () => {
     chatStore.addMessage('assistant', '');
 
     const mode = searchMode();
-    console.log(`[astral] submit: "${content}" (mode: ${mode})`);
-    console.log(`[astral] history: ${chatStore.messages.length} messages`);
-    console.log(`[astral] gateway: ${GATEWAY_URL}`);
 
     try {
       if (isTauri()) {
-        console.log('[astral] → agentSendText (Tauri IPC)');
         await agentSendText(content, mode);
       } else {
-        console.log('[astral] → webProcess (Gateway HTTP)');
         await webProcess(content, mode);
         return;
       }
@@ -210,14 +266,13 @@ const InputBar: Component = () => {
 
   return (
     <div
+      class="astral-input-row"
       onClick={() => inputRef?.focus()}
       style={{
-        height: '80px',
         "flex-shrink": '0',
         display: 'flex',
         "align-items": 'center',
         "justify-content": 'center',
-        padding: '0 24px',
         background: 'transparent',
         position: 'relative',
         cursor: 'text',
@@ -240,7 +295,7 @@ const InputBar: Component = () => {
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        class={processing() ? 'input-processing' : ''}
+        class={`astral-input-pill ${processing() ? 'input-processing' : ''}`}
         style={{
           width: '100%',
           "max-width": '640px',
@@ -262,27 +317,425 @@ const InputBar: Component = () => {
           "z-index": '1',
         }}
       >
-        {/* AI sparkle indicator */}
-        <div style={{
-          width: '18px', height: '18px', "flex-shrink": '0',
-          display: 'flex', "align-items": 'center', "justify-content": 'center',
-          opacity: isActive() ? '1' : '0.3',
-          transition: 'opacity 0.3s ease',
-        }}>
-          <Show when={processing()} fallback={
-            <svg viewBox="0 0 64 64" width="16" height="16">
-              <defs>
-                <linearGradient id="input-a-grad" x1="0.5" y1="1" x2="0.5" y2="0">
-                  <stop offset="0" stop-color="#FFB84D"/>
-                  <stop offset="0.5" stop-color="#FF7A3D"/>
-                  <stop offset="1" stop-color="#00C9DB"/>
-                </linearGradient>
-              </defs>
-              <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#input-a-grad)"/>
-              <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
+        {/* Astral A-logo button — opens the examples popover */}
+        <div data-examples-root style={{ position: 'relative', "flex-shrink": '0' }}>
+          <button
+            aria-label="Show example queries"
+            title="Examples of what to ask"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExamplesOpen(!examplesOpen());
+              setHintVisible(false);
+              localStorage.setItem(HINT_STORAGE_KEY, '1');
+            }}
+            class={!examplesOpen() && !processing() && hintVisible() ? 'astral-icon-pulse' : ''}
+            style={{
+              display: 'inline-flex', "align-items": 'center', gap: '4px',
+              height: '28px', padding: '0 8px 0 6px',
+              "border-radius": '999px',
+              background: examplesOpen() ? 'rgba(255,122,61,0.12)' : 'rgba(255,255,255,0.03)',
+              border: `1px solid ${examplesOpen() ? 'rgba(255,122,61,0.35)' : 'rgba(255,255,255,0.08)'}`,
+              cursor: 'pointer',
+              transition: 'background 180ms ease, border-color 180ms ease',
+            }}
+            onMouseEnter={(e) => {
+              if (!examplesOpen()) {
+                e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+                e.currentTarget.style.borderColor = 'rgba(255,122,61,0.25)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (!examplesOpen()) {
+                e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+                e.currentTarget.style.borderColor = 'rgba(255,255,255,0.08)';
+              }
+            }}
+          >
+            <Show when={processing()} fallback={
+              <svg viewBox="0 0 64 64" width="14" height="14" style={{ "flex-shrink": '0' }}>
+                <defs>
+                  <linearGradient id="input-a-grad" x1="0.5" y1="1" x2="0.5" y2="0">
+                    <stop offset="0" stop-color="#FFB84D"/>
+                    <stop offset="0.5" stop-color="#FF7A3D"/>
+                    <stop offset="1" stop-color="#00C9DB"/>
+                  </linearGradient>
+                </defs>
+                <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#input-a-grad)"/>
+                <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
+              </svg>
+            }>
+              <div class="animate-orb" style={{ width: '10px', height: '10px', "border-radius": '50%', background: 'var(--accent)' }} />
+            </Show>
+            {/* Chevron — signals this is an interactive button with a menu */}
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
+              style={{
+                color: examplesOpen() ? 'var(--accent)' : 'var(--text-muted)',
+                transform: examplesOpen() ? 'rotate(180deg)' : 'none',
+                transition: 'transform 180ms ease, color 180ms ease',
+                opacity: '0.9',
+              }}>
+              <path d="M6 9l6 6 6-6"/>
             </svg>
-          }>
-            <div class="animate-orb" style={{ width: '10px', height: '10px', "border-radius": '50%', background: 'var(--accent)' }} />
+          </button>
+
+          {/* First-time hint bubble ("Hey, press me!") */}
+          <Show when={hintVisible() && !examplesOpen() && !processing()}>
+            <div style={{
+              position: 'absolute', bottom: 'calc(100% + 10px)', left: '-8px',
+              "white-space": 'nowrap',
+              padding: '6px 10px', "border-radius": '10px',
+              background: 'linear-gradient(135deg, #FF7A3D, #FFB84D)',
+              color: '#0a0a14',
+              "font-size": '10.5px', "font-weight": '700',
+              "letter-spacing": '0.02em',
+              "box-shadow": '0 6px 20px rgba(255,122,61,0.4)',
+              "z-index": '50',
+              "animation": 'astral-hint-bounce 2.4s ease-in-out infinite',
+            }}>
+              👋 Tap me for examples
+              <span style={{
+                position: 'absolute', bottom: '-4px', left: '18px',
+                width: '8px', height: '8px',
+                background: '#FFB84D',
+                transform: 'rotate(45deg)',
+              }} />
+            </div>
+          </Show>
+
+          {/* Examples popover */}
+          <Show when={examplesOpen()}>
+            <div
+              class="animate-fade-up"
+              style={{
+                position: 'absolute', bottom: 'calc(100% + 12px)', left: '-12px',
+                "min-width": '300px', "max-width": '420px',
+                padding: '10px',
+                background: 'var(--bg-elevated, #1a1525)',
+                border: '1px solid var(--border-subtle)',
+                "border-radius": '14px',
+                "box-shadow": '0 16px 40px rgba(0,0,0,0.45)',
+                "z-index": '50',
+              }}
+            >
+              <div style={{
+                "font-size": '10px', color: 'var(--text-ghost)',
+                "letter-spacing": '0.12em', "text-transform": 'uppercase',
+                padding: '4px 6px 8px',
+              }}>
+                Try asking Astral
+              </div>
+              <div style={{
+                display: 'flex', "flex-wrap": 'wrap', gap: '6px',
+              }}>
+                <For each={EXAMPLE_QUERIES}>
+                  {(ex) => (
+                    <button
+                      onClick={() => {
+                        setExamplesOpen(false);
+                        window.dispatchEvent(
+                          new CustomEvent('astral:submit-query', { detail: { text: ex.query } })
+                        );
+                      }}
+                      title={ex.query}
+                      style={{
+                        display: 'inline-flex', "align-items": 'center', gap: '6px',
+                        padding: '6px 11px', "border-radius": '999px',
+                        background: `${ex.color}12`,
+                        border: `1px solid ${ex.color}30`,
+                        color: 'var(--text-primary)',
+                        "font-size": '11.5px', "font-weight": '500',
+                        cursor: 'pointer',
+                        transition: 'all 160ms ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = `${ex.color}24`;
+                        e.currentTarget.style.borderColor = `${ex.color}66`;
+                        e.currentTarget.style.transform = 'translateY(-1px)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = `${ex.color}12`;
+                        e.currentTarget.style.borderColor = `${ex.color}30`;
+                        e.currentTarget.style.transform = 'translateY(0)';
+                      }}
+                    >
+                      <span style={{ color: ex.color, "font-weight": '700' }}>{ex.glyph}</span>
+                      {ex.label}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+        </div>
+
+        {/* Model picker — inline next to the Astral logo, like Claude / ChatGPT */}
+        <div data-model-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
+          <button
+            aria-label="Change model"
+            title="Change model"
+            onClick={(e) => {
+              e.stopPropagation();
+              setModelPickerOpen(!modelPickerOpen());
+              setExamplesOpen(false);
+            }}
+            style={{
+              display: 'flex', "align-items": 'center', gap: '5px',
+              padding: '4px 10px', "border-radius": '999px',
+              background: modelPickerOpen() ? 'rgba(255,122,61,0.12)' : 'rgba(255,255,255,0.04)',
+              border: `1px solid ${modelPickerOpen() ? 'rgba(255,122,61,0.35)' : 'rgba(255,255,255,0.08)'}`,
+              color: modelChoice() ? 'var(--accent)' : 'var(--text-secondary)',
+              "font-size": '11px', "font-weight": '600',
+              "letter-spacing": '0.01em',
+              cursor: 'pointer',
+              transition: 'all 160ms ease',
+              "white-space": 'nowrap',
+            }}
+            onMouseEnter={(e) => {
+              if (!modelPickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.07)';
+            }}
+            onMouseLeave={(e) => {
+              if (!modelPickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.04)';
+            }}
+          >
+            <span class="pill-label">{modelChoice() ? labelForProvider(modelChoice()) : 'Auto'}</span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              style={{ opacity: '0.6', transform: modelPickerOpen() ? 'rotate(180deg)' : 'none', transition: 'transform 180ms ease' }}>
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
+
+          <Show when={modelPickerOpen()}>
+            <div
+              class="animate-fade-up"
+              style={{
+                position: 'absolute', bottom: 'calc(100% + 10px)', left: '0',
+                "min-width": '180px',
+                padding: '6px',
+                background: 'var(--bg-elevated, #1a1525)',
+                border: '1px solid var(--border-subtle)',
+                "border-radius": '12px',
+                "box-shadow": '0 16px 40px rgba(0,0,0,0.45)',
+                "z-index": '50',
+                display: 'flex', "flex-direction": 'column', gap: '2px',
+              }}
+            >
+              <button
+                onClick={() => { setModelChoice(''); setModelPickerOpen(false); }}
+                style={{
+                  display: 'flex', "align-items": 'center', "justify-content": 'space-between',
+                  padding: '8px 10px', "border-radius": '7px', border: 'none',
+                  background: modelChoice() === '' ? 'rgba(255,122,61,0.12)' : 'transparent',
+                  color: modelChoice() === '' ? 'var(--accent)' : 'var(--text-primary)',
+                  "font-size": '12px', "font-weight": '500', cursor: 'pointer', "text-align": 'left',
+                }}
+              >
+                <span>Auto</span>
+                <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>fallback</span>
+              </button>
+
+              <For each={providers()}>
+                {(p) => {
+                  const isHot = () => !!p.cooldown;
+                  const isSelected = () => modelChoice() === p.id;
+                  return (
+                    <button
+                      onClick={() => { setModelChoice(p.id); setModelPickerOpen(false); }}
+                      style={{
+                        display: 'flex', "align-items": 'center', "justify-content": 'space-between',
+                        padding: '8px 10px', "border-radius": '7px', border: 'none',
+                        background: isSelected() ? 'rgba(255,122,61,0.12)' : 'transparent',
+                        color: isSelected()
+                          ? 'var(--accent)'
+                          : isHot() ? 'var(--text-muted)' : 'var(--text-primary)',
+                        "font-size": '12px', "font-weight": '500', cursor: 'pointer',
+                        "text-align": 'left',
+                        opacity: isHot() ? '0.65' : '1',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', "align-items": 'center', gap: '6px' }}>
+                        <span>{labelForProvider(p.id)}</span>
+                        <Show when={isHot()}>
+                          <span style={{
+                            "font-size": '9px', "font-weight": '700',
+                            "letter-spacing": '0.04em', "text-transform": 'uppercase',
+                            padding: '1px 5px', "border-radius": '4px',
+                            background: 'rgba(226,75,74,0.15)',
+                            color: '#e2555a',
+                            border: '1px solid rgba(226,75,74,0.3)',
+                          }}>Quota out</span>
+                        </Show>
+                      </span>
+                      <Show when={isSelected()}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                          <path d="M20 6L9 17l-5-5" />
+                        </svg>
+                      </Show>
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
+        </div>
+
+        {/* Mode chip — paired with the model picker on the LEFT so the two
+            agent-configuration surfaces (model + mode) live together.
+            Lifts discoverability via a visible label + colored dot, while
+            the send button inherits the mode's accent color downstream. */}
+        <div data-mode-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
+          <button
+            aria-label="Change search mode"
+            title={searchMode() === 'uadp' ? 'Search your connected services' : 'Search the live internet'}
+            onClick={(e) => {
+              e.stopPropagation();
+              setModePickerOpen(!modePickerOpen());
+              setModelPickerOpen(false);
+              setExamplesOpen(false);
+            }}
+            style={{
+              display: 'inline-flex', "align-items": 'center', gap: '6px',
+              padding: '4px 10px', "border-radius": '999px',
+              background: modePickerOpen() ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)',
+              border: `1px solid ${modePickerOpen() ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.08)'}`,
+              color: 'var(--text-secondary)',
+              "font-size": '11px', "font-weight": '600',
+              "letter-spacing": '0.02em',
+              cursor: 'pointer',
+              transition: 'all 160ms ease',
+              "white-space": 'nowrap',
+            }}
+            onMouseEnter={(e) => {
+              if (!modePickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+            }}
+            onMouseLeave={(e) => {
+              if (!modePickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+            }}
+          >
+            <span style={{
+              width: '7px', height: '7px', "border-radius": '50%',
+              background: searchMode() === 'uadp' ? 'var(--accent)' : '#00C9DB',
+              "box-shadow": `0 0 6px ${searchMode() === 'uadp' ? 'rgba(255,122,61,0.6)' : 'rgba(0,201,219,0.6)'}`,
+            }} />
+            <span class="pill-label">{searchMode() === 'uadp' ? 'UADP' : 'Web'}</span>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              style={{ opacity: '0.6', transform: modePickerOpen() ? 'rotate(180deg)' : 'none', transition: 'transform 180ms ease' }}>
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+          </button>
+
+          <Show when={modePickerOpen()}>
+            <div
+              class="animate-fade-up"
+              style={{
+                position: 'absolute', bottom: 'calc(100% + 10px)', left: '0',
+                width: '260px',
+                padding: '6px',
+                background: 'var(--bg-elevated, #1a1525)',
+                border: '1px solid var(--border-subtle)',
+                "border-radius": '12px',
+                "box-shadow": '0 16px 40px rgba(0,0,0,0.45)',
+                "z-index": '50',
+                display: 'flex', "flex-direction": 'column', gap: '2px',
+              }}
+            >
+              {/* UADP row */}
+              <button
+                onClick={() => { setMode('uadp'); setModePickerOpen(false); }}
+                style={{
+                  display: 'flex', "align-items": 'flex-start', gap: '10px',
+                  padding: '10px 12px', "border-radius": '8px', border: 'none',
+                  background: searchMode() === 'uadp' ? 'rgba(255,122,61,0.12)' : 'transparent',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer', "text-align": 'left',
+                  transition: 'background 160ms ease',
+                }}
+                onMouseEnter={(e) => { if (searchMode() !== 'uadp') e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                onMouseLeave={(e) => { if (searchMode() !== 'uadp') e.currentTarget.style.background = 'transparent'; }}
+              >
+                <span style={{ "margin-top": '2px', "flex-shrink": '0', color: 'var(--accent)' }}>
+                  <svg width="13" height="13" viewBox="0 0 64 64" fill="currentColor">
+                    <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z"/>
+                  </svg>
+                </span>
+                <span style={{ flex: '1', "min-width": '0' }}>
+                  <span style={{
+                    display: 'flex', "align-items": 'center', gap: '6px',
+                    "font-size": '12.5px', "font-weight": '600',
+                    color: searchMode() === 'uadp' ? 'var(--accent)' : 'var(--text-primary)',
+                  }}>
+                    UADP
+                    <span style={{
+                      "font-size": '9px', "font-weight": '700',
+                      "letter-spacing": '0.05em', "text-transform": 'uppercase',
+                      padding: '1px 5px', "border-radius": '4px',
+                      background: 'rgba(255,122,61,0.15)',
+                      color: 'var(--accent)',
+                      border: '1px solid rgba(255,122,61,0.3)',
+                    }}>
+                      Default
+                    </span>
+                    <Show when={searchMode() === 'uadp'}>
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                        style={{ "margin-left": 'auto' }}>
+                        <path d="M20 6L9 17l-5-5"/>
+                      </svg>
+                    </Show>
+                  </span>
+                  <span style={{
+                    display: 'block', "margin-top": '2px',
+                    "font-size": '10.5px', color: 'var(--text-muted)',
+                    "line-height": '1.4',
+                  }}>
+                    Search your connected apps — bank, email, social, shopping.
+                  </span>
+                </span>
+              </button>
+
+              {/* Web row */}
+              <button
+                onClick={() => { setMode('web'); setModePickerOpen(false); }}
+                style={{
+                  display: 'flex', "align-items": 'flex-start', gap: '10px',
+                  padding: '10px 12px', "border-radius": '8px', border: 'none',
+                  background: searchMode() === 'web' ? 'rgba(0,201,219,0.12)' : 'transparent',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer', "text-align": 'left',
+                  transition: 'background 160ms ease',
+                }}
+                onMouseEnter={(e) => { if (searchMode() !== 'web') e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                onMouseLeave={(e) => { if (searchMode() !== 'web') e.currentTarget.style.background = 'transparent'; }}
+              >
+                <span style={{ "margin-top": '2px', "flex-shrink": '0', color: '#00C9DB' }}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M2 12h20"/>
+                    <path d="M12 2a15 15 0 014 10 15 15 0 01-4 10 15 15 0 01-4-10 15 15 0 014-10z"/>
+                  </svg>
+                </span>
+                <span style={{ flex: '1', "min-width": '0' }}>
+                  <span style={{
+                    display: 'flex', "align-items": 'center', gap: '6px',
+                    "font-size": '12.5px', "font-weight": '600',
+                    color: searchMode() === 'web' ? '#00C9DB' : 'var(--text-primary)',
+                  }}>
+                    Web
+                    <Show when={searchMode() === 'web'}>
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M20 6L9 17l-5-5"/>
+                      </svg>
+                    </Show>
+                  </span>
+                  <span style={{
+                    display: 'block', "margin-top": '2px',
+                    "font-size": '10.5px', color: 'var(--text-muted)',
+                    "line-height": '1.4',
+                  }}>
+                    Search the live internet and synthesise results from public pages.
+                  </span>
+                </span>
+              </button>
+            </div>
           </Show>
         </div>
 
@@ -298,7 +751,9 @@ const InputBar: Component = () => {
           onBlur={() => setFocused(false)}
           disabled={processing()}
           style={{
-            flex: '1',
+            flex: '1 1 0',
+            "min-width": '0',
+            width: '100%',
             background: 'transparent',
             border: 'none',
             outline: 'none',
@@ -311,40 +766,29 @@ const InputBar: Component = () => {
 
         {/* Right side buttons */}
         <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
-          {/* Mic button */}
-          <button
-            aria-label="Voice input"
-            style={{
-            width: '32px', height: '32px', "border-radius": '50%',
-            display: 'flex', "align-items": 'center', "justify-content": 'center',
-            background: 'transparent', border: 'none',
-            color: 'var(--text-muted)', cursor: 'pointer',
-            transition: 'all 0.2s ease',
-          }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--accent)'; e.currentTarget.style.background = 'rgba(255,122,61,0.1)'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.background = 'transparent'; }}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" x2="12" y1="19" y2="22" />
-            </svg>
-          </button>
-
-          {/* Send button */}
+          {/* Send button — inherits the active mode's accent color so the
+              chip → send visual connection is obvious. UADP = orange,
+              Web = cyan. Same icon, same shape, color carries the mode. */}
           <button
             onClick={handleSubmit}
             disabled={processing() || !hasText()}
+            title={searchMode() === 'uadp' ? 'Send (UADP)' : 'Send (Web)'}
             style={{
               width: '32px', height: '32px', "border-radius": '50%',
               display: 'flex', "align-items": 'center', "justify-content": 'center',
-              background: hasText() ? 'var(--accent)' : 'transparent',
+              background: hasText()
+                ? (searchMode() === 'uadp' ? 'var(--accent)' : '#00C9DB')
+                : 'transparent',
               color: hasText() ? '#fff' : 'var(--text-ghost)',
               cursor: hasText() ? 'pointer' : 'default',
               border: hasText() ? 'none' : '1px solid var(--border-subtle)',
               transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
               transform: hasText() ? 'scale(1)' : 'scale(0.9)',
-              "box-shadow": hasText() ? '0 2px 8px rgba(255,122,61,0.4)' : 'none',
+              "box-shadow": hasText()
+                ? (searchMode() === 'uadp'
+                    ? '0 2px 10px rgba(255,122,61,0.45)'
+                    : '0 2px 10px rgba(0,201,219,0.45)')
+                : 'none',
             }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

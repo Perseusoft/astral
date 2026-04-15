@@ -154,7 +154,7 @@ const FloatingPanel: Component<Props> = (props) => {
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
       transition: dragging() || resizing() ? 'none' : 'height 0.15s ease',
     }}
-      class="animate-scale-in"
+      class="animate-scale-in astral-floating-panel"
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
     >
 

@@ -31,10 +31,98 @@ const webSearchTool: ServiceTool = {
   },
 };
 
-/** Build tool definitions for the LLM — search + action tools. */
-export function buildTools(mode: "uadp" | "web" = "uadp"): ServiceTool[] {
-  // Search tools — one per service
-  const searchTools: ServiceTool[] = ALL_SERVICES.map((svc) => ({
+/**
+ * Services included when intent matching yields zero hits (pure chat,
+ * greeting, or dashboard-style query). Kept small so we don't inflate
+ * the prompt for queries that likely don't need a tool at all.
+ */
+const FALLBACK_SERVICE_IDS = ["herald", "stream", "market"];
+
+/** Minimum services to include even when intent is clear (lets the LLM pivot). */
+const MIN_SERVICES_INCLUDED = 3;
+
+/**
+ * Rank services by how well their keywords match the user's latest message.
+ * Returns service ids ordered by score, descending. Services with zero hits
+ * are dropped.
+ */
+function rankServicesByIntent(userText: string): string[] {
+  const text = userText.toLowerCase();
+  const scored = ALL_SERVICES.map((svc) => {
+    const score = svc.keywords.reduce(
+      (acc, kw) => acc + (text.includes(kw.toLowerCase()) ? 1 : 0),
+      0
+    );
+    return { id: svc.id, score };
+  });
+  return scored
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((s) => s.id);
+}
+
+/**
+ * True when the user's latest message contains at least one service keyword.
+ * Used by the agent loop to force tool_choice="required" on data intents so
+ * smaller models (like Qwen) don't silently skip the tool call on turn 2+
+ * just because there's conversation history.
+ */
+export function hasDataIntent(latestUserText: string): boolean {
+  if (!latestUserText.trim()) return false;
+  // Dashboard-style queries also count as data intent.
+  if (/everything|show me (stuff|all)|i'?m bored|what'?s (new|happening)|dashboard|home$/i.test(latestUserText)) {
+    return true;
+  }
+  return rankServicesByIntent(latestUserText).length > 0;
+}
+
+/**
+ * Pick which UADP services to advertise to the LLM for this turn.
+ * Drops ~80% of the prompt weight when the intent is narrow (e.g. "videos"
+ * only ships the Stream tool plus 2 fallbacks so the LLM can pivot).
+ */
+function selectRelevantServices(latestUserText: string): Set<string> {
+  if (!latestUserText.trim()) {
+    return new Set(FALLBACK_SERVICE_IDS);
+  }
+
+  // Dashboard / "show me everything" intents should see all services.
+  const broad = /everything|show me (stuff|all)|i'?m bored|what'?s (new|happening)|dashboard|home$/i;
+  if (broad.test(latestUserText)) {
+    return new Set(ALL_SERVICES.map((s) => s.id));
+  }
+
+  const ranked = rankServicesByIntent(latestUserText);
+  if (ranked.length === 0) {
+    // No keyword matched — ship the small fallback set.
+    return new Set(FALLBACK_SERVICE_IDS);
+  }
+
+  // Pad to MIN_SERVICES_INCLUDED so the LLM can choose a neighboring service.
+  const picked = new Set(ranked);
+  for (const id of FALLBACK_SERVICE_IDS) {
+    if (picked.size >= MIN_SERVICES_INCLUDED) break;
+    picked.add(id);
+  }
+  return picked;
+}
+
+/**
+ * Build tool definitions for the LLM — search + action tools.
+ * When `latestUserText` is provided (UADP mode), the search_* tool set is
+ * trimmed to services whose keywords match the user's intent. This cuts
+ * prompt tokens by ~60–70% compared to always shipping all 14 tool defs.
+ */
+export function buildTools(
+  mode: "uadp" | "web" = "uadp",
+  latestUserText: string = ""
+): ServiceTool[] {
+  const allowedIds = selectRelevantServices(latestUserText);
+
+  // Search tools — one per relevant service
+  const searchTools: ServiceTool[] = ALL_SERVICES.filter((svc) =>
+    allowedIds.has(svc.id)
+  ).map((svc) => ({
     type: "function" as const,
     function: {
       name: `search_${svc.id}`,

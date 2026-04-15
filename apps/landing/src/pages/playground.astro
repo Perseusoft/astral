@@ -1,12 +1,15 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
+
+const playgroundUrl =
+  import.meta.env.PUBLIC_PLAYGROUND_URL ?? "https://playground.perseusoft.tech";
 ---
 
 <BaseLayout title="Astral Playground — Try the Live App">
   <Navigation currentPage="playground" />
 
-  <main class="pt-[56px] h-screen flex flex-col">
+  <main class="pt-16 h-screen flex flex-col">
     <!-- Astral app iframe — full screen -->
     <div class="flex-1 relative">
       <!-- Loading state -->
@@ -20,7 +23,7 @@ import Navigation from "../components/Navigation.astro";
 
       <iframe
         id="astral-frame"
-        src="https://playground.perseusoft.tech"
+        src={playgroundUrl}
         class="w-full h-full border-0"
         allow="clipboard-write"
         title="Astral Playground"

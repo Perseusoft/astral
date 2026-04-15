@@ -3,6 +3,12 @@ import { createSignal, For, onMount, Show } from "solid-js";
 interface Message {
   role: "user" | "assistant";
   content: string;
+  meta?: { provider: string; model: string; tokens: number };
+}
+
+interface Provider {
+  id: string;
+  model: string;
 }
 
 const GATEWAY_URL = import.meta.env.PUBLIC_GATEWAY_URL ?? "https://astral-gateway.perseusoft.tech";
@@ -11,7 +17,6 @@ const SUGGESTIONS = [
   "What is UADP?",
   "How do passkeys work in Astral?",
   "What services are available?",
-  "How do I install Astral?",
   "What is the agent runtime?",
   "How does autodiscovery work?",
 ];
@@ -22,6 +27,8 @@ export default function ChatPlayground() {
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [showSuggestions, setShowSuggestions] = createSignal(true);
+  const [providers, setProviders] = createSignal<Provider[]>([]);
+  const [selectedProvider, setSelectedProvider] = createSignal<string>("");
   let chatEnd: HTMLDivElement | undefined;
 
   onMount(() => {
@@ -32,6 +39,12 @@ export default function ChatPlayground() {
           "Welcome to the Astral Playground! Ask me anything about Astral, the UADP protocol, or how to get started.",
       },
     ]);
+
+    // Load available providers
+    fetch(`${GATEWAY_URL}/v1/chat/providers`)
+      .then((r) => r.json())
+      .then((data: { providers: Provider[] }) => setProviders(data.providers ?? []))
+      .catch(() => setProviders([]));
   });
 
   function scrollToBottom() {
@@ -58,7 +71,10 @@ export default function ChatPlayground() {
       const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history }),
+        body: JSON.stringify({
+          messages: history,
+          ...(selectedProvider() ? { provider: selectedProvider() } : {}),
+        }),
       });
 
       if (res.status === 422) {
@@ -78,7 +94,18 @@ export default function ChatPlayground() {
       }
 
       const data = (await res.json()) as any;
-      setMessages((prev) => [...prev, { role: "assistant", content: data.content }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: data.content,
+          meta: {
+            provider: data.provider ?? "",
+            model: data.model ?? "",
+            tokens: data.usage?.total_tokens ?? 0,
+          },
+        },
+      ]);
     } catch (e: any) {
       setError(e.message ?? "Failed to connect to gateway");
     } finally {
@@ -102,17 +129,44 @@ export default function ChatPlayground() {
         <span class="text-sm font-semibold bg-gradient-to-r from-[#FFB84D] to-[#FF7A3D] bg-clip-text text-transparent">
           Astral Assistant
         </span>
-        <div class="ml-auto flex items-center gap-2">
-          <span class="h-2 w-2 rounded-full bg-[#00C9DB] animate-pulse" />
-          <span class="text-xs text-gray-500">UADP Playground</span>
-        </div>
+
+        <Show when={providers().length > 0}>
+          <div class="ml-auto flex items-center gap-2">
+            <label class="text-xs text-gray-500" for="provider-select">
+              Model:
+            </label>
+            <select
+              id="provider-select"
+              value={selectedProvider()}
+              onChange={(e) => setSelectedProvider(e.currentTarget.value)}
+              disabled={loading()}
+              class="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-xs text-gray-300 outline-none transition hover:border-[#FF7A3D]/40 focus:border-[#FF7A3D]/60 disabled:opacity-50"
+            >
+              <option value="">Auto (fallback chain)</option>
+              <For each={providers()}>
+                {(p) => (
+                  <option value={p.id}>
+                    {p.id} · {p.model.split("/").pop()}
+                  </option>
+                )}
+              </For>
+            </select>
+            <span class="h-2 w-2 rounded-full bg-[#00C9DB] animate-pulse" />
+          </div>
+        </Show>
+        <Show when={providers().length === 0}>
+          <div class="ml-auto flex items-center gap-2">
+            <span class="h-2 w-2 rounded-full bg-[#00C9DB] animate-pulse" />
+            <span class="text-xs text-gray-500">UADP Playground</span>
+          </div>
+        </Show>
       </div>
 
       {/* Messages */}
       <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
         <For each={messages()}>
           {(msg) => (
-            <div class={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div class={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
               <div
                 class={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                   msg.role === "user"
@@ -122,6 +176,12 @@ export default function ChatPlayground() {
               >
                 {msg.content}
               </div>
+              <Show when={msg.meta && msg.meta.provider}>
+                <div class="mt-1 px-2 text-[10px] text-gray-500 font-mono tracking-tight">
+                  {msg.meta!.provider} · {msg.meta!.model.split("/").pop()} ·{" "}
+                  {msg.meta!.tokens} tok
+                </div>
+              </Show>
             </div>
           )}
         </For>
