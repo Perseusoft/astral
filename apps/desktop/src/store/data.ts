@@ -68,7 +68,11 @@ function createDataStore() {
       // Update hints if new ones provided
       if (hints) setState('panels', p => p.id === existing.id, 'hints', renderHints);
     } else {
-      const pos = findEmptySlot(state.panels, 420, 360);
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const defaultW = Math.max(360, Math.min(480, Math.round(vw * 0.32)));
+      const defaultH = Math.max(320, Math.min(720, Math.round(vh * 0.72)));
+      const pos = findEmptySlot(state.panels, defaultW, defaultH);
       const panel: FloatingPanel = {
         id: `panel-${serviceId}-${Date.now()}`,
         serviceId,
@@ -78,8 +82,8 @@ function createDataStore() {
         hints: renderHints,
         x: pos.x,
         y: pos.y,
-        width: 420,
-        height: 360,
+        width: defaultW,
+        height: defaultH,
         minimized: false,
         zIndex: state.nextZ,
       };

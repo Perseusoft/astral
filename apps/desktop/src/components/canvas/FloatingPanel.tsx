@@ -186,12 +186,28 @@ const FloatingPanel: Component<Props> = (props) => {
           <HdrBtn aria-label="Minimize panel" onClick={() => dataStore.toggleMinimize(props.panel.id)}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
           </HdrBtn>
-          <HdrBtn aria-label="Maximize panel" onClick={toggleMaximize}>
+          <button
+            class="icon-btn"
+            aria-label={maximized() ? 'Restore panel' : 'Expand panel'}
+            title={maximized() ? 'Restore' : 'Expand to fullscreen'}
+            onMouseDown={(e: MouseEvent) => e.stopPropagation()}
+            onClick={toggleMaximize}
+            style={{
+              width: '26px', height: '22px', "font-size": '11px',
+              background: maximized() ? `${color()}30` : `${color()}18`,
+              border: `1px solid ${color()}55`,
+              color: color(),
+              "border-radius": '4px',
+              transition: 'all 150ms ease',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = `${color()}38`; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = maximized() ? `${color()}30` : `${color()}18`; }}
+          >
             {maximized()
-              ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-              : <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+              ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
             }
-          </HdrBtn>
+          </button>
           <HdrBtn aria-label="Close panel" onClick={() => {
             // Clear now-playing if closing a music panel
             if (contentType() === 'music') {
@@ -359,9 +375,34 @@ const FloatingPanel: Component<Props> = (props) => {
         </Show>
 
         <Show when={!maximized()}>
-          <div onMouseDown={onResizeStart} style={{ position: 'absolute', right: '0', bottom: '0', width: '16px', height: '16px', cursor: 'se-resize' }}>
-            <svg width="10" height="10" viewBox="0 0 10 10" style={{ position: 'absolute', right: '3px', bottom: '3px', opacity: 0.3 }}>
-              <path d="M9 1v8H1" fill="none" stroke="var(--text-ghost)" stroke-width="1" />
+          {/* Bottom edge grip — hint for vertical resize */}
+          <div
+            onMouseDown={onResizeStart}
+            title="Drag to resize"
+            style={{
+              position: 'absolute', left: '50%', bottom: '2px',
+              transform: 'translateX(-50%)',
+              width: '36px', height: '4px', "border-radius": '2px',
+              background: `${color()}55`, cursor: 'ns-resize',
+              transition: 'background 150ms ease, height 150ms ease',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = color(); e.currentTarget.style.height = '5px'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = `${color()}55`; e.currentTarget.style.height = '4px'; }}
+          />
+          {/* Corner grip — much larger & more visible */}
+          <div
+            onMouseDown={onResizeStart}
+            title="Drag to resize"
+            style={{
+              position: 'absolute', right: '0', bottom: '0',
+              width: '22px', height: '22px', cursor: 'se-resize',
+              display: 'flex', "align-items": 'flex-end', "justify-content": 'flex-end',
+              padding: '3px',
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" style={{ opacity: 0.85 }}>
+              <path d="M13 5v8H5" fill="none" stroke={color()} stroke-width="1.5" stroke-linecap="round" />
+              <path d="M13 9v4H9" fill="none" stroke={color()} stroke-width="1.5" stroke-linecap="round" opacity="0.7" />
             </svg>
           </div>
         </Show>
