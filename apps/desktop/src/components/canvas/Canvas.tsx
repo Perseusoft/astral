@@ -1,6 +1,7 @@
 import { type Component, Show, For } from 'solid-js';
 import { dataStore } from '../../store/data';
 import FloatingPanel from './FloatingPanel';
+import CanvasActionBar from './CanvasActionBar';
 import { t } from '../../i18n';
 
 const Canvas: Component = () => {
@@ -18,6 +19,7 @@ const Canvas: Component = () => {
           {(panel) => <FloatingPanel panel={panel} />}
         </For>
       </Show>
+      <CanvasActionBar />
     </div>
   );
 };

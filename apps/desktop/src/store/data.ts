@@ -40,6 +40,21 @@ export interface FloatingPanel {
   height: number;
   minimized: boolean;
   zIndex: number;
+  /**
+   * Panel kind — drives rendering:
+   *  - 'data': normal UADP data panel (default)
+   *  - 'detail': single-item drill-down (opened from another panel)
+   *  - 'synthesis': agent-generated output (summary, comparison, etc.)
+   */
+  kind?: 'data' | 'detail' | 'synthesis';
+  /** For 'synthesis' panels: the AI-generated markdown body. */
+  synthesis?: {
+    action: 'summarize' | 'compare' | 'join' | 'speech';
+    markdown: string;
+    sourceIds: string[];
+    status: 'streaming' | 'done' | 'error';
+    error?: string;
+  };
 }
 
 export interface DataState {
@@ -121,6 +136,82 @@ function createDataStore() {
     setState('panels', []);
   }
 
+  /**
+   * Spawn a new detail panel for a single item — the "blog opens in its
+   * own component" flow. Positions next to the source panel if given.
+   */
+  function spawnDetailPanel(item: DataItem, sourcePanelId?: string): string {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(420, Math.min(560, Math.round(vw * 0.36)));
+    const h = Math.max(420, Math.min(760, Math.round(vh * 0.78)));
+    const source = sourcePanelId ? state.panels.find(p => p.id === sourcePanelId) : undefined;
+    const pos = source
+      ? { x: Math.min(source.x + source.width + 16, vw - w - 20), y: source.y }
+      : findEmptySlot(state.panels, w, h);
+    const title = (item.data.title as string)
+      ?? (item.data.label as string)
+      ?? (item.data.headline as string)
+      ?? (item.data.subject as string)
+      ?? 'Detail';
+    const panel: FloatingPanel = {
+      id: `panel-detail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      serviceId: item.serviceId,
+      title: title.length > 48 ? title.slice(0, 45) + '…' : title,
+      items: [item],
+      viewMode: 'list',
+      hints: {},
+      x: pos.x, y: pos.y, width: w, height: h,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'detail',
+    };
+    setState('panels', prev => [...prev, panel]);
+    setState('nextZ', z => z + 1);
+    return panel.id;
+  }
+
+  /**
+   * Spawn an empty synthesis panel (summary/compare/etc.). The agent
+   * streams markdown into panel.synthesis.markdown via updateSynthesis().
+   */
+  function spawnSynthesisPanel(action: 'summarize' | 'compare' | 'join' | 'speech', sources: DataItem[], title?: string): string {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(420, Math.min(620, Math.round(vw * 0.38)));
+    const h = Math.max(420, Math.min(780, Math.round(vh * 0.82)));
+    const pos = findEmptySlot(state.panels, w, h);
+    const label: Record<string, string> = {
+      summarize: 'Summary', compare: 'Comparison', join: 'Combined', speech: 'Speech',
+    };
+    const panel: FloatingPanel = {
+      id: `panel-synth-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      serviceId: 'astral',
+      title: title ?? `${label[action]} · ${sources.length} source${sources.length > 1 ? 's' : ''}`,
+      items: sources,
+      viewMode: 'list', hints: {},
+      x: pos.x, y: pos.y, width: w, height: h,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'synthesis',
+      synthesis: { action, markdown: '', sourceIds: sources.map(s => s.id), status: 'streaming' },
+    };
+    setState('panels', prev => [...prev, panel]);
+    setState('nextZ', z => z + 1);
+    return panel.id;
+  }
+
+  function updateSynthesis(panelId: string, patch: Partial<NonNullable<FloatingPanel['synthesis']>>) {
+    setState('panels', p => p.id === panelId, 'synthesis', prev => ({ ...(prev as any), ...patch }));
+  }
+
+  function appendSynthesisMarkdown(panelId: string, chunk: string) {
+    setState('panels', p => p.id === panelId, 'synthesis', prev => ({
+      ...(prev as any),
+      markdown: ((prev as any)?.markdown ?? '') + chunk,
+    }));
+  }
+
   return {
     get panels() { return state.panels; },
     addRawData,
@@ -131,6 +222,10 @@ function createDataStore() {
     closePanel,
     setViewMode,
     clear,
+    spawnDetailPanel,
+    spawnSynthesisPanel,
+    updateSynthesis,
+    appendSynthesisMarkdown,
     // Legacy compat
     get items() { return state.panels.flatMap(p => p.items); },
     get filter() { return null; },

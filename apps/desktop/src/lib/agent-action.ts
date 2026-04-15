@@ -1,0 +1,86 @@
+/**
+ * Client for POST /v1/agent/action — streams synthesis markdown from the
+ * gateway into a target panel. See packages/astral-gateway/src/routes/chat.ts.
+ */
+
+import { dataStore } from '../store/data';
+import type { DataItem } from '../store/data';
+
+export type AgentAction = 'summarize' | 'compare' | 'join' | 'speech';
+
+function gatewayUrl(): string {
+  return (
+    (import.meta as any).env.VITE_GATEWAY_URL ||
+    (window.location.hostname === 'localhost'
+      ? 'http://localhost:4030'
+      : 'https://astral-gateway.perseusoft.tech')
+  );
+}
+
+function extractBody(item: DataItem): { title: string; body: string; source?: string } {
+  const d = item.data as Record<string, any>;
+  const title = (d.title ?? d.label ?? d.headline ?? d.subject ?? 'Untitled') as string;
+  const body =
+    (d.body_md ?? d.body_markdown ?? d.body ?? d.content ?? d.summary ?? d.description ?? '') as string;
+  return { title, body, source: item.serviceId };
+}
+
+/**
+ * Runs an agentic action over `sources` and streams the resulting
+ * markdown into a freshly-spawned synthesis panel. Returns the panel id.
+ */
+export async function runAgentAction(
+  action: AgentAction,
+  sources: DataItem[],
+  opts?: { provider?: string },
+): Promise<string> {
+  const panelId = dataStore.spawnSynthesisPanel(action, sources);
+  try {
+    const res = await fetch(`${gatewayUrl()}/v1/agent/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action,
+        items: sources.map(s => ({ id: s.id, ...extractBody(s) })),
+        provider: opts?.provider,
+      }),
+    });
+    if (!res.ok || !res.body) {
+      const err = await res.text().catch(() => res.statusText);
+      dataStore.updateSynthesis(panelId, { status: 'error', error: err });
+      return panelId;
+    }
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      // Parse SSE frames (data: ... \n\n)
+      const frames = buf.split('\n\n');
+      buf = frames.pop() ?? '';
+      for (const frame of frames) {
+        const line = frame.split('\n').find(l => l.startsWith('data:'));
+        if (!line) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const json = JSON.parse(payload);
+          const chunk =
+            json.choices?.[0]?.delta?.content ??
+            json.choices?.[0]?.message?.content ??
+            '';
+          if (chunk) dataStore.appendSynthesisMarkdown(panelId, chunk);
+        } catch {
+          // Non-JSON frame (e.g. keep-alive) — ignore.
+        }
+      }
+    }
+    dataStore.updateSynthesis(panelId, { status: 'done' });
+  } catch (e: any) {
+    dataStore.updateSynthesis(panelId, { status: 'error', error: e?.message ?? String(e) });
+  }
+  return panelId;
+}

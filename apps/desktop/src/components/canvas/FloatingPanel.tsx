@@ -2,6 +2,7 @@ import { type Component, Show, For, createSignal, createMemo, createEffect, onCl
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { cartStore } from '../../store/cart';
+import { selectionStore } from '../../store/selection';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS } from '@astral/uadp-core';
@@ -249,9 +250,14 @@ const FloatingPanel: Component<Props> = (props) => {
         </div>
       </Show>
 
+      {/* Synthesis panel — AI-generated output (summarize/compare/join/speech) */}
+      <Show when={props.panel.kind === 'synthesis' && !props.panel.minimized}>
+        <SynthesisBody panel={props.panel} color={color()} />
+      </Show>
+
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={!props.panel.minimized || contentType() === 'music' || contentType() === 'video'}>
+      <Show when={props.panel.kind !== 'synthesis' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
         <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && searchQuery() && filteredItems().length === 0}>
@@ -365,7 +371,7 @@ const FloatingPanel: Component<Props> = (props) => {
                   <Show when={contentType() === 'product'}><ProductLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'vod'}><VodLayout items={items} color={color()} /></Show>
                   <Show when={contentType() === 'email'}><EmailLayout items={items} color={color()} /></Show>
-                  <Show when={contentType() === 'article'}><ArticleLayout items={items} color={color()} /></Show>
+                  <Show when={contentType() === 'article'}><ArticleLayout items={items} color={color()} panelId={props.panel.id} /></Show>
                   <Show when={contentType() === 'generic' || contentType() === 'empty'}><GenericLayout items={items} color={color()} /></Show>
                 </>
               );
@@ -418,6 +424,97 @@ const HdrBtn: Component<{ onClick: () => void; children: any; 'aria-label'?: str
     width: '22px', height: '22px', "font-size": '11px',
   }}>{props.children}</button>
 );
+
+// ============ SYNTHESIS BODY — AI-generated markdown streaming ============
+const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) => {
+  const synth = () => props.panel.synthesis!;
+  const isSpeech = () => synth().action === 'speech';
+  const [speaking, setSpeaking] = createSignal(false);
+
+  function speak() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const text = synth().markdown;
+    if (!text) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.05;
+    utter.pitch = 1.0;
+    utter.onend = () => setSpeaking(false);
+    utter.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  }
+  function stop() {
+    if (typeof window === 'undefined') return;
+    window.speechSynthesis.cancel();
+    setSpeaking(false);
+  }
+  onCleanup(() => { try { window.speechSynthesis?.cancel(); } catch {} });
+
+  return (
+    <div style={{ flex: '1', overflow: 'auto', padding: '14px 16px', display: 'flex', "flex-direction": 'column', gap: '10px' }}>
+      {/* Sources strip — chips for each source item */}
+      <Show when={props.panel.items.length > 0}>
+        <div style={{ display: 'flex', "flex-wrap": 'wrap', gap: '6px', "padding-bottom": '8px', "border-bottom": '1px solid var(--border-subtle)' }}>
+          <For each={props.panel.items}>{(item) => {
+            const title = (item.data.title as string) ?? (item.data.label as string) ?? (item.data.headline as string) ?? 'Source';
+            const short = title.length > 40 ? title.slice(0, 37) + '…' : title;
+            return (
+              <button
+                onClick={() => dataStore.spawnDetailPanel(item, props.panel.id)}
+                title={`Open ${title}`}
+                style={{
+                  "font-size": '10px', padding: '3px 8px', "border-radius": '999px',
+                  background: `${props.color}15`, border: `1px solid ${props.color}35`,
+                  color: props.color, cursor: 'pointer',
+                }}
+              >↗ {short}</button>
+            );
+          }}</For>
+        </div>
+      </Show>
+
+      {/* Status + speech controls */}
+      <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
+        <Show when={synth().status === 'streaming'}>
+          <span style={{ "font-size": '10px', color: 'var(--text-ghost)', display: 'flex', "align-items": 'center', gap: '6px' }}>
+            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite' }} />
+            Thinking…
+          </span>
+        </Show>
+        <Show when={synth().status === 'error'}>
+          <span style={{ "font-size": '10px', color: '#f87171' }}>⚠ {synth().error ?? 'Failed'}</span>
+        </Show>
+        <Show when={synth().status === 'done' && synth().markdown}>
+          <button
+            onClick={() => speaking() ? stop() : speak()}
+            style={{
+              display: 'flex', "align-items": 'center', gap: '5px',
+              "font-size": '10px', padding: '4px 10px', "border-radius": '999px',
+              background: speaking() ? `${props.color}30` : 'transparent',
+              border: `1px solid ${props.color}55`, color: props.color, cursor: 'pointer',
+            }}
+          >
+            {speaking() ? '■ Stop' : '▶ Listen'}
+          </button>
+        </Show>
+      </div>
+
+      {/* Markdown-ish body (basic render) */}
+      <div
+        style={{
+          "font-size": isSpeech() ? '14px' : '13px',
+          "line-height": isSpeech() ? '1.75' : '1.6',
+          color: 'var(--text-primary)',
+          "white-space": 'pre-wrap',
+          "word-break": 'break-word',
+        }}
+      >
+        {renderMarkdown(synth().markdown) || <span style={{ color: 'var(--text-ghost)' }}>…</span>}
+      </div>
+    </div>
+  );
+};
 
 // ============ VIDEO LAYOUT — Player + Scrollable list ============
 // Architecture: The player (top) is completely independent from the list (bottom).
@@ -3808,9 +3905,17 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
   );
 };
 
-const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
+const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: string }> = (props) => {
   const [readingId, setReadingId] = createSignal<string | null>(null);
   const readingItem = () => props.items.find(i => i.id === readingId());
+  // Auto-enter reading view when panel is a detail drill-down with one item
+  createEffect(() => {
+    if (props.items.length === 1 && readingId() === null) {
+      const one = props.items[0];
+      const hasBody = !!(one.data.body_md || one.data.body_markdown || one.data.body || one.data.content);
+      if (hasBody) setReadingId(one.id);
+    }
+  });
 
   return (
     <div style={{ display: 'flex', "flex-direction": 'column', height: '100%' }}>
@@ -3819,10 +3924,26 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         <div class="animate-slide-right" style={{ flex: '1', overflow: 'auto' }}>
           {/* Back button */}
           <div style={{ padding: '8px 12px', "border-bottom": '1px solid var(--border-subtle)', display: 'flex', "align-items": 'center', gap: '8px' }}>
-            <button onClick={() => setReadingId(null)} style={{
-              background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)',
-              "font-size": '11px', display: 'flex', "align-items": 'center', gap: '4px',
-            }}>← Back to list</button>
+            <Show when={props.items.length > 1}>
+              <button onClick={() => setReadingId(null)} style={{
+                background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)',
+                "font-size": '11px', display: 'flex', "align-items": 'center', gap: '4px',
+              }}>← Back to list</button>
+            </Show>
+            <div style={{ flex: '1' }} />
+            <button
+              title={selectionStore.isSelected(readingItem()!.id) ? 'Deselect' : 'Select for AI action'}
+              onClick={() => selectionStore.toggle(props.panelId ?? '', readingItem()!)}
+              style={{
+                background: selectionStore.isSelected(readingItem()!.id) ? props.color : 'transparent',
+                border: `1px solid ${selectionStore.isSelected(readingItem()!.id) ? props.color : 'var(--border-subtle)'}`,
+                color: selectionStore.isSelected(readingItem()!.id) ? '#fff' : props.color,
+                cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+                padding: '4px 10px', "border-radius": '999px',
+              }}
+            >
+              {selectionStore.isSelected(readingItem()!.id) ? '✓ Selected' : '+ Select'}
+            </button>
           </div>
 
           {/* Article hero image */}
@@ -3870,31 +3991,85 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             const img = s(d.image_url) || s(d.thumbnail_url) || s(d.cover_url) || '';
             const hasBody = !!(d.body_md || d.body_markdown || d.body || d.content);
 
+            const selected = () => selectionStore.isSelected(item.id);
             return (
               <div
-                class="animate-fade-up"
+                class="animate-fade-up astral-article-card"
                 style={{
                   "animation-delay": `${i() * 70}ms`,
+                  position: 'relative',
                   display: 'flex', gap: '10px', padding: '10px', "margin-bottom": '6px',
-                  background: 'var(--surface-1)', "border-radius": '10px',
-                  border: '1px solid var(--border-subtle)',
+                  background: selected() ? `${props.color}10` : 'var(--surface-1)',
+                  "border-radius": '10px',
+                  border: `1px solid ${selected() ? `${props.color}60` : 'var(--border-subtle)'}`,
                   cursor: hasBody ? 'pointer' : 'default',
-                  transition: 'transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease',
+                  transition: 'transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background 150ms ease',
                 }}
-                onClick={() => hasBody && setReadingId(item.id)}
+                onClick={(e) => {
+                  // Don't trigger reading-mode if click landed on an action button
+                  if ((e.target as HTMLElement).closest('[data-article-action]')) return;
+                  if (hasBody) setReadingId(item.id);
+                }}
                 onMouseEnter={(e) => {
                   if (hasBody) {
                     e.currentTarget.style.transform = 'translateY(-1px)';
-                    e.currentTarget.style.borderColor = `${props.color}30`;
+                    if (!selected()) e.currentTarget.style.borderColor = `${props.color}30`;
                     e.currentTarget.style.boxShadow = `0 4px 12px rgba(0,0,0,0.2)`;
                   }
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.transform = 'translateY(0)';
-                  e.currentTarget.style.borderColor = 'var(--border-subtle)';
+                  if (!selected()) e.currentTarget.style.borderColor = 'var(--border-subtle)';
                   e.currentTarget.style.boxShadow = 'none';
                 }}
               >
+                {/* Selection checkbox + Open-in-panel — top-right hover affordances */}
+                <div
+                  data-article-action
+                  style={{
+                    position: 'absolute', top: '6px', right: '6px',
+                    display: 'flex', gap: '4px',
+                    opacity: selected() ? '1' : '0.65',
+                    transition: 'opacity 150ms ease',
+                  }}
+                >
+                  <button
+                    data-article-action
+                    title={selected() ? 'Deselect' : 'Select for AI action'}
+                    onClick={(e) => { e.stopPropagation(); selectionStore.toggle(props.panelId ?? '', item); }}
+                    style={{
+                      width: '22px', height: '22px', "border-radius": '6px',
+                      display: 'flex', "align-items": 'center', "justify-content": 'center',
+                      background: selected() ? props.color : 'rgba(0,0,0,0.35)',
+                      border: `1px solid ${selected() ? props.color : 'var(--border-subtle)'}`,
+                      color: selected() ? '#fff' : 'var(--text-muted)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Show when={selected()} fallback={
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>
+                    }>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5L20 7"/></svg>
+                    </Show>
+                  </button>
+                  <Show when={hasBody}>
+                    <button
+                      data-article-action
+                      title="Open in new panel"
+                      onClick={(e) => { e.stopPropagation(); dataStore.spawnDetailPanel(item, props.panelId); }}
+                      style={{
+                        width: '22px', height: '22px', "border-radius": '6px',
+                        display: 'flex', "align-items": 'center', "justify-content": 'center',
+                        background: 'rgba(0,0,0,0.35)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                    </button>
+                  </Show>
+                </div>
                 <Show when={img}>
                   <img src={img} style={{
                     width: '90px', height: '65px', "border-radius": '8px',
