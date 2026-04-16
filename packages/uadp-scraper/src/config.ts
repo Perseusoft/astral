@@ -27,5 +27,5 @@ export const config = {
   twitterKeywords: (process.env.TWITTER_KEYWORDS ?? "").split(",").filter(Boolean),
   // Last.fm for music
   lastfmApiKey: process.env.LASTFM_API_KEY ?? "",
-  cron: process.env.SCRAPE_CRON ?? "0 3 * * *",
+  cron: process.env.SCRAPE_CRON ?? "0 0 * * *",
 };
