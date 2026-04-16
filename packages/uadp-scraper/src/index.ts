@@ -14,16 +14,31 @@ import { scrapeArticles } from "./scrapers/articles.js";
 import { scrapeVideos } from "./scrapers/videos.js";
 import { scrapeSocial } from "./scrapers/social.js";
 import { scrapeMusic } from "./scrapers/music.js";
+import { MongoClient } from "mongodb";
 
 console.log("╔══════════════════════════════════════╗");
 console.log("║   UADP Scraper — cron mode           ║");
 console.log(`║   Schedule: ${config.cron.padEnd(24)}║`);
 console.log("╚══════════════════════════════════════╝\n");
 
-await connect();
+const db = await connect();
+const meta = db.collection("_scraper_meta");
 
-// Run once on startup
-await runScrape();
+// Check if we need to scrape: either never ran, or last success was >20h ago
+const lastRun = await meta.findOne({ _id: "last_scrape" as any });
+const hoursSinceLast = lastRun?.ts
+  ? (Date.now() - new Date(lastRun.ts).getTime()) / 3_600_000
+  : Infinity;
+
+if (hoursSinceLast > 20) {
+  const reason = lastRun?.ts
+    ? `Last scrape was ${Math.round(hoursSinceLast)}h ago — catching up`
+    : "First run — no previous scrape found";
+  console.log(`[startup] ${reason}`);
+  await runScrape();
+} else {
+  console.log(`[startup] Last scrape ${Math.round(hoursSinceLast)}h ago — skipping (next at midnight UTC)`);
+}
 
 // Parse simple cron and schedule — for a proper cron lib we'd use
 // node-cron, but for a daily 03:00 cron this is enough:
@@ -58,7 +73,15 @@ async function runScrape() {
       scrapeSocial(),
       scrapeMusic(),
     ]);
-    console.log(`[scrape] Done in ${((Date.now() - start) / 1000).toFixed(1)}s — ${articles} articles, ${videos} videos, ${socialPosts} posts, ${musicTracks} tracks`);
+    const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+    console.log(`[scrape] Done in ${elapsed}s — ${articles} articles, ${videos} videos, ${socialPosts} posts, ${musicTracks} tracks`);
+
+    // Record successful scrape so next startup knows we're fresh
+    await meta.updateOne(
+      { _id: "last_scrape" as any },
+      { $set: { ts: new Date(), articles, videos, posts: socialPosts, tracks: musicTracks, elapsed_s: parseFloat(elapsed) } },
+      { upsert: true },
+    );
   } catch (e) {
     console.error("[scrape] Error:", (e as Error).message);
   }
