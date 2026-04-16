@@ -37,20 +37,18 @@ fi
 echo "[1/7] Stopping existing containers..."
 docker rm -f astral-landing astral-gateway astral-playground astral-scraper rsshub 2>/dev/null || true
 
-# ─── Shared Docker network (allows containers to reach each other by name) ──
+# ─── Docker networks ─────────────────────────────────────────────────────
+# astral-net: internal network for astral containers to talk to each other.
+# perseusoft-mongodb-network: external network managed by the MongoDB
+#   docker-compose. Containers that need Mongo join this network.
 docker network create astral-net 2>/dev/null || true
 
-# ─── Connect MongoDB container to astral-net if it exists ────────────────
-if docker ps --format '{{.Names}}' | grep -q '^mongodb$'; then
-  docker network connect astral-net mongodb 2>/dev/null || true
-  echo "[✓] MongoDB container 'mongodb' connected to astral-net"
-elif docker ps --format '{{.Names}}' | grep -q '^mongo$'; then
-  docker network connect astral-net mongo 2>/dev/null || true
-  echo "[✓] MongoDB container 'mongo' connected to astral-net"
+# Verify the MongoDB network exists
+if docker network inspect perseusoft-mongodb-network &>/dev/null; then
+  echo "[✓] perseusoft-mongodb-network found"
 else
-  echo "[!] No 'mongodb' or 'mongo' container found — make sure MongoDB is running"
-  echo "    If it's a Docker container, name it 'mongodb' so other containers can reach it."
-  echo "    Example: docker run -d --name mongodb -p 27017:27017 --restart unless-stopped mongo:7"
+  echo "[!] perseusoft-mongodb-network not found — MongoDB containers won't connect"
+  echo "    Make sure MongoDB docker-compose is running first."
 fi
 
 # ─── RSSHub (Twitter/X RSS without API key) ─────────────────────────────
@@ -101,6 +99,8 @@ docker run -d \
   -e GATEWAY_PORT=47893 \
   -p 47893:47893 \
   astral-gateway
+# Gateway may need Mongo in the future
+docker network connect perseusoft-mongodb-network astral-gateway 2>/dev/null || true
 
 docker run -d \
   --name astral-playground \
@@ -115,6 +115,8 @@ docker run -d \
   --restart unless-stopped \
   --env-file "$ROOT_DIR/packages/uadp-scraper/.env" \
   astral-scraper
+# Scraper needs Mongo to write scraped data
+docker network connect perseusoft-mongodb-network astral-scraper 2>/dev/null || true
 
 # ─── Verify ──────────────────────────────────────────────────────────────
 sleep 4
