@@ -37,12 +37,20 @@ fi
 echo "[1/7] Stopping existing containers..."
 docker rm -f astral-landing astral-gateway astral-playground astral-scraper rsshub 2>/dev/null || true
 
-# ─── Ensure MongoDB is running (host-level, not Docker) ─────────────────
-if command -v mongosh &>/dev/null || command -v mongod &>/dev/null; then
-  if ! pgrep -x mongod &>/dev/null; then
-    echo "[!] MongoDB is installed but not running. Starting..."
-    sudo systemctl start mongod 2>/dev/null || echo "  (couldn't auto-start mongod, start it manually)"
-  fi
+# ─── Shared Docker network (allows containers to reach each other by name) ──
+docker network create astral-net 2>/dev/null || true
+
+# ─── Connect MongoDB container to astral-net if it exists ────────────────
+if docker ps --format '{{.Names}}' | grep -q '^mongodb$'; then
+  docker network connect astral-net mongodb 2>/dev/null || true
+  echo "[✓] MongoDB container 'mongodb' connected to astral-net"
+elif docker ps --format '{{.Names}}' | grep -q '^mongo$'; then
+  docker network connect astral-net mongo 2>/dev/null || true
+  echo "[✓] MongoDB container 'mongo' connected to astral-net"
+else
+  echo "[!] No 'mongodb' or 'mongo' container found — make sure MongoDB is running"
+  echo "    If it's a Docker container, name it 'mongodb' so other containers can reach it."
+  echo "    Example: docker run -d --name mongodb -p 27017:27017 --restart unless-stopped mongo:7"
 fi
 
 # ─── RSSHub (Twitter/X RSS without API key) ─────────────────────────────
@@ -50,11 +58,13 @@ echo "[2/7] Starting RSSHub (Twitter RSS proxy)..."
 if ! docker ps --format '{{.Names}}' | grep -q '^rsshub$'; then
   docker run -d \
     --name rsshub \
+    --network astral-net \
     --restart unless-stopped \
     -p 1200:1200 \
     diygod/rsshub 2>&1 | tail -1
 else
-  echo "  (already running)"
+  docker network connect astral-net rsshub 2>/dev/null || true
+  echo "  (already running, ensured on astral-net)"
 fi
 
 # ─── Build all images ───────────────────────────────────────────────────
@@ -78,30 +88,32 @@ echo "[7/7] Starting containers..."
 
 docker run -d \
   --name astral-landing \
+  --network astral-net \
   --restart unless-stopped \
   -p 58420:58420 \
   astral-landing
 
 docker run -d \
   --name astral-gateway \
+  --network astral-net \
   --restart unless-stopped \
   --env-file "$ROOT_DIR/packages/astral-gateway/.env" \
   -e GATEWAY_PORT=47893 \
   -p 47893:47893 \
-  --add-host=host.docker.internal:host-gateway \
   astral-gateway
 
 docker run -d \
   --name astral-playground \
+  --network astral-net \
   --restart unless-stopped \
   -p 39172:39172 \
   astral-playground
 
 docker run -d \
   --name astral-scraper \
+  --network astral-net \
   --restart unless-stopped \
   --env-file "$ROOT_DIR/packages/uadp-scraper/.env" \
-  --add-host=host.docker.internal:host-gateway \
   astral-scraper
 
 # ─── Verify ──────────────────────────────────────────────────────────────
