@@ -85,7 +85,7 @@ export async function scrapeMusic(): Promise<number> {
       artist: t.artist?.name ?? "Unknown",
       artist_id: `lyra:artist:${(t.artist?.name ?? "unknown").toLowerCase().replace(/\s+/g, "-")}`,
       album: "",
-      duration_seconds: mb.duration ?? parseInt(t.duration ?? "0", 10) || 210,
+      duration_seconds: mb.duration ?? (parseInt(t.duration ?? "0", 10) || 210),
       playcount: parseInt(t.playcount ?? "0", 10),
       listeners: parseInt(t.listeners ?? "0", 10),
       image_url: t.image?.find((i: any) => i.size === "extralarge")?.["#text"]
