@@ -12,7 +12,7 @@ export async function connect(): Promise<Db> {
   await client.connect();
   db = client.db(config.mongo.db);
 
-  const TTL_SECONDS = 60 * 60 * 24 * 60; // 60 days = 2 months
+  const TTL_SECONDS = 60 * 60 * 24 * 365; // 1 year
 
   // Ensure indexes for fast reads + TTL auto-cleanup
   await db.collection("articles").createIndex({ url: 1 }, { unique: true });
