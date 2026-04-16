@@ -6,7 +6,7 @@ export const config = {
     db: process.env.MONGO_DB ?? "astral_uadp",
   },
   limits: {
-    articles: parseInt(process.env.SCRAPE_ARTICLES_MAX ?? "50", 10),
+    articles: parseInt(process.env.SCRAPE_ARTICLES_MAX ?? "500", 10),
     videos: parseInt(process.env.SCRAPE_VIDEOS_MAX ?? "30", 10),
     products: parseInt(process.env.SCRAPE_PRODUCTS_MAX ?? "20", 10),
   },
