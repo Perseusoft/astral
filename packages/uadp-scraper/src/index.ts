@@ -12,6 +12,8 @@ import { connect } from "./db.js";
 import { config } from "./config.js";
 import { scrapeArticles } from "./scrapers/articles.js";
 import { scrapeVideos } from "./scrapers/videos.js";
+import { scrapeSocial } from "./scrapers/social.js";
+import { scrapeMusic } from "./scrapers/music.js";
 
 console.log("╔══════════════════════════════════════╗");
 console.log("║   UADP Scraper — cron mode           ║");
@@ -50,11 +52,13 @@ async function runScrape() {
   const start = Date.now();
   console.log(`\n[scrape] Starting at ${new Date().toISOString()}`);
   try {
-    const [articles, videos] = await Promise.all([
+    const [articles, videos, socialPosts, musicTracks] = await Promise.all([
       scrapeArticles(),
       scrapeVideos(),
+      scrapeSocial(),
+      scrapeMusic(),
     ]);
-    console.log(`[scrape] Done in ${((Date.now() - start) / 1000).toFixed(1)}s — ${articles} articles, ${videos} videos`);
+    console.log(`[scrape] Done in ${((Date.now() - start) / 1000).toFixed(1)}s — ${articles} articles, ${videos} videos, ${socialPosts} posts, ${musicTracks} tracks`);
   } catch (e) {
     console.error("[scrape] Error:", (e as Error).message);
   }

@@ -41,6 +41,32 @@ export async function connect(): Promise<Db> {
     { expireAfterSeconds: TTL_SECONDS, name: "products_ttl" }
   );
 
+  // Posts (Nova — social/Twitter)
+  await db.collection("posts").createIndex({ url: 1 }, { unique: true });
+  await db.collection("posts").createIndex({ ts: -1 });
+  await db.collection("posts").createIndex({ category: 1, ts: -1 });
+  await db.collection("posts").createIndex(
+    { body: "text", "author.handle": "text" },
+    { name: "posts_fts" }
+  );
+  await db.collection("posts").createIndex(
+    { scraped_at: 1 },
+    { expireAfterSeconds: TTL_SECONDS, name: "posts_ttl" }
+  );
+
+  // Tracks (Lyra — music)
+  await db.collection("tracks").createIndex({ url: 1 }, { unique: true });
+  await db.collection("tracks").createIndex({ ts: -1 });
+  await db.collection("tracks").createIndex({ artist: 1 });
+  await db.collection("tracks").createIndex(
+    { title: "text", artist: "text" },
+    { name: "tracks_fts" }
+  );
+  await db.collection("tracks").createIndex(
+    { scraped_at: 1 },
+    { expireAfterSeconds: TTL_SECONDS, name: "tracks_ttl" }
+  );
+
   console.log(`[db] Connected to ${config.mongo.uri} / ${config.mongo.db}`);
   return db;
 }
@@ -48,6 +74,8 @@ export async function connect(): Promise<Db> {
 export function articles(): Collection { return db!.collection("articles"); }
 export function videos(): Collection { return db!.collection("videos"); }
 export function products(): Collection { return db!.collection("products"); }
+export function posts(): Collection { return db!.collection("posts"); }
+export function tracks(): Collection { return db!.collection("tracks"); }
 
 export async function disconnect() {
   await client?.close();
