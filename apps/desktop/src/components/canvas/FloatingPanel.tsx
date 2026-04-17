@@ -4144,6 +4144,7 @@ const ReaderToolbar: Component<{
 }> = (props) => {
   const [running, setRunning] = createSignal<string | null>(null);
   const [speaking, setSpeaking] = createSignal(false);
+  const [loadingAudio, setLoadingAudio] = createSignal(false);
   const [progress, setProgress] = createSignal(0);
   let edgeHandle: any = null; // TTSHandle from lib/tts
   const selected = () => selectionStore.isSelected(props.item.id);
@@ -4167,7 +4168,7 @@ const ReaderToolbar: Component<{
   async function speakInline() {
     const text = getReadableText();
     if (!text) return;
-    setSpeaking(true); setProgress(0);
+    setLoadingAudio(true); setProgress(0);
 
     // Try Edge TTS first (neural quality). Fall back to Web Speech on failure.
     try {
@@ -4175,6 +4176,7 @@ const ReaderToolbar: Component<{
       const handle = await createEdgeTTS(text);
       if (handle) {
         edgeHandle = handle;
+        setLoadingAudio(false); setSpeaking(true);
         handle.onProgress(r => setProgress(r));
         handle.onEnd(() => { setSpeaking(false); setProgress(1); edgeHandle = null; });
         handle.play();
@@ -4183,8 +4185,10 @@ const ReaderToolbar: Component<{
     } catch (e) {
       console.warn('[reader] Edge TTS error, falling back to Web Speech:', (e as Error).message);
     }
+    setLoadingAudio(false);
     // Fallback — Web Speech API
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) { setSpeaking(false); return; }
+    setSpeaking(true);
     window.speechSynthesis.cancel();
     const total = text.length;
     const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
@@ -4207,7 +4211,7 @@ const ReaderToolbar: Component<{
   function stopInline() {
     if (edgeHandle) { edgeHandle.stop(); edgeHandle = null; }
     window.speechSynthesis?.cancel();
-    setSpeaking(false);
+    setSpeaking(false); setLoadingAudio(false);
   }
   onCleanup(() => { try { edgeHandle?.stop(); window.speechSynthesis?.cancel(); } catch {} });
 
@@ -4244,11 +4248,15 @@ const ReaderToolbar: Component<{
           icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>}
         />
         <ToolbarBtn
-          label={speaking() ? 'Pause' : 'Listen'} busy={false} color={props.color}
-          onClick={() => speaking() ? stopInline() : speakInline()}
-          icon={speaking()
-            ? <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
-            : <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>}
+          label={loadingAudio() ? 'Loading…' : speaking() ? 'Pause' : 'Listen'}
+          busy={loadingAudio()}
+          color={props.color}
+          onClick={() => loadingAudio() ? undefined : speaking() ? stopInline() : speakInline()}
+          icon={loadingAudio()
+            ? <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={{ animation: 'spin 0.9s linear infinite' }}><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+            : speaking()
+              ? <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+              : <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>}
         />
         <button
           title={selected() ? 'Deselect' : 'Add to selection'}
@@ -4390,6 +4398,32 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
             return (
               <div
                 class="animate-fade-up astral-article-card"
+                draggable={hasBody}
+                onDragStart={(e) => {
+                  // Store item ref for the canvas drop handler
+                  e.dataTransfer!.effectAllowed = 'copy';
+                  e.dataTransfer!.setData('application/x-astral-item', JSON.stringify({
+                    itemId: item.id,
+                    panelId: props.panelId ?? '',
+                    serviceId: item.serviceId,
+                  }));
+                  // Semi-transparent drag image
+                  if (e.currentTarget) {
+                    e.dataTransfer!.setDragImage(e.currentTarget, 20, 20);
+                  }
+                }}
+                onDragEnd={(e) => {
+                  // If dropped outside the panel (on the canvas), spawn detail panel
+                  const panel = e.currentTarget.closest('.astral-floating-panel');
+                  if (panel) {
+                    const rect = panel.getBoundingClientRect();
+                    const outside = e.clientX < rect.left || e.clientX > rect.right
+                      || e.clientY < rect.top || e.clientY > rect.bottom;
+                    if (outside && hasBody) {
+                      dataStore.spawnDetailPanel(item, props.panelId);
+                    }
+                  }
+                }}
                 style={{
                   "animation-delay": `${i() * 70}ms`,
                   position: 'relative',
@@ -4397,11 +4431,10 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                   background: selected() ? `${props.color}10` : 'var(--surface-1)',
                   "border-radius": '10px',
                   border: `1px solid ${selected() ? `${props.color}60` : 'var(--border-subtle)'}`,
-                  cursor: hasBody ? 'pointer' : 'default',
+                  cursor: hasBody ? 'grab' : 'default',
                   transition: 'transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background 150ms ease',
                 }}
                 onClick={(e) => {
-                  // Don't trigger reading-mode if click landed on an action button
                   if ((e.target as HTMLElement).closest('[data-article-action]')) return;
                   if (hasBody) setReadingId(item.id);
                 }}
