@@ -441,15 +441,17 @@ export function describeChain(chain: ProviderConfig[]) {
  * "out of quota — retry later" badge without seeing raw upstream errors.
  */
 export function describeChainPublic(chain: ProviderConfig[]) {
-  return chain.map((p) => {
-    const until = cooldownUntil.get(p.id);
-    const inCooldown = !!until && until > Date.now();
-    return {
-      id: toPublicId(p.id),
-      cooldown: inCooldown,
-      cooldown_ms: inCooldown ? until! - Date.now() : 0,
-    };
-  });
+  return chain
+    .filter((p) => p.id !== "ollama") // Ollama is an internal fallback, not a user-selectable provider
+    .map((p) => {
+      const until = cooldownUntil.get(p.id);
+      const inCooldown = !!until && until > Date.now();
+      return {
+        id: toPublicId(p.id),
+        cooldown: inCooldown,
+        cooldown_ms: inCooldown ? until! - Date.now() : 0,
+      };
+    });
 }
 
 /**
