@@ -58,6 +58,7 @@ docker run -d \
   --env-file "$ROOT_DIR/packages/astral-gateway/.env" \
   -e GATEWAY_PORT=47893 \
   -p 47893:47893 \
+  --add-host=host.docker.internal:host-gateway \
   astral-gateway
 
 docker run -d \

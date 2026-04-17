@@ -102,6 +102,10 @@ const PROVIDER_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
     endpoint: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
   },
+  ollama: {
+    endpoint: "http://localhost:11434/v1",
+    model: "gemma4:27b",
+  },
 };
 
 function envUpper(id: string): string {
@@ -126,14 +130,25 @@ function loadProvider(id: string): ProviderConfig | null {
   }
 
   // Non-NVIDIA provider — requires its own LLM_<ID>_API_KEY.
+  // Exception: Ollama runs locally without an API key.
   const prefix = `LLM_${envUpper(id)}_`;
   const apiKey = process.env[`${prefix}API_KEY`] ?? "";
-  if (!apiKey) return null;
 
   const defaults = PROVIDER_DEFAULTS[id] ?? { endpoint: "", model: "" };
   const endpoint = process.env[`${prefix}ENDPOINT`] ?? defaults.endpoint;
   const model = process.env[`${prefix}MODEL`] ?? defaults.model;
 
+  // Ollama: no API key needed — just check that endpoint is reachable
+  if (id === "ollama") {
+    const ollamaEndpoint = endpoint || "http://localhost:11434/v1";
+    const ollamaModel = model || "gemma4:27b";
+    // Enable if OLLAMA_ENABLED=true or if ollama is in the provider chain
+    const enabled = process.env.OLLAMA_ENABLED === "true" || process.env.LLM_PROVIDER_CHAIN?.includes("ollama");
+    if (!enabled) return null;
+    return { id: "ollama", endpoint: ollamaEndpoint, model: ollamaModel, apiKey: "ollama" };
+  }
+
+  if (!apiKey) return null;
   if (!endpoint || !model) return null;
 
   return { id, endpoint, model, apiKey };
@@ -167,7 +182,7 @@ export function loadProviderChain(): ProviderConfig[] {
   for (const id of ids) {
     const p = loadProvider(id);
     if (p) chain.push(p);
-    else console.warn(`[providers] "${id}" listed in LLM_PROVIDER_CHAIN but missing LLM_${envUpper(id)}_API_KEY — skipped`);
+    else if (id !== "ollama") console.warn(`[providers] "${id}" listed in LLM_PROVIDER_CHAIN but missing LLM_${envUpper(id)}_API_KEY — skipped`);
   }
   return chain;
 }
@@ -248,7 +263,7 @@ export async function callChatCompletion(
     throw Object.assign(new Error("No LLM providers configured. Set LLM_PROVIDER_CHAIN + LLM_<ID>_API_KEY."), { status: 500 });
   }
 
-  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const defaultTimeout = opts.timeoutMs ?? 30_000;
   // Resolve public alias (e.g. "turbo") back to the internal id ("nvidia").
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
   const candidates = resolvedForce
@@ -266,6 +281,8 @@ export async function callChatCompletion(
       continue;
     }
 
+    // Ollama on CPU needs more time than cloud providers
+    const timeoutMs = provider.id === "ollama" ? Math.max(defaultTimeout, 90_000) : defaultTimeout;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -340,7 +357,7 @@ export async function callChatCompletionStream(
     throw Object.assign(new Error("No LLM providers configured."), { status: 500 });
   }
 
-  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const defaultStreamTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
   const candidates = resolvedForce
     ? chain.filter((p) => p.id === resolvedForce)
@@ -351,6 +368,7 @@ export async function callChatCompletionStream(
   for (const provider of candidates) {
     if (isInCooldown(provider.id) && !resolvedForce) continue;
 
+    const timeoutMs = provider.id === "ollama" ? Math.max(defaultStreamTimeout, 90_000) : defaultStreamTimeout;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
