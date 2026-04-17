@@ -17,11 +17,14 @@ function gatewayUrl(): string {
   );
 }
 
+const MAX_BODY_CHARS = 11_000; // gateway validates at 12000, leave margin
+
 function extractBody(item: DataItem): { title: string; body: string; source?: string } {
   const d = item.data as Record<string, any>;
   const title = (d.title ?? d.label ?? d.headline ?? d.subject ?? 'Untitled') as string;
-  const body =
+  let body =
     (d.body_md ?? d.body_markdown ?? d.body ?? d.content ?? d.summary ?? d.description ?? '') as string;
+  if (body.length > MAX_BODY_CHARS) body = body.slice(0, MAX_BODY_CHARS) + '\n\n…(truncated)';
   return { title, body, source: item.serviceId };
 }
 
