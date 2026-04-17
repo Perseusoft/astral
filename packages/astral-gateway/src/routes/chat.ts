@@ -31,7 +31,7 @@ const actionBody = t.Object({
     t.Object({
       id: t.String({ maxLength: 128 }),
       title: t.String({ maxLength: 500 }),
-      body: t.String({ maxLength: 12000 }),
+      body: t.String({ maxLength: 50000 }),
       source: t.Optional(t.String({ maxLength: 200 })),
     }),
     { minItems: 1, maxItems: 8 }

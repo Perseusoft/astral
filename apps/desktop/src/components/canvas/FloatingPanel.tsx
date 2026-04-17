@@ -4418,53 +4418,6 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                   e.currentTarget.style.boxShadow = 'none';
                 }}
               >
-                {/* Selection checkbox + Open-in-panel — top-right hover affordances */}
-                <div
-                  data-article-action
-                  style={{
-                    position: 'absolute', top: '6px', right: '6px',
-                    display: 'flex', gap: '4px',
-                    opacity: selected() ? '1' : '0.65',
-                    transition: 'opacity 150ms ease',
-                  }}
-                >
-                  <button
-                    data-article-action
-                    title={selected() ? 'Deselect' : 'Select for AI action'}
-                    onClick={(e) => { e.stopPropagation(); selectionStore.toggle(props.panelId ?? '', item); }}
-                    style={{
-                      width: '22px', height: '22px', "border-radius": '6px',
-                      display: 'flex', "align-items": 'center', "justify-content": 'center',
-                      background: selected() ? props.color : 'rgba(0,0,0,0.35)',
-                      border: `1px solid ${selected() ? props.color : 'var(--border-subtle)'}`,
-                      color: selected() ? '#fff' : 'var(--text-muted)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Show when={selected()} fallback={
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>
-                    }>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5L20 7"/></svg>
-                    </Show>
-                  </button>
-                  <Show when={hasBody}>
-                    <button
-                      data-article-action
-                      title="Open in new panel"
-                      onClick={(e) => { e.stopPropagation(); dataStore.spawnDetailPanel(item, props.panelId); }}
-                      style={{
-                        width: '22px', height: '22px', "border-radius": '6px',
-                        display: 'flex', "align-items": 'center', "justify-content": 'center',
-                        background: 'rgba(0,0,0,0.35)',
-                        border: '1px solid var(--border-subtle)',
-                        color: 'var(--text-muted)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-                    </button>
-                  </Show>
-                </div>
                 <Show when={img}>
                   <img src={img} style={{
                     width: '90px', height: '65px', "border-radius": '8px',
@@ -4486,6 +4439,48 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                     <Show when={s(d.category)}><span style={{ "font-size": '9px', padding: '2px 6px', "border-radius": '4px', background: props.color + '15', color: props.color, "font-weight": '500' }}>{s(d.category)}</span></Show>
                     <Show when={d.read_time_s}><span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{String(d.read_time_s)}s</span></Show>
                     <Show when={hasBody}><span style={{ "font-size": '9px', color: 'var(--accent-text)', "font-weight": '500' }}>Read →</span></Show>
+                    <div style={{ flex: '1' }} />
+                    {/* Inline action buttons — select + open in panel */}
+                    <button
+                      data-article-action
+                      title={selected() ? 'Deselect' : 'Select for AI action'}
+                      onClick={(e) => { e.stopPropagation(); selectionStore.toggle(props.panelId ?? '', item); }}
+                      style={{
+                        width: '18px', height: '18px', "border-radius": '4px',
+                        display: 'flex', "align-items": 'center', "justify-content": 'center',
+                        background: selected() ? props.color : 'transparent',
+                        border: `1px solid ${selected() ? props.color : 'var(--border-subtle)'}`,
+                        color: selected() ? '#fff' : 'var(--text-ghost)',
+                        cursor: 'pointer', "flex-shrink": '0',
+                        transition: 'all 120ms ease',
+                      }}
+                    >
+                      <Show when={selected()} fallback={
+                        <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>
+                      }>
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5L20 7"/></svg>
+                      </Show>
+                    </button>
+                    <Show when={hasBody}>
+                      <button
+                        data-article-action
+                        title="Open in new panel"
+                        onClick={(e) => { e.stopPropagation(); dataStore.spawnDetailPanel(item, props.panelId); }}
+                        style={{
+                          width: '18px', height: '18px', "border-radius": '4px',
+                          display: 'flex', "align-items": 'center', "justify-content": 'center',
+                          background: 'transparent',
+                          border: '1px solid var(--border-subtle)',
+                          color: 'var(--text-ghost)',
+                          cursor: 'pointer', "flex-shrink": '0',
+                          transition: 'all 120ms ease',
+                        }}
+                        onMouseEnter={(e) => { e.currentTarget.style.color = props.color; e.currentTarget.style.borderColor = props.color; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-ghost)'; e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
+                      >
+                        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                      </button>
+                    </Show>
                   </div>
                 </div>
               </div>
