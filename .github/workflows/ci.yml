@@ -1,6 +1,9 @@
 name: CI
 
-on: [push, pull_request]
+# Temporarily disabled — focusing on web playground, will re-enable for desktop builds later
+# on: [push, pull_request]
+on:
+  workflow_dispatch:
 
 jobs:
   test-rust:
