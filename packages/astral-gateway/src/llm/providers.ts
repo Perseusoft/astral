@@ -104,7 +104,7 @@ const PROVIDER_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
   },
   ollama: {
     endpoint: "http://localhost:11434/v1",
-    model: "gemma4:27b",
+    model: "gemma4",
   },
 };
 
