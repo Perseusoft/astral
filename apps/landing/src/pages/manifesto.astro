@@ -1,0 +1,192 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Footer from "../components/Footer.astro";
+
+const theses = [
+  {
+    n: "I",
+    title: "Browsing is a chore, not a goal.",
+    body: "Nobody wants to browse. People want to know their balance, send a message, track a package, read the news. The browser is the overhead between intention and result. Astral eliminates the overhead.",
+  },
+  {
+    n: "II",
+    title: "Agents should not scrape what could be queried.",
+    body: "Scraping HTML to extract data is the equivalent of reading a newspaper aloud to someone who wanted a single fact. If a service can expose structured data, it must. UADP is that contract.",
+  },
+  {
+    n: "III",
+    title: "Centralize intent, not data.",
+    body: "Your data stays where it is — on your bank's servers, your email provider, your calendar. What Astral centralizes is the interface: one conversation, one agent, every service. Centralization at the experience layer, not the storage layer.",
+  },
+  {
+    n: "IV",
+    title: "Your passkeys. Your device. Your keys.",
+    body: "Private keys belong in hardware — your Secure Enclave, your TPM, your StrongBox. They never transit a network, never touch a server, never live in a database someone can breach. Authentication is a local operation. Everything else is just verification.",
+  },
+  {
+    n: "V",
+    title: "The UI should render itself from a protocol, not be hand-coded per site.",
+    body: "ComponentConfig is serializable JSON. The render engine reads it and produces your interface. You customize it by voice. It syncs across devices. No designer needed for every new service — the protocol specifies the shape, the config specifies the presentation.",
+  },
+  {
+    n: "VI",
+    title: "Agents need hints, not guesses.",
+    body: "ai_hints is a first-class UADP field — machine-readable guidance written by service developers for the agents that consume their data. What's stale? What actions are common? What should the agent prioritize? These are protocol-level concerns, not afterthoughts.",
+  },
+  {
+    n: "VII",
+    title: "Open protocols beat closed gardens.",
+    body: "The web won because HTTP and HTML were open. Email scaled because SMTP was open. UADP is open. Any service can implement it, any agent can consume it, any developer can extend it. A closed protocol for agentic data access would repeat every mistake the platform era already made.",
+  },
+  {
+    n: "VIII",
+    title: "The browser of tomorrow doesn't show pages — it answers questions.",
+    body: "A URL is a location. A question is an intent. Astral routes intents, not locations. When you ask \"what did I spend last month?\", the right answer is not a URL — it's a number, sourced, verified, and acted on if you say so.",
+  },
+  {
+    n: "IX",
+    title: "One inbox for all your services.",
+    body: "Email, messages, notifications, transactions, social mentions — they all compete for your attention in separate apps with separate logins and separate notification systems. Astral aggregates them through UADP into a single stream your agent can triage, prioritize, and respond to on your behalf.",
+  },
+];
+
+const articleJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "Article",
+  headline: "The Agentic Web Manifesto",
+  description:
+    "Nine theses on why the traditional browser is the wrong interface for an AI-first world, and what the agentic web should look like instead.",
+  author: {
+    "@type": "Organization",
+    name: "PerseuSoft",
+    url: "https://perseusoft.tech",
+  },
+  publisher: {
+    "@type": "Organization",
+    name: "PerseuSoft",
+    url: "https://perseusoft.tech",
+  },
+  datePublished: "2026-04-17",
+  dateModified: "2026-04-17",
+  image: "https://astral.perseusoft.tech/og-image.png",
+  url: "https://astral.perseusoft.tech/manifesto",
+  mainEntityOfPage: {
+    "@type": "WebPage",
+    "@id": "https://astral.perseusoft.tech/manifesto",
+  },
+};
+---
+
+<BaseLayout
+  title="The Agentic Web Manifesto — Astral"
+  description="Nine theses on why the traditional browser is the wrong interface for an AI-first world, and what the agentic web should look like instead."
+  path="/manifesto"
+  structuredData={articleJsonLd}
+>
+  <Navigation currentPage="manifesto" />
+
+  <main class="pt-20 bg-[#0a0a14] text-white">
+
+    <!-- Header -->
+    <section class="px-6 py-24 lg:px-8">
+      <div class="mx-auto max-w-4xl">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D] mb-8">
+          <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D]"></span>
+          Published 2026-04-17 &middot; PerseuSoft
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl leading-tight mb-6">
+          The{" "}
+          <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            Agentic Web
+          </span>
+          <br />Manifesto
+        </h1>
+
+        <p class="text-xl text-gray-300 leading-relaxed max-w-2xl">
+          The web was designed for humans reading HTML. Agents deserve better.
+        </p>
+
+        <div class="mt-8 h-px w-full bg-gradient-to-r from-[#FF7A3D]/30 via-[#00C9DB]/20 to-transparent"></div>
+      </div>
+    </section>
+
+    <!-- Theses -->
+    <section class="px-6 pb-24 lg:px-8">
+      <div class="mx-auto max-w-4xl space-y-16">
+        {theses.map((thesis, i) => (
+          <article>
+            <div class="flex items-start gap-6">
+              <span
+                class="flex-shrink-0 font-black text-4xl sm:text-5xl tabular-nums leading-none"
+                style={`color: ${i % 3 === 0 ? "#FFB84D" : i % 3 === 1 ? "#FF7A3D" : "#00C9DB"}22`}
+                aria-hidden="true"
+              >
+                {thesis.n}
+              </span>
+              <div class="flex-1 pt-1">
+                <h2 class="text-xl sm:text-2xl font-bold text-white mb-4 leading-snug">
+                  {thesis.title}
+                </h2>
+                <p class="text-gray-400 leading-relaxed text-base sm:text-lg">
+                  {thesis.body}
+                </p>
+              </div>
+            </div>
+            {i < theses.length - 1 && (
+              <div class="mt-16 h-px bg-white/[0.04]"></div>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <!-- Closing statement -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <div class="rounded-2xl border border-[#FF7A3D]/15 bg-gradient-to-br from-[#FF7A3D]/5 to-[#00C9DB]/5 p-8 sm:p-12">
+          <p class="text-lg sm:text-xl text-gray-300 leading-relaxed mb-6">
+            These aren't predictions. They're the design constraints we're building Astral around today. The agentic web isn't a feature of some distant future browser — it's a different kind of software, built on different assumptions, with a different protocol at its foundation.
+          </p>
+          <p class="text-base text-gray-400 leading-relaxed">
+            If you think these constraints are right, read the <a href="/uadp" class="text-[#00C9DB] underline decoration-dotted underline-offset-4 hover:opacity-80 transition">UADP protocol spec</a>, try the <a href="/playground" class="text-[#FFB84D] underline decoration-dotted underline-offset-4 hover:opacity-80 transition">Playground</a>, and build on top of it. The protocol is open. The browser is coming.
+          </p>
+          <p class="mt-6 text-sm text-gray-600 italic">
+            &mdash; PerseuSoft, April 2026
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-24 px-6 lg:px-8">
+      <div class="mx-auto max-w-2xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">Ready to browse differently?</h2>
+        <p class="text-gray-400 mb-8">
+          The Playground is where the manifesto becomes real. Talk to an agent. Connect services. See UADP in action.
+        </p>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+          <a
+            href="/playground"
+            class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+          >
+            Try the Playground
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+            </svg>
+          </a>
+          <a
+            href="/uadp"
+            class="group inline-flex items-center gap-2 rounded-xl border border-[#00C9DB]/25 bg-[#00C9DB]/5 px-8 py-3.5 text-base font-semibold text-[#00C9DB] transition-all duration-300 hover:bg-[#00C9DB]/10 hover:border-[#00C9DB]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+          >
+            Read the UADP spec
+          </a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <Footer />
+</BaseLayout>

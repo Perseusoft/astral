@@ -1,0 +1,348 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import Navigation from "../../components/Navigation.astro";
+import Footer from "../../components/Footer.astro";
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "Does Astral replace Chrome?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Not entirely — at least not yet. Chrome is excellent at rendering arbitrary web pages, running web apps, and supporting legacy sites. Astral replaces Chrome for the agentic workflows you do every day: email triage, banking checks, shopping, reading feeds. Think of it as Chrome for your AI agent, handling the repetitive data tasks so you spend less time in tabs.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Can I use both Astral and Chrome at the same time?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Absolutely. Astral runs as a native desktop app (Tauri 2) alongside any browser you already have. Use Chrome for interactive web apps and legacy sites; use Astral when you want to tell an AI agent to check your inbox, track a package, or summarise your bank statement.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Does Astral support Chrome extensions?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "No — Astral does not render web pages so there is nothing for extensions to hook into. Instead, capabilities are added through UADP service adapters and ComponentConfig layouts. If you rely on a specific extension, that use case is best kept in Chrome for now.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Is Astral available on Windows, Mac, and Linux?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes. Astral is built with Tauri 2 and targets macOS, Windows, and Linux from a single codebase. Mobile apps (Android and iOS) are on the roadmap. Desktop installers are currently in pre-alpha; sign up to be notified when they ship.",
+      },
+    },
+  ],
+};
+---
+
+<BaseLayout
+  title="Astral vs Chrome: Why an Agentic Browser Beats a Traditional One"
+  description="Chrome renders pages for humans. Astral gives AI agents structured access to your data. Compare the agentic browser vs Chrome and see when each wins."
+  path="/vs/chrome"
+  structuredData={faqJsonLd}
+>
+  <Navigation currentPage="comparisons" />
+
+  <main class="pt-24">
+    <!-- Hero -->
+    <section class="relative overflow-hidden px-6 py-20 lg:px-8">
+      <div class="absolute inset-0 -z-10">
+        <div class="absolute top-1/3 left-1/2 -translate-x-1/2 h-[500px] w-[800px] rounded-full bg-[#FF7A3D]/10 blur-[160px]"></div>
+        <div class="absolute bottom-0 right-1/4 h-[300px] w-[400px] rounded-full bg-[#00C9DB]/10 blur-[120px]"></div>
+      </div>
+
+      <div class="mx-auto max-w-5xl">
+        <!-- Breadcrumb -->
+        <nav class="mb-8 flex items-center gap-2 text-sm text-gray-500" aria-label="Breadcrumb">
+          <a href="/" class="hover:text-[#FFB84D] transition">Astral</a>
+          <span>/</span>
+          <a href="/vs/chrome" class="text-[#FFB84D]">vs Chrome</a>
+        </nav>
+
+        <!-- Badge -->
+        <div class="mb-6 inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D]">
+          <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D] animate-pulse"></span>
+          Comparison &middot; Agentic Browser vs Chrome
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl text-white">
+          Astral vs Chrome:<br />
+          <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            Why an Agentic Browser Beats a Traditional One
+          </span>
+        </h1>
+
+        <p class="mt-6 max-w-3xl text-lg leading-relaxed text-gray-400">
+          Chrome is a masterpiece of rendering-engine engineering — it turns raw HTML into pixels for
+          human eyes. Astral is something different: an interface for AI agents that access your data
+          as structured JSON through the open
+          <a href="/uadp" class="text-[#FFB84D] underline decoration-dotted underline-offset-4 hover:text-[#FF7A3D] transition">UADP protocol</a>.
+          No rendering. No tabs. No forms. Just tell your agent what you need, and it handles
+          the rest — signed by your passkey, private keys never leaving your device.
+        </p>
+
+        <p class="mt-4 max-w-3xl text-base leading-relaxed text-gray-500">
+          The agentic browser vs Chrome debate is not about which renders a webpage faster.
+          It is about whether the future of computing requires a browser at all — or an agent
+          that already knows what you need.
+        </p>
+      </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section class="py-20 px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-10 text-center">
+          Side-by-side: Agentic browser vs Chrome
+        </h2>
+
+        <!-- Desktop grid table -->
+        <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden">
+          <!-- Header -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 border-b border-white/[0.06]">
+            <div class="hidden sm:block px-6 py-4 text-xs font-semibold uppercase tracking-wider text-gray-500">Feature</div>
+            <div class="hidden sm:flex px-6 py-4 items-center gap-2">
+              <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D] animate-pulse"></span>
+              <span class="text-sm font-bold text-[#FFB84D]">Astral</span>
+              <span class="ml-2 text-xs text-gray-600">(agentic browser)</span>
+            </div>
+            <div class="hidden sm:block px-6 py-4 text-sm font-bold text-gray-400">Chrome</div>
+          </div>
+
+          <!-- Rows -->
+          {[
+            {
+              feature: "Primary interface",
+              astral: "Conversational — talk or type to your AI agent",
+              chrome: "Visual — click, scroll, type in web pages",
+            },
+            {
+              feature: "Data access",
+              astral: "Structured JSON via UADP — no HTML parsing needed",
+              chrome: "Renders HTML; no structured data layer",
+            },
+            {
+              feature: "Privacy model",
+              astral: "Local-first, passkey-signed tokens, keys never leave device",
+              chrome: "Cloud-synced profile, cookies, third-party tracking",
+            },
+            {
+              feature: "Extensions",
+              astral: "UADP service adapters (protocol-level)",
+              chrome: "Rich extension ecosystem (Manifest V3)",
+            },
+            {
+              feature: "AI integration",
+              astral: "Agent-native — AI is the primary driver",
+              chrome: "AI bolt-on (Gemini Nano, optional)",
+            },
+            {
+              feature: "Authentication",
+              astral: "WebAuthn passkeys backed by Secure Enclave / TPM",
+              chrome: "Passwords + optional passkey support",
+            },
+            {
+              feature: "Works with your agent",
+              astral: "Yes — built for agent-driven workflows end-to-end",
+              chrome: "Partial — agents can drive via CDP, not native",
+            },
+            {
+              feature: "Centralizes services",
+              astral: "Yes — email, banking, shopping, social in one agent interface",
+              chrome: "No — requires separate tabs per service",
+            },
+          ].map((row, i) => (
+            <div class={`grid grid-cols-1 sm:grid-cols-3 ${i % 2 === 0 ? "bg-white/[0.01]" : ""} border-b border-white/[0.04] last:border-0`}>
+              <div class="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-gray-500 sm:text-sm sm:font-medium sm:normal-case sm:tracking-normal sm:text-gray-400 border-b sm:border-b-0 border-white/[0.04]">
+                {row.feature}
+              </div>
+              <div class="px-6 py-4 text-sm text-white flex items-start gap-2">
+                <span class="mt-0.5 text-[#FFB84D] shrink-0">&#10003;</span>
+                {row.astral}
+              </div>
+              <div class="px-6 py-4 text-sm text-gray-400">
+                {row.chrome}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- When Chrome still wins -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-4">
+          When Chrome still wins
+        </h2>
+        <p class="text-gray-400 mb-8 max-w-2xl">
+          Astral is complementary to Chrome, not a drop-in replacement. Be honest about the limits.
+        </p>
+        <div class="grid gap-4 sm:grid-cols-3">
+          {[
+            {
+              title: "Arbitrary web pages",
+              body: "If a service has no UADP manifest and no scraping adapter, Chrome renders it; Astral cannot. Complex SPAs, interactive dashboards, and legacy intranet apps stay in Chrome.",
+              color: "#FF7A3D",
+            },
+            {
+              title: "Browser gaming & WebGL",
+              body: "Astral has no rendering engine. Games, WebGL experiences, and rich interactive web applications are firmly Chrome territory.",
+              color: "#FFB84D",
+            },
+            {
+              title: "DevTools & web development",
+              body: "Chrome DevTools remain the gold standard for frontend debugging. If you are building or inspecting a web page, Chrome is the right tool.",
+              color: "#00C9DB",
+            },
+          ].map((card) => (
+            <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+              <div class="mb-3 inline-flex h-2 w-8 rounded-full" style={`background: ${card.color}40`}></div>
+              <h3 class="text-base font-semibold text-white mb-2">{card.title}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{card.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- When Astral wins -->
+    <section class="py-20 px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-4">
+          When Astral wins
+        </h2>
+        <p class="text-gray-400 mb-8 max-w-2xl">
+          Agentic workflows where you want results, not a browser session.
+        </p>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              title: "Email triage",
+              body: "\"Summarise my unread emails and flag anything from my bank.\" One sentence replaces twenty minutes of tab management.",
+              icon: "M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z",
+            },
+            {
+              title: "Banking & finance",
+              body: "Check balances, spot unusual transactions, and get a weekly spend summary — without logging into a bank's website.",
+              icon: "M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z",
+            },
+            {
+              title: "Shopping & price tracking",
+              body: "\"Find the best deal on running shoes under $120.\" The agent searches, compares, and reports — you just approve.",
+              icon: "M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z",
+            },
+            {
+              title: "Scheduled tasks",
+              body: "Let your agent book appointments, track deliveries, and monitor social mentions on a schedule you define — no babysitting required.",
+              icon: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z",
+            },
+          ].map((card) => (
+            <div class="group rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 hover:border-[#FF7A3D]/20 hover:-translate-y-1 transition-all duration-300">
+              <div class="mb-4 inline-flex items-center justify-center rounded-xl p-2.5 bg-[#FF7A3D]/10 text-[#FF7A3D]">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d={card.icon} />
+                </svg>
+              </div>
+              <h3 class="text-base font-semibold text-white mb-2">{card.title}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{card.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-10 text-center">
+          Frequently asked questions
+        </h2>
+        <div class="space-y-4 max-w-3xl mx-auto">
+          {[
+            {
+              q: "Does Astral replace Chrome?",
+              a: "Not entirely — at least not yet. Chrome is excellent at rendering arbitrary web pages, running web apps, and supporting legacy sites. Astral replaces Chrome for the agentic workflows you do every day: email triage, banking checks, shopping, reading feeds. Think of it as your AI agent's dedicated interface, handling the repetitive data tasks so you spend less time in tabs.",
+            },
+            {
+              q: "Can I use both Astral and Chrome at the same time?",
+              a: "Absolutely. Astral runs as a native desktop app (Tauri 2) alongside any browser you already have. Use Chrome for interactive web apps and legacy sites; use Astral when you want to tell an AI agent to check your inbox, track a package, or summarise your bank statement.",
+            },
+            {
+              q: "Does Astral support Chrome extensions?",
+              a: "No — Astral does not render web pages so there is nothing for extensions to hook into. Instead, capabilities are added through UADP service adapters and ComponentConfig layouts. If you rely on a specific extension, that use case is best kept in Chrome for now.",
+            },
+            {
+              q: "Is Astral available on Windows, Mac, and Linux?",
+              a: "Yes. Astral is built with Tauri 2 and targets macOS, Windows, and Linux from a single codebase. Mobile apps (Android and iOS) are on the roadmap. Desktop installers are currently in pre-alpha.",
+            },
+          ].map((item) => (
+            <details class="group rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 cursor-pointer hover:border-white/[0.10] transition">
+              <summary class="flex items-center justify-between text-base font-semibold text-white list-none">
+                {item.q}
+                <span class="ml-4 shrink-0 text-[#FF7A3D] transition-transform group-open:rotate-45">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+                  </svg>
+                </span>
+              </summary>
+              <p class="mt-4 text-sm leading-relaxed text-gray-400">{item.a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Internal links -->
+    <section class="py-12 px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl">
+        <div class="flex flex-wrap gap-3 justify-center text-sm">
+          <a href="/agentic-browser" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            What is an agentic browser?
+          </a>
+          <a href="/uadp" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            About UADP
+          </a>
+          <a href="/vs/arc" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            Astral vs Arc
+          </a>
+          <a href="/vs/dia" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            Astral vs Dia
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-5xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">
+          Ready to browse with an agent?
+        </h2>
+        <p class="text-gray-400 mb-8 max-w-xl mx-auto">
+          Try the Astral Playground — no install needed. Talk to an AI agent and see
+          the agentic browser vs Chrome difference for yourself.
+        </p>
+        <a
+          href="/playground"
+          class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+        >
+          Try the Playground
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+          </svg>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <Footer />
+</BaseLayout>

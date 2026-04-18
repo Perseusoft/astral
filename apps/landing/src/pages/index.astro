@@ -6,9 +6,52 @@ import Features from "../components/Features.astro";
 import HowItWorks from "../components/HowItWorks.astro";
 import UadpDetail from "../components/UadpDetail.astro";
 import Footer from "../components/Footer.astro";
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "What is Astral and how is it different from Chrome or Arc?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Astral is an agentic browser — instead of rendering web pages for you to navigate manually, it uses AI agents to access your data through UADP (Universal Agentic Data Protocol). You tell your agent what you need and it retrieves, summarises, or acts on your behalf. No tabs, no forms, no scrolling.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "What is UADP (Universal Agentic Data Protocol)?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "UADP is an open protocol that lets AI agents access structured data from services — email, banking, shopping, social media — via signed JSON responses instead of HTML. It replaces web scraping with a consent-based, agent-native API layer.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Is Astral free to use?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes. Astral is free and open-source. It runs locally on Windows, macOS, and Linux using Tauri. Your private keys and data never leave your device.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "How does Astral compare to Perplexity Comet or Dia browser?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Unlike Comet or Dia, which layer AI on top of traditional tab-based browsing, Astral eliminates the browser tab model entirely. Agents communicate directly with services through UADP, returning structured data that Astral renders as adaptive UI components — no HTML parsing, no screen scraping.",
+      },
+    },
+  ],
+};
 ---
 
-<BaseLayout title="Astral — The AI-Agent-Driven Browser">
+<BaseLayout
+  title="Astral — The Agentic Browser Powered by UADP"
+  description="Astral is an agentic browser powered by UADP (Universal Agentic Data Protocol). One AI-first browser that centralizes every service your agent touches — email, banking, shopping, and more. No tabs, no forms — just tell your agent what you need."
+  structuredData={faqJsonLd}
+>
   <Navigation currentPage="home" />
 
   <main class="pt-20">

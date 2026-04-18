@@ -1,0 +1,301 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import Navigation from "../../components/Navigation.astro";
+import Footer from "../../components/Footer.astro";
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: [
+    {
+      "@type": "Question",
+      name: "Is Astral a replacement for Arc?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Astral is not a direct replacement for Arc — it is the next step beyond Arc's vision. Arc reimagined how humans browse. Astral removes the browsing layer entirely: an AI agent fetches, filters, and presents your data through UADP so you never open a tab in the first place. If you loved Arc's philosophy, Astral is where that philosophy leads.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Can I run Astral alongside Arc?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes. Astral is a native Tauri 2 desktop application and runs happily alongside Arc, Chrome, or any other browser. Use Arc for interactive web pages and beautifully organised spaces; use Astral when you want your agent to handle a task without you opening a browser at all.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Does Astral have a visual browsing interface like Arc?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Astral has a UI — a conversational shell and structured data panels rendered by ComponentConfig — but it does not render arbitrary web pages. The interface is built for reading agent responses and managing services, not for traditional tab-based navigation.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "What happens to Arc's Spaces and Easels in an agentic workflow?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Arc Spaces are a great way to organise open tabs. In Astral, you organise services and agent workflows instead of tabs. ComponentConfig lets your agent arrange panels, cards, and feeds — all driven by voice or text commands, persisted to your local profile, and synced across devices.",
+      },
+    },
+  ],
+};
+---
+
+<BaseLayout
+  title="Astral vs Arc: The Agentic Alternative to the Arc Browser"
+  description="Arc reimagined browsing for humans. Astral removes the browser entirely — agents handle your data via UADP. Discover the agentic alternative to Arc."
+  path="/vs/arc"
+  structuredData={faqJsonLd}
+>
+  <Navigation currentPage="comparisons" />
+
+  <main class="pt-24">
+    <!-- Hero -->
+    <section class="relative overflow-hidden px-6 py-20 lg:px-8">
+      <div class="absolute inset-0 -z-10">
+        <div class="absolute top-1/3 left-1/2 -translate-x-1/2 h-[500px] w-[800px] rounded-full bg-[#00C9DB]/10 blur-[160px]"></div>
+        <div class="absolute bottom-0 left-1/4 h-[300px] w-[400px] rounded-full bg-[#FF7A3D]/10 blur-[120px]"></div>
+      </div>
+
+      <div class="mx-auto max-w-5xl">
+        <!-- Breadcrumb -->
+        <nav class="mb-8 flex items-center gap-2 text-sm text-gray-500" aria-label="Breadcrumb">
+          <a href="/" class="hover:text-[#FFB84D] transition">Astral</a>
+          <span>/</span>
+          <a href="/vs/arc" class="text-[#FFB84D]">vs Arc</a>
+        </nav>
+
+        <!-- Badge -->
+        <div class="mb-6 inline-flex items-center gap-2 rounded-full border border-[#00C9DB]/20 bg-[#00C9DB]/5 px-4 py-1.5 text-sm text-[#00C9DB]">
+          <span class="inline-block h-2 w-2 rounded-full bg-[#00C9DB] animate-pulse"></span>
+          Comparison &middot; Agentic Browser vs Arc
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl text-white">
+          Astral vs Arc:<br />
+          <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            The Agentic Alternative to the Arc Browser
+          </span>
+        </h1>
+
+        <p class="mt-6 max-w-3xl text-lg leading-relaxed text-gray-400">
+          Arc is genuinely beautiful. The Browser Company set a new standard for
+          what a browser could look and feel like — Spaces, Easels, Little Arc, command bar. It is
+          the most thoughtful browser UX in years, and we mean that sincerely.
+        </p>
+
+        <p class="mt-4 max-w-3xl text-base leading-relaxed text-gray-500">
+          Astral is the next step that Arc's philosophy points toward: what if you did not need to
+          browse at all? An AI agent accesses your data as structured JSON through the open
+          <a href="/uadp" class="text-[#FFB84D] underline decoration-dotted underline-offset-4 hover:text-[#FF7A3D] transition">UADP protocol</a>,
+          signs requests with your passkey, and presents results in a
+          <a href="/agentic-browser" class="text-[#FFB84D] underline decoration-dotted underline-offset-4 hover:text-[#FF7A3D] transition">conversational interface</a>
+          you configure by voice. No tabs. No URLs. No browsing.
+        </p>
+      </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section class="py-20 px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-10 text-center">
+          Side-by-side: Agentic alternative vs Arc browser
+        </h2>
+
+        <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden">
+          <!-- Header -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 border-b border-white/[0.06]">
+            <div class="hidden sm:block px-6 py-4 text-xs font-semibold uppercase tracking-wider text-gray-500">Dimension</div>
+            <div class="hidden sm:flex px-6 py-4 items-center gap-2">
+              <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D] animate-pulse"></span>
+              <span class="text-sm font-bold text-[#FFB84D]">Astral</span>
+              <span class="ml-2 text-xs text-gray-600">(agentic)</span>
+            </div>
+            <div class="hidden sm:block px-6 py-4 text-sm font-bold text-gray-400">Arc</div>
+          </div>
+
+          {[
+            {
+              feature: "Philosophy",
+              astral: "No browsing — agents fetch, filter, and present data on your behalf",
+              arc: "Beautiful browsing — reimagined tabs, spaces, and command bar",
+            },
+            {
+              feature: "Primary input",
+              astral: "Voice or text command to your AI agent",
+              arc: "Keyboard-first browsing with a polished command bar",
+            },
+            {
+              feature: "Tabs",
+              astral: "None — services and agent workflows replace tabs",
+              arc: "Spaces, pinned tabs, and auto-archive",
+            },
+            {
+              feature: "AI integration",
+              astral: "Agent-native — AI is the primary driver, not a sidebar feature",
+              arc: "Arc Max AI features (summaries, question-answering) as add-ons",
+            },
+            {
+              feature: "Privacy",
+              astral: "Local-first, passkey-signed tokens, zero passwords, keys never leave device",
+              arc: "Cloud-synced via The Browser Company servers",
+            },
+            {
+              feature: "Data access model",
+              astral: "Structured JSON via open UADP protocol with scraping fallback",
+              arc: "Standard HTTP / HTML rendering with JS execution",
+            },
+            {
+              feature: "Cross-service workflows",
+              astral: "Native — agent orchestrates email, banking, shopping in one request",
+              arc: "Manual — user opens tabs across services",
+            },
+            {
+              feature: "Open protocol",
+              astral: "Yes — UADP is an open spec anyone can implement",
+              arc: "No open protocol; proprietary sync and AI layer",
+            },
+          ].map((row, i) => (
+            <div class={`grid grid-cols-1 sm:grid-cols-3 ${i % 2 === 0 ? "bg-white/[0.01]" : ""} border-b border-white/[0.04] last:border-0`}>
+              <div class="px-6 py-4 text-xs font-semibold uppercase tracking-wider text-gray-500 sm:text-sm sm:font-medium sm:normal-case sm:tracking-normal sm:text-gray-400 border-b sm:border-b-0 border-white/[0.04]">
+                {row.feature}
+              </div>
+              <div class="px-6 py-4 text-sm text-white flex items-start gap-2">
+                <span class="mt-0.5 text-[#FFB84D] shrink-0">&#10003;</span>
+                {row.astral}
+              </div>
+              <div class="px-6 py-4 text-sm text-gray-400">
+                {row.arc}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- If you loved Arc -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-4">
+          If you loved Arc, you will love Astral
+        </h2>
+        <p class="text-gray-400 mb-10 max-w-2xl">
+          Arc users tend to share a certain disposition: they want their computer to work intelligently,
+          not just render pages. Astral takes that instinct to its logical conclusion.
+        </p>
+        <div class="grid gap-6 sm:grid-cols-3">
+          {[
+            {
+              title: "You hate managing tabs",
+              body: "Arc's auto-archive was a step in the right direction. Astral removes the tab paradigm entirely — your agent brings the information to you.",
+              color: "#FFB84D",
+            },
+            {
+              title: "You want AI to do more",
+              body: "Arc Max adds AI to a browser. Astral makes AI the browser. The difference is not cosmetic — it is architectural.",
+              color: "#FF7A3D",
+            },
+            {
+              title: "You care about privacy",
+              body: "If Arc's cloud sync ever felt like a compromise, Astral's local-first design and Secure Enclave-backed passkeys will feel like coming home.",
+              color: "#00C9DB",
+            },
+          ].map((card) => (
+            <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 hover:border-white/[0.10] transition">
+              <div class="mb-3 h-1 w-10 rounded-full" style={`background: ${card.color}`}></div>
+              <h3 class="text-base font-semibold text-white mb-2">{card.title}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{card.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-5xl">
+        <h2 class="text-2xl font-bold text-white mb-10 text-center">
+          Frequently asked questions
+        </h2>
+        <div class="space-y-4 max-w-3xl mx-auto">
+          {[
+            {
+              q: "Is Astral a replacement for Arc?",
+              a: "Astral is not a direct replacement for Arc — it is the next step beyond Arc's vision. Arc reimagined how humans browse. Astral removes the browsing layer entirely: an AI agent fetches, filters, and presents your data through UADP so you never open a tab in the first place. If you loved Arc's philosophy, Astral is where that philosophy leads.",
+            },
+            {
+              q: "Can I run Astral alongside Arc?",
+              a: "Yes. Astral is a native Tauri 2 desktop application and runs happily alongside Arc, Chrome, or any other browser. Use Arc for interactive web pages and beautifully organised spaces; use Astral when you want your agent to handle a task without you opening a browser at all.",
+            },
+            {
+              q: "Does Astral have a visual browsing interface like Arc?",
+              a: "Astral has a UI — a conversational shell and structured data panels rendered by ComponentConfig — but it does not render arbitrary web pages. The interface is built for reading agent responses and managing services, not for traditional tab-based navigation.",
+            },
+            {
+              q: "What happens to Arc's Spaces and Easels in an agentic workflow?",
+              a: "Arc Spaces are a great way to organise open tabs. In Astral, you organise services and agent workflows instead of tabs. ComponentConfig lets your agent arrange panels, cards, and feeds — all driven by voice or text commands, persisted to your local profile, and synced across devices.",
+            },
+          ].map((item) => (
+            <details class="group rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 cursor-pointer hover:border-white/[0.10] transition">
+              <summary class="flex items-center justify-between text-base font-semibold text-white list-none">
+                {item.q}
+                <span class="ml-4 shrink-0 text-[#00C9DB] transition-transform group-open:rotate-45">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+                  </svg>
+                </span>
+              </summary>
+              <p class="mt-4 text-sm leading-relaxed text-gray-400">{item.a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Internal links -->
+    <section class="py-12 px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl">
+        <div class="flex flex-wrap gap-3 justify-center text-sm">
+          <a href="/agentic-browser" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            What is an agentic browser?
+          </a>
+          <a href="/uadp" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            About UADP
+          </a>
+          <a href="/vs/chrome" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            Astral vs Chrome
+          </a>
+          <a href="/vs/dia" class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-gray-400 hover:text-[#FFB84D] hover:border-[#FFB84D]/20 transition">
+            Astral vs Dia
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-5xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">
+          Take the next step beyond Arc
+        </h2>
+        <p class="text-gray-400 mb-8 max-w-xl mx-auto">
+          Try the Astral Playground and see what agent-native browsing feels like.
+          No tabs. No install. Just tell the agent what you need.
+        </p>
+        <a
+          href="/playground"
+          class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+        >
+          Try the Playground
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+          </svg>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <Footer />
+</BaseLayout>

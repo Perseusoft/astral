@@ -1,0 +1,286 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Navigation from "../components/Navigation.astro";
+import Footer from "../components/Footer.astro";
+
+const faqItems = [
+  {
+    q: "What is an agentic browser?",
+    a: "An agentic browser replaces the traditional point-and-click interface with an AI agent that acts on your behalf. Instead of you navigating websites, the agent fetches data, fills forms, and orchestrates services — all through a conversational interface. Astral is the first browser built around this model.",
+  },
+  {
+    q: "How is an agentic browser different from a regular AI chatbot?",
+    a: "An AI chatbot answers questions using its training data. An agentic browser actually connects to live services — your email, bank, calendar, shopping history — using signed passkey tokens and the UADP protocol. It takes real actions, not just provides information.",
+  },
+  {
+    q: "Is an agentic browser safe?",
+    a: "Astral's security model is device-first: private keys never leave your hardware. Authentication uses WebAuthn passkeys backed by your device's Secure Enclave or TPM. The agent only acts on what you explicitly authorize, and all network calls are signed.",
+  },
+  {
+    q: "Does Astral replace my current browser?",
+    a: "Astral is a complement and eventual replacement for routine browsing tasks. For reading structured data from services you've connected — email, banking, social feeds — Astral is faster and more capable than any traditional browser.",
+  },
+  {
+    q: "What is UADP and why does an agentic browser need it?",
+    a: "UADP (Universal Agentic Data Protocol) is the structured JSON protocol that lets services expose data in a format agents can read directly. Without a protocol like UADP, agents must scrape HTML — fragile, slow, and easily broken. UADP gives agents a reliable, type-safe interface.",
+  },
+  {
+    q: "When will Astral be available?",
+    a: "Astral is currently pre-alpha. Architecture and core protocol work is in progress. You can try a concept preview in the Playground now, and sign up to be notified when desktop builds are ready.",
+  },
+];
+
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqItems.map((item) => ({
+    "@type": "Question",
+    name: item.q,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: item.a,
+    },
+  })),
+};
+---
+
+<BaseLayout
+  title="What is an Agentic Browser? — Astral"
+  description="An agentic browser replaces tabs and forms with an AI agent that accesses your data through structured protocols. Learn how Astral and UADP make agent-driven browsing real."
+  path="/agentic-browser"
+  structuredData={faqJsonLd}
+>
+  <Navigation currentPage="agentic-browser" />
+
+  <main class="pt-20 bg-[#0a0a14] text-white">
+
+    <!-- Hero section with glow -->
+    <section class="relative overflow-hidden px-6 py-24 lg:px-8">
+      <!-- Background glows (smaller than homepage) -->
+      <div class="absolute inset-0 -z-10">
+        <div class="absolute top-1/4 left-1/2 -translate-x-1/2 h-[400px] w-[600px] rounded-full bg-[#FF7A3D]/15 blur-[140px]"></div>
+        <div class="absolute top-1/3 left-1/4 h-[300px] w-[400px] rounded-full bg-[#00C9DB]/10 blur-[120px]"></div>
+        <div class="absolute inset-0 hero-grid opacity-[0.03]"></div>
+      </div>
+
+      <div class="mx-auto max-w-4xl text-center">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D] mb-8">
+          <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D] animate-pulse"></span>
+          Pillar Guide &middot; Agentic Browsing
+        </div>
+
+        <h1 class="text-4xl font-extrabold tracking-tight sm:text-6xl">
+          What is an{" "}
+          <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            Agentic Browser?
+          </span>
+        </h1>
+
+        <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed text-gray-400">
+          A new category of software where an AI agent does the browsing for you — not by automating clicks, but by speaking directly to services through a structured protocol. This is agent-driven browsing.
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 1: Traditional browser is dead weight -->
+    <section class="py-20 px-6 lg:px-8">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">The traditional browser is dead weight for AI</h2>
+        <div class="space-y-4 text-gray-400 leading-relaxed">
+          <p>
+            The web browser was designed in 1991 for humans reading hyperlinked documents. It renders HTML, runs JavaScript, and paints pixels. That was the right design for 1994. It is the wrong design for 2026.
+          </p>
+          <p>
+            When an AI agent tries to use a traditional browser, it's doing one of two things: either scraping the rendered HTML (fragile, breaks constantly, produces noise) or using a browser automation framework like Playwright (slow, resource-intensive, brittle). Neither approach is sustainable at scale.
+          </p>
+          <p>
+            The fundamental mismatch is this: agents don't need pixels. They need structured data. A traditional browser gives them a wall of HTML when all they need is a JSON object.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: How agentic browser differs -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">How an agentic browser is different</h2>
+        <p class="text-gray-400 leading-relaxed mb-10">
+          An AI agent browser doesn't render HTML at all. It communicates with services through a protocol that returns structured data — typed, versioned, and ready for agents to act on. The result is an interface where you talk, and the agent handles everything else.
+        </p>
+
+        <div class="grid gap-6 sm:grid-cols-2">
+          <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+            <h3 class="text-base font-semibold text-gray-300 mb-3 flex items-center gap-2">
+              <span class="inline-block h-2 w-2 rounded-full bg-gray-500"></span>
+              Traditional browser
+            </h3>
+            <ul class="space-y-2 text-sm text-gray-500">
+              <li>You navigate to each service manually</li>
+              <li>You fill out forms, click buttons</li>
+              <li>Data is locked inside rendered HTML</li>
+              <li>AI must scrape or automate clicks</li>
+              <li>Dozens of tabs, zero memory</li>
+            </ul>
+          </div>
+          <div class="rounded-2xl border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 p-6">
+            <h3 class="text-base font-semibold text-[#FFB84D] mb-3 flex items-center gap-2">
+              <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D] animate-pulse"></span>
+              Agentic browser (Astral)
+            </h3>
+            <ul class="space-y-2 text-sm text-gray-300">
+              <li>You tell the agent what you want</li>
+              <li>Agent fetches, filters, and acts across services</li>
+              <li>Data arrives as typed JSON via UADP</li>
+              <li>AI reads structured objects, not HTML noise</li>
+              <li>One interface for every service you use</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: How Astral works -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">How Astral works</h2>
+        <p class="text-gray-400 leading-relaxed mb-10">
+          Astral's architecture has four layers that work together to make agent-driven browsing possible:
+        </p>
+
+        <div class="space-y-6">
+          {[
+            {
+              step: "01",
+              title: "You speak or type",
+              body: "\"Show me my last three bank transactions over $200\" or \"Reply to all unread emails from my team.\" Natural language, not URLs.",
+              color: "#FFB84D",
+            },
+            {
+              step: "02",
+              title: "The agent plans",
+              body: "Astral's agent runtime (Claude claude-sonnet-4-6 via Anthropic API) classifies your intent, determines which services to query, and plans the sequence of UADP calls.",
+              color: "#FF7A3D",
+            },
+            {
+              step: "03",
+              title: "UADP fetches structured data",
+              body: "The UADP client issues signed requests using your passkey token. Services return typed JSON — not HTML. The agent reads schema types like uadp:transaction or uadp:email directly.",
+              color: "#00C9DB",
+            },
+            {
+              step: "04",
+              title: "The UI renders from config",
+              body: "ComponentConfig — serializable JSON you can customize by voice — tells the Solid.js render engine how to display the results. No hardcoded layouts, no per-site CSS.",
+              color: "#FFB84D",
+            },
+          ].map((item) => (
+            <div class="flex gap-5">
+              <div class="flex-shrink-0 flex items-start">
+                <span class="text-2xl font-black tabular-nums" style={`color: ${item.color}`}>{item.step}</span>
+              </div>
+              <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5 flex-1">
+                <h3 class="font-semibold text-white mb-1">{item.title}</h3>
+                <p class="text-sm text-gray-400 leading-relaxed">{item.body}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Why UADP matters -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">Why UADP matters</h2>
+        <div class="space-y-4 text-gray-400 leading-relaxed">
+          <p>
+            <a href="/uadp" class="text-[#FFB84D] underline decoration-dotted underline-offset-4 hover:text-[#FF7A3D] transition">UADP (Universal Agentic Data Protocol)</a> is the contract between services and agents. Without a shared protocol, every agentic browser would implement its own scraping adapter for every website — a maintenance nightmare that makes agent-driven browsing fragile by definition.
+          </p>
+          <p>
+            UADP defines 52 canonical schema types across 10 service categories: social posts, financial transactions, articles, calendar events, messages, products, and more. When a service speaks UADP, an agent can query it reliably, compare data across services, and take actions — all without reading a single line of HTML.
+          </p>
+          <p>
+            Services that don't yet support UADP are handled by scraping adapters that normalize HTML into UADP schema types. The agent always sees structured data. The protocol is open — <a href="https://github.com/joseespana/uadp-protocol" target="_blank" rel="noopener" class="text-[#00C9DB] underline decoration-dotted underline-offset-4 hover:opacity-80 transition">explore it on GitHub</a>.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Agentic browser vs AI chatbot -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-6">Agentic browser vs AI chatbot</h2>
+        <p class="text-gray-400 leading-relaxed mb-8">
+          This distinction matters. An AI chatbot like ChatGPT or Claude.ai generates answers from its training data. It doesn't connect to your live bank account, your actual inbox, or your real calendar. It can't take actions in the world.
+        </p>
+        <p class="text-gray-400 leading-relaxed mb-8">
+          An AI-first browser like Astral is different. It authenticates to real services using your passkeys, fetches live data, and executes actions — send that email, pay that bill, place that order — on your behalf. The LLM is the reasoning layer, but the browser is the execution layer. Both are required.
+        </p>
+        <div class="rounded-2xl border border-[#00C9DB]/20 bg-[#00C9DB]/5 p-6">
+          <p class="text-sm text-[#00C9DB] font-medium">
+            The simplest test: can it check your actual bank balance right now? An agentic browser can. A chatbot cannot.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: FAQ -->
+    <section class="py-20 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <h2 class="text-3xl font-bold text-white mb-10">Frequently asked questions</h2>
+        <div class="space-y-6">
+          {faqItems.map((item) => (
+            <div class="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+              <h3 class="font-semibold text-white mb-3">{item.q}</h3>
+              <p class="text-sm text-gray-400 leading-relaxed">{item.a}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Internal links / related pages -->
+    <section class="py-12 px-6 lg:px-8 border-t border-white/[0.06]">
+      <div class="mx-auto max-w-4xl">
+        <p class="text-sm text-gray-500 mb-4">Keep exploring</p>
+        <div class="flex flex-wrap gap-3">
+          {[
+            { href: "/uadp", label: "What is UADP?" },
+            { href: "/vs/chrome", label: "Astral vs Chrome" },
+            { href: "/vs/arc", label: "Astral vs Arc" },
+            { href: "/use-cases/email", label: "Use case: Email" },
+          ].map((link) => (
+            <a
+              href={link.href}
+              class="rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-2 text-sm text-gray-400 transition hover:border-[#FFB84D]/20 hover:text-[#FFB84D]"
+            >
+              {link.label}
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -->
+    <section class="py-24 px-6 lg:px-8">
+      <div class="mx-auto max-w-2xl text-center">
+        <h2 class="text-3xl font-bold text-white mb-4">See agent-driven browsing in action</h2>
+        <p class="text-gray-400 mb-8">
+          The Playground lets you try Astral's agent today — ask it to fetch data, compare services, or explain how UADP works. No install required.
+        </p>
+        <a
+          href="/playground"
+          class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-8 py-3.5 text-base font-semibold text-[#0a0a14] shadow-lg shadow-[#FF7A3D]/25 transition-all duration-300 hover:shadow-[#FF7A3D]/40 hover:scale-[1.03] hover:-translate-y-0.5"
+        >
+          Try the Playground
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 transition-transform group-hover:translate-x-1" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" />
+          </svg>
+        </a>
+      </div>
+    </section>
+
+  </main>
+
+  <Footer />
+</BaseLayout>

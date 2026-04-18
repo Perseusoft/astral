@@ -1,49 +1,102 @@
 ---
 ---
 
-<footer class="border-t border-white/[0.06] px-6 py-12 lg:px-8">
-  <div class="mx-auto max-w-6xl flex flex-col items-center gap-6 sm:flex-row sm:justify-between">
-    <div class="flex items-center gap-3">
-      <img src="/logo-icon-flat.svg" alt="Astral" class="h-6 w-6" />
-      <span class="text-lg font-bold bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
-        ASTRAL
-      </span>
-      <span class="text-sm text-gray-600">by</span>
-      <a
-        href="https://perseusoft.tech"
-        target="_blank"
-        rel="noopener"
-        aria-label="Perseusoft — perseusoft.tech"
-        title="Visit perseusoft.tech"
-        class="inline-flex items-center transition-opacity hover:opacity-80"
-      >
-        <img
-          src="https://perseusoft.tech/assets/perseusoft-logo-Dx-bJ0jy.png"
-          alt="Perseusoft"
-          class="h-6 w-auto"
-          loading="lazy"
-        />
-      </a>
+<footer class="border-t border-white/[0.06] px-6 py-16 lg:px-8">
+  <div class="mx-auto max-w-6xl">
+    <!-- Top: brand + grid nav -->
+    <div class="grid grid-cols-2 gap-10 sm:grid-cols-3 lg:grid-cols-5 lg:gap-8 mb-12">
+      <!-- Brand column (spans 2 on small, 1 on lg) -->
+      <div class="col-span-2 sm:col-span-3 lg:col-span-1">
+        <div class="flex items-center gap-2.5 mb-3">
+          <img src="/logo-icon-flat.svg" alt="Astral" class="h-6 w-6" />
+          <span class="text-lg font-bold bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            ASTRAL
+          </span>
+        </div>
+        <p class="text-xs text-gray-500 leading-relaxed max-w-[200px]">
+          The AI-first agentic browser powered by UADP.
+        </p>
+        <div class="mt-4 flex items-center gap-2">
+          <span class="text-xs text-gray-600">by</span>
+          <a
+            href="https://perseusoft.tech"
+            target="_blank"
+            rel="noopener"
+            aria-label="Perseusoft — perseusoft.tech"
+            title="Visit perseusoft.tech"
+            class="inline-flex items-center transition-opacity hover:opacity-80"
+          >
+            <img
+              src="https://perseusoft.tech/assets/perseusoft-logo-Dx-bJ0jy.png"
+              alt="Perseusoft"
+              class="h-5 w-auto"
+              loading="lazy"
+            />
+          </a>
+        </div>
+      </div>
+
+      <!-- Product -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-4">Product</h3>
+        <ul class="space-y-2.5 text-sm text-gray-500">
+          <li><a href="/#features" class="hover:text-[#FFB84D] transition">Features</a></li>
+          <li><a href="/playground" class="hover:text-[#00C9DB] transition">Playground</a></li>
+          <li><a href="/agentic-browser" class="hover:text-[#FFB84D] transition">Why Astral</a></li>
+        </ul>
+      </div>
+
+      <!-- Protocol -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-4">Protocol</h3>
+        <ul class="space-y-2.5 text-sm text-gray-500">
+          <li><a href="/uadp" class="hover:text-[#FFB84D] transition">UADP</a></li>
+          <li>
+            <a
+              href="https://github.com/joseespana/uadp-protocol"
+              target="_blank"
+              rel="noopener"
+              class="inline-flex items-center gap-1.5 hover:text-[#FFB84D] transition"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.11.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
+              </svg>
+              GitHub repo
+            </a>
+          </li>
+          <li><a href="/manifesto" class="hover:text-[#FFB84D] transition">Manifesto</a></li>
+        </ul>
+      </div>
+
+      <!-- Compare -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-4">Compare</h3>
+        <ul class="space-y-2.5 text-sm text-gray-500">
+          <li><a href="/vs/chrome" class="hover:text-[#FFB84D] transition">vs Chrome</a></li>
+          <li><a href="/vs/arc" class="hover:text-[#FFB84D] transition">vs Arc</a></li>
+          <li><a href="/vs/dia" class="hover:text-[#FFB84D] transition">vs Dia</a></li>
+        </ul>
+      </div>
+
+      <!-- Use Cases -->
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-4">Use Cases</h3>
+        <ul class="space-y-2.5 text-sm text-gray-500">
+          <li><a href="/use-cases/email" class="hover:text-[#FFB84D] transition">Email</a></li>
+          <li><a href="/use-cases/banking" class="hover:text-[#FFB84D] transition">Banking</a></li>
+          <li><a href="/use-cases/shopping" class="hover:text-[#FFB84D] transition">Shopping</a></li>
+        </ul>
+      </div>
     </div>
 
-    <nav class="flex flex-wrap justify-center gap-6 text-sm text-gray-500">
-      <a href="#features" class="hover:text-[#FFB84D] transition">Features</a>
-      <a href="/playground" class="hover:text-[#00C9DB] transition">Playground</a>
-      <a
-        href="https://github.com/joseespana/uadp-protocol"
-        target="_blank"
-        rel="noopener"
-        class="inline-flex items-center gap-1.5 hover:text-[#FFB84D] transition"
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.11.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
-        </svg>
-        UADP repo
-      </a>
-    </nav>
-
-    <p class="text-xs text-gray-500">
-      &copy; {new Date().getFullYear()} PerseuSoft. All rights reserved.
-    </p>
+    <!-- Bottom bar -->
+    <div class="border-t border-white/[0.06] pt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
+      <p class="text-xs text-gray-500">
+        &copy; {new Date().getFullYear()} PerseuSoft. All rights reserved.
+      </p>
+      <p class="text-xs text-gray-600">
+        Built with Tauri · Solid.js · UADP
+      </p>
+    </div>
   </div>
 </footer>
