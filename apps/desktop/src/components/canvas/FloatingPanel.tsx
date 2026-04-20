@@ -910,7 +910,14 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
               <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.3s' }} />
             </div>
           );
-          const parsed = synth().action === 'chart' ? parseChartBlock(md) : null;
+          // Always try chart parse — render as chart if JSON found,
+          // fall through to markdown otherwise. Action-agnostic.
+          const parsed = parseChartBlock(md);
+          if (parsed) {
+            console.log('[chart] parsed OK', parsed.chart.type, parsed.chart.labels);
+          } else {
+            console.log('[chart] parse returned null for action', synth().action);
+          }
           if (parsed) return (
             <div>
               <div style={{ 'font-size': '15px', 'font-weight': '600', color: 'var(--text-primary)', 'margin-bottom': '12px' }}>{parsed.title}</div>
