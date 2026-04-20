@@ -268,20 +268,31 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
     "/agent/chart-modify",
     async ({ body }) => {
       const system =
-        "You are modifying an existing chart based on a user request. " +
-        "Return ONLY a valid JSON object with this EXACT schema (no prose, no fences):\n" +
-        '{"type":"bar|line|pie|doughnut","title":"...","labels":[...],"datasets":[{"label":"...","data":[...],"colors":["#hex",...],"color":"#hex"}],"insight":"..."}\n\n' +
-        "Rules:\n" +
+        "You are Astral's chart assistant. The user has an existing chart and is talking to you about it. " +
+        "Their message can be EITHER a modification request OR a question about the data.\n\n" +
+        "ALWAYS return a JSON object with this schema (no prose, no fences):\n" +
+        '{"response":"...","modified":true|false,"title":"...","insight":"...","type":"bar|line|pie|doughnut","labels":[...],"datasets":[{"label":"...","data":[...],"colors":["#hex"],"color":"#hex"}]}\n\n' +
+        "## Decision logic\n\n" +
+        "IF the user is MODIFYING the chart (add/remove/change/color/sort/reorder/switch type):\n" +
+        "  • Set `modified`: true\n" +
+        "  • Include the full updated chart (type, labels, datasets, title, insight)\n" +
+        "  • `response` = a brief confirmation of what you did, e.g. 'Added Iran ($88.20) and Chinese oil ($85.50) to the chart.' or 'Changed bars to red and blue.'\n" +
+        "  • `response` should mention SPECIFIC numbers/items when relevant (not just 'Updated').\n\n" +
+        "IF the user is ASKING a QUESTION about the data or chart (no modification requested):\n" +
+        "  • Set `modified`: false\n" +
+        "  • OMIT title/insight/type/labels/datasets (they stay unchanged).\n" +
+        "  • `response` = direct answer to the question, 1-3 sentences. Reference specific numbers from the chart data when useful.\n" +
+        "  • Examples: 'Yes, prices are in USD per barrel.' / 'Brent is the highest at $96.13.' / 'The range is about $11, from $85 to $96.'\n\n" +
+        "## Chart rules (when modifying)\n" +
         "- Preserve existing data points unless the user asks to remove/replace them.\n" +
-        "- If new_items are provided, extract numeric data from them and add to the chart.\n" +
+        "- If new_items are provided, extract numeric data and add to the chart.\n" +
         "- `type` must be one of: bar, line, pie, doughnut.\n" +
         "- `title`: short chart title (2-6 words).\n" +
-        "- `insight`: one sentence (<25 words) explaining what the data shows.\n" +
-        "- COLORS: When the user requests a color change (e.g. 'make bars red and blue', 'use green'), set `colors` array on the dataset with one hex color per data point. For line charts, set `color` (single hex) on the dataset instead.\n" +
-        "  Common color name → hex mapping: red=#ef4444, blue=#3b82f6, green=#22c55e, yellow=#eab308, orange=#f97316, purple=#a855f7, pink=#ec4899, teal=#14b8a6, cyan=#06b6d4, gray=#6b7280.\n" +
-        "  If user says 'red and blue' with 3 bars, alternate: [#ef4444, #3b82f6, #ef4444]. If user says one color only, fill all bars with it.\n" +
-        "- When user says 'reset colors' or 'default', OMIT the colors field so the UI uses its palette.\n" +
-        "- Output must parse as valid JSON. No extra text, no markdown fences.";
+        "- `insight`: ONE sentence (<25 words) explaining what the CHART data shows (shown under the chart). Update only if the chart changed meaningfully.\n" +
+        "- COLORS: When user requests color changes, set `colors` array on the dataset (one hex per data point for bar/pie). For line charts use `color` (single hex).\n" +
+        "  Color names → hex: red=#ef4444, blue=#3b82f6, green=#22c55e, yellow=#eab308, orange=#f97316, purple=#a855f7, pink=#ec4899, teal=#14b8a6, cyan=#06b6d4, gray=#6b7280.\n" +
+        "  'red and blue' with 3 bars = [#ef4444,#3b82f6,#ef4444]. 'use green' = all green. 'reset' = omit colors.\n\n" +
+        "Output must parse as valid JSON. No markdown fences. No extra text.";
 
       const user =
         `## Current chart\n\`\`\`json\n${JSON.stringify(body.current_spec)}\n\`\`\`\n\n` +

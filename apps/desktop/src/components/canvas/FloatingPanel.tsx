@@ -5287,14 +5287,19 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
         setChatHistory(h => [...h, { role: 'assistant', content: `Failed: ${json.error ?? 'unknown error'}` }]);
         return;
       }
-      const { type, labels, datasets, title: newTitle, insight: newInsight } = json.data;
-      if (type && labels && datasets) {
+      const { response, modified, type, labels, datasets, title: newTitle, insight: newInsight } = json.data;
+
+      // Only update the chart if the LLM flagged it as modified
+      if (modified && type && labels && datasets) {
         setSpec({ type, labels, datasets });
         setChartType(type);
+        if (newTitle) setTitle(newTitle);
+        if (newInsight) setInsight(newInsight);
       }
-      if (newTitle) setTitle(newTitle);
-      if (newInsight) setInsight(newInsight);
-      setChatHistory(h => [...h, { role: 'assistant', content: newInsight ?? 'Updated.' }]);
+
+      // Always show the conversational response in chat history
+      const msg = response ?? (modified ? 'Updated.' : 'Ok.');
+      setChatHistory(h => [...h, { role: 'assistant', content: msg }]);
       if (includeSelection) selectionStore.clear();
     } catch (e: any) {
       setChatHistory(h => [...h, { role: 'assistant', content: `Error: ${e.message ?? String(e)}` }]);
