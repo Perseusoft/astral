@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://localhost:* https://*.perseusoft.tech ws://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+      "csp": "default-src 'self'; connect-src 'self' http://localhost:* https://*.perseusoft.tech ws://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; frame-src https: http:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
     }
   },
   "bundle": {

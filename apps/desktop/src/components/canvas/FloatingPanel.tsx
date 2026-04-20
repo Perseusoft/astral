@@ -325,9 +325,14 @@ const FloatingPanel: Component<Props> = (props) => {
         <SynthesisBody panel={props.panel} color={color()} />
       </Show>
 
+      {/* Webview panel — live URL rendering via iframe */}
+      <Show when={props.panel.kind === 'webview' && !props.panel.minimized}>
+        <WebviewBody url={props.panel.webviewUrl ?? ''} color={color()} panelId={props.panel.id} />
+      </Show>
+
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
+      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
         <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && searchQuery() && filteredItems().length === 0}>
@@ -535,6 +540,99 @@ function listVoices(): SpeechSynthesisVoice[] {
   const en = all.filter(v => /^en(-|_|$)/i.test(v.lang));
   return (en.length > 0 ? en : all).sort((a, b) => a.name.localeCompare(b.name));
 }
+
+// ============ WEBVIEW BODY — Live URL rendering via iframe ============
+const WebviewBody: Component<{ url: string; color: string; panelId: string }> = (props) => {
+  const [loading, setLoading] = createSignal(true);
+  const [converting, setConverting] = createSignal(false);
+
+  let domain = '';
+  try { domain = new URL(props.url).hostname.replace('www.', ''); } catch {}
+
+  const readAgentic = async () => {
+    if (converting()) return;
+    setConverting(true);
+    window.dispatchEvent(
+      new CustomEvent('astral:read-agentic', {
+        detail: { url: props.url, title: domain, domain, favicon: `https://www.google.com/s2/favicons?domain=${domain}&sz=32` },
+      })
+    );
+    setTimeout(() => setConverting(false), 4000);
+  };
+
+  return (
+    <div style={{ display: 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
+      {/* Toolbar */}
+      <div style={{
+        display: 'flex', "align-items": 'center', gap: '8px',
+        padding: '6px 12px', background: 'var(--surface-1)',
+        "border-bottom": '1px solid var(--border-subtle)',
+        "font-size": '11px', "flex-shrink": '0',
+      }}>
+        <img src={`https://www.google.com/s2/favicons?domain=${domain}&sz=16`} style={{ width: '14px', height: '14px', "border-radius": '3px' }} />
+        <span style={{ flex: '1', color: 'var(--text-muted)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+          {props.url}
+        </span>
+
+        <button
+          onClick={readAgentic}
+          disabled={converting()}
+          style={{
+            display: 'flex', "align-items": 'center', gap: '4px',
+            padding: '3px 10px', "border-radius": '6px', border: 'none',
+            background: `${props.color}20`, color: props.color,
+            cursor: converting() ? 'wait' : 'pointer',
+            "font-size": '10px', "font-weight": '600',
+            transition: 'all 150ms',
+          }}
+          onMouseEnter={(e) => { if (!converting()) e.currentTarget.style.background = `${props.color}35`; }}
+          onMouseLeave={(e) => { if (!converting()) e.currentTarget.style.background = `${props.color}20`; }}
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/>
+          </svg>
+          {converting() ? 'Converting...' : 'Read Agentic'}
+        </button>
+
+        <button
+          onClick={async () => {
+            try { const { openUrl } = await import('@tauri-apps/plugin-opener'); await openUrl(props.url); }
+            catch { window.open(props.url, '_blank'); }
+          }}
+          title="Open in browser"
+          style={{
+            padding: '3px 6px', "border-radius": '4px', border: 'none',
+            background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer',
+          }}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+        </button>
+      </div>
+
+      {/* Loading indicator */}
+      <Show when={loading()}>
+        <div style={{
+          height: '2px', background: `linear-gradient(90deg, transparent, ${props.color}, transparent)`,
+          animation: 'shimmer 1.5s ease-in-out infinite',
+        }} />
+      </Show>
+
+      {/* Iframe */}
+      <iframe
+        src={props.url}
+        onLoad={() => setLoading(false)}
+        style={{
+          flex: '1', border: 'none', width: '100%',
+          background: '#fff', "border-radius": '0 0 12px 12px',
+        }}
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+        referrerpolicy="no-referrer"
+      />
+    </div>
+  );
+};
 
 // ============ SYNTHESIS BODY — AI-generated markdown streaming ============
 const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) => {

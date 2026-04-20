@@ -48,7 +48,9 @@ export interface FloatingPanel {
    *  - 'detail': single-item drill-down (opened from another panel)
    *  - 'synthesis': agent-generated output (summary, comparison, etc.)
    */
-  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor';
+  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview';
+  /** For 'webview' panels: the URL being displayed live. */
+  webviewUrl?: string;
   /** For 'synthesis' panels: the AI-generated markdown body. */
   synthesis?: {
     action: 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
@@ -256,6 +258,31 @@ function createDataStore() {
     return panel.id;
   }
 
+  function spawnWebviewPanel(url: string): string {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(500, Math.min(720, Math.round(vw * 0.48)));
+    const h = Math.max(500, Math.min(850, Math.round(vh * 0.85)));
+    const pos = findEmptySlot(state.panels, w, h);
+    let domain = '';
+    try { domain = new URL(url).hostname.replace('www.', ''); } catch {}
+    const panel: FloatingPanel = {
+      id: `panel-web-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      serviceId: 'webview',
+      title: domain || 'Web Page',
+      items: [],
+      viewMode: 'list', hints: {},
+      x: pos.x, y: pos.y, width: w, height: h,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'webview',
+      webviewUrl: url,
+    };
+    setState('panels', prev => [...prev, panel]);
+    setState('nextZ', z => z + 1);
+    return panel.id;
+  }
+
   function restorePanels(panels: FloatingPanel[], nextZ?: number) {
     setState('panels', panels);
     if (nextZ) setState('nextZ', nextZ);
@@ -266,6 +293,7 @@ function createDataStore() {
     get nextZ() { return state.nextZ; },
     addRawData,
     spawnNotePanel,
+    spawnWebviewPanel,
     restorePanels,
     bringToFront,
     movePanel,
