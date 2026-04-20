@@ -5575,46 +5575,92 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
   onMount(() => requestAnimationFrame(() => setMounted(true)));
 
-  const data = () => props.spec.datasets[0]?.data ?? [];
+  const datasets = () => props.spec.datasets;
   const labels = () => props.spec.labels;
-  const maxVal = () => Math.max(...data(), 1);
-  const barW = () => Math.max(16, Math.min(48, 360 / Math.max(labels().length, 1) - 8));
+  const isMulti = () => datasets().length > 1;
+
+  // Global max across all datasets so grouped bars scale correctly
+  const allValues = () => datasets().flatMap(d => d.data);
+  const maxVal = () => Math.max(...allValues(), 1);
+
+  const groupW = () => Math.max(24, Math.min(80, 360 / Math.max(labels().length, 1) - 8));
+  const barW = () => isMulti() ? Math.max(6, groupW() / datasets().length - 2) : Math.max(16, Math.min(48, groupW() - 8));
+
+  const seriesColor = (seriesIdx: number, itemIdx: number) => {
+    if (isMulti()) {
+      return datasets()[seriesIdx]?.colors?.[itemIdx] ?? datasets()[seriesIdx]?.color ?? CHART_COLORS[seriesIdx % CHART_COLORS.length];
+    }
+    return pickColor(datasets()[0], itemIdx);
+  };
 
   return (
     <div style={{ padding: '8px 0' }}>
-      <div style={{ display: 'flex', 'align-items': 'flex-end', gap: '4px', height: '160px', padding: '0 8px' }}>
-        {data().map((v, i) => {
-          const h = Math.max(4, (v / maxVal()) * 140);
-          const c = pickColor(props.spec.datasets[0], i);
-          return (
-            <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'center', flex: '1' }}>
-              <span style={{
-                'font-size': '9px', color: 'var(--text-secondary)', 'margin-bottom': '4px',
-                opacity: mounted() ? '1' : '0',
-                transition: `opacity 400ms ease ${i * 60 + 300}ms`,
-              }}>
-                {typeof v === 'number' && v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
-              </span>
-              <div style={{
-                width: `${barW()}px`, height: `${mounted() ? h : 0}px`, background: `linear-gradient(180deg, ${c}, ${c}cc)`,
-                'border-radius': '4px 4px 0 0',
-                transition: `height 800ms cubic-bezier(0.34, 1.26, 0.64, 1) ${i * 60}ms`,
-                'box-shadow': mounted() ? `0 2px 8px ${c}40` : 'none',
-              }} />
-            </div>
-          );
-        })}
+      <div style={{ display: 'flex', 'align-items': 'flex-end', gap: '8px', height: '160px', padding: '0 8px' }}>
+        {labels().map((_l, labelIdx) => (
+          <div style={{
+            display: 'flex', 'align-items': 'flex-end', 'justify-content': 'center',
+            gap: '2px', flex: '1', height: '100%',
+          }}>
+            {datasets().map((ds, seriesIdx) => {
+              const v = ds.data[labelIdx] ?? 0;
+              const h = Math.max(4, (v / maxVal()) * 140);
+              const c = seriesColor(seriesIdx, labelIdx);
+              const delay = (labelIdx * datasets().length + seriesIdx) * 50;
+              return (
+                <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'center' }}>
+                  <span style={{
+                    'font-size': '8px', color: 'var(--text-secondary)', 'margin-bottom': '3px',
+                    opacity: mounted() && !isMulti() ? '1' : '0',
+                    transition: `opacity 400ms ease ${delay + 300}ms`,
+                  }}>
+                    {typeof v === 'number' && v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
+                  </span>
+                  <div style={{
+                    width: `${barW()}px`, height: `${mounted() ? h : 0}px`,
+                    background: `linear-gradient(180deg, ${c}, ${c}cc)`,
+                    'border-radius': '3px 3px 0 0',
+                    transition: `height 800ms cubic-bezier(0.34, 1.26, 0.64, 1) ${delay}ms`,
+                    'box-shadow': mounted() ? `0 2px 6px ${c}40` : 'none',
+                  }} />
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </div>
-      <div style={{ display: 'flex', gap: '4px', padding: '6px 8px 0' }}>
+      <div style={{ display: 'flex', gap: '8px', padding: '6px 8px 0' }}>
         {labels().map((l) => (
           <div style={{ flex: '1', 'text-align': 'center', 'font-size': '8px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
             {l}
           </div>
         ))}
       </div>
-      <Show when={props.spec.datasets[0]?.label}>
+
+      {/* Multi-series legend */}
+      <Show when={isMulti()}>
+        <div style={{
+          display: 'flex', 'flex-wrap': 'wrap', 'justify-content': 'center', gap: '10px',
+          'margin-top': '10px', padding: '0 8px',
+        }}>
+          <For each={datasets()}>{(ds, i) => (
+            <div style={{
+              display: 'flex', 'align-items': 'center', gap: '5px',
+              opacity: mounted() ? '1' : '0',
+              transition: `opacity 400ms ease ${i() * 60 + 800}ms`,
+            }}>
+              <div style={{
+                width: '10px', height: '10px', 'border-radius': '2px',
+                background: ds.color ?? CHART_COLORS[i() % CHART_COLORS.length],
+              }} />
+              <span style={{ 'font-size': '10px', color: 'var(--text-secondary)' }}>{ds.label}</span>
+            </div>
+          )}</For>
+        </div>
+      </Show>
+
+      <Show when={!isMulti() && datasets()[0]?.label}>
         <div style={{ 'text-align': 'center', 'font-size': '9px', color: 'var(--text-ghost)', 'margin-top': '8px' }}>
-          {props.spec.datasets[0].label}
+          {datasets()[0].label}
         </div>
       </Show>
     </div>
@@ -5624,78 +5670,105 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
 const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
   onMount(() => requestAnimationFrame(() => setMounted(true)));
-  const lineColor = () => props.spec.datasets[0]?.color ?? props.color;
 
-  const data = () => props.spec.datasets[0]?.data ?? [];
+  const datasets = () => props.spec.datasets;
   const labels = () => props.spec.labels;
-  const maxVal = () => Math.max(...data(), 1);
-  const minVal = () => Math.min(...data(), 0);
+
+  // Global min/max across ALL datasets so scales align
+  const allValues = () => datasets().flatMap(d => d.data);
+  const maxVal = () => Math.max(...allValues(), 1);
+  const minVal = () => Math.min(...allValues(), 0);
+
   const W = 360, H = 160, PAD_L = 24, PAD_R = 12, PAD_T = 12, PAD_B = 24;
 
-  const points = () => {
-    const n = data().length;
+  const seriesColor = (i: number) => datasets()[i]?.color ?? CHART_COLORS[i % CHART_COLORS.length];
+
+  const pointsFor = (data: number[]) => {
+    const n = data.length;
     if (n === 0) return [];
     const range = maxVal() - minVal() || 1;
-    return data().map((v, i) => ({
+    return data.map((v, i) => ({
       x: PAD_L + (i / Math.max(n - 1, 1)) * (W - PAD_L - PAD_R),
       y: PAD_T + (1 - (v - minVal()) / range) * (H - PAD_T - PAD_B),
       v,
     }));
   };
 
-  const pathD = () => points().map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const areaD = () => {
-    const pts = points();
+  const pathDFor = (data: number[]) =>
+    pointsFor(data).map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+  const areaDFor = (data: number[]) => {
+    const pts = pointsFor(data);
     if (pts.length === 0) return '';
     const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
     return `${line} L${pts[pts.length - 1].x},${H - PAD_B} L${pts[0].x},${H - PAD_B} Z`;
   };
 
-  const [pathLen, setPathLen] = createSignal(0);
-  const setPathRef = (el: SVGPathElement) => {
-    if (el) requestAnimationFrame(() => setPathLen(el.getTotalLength()));
+  const [pathLens, setPathLens] = createSignal<number[]>([]);
+  const setPathRef = (idx: number) => (el: SVGPathElement) => {
+    if (el) requestAnimationFrame(() => {
+      const l = el.getTotalLength();
+      setPathLens(prev => { const next = [...prev]; next[idx] = l; return next; });
+    });
   };
+
+  const singleSeries = () => datasets().length === 1;
 
   return (
     <div style={{ padding: '8px 8px 16px' }}>
       <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
-          <linearGradient id={`line-grad-${lineColor().replace('#', '')}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color={lineColor()} stop-opacity="0.4" />
-            <stop offset="100%" stop-color={lineColor()} stop-opacity="0" />
-          </linearGradient>
+          <For each={datasets()}>{(_, i) => (
+            <linearGradient id={`line-grad-${i()}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color={seriesColor(i())} stop-opacity={singleSeries() ? '0.4' : '0.18'} />
+              <stop offset="100%" stop-color={seriesColor(i())} stop-opacity="0" />
+            </linearGradient>
+          )}</For>
         </defs>
-        {/* Area fill */}
-        <path
-          d={areaD()}
-          fill={`url(#line-grad-${lineColor().replace('#', '')})`}
-          opacity={mounted() ? '1' : '0'}
-          style={{ transition: 'opacity 600ms ease 400ms' }}
-        />
-        {/* Line */}
-        <path
-          ref={setPathRef}
-          d={pathD()}
-          fill="none"
-          stroke={lineColor()}
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-dasharray={String(pathLen())}
-          stroke-dashoffset={String(mounted() ? 0 : pathLen())}
-          style={{ transition: `stroke-dashoffset 1000ms cubic-bezier(0.65, 0, 0.35, 1)` }}
-        />
-        {/* Points */}
-        {points().map((p, i) => (
-          <circle
-            cx={p.x} cy={p.y} r={mounted() ? 3.5 : 0}
-            fill={lineColor()}
-            stroke="var(--bg, #0a0a14)"
-            stroke-width="2"
-            style={{ transition: `r 300ms ease ${i * 80 + 600}ms` }}
+
+        {/* Area fills — only for single series to avoid visual mess */}
+        <Show when={singleSeries()}>
+          <path
+            d={areaDFor(datasets()[0].data)}
+            fill={`url(#line-grad-0)`}
+            opacity={mounted() ? '1' : '0'}
+            style={{ transition: 'opacity 600ms ease 400ms' }}
           />
-        ))}
+        </Show>
+
+        {/* Lines */}
+        <For each={datasets()}>{(ds, i) => {
+          const color = seriesColor(i());
+          const len = () => pathLens()[i()] ?? 0;
+          return (
+            <>
+              <path
+                ref={setPathRef(i())}
+                d={pathDFor(ds.data)}
+                fill="none"
+                stroke={color}
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-dasharray={String(len())}
+                stroke-dashoffset={String(mounted() ? 0 : len())}
+                style={{ transition: `stroke-dashoffset 1000ms cubic-bezier(0.65, 0, 0.35, 1) ${i() * 200}ms` }}
+              />
+              {pointsFor(ds.data).map((p, j) => (
+                <circle
+                  cx={p.x} cy={p.y} r={mounted() ? 3 : 0}
+                  fill={color}
+                  stroke="var(--bg, #0a0a14)"
+                  stroke-width="1.5"
+                  style={{ transition: `r 300ms ease ${j * 60 + 800 + i() * 200}ms` }}
+                />
+              ))}
+            </>
+          );
+        }}</For>
       </svg>
+
+      {/* X-axis labels */}
       <div style={{ display: 'flex', gap: '4px', padding: '4px 8px 0', 'margin-left': `${PAD_L}px`, 'margin-right': `${PAD_R}px` }}>
         {labels().map((l) => (
           <div style={{ flex: '1', 'text-align': 'center', 'font-size': '8px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
@@ -5703,9 +5776,30 @@ const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
           </div>
         ))}
       </div>
-      <Show when={props.spec.datasets[0]?.label}>
+
+      {/* Multi-series legend */}
+      <Show when={!singleSeries()}>
+        <div style={{
+          display: 'flex', 'flex-wrap': 'wrap', 'justify-content': 'center', gap: '10px',
+          'margin-top': '10px', padding: '0 8px',
+        }}>
+          <For each={datasets()}>{(ds, i) => (
+            <div style={{
+              display: 'flex', 'align-items': 'center', gap: '5px',
+              opacity: mounted() ? '1' : '0',
+              transition: `opacity 400ms ease ${i() * 60 + 1200}ms`,
+            }}>
+              <div style={{ width: '10px', height: '2px', background: seriesColor(i()), 'border-radius': '1px' }} />
+              <span style={{ 'font-size': '10px', color: 'var(--text-secondary)' }}>{ds.label}</span>
+            </div>
+          )}</For>
+        </div>
+      </Show>
+
+      {/* Single-series label */}
+      <Show when={singleSeries() && datasets()[0]?.label}>
         <div style={{ 'text-align': 'center', 'font-size': '9px', color: 'var(--text-ghost)', 'margin-top': '8px' }}>
-          {props.spec.datasets[0].label}
+          {datasets()[0].label}
         </div>
       </Show>
     </div>
