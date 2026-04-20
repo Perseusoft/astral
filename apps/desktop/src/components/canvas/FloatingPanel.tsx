@@ -5477,8 +5477,9 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
         </div>
       </div>
 
-      {/* Chart — re-mounts when type changes so animations replay */}
-      <div ref={chartContainerRef}>
+      {/* Chart — each inner component watches spec/type for changes and
+          replays its entry animation via createEffect. */}
+      <div ref={chartContainerRef} style={{ 'min-height': '180px', position: 'relative' }}>
         <Show when={chartType() === 'bar'}>
           <SvgBarChart spec={specOverride()} color={props.color} />
         </Show>
@@ -5499,23 +5500,56 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
 
       {/* Chat toggle + history */}
       <div style={{ 'margin-top': '20px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '12px' }}>
-        <Show when={chatHistory().length > 0}>
+        <Show when={chatHistory().length > 0 || sending()}>
           <div style={{
             display: 'flex', 'flex-direction': 'column', gap: '6px',
             'margin-bottom': '10px', 'max-height': '180px', overflow: 'auto',
           }}>
             <For each={chatHistory()}>{(msg) => (
-              <div style={{
-                padding: '6px 10px', 'border-radius': '10px',
-                'font-size': '11px', 'line-height': '1.5',
-                'align-self': msg.role === 'user' ? 'flex-end' : 'flex-start',
-                'max-width': '85%',
-                background: msg.role === 'user' ? `${props.color}25` : 'var(--surface-1)',
-                color: msg.role === 'user' ? props.color : 'var(--text-secondary)',
-              }}>
+              <div
+                class="animate-fade-up"
+                style={{
+                  padding: '6px 10px', 'border-radius': '10px',
+                  'font-size': '11px', 'line-height': '1.5',
+                  'align-self': msg.role === 'user' ? 'flex-end' : 'flex-start',
+                  'max-width': '85%',
+                  background: msg.role === 'user' ? `${props.color}25` : 'var(--surface-1)',
+                  color: msg.role === 'user' ? props.color : 'var(--text-secondary)',
+                }}>
                 {msg.content}
               </div>
             )}</For>
+
+            {/* AI typing indicator */}
+            <Show when={sending()}>
+              <div
+                class="animate-fade-up"
+                style={{
+                  padding: '8px 12px', 'border-radius': '10px',
+                  'align-self': 'flex-start',
+                  background: 'var(--surface-1)',
+                  display: 'flex', 'align-items': 'center', gap: '8px',
+                }}
+              >
+                <div style={{ display: 'flex', gap: '3px' }}>
+                  <span style={{
+                    width: '5px', height: '5px', 'border-radius': '50%', background: props.color,
+                    animation: 'pulse 1.1s ease-in-out infinite', 'animation-delay': '0s',
+                  }} />
+                  <span style={{
+                    width: '5px', height: '5px', 'border-radius': '50%', background: props.color,
+                    animation: 'pulse 1.1s ease-in-out infinite', 'animation-delay': '0.18s',
+                  }} />
+                  <span style={{
+                    width: '5px', height: '5px', 'border-radius': '50%', background: props.color,
+                    animation: 'pulse 1.1s ease-in-out infinite', 'animation-delay': '0.36s',
+                  }} />
+                </div>
+                <span style={{ 'font-size': '10px', color: 'var(--text-muted)', 'font-style': 'italic' }}>
+                  thinking…
+                </span>
+              </div>
+            </Show>
           </div>
         </Show>
 
@@ -5573,7 +5607,13 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
 
 const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
-  onMount(() => requestAnimationFrame(() => setMounted(true)));
+  // Replay the entry animation whenever the spec (or type via parent) changes.
+  createEffect(() => {
+    // Track fingerprint — JSON.stringify forces a dependency on the spec content.
+    JSON.stringify(props.spec);
+    setMounted(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => setMounted(true)));
+  });
 
   const datasets = () => props.spec.datasets;
   const labels = () => props.spec.labels;
@@ -5669,7 +5709,14 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
 
 const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
-  onMount(() => requestAnimationFrame(() => setMounted(true)));
+  const [pathLens, setPathLens] = createSignal<number[]>([]);
+
+  createEffect(() => {
+    JSON.stringify(props.spec);
+    setMounted(false);
+    setPathLens([]);
+    requestAnimationFrame(() => requestAnimationFrame(() => setMounted(true)));
+  });
 
   const datasets = () => props.spec.datasets;
   const labels = () => props.spec.labels;
@@ -5704,7 +5751,6 @@ const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
     return `${line} L${pts[pts.length - 1].x},${H - PAD_B} L${pts[0].x},${H - PAD_B} Z`;
   };
 
-  const [pathLens, setPathLens] = createSignal<number[]>([]);
   const setPathRef = (idx: number) => (el: SVGPathElement) => {
     if (el) requestAnimationFrame(() => {
       const l = el.getTotalLength();
@@ -5808,7 +5854,11 @@ const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
 
 const SvgPieChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
-  onMount(() => requestAnimationFrame(() => setMounted(true)));
+  createEffect(() => {
+    JSON.stringify(props.spec);
+    setMounted(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => setMounted(true)));
+  });
 
   const data = () => props.spec.datasets[0]?.data ?? [];
   const labels = () => props.spec.labels;

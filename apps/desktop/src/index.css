@@ -125,6 +125,24 @@ body {
 .animate-ctx { animation: ctx-pulse 2s ease-in-out infinite; }
 .animate-fade-up { animation: fade-up 200ms ease forwards; opacity: 0; }
 
+/* Chart entry: fade + scale + slight upward motion when type/data changes */
+@keyframes chart-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+    filter: blur(4px);
+  }
+  60% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
 /* Pulsing glow ring around the Astral icon when it wants attention. */
 @keyframes astral-icon-pulse {
   0%, 100% {
