@@ -264,76 +264,100 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   )
 
   // ─── Chart modify — update an existing chart spec via natural-language ──
+  // Two-step loop: the LLM can request a web search by emitting
+  // {"needs_search":"query"}; we run it and call the LLM again with results.
   .post(
     "/agent/chart-modify",
     async ({ body }) => {
       const system =
         "You are Astral's chart assistant. The user has an existing chart and is talking to you about it. " +
-        "Their message can be EITHER a modification request OR a question about the data.\n\n" +
-        "ALWAYS return a JSON object with this schema (no prose, no fences):\n" +
-        '{"response":"...","modified":true|false,"title":"...","insight":"...","type":"bar|line|pie|doughnut","labels":[...],"datasets":[{"label":"...","data":[...],"colors":["#hex"],"color":"#hex"}]}\n\n' +
-        "## Decision logic\n\n" +
-        "IF the user is MODIFYING the chart (add/remove/change/color/sort/reorder/switch type):\n" +
-        "  • Set `modified`: true\n" +
-        "  • Include the full updated chart (type, labels, datasets, title, insight)\n" +
-        "  • `response` = a brief confirmation of what you did, e.g. 'Added Iran ($88.20) and Chinese oil ($85.50) to the chart.' or 'Changed bars to red and blue.'\n" +
-        "  • `response` should mention SPECIFIC numbers/items when relevant (not just 'Updated').\n\n" +
-        "IF the user is ASKING a QUESTION about the data or chart (no modification requested):\n" +
-        "  • Set `modified`: false\n" +
-        "  • OMIT title/insight/type/labels/datasets (they stay unchanged).\n" +
-        "  • `response` = direct answer to the question, 1-3 sentences. Reference specific numbers from the chart data when useful.\n" +
-        "  • Examples: 'Yes, prices are in USD per barrel.' / 'Brent is the highest at $96.13.' / 'The range is about $11, from $85 to $96.'\n\n" +
+        "Their message can be a modification, a question, OR a request that needs external data.\n\n" +
+        "## Response schemas (ALWAYS valid JSON, no fences, no prose)\n\n" +
+        "(A) NEEDS SEARCH — when user asks for info NOT in the chart (dates, current prices, historical data, latest news, any real-world facts):\n" +
+        '{"needs_search":"<web search query, specific and short>"}\n' +
+        "Examples: needs_search='Brent crude oil price April 2026', 'WTI historical price Q1 2026', 'Iran oil exports 2026'.\n" +
+        "DO NOT guess facts. If the user asks to 'add dates', 'find current', 'get latest', or anything external → ALWAYS search first.\n\n" +
+        "(B) MODIFICATION — user wants to change the chart using data ALREADY available (from current_spec, new_items, or search_results):\n" +
+        '{"response":"...","modified":true,"type":"bar|line|pie|doughnut","title":"...","labels":[...],"datasets":[{"label":"...","data":[...],"colors":["#hex"],"color":"#hex"}],"insight":"..."}\n' +
+        "- `response` = brief confirmation mentioning specific values, e.g. 'Added Iran ($88.20) and Chinese oil ($85.50).' or 'Switched to line chart with Apr 1–21 dates.'\n" +
+        "- When adding dates/time series → use `type:'line'` and put dates as `labels`.\n" +
+        "- When comparing multiple series over time → multiple datasets, one per series.\n\n" +
+        "(C) QUESTION — user asks about the chart, no modification:\n" +
+        '{"response":"...","modified":false}\n' +
+        "- `response` = direct answer with specific numbers from the data. 1-3 sentences.\n\n" +
         "## Chart rules (when modifying)\n" +
-        "- Preserve existing data points unless the user asks to remove/replace them.\n" +
-        "- If new_items are provided, extract numeric data and add to the chart.\n" +
-        "- `type` must be one of: bar, line, pie, doughnut.\n" +
-        "- `title`: short chart title (2-6 words).\n" +
-        "- `insight`: ONE sentence (<25 words) explaining what the CHART data shows (shown under the chart). Update only if the chart changed meaningfully.\n" +
-        "- COLORS: When user requests color changes, set `colors` array on the dataset (one hex per data point for bar/pie). For line charts use `color` (single hex).\n" +
-        "  Color names → hex: red=#ef4444, blue=#3b82f6, green=#22c55e, yellow=#eab308, orange=#f97316, purple=#a855f7, pink=#ec4899, teal=#14b8a6, cyan=#06b6d4, gray=#6b7280.\n" +
-        "  'red and blue' with 3 bars = [#ef4444,#3b82f6,#ef4444]. 'use green' = all green. 'reset' = omit colors.\n\n" +
-        "Output must parse as valid JSON. No markdown fences. No extra text.";
+        "- Preserve existing data unless user says remove/replace.\n" +
+        "- `type`: bar, line, pie, doughnut. Use line for time series.\n" +
+        "- `title`: 2-6 words. `insight`: one sentence (<25 words).\n" +
+        "- COLORS: user requests like 'red and blue' → set `colors` array (one hex per item). For line charts use `color` (single hex).\n" +
+        "  red=#ef4444, blue=#3b82f6, green=#22c55e, yellow=#eab308, orange=#f97316, purple=#a855f7, pink=#ec4899, teal=#14b8a6, cyan=#06b6d4.\n" +
+        "  'reset' or 'default' → omit colors.\n\n" +
+        "Output must be a SINGLE valid JSON object. Nothing else.";
 
-      const user =
+      const baseUser =
         `## Current chart\n\`\`\`json\n${JSON.stringify(body.current_spec)}\n\`\`\`\n\n` +
         `## Current title\n${body.current_title ?? ""}\n\n` +
         `## Current insight\n${body.current_insight ?? ""}\n\n` +
         `## User request\n${body.prompt}\n\n` +
         (body.new_items?.length
-          ? `## Additional items to incorporate\n${formatSources(body.new_items)}`
+          ? `## Additional items to incorporate\n${formatSources(body.new_items)}\n\n`
           : "");
 
-      const result = await (await import("../llm/multi-provider.js")).llmComplete({
-        system,
-        user,
-        max_tokens: 1000,
-        temperature: 0.2,
-        provider: body.provider,
+      const { llmComplete } = await import("../llm/multi-provider.js");
+
+      // Helper: extract balanced JSON from LLM text
+      const extractJson = (text: string): any | null => {
+        const openIdx = text.indexOf("{");
+        if (openIdx < 0) return null;
+        let depth = 0, inStr = false, escape = false, endIdx = -1;
+        for (let i = openIdx; i < text.length; i++) {
+          const c = text[i];
+          if (escape) { escape = false; continue; }
+          if (c === "\\") { escape = true; continue; }
+          if (c === '"') { inStr = !inStr; continue; }
+          if (inStr) continue;
+          if (c === "{") depth++;
+          else if (c === "}") { depth--; if (depth === 0) { endIdx = i + 1; break; } }
+        }
+        if (endIdx < 0) return null;
+        try { return JSON.parse(text.slice(openIdx, endIdx)); } catch { return null; }
+      };
+
+      // ── First LLM call ─────────────────────────────────────────────
+      let result = await llmComplete({
+        system, user: baseUser, max_tokens: 1000, temperature: 0.2, provider: body.provider,
       });
-
-      // Extract first balanced JSON from LLM response
-      const text = result.content ?? "";
-      const openIdx = text.indexOf("{");
-      if (openIdx < 0) return { success: false, error: "No JSON in response", raw: text };
-
-      let depth = 0, inStr = false, escape = false, endIdx = -1;
-      for (let i = openIdx; i < text.length; i++) {
-        const c = text[i];
-        if (escape) { escape = false; continue; }
-        if (c === "\\") { escape = true; continue; }
-        if (c === '"') { inStr = !inStr; continue; }
-        if (inStr) continue;
-        if (c === "{") depth++;
-        else if (c === "}") { depth--; if (depth === 0) { endIdx = i + 1; break; } }
+      let parsed = extractJson(result.content ?? "");
+      if (!parsed) {
+        return { success: false, error: "No JSON in response", raw: result.content };
       }
-      if (endIdx < 0) return { success: false, error: "Unbalanced JSON", raw: text };
 
-      try {
-        const parsed = JSON.parse(text.slice(openIdx, endIdx));
-        return { success: true, data: parsed, provider: result.provider, model: result.model };
-      } catch (e: any) {
-        return { success: false, error: e.message, raw: text };
+      // ── If LLM requested a web search, do it and call again ────────
+      if (parsed.needs_search && typeof parsed.needs_search === "string") {
+        const { executeWebSearch } = await import("../agent/web-executor.js");
+        const searchResult = await executeWebSearch(parsed.needs_search);
+        const searchItems = (searchResult.data as any)?.items ?? [];
+        const searchBlock = searchItems.length > 0
+          ? `## Web search results for "${parsed.needs_search}"\n` +
+            searchItems.slice(0, 8).map((it: any, i: number) =>
+              `${i + 1}. ${it.title ?? ""}\n   ${it.source_domain ?? ""}\n   ${it.snippet ?? ""}`
+            ).join("\n\n")
+          : `## Web search for "${parsed.needs_search}" returned no results`;
+
+        const userWithSearch = baseUser +
+          searchBlock +
+          "\n\nNow respond with a modification (B) or question-answer (C). Do not request another search.";
+
+        result = await llmComplete({
+          system, user: userWithSearch, max_tokens: 1200, temperature: 0.2, provider: body.provider,
+        });
+        parsed = extractJson(result.content ?? "");
+        if (!parsed) {
+          return { success: false, error: "No JSON after search", raw: result.content };
+        }
       }
+
+      return { success: true, data: parsed, provider: result.provider, model: result.model };
     },
     {
       body: t.Object({

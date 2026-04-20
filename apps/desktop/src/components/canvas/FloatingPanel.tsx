@@ -5287,7 +5287,13 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
         setChatHistory(h => [...h, { role: 'assistant', content: `Failed: ${json.error ?? 'unknown error'}` }]);
         return;
       }
-      const { response, modified, type, labels, datasets, title: newTitle, insight: newInsight } = json.data;
+      const { response, modified, type, labels, datasets, title: newTitle, insight: newInsight, needs_search } = json.data;
+
+      // If LLM still wanted to search (shouldn't happen — endpoint handles it), surface it
+      if (needs_search) {
+        setChatHistory(h => [...h, { role: 'assistant', content: `Searching the web for: ${needs_search}…` }]);
+        return;
+      }
 
       // Only update the chart if the LLM flagged it as modified
       if (modified && type && labels && datasets) {
