@@ -53,6 +53,45 @@ const App: Component = () => {
       notesStore.restore(savedNotes.items);
       console.log(`[session] Restored ${savedNotes.items.length} notes/todos/clipboard items`);
     }
+
+    // ── "Read in agentic mode" — transforms a web URL into uadp:article ──
+    const handleReadAgentic = async (e: Event) => {
+      const { url, title, domain, favicon } = (e as CustomEvent).detail;
+      if (!url) return;
+      console.log(`[agentic] Extracting article from ${url}`);
+
+      const gw =
+        (import.meta as any).env.VITE_GATEWAY_URL ||
+        (window.location.hostname === 'localhost'
+          ? 'http://localhost:4030'
+          : 'https://astral-gateway.perseusoft.tech');
+
+      try {
+        const res = await fetch(`${gw}/v1/agent/readability`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        const json = await res.json();
+        if (!json.success || !json.data) {
+          console.warn('[agentic] Extraction failed:', json.error);
+          return;
+        }
+        const article = json.data;
+        const item = {
+          id: article.id,
+          serviceId: 'web-agentic',
+          uadpType: article.uadp_type,
+          data: article,
+          receivedAt: Date.now(),
+        };
+        dataStore.spawnDetailPanel(item);
+      } catch (err) {
+        console.error('[agentic] Failed to extract article:', err);
+      }
+    };
+    window.addEventListener('astral:read-agentic', handleReadAgentic);
+    onCleanup(() => window.removeEventListener('astral:read-agentic', handleReadAgentic));
   });
 
   // Auto-save chat on change (debounced 500ms)

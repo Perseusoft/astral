@@ -11,8 +11,10 @@
   "dependencies": {
     "@astral/uadp-core": "workspace:*",
     "@elysiajs/cors": "^1.2.0",
+    "@mozilla/readability": "^0.6.0",
     "elysia": "^1.2.0",
     "jose": "^6.0.0",
+    "linkedom": "^0.18.12",
     "msedge-tts": "^2.0.5"
   },
   "devDependencies": {

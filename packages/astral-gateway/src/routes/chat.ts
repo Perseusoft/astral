@@ -5,6 +5,7 @@ import { topicFilter } from "../middleware/topic-filter.js";
 import { agentChat } from "../agent/agent.js";
 import { chatCompletion, chatCompletionStream } from "../llm/proxy.js";
 import { callChatCompletionStream, describeChainPublic } from "../llm/providers.js";
+import { extractArticle } from "../agent/readability.js";
 import { config } from "../config.js";
 
 const messageSchema = t.Object({
@@ -186,4 +187,28 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       });
     },
     { body: actionBody }
+  )
+
+  // ─── Readability: transform a URL into uadp:article for agentic viewing ──
+  .post(
+    "/agent/readability",
+    async ({ body }) => {
+      try {
+        const article = await extractArticle(body.url);
+        return {
+          success: true,
+          data: article,
+        };
+      } catch (e: any) {
+        return {
+          success: false,
+          error: e.message ?? "Failed to extract article",
+        };
+      }
+    },
+    {
+      body: t.Object({
+        url: t.String({ minLength: 10, maxLength: 2048 }),
+      }),
+    }
   );

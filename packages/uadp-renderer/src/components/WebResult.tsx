@@ -1,13 +1,14 @@
-import { Component, Show } from 'solid-js';
+import { Component, Show, createSignal } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 
 /**
  * Renderer for uadp:web_result — web search results.
- * Click opens in system browser via Tauri opener plugin.
+ * Click opens in system browser. "Read agentic" extracts content as uadp:article.
  */
 export const WebResultComponent: Component<AstralComponentProps> = (props) => {
   const d = () => props.data as Record<string, unknown>;
   const accent = () => props.config.theme.accent;
+  const [loading, setLoading] = createSignal(false);
 
   const title = () => (d().title ?? d().label ?? '') as string;
   const url = () => (d().url ?? '') as string;
@@ -33,6 +34,18 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
     } catch {
       window.open(target, '_blank', 'noopener,noreferrer');
     }
+  };
+
+  const readAgentic = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (loading() || !url()) return;
+    setLoading(true);
+    window.dispatchEvent(
+      new CustomEvent('astral:read-agentic', {
+        detail: { url: url(), title: title(), domain: domain(), favicon: faviconUrl() },
+      })
+    );
+    setTimeout(() => setLoading(false), 3000);
   };
 
   return (
@@ -76,6 +89,29 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
             <span style={{ 'font-size': '9px', color: 'var(--text-ghost)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{displayUrl()}</span>
           </Show>
         </div>
+
+        {/* Read agentic button */}
+        <button
+          onClick={readAgentic}
+          title="Read in agentic mode"
+          style={{
+            display: 'flex', 'align-items': 'center', gap: '4px',
+            padding: '3px 8px', 'border-radius': '6px', border: 'none',
+            background: loading() ? `${accent()}40` : `${accent()}20`,
+            color: accent(), cursor: loading() ? 'wait' : 'pointer',
+            'font-size': '10px', 'font-weight': '600',
+            'flex-shrink': '0', transition: 'all 150ms ease',
+            opacity: loading() ? '0.6' : '1',
+          }}
+          onMouseEnter={(e) => { if (!loading()) e.currentTarget.style.background = `${accent()}35`; }}
+          onMouseLeave={(e) => { if (!loading()) e.currentTarget.style.background = `${accent()}20`; }}
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/>
+          </svg>
+          {loading() ? '...' : 'Read'}
+        </button>
+
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1.5" style={{ 'flex-shrink': '0', opacity: '0.5' }}>
           <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
         </svg>
