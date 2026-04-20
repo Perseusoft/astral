@@ -6,7 +6,7 @@
 import { dataStore } from '../store/data';
 import type { DataItem } from '../store/data';
 
-export type AgentAction = 'summarize' | 'compare' | 'join' | 'speech';
+export type AgentAction = 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
 
 function gatewayUrl(): string {
   return (

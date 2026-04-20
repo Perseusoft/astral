@@ -62,10 +62,25 @@ const CanvasActionBar: Component = () => {
              onClick={() => run('compare')} />
         <Btn label="Join" icon="merge" busy={busy() === 'join'}
              onClick={() => run('join')} />
+        <Btn label="Chart" icon="chart" busy={busy() === 'chart'}
+             onClick={() => run('chart')} />
+        <Btn label="Translate" icon="translate" busy={busy() === 'translate'}
+             onClick={() => run('translate')} />
         <Btn label="Speech" icon="speaker" busy={busy() === 'speech'}
              onClick={() => run('speech')} />
 
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
+
+        <Btn label="Ask" icon="ask" busy={busy() === 'ask'}
+             onClick={() => {
+               const prompt = window.prompt('What do you want to know about the selected items?');
+               if (!prompt?.trim()) return;
+               const sources = selectionStore.items.map(s => s.item);
+               if (sources.length === 0) return;
+               setBusy('ask');
+               runAgentAction('ask', sources, { customPrompt: prompt.trim() })
+                 .finally(() => { setBusy(null); selectionStore.clear(); });
+             }} />
 
         <Btn label="Create Doc" icon="doc" busy={false}
              onClick={() => {
@@ -149,6 +164,12 @@ const ActionIcon: Component<{ kind: string; spinning?: boolean }> = (props) => {
       return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M6 3v12a4 4 0 004 4h8M18 3v6"/><path d="m14 7 4-4 4 4"/></svg>;
     case 'speaker':
       return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>;
+    case 'chart':
+      return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>;
+    case 'translate':
+      return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2v3"/><path d="M22 22l-5-10-5 10M14 18h6"/></svg>;
+    case 'ask':
+      return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 015.12 1.5c0 1.5-2.12 2-2.12 3.5"/><circle cx="12" cy="17.5" r=".5" fill="currentColor"/></svg>;
     case 'doc':
       return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>;
     default:

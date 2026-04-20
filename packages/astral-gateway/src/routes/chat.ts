@@ -26,6 +26,9 @@ const actionBody = t.Object({
     t.Literal("compare"),
     t.Literal("join"),
     t.Literal("speech"),
+    t.Literal("chart"),
+    t.Literal("translate"),
+    t.Literal("ask"),
   ]),
   /** Opaque source blobs — title + body/summary text. Kept minimal to stay under context. */
   items: t.Array(
@@ -78,6 +81,38 @@ const ACTION_PROMPTS: Record<string, string> = {
     "- Open mid-thought with the strongest fact; no greetings; no 'in this piece'.\n" +
     "- Use commas and periods to control pacing. Short sentences mixed with medium ones.\n" +
     "- Close with a single pointed takeaway sentence.",
+  chart:
+    "You are Astral's data visualization agent. Analyze the provided source(s) and produce a chart specification.\n\n" +
+    "Output format — STRICT, follow exactly:\n" +
+    "1) First line: a short chart title (no markdown, no heading prefix).\n" +
+    "2) A blank line, then ```chart on its own line.\n" +
+    "3) A valid JSON object with this schema:\n" +
+    '   {"type":"bar|line|pie|doughnut","labels":["Label1","Label2",...],"datasets":[{"label":"Series name","data":[10,20,...]}]}\n' +
+    "4) Close with ``` on its own line.\n" +
+    "5) A blank line, then ONE sentence explaining the key insight from the data.\n\n" +
+    "Rules:\n" +
+    "- Extract REAL numbers from the source data (prices, amounts, counts, ratings, durations).\n" +
+    "- If sources are articles/posts without numeric data, count occurrences, word frequencies, or sentiment.\n" +
+    "- Use 'bar' for comparisons, 'line' for trends over time, 'pie' for proportions.\n" +
+    "- Maximum 12 labels. Abbreviate long labels to 15 chars.\n" +
+    "- No markdown outside the chart block except the title and insight sentence.",
+  translate:
+    "You are Astral's translation agent. Translate the source content to the target language specified by the user.\n\n" +
+    "Rules:\n" +
+    "- Translate ALL content faithfully — do not summarize or skip sections.\n" +
+    "- Preserve the original structure: paragraphs, bullet points, emphasis.\n" +
+    "- Use natural, fluent language — not literal word-by-word translation.\n" +
+    "- If the user does not specify a target language, translate to English.\n" +
+    "- Do NOT add translator notes, disclaimers, or 'Here is the translation:' prefixes.\n" +
+    "- Output the translated text directly, using markdown for formatting.",
+  ask:
+    "You are Astral's assistant. The user selected content and is asking a custom question about it.\n\n" +
+    "Rules:\n" +
+    "- Answer the user's question based ONLY on the provided source content.\n" +
+    "- Be concise and direct. No introductions, no 'Based on the sources...'.\n" +
+    "- Use markdown for structure when helpful (bullets, bold, headings).\n" +
+    "- If the answer isn't in the sources, say so clearly.\n" +
+    "- Keep the response under 300 words unless the question demands more.",
 };
 
 function formatSources(items: { id: string; title: string; body: string; source?: string }[]): string {
@@ -141,27 +176,33 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
     { body: chatBody }
   )
 
-  // ─── Agentic component action (summarize/compare/join/speech) ────────
-  // Streams markdown as SSE so the UI can render tokens live into a
-  // synthesis panel. No tool-use — this is pure synthesis over provided
-  // source text, which keeps it fast on small NIM models.
+  // ─── Agentic component action ─────────────────────────────────────────
+  // Streams markdown (or chart JSON) as SSE so the UI can render tokens
+  // live into a synthesis panel. No tool-use — pure synthesis over
+  // provided source text, which keeps it fast on small NIM models.
   .post(
     "/agent/action",
     async ({ body }) => {
-      const system = body.custom_prompt
-        ? "You are Astral's assistant. The user selected text and is asking you to do something specific with it.\n\n" +
+      let system: string;
+      if (body.custom_prompt && body.action === "ask") {
+        system = ACTION_PROMPTS["ask"];
+      } else if (body.custom_prompt) {
+        system =
+          "You are Astral's assistant. The user selected text and is asking you to do something specific with it.\n\n" +
           "Rules:\n" +
           "- Do EXACTLY what the user asks — nothing more, nothing less.\n" +
           "- Be concise. No introductions, no 'here is', no filler.\n" +
-          "- If asked to format a note: give a clean title + body. That's it.\n" +
-          "- If asked to create a task: one clear action line + priority + deadline.\n" +
-          "- If asked to summarize: 2-3 bullet points max.\n" +
           "- Use markdown for structure. Keep it tight.\n" +
-          "- Do NOT add unsolicited suggestions or commentary."
-        : ACTION_PROMPTS[body.action];
-      const user = body.custom_prompt
-        ? `## User's question\n${body.custom_prompt}\n\n## Selected content\n${formatSources(body.items)}`
-        : formatSources(body.items);
+          "- Do NOT add unsolicited suggestions or commentary.";
+      } else {
+        system = ACTION_PROMPTS[body.action];
+      }
+      const user =
+        body.action === "ask" && body.custom_prompt
+          ? `## User's question\n${body.custom_prompt}\n\n## Selected content\n${formatSources(body.items)}`
+          : body.custom_prompt
+            ? `## User's question\n${body.custom_prompt}\n\n## Selected content\n${formatSources(body.items)}`
+            : formatSources(body.items);
       const { stream, provider, model } = await callChatCompletionStream(
         config.providers,
         {
@@ -169,8 +210,8 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
             { role: "system", content: system },
             { role: "user", content: user },
           ],
-          max_tokens: body.action === "speech" ? 700 : 1400,
-          temperature: 0.4,
+          max_tokens: ({ speech: 700, chart: 800, summarize: 1400, ask: 1400, compare: 1600, translate: 3000, join: 1600 }[body.action] ?? 1400),
+          temperature: body.action === "chart" ? 0.2 : 0.4,
           stream: true,
         },
         body.provider ? { forceProvider: body.provider } : undefined,

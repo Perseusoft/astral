@@ -803,13 +803,28 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
           "letter-spacing": isSpeech() ? '0.005em' : 'normal',
         }}
       >
-        {renderMarkdown(synth().markdown) || (
-          <div style={{ display: 'flex', gap: '5px', "align-items": 'center' }}>
-            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0s' }} />
-            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.15s' }} />
-            <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.3s' }} />
-          </div>
-        )}
+        {(() => {
+          const md = synth().markdown;
+          if (!md) return (
+            <div style={{ display: 'flex', gap: '5px', "align-items": 'center' }}>
+              <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0s' }} />
+              <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.15s' }} />
+              <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.3s' }} />
+            </div>
+          );
+          const parsed = synth().action === 'chart' ? parseChartBlock(md) : null;
+          if (parsed) return (
+            <div>
+              <div style={{ 'font-size': '15px', 'font-weight': '600', color: 'var(--text-primary)', 'margin-bottom': '12px' }}>{parsed.title}</div>
+              {parsed.chart.type === 'pie' || parsed.chart.type === 'doughnut'
+                ? <SvgPieChart spec={parsed.chart} color={props.color} />
+                : <SvgBarChart spec={parsed.chart} color={props.color} />
+              }
+              <div style={{ 'font-size': '12px', color: 'var(--text-secondary)', 'margin-top': '12px', 'line-height': '1.6' }}>{parsed.insight}</div>
+            </div>
+          );
+          return renderMarkdown(md);
+        })()}
       </div>
     </div>
   );
@@ -4985,6 +5000,108 @@ function renderMarkdown(md: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')  // links → text only
     .trim();
 }
+
+function parseChartBlock(md: string): { title: string; chart: ChartSpec; insight: string } | null {
+  const match = md.match(/^(.+?)\n\n```chart\n([\s\S]+?)\n```\n\n(.+)$/);
+  if (!match) return null;
+  try {
+    const chart = JSON.parse(match[2]) as ChartSpec;
+    if (!chart.type || !chart.labels || !chart.datasets) return null;
+    return { title: match[1].trim(), chart, insight: match[3].trim() };
+  } catch { return null; }
+}
+
+interface ChartSpec {
+  type: 'bar' | 'line' | 'pie' | 'doughnut';
+  labels: string[];
+  datasets: { label: string; data: number[] }[];
+}
+
+const CHART_COLORS = ['#FFB84D', '#00C9DB', '#FF7A3D', '#a855f7', '#22c55e', '#3b82f6', '#ec4899', '#f97316'];
+
+const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
+  const data = () => props.spec.datasets[0]?.data ?? [];
+  const labels = () => props.spec.labels;
+  const maxVal = () => Math.max(...data(), 1);
+  const barW = () => Math.max(16, Math.min(48, 360 / Math.max(labels().length, 1) - 8));
+
+  return (
+    <div style={{ padding: '8px 0' }}>
+      <div style={{ display: 'flex', 'align-items': 'flex-end', gap: '4px', height: '160px', padding: '0 8px' }}>
+        {data().map((v, i) => {
+          const h = Math.max(4, (v / maxVal()) * 140);
+          const c = CHART_COLORS[i % CHART_COLORS.length];
+          return (
+            <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'center', flex: '1' }}>
+              <span style={{ 'font-size': '9px', color: 'var(--text-secondary)', 'margin-bottom': '4px' }}>
+                {typeof v === 'number' && v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
+              </span>
+              <div style={{
+                width: `${barW()}px`, height: `${h}px`, background: c,
+                'border-radius': '4px 4px 0 0', transition: 'height 600ms ease',
+              }} />
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ display: 'flex', gap: '4px', padding: '6px 8px 0' }}>
+        {labels().map((l) => (
+          <div style={{ flex: '1', 'text-align': 'center', 'font-size': '8px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+            {l}
+          </div>
+        ))}
+      </div>
+      <Show when={props.spec.datasets[0]?.label}>
+        <div style={{ 'text-align': 'center', 'font-size': '9px', color: 'var(--text-ghost)', 'margin-top': '8px' }}>
+          {props.spec.datasets[0].label}
+        </div>
+      </Show>
+    </div>
+  );
+};
+
+const SvgPieChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
+  const data = () => props.spec.datasets[0]?.data ?? [];
+  const labels = () => props.spec.labels;
+  const total = () => data().reduce((a, b) => a + b, 0) || 1;
+
+  const slices = () => {
+    let cumulative = 0;
+    return data().map((v, i) => {
+      const start = cumulative;
+      cumulative += (v / total()) * 360;
+      return { value: v, start, end: cumulative, color: CHART_COLORS[i % CHART_COLORS.length], label: labels()[i] ?? '' };
+    });
+  };
+
+  const describeArc = (startAngle: number, endAngle: number) => {
+    const cx = 80, cy = 80, r = 70;
+    const s = (startAngle - 90) * Math.PI / 180;
+    const e = (endAngle - 90) * Math.PI / 180;
+    const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+    return `M${cx},${cy} L${cx + r * Math.cos(s)},${cy + r * Math.sin(s)} A${r},${r} 0 ${largeArc} 1 ${cx + r * Math.cos(e)},${cy + r * Math.sin(e)} Z`;
+  };
+
+  return (
+    <div style={{ display: 'flex', 'align-items': 'center', gap: '16px', padding: '8px' }}>
+      <svg width="160" height="160" viewBox="0 0 160 160">
+        {slices().map((sl) => (
+          <path d={describeArc(sl.start, Math.min(sl.end, sl.start + 359.9))} fill={sl.color} opacity="0.85" />
+        ))}
+      </svg>
+      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+        {slices().map((sl) => (
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+            <div style={{ width: '8px', height: '8px', 'border-radius': '2px', background: sl.color, 'flex-shrink': '0' }} />
+            <span style={{ 'font-size': '10px', color: 'var(--text-secondary)' }}>
+              {sl.label} ({Math.round(sl.value / total() * 100)}%)
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 // ============ GENERIC LAYOUT ============
 const GenericLayout: Component<{ items: DataItem[]; color: string }> = (props) => (

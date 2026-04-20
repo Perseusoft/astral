@@ -51,7 +51,7 @@ export interface FloatingPanel {
   kind?: 'data' | 'detail' | 'synthesis' | 'note-editor';
   /** For 'synthesis' panels: the AI-generated markdown body. */
   synthesis?: {
-    action: 'summarize' | 'compare' | 'join' | 'speech';
+    action: 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
     markdown: string;
     sourceIds: string[];
     status: 'streaming' | 'done' | 'error';
@@ -189,7 +189,7 @@ function createDataStore() {
    * Spawn an empty synthesis panel (summary/compare/etc.). The agent
    * streams markdown into panel.synthesis.markdown via updateSynthesis().
    */
-  function spawnSynthesisPanel(action: 'summarize' | 'compare' | 'join' | 'speech', sources: DataItem[], title?: string): string {
+  function spawnSynthesisPanel(action: 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask', sources: DataItem[], title?: string): string {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const w = Math.max(420, Math.min(620, Math.round(vw * 0.38)));
@@ -197,6 +197,7 @@ function createDataStore() {
     const pos = findEmptySlot(state.panels, w, h);
     const label: Record<string, string> = {
       summarize: 'Summary', compare: 'Comparison', join: 'Combined', speech: 'Speech',
+      chart: 'Chart', translate: 'Translation', ask: 'Answer',
     };
     const panel: FloatingPanel = {
       id: `panel-synth-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
