@@ -4780,13 +4780,42 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
             onBack={() => setReadingId(null)}
           />
 
-          {/* Article hero image */}
-          <Show when={s(readingItem()!.data.image_url)}>
-            <img src={s(readingItem()!.data.image_url)} style={{ width: '100%', height: '160px', "object-fit": 'cover' }} />
+          {/* Article hero image (og:image or image field) */}
+          <Show when={s(readingItem()!.data.image_url) || s(readingItem()!.data.image)}>
+            <img
+              src={s(readingItem()!.data.image_url) || s(readingItem()!.data.image)}
+              style={{ width: '100%', height: '180px', "object-fit": 'cover' }}
+              loading="lazy"
+            />
           </Show>
 
           {/* Article content */}
           <div style={{ padding: '16px 20px', "max-width": '640px', margin: '0 auto' }}>
+            {/* Source domain badge (for agentic-read articles) */}
+            <Show when={s(readingItem()!.data.source_domain)}>
+              <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '8px' }}>
+                <Show when={s(readingItem()!.data.favicon_url)}>
+                  <img src={s(readingItem()!.data.favicon_url)} style={{ width: '14px', height: '14px', "border-radius": '3px' }} />
+                </Show>
+                <span style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": '500' }}>
+                  {s(readingItem()!.data.source_domain)}
+                </span>
+                <Show when={s(readingItem()!.data.source_url)}>
+                  <a
+                    href={s(readingItem()!.data.source_url)}
+                    onClick={async (e) => {
+                      e.preventDefault();
+                      try { const { openUrl } = await import('@tauri-apps/plugin-opener'); await openUrl(s(readingItem()!.data.source_url)); }
+                      catch { window.open(s(readingItem()!.data.source_url), '_blank'); }
+                    }}
+                    style={{ "font-size": '9px', color: props.color, "text-decoration": 'none' }}
+                  >
+                    Open original
+                  </a>
+                </Show>
+              </div>
+            </Show>
+
             {/* Category badge */}
             <Show when={s(readingItem()!.data.category)}>
               <span style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: props.color, "font-weight": '600' }}>
@@ -4801,18 +4830,25 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
 
             {/* Author + read time */}
             <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "margin-bottom": '16px', "font-size": '11px', color: 'var(--text-muted)' }}>
-              <Show when={s(readingItem()!.data.author_name)}>
-                <span>By {s(readingItem()!.data.author_name)}</span>
+              <Show when={s(readingItem()!.data.author_name) || (readingItem()!.data.author as any)?.name}>
+                <span>By {s(readingItem()!.data.author_name) || (readingItem()!.data.author as any)?.name}</span>
               </Show>
-              <Show when={readingItem()!.data.read_time_s}>
-                <span>· {String(readingItem()!.data.read_time_s)}s read</span>
+              <Show when={readingItem()!.data.read_time_min || readingItem()!.data.read_time_s}>
+                <span>· {readingItem()!.data.read_time_min ? `${readingItem()!.data.read_time_min} min` : `${readingItem()!.data.read_time_s}s`} read</span>
               </Show>
             </div>
 
-            {/* Body — render markdown as text (basic) */}
-            <div style={{ "font-size": '13px', "line-height": '1.75', color: 'var(--text-secondary)', "white-space": 'pre-wrap', "word-break": 'break-word' }}>
-              {renderMarkdown(s(readingItem()!.data.body_md) || s(readingItem()!.data.body_markdown) || s(readingItem()!.data.body) || s(readingItem()!.data.content) || s(readingItem()!.data.summary))}
-            </div>
+            {/* Body — prefer body_html (preserves images + formatting from Readability) */}
+            <Show when={s(readingItem()!.data.body_html)} fallback={
+              <div style={{ "font-size": '13px', "line-height": '1.75', color: 'var(--text-secondary)', "white-space": 'pre-wrap', "word-break": 'break-word' }}>
+                {renderMarkdown(s(readingItem()!.data.body_md) || s(readingItem()!.data.body_markdown) || s(readingItem()!.data.body) || s(readingItem()!.data.content) || s(readingItem()!.data.summary))}
+              </div>
+            }>
+              <div
+                class="agentic-article-body"
+                innerHTML={sanitizeArticleHtml(s(readingItem()!.data.body_html))}
+              />
+            </Show>
           </div>
         </div>
       </Show>
@@ -4990,6 +5026,23 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
 };
 
 /** Basic markdown to text renderer — strips # headers, keeps paragraphs */
+function sanitizeArticleHtml(html: string): string {
+  return html
+    // Remove script/style/iframe tags entirely
+    .replace(/<(script|style|iframe|noscript|object|embed)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|iframe|noscript|object|embed)[^>]*\/?>/gi, '')
+    // Remove event handlers
+    .replace(/\s+on\w+="[^"]*"/gi, '')
+    .replace(/\s+on\w+='[^']*'/gi, '')
+    // Remove javascript: URLs
+    .replace(/href\s*=\s*["']javascript:[^"']*["']/gi, 'href="#"')
+    // Make images responsive and lazy-loaded
+    .replace(/<img /gi, '<img loading="lazy" ')
+    // Remove srcset (broken after extraction) but keep src
+    .replace(/\s+srcset="[^"]*"/gi, '')
+    .replace(/\s+sizes="[^"]*"/gi, '');
+}
+
 function renderMarkdown(md: string): string {
   if (!md) return '';
   return md

@@ -138,6 +138,88 @@ body {
 }
 .astral-icon-pulse { animation: astral-icon-pulse 1.8s ease-in-out infinite; }
 
+/* Agentic article body — HTML from Readability with images preserved */
+.agentic-article-body {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.agentic-article-body p {
+  margin: 0 0 12px;
+}
+.agentic-article-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  margin: 12px 0;
+  display: block;
+}
+.agentic-article-body figure {
+  margin: 16px 0;
+}
+.agentic-article-body figcaption {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 6px;
+  text-align: center;
+}
+.agentic-article-body h1, .agentic-article-body h2, .agentic-article-body h3 {
+  color: var(--text-primary);
+  font-weight: 600;
+  margin: 20px 0 8px;
+}
+.agentic-article-body h2 { font-size: 16px; }
+.agentic-article-body h3 { font-size: 14px; }
+.agentic-article-body a {
+  color: var(--accent, #FFB84D);
+  text-decoration: none;
+}
+.agentic-article-body a:hover {
+  text-decoration: underline;
+}
+.agentic-article-body blockquote {
+  border-left: 3px solid var(--border-default);
+  padding-left: 12px;
+  margin: 12px 0;
+  color: var(--text-muted);
+  font-style: italic;
+}
+.agentic-article-body ul, .agentic-article-body ol {
+  padding-left: 20px;
+  margin: 8px 0;
+}
+.agentic-article-body li {
+  margin: 4px 0;
+}
+.agentic-article-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 12px;
+}
+.agentic-article-body th, .agentic-article-body td {
+  border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  text-align: left;
+}
+.agentic-article-body th {
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.agentic-article-body pre, .agentic-article-body code {
+  background: var(--surface-1);
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+.agentic-article-body pre {
+  padding: 12px;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
 /* Bouncing "tap me" hint bubble above the icon. */
 @keyframes astral-hint-bounce {
   0%, 100% { transform: translateY(0); }
