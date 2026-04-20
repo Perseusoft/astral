@@ -5152,31 +5152,65 @@ function renderMarkdown(md: string): string {
     .trim();
 }
 
-function parseChartBlock(md: string): { title: string; chart: ChartSpec; insight: string } | null {
-  // Try to find any JSON object with chart-like shape. LLMs don't always wrap
-  // it in ```chart — sometimes plain ```, sometimes no fence at all, sometimes
-  // a single backtick. We scan for the first {"type":"bar|line|pie|doughnut",...}
-  // block and parse it regardless of fencing.
-  const jsonMatch = md.match(/\{[\s\S]*?"type"\s*:\s*"(bar|line|pie|doughnut)"[\s\S]*?"datasets"\s*:\s*\[[\s\S]*?\][\s\S]*?\}/);
-  if (!jsonMatch) return null;
-
-  let chart: ChartSpec;
-  try {
-    chart = JSON.parse(jsonMatch[0]) as ChartSpec;
-  } catch {
-    return null;
+/**
+ * Find a balanced JSON object starting from `startIdx` (must point at '{').
+ * Handles nested braces, strings, and escaped chars. Returns end index
+ * (exclusive) or -1 if unbalanced.
+ */
+function findJsonEnd(s: string, startIdx: number): number {
+  if (s[startIdx] !== '{') return -1;
+  let depth = 0;
+  let inStr = false;
+  let escape = false;
+  for (let i = startIdx; i < s.length; i++) {
+    const c = s[i];
+    if (escape) { escape = false; continue; }
+    if (c === '\\') { escape = true; continue; }
+    if (c === '"') { inStr = !inStr; continue; }
+    if (inStr) continue;
+    if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) return i + 1; }
   }
-  if (!chart.type || !Array.isArray(chart.labels) || !Array.isArray(chart.datasets)) return null;
+  return -1;
+}
 
-  // Extract title = everything before the JSON block, insight = everything after
-  const jsonStart = md.indexOf(jsonMatch[0]);
-  const before = md.slice(0, jsonStart).replace(/```\w*\s*$/, '').replace(/`+\s*$/, '').trim();
-  const after = md.slice(jsonStart + jsonMatch[0].length).replace(/^`+/, '').replace(/^```\s*/, '').trim();
+function parseChartBlock(md: string): { title: string; chart: ChartSpec; insight: string } | null {
+  // Scan for a '{' that opens a chart-shaped JSON. Walk each candidate,
+  // extract a BALANCED JSON object (regex alone fails on nested arrays like
+  // datasets=[{...,"data":[1]}]), then validate shape.
+  let searchIdx = 0;
+  while (searchIdx < md.length) {
+    const openIdx = md.indexOf('{', searchIdx);
+    if (openIdx < 0) return null;
+    const endIdx = findJsonEnd(md, openIdx);
+    if (endIdx < 0) { searchIdx = openIdx + 1; continue; }
+    const jsonStr = md.slice(openIdx, endIdx);
 
-  const title = before.split('\n').pop()?.trim() || 'Chart';
-  const insight = after.split('\n').find(l => l.trim().length > 10)?.trim() || '';
+    if (!/"type"\s*:\s*"(bar|line|pie|doughnut)"/.test(jsonStr)) {
+      searchIdx = endIdx;
+      continue;
+    }
 
-  return { title, chart, insight };
+    let chart: ChartSpec;
+    try {
+      chart = JSON.parse(jsonStr) as ChartSpec;
+    } catch {
+      searchIdx = endIdx;
+      continue;
+    }
+    if (!chart.type || !Array.isArray(chart.labels) || !Array.isArray(chart.datasets)) {
+      searchIdx = endIdx;
+      continue;
+    }
+
+    const before = md.slice(0, openIdx).replace(/```\w*\s*$/, '').replace(/`+\s*$/, '').trim();
+    const after = md.slice(endIdx).replace(/^`+/, '').replace(/^```\s*/, '').trim();
+    const title = before.split('\n').pop()?.trim() || 'Chart';
+    const insight = after.split('\n').find(l => l.trim().length > 10)?.trim() || '';
+
+    return { title, chart, insight };
+  }
+  return null;
 }
 
 interface ChartSpec {
