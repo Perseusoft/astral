@@ -5153,13 +5153,30 @@ function renderMarkdown(md: string): string {
 }
 
 function parseChartBlock(md: string): { title: string; chart: ChartSpec; insight: string } | null {
-  const match = md.match(/^(.+?)\n\n```chart\n([\s\S]+?)\n```\n\n(.+)$/);
-  if (!match) return null;
+  // Try to find any JSON object with chart-like shape. LLMs don't always wrap
+  // it in ```chart — sometimes plain ```, sometimes no fence at all, sometimes
+  // a single backtick. We scan for the first {"type":"bar|line|pie|doughnut",...}
+  // block and parse it regardless of fencing.
+  const jsonMatch = md.match(/\{[\s\S]*?"type"\s*:\s*"(bar|line|pie|doughnut)"[\s\S]*?"datasets"\s*:\s*\[[\s\S]*?\][\s\S]*?\}/);
+  if (!jsonMatch) return null;
+
+  let chart: ChartSpec;
   try {
-    const chart = JSON.parse(match[2]) as ChartSpec;
-    if (!chart.type || !chart.labels || !chart.datasets) return null;
-    return { title: match[1].trim(), chart, insight: match[3].trim() };
-  } catch { return null; }
+    chart = JSON.parse(jsonMatch[0]) as ChartSpec;
+  } catch {
+    return null;
+  }
+  if (!chart.type || !Array.isArray(chart.labels) || !Array.isArray(chart.datasets)) return null;
+
+  // Extract title = everything before the JSON block, insight = everything after
+  const jsonStart = md.indexOf(jsonMatch[0]);
+  const before = md.slice(0, jsonStart).replace(/```\w*\s*$/, '').replace(/`+\s*$/, '').trim();
+  const after = md.slice(jsonStart + jsonMatch[0].length).replace(/^`+/, '').replace(/^```\s*/, '').trim();
+
+  const title = before.split('\n').pop()?.trim() || 'Chart';
+  const insight = after.split('\n').find(l => l.trim().length > 10)?.trim() || '';
+
+  return { title, chart, insight };
 }
 
 interface ChartSpec {

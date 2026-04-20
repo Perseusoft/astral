@@ -82,20 +82,22 @@ const ACTION_PROMPTS: Record<string, string> = {
     "- Use commas and periods to control pacing. Short sentences mixed with medium ones.\n" +
     "- Close with a single pointed takeaway sentence.",
   chart:
-    "You are Astral's data visualization agent. Analyze the provided source(s) and produce a chart specification.\n\n" +
-    "Output format — STRICT, follow exactly:\n" +
-    "1) First line: a short chart title (no markdown, no heading prefix).\n" +
-    "2) A blank line, then ```chart on its own line.\n" +
-    "3) A valid JSON object with this schema:\n" +
-    '   {"type":"bar|line|pie|doughnut","labels":["Label1","Label2",...],"datasets":[{"label":"Series name","data":[10,20,...]}]}\n' +
-    "4) Close with ``` on its own line.\n" +
-    "5) A blank line, then ONE sentence explaining the key insight from the data.\n\n" +
+    "You are Astral's data visualization agent. Analyze the provided source(s) and produce a chart.\n\n" +
+    "Output exactly this format (no code fences, no backticks, no extra text):\n\n" +
+    "Line 1: A short chart title (2-6 words, no punctuation at end).\n" +
+    "Line 2: (blank)\n" +
+    "Line 3: A single line of valid JSON with this EXACT schema:\n" +
+    '  {"type":"bar","labels":["A","B","C"],"datasets":[{"label":"Count","data":[10,20,30]}]}\n' +
+    "Line 4: (blank)\n" +
+    "Line 5: ONE sentence (under 25 words) explaining the key insight.\n\n" +
     "Rules:\n" +
-    "- Extract REAL numbers from the source data (prices, amounts, counts, ratings, durations).\n" +
-    "- If sources are articles/posts without numeric data, count occurrences, word frequencies, or sentiment.\n" +
+    "- `type` must be one of: bar, line, pie, doughnut.\n" +
+    "- Extract REAL numbers from source data (prices, amounts, counts, ratings).\n" +
+    "- If sources lack numeric data, count items by category or topic.\n" +
     "- Use 'bar' for comparisons, 'line' for trends over time, 'pie' for proportions.\n" +
     "- Maximum 12 labels. Abbreviate long labels to 15 chars.\n" +
-    "- No markdown outside the chart block except the title and insight sentence.",
+    "- Do NOT wrap the JSON in backticks, ```, or any code fence. Output it as a bare JSON line.\n" +
+    "- Output EXACTLY 3 text blocks (title / JSON / insight) separated by blank lines. Nothing else.",
   translate:
     "You are Astral's translation agent. Translate the source content to the target language specified by the user.\n\n" +
     "Rules:\n" +
