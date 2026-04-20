@@ -15,7 +15,8 @@
     "elysia": "^1.2.0",
     "jose": "^6.0.0",
     "linkedom": "^0.18.12",
-    "msedge-tts": "^2.0.5"
+    "msedge-tts": "^2.0.5",
+    "playwright": "^1.59.1"
   },
   "devDependencies": {
     "bun-types": "latest",
