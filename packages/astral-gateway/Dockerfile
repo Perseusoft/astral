@@ -1,5 +1,13 @@
-FROM oven/bun:1-alpine
+FROM oven/bun:1-debian AS base
 WORKDIR /app
+
+# Install Playwright system dependencies (Chromium needs these on Debian)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    wget ca-certificates fonts-liberation libasound2 libatk-bridge2.0-0 \
+    libatk1.0-0 libcups2 libdbus-1-3 libdrm2 libgbm1 libgtk-3-0 \
+    libnspr4 libnss3 libx11-xcb1 libxcomposite1 libxdamage1 libxfixes3 \
+    libxrandr2 libxshmfence1 xdg-utils \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy uadp-core (local dependency)
 COPY packages/uadp-core/ packages/uadp-core/
@@ -11,6 +19,9 @@ COPY packages/astral-gateway/src/ packages/astral-gateway/src/
 # Patch workspace:* to relative path for Docker (bun can't resolve pnpm workspaces)
 WORKDIR /app/packages/astral-gateway
 RUN sed -i 's|"workspace:\*"|"file:../uadp-core"|g' package.json && bun install --production
+
+# Install Playwright Chromium (headless shell only, ~90 MB)
+RUN npx playwright install chromium
 
 ENV GATEWAY_PORT=47893
 EXPOSE 47893
