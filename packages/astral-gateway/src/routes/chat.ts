@@ -86,8 +86,8 @@ const ACTION_PROMPTS: Record<string, string> = {
     "Output exactly this format (no code fences, no backticks, no extra text):\n\n" +
     "Line 1: A short chart title (2-6 words, no punctuation at end).\n" +
     "Line 2: (blank)\n" +
-    "Line 3: A single line of valid JSON with this EXACT schema:\n" +
-    '  {"type":"bar","labels":["A","B","C"],"datasets":[{"label":"Count","data":[10,20,30]}]}\n' +
+    "Line 3: A single line of valid JSON with this schema:\n" +
+    '  {"type":"bar","labels":["A","B","C"],"datasets":[{"label":"Count","data":[10,20,30],"colors":["#FFB84D","#00C9DB","#FF7A3D"]}]}\n' +
     "Line 4: (blank)\n" +
     "Line 5: ONE sentence (under 25 words) explaining the key insight.\n\n" +
     "Rules:\n" +
@@ -96,6 +96,7 @@ const ACTION_PROMPTS: Record<string, string> = {
     "- If sources lack numeric data, count items by category or topic.\n" +
     "- Use 'bar' for comparisons, 'line' for trends over time, 'pie' for proportions.\n" +
     "- Maximum 12 labels. Abbreviate long labels to 15 chars.\n" +
+    "- `colors` (OPTIONAL): array of hex colors (#RRGGBB) one per data point for bar/pie. For line, use `color` (string, single hex). If omitted, the UI uses a default palette.\n" +
     "- Do NOT wrap the JSON in backticks, ```, or any code fence. Output it as a bare JSON line.\n" +
     "- Output EXACTLY 3 text blocks (title / JSON / insight) separated by blank lines. Nothing else.",
   translate:
@@ -269,14 +270,18 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       const system =
         "You are modifying an existing chart based on a user request. " +
         "Return ONLY a valid JSON object with this EXACT schema (no prose, no fences):\n" +
-        '{"type":"bar|line|pie|doughnut","title":"...","labels":[...],"datasets":[{"label":"...","data":[...]}],"insight":"..."}\n\n' +
+        '{"type":"bar|line|pie|doughnut","title":"...","labels":[...],"datasets":[{"label":"...","data":[...],"colors":["#hex",...],"color":"#hex"}],"insight":"..."}\n\n' +
         "Rules:\n" +
         "- Preserve existing data points unless the user asks to remove/replace them.\n" +
         "- If new_items are provided, extract numeric data from them and add to the chart.\n" +
         "- `type` must be one of: bar, line, pie, doughnut.\n" +
         "- `title`: short chart title (2-6 words).\n" +
         "- `insight`: one sentence (<25 words) explaining what the data shows.\n" +
-        "- Output must parse as valid JSON. No extra text.";
+        "- COLORS: When the user requests a color change (e.g. 'make bars red and blue', 'use green'), set `colors` array on the dataset with one hex color per data point. For line charts, set `color` (single hex) on the dataset instead.\n" +
+        "  Common color name → hex mapping: red=#ef4444, blue=#3b82f6, green=#22c55e, yellow=#eab308, orange=#f97316, purple=#a855f7, pink=#ec4899, teal=#14b8a6, cyan=#06b6d4, gray=#6b7280.\n" +
+        "  If user says 'red and blue' with 3 bars, alternate: [#ef4444, #3b82f6, #ef4444]. If user says one color only, fill all bars with it.\n" +
+        "- When user says 'reset colors' or 'default', OMIT the colors field so the UI uses its palette.\n" +
+        "- Output must parse as valid JSON. No extra text, no markdown fences.";
 
       const user =
         `## Current chart\n\`\`\`json\n${JSON.stringify(body.current_spec)}\n\`\`\`\n\n` +

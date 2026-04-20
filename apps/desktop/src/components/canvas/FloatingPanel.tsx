@@ -5211,7 +5211,24 @@ function parseChartBlock(md: string): { title: string; chart: ChartSpec; insight
 interface ChartSpec {
   type: 'bar' | 'line' | 'pie' | 'doughnut';
   labels: string[];
-  datasets: { label: string; data: number[] }[];
+  datasets: {
+    label: string;
+    data: number[];
+    /** Optional per-bar/per-slice colors. Hex strings or CSS names. */
+    colors?: string[];
+    /** Optional single color (used by line chart for stroke). */
+    color?: string;
+  }[];
+}
+
+/**
+ * Pick the color for index `i` in a chart. Priority:
+ *   dataset.colors[i] > dataset.color > CHART_COLORS[i]
+ */
+function pickColor(ds: ChartSpec['datasets'][number] | undefined, i: number): string {
+  if (ds?.colors?.[i]) return ds.colors[i];
+  if (ds?.color) return ds.color;
+  return CHART_COLORS[i % CHART_COLORS.length];
 }
 
 const CHART_COLORS = ['#FFB84D', '#00C9DB', '#FF7A3D', '#a855f7', '#22c55e', '#3b82f6', '#ec4899', '#f97316'];
@@ -5319,29 +5336,39 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
     if (!svg) return;
     const clone = svg.cloneNode(true) as SVGElement;
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    // Ensure width/height are set explicitly so the rasterizer knows the size
+    const vbW = svg.viewBox.baseVal.width || svg.clientWidth || 400;
+    const vbH = svg.viewBox.baseVal.height || svg.clientHeight || 300;
+    clone.setAttribute('width', String(vbW));
+    clone.setAttribute('height', String(vbH));
     const svgStr = new XMLSerializer().serializeToString(clone);
-    const svgUrl = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml' }));
+    // Use a data: URL — blob: URLs are blocked by strict CSP (img-src)
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`;
     const img = new Image();
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Image load failed'));
-      img.src = svgUrl;
-    });
+    img.crossOrigin = 'anonymous';
+    try {
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('SVG-to-image load failed'));
+        img.src = dataUrl;
+      });
+    } catch (e) {
+      console.error('[chart] PNG export failed:', e);
+      setExportOpen(false);
+      return;
+    }
     const scale = 2;
-    const w = (svg.viewBox.baseVal.width || svg.clientWidth || 400) * scale;
-    const h = (svg.viewBox.baseVal.height || svg.clientHeight || 300) * scale;
     const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
+    canvas.width = vbW * scale; canvas.height = vbH * scale;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.fillStyle = '#0a0a14'; ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
+      ctx.fillStyle = '#0a0a14'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       const png = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = png; a.download = `chart-${Date.now()}.png`;
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
     }
-    URL.revokeObjectURL(svgUrl);
     setExportOpen(false);
   }
 
@@ -5547,7 +5574,7 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
       <div style={{ display: 'flex', 'align-items': 'flex-end', gap: '4px', height: '160px', padding: '0 8px' }}>
         {data().map((v, i) => {
           const h = Math.max(4, (v / maxVal()) * 140);
-          const c = CHART_COLORS[i % CHART_COLORS.length];
+          const c = pickColor(props.spec.datasets[0], i);
           return (
             <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'center', flex: '1' }}>
               <span style={{
@@ -5586,6 +5613,7 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
 const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
   onMount(() => requestAnimationFrame(() => setMounted(true)));
+  const lineColor = () => props.spec.datasets[0]?.color ?? props.color;
 
   const data = () => props.spec.datasets[0]?.data ?? [];
   const labels = () => props.spec.labels;
@@ -5621,15 +5649,15 @@ const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
     <div style={{ padding: '8px 8px 16px' }}>
       <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
-          <linearGradient id={`line-grad-${props.color.replace('#', '')}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color={props.color} stop-opacity="0.4" />
-            <stop offset="100%" stop-color={props.color} stop-opacity="0" />
+          <linearGradient id={`line-grad-${lineColor().replace('#', '')}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color={lineColor()} stop-opacity="0.4" />
+            <stop offset="100%" stop-color={lineColor()} stop-opacity="0" />
           </linearGradient>
         </defs>
         {/* Area fill */}
         <path
           d={areaD()}
-          fill={`url(#line-grad-${props.color.replace('#', '')})`}
+          fill={`url(#line-grad-${lineColor().replace('#', '')})`}
           opacity={mounted() ? '1' : '0'}
           style={{ transition: 'opacity 600ms ease 400ms' }}
         />
@@ -5638,7 +5666,7 @@ const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
           ref={setPathRef}
           d={pathD()}
           fill="none"
-          stroke={props.color}
+          stroke={lineColor()}
           stroke-width="2.5"
           stroke-linecap="round"
           stroke-linejoin="round"
@@ -5650,7 +5678,7 @@ const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
         {points().map((p, i) => (
           <circle
             cx={p.x} cy={p.y} r={mounted() ? 3.5 : 0}
-            fill={props.color}
+            fill={lineColor()}
             stroke="var(--bg, #0a0a14)"
             stroke-width="2"
             style={{ transition: `r 300ms ease ${i * 80 + 600}ms` }}
@@ -5687,7 +5715,7 @@ const SvgPieChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
     return data().map((v, i) => {
       const start = cumulative;
       cumulative += (v / total()) * 360;
-      return { value: v, start, end: cumulative, color: CHART_COLORS[i % CHART_COLORS.length], label: labels()[i] ?? '' };
+      return { value: v, start, end: cumulative, color: pickColor(props.spec.datasets[0], i), label: labels()[i] ?? '' };
     });
   };
 
