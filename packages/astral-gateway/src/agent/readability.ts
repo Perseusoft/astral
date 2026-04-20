@@ -94,6 +94,10 @@ async function directFetch(url: string): Promise<string> {
   return new TextDecoder().decode(buf);
 }
 
+export function parseArticleFromHtml(html: string, url: string): AgenticArticle {
+  return parseArticle(html, url, "direct");
+}
+
 function parseArticle(
   html: string,
   url: string,

@@ -47,6 +47,7 @@ fn main() {
         .manage(AgentState { mind })
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
+            commands::fetch_url::fetch_url,
             agent_send_text,
             agent_send_design_delta,
             agent_get_models,

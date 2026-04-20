@@ -55,8 +55,12 @@ const App: Component = () => {
     }
 
     // ── "Read in agentic mode" — transforms a web URL into uadp:article ──
+    // Strategy: fetch HTML locally via Tauri command (user's machine, Chrome-like
+    // headers, residential IP → passes bot detection), then send the raw HTML
+    // to the gateway for Readability parsing. Falls back to gateway-side fetch
+    // if Tauri invoke is unavailable (playground, web).
     const handleReadAgentic = async (e: Event) => {
-      const { url, title, domain, favicon } = (e as CustomEvent).detail;
+      const { url } = (e as CustomEvent).detail;
       if (!url) return;
       console.log(`[agentic] Extracting article from ${url}`);
 
@@ -67,10 +71,21 @@ const App: Component = () => {
           : 'https://astral-gateway.perseusoft.tech');
 
       try {
+        // Step 1: try local fetch via Tauri (bypasses bot detection)
+        let html: string | null = null;
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          html = await invoke<string>('fetch_url', { url });
+          console.log(`[agentic] Local fetch OK (${(html.length / 1024).toFixed(0)} KB)`);
+        } catch (localErr) {
+          console.log(`[agentic] Local fetch unavailable, using gateway:`, (localErr as any)?.message);
+        }
+
+        // Step 2: send to gateway for Readability parsing
         const res = await fetch(`${gw}/v1/agent/readability`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url }),
+          body: JSON.stringify(html ? { url, html } : { url }),
         });
         const json = await res.json();
         if (!json.success || !json.data) {

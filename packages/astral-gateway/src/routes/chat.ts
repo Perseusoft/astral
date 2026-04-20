@@ -5,7 +5,7 @@ import { topicFilter } from "../middleware/topic-filter.js";
 import { agentChat } from "../agent/agent.js";
 import { chatCompletion, chatCompletionStream } from "../llm/proxy.js";
 import { callChatCompletionStream, describeChainPublic } from "../llm/providers.js";
-import { extractArticle } from "../agent/readability.js";
+import { extractArticle, parseArticleFromHtml } from "../agent/readability.js";
 import { config } from "../config.js";
 
 const messageSchema = t.Object({
@@ -231,11 +231,16 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   )
 
   // ─── Readability: transform a URL into uadp:article for agentic viewing ──
+  // Accepts either `url` (gateway fetches) or `html` + `url` (client pre-fetched).
+  // The client pre-fetch path is preferred: Tauri fetches from the user's machine
+  // with real Chrome headers/IP, bypassing bot detection that blocks server fetches.
   .post(
     "/agent/readability",
     async ({ body }) => {
       try {
-        const article = await extractArticle(body.url);
+        const article = body.html
+          ? parseArticleFromHtml(body.html, body.url)
+          : await extractArticle(body.url);
         return {
           success: true,
           data: article,
@@ -250,6 +255,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
     {
       body: t.Object({
         url: t.String({ minLength: 10, maxLength: 2048 }),
+        html: t.Optional(t.String({ maxLength: 5_000_000 })),
       }),
     }
   );
