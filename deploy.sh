@@ -26,6 +26,15 @@ if [ ! -f "$ROOT_DIR/packages/astral-gateway/.env" ]; then
   exit 1
 fi
 
+# ─── Ensure Playwright Chromium is installed on host ─────────────────────
+PW_CACHE="${HOME}/.cache/ms-playwright"
+if [ ! -d "$PW_CACHE" ] || [ -z "$(ls -A "$PW_CACHE" 2>/dev/null)" ]; then
+  echo "[pre] Installing Playwright Chromium on host..."
+  npx playwright install --with-deps chromium
+else
+  echo "[pre] Playwright Chromium already installed at $PW_CACHE"
+fi
+
 # ─── Stop existing ───────────────────────────────────────────────────────
 echo "[1/4] Stopping existing containers..."
 docker rm -f astral-landing astral-gateway astral-playground 2>/dev/null || true
@@ -59,6 +68,7 @@ docker run -d \
   -e GATEWAY_PORT=47893 \
   -p 47893:47893 \
   --add-host=host.docker.internal:host-gateway \
+  -v "${PW_CACHE}:/root/.cache/ms-playwright:ro" \
   astral-gateway
 
 docker run -d \

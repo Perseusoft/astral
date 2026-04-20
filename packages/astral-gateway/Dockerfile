@@ -20,8 +20,9 @@ COPY packages/astral-gateway/src/ packages/astral-gateway/src/
 WORKDIR /app/packages/astral-gateway
 RUN sed -i 's|"workspace:\*"|"file:../uadp-core"|g' package.json && bun install --production
 
-# Install Playwright Chromium (headless shell only, ~90 MB)
-RUN npx playwright install chromium
+# Playwright Chromium is mounted from the host at runtime via deploy.sh
+# (-v /root/.cache/ms-playwright:/root/.cache/ms-playwright)
+# To install on the host: npx playwright install --with-deps chromium
 
 ENV GATEWAY_PORT=47893
 EXPOSE 47893
