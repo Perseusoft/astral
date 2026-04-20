@@ -1,0 +1,129 @@
+---
+const showcases = [
+  {
+    id: 'ask-ai',
+    tag: 'Core',
+    title: 'Ask AI anything',
+    description: 'Type naturally. Astral figures out which services to query, fetches data in parallel, and presents structured results — no tabs, no URLs, no manual navigation.',
+    color: '#FFB84D',
+    videoSrc: '', // placeholder — add .mp4 or .webm path
+  },
+  {
+    id: 'summarize',
+    tag: 'Synthesis',
+    title: 'Summarize & Compare',
+    description: 'Select multiple results from any service and ask Astral to summarize, compare side-by-side, or merge them into one brief. Works across sources — news + social + videos in a single synthesis.',
+    color: '#00C9DB',
+    videoSrc: '',
+  },
+  {
+    id: 'read-agentic',
+    tag: 'New',
+    title: 'Read in agentic mode',
+    description: 'Found an article in web search? Click "Read" and Astral extracts the clean content — no ads, no popups, no cookie banners. Just the article, rendered as a UADP component you can summarize, annotate, or share.',
+    color: '#a855f7',
+    videoSrc: '',
+  },
+  {
+    id: 'notes',
+    tag: 'Productivity',
+    title: 'Notes, reminders & tasks',
+    description: 'Create notes from any content on your canvas. Ask the AI to draft a note from selected articles, set a reminder, or turn search results into actionable tasks — all without leaving Astral.',
+    color: '#22c55e',
+    videoSrc: '',
+  },
+  {
+    id: 'join',
+    tag: 'Synthesis',
+    title: 'Join sources into one',
+    description: 'Drag multiple articles, posts, or data panels and merge them into a single coherent document. Astral weaves facts together, resolves overlaps, and writes one unified piece.',
+    color: '#FF7A3D',
+    videoSrc: '',
+  },
+  {
+    id: 'web-search',
+    tag: 'Dual Mode',
+    title: 'Web search with superpowers',
+    description: 'Switch to web mode and search the real internet via DuckDuckGo. Results arrive as structured cards you can open, read in agentic mode, or feed into synthesis — not just a list of blue links.',
+    color: '#3b82f6',
+    videoSrc: '',
+  },
+];
+---
+
+<section id="showcase" class="px-6 py-28 lg:px-8">
+  <div class="mx-auto max-w-5xl">
+    <div class="text-center mb-20 reveal">
+      <span class="inline-block px-3 py-1 text-xs font-semibold rounded-full mb-4" style="background: rgba(255,184,77,0.12); color: #FFB84D;">
+        See it in action
+      </span>
+      <h2 class="text-3xl font-bold sm:text-5xl text-white">
+        Everything your browser should do
+      </h2>
+      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+        AI-native features that make tabs, bookmarks, and manual browsing feel like floppy disks.
+      </p>
+    </div>
+
+    <div class="flex flex-col gap-24">
+      {showcases.map((s, i) => (
+        <div class={`reveal reveal-delay-${Math.min(i + 1, 3)} flex flex-col gap-8 ${i % 2 === 1 ? 'lg:flex-row-reverse' : 'lg:flex-row'} items-center`}>
+          {/* Video area */}
+          <div class="w-full lg:w-3/5 flex-shrink-0">
+            <div
+              class="relative aspect-video rounded-2xl overflow-hidden border border-white/[0.06] group"
+              style={`background: linear-gradient(135deg, ${s.color}08, ${s.color}03)`}
+            >
+              {s.videoSrc ? (
+                <video
+                  class="w-full h-full object-cover"
+                  autoplay
+                  muted
+                  loop
+                  playsinline
+                  src={s.videoSrc}
+                />
+              ) : (
+                <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-gray-500">
+                  <div
+                    class="w-16 h-16 rounded-2xl flex items-center justify-center transition-transform duration-300 group-hover:scale-110"
+                    style={`background: ${s.color}15`}
+                  >
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={s.color} stroke-width="1.5">
+                      <polygon points="5 3 19 12 5 21 5 3"/>
+                    </svg>
+                  </div>
+                  <span class="text-xs text-gray-600 font-medium">Video coming soon</span>
+                </div>
+              )}
+              {/* Corner tag */}
+              <div class="absolute top-3 left-3">
+                <span
+                  class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md"
+                  style={`background: ${s.color}20; color: ${s.color}`}
+                >
+                  {s.tag}
+                </span>
+              </div>
+              {/* Bottom glow on hover */}
+              <div
+                class="absolute bottom-0 left-0 right-0 h-px opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+                style={`background: linear-gradient(90deg, transparent, ${s.color}60, transparent)`}
+              />
+            </div>
+          </div>
+
+          {/* Text */}
+          <div class="w-full lg:w-2/5 flex flex-col justify-center">
+            <h3 class="text-2xl font-bold text-white lg:text-3xl" style={`color: ${s.color}`}>
+              {s.title}
+            </h3>
+            <p class="mt-3 text-base leading-relaxed text-gray-400">
+              {s.description}
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
