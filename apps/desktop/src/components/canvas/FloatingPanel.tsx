@@ -5219,9 +5219,131 @@ const CHART_COLORS = ['#FFB84D', '#00C9DB', '#FF7A3D', '#a855f7', '#22c55e', '#3
 type ChartKind = 'bar' | 'line' | 'pie' | 'doughnut';
 
 const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight: string }; color: string }> = (props) => {
+  const [spec, setSpec] = createSignal<ChartSpec>(props.parsed.chart);
+  const [title, setTitle] = createSignal(props.parsed.title);
+  const [insight, setInsight] = createSignal(props.parsed.insight);
   const [chartType, setChartType] = createSignal<ChartKind>(props.parsed.chart.type);
+  const [chatOpen, setChatOpen] = createSignal(false);
+  const [chatInput, setChatInput] = createSignal('');
+  const [chatHistory, setChatHistory] = createSignal<{ role: 'user' | 'assistant'; content: string }[]>([]);
+  const [sending, setSending] = createSignal(false);
+  const [exportOpen, setExportOpen] = createSignal(false);
+  let chartContainerRef!: HTMLDivElement;
 
-  const specOverride = () => ({ ...props.parsed.chart, type: chartType() });
+  const specOverride = () => ({ ...spec(), type: chartType() });
+
+  // ── Chat: modify chart via natural language ────────────────────────
+  async function sendChat(includeSelection: boolean) {
+    const prompt = chatInput().trim();
+    if (!prompt && !includeSelection) return;
+    if (sending()) return;
+    setSending(true);
+
+    const effectivePrompt = prompt || 'Add the selected items to the chart.';
+    setChatHistory(h => [...h, { role: 'user', content: includeSelection ? `${effectivePrompt} (+${selectionStore.count} selected)` : effectivePrompt }]);
+    setChatInput('');
+
+    const gw = (import.meta as any).env.VITE_GATEWAY_URL ||
+      (window.location.hostname === 'localhost' ? 'http://localhost:4030' : 'https://astral-gateway.perseusoft.tech');
+
+    const newItems = includeSelection ? selectionStore.items.map(s => {
+      const d = s.item.data as any;
+      const title = d.title ?? d.label ?? d.headline ?? 'Untitled';
+      const body = (d.body_md ?? d.body_markdown ?? d.body ?? d.content ?? d.summary ?? d.description ?? '').slice(0, 5000);
+      return { id: s.item.id, title, body, source: s.item.serviceId };
+    }) : undefined;
+
+    try {
+      const res = await fetch(`${gw}/v1/agent/chart-modify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_spec: specOverride(),
+          current_title: title(),
+          current_insight: insight(),
+          prompt: effectivePrompt,
+          new_items: newItems,
+        }),
+      });
+      const json = await res.json();
+      if (!json.success || !json.data) {
+        setChatHistory(h => [...h, { role: 'assistant', content: `Failed: ${json.error ?? 'unknown error'}` }]);
+        return;
+      }
+      const { type, labels, datasets, title: newTitle, insight: newInsight } = json.data;
+      if (type && labels && datasets) {
+        setSpec({ type, labels, datasets });
+        setChartType(type);
+      }
+      if (newTitle) setTitle(newTitle);
+      if (newInsight) setInsight(newInsight);
+      setChatHistory(h => [...h, { role: 'assistant', content: newInsight ?? 'Updated.' }]);
+      if (includeSelection) selectionStore.clear();
+    } catch (e: any) {
+      setChatHistory(h => [...h, { role: 'assistant', content: `Error: ${e.message ?? String(e)}` }]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  // ── Export helpers ─────────────────────────────────────────────────
+  function download(filename: string, content: string, mime: string) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a); URL.revokeObjectURL(url);
+  }
+  function exportJson() {
+    download(`chart-${Date.now()}.json`, JSON.stringify({ title: title(), insight: insight(), ...specOverride() }, null, 2), 'application/json');
+    setExportOpen(false);
+  }
+  function exportCsv() {
+    const s = specOverride();
+    const header = ['Label', ...s.datasets.map(d => d.label)].join(',');
+    const rows = s.labels.map((l, i) => [l, ...s.datasets.map(d => d.data[i] ?? '')].join(','));
+    download(`chart-${Date.now()}.csv`, [header, ...rows].join('\n'), 'text/csv');
+    setExportOpen(false);
+  }
+  function exportSvg() {
+    const svg = chartContainerRef?.querySelector('svg');
+    if (!svg) return;
+    const clone = svg.cloneNode(true) as SVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    download(`chart-${Date.now()}.svg`, new XMLSerializer().serializeToString(clone), 'image/svg+xml');
+    setExportOpen(false);
+  }
+  async function exportPng() {
+    const svg = chartContainerRef?.querySelector('svg');
+    if (!svg) return;
+    const clone = svg.cloneNode(true) as SVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const svgStr = new XMLSerializer().serializeToString(clone);
+    const svgUrl = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml' }));
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Image load failed'));
+      img.src = svgUrl;
+    });
+    const scale = 2;
+    const w = (svg.viewBox.baseVal.width || svg.clientWidth || 400) * scale;
+    const h = (svg.viewBox.baseVal.height || svg.clientHeight || 300) * scale;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#0a0a14'; ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const png = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = png; a.download = `chart-${Date.now()}.png`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    }
+    URL.revokeObjectURL(svgUrl);
+    setExportOpen(false);
+  }
 
   const TypeBtn: Component<{ kind: ChartKind; icon: string; title: string }> = (btn) => (
     <button
@@ -5229,7 +5351,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
       title={btn.title}
       style={{
         display: 'flex', 'align-items': 'center', 'justify-content': 'center',
-        width: '28px', height: '28px', border: 'none', 'border-radius': '6px',
+        width: '26px', height: '26px', border: 'none', 'border-radius': '5px',
         background: chartType() === btn.kind ? `${props.color}25` : 'transparent',
         color: chartType() === btn.kind ? props.color : 'var(--text-muted)',
         cursor: 'pointer', transition: 'all 150ms ease',
@@ -5242,48 +5364,171 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
   );
 
   const ICONS = {
-    bar: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>',
-    line: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>',
-    pie: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 118 2.83"/><path d="M22 12A10 10 0 0012 2v10z"/></svg>',
-    doughnut: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/></svg>',
+    bar: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>',
+    line: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>',
+    pie: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 118 2.83"/><path d="M22 12A10 10 0 0012 2v10z"/></svg>',
+    doughnut: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/></svg>',
   };
 
   return (
     <div>
-      {/* Header: title + type switcher */}
-      <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '12px', 'margin-bottom': '14px' }}>
-        <div style={{ 'font-size': '15px', 'font-weight': '600', color: 'var(--text-primary)', flex: '1' }}>
-          {props.parsed.title}
+      {/* Header: title + type switcher + export */}
+      <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '10px', 'margin-bottom': '14px', 'flex-wrap': 'wrap' }}>
+        <div style={{ 'font-size': '15px', 'font-weight': '600', color: 'var(--text-primary)', flex: '1', 'min-width': '100px' }}>
+          {title()}
         </div>
-        <div style={{
-          display: 'flex', gap: '2px', padding: '2px',
-          background: 'var(--surface-1)', 'border-radius': '8px',
-          border: '1px solid var(--border-subtle)',
-        }}>
-          <TypeBtn kind="bar" icon={ICONS.bar} title="Bar chart" />
-          <TypeBtn kind="line" icon={ICONS.line} title="Line chart" />
-          <TypeBtn kind="pie" icon={ICONS.pie} title="Pie chart" />
-          <TypeBtn kind="doughnut" icon={ICONS.doughnut} title="Doughnut chart" />
+        <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>
+          <div style={{
+            display: 'flex', gap: '2px', padding: '2px',
+            background: 'var(--surface-1)', 'border-radius': '7px',
+            border: '1px solid var(--border-subtle)',
+          }}>
+            <TypeBtn kind="bar" icon={ICONS.bar} title="Bar chart" />
+            <TypeBtn kind="line" icon={ICONS.line} title="Line chart" />
+            <TypeBtn kind="pie" icon={ICONS.pie} title="Pie chart" />
+            <TypeBtn kind="doughnut" icon={ICONS.doughnut} title="Doughnut chart" />
+          </div>
+
+          {/* Export dropdown */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={() => setExportOpen(v => !v)}
+              title="Export"
+              style={{
+                display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+                width: '28px', height: '30px', border: '1px solid var(--border-subtle)',
+                'border-radius': '7px', background: 'var(--surface-1)',
+                color: 'var(--text-secondary)', cursor: 'pointer',
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+              </svg>
+            </button>
+            <Show when={exportOpen()}>
+              <div style={{
+                position: 'absolute', top: '36px', right: '0',
+                background: 'var(--surface-2)', border: '1px solid var(--border-default)',
+                'border-radius': '8px', 'min-width': '140px',
+                'box-shadow': '0 8px 24px rgba(0,0,0,0.35)',
+                'z-index': '100', padding: '4px',
+              }}>
+                {[
+                  { label: 'PNG', fn: exportPng },
+                  { label: 'SVG', fn: exportSvg },
+                  { label: 'JSON', fn: exportJson },
+                  { label: 'CSV', fn: exportCsv },
+                ].map(o => (
+                  <button
+                    onClick={o.fn}
+                    style={{
+                      display: 'block', width: '100%', 'text-align': 'left',
+                      padding: '7px 10px', border: 'none', background: 'transparent',
+                      color: 'var(--text-primary)', cursor: 'pointer',
+                      'font-size': '12px', 'border-radius': '5px',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--border-subtle)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    Export as {o.label}
+                  </button>
+                ))}
+              </div>
+            </Show>
+          </div>
         </div>
       </div>
 
       {/* Chart — re-mounts when type changes so animations replay */}
-      <Show when={chartType() === 'bar'}>
-        <SvgBarChart spec={specOverride()} color={props.color} />
-      </Show>
-      <Show when={chartType() === 'line'}>
-        <SvgLineChart spec={specOverride()} color={props.color} />
-      </Show>
-      <Show when={chartType() === 'pie' || chartType() === 'doughnut'}>
-        <SvgPieChart spec={specOverride()} color={props.color} />
-      </Show>
+      <div ref={chartContainerRef}>
+        <Show when={chartType() === 'bar'}>
+          <SvgBarChart spec={specOverride()} color={props.color} />
+        </Show>
+        <Show when={chartType() === 'line'}>
+          <SvgLineChart spec={specOverride()} color={props.color} />
+        </Show>
+        <Show when={chartType() === 'pie' || chartType() === 'doughnut'}>
+          <SvgPieChart spec={specOverride()} color={props.color} />
+        </Show>
+      </div>
 
       {/* Insight */}
-      <Show when={props.parsed.insight}>
+      <Show when={insight()}>
         <div style={{ 'font-size': '12px', color: 'var(--text-secondary)', 'margin-top': '16px', 'line-height': '1.6' }}>
-          {props.parsed.insight}
+          {insight()}
         </div>
       </Show>
+
+      {/* Chat toggle + history */}
+      <div style={{ 'margin-top': '20px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '12px' }}>
+        <Show when={chatHistory().length > 0}>
+          <div style={{
+            display: 'flex', 'flex-direction': 'column', gap: '6px',
+            'margin-bottom': '10px', 'max-height': '180px', overflow: 'auto',
+          }}>
+            <For each={chatHistory()}>{(msg) => (
+              <div style={{
+                padding: '6px 10px', 'border-radius': '10px',
+                'font-size': '11px', 'line-height': '1.5',
+                'align-self': msg.role === 'user' ? 'flex-end' : 'flex-start',
+                'max-width': '85%',
+                background: msg.role === 'user' ? `${props.color}25` : 'var(--surface-1)',
+                color: msg.role === 'user' ? props.color : 'var(--text-secondary)',
+              }}>
+                {msg.content}
+              </div>
+            )}</For>
+          </div>
+        </Show>
+
+        {/* Chat input row */}
+        <div style={{ display: 'flex', gap: '6px', 'align-items': 'center' }}>
+          <input
+            value={chatInput()}
+            onInput={(e) => setChatInput(e.currentTarget.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(false); } }}
+            placeholder={sending() ? 'Updating…' : 'Modify chart: "add X", "change to line", "remove last"…'}
+            disabled={sending()}
+            style={{
+              flex: '1', padding: '8px 12px', 'border-radius': '8px',
+              border: '1px solid var(--border-default)',
+              background: 'var(--surface-1)', color: 'var(--text-primary)',
+              'font-size': '12px', outline: 'none',
+            }}
+          />
+          <Show when={selectionStore.count > 0}>
+            <button
+              onClick={() => sendChat(true)}
+              title={`Add ${selectionStore.count} selected items`}
+              disabled={sending()}
+              style={{
+                padding: '8px 10px', 'border-radius': '8px', border: 'none',
+                background: `${props.color}25`, color: props.color,
+                cursor: sending() ? 'wait' : 'pointer', 'font-size': '11px', 'font-weight': '600',
+                'flex-shrink': '0', display: 'flex', 'align-items': 'center', gap: '4px',
+              }}
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              Add {selectionStore.count}
+            </button>
+          </Show>
+          <button
+            onClick={() => sendChat(false)}
+            disabled={sending() || !chatInput().trim()}
+            style={{
+              padding: '8px 12px', 'border-radius': '8px', border: 'none',
+              background: props.color, color: '#fff',
+              cursor: sending() || !chatInput().trim() ? 'not-allowed' : 'pointer',
+              'font-size': '11px', 'font-weight': '600',
+              opacity: sending() || !chatInput().trim() ? '0.4' : '1',
+            }}
+          >
+            Send
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

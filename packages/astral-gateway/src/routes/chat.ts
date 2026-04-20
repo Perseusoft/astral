@@ -260,4 +260,81 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         html: t.Optional(t.String({ maxLength: 5_000_000 })),
       }),
     }
+  )
+
+  // ─── Chart modify — update an existing chart spec via natural-language ──
+  .post(
+    "/agent/chart-modify",
+    async ({ body }) => {
+      const system =
+        "You are modifying an existing chart based on a user request. " +
+        "Return ONLY a valid JSON object with this EXACT schema (no prose, no fences):\n" +
+        '{"type":"bar|line|pie|doughnut","title":"...","labels":[...],"datasets":[{"label":"...","data":[...]}],"insight":"..."}\n\n' +
+        "Rules:\n" +
+        "- Preserve existing data points unless the user asks to remove/replace them.\n" +
+        "- If new_items are provided, extract numeric data from them and add to the chart.\n" +
+        "- `type` must be one of: bar, line, pie, doughnut.\n" +
+        "- `title`: short chart title (2-6 words).\n" +
+        "- `insight`: one sentence (<25 words) explaining what the data shows.\n" +
+        "- Output must parse as valid JSON. No extra text.";
+
+      const user =
+        `## Current chart\n\`\`\`json\n${JSON.stringify(body.current_spec)}\n\`\`\`\n\n` +
+        `## Current title\n${body.current_title ?? ""}\n\n` +
+        `## Current insight\n${body.current_insight ?? ""}\n\n` +
+        `## User request\n${body.prompt}\n\n` +
+        (body.new_items?.length
+          ? `## Additional items to incorporate\n${formatSources(body.new_items)}`
+          : "");
+
+      const result = await (await import("../llm/multi-provider.js")).llmComplete({
+        system,
+        user,
+        max_tokens: 1000,
+        temperature: 0.2,
+        provider: body.provider,
+      });
+
+      // Extract first balanced JSON from LLM response
+      const text = result.content ?? "";
+      const openIdx = text.indexOf("{");
+      if (openIdx < 0) return { success: false, error: "No JSON in response", raw: text };
+
+      let depth = 0, inStr = false, escape = false, endIdx = -1;
+      for (let i = openIdx; i < text.length; i++) {
+        const c = text[i];
+        if (escape) { escape = false; continue; }
+        if (c === "\\") { escape = true; continue; }
+        if (c === '"') { inStr = !inStr; continue; }
+        if (inStr) continue;
+        if (c === "{") depth++;
+        else if (c === "}") { depth--; if (depth === 0) { endIdx = i + 1; break; } }
+      }
+      if (endIdx < 0) return { success: false, error: "Unbalanced JSON", raw: text };
+
+      try {
+        const parsed = JSON.parse(text.slice(openIdx, endIdx));
+        return { success: true, data: parsed, provider: result.provider, model: result.model };
+      } catch (e: any) {
+        return { success: false, error: e.message, raw: text };
+      }
+    },
+    {
+      body: t.Object({
+        current_spec: t.Any(),
+        current_title: t.Optional(t.String({ maxLength: 200 })),
+        current_insight: t.Optional(t.String({ maxLength: 500 })),
+        prompt: t.String({ minLength: 1, maxLength: 500 }),
+        new_items: t.Optional(t.Array(
+          t.Object({
+            id: t.String({ maxLength: 128 }),
+            title: t.String({ maxLength: 500 }),
+            body: t.String({ maxLength: 20000 }),
+            source: t.Optional(t.String({ maxLength: 200 })),
+          }),
+          { maxItems: 8 }
+        )),
+        provider: t.Optional(t.String({ maxLength: 32 })),
+      }),
+    }
   );
