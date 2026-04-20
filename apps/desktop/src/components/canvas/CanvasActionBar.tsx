@@ -1,5 +1,7 @@
 import { type Component, Show, createSignal } from 'solid-js';
-import { selectionStore } from '../../store/selection';
+import { selectionStore, actionBarHidden } from '../../store/selection';
+import { notesStore } from '../../store/notes';
+import { dataStore } from '../../store/data';
 import { runAgentAction, type AgentAction } from '../../lib/agent-action';
 
 /**
@@ -26,7 +28,7 @@ const CanvasActionBar: Component = () => {
   }
 
   return (
-    <Show when={selectionStore.count > 0}>
+    <Show when={selectionStore.count > 0 && !actionBarHidden()}>
       <div
         style={{
           position: 'absolute',
@@ -62,6 +64,27 @@ const CanvasActionBar: Component = () => {
              onClick={() => run('join')} />
         <Btn label="Speech" icon="speaker" busy={busy() === 'speech'}
              onClick={() => run('speech')} />
+
+        <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
+
+        <Btn label="Create Doc" icon="doc" busy={false}
+             onClick={() => {
+               const sources = selectionStore.items.map(s => s.item);
+               if (sources.length === 0) return;
+               // Build a document with references
+               const sections = sources.map(s => {
+                 const d = s.data as any;
+                 const title = d.title ?? d.label ?? d.headline ?? 'Untitled';
+                 const body = d.body_md ?? d.body_markdown ?? d.body ?? d.content ?? d.summary ?? d.description ?? '';
+                 const source = s.serviceId;
+                 return `## ${title}\n*Source: ${source}*\n\n${body.slice(0, 3000)}`;
+               });
+               const doc = `# Research Document\n*${sources.length} sources compiled*\n\n${sections.join('\n\n---\n\n')}`;
+               const noteId = notesStore.addNote(doc, { title: `Research: ${sources.length} sources`, sourceTitle: 'Multi-source' });
+               dataStore.spawnNotePanel(noteId, `Research: ${sources.length} sources`, doc);
+               selectionStore.clear();
+               import('../../App').then(m => { if (!m.workspaceOpen()) m.setWorkspaceOpen(true); });
+             }} />
 
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
         <button
@@ -126,6 +149,8 @@ const ActionIcon: Component<{ kind: string; spinning?: boolean }> = (props) => {
       return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M6 3v12a4 4 0 004 4h8M18 3v6"/><path d="m14 7 4-4 4 4"/></svg>;
     case 'speaker':
       return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg>;
+    case 'doc':
+      return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style={style}><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>;
     default:
       return <svg width="12" height="12" style={style} />;
   }

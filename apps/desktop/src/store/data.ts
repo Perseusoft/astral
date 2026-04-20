@@ -39,6 +39,8 @@ export interface FloatingPanel {
   width: number;
   height: number;
   minimized: boolean;
+  /** Hidden = removed from canvas but alive in workspace sidebar for reopening. */
+  hidden?: boolean;
   zIndex: number;
   /**
    * Panel kind — drives rendering:
@@ -46,7 +48,7 @@ export interface FloatingPanel {
    *  - 'detail': single-item drill-down (opened from another panel)
    *  - 'synthesis': agent-generated output (summary, comparison, etc.)
    */
-  kind?: 'data' | 'detail' | 'synthesis';
+  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor';
   /** For 'synthesis' panels: the AI-generated markdown body. */
   synthesis?: {
     action: 'summarize' | 'compare' | 'join' | 'speech';
@@ -124,6 +126,18 @@ function createDataStore() {
     setState('panels', p => p.id === panelId, 'minimized', m => !m);
   }
 
+  /** Hide from canvas but keep in workspace sidebar for reopening. */
+  function hidePanel(panelId: string) {
+    setState('panels', p => p.id === panelId, produce(p => { p.hidden = true; p.minimized = false; }));
+  }
+
+  /** Restore a hidden panel back to the canvas. */
+  function showPanel(panelId: string) {
+    setState('panels', p => p.id === panelId, produce(p => { p.hidden = false; }));
+    bringToFront(panelId);
+  }
+
+  /** Permanently destroy a panel (only from workspace sidebar). */
   function closePanel(panelId: string) {
     setState('panels', prev => prev.filter(p => p.id !== panelId));
   }
@@ -212,13 +226,52 @@ function createDataStore() {
     }));
   }
 
+  /** Open a note/todo in its own editable panel. */
+  function spawnNotePanel(noteId: string, noteTitle: string, noteContent: string): string {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(380, Math.min(500, Math.round(vw * 0.3)));
+    const h = Math.max(350, Math.min(600, Math.round(vh * 0.55)));
+    const pos = findEmptySlot(state.panels, w, h);
+    const panel: FloatingPanel = {
+      id: `panel-note-${noteId}`,
+      serviceId: 'astral',
+      title: noteTitle.length > 45 ? noteTitle.slice(0, 42) + '…' : noteTitle,
+      items: [{
+        id: noteId,
+        serviceId: 'astral',
+        uadpType: 'uadp:note',
+        data: { title: noteTitle, body: noteContent, noteId },
+        receivedAt: Date.now(),
+      }],
+      viewMode: 'list', hints: {},
+      x: pos.x, y: pos.y, width: w, height: h,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'note-editor',
+    };
+    setState('panels', prev => [...prev, panel]);
+    setState('nextZ', z => z + 1);
+    return panel.id;
+  }
+
+  function restorePanels(panels: FloatingPanel[], nextZ?: number) {
+    setState('panels', panels);
+    if (nextZ) setState('nextZ', nextZ);
+  }
+
   return {
     get panels() { return state.panels; },
+    get nextZ() { return state.nextZ; },
     addRawData,
+    spawnNotePanel,
+    restorePanels,
     bringToFront,
     movePanel,
     resizePanel,
     toggleMinimize,
+    hidePanel,
+    showPanel,
     closePanel,
     setViewMode,
     clear,

@@ -37,6 +37,7 @@ const actionBody = t.Object({
     { minItems: 1, maxItems: 8 }
   ),
   provider: t.Optional(t.String({ maxLength: 32 })),
+  custom_prompt: t.Optional(t.String({ maxLength: 2000 })),
 });
 
 const ACTION_PROMPTS: Record<string, string> = {
@@ -146,8 +147,20 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/agent/action",
     async ({ body }) => {
-      const system = ACTION_PROMPTS[body.action];
-      const user = formatSources(body.items);
+      const system = body.custom_prompt
+        ? "You are Astral's assistant. The user selected text and is asking you to do something specific with it.\n\n" +
+          "Rules:\n" +
+          "- Do EXACTLY what the user asks — nothing more, nothing less.\n" +
+          "- Be concise. No introductions, no 'here is', no filler.\n" +
+          "- If asked to format a note: give a clean title + body. That's it.\n" +
+          "- If asked to create a task: one clear action line + priority + deadline.\n" +
+          "- If asked to summarize: 2-3 bullet points max.\n" +
+          "- Use markdown for structure. Keep it tight.\n" +
+          "- Do NOT add unsolicited suggestions or commentary."
+        : ACTION_PROMPTS[body.action];
+      const user = body.custom_prompt
+        ? `## User's question\n${body.custom_prompt}\n\n## Selected content\n${formatSources(body.items)}`
+        : formatSources(body.items);
       const { stream, provider, model } = await callChatCompletionStream(
         config.providers,
         {

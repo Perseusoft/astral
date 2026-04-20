@@ -27,9 +27,10 @@ All project specs live in `docs/`:
 | Layer | Technology | Language |
 |-------|-----------|----------|
 | Shell / OS bridge | Tauri 2.x | Rust |
-| Identity Broker | webauthn-rs + passkey-rs | Rust |
+| Identity Broker | webauthn-rs + passkey-rs (**STUB** — behind `stub` feature) | Rust |
 | UADP Client | Custom crate (HTTP + scraping fallback) | Rust |
-| Agent Runtime | Anthropic API (claude-sonnet-4-6) | Rust |
+| Agent Runtime | `packages/astral-gateway` (TS) — provider chain: Gemini → NVIDIA NIM → Ollama | TypeScript |
+| Auth Service | `packages/astral-sentinel` — JWT issuer (HS256, 32+ char shared secret) | TypeScript |
 | Render Engine | Solid.js + ComponentConfig | TypeScript |
 | App Shell | React 19 (routing, chat UI) | TypeScript |
 | State | Zustand 5 | TypeScript |
@@ -38,6 +39,13 @@ All project specs live in `docs/`:
 | Database | SQLite via sqlx (local only) | Rust |
 | Testing | cargo test, Vitest, Playwright | Rust + TS |
 | Package manager | pnpm (TS), Cargo workspaces (Rust) | — |
+
+> **Note on architecture drift**: the original spec placed the agent runtime
+> in `crates/agent-runtime` (Rust, Anthropic API). In reality the agentic
+> loop and tool-calling live in `packages/astral-gateway` (TypeScript) and
+> use a Gemini/NVIDIA/Ollama provider chain. The Rust crate is a stub for
+> future mobile-side routing. The desktop client (`apps/desktop/src-tauri`)
+> proxies all LLM calls through the gateway — no API keys on-device.
 
 ## Build & Run Commands
 
@@ -134,3 +142,68 @@ Following Anthropic's building effective agents guidance:
 - **Orchestrator-workers**: agent decides which UADP actions to call based on manifest + user intent
 - **Transparency**: always show the agent's planning steps to the user
 - **Tool documentation (ACI)**: clear descriptions, unambiguous parameter names, examples of correct usage
+
+## Gateway Deployment — Environment Variables
+
+The `packages/astral-gateway` server reads these env vars at boot. Set them on the
+production host (systemd unit / container env / hosting panel), never commit them.
+
+### Required
+
+| Variable | Notes |
+|----------|-------|
+| `JWT_SECRET` | Min 32 chars. Must match `astral-sentinel`. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Rotate = log out all clients. |
+| `LLM_PROVIDER_CHAIN` | Ordered, comma-separated. e.g. `gemini,qwen,llama,gptoss,nemotron,deepseek` |
+| `LLM_GEMINI_API_KEY` | Google AI Studio key (when `gemini` in chain) |
+| `LLM_NVIDIA_API_KEY` | NVIDIA NIM key (shared across qwen/llama/gptoss/nemotron/deepseek aliases) |
+| `NODE_ENV` | Set to `production` — unlocks fail-closed paths (refuses `dev-token` fallback). |
+
+### Recommended
+
+| Variable | Default | Notes |
+|----------|---------|-------|
+| `GATEWAY_PORT` | `4030` | |
+| `GATEWAY_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:4321` | Comma-separated. Add your deployed Tauri origin + playground. |
+| `UADP_BASE_URL` | `https://uadp.perseusoft.tech` | |
+| `UADP_DEV_TOKEN` | — | Bearer sent to UADP services. In `production` it MUST be set or the gateway refuses to hit UADP. No more silent `dev-token`. |
+| `GATEWAY_LLM_RATE_LIMIT` | `20` | `/v1/llm` per-IP requests per minute. |
+| `GATEWAY_MAX_UADP_BYTES` | `10485760` | 10 MB cap on UADP response bodies (DoS protection). |
+| `GATEWAY_MAX_HISTORY` | `20` | Sliding window of user/assistant turns kept per agent call. |
+| `GATEWAY_LLM_MAX_TOKENS` | `2000` | |
+| `GATEWAY_LLM_TEMPERATURE` | `0.3` | |
+
+### Optional / anti-bot
+
+| Variable | Notes |
+|----------|-------|
+| `GATEWAY_API_KEY` | **Not real auth** — shared secret used to HMAC-sign the `X-Gateway-Sig` header. Since it ships inside the Tauri binary, treat as friction only. Min 32 chars if set. Leave empty to rely solely on rate-limit + CORS. |
+
+### Rotation procedure (`GATEWAY_API_KEY`)
+
+```bash
+# 1. Generate a new key
+NEW=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+echo "$NEW"
+
+# 2. Set it on the gateway (example — adapt to your host)
+#    systemd:    sudo systemctl edit astral-gateway   → Environment=GATEWAY_API_KEY=$NEW
+#    docker:     update the env var, re-deploy the container
+#    Render/Fly: set in dashboard and redeploy
+# 3. Reload/restart: sudo systemctl restart astral-gateway  (or equivalent)
+
+# 4. Mirror the value into every desktop client .env:
+#    apps/desktop/src-tauri/.env
+#    GATEWAY_API_KEY=<same value>
+# Distribute the new binary build. Until clients update, their /v1/llm calls
+# will 401 — /v1/chat (JWT-gated) keeps working.
+```
+
+### First-time deployment checklist
+
+1. Provision `JWT_SECRET` on the gateway AND `astral-sentinel` — same value.
+2. Provision LLM provider keys.
+3. Set `NODE_ENV=production` and `UADP_DEV_TOKEN=<real-uadp-bearer>` — production code refuses the `dev-token` fallback.
+4. Optionally set `GATEWAY_API_KEY` and mirror it into the desktop build.
+5. Add the client origins (desktop Tauri, playground) to `GATEWAY_ALLOWED_ORIGINS`.
+6. Confirm `/health` returns 200 and `/v1/chat/providers` lists the configured providers.
+7. `cargo build --release` refuses to link `identity-broker` by default — add `--features identity-broker/stub` only if shipping the placeholder signer is acceptable for the release.

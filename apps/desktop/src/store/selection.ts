@@ -1,5 +1,9 @@
 import { createStore } from 'solid-js/store';
+import { createSignal } from 'solid-js';
 import type { DataItem } from './data';
+
+/** When true, the CanvasActionBar hides (e.g. selection popover is open). */
+export const [actionBarHidden, setActionBarHidden] = createSignal(false);
 
 /**
  * Global multi-panel selection. Users pick items across any open panel

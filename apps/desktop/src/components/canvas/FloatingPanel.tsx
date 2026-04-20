@@ -3,10 +3,49 @@ import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { cartStore } from '../../store/cart';
 import { selectionStore } from '../../store/selection';
+import { notesStore } from '../../store/notes';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
+
+/** Compute transition/transform/opacity for panel enter/exit animations. */
+function panelTransitionStyles(
+  exit: 'none' | 'minimize' | 'hide',
+  entered: boolean,
+  dragging: boolean,
+  resizing: boolean,
+  panelX: number,
+): Record<string, string> {
+  // Exit: close to sidebar — fly to top-left where sidebar lives
+  if (exit === 'hide') {
+    return {
+      transition: 'transform 350ms cubic-bezier(0.32, 0, 0.67, 0), opacity 300ms ease',
+      transform: `scale(0.05) translateX(${-panelX - 200}px) translateY(-100px)`,
+      opacity: '0',
+    };
+  }
+  // Exit: minimize — no transform, just let height transition handle it
+  if (exit === 'minimize') {
+    return {
+      transition: 'height 300ms cubic-bezier(0.32, 0, 0.67, 0), opacity 250ms ease',
+      transform: 'scale(1)',
+      opacity: '1',
+    };
+  }
+  // Entrance: scale up from slightly small
+  if (!entered) {
+    return { transition: 'none', transform: 'scale(0.88)', opacity: '0' };
+  }
+  // Normal state
+  return {
+    transition: dragging || resizing
+      ? 'none'
+      : 'left 300ms cubic-bezier(0.22, 1, 0.36, 1), top 300ms cubic-bezier(0.22, 1, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, border-radius 300ms ease',
+    transform: 'scale(1)',
+    opacity: '1',
+  };
+}
 
 interface Props { panel: PanelType }
 
@@ -16,6 +55,10 @@ const FloatingPanel: Component<Props> = (props) => {
   const [maximized, setMaximized] = createSignal(false);
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [searchQuery, setSearchQuery] = createSignal('');
+  const [exitAnim, setExitAnim] = createSignal<'none' | 'minimize' | 'hide'>('none');
+  const [entered, setEntered] = createSignal(false);
+  // Entrance animation via signal instead of CSS class (avoids animation-fill-mode conflicts)
+  setTimeout(() => setEntered(true), 20);
   let dragStart = { x: 0, y: 0, px: 0, py: 0 };
   let resizeStart = { x: 0, y: 0, w: 0, h: 0 };
   let savedPos = { x: 0, y: 0, w: 0, h: 0 };
@@ -68,6 +111,7 @@ const FloatingPanel: Component<Props> = (props) => {
     if (uType === 'uadp:article' || uType === 'uadp:news' || uType === 'uadp:blog_post') return 'article';
     if (uType === 'uadp:media_post' || uType === 'uadp:reel' || uType === 'uadp:story') return 'pulse';
     if (uType === 'uadp:conversation' || uType === 'uadp:message' || uType === 'uadp:inbox_summary') return 'chat';
+    if (uType === 'uadp:email' || uType === 'uadp:email_thread') return 'email';
     if (uType === 'uadp:calendar_event') return 'calendar';
     if (uType === 'uadp:food_order' || uType === 'uadp:restaurant') return 'food';
     if (uType === 'uadp:ride' || uType === 'uadp:transport' || uType === 'uadp:route') return 'rides';
@@ -84,7 +128,7 @@ const FloatingPanel: Component<Props> = (props) => {
     if (category.includes('video') || category.includes('stream')) return 'video';
     if (category.includes('social') || category.includes('reading_social') || category.includes('twitter')) return 'social';
     if (category.includes('commerce') || category.includes('shop') || category.includes('market')) return 'product';
-    if (category.includes('messag') || category.includes('email') || category.includes('chat')) return 'email';
+    if (category.includes('email')) return 'email';
     if (category.includes('news') || category.includes('blog') || category.includes('article')) return 'article';
 
     // 2. Rendering hints (secondary signal)
@@ -154,9 +198,11 @@ const FloatingPanel: Component<Props> = (props) => {
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
-      transition: dragging() || resizing() ? 'none' : 'height 0.15s ease',
+      "transform-origin": exitAnim() === 'hide' ? 'top left' : 'center center',
+      ...panelTransitionStyles(exitAnim(), entered(), dragging(), resizing(), props.panel.x),
     }}
-      class="animate-scale-in astral-floating-panel"
+      class="astral-floating-panel"
+      data-panel-id={props.panel.id}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
     >
 
@@ -185,7 +231,25 @@ const FloatingPanel: Component<Props> = (props) => {
           <HdrBtn aria-label="Search" onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </HdrBtn>
-          <HdrBtn aria-label="Minimize panel" onClick={() => dataStore.toggleMinimize(props.panel.id)}>
+          <HdrBtn aria-label="Minimize panel" onClick={() => {
+            if (props.panel.minimized) {
+              // Restore — just toggle, the height transition in normal styles handles it
+              dataStore.toggleMinimize(props.panel.id);
+            } else {
+              // Minimize — animate height first via the panel element, THEN toggle state
+              setExitAnim('minimize');
+              const el = document.querySelector(`[data-panel-id="${props.panel.id}"]`) as HTMLElement | null;
+              if (el) {
+                el.style.height = '36px';
+                el.style.overflow = 'hidden';
+              }
+              setTimeout(() => {
+                setExitAnim('none');
+                dataStore.toggleMinimize(props.panel.id);
+                if (el) { el.style.height = ''; el.style.overflow = ''; }
+              }, 300);
+            }
+          }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
           </HdrBtn>
           <button
@@ -210,13 +274,13 @@ const FloatingPanel: Component<Props> = (props) => {
               : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
             }
           </button>
-          <HdrBtn aria-label="Close panel" onClick={() => {
-            // Clear now-playing if closing a music panel
-            if (contentType() === 'music') {
-              (window as any).__astral_now_playing = null;
-              window.dispatchEvent(new CustomEvent('astral:nowplaying'));
-            }
-            dataStore.closePanel(props.panel.id);
+          <HdrBtn aria-label="Close to sidebar" onClick={() => {
+            setExitAnim('hide');
+            setTimeout(() => {
+              setExitAnim('none');
+              dataStore.hidePanel(props.panel.id);
+              import('../../App').then(m => { if (!m.workspaceOpen()) m.setWorkspaceOpen(true); });
+            }, 330);
           }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </HdrBtn>
@@ -251,6 +315,11 @@ const FloatingPanel: Component<Props> = (props) => {
         </div>
       </Show>
 
+      {/* Note editor panel */}
+      <Show when={props.panel.kind === 'note-editor' && !props.panel.minimized}>
+        <NoteEditorBody panel={props.panel} color={color()} />
+      </Show>
+
       {/* Synthesis panel — AI-generated output (summarize/compare/join/speech) */}
       <Show when={props.panel.kind === 'synthesis' && !props.panel.minimized}>
         <SynthesisBody panel={props.panel} color={color()} />
@@ -258,7 +327,7 @@ const FloatingPanel: Component<Props> = (props) => {
 
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={props.panel.kind !== 'synthesis' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
+      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
         <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && searchQuery() && filteredItems().length === 0}>
@@ -2712,7 +2781,7 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   <div style={{ "text-align": 'center', padding: '20px', "font-size": '11px', color: 'var(--text-muted)' }}>No messages loaded</div>
                 </Show>
                 <For each={messages()}>{(msg, i) => {
-                  const isMe = (msg.author?.id === 'alejandro' || msg.author?.name === 'Alejandro Vega');
+                  const isMe = (msg.author?.id === 'jose_espana' || msg.author?.name === 'Jose Espana');
                   const msgAuthor = msg.author?.name || 'Unknown';
 
                   return (
@@ -2748,7 +2817,7 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
               <ChatInput color={props.color} onSend={(text) => {
                 setMessages(prev => [...prev, {
                   uadp_type: 'uadp:message', id: `msg-${Date.now()}`,
-                  body: text, author: { id: 'alejandro', name: 'Alejandro Vega' },
+                  body: text, author: { id: 'jose_espana', name: 'Jose Espana' },
                   ts: Date.now() / 1000, read: true,
                 }]);
               }} />
@@ -4135,6 +4204,353 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
   );
 };
 
+// ============ NOTE EDITOR — Editable note/todo with inline AI ============
+const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) => {
+  const noteData = () => props.panel.items[0]?.data as any;
+  const noteId = () => noteData()?.noteId as string;
+  const note = () => notesStore.items.find(n => n.id === noteId());
+  const [editing, setEditing] = createSignal(false);
+  const [editText, setEditText] = createSignal('');
+  const [aiInput, setAiInput] = createSignal('');
+  const [aiLoading, setAiLoading] = createSignal(false);
+  const [aiResponse, setAiResponse] = createSignal('');
+
+  function startEdit() {
+    setEditText(note()?.content ?? noteData()?.body ?? '');
+    setEditing(true);
+  }
+
+  function saveEdit() {
+    const n = note();
+    if (n) {
+      notesStore.updateContent(n.id, editText(), editText().slice(0, 60));
+    }
+    setEditing(false);
+  }
+
+  function gatewayUrl(): string {
+    return (import.meta as any).env.VITE_GATEWAY_URL
+      || (window.location.hostname === 'localhost' ? 'http://localhost:47893' : 'https://astral-gateway.perseusoft.tech');
+  }
+
+  async function askAI() {
+    const prompt = aiInput().trim();
+    if (!prompt || aiLoading()) return;
+    setAiInput('');
+    setAiLoading(true);
+    setAiResponse('');
+
+    try {
+      const body = note()?.content ?? noteData()?.body ?? '';
+      const res = await fetch(`${gatewayUrl()}/v1/agent/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'summarize',
+          items: [{ id: noteId(), title: note()?.title ?? '', body: body.slice(0, 11000) }],
+          custom_prompt: prompt,
+        }),
+      });
+      if (!res.ok || !res.body) { setAiResponse('Error: could not reach AI'); return; }
+
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const frames = buf.split('\n\n');
+        buf = frames.pop() ?? '';
+        for (const frame of frames) {
+          const line = frame.split('\n').find(l => l.startsWith('data:'));
+          if (!line) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const json = JSON.parse(payload);
+            const chunk = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content ?? '';
+            if (chunk) setAiResponse(prev => prev + chunk);
+          } catch {}
+        }
+      }
+    } catch (e) {
+      setAiResponse(`Error: ${(e as Error).message}`);
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function currentContent(): string {
+    return note()?.content ?? noteData()?.body ?? '';
+  }
+
+  function currentId(): string {
+    return note()?.id ?? noteId() ?? '';
+  }
+
+  /** Replace the note content with the AI response. */
+  function handleReplace() {
+    const id = currentId();
+    const newContent = aiResponse();
+    if (!newContent) return;
+    if (id && note()) {
+      notesStore.updateContent(id, newContent, newContent.slice(0, 60));
+    } else {
+      // Note doesn't exist in store yet — create it
+      notesStore.addNote(newContent, { title: newContent.slice(0, 60), sourceTitle: noteData()?.sourceTitle });
+    }
+    // Also update the panel's item data so it renders immediately
+    dataStore.panels.forEach((p, i) => {
+      if (p.id === props.panel.id && p.items[0]) {
+        (p.items[0].data as any).body = newContent;
+        (p.items[0].data as any).title = newContent.slice(0, 60);
+      }
+    });
+    setAiResponse('');
+  }
+
+  /** Append AI response to note. */
+  function handleAppend() {
+    const id = currentId();
+    const existing = currentContent();
+    const merged = existing + '\n\n---\n\n' + aiResponse();
+    if (id && note()) {
+      notesStore.updateContent(id, merged);
+    } else {
+      notesStore.addNote(merged, { sourceTitle: noteData()?.sourceTitle });
+    }
+    dataStore.panels.forEach((p) => {
+      if (p.id === props.panel.id && p.items[0]) {
+        (p.items[0].data as any).body = merged;
+      }
+    });
+    setAiResponse('');
+  }
+
+  function handleDelete() {
+    const n = note();
+    if (n) notesStore.removeItem(n.id);
+    dataStore.closePanel(props.panel.id);
+  }
+
+  return (
+    <div style={{ flex: '1', display: 'flex', "flex-direction": 'column', overflow: 'hidden' }}>
+      {/* Type badge + actions */}
+      <div style={{
+        display: 'flex', "align-items": 'center', gap: '8px',
+        padding: '10px 14px',
+        background: `${props.color}08`,
+        "border-bottom": '1px solid var(--border-subtle)',
+      }}>
+        <span style={{
+          "font-size": '9px', "text-transform": 'uppercase', "font-weight": '700',
+          "letter-spacing": '0.06em', color: props.color,
+          padding: '2px 8px', "border-radius": '4px',
+          background: `${props.color}15`,
+        }}>
+          {note()?.type === 'todo' ? 'Todo' : 'Note'}
+        </span>
+        <Show when={note()?.sourceTitle}>
+          <span style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>from {note()!.sourceTitle}</span>
+        </Show>
+        <div style={{ flex: '1' }} />
+        <Show when={note()?.type === 'todo'}>
+          <button
+            onClick={() => { const n = note(); if (n) notesStore.toggleDone(n.id); }}
+            style={{
+              padding: '3px 8px', "border-radius": '999px',
+              background: note()?.done ? '#22c55e22' : 'transparent',
+              border: `1px solid ${note()?.done ? '#22c55e' : 'var(--border-subtle)'}`,
+              color: note()?.done ? '#22c55e' : 'var(--text-muted)',
+              cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+            }}
+          >
+            {note()?.done ? '✓ Done' : 'Mark done'}
+          </button>
+        </Show>
+        <button
+          onClick={() => editing() ? saveEdit() : startEdit()}
+          style={{
+            padding: '3px 8px', "border-radius": '999px',
+            background: editing() ? `${props.color}20` : 'transparent',
+            border: `1px solid ${editing() ? props.color : 'var(--border-subtle)'}`,
+            color: editing() ? props.color : 'var(--text-muted)',
+            cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+          }}
+        >
+          {editing() ? 'Save' : 'Edit'}
+        </button>
+        <button
+          onClick={async () => {
+            const { exportPDF } = await import('../../lib/export-doc');
+            exportPDF(note()?.title ?? 'Note', currentContent());
+          }}
+          title="Export as PDF"
+          style={{
+            padding: '3px 8px', "border-radius": '999px',
+            background: 'transparent', border: '1px solid var(--border-subtle)',
+            color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+          }}
+        >PDF</button>
+        <button
+          onClick={async () => {
+            const { exportDOCX } = await import('../../lib/export-doc');
+            exportDOCX(note()?.title ?? 'Note', currentContent());
+          }}
+          title="Export as Word"
+          style={{
+            padding: '3px 8px', "border-radius": '999px',
+            background: 'transparent', border: '1px solid var(--border-subtle)',
+            color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+          }}
+        >DOCX</button>
+        <button onClick={handleDelete} title="Delete" style={{
+          background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-ghost)', display: 'flex',
+        }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Scrollable content area */}
+      <div style={{ flex: '1', overflow: 'auto' }}>
+        {/* Note content — editable or read-only */}
+        <div style={{ padding: '14px 16px' }}>
+          <Show when={editing()} fallback={
+            <div style={{
+              "font-size": '13px', "line-height": '1.7', color: 'var(--text-primary)',
+              "white-space": 'pre-wrap', "word-break": 'break-word',
+            }}>
+              {note()?.content ?? noteData()?.body ?? 'Empty note'}
+            </div>
+          }>
+            <textarea
+              value={editText()}
+              onInput={(e) => setEditText(e.currentTarget.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false); if (e.key === 'Enter' && e.metaKey) saveEdit(); }}
+              style={{
+                width: '100%', "min-height": '120px',
+                background: 'transparent', border: '1px solid var(--border-subtle)',
+                "border-radius": '8px', padding: '10px',
+                color: 'var(--text-primary)', "font-size": '13px', "line-height": '1.7',
+                "font-family": 'inherit', resize: 'vertical', outline: 'none',
+              }}
+              autofocus
+            />
+          </Show>
+        </div>
+
+        {/* AI response area — shows inline below the note */}
+        <Show when={aiResponse() || aiLoading()}>
+          <div style={{
+            margin: '0 16px 14px 16px',
+            "border-top": '1px solid var(--border-subtle)',
+            "padding-top": '12px',
+          }}>
+            <div style={{
+              display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '8px',
+            }}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="2">
+                <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />
+              </svg>
+              <span style={{ "font-size": '10px', "font-weight": '600', color: props.color }}>AI Response</span>
+              <Show when={aiLoading()}>
+                <span style={{
+                  width: '5px', height: '5px', "border-radius": '50%',
+                  background: props.color, animation: 'pulse 1.1s ease-in-out infinite',
+                }} />
+              </Show>
+            </div>
+
+            {/* Response text */}
+            <div style={{
+              "font-size": '12px', "line-height": '1.6', color: 'var(--text-secondary)',
+              "white-space": 'pre-wrap', "word-break": 'break-word',
+              padding: '10px 12px', "border-radius": '8px',
+              background: `${props.color}06`, border: `1px solid ${props.color}15`,
+            }}>
+              {aiResponse() || '...'}
+            </div>
+
+            {/* Action buttons — what to do with the AI response */}
+            <Show when={aiResponse() && !aiLoading()}>
+              <div style={{
+                display: 'flex', gap: '6px', "margin-top": '8px', "flex-wrap": 'wrap',
+              }}>
+                <NoteActionBtn label="Replace note" color={props.color} onClick={handleReplace}
+                  icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>} />
+                <NoteActionBtn label="Append below" color={props.color} onClick={handleAppend}
+                  icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>} />
+                <NoteActionBtn label="Copy" color={props.color} onClick={() => { navigator.clipboard.writeText(aiResponse()); }}
+                  icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>} />
+                <NoteActionBtn label="Dismiss" color="var(--text-ghost)" onClick={() => setAiResponse('')}
+                  icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>} />
+              </div>
+            </Show>
+          </div>
+        </Show>
+      </div>
+
+      {/* AI mini-chat input */}
+      <div style={{
+        display: 'flex', "align-items": 'center', gap: '8px',
+        padding: '8px 14px',
+        "border-top": '1px solid var(--border-subtle)',
+        background: 'var(--surface-1)',
+      }}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="2" style={{ "flex-shrink": '0' }}>
+          <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />
+        </svg>
+        <input
+          type="text"
+          placeholder={aiLoading() ? 'AI thinking...' : 'Translate, summarize, expand, rewrite...'}
+          value={aiInput()}
+          onInput={(e) => setAiInput(e.currentTarget.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') askAI(); }}
+          disabled={aiLoading()}
+          style={{
+            flex: '1', background: 'transparent', border: 'none', outline: 'none',
+            color: 'var(--text-primary)', "font-size": '11px',
+          }}
+        />
+        <Show when={aiInput().trim() && !aiLoading()}>
+          <button onClick={askAI} style={{
+            width: '22px', height: '22px', "border-radius": '50%',
+            background: props.color, border: 'none', color: '#fff',
+            cursor: 'pointer', display: 'flex', "align-items": 'center', "justify-content": 'center',
+          }}>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
+            </svg>
+          </button>
+        </Show>
+      </div>
+    </div>
+  );
+};
+
+const NoteActionBtn: Component<{ label: string; color: string; icon: any; onClick: () => void }> = (props) => (
+  <button
+    onClick={props.onClick}
+    style={{
+      display: 'flex', "align-items": 'center', gap: '4px',
+      padding: '4px 10px', "border-radius": '999px',
+      background: 'transparent',
+      border: `1px solid ${props.color}40`,
+      color: props.color, cursor: 'pointer',
+      "font-size": '10px', "font-weight": '500',
+      transition: 'all 120ms ease',
+    }}
+    onMouseEnter={(e) => { e.currentTarget.style.background = `${props.color}15`; }}
+    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+  >
+    {props.icon}
+    {props.label}
+  </button>
+);
+
 const hasArticleBody = (d: any): boolean =>
   !!(d?.body_md || d?.body_markdown || d?.body || d?.content || d?.summary);
 
@@ -4398,31 +4814,68 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
             return (
               <div
                 class="animate-fade-up astral-article-card"
-                draggable={hasBody}
-                onDragStart={(e) => {
-                  // Store item ref for the canvas drop handler
-                  e.dataTransfer!.effectAllowed = 'copy';
-                  e.dataTransfer!.setData('application/x-astral-item', JSON.stringify({
-                    itemId: item.id,
-                    panelId: props.panelId ?? '',
-                    serviceId: item.serviceId,
-                  }));
-                  // Semi-transparent drag image
-                  if (e.currentTarget) {
-                    e.dataTransfer!.setDragImage(e.currentTarget, 20, 20);
-                  }
-                }}
-                onDragEnd={(e) => {
-                  // If dropped outside the panel (on the canvas), spawn detail panel
-                  const panel = e.currentTarget.closest('.astral-floating-panel');
-                  if (panel) {
-                    const rect = panel.getBoundingClientRect();
-                    const outside = e.clientX < rect.left || e.clientX > rect.right
-                      || e.clientY < rect.top || e.clientY > rect.bottom;
-                    if (outside && hasBody) {
-                      dataStore.spawnDetailPanel(item, props.panelId);
+                onMouseDown={(e: MouseEvent) => {
+                  if (!hasBody) return;
+                  if ((e.target as HTMLElement).closest('[data-article-action]')) return;
+                  e.preventDefault(); // prevent text selection while dragging
+                  const startX = e.clientX, startY = e.clientY;
+                  const cardEl = e.currentTarget as HTMLElement; // capture before Solid clears it
+                  let ghost: HTMLElement | null = null;
+                  let hasMoved = false;
+
+                  const onMove = (ev: MouseEvent) => {
+                    ev.preventDefault();
+                    const dx = ev.clientX - startX, dy = ev.clientY - startY;
+                    if (!hasMoved && Math.abs(dx) + Math.abs(dy) < 8) return;
+                    hasMoved = true;
+
+                    if (!ghost) {
+                      ghost = document.createElement('div');
+                      ghost.style.cssText = `
+                        position:fixed; z-index:99999; pointer-events:none;
+                        width:220px; padding:10px 14px; border-radius:10px;
+                        background:var(--surface-1); border:1px solid ${props.color}60;
+                        box-shadow:0 12px 40px rgba(0,0,0,0.5);
+                        font-size:12px; font-weight:600; color:var(--text-primary);
+                        white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+                        opacity:0.92; user-select:none;
+                      `;
+                      ghost.textContent = s(d.title) || s(d.headline) || 'Article';
+                      document.body.appendChild(ghost);
                     }
-                  }
+                    ghost.style.left = `${ev.clientX - 110}px`;
+                    ghost.style.top = `${ev.clientY - 20}px`;
+                  };
+
+                  const onUp = (ev: MouseEvent) => {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                    if (ghost) {
+                      ghost.style.transition = 'transform 200ms ease, opacity 200ms ease';
+                      ghost.style.transform = 'scale(1.1)';
+                      ghost.style.opacity = '0';
+                      setTimeout(() => ghost?.remove(), 200);
+
+                      // Check if dropped outside the panel
+                      const panelEl = cardEl.closest('.astral-floating-panel');
+                      if (panelEl) {
+                        const rect = panelEl.getBoundingClientRect();
+                        const outside = ev.clientX < rect.left || ev.clientX > rect.right
+                          || ev.clientY < rect.top || ev.clientY > rect.bottom;
+                        if (outside) {
+                          dataStore.spawnDetailPanel(item, props.panelId);
+                        }
+                      } else {
+                        // No parent panel found — always spawn
+                        dataStore.spawnDetailPanel(item, props.panelId);
+                      }
+                    } else if (!hasMoved) {
+                      setReadingId(item.id);
+                    }
+                  };
+
+                  window.addEventListener('mousemove', onMove);
+                  window.addEventListener('mouseup', onUp);
                 }}
                 style={{
                   "animation-delay": `${i() * 70}ms`,
@@ -4433,10 +4886,6 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                   border: `1px solid ${selected() ? `${props.color}60` : 'var(--border-subtle)'}`,
                   cursor: hasBody ? 'grab' : 'default',
                   transition: 'transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background 150ms ease',
-                }}
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest('[data-article-action]')) return;
-                  if (hasBody) setReadingId(item.id);
                 }}
                 onMouseEnter={(e) => {
                   if (hasBody) {

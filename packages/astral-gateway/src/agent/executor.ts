@@ -34,14 +34,35 @@ export interface ServiceResult {
   error?: string;
 }
 
+/** Resolve the UADP bearer token. Fails closed in production when unset. */
+function resolveUadpToken(): string {
+  const t = process.env.UADP_DEV_TOKEN;
+  if (t && t.length > 0) return t;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "UADP_DEV_TOKEN is not set. Refusing to use the literal 'dev-token' fallback in production."
+    );
+  }
+  return "dev-token";
+}
+
+const MAX_UADP_RESPONSE_BYTES = parseInt(process.env.GATEWAY_MAX_UADP_BYTES ?? "10485760", 10); // 10 MB default
+
 async function tryFetch(url: string): Promise<any | null> {
   try {
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${process.env.UADP_DEV_TOKEN ?? "dev-token"}` },
+      headers: { Authorization: `Bearer ${resolveUadpToken()}` },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
-    const data = await res.json();
+
+    // Cap response size — a hostile/buggy UADP service could exhaust memory.
+    const contentLength = parseInt(res.headers.get("content-length") ?? "0", 10);
+    if (contentLength > MAX_UADP_RESPONSE_BYTES) return null;
+
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > MAX_UADP_RESPONSE_BYTES) return null;
+    const data = JSON.parse(new TextDecoder().decode(buf));
     const hasData = data?.items?.length > 0
       || data?.accounts?.length > 0
       || data?.conversations?.length > 0
@@ -61,6 +82,11 @@ async function tryFetch(url: string): Promise<any | null> {
 // ---------------------------------------------------------------------------
 
 function handleAction(toolName: string, args: Record<string, any>): ServiceResult | null {
+  // SECURITY: every action tool returns a "draft" marked needs_confirm=true
+  // and executed=false. No side effect fires until the UI collects an explicit
+  // user click. This prevents indirect prompt injection (a hostile UADP
+  // service instructing the LLM to e.g. compose_email to an attacker) from
+  // causing any real-world action.
   switch (toolName) {
     case "compose_email":
       return {
@@ -70,6 +96,8 @@ function handleAction(toolName: string, args: Record<string, any>): ServiceResul
           action: "compose_email",
           prefill: { to: args.to ?? "", subject: args.subject ?? "", body: args.body ?? "" },
           uadp_type: "action:compose_email",
+          needs_confirm: true,
+          executed: false,
         },
       };
 
@@ -87,6 +115,8 @@ function handleAction(toolName: string, args: Record<string, any>): ServiceResul
             location: args.location ?? "",
           },
           uadp_type: "action:create_event",
+          needs_confirm: true,
+          executed: false,
         },
       };
 
@@ -104,13 +134,15 @@ function handleAction(toolName: string, args: Record<string, any>): ServiceResul
               type: "car",
               from: { name: args.from ?? "Current location" },
               to: { name: args.to },
-              status: "searching",
+              status: "draft", // was "searching" — not fired until user confirms
               price: { value: Math.floor(Math.random() * 20) + 5, currency: "USD" },
               duration_s: Math.floor(Math.random() * 1800) + 300,
               distance_m: Math.floor(Math.random() * 15000) + 1000,
+              needs_confirm: true,
+              executed: false,
             },
           ],
-          hints: { category: "transport" },
+          hints: { category: "transport", needs_confirm: true },
         },
       };
 

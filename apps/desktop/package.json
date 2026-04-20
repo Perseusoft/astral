@@ -10,6 +10,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-opener": "^2.5.3",
+    "docx": "^9.6.1",
+    "file-saver": "^2.0.5",
     "solid-js": "^1.9.0"
   },
   "devDependencies": {
@@ -17,6 +19,7 @@
     "@astral/uadp-core": "workspace:*",
     "@astral/uadp-renderer": "workspace:*",
     "@tauri-apps/cli": "^2.2.0",
+    "@types/file-saver": "^2.0.7",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",

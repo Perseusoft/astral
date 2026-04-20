@@ -68,6 +68,10 @@ function createChatStore() {
     setState('messages', []);
   }
 
+  function restoreMessages(msgs: Message[]): void {
+    setState('messages', msgs);
+  }
+
   return {
     get messages() {
       return state.messages;
@@ -81,6 +85,7 @@ function createChatStore() {
     addMessage,
     updateMessage,
     clearMessages,
+    restoreMessages,
   };
 }
 

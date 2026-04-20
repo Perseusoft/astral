@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# identity-broker is currently a stub: sign_uadp_token returns a
+# placeholder signature and register_complete skips attestation verification.
+# Building a release binary that links this crate requires opting in with
+# the `stub` feature to acknowledge it is not production-safe.
+default = []
+stub = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

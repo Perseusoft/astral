@@ -221,12 +221,21 @@ fn category_to_keywords(category: &str) -> Vec<String> {
 // ─── AstralMind ─────────────────────────────────────────────────────────────
 
 /// UADP authentication state.
-/// TODO: Replace with identity-broker crate. Passkey should never be stored as plaintext String.
-/// See crates/identity-broker for the proper WebAuthn flow.
+///
+/// NOTE: `session_secret` is a plaintext bearer shared-secret returned by the
+/// UADP dev server's `/auth/register` endpoint. This is **NOT** a WebAuthn
+/// passkey — despite the server calling it "passkey" in its JSON, it is a
+/// symmetric string used only to obtain a short-lived token. Do not expose
+/// this name in UI or logs as "passkey".
+///
+/// TODO: replace with `crates/identity-broker` for real WebAuthn-backed
+/// passkey attestation + signing. Until then, treat this struct as a dev
+/// convenience and keep it out of any production binary.
 #[derive(Debug, Clone, Default)]
 struct UadpAuth {
     email: String,
-    passkey: String,
+    /// Plaintext shared-secret issued by the UADP dev server. Not a passkey.
+    session_secret: String,
     token: String,
     expires_at: u64,
 }
@@ -267,7 +276,7 @@ impl AstralMind {
         let auth_email = std::env::var("UADP_USER_EMAIL")
             .unwrap_or_else(|_| {
                 tracing::info!("UADP_USER_EMAIL not set, using Cosmos demo account");
-                "alejandro@cosmos-demo.local".into()
+                "jose.espana@perseusoft.tech".into()
             });
 
         Self {
@@ -364,28 +373,31 @@ impl AstralMind {
                 })
         };
 
-        // Step 1: Register (idempotent — returns passkey even if already registered)
-        if auth.passkey.is_empty() {
+        // Step 1: Register (idempotent — server returns the shared secret,
+        // wire-named "passkey", even if the email was already registered).
+        if auth.session_secret.is_empty() {
             let reg_url = format!("{}/uadp/v1/auth/register", base);
             let body = serde_json::json!({ "email": auth.email });
             if let Ok(resp) = self.http.post(&reg_url).json(&body).send().await {
                 if let Ok(data) = resp.json::<serde_json::Value>().await {
                     if let Some(pk) = data["passkey"].as_str() {
-                        auth.passkey = pk.to_string();
-                        tracing::debug!("[auth] registered — got passkey");
+                        auth.session_secret = pk.to_string();
+                        tracing::debug!("[auth] registered — got session secret");
                     }
                 }
             }
         }
 
-        if auth.passkey.is_empty() {
-            tracing::debug!("[auth] failed to get passkey");
+        if auth.session_secret.is_empty() {
+            tracing::debug!("[auth] failed to get session secret");
             return;
         }
 
-        // Step 2: Login to get token
+        // Step 2: Login to get token. The UADP dev server expects the field
+        // name "passkey" on the wire — that is its API contract, not a
+        // claim that this is a real WebAuthn passkey.
         let login_url = format!("{}/uadp/v1/auth/login", base);
-        let body = serde_json::json!({ "email": auth.email, "passkey": auth.passkey });
+        let body = serde_json::json!({ "email": auth.email, "passkey": auth.session_secret });
         if let Ok(resp) = self.http.post(&login_url).json(&body).send().await {
             if let Ok(data) = resp.json::<serde_json::Value>().await {
                 if let Some(token) = data["token"].as_str() {

@@ -1,24 +1,60 @@
 /**
  * /v1/llm — Universal LLM proxy endpoint.
  *
- * Security: HMAC challenge-response. The client proves it knows the secret
- * by signing a timestamp with HMAC-SHA256. The signature changes every 30 seconds
- * so even if captured in DevTools, it expires immediately.
+ * Security model (defense-in-depth, NOT real auth):
+ *   1. Rate limiting per IP (the real control — caps abuse from any client).
+ *   2. CORS allow-list (blocks browser calls from untrusted origins).
+ *   3. Optional HMAC challenge-response via X-Gateway-Sig when GATEWAY_API_KEY
+ *      is set. This is anti-bot — it forces an attacker to reverse-engineer
+ *      the signing scheme, but since the shared secret lives inside every
+ *      distributed Tauri binary, a determined attacker can extract it.
+ *      Treat it as friction, not auth.
+ *
+ * TODO: once the Tauri client has a Sentinel-issued user JWT, gate this route
+ * behind authMiddleware (like /v1/chat) and drop the HMAC.
  *
  * Header: X-Gateway-Sig: <timestamp>.<hmac_hex>
- *
- * The client computes: HMAC-SHA256(GATEWAY_API_KEY, timestamp) and sends
- * timestamp.signature. The server verifies it and rejects if >30s old.
  */
 
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
 
 const GATEWAY_API_KEY = process.env.GATEWAY_API_KEY ?? "";
-if (!GATEWAY_API_KEY || GATEWAY_API_KEY.length < 32) {
-  throw new Error("GATEWAY_API_KEY must be set and be at least 32 characters");
+if (GATEWAY_API_KEY && GATEWAY_API_KEY.length < 32) {
+  throw new Error("GATEWAY_API_KEY, when set, must be at least 32 characters");
 }
+const HMAC_ENABLED = GATEWAY_API_KEY.length >= 32;
 const MAX_AGE_MS = 30_000; // Signatures valid for 30 seconds
+
+// ─── Per-IP rate limit for /v1/llm (defense-in-depth) ─────────────────────
+const LLM_WINDOW_MS = 60_000;
+const LLM_LIMIT = parseInt(process.env.GATEWAY_LLM_RATE_LIMIT ?? "20", 10);
+interface LlmRateEntry { count: number; resetAt: number }
+const llmRateStore = new Map<string, LlmRateEntry>();
+const llmRateTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of llmRateStore) if (now >= v.resetAt) llmRateStore.delete(k);
+}, 60_000);
+if (typeof llmRateTimer === "object" && "unref" in llmRateTimer) llmRateTimer.unref();
+
+function clientIp(headers: Record<string, string | undefined>, fallback: string): string {
+  const fwd = headers["x-forwarded-for"];
+  if (fwd) return fwd.split(",").pop()!.trim();
+  return headers["x-real-ip"] ?? fallback;
+}
+
+function enforceLlmRateLimit(ip: string): void {
+  const now = Date.now();
+  let e = llmRateStore.get(ip);
+  if (!e || now >= e.resetAt) {
+    e = { count: 0, resetAt: now + LLM_WINDOW_MS };
+    llmRateStore.set(ip, e);
+  }
+  e.count++;
+  if (e.count > LLM_LIMIT) {
+    throw Object.assign(new Error("Too Many Requests"), { status: 429 });
+  }
+}
 
 /** Constant-time hex string comparison to prevent timing attacks. */
 function timingSafeEqualHex(a: string, b: string): boolean {
@@ -38,8 +74,10 @@ async function hmacSign(key: string, message: string): Promise<string> {
   return Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Validate the X-Gateway-Sig header. Format: <unix_ms>.<hmac_hex> */
+/** Validate the X-Gateway-Sig header. Format: <unix_ms>.<hmac_hex>. No-op if HMAC disabled. */
 async function validateSignature(headers: Record<string, string | undefined>): Promise<void> {
+  if (!HMAC_ENABLED) return;
+
   const sig = headers["x-gateway-sig"];
   if (!sig) {
     throw Object.assign(new Error("Unauthorized — missing X-Gateway-Sig"), { status: 401 });
@@ -78,11 +116,13 @@ const llmBody = t.Object({
 
 export const llmRoutes = new Elysia({ prefix: "/v1" })
 
-  // ─── LLM completion (protected by HMAC signature) ─────────────────────
+  // ─── LLM completion (rate-limited; HMAC optional) ─────────────────────
   .post(
     "/llm",
-    async ({ body, headers }) => {
-      await validateSignature(headers as Record<string, string | undefined>);
+    async ({ body, headers, request }) => {
+      const h = headers as Record<string, string | undefined>;
+      enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
+      await validateSignature(h);
 
       const result = await llmComplete({
         system: body.system,
@@ -105,8 +145,10 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
     { body: llmBody }
   )
 
-  // ─── Provider info (gated behind HMAC — not strictly secret but no need to advertise) ──
-  .get("/llm/providers", async ({ headers }) => {
-    await validateSignature(headers as Record<string, string | undefined>);
+  // ─── Provider info (rate-limited; HMAC optional) ──────────────────────
+  .get("/llm/providers", async ({ headers, request }) => {
+    const h = headers as Record<string, string | undefined>;
+    enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
+    await validateSignature(h);
     return getProviders();
   });

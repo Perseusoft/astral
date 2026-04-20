@@ -35,9 +35,12 @@ function extractBody(item: DataItem): { title: string; body: string; source?: st
 export async function runAgentAction(
   action: AgentAction,
   sources: DataItem[],
-  opts?: { provider?: string },
+  opts?: { provider?: string; customPrompt?: string },
 ): Promise<string> {
-  const panelId = dataStore.spawnSynthesisPanel(action, sources);
+  const title = opts?.customPrompt
+    ? `${opts.customPrompt.slice(0, 50)}${opts.customPrompt.length > 50 ? '…' : ''}`
+    : undefined;
+  const panelId = dataStore.spawnSynthesisPanel(action, sources, title);
   try {
     const res = await fetch(`${gatewayUrl()}/v1/agent/action`, {
       method: 'POST',
@@ -46,6 +49,7 @@ export async function runAgentAction(
         action,
         items: sources.map(s => ({ id: s.id, ...extractBody(s) })),
         provider: opts?.provider,
+        custom_prompt: opts?.customPrompt,
       }),
     });
     if (!res.ok || !res.body) {

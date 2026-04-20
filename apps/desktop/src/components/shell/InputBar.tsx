@@ -16,6 +16,9 @@ interface GatewayProvider {
   cooldown_ms?: number;
 }
 
+import { selectionStore, setActionBarHidden } from '../../store/selection';
+import { runAgentAction } from '../../lib/agent-action';
+
 const InputBar: Component = () => {
   const [value, setValue] = createSignal('');
   const [processing, setProcessing] = createSignal(false);
@@ -39,6 +42,14 @@ const InputBar: Component = () => {
     };
     window.addEventListener('astral:submit-query', handleExternalQuery as EventListener);
     onCleanup(() => window.removeEventListener('astral:submit-query', handleExternalQuery as EventListener));
+
+    // Pre-fill input without submitting (for Note/Todo AI flow)
+    const handlePrefill = (e: CustomEvent<{ text: string }>) => {
+      setValue(e.detail.text);
+      inputRef?.focus();
+    };
+    window.addEventListener('astral:prefill-input', handlePrefill as EventListener);
+    onCleanup(() => window.removeEventListener('astral:prefill-input', handlePrefill as EventListener));
 
     // Close popovers when clicking anywhere outside their roots.
     const onDocClick = (e: MouseEvent) => {
@@ -237,6 +248,25 @@ const InputBar: Component = () => {
   async function handleSubmit() {
     const content = value().trim();
     if (!content || processing()) return;
+
+    // If items are selected, send as contextual AI action
+    if (selectionStore.count > 0) {
+      const sources = selectionStore.items.map(s => s.item);
+      const prompt = content;
+      setValue('');
+      setProcessing(true);
+      chatStore.addMessage('user', `[${sources.length} selected] ${prompt}`);
+      try {
+        await runAgentAction('summarize', sources, { customPrompt: prompt });
+      } catch (e) {
+        console.error('[astral] context action error:', e);
+      } finally {
+        setProcessing(false);
+        selectionStore.clear();
+      }
+      return;
+    }
+
     setValue('');
     setProcessing(true);
     agentStatus.setThinking(content);
@@ -275,6 +305,7 @@ const InputBar: Component = () => {
         "justify-content": 'center',
         background: 'transparent',
         position: 'relative',
+        "z-index": '1002',
         cursor: 'text',
       }}>
       {/* Ambient glow behind the input */}
@@ -314,7 +345,7 @@ const InputBar: Component = () => {
             : '0 2px 8px rgba(0,0,0,0.15)',
           transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
           position: 'relative',
-          "z-index": '1',
+          "z-index": '1001',
         }}
       >
         {/* Astral A-logo button — opens the examples popover */}
@@ -469,7 +500,8 @@ const InputBar: Component = () => {
           </Show>
         </div>
 
-        {/* Model picker — inline next to the Astral logo, like Claude / ChatGPT */}
+        {/* Model + Mode pickers — hidden when selection is active to reduce clutter */}
+        <Show when={selectionStore.count === 0}>
         <div data-model-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
             aria-label="Change model"
@@ -739,11 +771,147 @@ const InputBar: Component = () => {
           </Show>
         </div>
 
+        </Show>
+        {/* END model + mode pickers */}
+
+        {/* Selection chip — compact in the bar, popover shows titles */}
+        <Show when={selectionStore.count > 0}>
+          {(() => {
+            const [popoverOpen, setPopoverOpen] = createSignal(false);
+            const togglePopover = (open?: boolean) => {
+              const next = open ?? !popoverOpen();
+              setPopoverOpen(next);
+              setActionBarHidden(next);
+            };
+            // Close on click outside
+            const onDocClick = (e: MouseEvent) => {
+              if (!(e.target as HTMLElement).closest('[data-selection-popover]')) {
+                togglePopover(false);
+              }
+            };
+            if (typeof document !== 'undefined') {
+              document.addEventListener('click', onDocClick);
+              onCleanup(() => document.removeEventListener('click', onDocClick));
+            }
+            return (
+              <div data-selection-popover style={{ position: 'relative', "flex-shrink": '0' }}>
+                <button
+                  onClick={(e) => { e.stopPropagation(); togglePopover(); }}
+                  style={{
+                    display: 'flex', "align-items": 'center', gap: '5px',
+                    padding: '4px 10px', "border-radius": '20px',
+                    background: 'rgba(255,184,77,0.1)',
+                    border: '1px solid rgba(255,184,77,0.25)',
+                    color: '#FFB84D', cursor: 'pointer',
+                    "font-size": '11px', "font-weight": '600',
+                    transition: 'all 120ms ease',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,184,77,0.18)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,184,77,0.1)'; }}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>
+                  </svg>
+                  {selectionStore.count} selected
+                  <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{
+                    transition: 'transform 150ms',
+                    transform: popoverOpen() ? 'rotate(180deg)' : 'rotate(0)',
+                  }}>
+                    <path d="M6 9l6 6 6-6"/>
+                  </svg>
+                </button>
+
+                {/* Clear button */}
+                <button
+                  onClick={() => selectionStore.clear()}
+                  title="Clear selection"
+                  style={{
+                    position: 'absolute', top: '-4px', right: '-4px',
+                    width: '14px', height: '14px', "border-radius": '50%',
+                    background: 'var(--surface-1)', border: '1px solid var(--border-subtle)',
+                    cursor: 'pointer', color: 'var(--text-ghost)',
+                    display: 'flex', "align-items": 'center', "justify-content": 'center',
+                  }}
+                >
+                  <svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                    <path d="M18 6 6 18M6 6l12 12"/>
+                  </svg>
+                </button>
+
+                {/* Popover — selected items list */}
+                <Show when={popoverOpen()}>
+                  <div style={{
+                    position: 'absolute', bottom: 'calc(100% + 8px)', left: '0',
+                    "min-width": '280px', "max-width": '380px',
+                    background: 'var(--surface-1)', border: '1px solid var(--border-default)',
+                    "border-radius": '12px', "box-shadow": '0 12px 40px rgba(0,0,0,0.5)',
+                    padding: '8px 0', "z-index": '10000',
+                    animation: 'popover-up 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}>
+                    <div style={{
+                      padding: '4px 12px 8px 12px',
+                      "font-size": '9px', "text-transform": 'uppercase',
+                      "letter-spacing": '0.06em', color: 'var(--text-ghost)', "font-weight": '600',
+                    }}>
+                      Selected items
+                    </div>
+                    <For each={selectionStore.items}>
+                      {(sel) => {
+                        const d = sel.item.data as any;
+                        const title = (d.title ?? d.label ?? d.headline ?? d.subject ?? 'Untitled') as string;
+                        const source = sel.item.serviceId;
+                        return (
+                          <div style={{
+                            display: 'flex', "align-items": 'center', gap: '8px',
+                            padding: '6px 12px',
+                            transition: 'background 100ms',
+                          }}
+                            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
+                            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+                          >
+                            <div style={{
+                              width: '5px', height: '5px', "border-radius": '50%',
+                              background: '#FFB84D', "flex-shrink": '0',
+                            }} />
+                            <div style={{ flex: '1', "min-width": '0' }}>
+                              <div style={{
+                                "font-size": '11px', color: 'var(--text-primary)',
+                                overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
+                              }}>
+                                {title}
+                              </div>
+                              <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>
+                                {source}
+                              </div>
+                            </div>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); selectionStore.toggle(sel.panelId, sel.item); }}
+                              title="Remove"
+                              style={{
+                                background: 'none', border: 'none', cursor: 'pointer',
+                                color: 'var(--text-ghost)', display: 'flex', "flex-shrink": '0',
+                              }}
+                            >
+                              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <path d="M18 6 6 18M6 6l12 12"/>
+                              </svg>
+                            </button>
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+            );
+          })()}
+        </Show>
+
         {/* Input field */}
         <input
           ref={inputRef}
           type="text"
-          placeholder={t('input.placeholder')}
+          placeholder={selectionStore.count > 0 ? 'Ask about selected items...' : t('input.placeholder')}
           value={value()}
           onInput={(e) => setValue(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSubmit(); } }}

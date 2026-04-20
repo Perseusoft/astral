@@ -6,6 +6,23 @@ use std::collections::HashMap;
 use crate::agent_runtime::intent::{Action, ActionType};
 use super::ActionResult;
 
+/// Cap on remote UADP response bodies to prevent memory DoS from hostile services.
+const MAX_UADP_RESPONSE_BYTES: usize = 10 * 1024 * 1024; // 10 MB
+
+/// Read a response body with a size cap and parse as JSON.
+async fn read_json_capped(resp: reqwest::Response) -> Result<serde_json::Value, String> {
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_UADP_RESPONSE_BYTES {
+            return Err(format!("response too large: {} bytes", len));
+        }
+    }
+    let bytes = resp.bytes().await.map_err(|e| format!("read body: {}", e))?;
+    if bytes.len() > MAX_UADP_RESPONSE_BYTES {
+        return Err(format!("response too large: {} bytes", bytes.len()));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("parse json: {}", e))
+}
+
 /// Port mapping for UADP services (used for local dev fallback).
 fn service_ports() -> HashMap<&'static str, u16> {
     let mut m = HashMap::new();
@@ -90,7 +107,24 @@ impl ActionExecutor {
                     .unwrap_or(serde_json::json!({}));
 
                 // DEV ONLY: read token from env; replace with identity-broker token signing in production.
-                let dev_token = std::env::var("UADP_DEV_TOKEN").unwrap_or_else(|_| "dev-token".into());
+                // Fail closed in release builds — do NOT silently send the literal "dev-token".
+                let dev_token = match std::env::var("UADP_DEV_TOKEN") {
+                    Ok(t) if !t.is_empty() => t,
+                    _ => {
+                        if cfg!(debug_assertions) {
+                            "dev-token".to_string()
+                        } else {
+                            return ActionResult {
+                                action,
+                                success: false,
+                                data: None,
+                                error: Some(
+                                    "UADP_DEV_TOKEN is not set in release build; refusing 'dev-token' fallback".into()
+                                ),
+                            };
+                        }
+                    }
+                };
                 let auth_header = format!("Bearer {}", dev_token);
 
                 let result = match method.as_str() {
@@ -122,7 +156,7 @@ impl ActionExecutor {
                 match result {
                     Ok(resp) => {
                         let status = resp.status();
-                        match resp.json::<serde_json::Value>().await {
+                        match read_json_capped(resp).await {
                             Ok(data) => ActionResult {
                                 action,
                                 success: status.is_success(),

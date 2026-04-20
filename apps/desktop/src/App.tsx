@@ -1,11 +1,17 @@
-import { type Component, createSignal, Show, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import Topbar from './components/shell/Topbar';
 import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
+import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
+import NoteAssistant from './components/shell/NoteAssistant';
 import WelcomeDialog from './components/shell/WelcomeDialog';
 import { cartStore } from './store/cart';
+import { chatStore } from './store/chat';
+import { dataStore } from './store/data';
+import { notesStore } from './store/notes';
+import { debouncedSave, loadSession } from './store/persist';
 
 // Notification store — shared with Topbar
 export const [notifOpen, setNotifOpen] = createSignal(false);
@@ -19,8 +25,75 @@ const NOTIFICATIONS = [
   { iconPath: 'M9 18V5l12-2v13 M9 18c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3zm12-2c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3z', title: 'Weekly Discover playlist', body: 'Lyra created a new personalized playlist for you.', time: '5h ago', color: '#ec4899', unread: false },
 ];
 
+// Workspace sidebar toggle — exported so Topbar can access it
+export const [workspaceOpen, setWorkspaceOpen] = createSignal(false);
+
+const MAX_PERSISTED_MESSAGES = 100;
+
 const App: Component = () => {
   const [chatMode, setChatMode] = createSignal<'sidebar' | 'bubble' | 'hidden'>('sidebar');
+
+  // ── Session persistence ───────────────────────────────────────────
+  onMount(() => {
+    // Restore chat
+    const savedChat = loadSession<{ messages: any[] }>('chat');
+    if (savedChat?.messages?.length) {
+      chatStore.restoreMessages(savedChat.messages);
+      console.log(`[session] Restored ${savedChat.messages.length} chat messages`);
+    }
+    // Restore workspace panels
+    const savedWork = loadSession<{ panels: any[]; nextZ: number }>('workspace');
+    if (savedWork?.panels?.length) {
+      dataStore.restorePanels(savedWork.panels, savedWork.nextZ);
+      console.log(`[session] Restored ${savedWork.panels.length} panels`);
+    }
+    // Restore notes/todos/clipboard
+    const savedNotes = loadSession<{ items: any[] }>('notes');
+    if (savedNotes?.items?.length) {
+      notesStore.restore(savedNotes.items);
+      console.log(`[session] Restored ${savedNotes.items.length} notes/todos/clipboard items`);
+    }
+  });
+
+  // Auto-save chat on change (debounced 500ms)
+  createEffect(() => {
+    const msgs = chatStore.messages;
+    const _len = msgs.length; // track reactivity
+    if (_len === 0) return;
+    debouncedSave('chat', { messages: msgs.slice(-MAX_PERSISTED_MESSAGES) });
+  });
+
+  // Auto-save notes on change
+  createEffect(() => {
+    const items = notesStore.items;
+    const _len = items.length;
+    if (_len === 0) return;
+    debouncedSave('notes', { items });
+  });
+
+  // Auto-save workspace on change (debounced 800ms — panels change more often)
+  createEffect(() => {
+    const panels = dataStore.panels;
+    const _sig = panels.map(p => `${p.id}:${p.x}:${p.y}:${p.width}:${p.height}:${p.minimized}:${p.hidden}`).join('|');
+    if (panels.length === 0) return;
+    debouncedSave('workspace', { panels, nextZ: dataStore.nextZ }, 800);
+  });
+
+  // Save before page unload
+  if (typeof window !== 'undefined') {
+    const onBeforeUnload = () => {
+      try {
+        const msgs = chatStore.messages.slice(-MAX_PERSISTED_MESSAGES);
+        if (msgs.length) localStorage.setItem('astral:session:chat', JSON.stringify({ v: 1, ts: Date.now(), data: { messages: msgs } }));
+        const panels = dataStore.panels;
+        if (panels.length) localStorage.setItem('astral:session:workspace', JSON.stringify({ v: 1, ts: Date.now(), data: { panels, nextZ: dataStore.nextZ } }));
+        const notes = notesStore.items;
+        if (notes.length) localStorage.setItem('astral:session:notes', JSON.stringify({ v: 1, ts: Date.now(), data: { items: notes } }));
+      } catch {}
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    onCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload));
+  }
 
   return (
     <div style={{
@@ -31,8 +104,9 @@ const App: Component = () => {
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 
-      {/* Middle: Canvas + Chat sidebar — row on desktop, column on mobile */}
+      {/* Middle: Workspace sidebar + Canvas + Chat sidebar */}
       <div class="astral-main-split" style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>
+        <WorkspaceSidebar open={workspaceOpen()} onClose={() => setWorkspaceOpen(false)} />
         <div class="astral-canvas-wrap" style={{ flex: '1', "min-width": '0', overflow: 'auto' }}>
           <Canvas />
         </div>
@@ -40,6 +114,9 @@ const App: Component = () => {
           <ChatPanel mode="sidebar" onModeChange={setChatMode} />
         </Show>
       </div>
+
+      {/* Note/Todo assistant — slides up above input bar */}
+      <NoteAssistant />
 
       {/* Input Bar — fixed bottom */}
       <InputBar />
@@ -58,6 +135,9 @@ const App: Component = () => {
           </svg>
         </button>
       </Show>
+
+      {/* Clipboard copy toast */}
+      <CopyToast />
 
       {/* Welcome dialog — shown on first launch */}
       <WelcomeDialog />

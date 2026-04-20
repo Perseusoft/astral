@@ -2,10 +2,12 @@ import { type Component, Show, For } from 'solid-js';
 import { dataStore } from '../../store/data';
 import FloatingPanel from './FloatingPanel';
 import CanvasActionBar from './CanvasActionBar';
+import SelectionToolbar from './SelectionToolbar';
 import { t } from '../../i18n';
 
 const Canvas: Component = () => {
-  const hasPanels = () => dataStore.panels.length > 0;
+  const visiblePanels = () => dataStore.panels.filter(p => !p.hidden);
+  const hasPanels = () => visiblePanels().length > 0;
 
   return (
     <div class="astral-canvas" style={{
@@ -15,11 +17,12 @@ const Canvas: Component = () => {
       overflow: 'hidden',
     }}>
       <Show when={hasPanels()} fallback={<EmptyCanvas />}>
-        <For each={dataStore.panels}>
+        <For each={visiblePanels()}>
           {(panel) => <FloatingPanel panel={panel} />}
         </For>
       </Show>
       <CanvasActionBar />
+      <SelectionToolbar />
     </div>
   );
 };

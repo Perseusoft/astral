@@ -109,8 +109,29 @@ const Topbar: Component<Props> = (props) => {
       "border-bottom": '1px solid var(--border-subtle)',
       transition: 'background 0.3s ease',
     }}>
-      {/* Left: Logo + Orb + Status */}
+      {/* Left: Workspace toggle + Logo + Orb + Status */}
       <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
+        {/* Workspace sidebar toggle */}
+        <button
+          onClick={() => {
+            import('../../App').then(m => m.setWorkspaceOpen(!m.workspaceOpen()));
+          }}
+          title="Workspace"
+          style={{
+            width: '28px', height: '28px', "border-radius": '6px',
+            background: 'none', border: 'none', cursor: 'pointer',
+            color: 'var(--text-muted)', display: 'flex',
+            "align-items": 'center', "justify-content": 'center',
+            transition: 'background 120ms, color 120ms',
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; e.currentTarget.style.color = 'var(--text-primary)'; }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--text-muted)'; }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
+          </svg>
+        </button>
+
         {/* Astral brand logo */}
         <div style={{ width: '24px', height: '24px', "border-radius": '6px', background: 'var(--accent-bg)', display: 'flex', "align-items": 'center', "justify-content": 'center', padding: '3px' }}>
           <svg viewBox="0 0 64 64" width="16" height="16">
