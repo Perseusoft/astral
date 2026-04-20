@@ -1,4 +1,4 @@
-import { type Component, Show, For, createSignal, createMemo, createEffect, onCleanup } from 'solid-js';
+import { type Component, Show, For, createSignal, createMemo, createEffect, onCleanup, onMount } from 'solid-js';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { cartStore } from '../../store/cart';
@@ -913,20 +913,8 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
           // Always try chart parse — render as chart if JSON found,
           // fall through to markdown otherwise. Action-agnostic.
           const parsed = parseChartBlock(md);
-          if (parsed) {
-            console.log('[chart] parsed OK', parsed.chart.type, parsed.chart.labels);
-          } else {
-            console.log('[chart] parse returned null for action', synth().action);
-          }
           if (parsed) return (
-            <div>
-              <div style={{ 'font-size': '15px', 'font-weight': '600', color: 'var(--text-primary)', 'margin-bottom': '12px' }}>{parsed.title}</div>
-              {parsed.chart.type === 'pie' || parsed.chart.type === 'doughnut'
-                ? <SvgPieChart spec={parsed.chart} color={props.color} />
-                : <SvgBarChart spec={parsed.chart} color={props.color} />
-              }
-              <div style={{ 'font-size': '12px', color: 'var(--text-secondary)', 'margin-top': '12px', 'line-height': '1.6' }}>{parsed.insight}</div>
-            </div>
+            <ChartView parsed={parsed} color={props.color} />
           );
           return renderMarkdown(md);
         })()}
@@ -5228,7 +5216,82 @@ interface ChartSpec {
 
 const CHART_COLORS = ['#FFB84D', '#00C9DB', '#FF7A3D', '#a855f7', '#22c55e', '#3b82f6', '#ec4899', '#f97316'];
 
+type ChartKind = 'bar' | 'line' | 'pie' | 'doughnut';
+
+const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight: string }; color: string }> = (props) => {
+  const [chartType, setChartType] = createSignal<ChartKind>(props.parsed.chart.type);
+
+  const specOverride = () => ({ ...props.parsed.chart, type: chartType() });
+
+  const TypeBtn: Component<{ kind: ChartKind; icon: string; title: string }> = (btn) => (
+    <button
+      onClick={() => setChartType(btn.kind)}
+      title={btn.title}
+      style={{
+        display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+        width: '28px', height: '28px', border: 'none', 'border-radius': '6px',
+        background: chartType() === btn.kind ? `${props.color}25` : 'transparent',
+        color: chartType() === btn.kind ? props.color : 'var(--text-muted)',
+        cursor: 'pointer', transition: 'all 150ms ease',
+      }}
+      onMouseEnter={(e) => { if (chartType() !== btn.kind) e.currentTarget.style.background = 'var(--surface-2)'; }}
+      onMouseLeave={(e) => { if (chartType() !== btn.kind) e.currentTarget.style.background = 'transparent'; }}
+    >
+      <span innerHTML={btn.icon} />
+    </button>
+  );
+
+  const ICONS = {
+    bar: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="17" y="3" width="4" height="18" rx="1"/></svg>',
+    line: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>',
+    pie: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 118 2.83"/><path d="M22 12A10 10 0 0012 2v10z"/></svg>',
+    doughnut: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/></svg>',
+  };
+
+  return (
+    <div>
+      {/* Header: title + type switcher */}
+      <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between', gap: '12px', 'margin-bottom': '14px' }}>
+        <div style={{ 'font-size': '15px', 'font-weight': '600', color: 'var(--text-primary)', flex: '1' }}>
+          {props.parsed.title}
+        </div>
+        <div style={{
+          display: 'flex', gap: '2px', padding: '2px',
+          background: 'var(--surface-1)', 'border-radius': '8px',
+          border: '1px solid var(--border-subtle)',
+        }}>
+          <TypeBtn kind="bar" icon={ICONS.bar} title="Bar chart" />
+          <TypeBtn kind="line" icon={ICONS.line} title="Line chart" />
+          <TypeBtn kind="pie" icon={ICONS.pie} title="Pie chart" />
+          <TypeBtn kind="doughnut" icon={ICONS.doughnut} title="Doughnut chart" />
+        </div>
+      </div>
+
+      {/* Chart — re-mounts when type changes so animations replay */}
+      <Show when={chartType() === 'bar'}>
+        <SvgBarChart spec={specOverride()} color={props.color} />
+      </Show>
+      <Show when={chartType() === 'line'}>
+        <SvgLineChart spec={specOverride()} color={props.color} />
+      </Show>
+      <Show when={chartType() === 'pie' || chartType() === 'doughnut'}>
+        <SvgPieChart spec={specOverride()} color={props.color} />
+      </Show>
+
+      {/* Insight */}
+      <Show when={props.parsed.insight}>
+        <div style={{ 'font-size': '12px', color: 'var(--text-secondary)', 'margin-top': '16px', 'line-height': '1.6' }}>
+          {props.parsed.insight}
+        </div>
+      </Show>
+    </div>
+  );
+};
+
 const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
+  const [mounted, setMounted] = createSignal(false);
+  onMount(() => requestAnimationFrame(() => setMounted(true)));
+
   const data = () => props.spec.datasets[0]?.data ?? [];
   const labels = () => props.spec.labels;
   const maxVal = () => Math.max(...data(), 1);
@@ -5242,12 +5305,18 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
           const c = CHART_COLORS[i % CHART_COLORS.length];
           return (
             <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'center', flex: '1' }}>
-              <span style={{ 'font-size': '9px', color: 'var(--text-secondary)', 'margin-bottom': '4px' }}>
+              <span style={{
+                'font-size': '9px', color: 'var(--text-secondary)', 'margin-bottom': '4px',
+                opacity: mounted() ? '1' : '0',
+                transition: `opacity 400ms ease ${i * 60 + 300}ms`,
+              }}>
                 {typeof v === 'number' && v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
               </span>
               <div style={{
-                width: `${barW()}px`, height: `${h}px`, background: c,
-                'border-radius': '4px 4px 0 0', transition: 'height 600ms ease',
+                width: `${barW()}px`, height: `${mounted() ? h : 0}px`, background: `linear-gradient(180deg, ${c}, ${c}cc)`,
+                'border-radius': '4px 4px 0 0',
+                transition: `height 800ms cubic-bezier(0.34, 1.26, 0.64, 1) ${i * 60}ms`,
+                'box-shadow': mounted() ? `0 2px 8px ${c}40` : 'none',
               }} />
             </div>
           );
@@ -5269,10 +5338,104 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   );
 };
 
+const SvgLineChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
+  const [mounted, setMounted] = createSignal(false);
+  onMount(() => requestAnimationFrame(() => setMounted(true)));
+
+  const data = () => props.spec.datasets[0]?.data ?? [];
+  const labels = () => props.spec.labels;
+  const maxVal = () => Math.max(...data(), 1);
+  const minVal = () => Math.min(...data(), 0);
+  const W = 360, H = 160, PAD_L = 24, PAD_R = 12, PAD_T = 12, PAD_B = 24;
+
+  const points = () => {
+    const n = data().length;
+    if (n === 0) return [];
+    const range = maxVal() - minVal() || 1;
+    return data().map((v, i) => ({
+      x: PAD_L + (i / Math.max(n - 1, 1)) * (W - PAD_L - PAD_R),
+      y: PAD_T + (1 - (v - minVal()) / range) * (H - PAD_T - PAD_B),
+      v,
+    }));
+  };
+
+  const pathD = () => points().map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaD = () => {
+    const pts = points();
+    if (pts.length === 0) return '';
+    const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    return `${line} L${pts[pts.length - 1].x},${H - PAD_B} L${pts[0].x},${H - PAD_B} Z`;
+  };
+
+  const [pathLen, setPathLen] = createSignal(0);
+  const setPathRef = (el: SVGPathElement) => {
+    if (el) requestAnimationFrame(() => setPathLen(el.getTotalLength()));
+  };
+
+  return (
+    <div style={{ padding: '8px 8px 16px' }}>
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+        <defs>
+          <linearGradient id={`line-grad-${props.color.replace('#', '')}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color={props.color} stop-opacity="0.4" />
+            <stop offset="100%" stop-color={props.color} stop-opacity="0" />
+          </linearGradient>
+        </defs>
+        {/* Area fill */}
+        <path
+          d={areaD()}
+          fill={`url(#line-grad-${props.color.replace('#', '')})`}
+          opacity={mounted() ? '1' : '0'}
+          style={{ transition: 'opacity 600ms ease 400ms' }}
+        />
+        {/* Line */}
+        <path
+          ref={setPathRef}
+          d={pathD()}
+          fill="none"
+          stroke={props.color}
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-dasharray={String(pathLen())}
+          stroke-dashoffset={String(mounted() ? 0 : pathLen())}
+          style={{ transition: `stroke-dashoffset 1000ms cubic-bezier(0.65, 0, 0.35, 1)` }}
+        />
+        {/* Points */}
+        {points().map((p, i) => (
+          <circle
+            cx={p.x} cy={p.y} r={mounted() ? 3.5 : 0}
+            fill={props.color}
+            stroke="var(--bg, #0a0a14)"
+            stroke-width="2"
+            style={{ transition: `r 300ms ease ${i * 80 + 600}ms` }}
+          />
+        ))}
+      </svg>
+      <div style={{ display: 'flex', gap: '4px', padding: '4px 8px 0', 'margin-left': `${PAD_L}px`, 'margin-right': `${PAD_R}px` }}>
+        {labels().map((l) => (
+          <div style={{ flex: '1', 'text-align': 'center', 'font-size': '8px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+            {l}
+          </div>
+        ))}
+      </div>
+      <Show when={props.spec.datasets[0]?.label}>
+        <div style={{ 'text-align': 'center', 'font-size': '9px', color: 'var(--text-ghost)', 'margin-top': '8px' }}>
+          {props.spec.datasets[0].label}
+        </div>
+      </Show>
+    </div>
+  );
+};
+
 const SvgPieChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
+  const [mounted, setMounted] = createSignal(false);
+  onMount(() => requestAnimationFrame(() => setMounted(true)));
+
   const data = () => props.spec.datasets[0]?.data ?? [];
   const labels = () => props.spec.labels;
   const total = () => data().reduce((a, b) => a + b, 0) || 1;
+  const isDoughnut = () => props.spec.type === 'doughnut';
 
   const slices = () => {
     let cumulative = 0;
@@ -5283,24 +5446,41 @@ const SvgPieChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
     });
   };
 
-  const describeArc = (startAngle: number, endAngle: number) => {
-    const cx = 80, cy = 80, r = 70;
+  const describeArc = (startAngle: number, endAngle: number, outerR: number, innerR: number) => {
+    const cx = 80, cy = 80;
     const s = (startAngle - 90) * Math.PI / 180;
     const e = (endAngle - 90) * Math.PI / 180;
     const largeArc = endAngle - startAngle > 180 ? 1 : 0;
-    return `M${cx},${cy} L${cx + r * Math.cos(s)},${cy + r * Math.sin(s)} A${r},${r} 0 ${largeArc} 1 ${cx + r * Math.cos(e)},${cy + r * Math.sin(e)} Z`;
+    if (innerR === 0) {
+      return `M${cx},${cy} L${cx + outerR * Math.cos(s)},${cy + outerR * Math.sin(s)} A${outerR},${outerR} 0 ${largeArc} 1 ${cx + outerR * Math.cos(e)},${cy + outerR * Math.sin(e)} Z`;
+    }
+    return `M${cx + outerR * Math.cos(s)},${cy + outerR * Math.sin(s)} A${outerR},${outerR} 0 ${largeArc} 1 ${cx + outerR * Math.cos(e)},${cy + outerR * Math.sin(e)} L${cx + innerR * Math.cos(e)},${cy + innerR * Math.sin(e)} A${innerR},${innerR} 0 ${largeArc} 0 ${cx + innerR * Math.cos(s)},${cy + innerR * Math.sin(s)} Z`;
   };
 
   return (
     <div style={{ display: 'flex', 'align-items': 'center', gap: '16px', padding: '8px' }}>
-      <svg width="160" height="160" viewBox="0 0 160 160">
-        {slices().map((sl) => (
-          <path d={describeArc(sl.start, Math.min(sl.end, sl.start + 359.9))} fill={sl.color} opacity="0.85" />
+      <svg width="160" height="160" viewBox="0 0 160 160" style={{
+        transform: mounted() ? 'scale(1) rotate(0deg)' : 'scale(0.6) rotate(-180deg)',
+        transition: 'transform 800ms cubic-bezier(0.34, 1.26, 0.64, 1)',
+        opacity: mounted() ? '1' : '0',
+      }}>
+        {slices().map((sl, i) => (
+          <path
+            d={describeArc(sl.start, Math.min(sl.end, sl.start + 359.9), 70, isDoughnut() ? 35 : 0)}
+            fill={sl.color}
+            opacity={mounted() ? '0.9' : '0'}
+            style={{ transition: `opacity 400ms ease ${i * 80 + 300}ms` }}
+          />
         ))}
       </svg>
       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-        {slices().map((sl) => (
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+        {slices().map((sl, i) => (
+          <div style={{
+            display: 'flex', 'align-items': 'center', gap: '6px',
+            opacity: mounted() ? '1' : '0',
+            transform: mounted() ? 'translateX(0)' : 'translateX(-8px)',
+            transition: `all 400ms ease ${i * 60 + 500}ms`,
+          }}>
             <div style={{ width: '8px', height: '8px', 'border-radius': '2px', background: sl.color, 'flex-shrink': '0' }} />
             <span style={{ 'font-size': '10px', color: 'var(--text-secondary)' }}>
               {sl.label} ({Math.round(sl.value / total() * 100)}%)
