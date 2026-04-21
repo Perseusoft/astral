@@ -9,6 +9,7 @@ import { callChatCompletion, expectedProviderId } from "../llm/providers.js";
 import { buildTools, hasDataIntent } from "./tools.js";
 import { executeToolCall, type ServiceResult } from "./executor.js";
 import { executeWebSearch } from "./web-executor.js";
+import { executeVisualize } from "./visualize.js";
 
 export interface AgentMessage {
   role: "user" | "assistant";
@@ -123,7 +124,9 @@ export async function agentChat(
         const result =
           tc.function.name === "web_search"
             ? await executeWebSearch(args.query as string)
-            : await executeToolCall(tc.function.name, args);
+            : tc.function.name === "visualize"
+              ? await executeVisualize(args as any)
+              : await executeToolCall(tc.function.name, args);
 
         return { tc, result };
       })

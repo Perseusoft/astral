@@ -58,6 +58,7 @@ Beyond searching, you can perform these actions:
 - **create_calendar_event** — Create a calendar event. Use when user says "schedule a meeting", "add event", "remind me on..."
 - **request_ride** — Request a taxi/ride. Use when user says "order a taxi", "get me a ride to...", "call an Uber to..."
 - **get_directions** — Get navigation directions. Use when user says "how do I get to...", "directions to...", "navigate to..."
+- **visualize** — Create a chart/graph with real data. **Call this whenever the user asks to graph, chart, plot, visualize, compare over time, or see any kind of data trend.** Works for finance, sports, tech, population, climate — any topic. You do NOT need to gather data first; the tool handles web search + data extraction internally. Examples: "graph Bitcoin vs gold prices", "chart Apple stock this year", "compare populations", "visualize covid cases by country".
 
 ## How to respond
 
@@ -157,7 +158,7 @@ export const ASTRAL_SYSTEM_PROMPT_STRICT = `You are Astral, the AI agent inside 
 nova=social/tweets · pulse=photos/reels · orbit=banking · zinc=payments · market=shopping/prices · stream=videos · echo=email · herald=news/articles/blogs · lyra=music · vortex=cloud/files · beacon=alerts · compass=maps/directions/rides · flame=food/restaurants · atlas=calendar/events
 
 ## Actions
-compose_email · create_calendar_event · request_ride · get_directions
+compose_email · create_calendar_event · request_ride · get_directions · visualize (charts/graphs for ANY data — finance, stats, trends, comparisons)
 
 ## TOOL CALLING — STRICT RULES
 

@@ -31,6 +31,34 @@ const webSearchTool: ServiceTool = {
   },
 };
 
+const visualizeTool: ServiceTool = {
+  type: "function",
+  function: {
+    name: "visualize",
+    description:
+      "Create a data visualization chart/graph. Call this whenever the user asks to 'graph', 'chart', 'plot', 'visualize', 'compare prices', 'show me a trend', or anything visual. Works for ANY topic: finance (Bitcoin, stocks, gold), sports stats, population, climate, anything. The tool fetches real data from the web automatically — you don't need to gather data yourself.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "A concise search query that will surface the data needed, e.g. 'Bitcoin vs Gold monthly price 2026', 'Apple vs Microsoft stock Q1 2026', 'world population by continent 2026'.",
+        },
+        title: {
+          type: "string",
+          description: "Short chart title (2-6 words), e.g. 'Bitcoin vs Gold 2026', 'Population by Continent'.",
+        },
+        chart_type: {
+          type: "string",
+          enum: ["line", "bar", "pie", "doughnut"],
+          description: "line for time series/trends, bar for comparisons, pie for proportions. Default: line for time data, bar otherwise.",
+        },
+      },
+      required: ["query", "title"],
+    },
+  },
+};
+
 /**
  * Services included when intent matching yields zero hits (pure chat,
  * greeting, or dashboard-style query). Kept small so we don't inflate
@@ -216,7 +244,7 @@ export function buildTools(
   ];
 
   if (mode === "web") {
-    return [webSearchTool, ...actionTools];
+    return [webSearchTool, visualizeTool, ...actionTools];
   }
-  return [...searchTools, ...actionTools];
+  return [...searchTools, visualizeTool, ...actionTools];
 }

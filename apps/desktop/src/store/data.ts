@@ -76,6 +76,19 @@ function createDataStore() {
     const items = extractItems(serviceId, data);
     if (items.length === 0) return;
 
+    // Special case: chart items from the agent's visualize tool — spawn a
+    // synthesis chart panel directly so the ChartView renders them with
+    // full interactive chat/type-switch/export support.
+    for (const item of items) {
+      if ((item.data as any)?.uadp_type === 'uadp:chart' && (item.data as any)?.markdown) {
+        spawnChartPanelFromAgent(item);
+      }
+    }
+    // If ALL items are charts, nothing more to do — don't create a data panel.
+    if (items.every(i => (i.data as any)?.uadp_type === 'uadp:chart')) {
+      return;
+    }
+
     const renderHints: RenderHints = hints || {};
 
     // Find existing panel for this service — replace items (don't accumulate duplicates)
@@ -252,6 +265,40 @@ function createDataStore() {
       minimized: false,
       zIndex: state.nextZ,
       kind: 'note-editor',
+    };
+    setState('panels', prev => [...prev, panel]);
+    setState('nextZ', z => z + 1);
+    return panel.id;
+  }
+
+  /**
+   * Create a synthesis panel from a uadp:chart item returned by the agent's
+   * visualize tool. The item already has a markdown field in the exact format
+   * that ChartView's parseChartBlock expects.
+   */
+  function spawnChartPanelFromAgent(item: DataItem): string {
+    const d = item.data as any;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(460, Math.min(620, Math.round(vw * 0.38)));
+    const h = Math.max(440, Math.min(780, Math.round(vh * 0.78)));
+    const pos = findEmptySlot(state.panels, w, h);
+    const panel: FloatingPanel = {
+      id: `panel-chart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      serviceId: 'astral',
+      title: `Chart · ${d.title ?? 'Untitled'}`,
+      items: [],
+      viewMode: 'list', hints: {},
+      x: pos.x, y: pos.y, width: w, height: h,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'synthesis',
+      synthesis: {
+        action: 'chart',
+        markdown: d.markdown,
+        sourceIds: [],
+        status: 'done',
+      },
     };
     setState('panels', prev => [...prev, panel]);
     setState('nextZ', z => z + 1);
