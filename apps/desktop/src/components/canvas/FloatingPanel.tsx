@@ -886,39 +886,43 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
       </Show>
 
       {/* Body */}
-      <div
-        style={{
-          flex: '1',
-          padding: '16px 20px',
-          "max-width": '660px',
-          margin: '0 auto',
-          "font-size": isSpeech() ? '14px' : '13px',
-          "line-height": isSpeech() ? '1.8' : '1.7',
-          color: 'var(--text-primary)',
-          "white-space": 'pre-wrap',
-          "word-break": 'break-word',
-          "font-family": isSpeech() ? "'Georgia', serif" : 'inherit',
-          "letter-spacing": isSpeech() ? '0.005em' : 'normal',
-        }}
-      >
-        {(() => {
-          const md = synth().markdown;
-          if (!md) return (
-            <div style={{ display: 'flex', gap: '5px', "align-items": 'center' }}>
-              <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0s' }} />
-              <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.15s' }} />
-              <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.3s' }} />
-            </div>
-          );
-          // Always try chart parse — render as chart if JSON found,
-          // fall through to markdown otherwise. Action-agnostic.
-          const parsed = parseChartBlock(md);
-          if (parsed) return (
-            <ChartView parsed={parsed} color={props.color} panelId={props.panel.id} />
-          );
-          return renderMarkdown(md);
-        })()}
-      </div>
+      {(() => {
+        const md = synth().markdown;
+        const parsed = md ? parseChartBlock(md) : null;
+        const isChart = !!parsed;
+        return (
+          <div
+            style={{
+              flex: '1',
+              padding: '16px 20px',
+              // Charts fill the panel width; text keeps a readable column
+              "max-width": isChart ? '100%' : '660px',
+              width: '100%',
+              margin: '0 auto',
+              "overflow-y": 'auto',
+              "font-size": isSpeech() ? '14px' : '13px',
+              "line-height": isSpeech() ? '1.8' : '1.7',
+              color: 'var(--text-primary)',
+              "white-space": isChart ? 'normal' : 'pre-wrap',
+              "word-break": 'break-word',
+              "font-family": isSpeech() ? "'Georgia', serif" : 'inherit',
+              "letter-spacing": isSpeech() ? '0.005em' : 'normal',
+            }}
+          >
+            {!md ? (
+              <div style={{ display: 'flex', gap: '5px', "align-items": 'center' }}>
+                <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0s' }} />
+                <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.15s' }} />
+                <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color, animation: 'pulse 1.1s ease-in-out infinite', "animation-delay": '0.3s' }} />
+              </div>
+            ) : parsed ? (
+              <ChartView parsed={parsed} color={props.color} panelId={props.panel.id} />
+            ) : (
+              renderMarkdown(md)
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };
