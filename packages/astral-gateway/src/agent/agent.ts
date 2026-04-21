@@ -6,7 +6,7 @@
 import { config } from "../config.js";
 import { getSystemPrompt } from "../llm/system-prompt.js";
 import { callChatCompletion, expectedProviderId } from "../llm/providers.js";
-import { buildTools, hasDataIntent } from "./tools.js";
+import { buildTools, hasDataIntent, hasChartIntent } from "./tools.js";
 import { executeToolCall, type ServiceResult } from "./executor.js";
 import { executeWebSearch } from "./web-executor.js";
 import { executeVisualize } from "./visualize.js";
@@ -55,6 +55,10 @@ export async function agentChat(
   // from dropping the tool call on follow-up turns just because there's
   // prior conversation history.
   const forceToolsFirstTurn = hasDataIntent(latestUser);
+  // When the user asks for a graph/chart, force the `visualize` tool
+  // specifically. Chatty models (Qwen, some NIM models) otherwise narrate
+  // a fake chart in text instead of calling the tool.
+  const forceVisualize = hasChartIntent(latestUser);
   const allData: ServiceResult[] = [];
 
   // Pick the prompt variant that fits whichever provider is most likely to
@@ -85,8 +89,14 @@ export async function agentChat(
     // On turn 1, force tool use when intent is clear. After that, let the
     // model decide freely (it needs "auto" to produce the final text answer
     // once tool results are back).
-    const toolChoice: "required" | "auto" = i === 0 && forceToolsFirstTurn ? "required" : "auto";
-    const { raw: response, provider, model } = await callLLM(conversation, tools, forceProvider, toolChoice);
+    // If the user asked for a chart, force the `visualize` tool by name so
+    // the model doesn't pick a different search_* tool or narrate instead.
+    let toolChoice: "required" | "auto" | { type: "function"; function: { name: string } } =
+      i === 0 && forceToolsFirstTurn ? "required" : "auto";
+    if (i === 0 && forceVisualize) {
+      toolChoice = { type: "function", function: { name: "visualize" } };
+    }
+    const { raw: response, provider, model } = await callLLM(conversation, tools, forceProvider, toolChoice as any);
     lastProvider = provider;
     lastModel = model;
     const choice = response.choices?.[0];
@@ -190,7 +200,7 @@ async function callLLM(
   messages: any[],
   tools: any[],
   forceProvider?: string,
-  toolChoice: "auto" | "required" | "none" = "auto"
+  toolChoice: "auto" | "required" | "none" | { type: "function"; function: { name: string } } = "auto"
 ) {
   return callChatCompletion(
     config.providers,
@@ -199,7 +209,7 @@ async function callLLM(
       tools,
       max_tokens: config.llm.maxTokens,
       temperature: config.llm.temperature,
-      tool_choice: toolChoice,
+      tool_choice: toolChoice as any,
     },
     { forceProvider }
   );

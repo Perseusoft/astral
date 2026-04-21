@@ -101,7 +101,18 @@ export function hasDataIntent(latestUserText: string): boolean {
   if (/everything|show me (stuff|all)|i'?m bored|what'?s (new|happening)|dashboard|home$/i.test(latestUserText)) {
     return true;
   }
+  if (hasChartIntent(latestUserText)) return true;
   return rankServicesByIntent(latestUserText).length > 0;
+}
+
+/**
+ * True when the user wants a visualization. Used to force the `visualize`
+ * tool so chatty models (Qwen, smaller NIM-hosted models) don't just narrate
+ * a chart instead of actually calling the tool.
+ */
+export function hasChartIntent(text: string): boolean {
+  if (!text.trim()) return false;
+  return /\b(graph|graphic|chart|plot|visuali[sz]e|bar chart|line chart|pie chart|compare.*(price|stock|data|stats)|(price|stock|trend|performance).*chart)\b/i.test(text);
 }
 
 /**
