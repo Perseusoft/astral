@@ -5324,9 +5324,13 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
       }
       const { response, modified, type, labels, datasets, title: newTitle, insight: newInsight, needs_search } = json.data;
 
-      // If LLM still wanted to search (shouldn't happen — endpoint handles it), surface it
-      if (needs_search) {
-        setChatHistory(h => [...h, { role: 'assistant', content: `Searching the web for: ${needs_search}…` }]);
+      // If the LLM still asked for a search after the gateway already did one,
+      // surface a helpful message instead of silently leaving the chat empty.
+      if (needs_search && !response && !modified) {
+        setChatHistory(h => [...h, {
+          role: 'assistant',
+          content: `I couldn't find enough data to update the chart (searched for "${needs_search}"). Try rephrasing or giving me more context.`,
+        }]);
         return;
       }
 
@@ -5339,8 +5343,8 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
       }
 
       // Always show the conversational response in chat history
-      const msg = response ?? (modified ? 'Updated.' : 'Ok.');
-      setChatHistory(h => [...h, { role: 'assistant', content: msg }]);
+      const msg = response ?? (modified ? 'Updated.' : `Got it. ${needs_search ? `(searched: ${needs_search})` : ''}`);
+      setChatHistory(h => [...h, { role: 'assistant', content: msg.trim() }]);
       if (includeSelection) selectionStore.clear();
     } catch (e: any) {
       setChatHistory(h => [...h, { role: 'assistant', content: `Error: ${e.message ?? String(e)}` }]);
@@ -5640,11 +5644,31 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
   );
 };
 
+/** Format a number compactly for axis/label display. */
+function fmtCompact(v: number): string {
+  if (!isFinite(v)) return '';
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+  if (Number.isInteger(v)) return String(v);
+  return v.toFixed(abs < 10 ? 2 : 1);
+}
+
+/** Nice round step for a scale range (1/2/5 × 10^n). */
+function niceStep(range: number, maxTicks = 5): number {
+  if (range <= 0) return 1;
+  const rough = range / maxTicks;
+  const pow = Math.pow(10, Math.floor(Math.log10(rough)));
+  const norm = rough / pow;
+  const nice = norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10;
+  return nice * pow;
+}
+
 const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const [mounted, setMounted] = createSignal(false);
-  // Replay the entry animation whenever the spec (or type via parent) changes.
+  const [hover, setHover] = createSignal<{ label: string; series: string; value: number; color: string; x: number; y: number } | null>(null);
+
   createEffect(() => {
-    // Track fingerprint — JSON.stringify forces a dependency on the spec content.
     JSON.stringify(props.spec);
     setMounted(false);
     requestAnimationFrame(() => requestAnimationFrame(() => setMounted(true)));
@@ -5653,13 +5677,18 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
   const datasets = () => props.spec.datasets;
   const labels = () => props.spec.labels;
   const isMulti = () => datasets().length > 1;
-
-  // Global max across all datasets so grouped bars scale correctly
   const allValues = () => datasets().flatMap(d => d.data);
   const maxVal = () => Math.max(...allValues(), 1);
 
-  const groupW = () => Math.max(24, Math.min(80, 360 / Math.max(labels().length, 1) - 8));
-  const barW = () => isMulti() ? Math.max(6, groupW() / datasets().length - 2) : Math.max(16, Math.min(48, groupW() - 8));
+  // Build Y-axis ticks
+  const ticks = () => {
+    const step = niceStep(maxVal(), 5);
+    const arr: number[] = [];
+    for (let v = 0; v <= maxVal() * 1.05; v += step) arr.push(v);
+    return arr;
+  };
+
+  const axisMax = () => Math.max(...ticks(), maxVal());
 
   const seriesColor = (seriesIdx: number, itemIdx: number) => {
     if (isMulti()) {
@@ -5668,44 +5697,110 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
     return pickColor(datasets()[0], itemIdx);
   };
 
+  const CHART_H = 180;
+  const PAD_L = 32;
+
   return (
-    <div style={{ padding: '8px 0' }}>
-      <div style={{ display: 'flex', 'align-items': 'flex-end', gap: '8px', height: '160px', padding: '0 8px' }}>
-        {labels().map((_l, labelIdx) => (
-          <div style={{
-            display: 'flex', 'align-items': 'flex-end', 'justify-content': 'center',
-            gap: '2px', flex: '1', height: '100%',
-          }}>
-            {datasets().map((ds, seriesIdx) => {
-              const v = ds.data[labelIdx] ?? 0;
-              const h = Math.max(4, (v / maxVal()) * 140);
-              const c = seriesColor(seriesIdx, labelIdx);
-              const delay = (labelIdx * datasets().length + seriesIdx) * 50;
-              return (
-                <div style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'center' }}>
-                  <span style={{
-                    'font-size': '8px', color: 'var(--text-secondary)', 'margin-bottom': '3px',
-                    opacity: mounted() && !isMulti() ? '1' : '0',
-                    transition: `opacity 400ms ease ${delay + 300}ms`,
-                  }}>
-                    {typeof v === 'number' && v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v}
-                  </span>
-                  <div style={{
-                    width: `${barW()}px`, height: `${mounted() ? h : 0}px`,
-                    background: `linear-gradient(180deg, ${c}, ${c}cc)`,
-                    'border-radius': '3px 3px 0 0',
-                    transition: `height 800ms cubic-bezier(0.34, 1.26, 0.64, 1) ${delay}ms`,
-                    'box-shadow': mounted() ? `0 2px 6px ${c}40` : 'none',
-                  }} />
-                </div>
-              );
-            })}
-          </div>
-        ))}
+    <div style={{ padding: '8px 0', position: 'relative' }}>
+      <div style={{ display: 'flex', height: `${CHART_H}px`, padding: '0 8px' }}>
+        {/* Y-axis */}
+        <div style={{
+          width: `${PAD_L}px`, position: 'relative', 'flex-shrink': '0',
+          'border-right': '1px solid var(--border-subtle)',
+        }}>
+          <For each={ticks()}>{(v) => {
+            const topPct = 100 - (v / axisMax()) * 100;
+            return (
+              <>
+                <span style={{
+                  position: 'absolute', right: '6px', top: `${topPct}%`,
+                  transform: 'translateY(-50%)',
+                  'font-size': '9px', color: 'var(--text-muted)',
+                  'font-variant-numeric': 'tabular-nums',
+                }}>{fmtCompact(v)}</span>
+              </>
+            );
+          }}</For>
+        </div>
+
+        {/* Bars area with gridlines */}
+        <div style={{ flex: '1', position: 'relative', display: 'flex', 'align-items': 'flex-end', gap: '8px', padding: '0 4px' }}>
+          {/* Gridlines */}
+          <For each={ticks()}>{(v) => {
+            if (v === 0) return null;
+            const topPct = 100 - (v / axisMax()) * 100;
+            return (
+              <div style={{
+                position: 'absolute', left: '0', right: '0', top: `${topPct}%`,
+                height: '1px', background: 'var(--border-subtle)', opacity: '0.4',
+                'pointer-events': 'none',
+              }} />
+            );
+          }}</For>
+
+          {/* Groups */}
+          {labels().map((label, labelIdx) => (
+            <div style={{
+              display: 'flex', 'align-items': 'flex-end', 'justify-content': 'center',
+              gap: '2px', flex: '1', height: '100%', position: 'relative',
+            }}>
+              {datasets().map((ds, seriesIdx) => {
+                const v = ds.data[labelIdx] ?? 0;
+                const heightPct = (v / axisMax()) * 100;
+                const c = seriesColor(seriesIdx, labelIdx);
+                const delay = (labelIdx * datasets().length + seriesIdx) * 50;
+                return (
+                  <div
+                    style={{
+                      display: 'flex', 'flex-direction': 'column', 'align-items': 'center',
+                      height: '100%', 'justify-content': 'flex-end', 'min-width': '0', flex: '1',
+                      position: 'relative', cursor: 'pointer',
+                    }}
+                    onMouseEnter={(e) => {
+                      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                      const parent = (e.currentTarget.closest('[data-bar-chart-root]') as HTMLElement)?.getBoundingClientRect();
+                      if (!parent) return;
+                      setHover({
+                        label, series: ds.label, value: v, color: c,
+                        x: rect.left + rect.width / 2 - parent.left,
+                        y: rect.top - parent.top - 8,
+                      });
+                    }}
+                    onMouseLeave={() => setHover(null)}
+                  >
+                    {/* Value label on top of bar */}
+                    <span style={{
+                      'font-size': isMulti() ? '8px' : '9px',
+                      color: c, 'font-weight': '600',
+                      'margin-bottom': '3px',
+                      'font-variant-numeric': 'tabular-nums',
+                      opacity: mounted() ? (isMulti() ? '0.75' : '1') : '0',
+                      transition: `opacity 400ms ease ${delay + 300}ms`,
+                      'white-space': 'nowrap',
+                      'pointer-events': 'none',
+                    }}>
+                      {fmtCompact(v)}
+                    </span>
+                    <div style={{
+                      width: '80%', 'max-width': '40px',
+                      height: `${mounted() ? heightPct : 0}%`,
+                      background: `linear-gradient(180deg, ${c}, ${c}cc)`,
+                      'border-radius': '3px 3px 0 0',
+                      transition: `height 800ms cubic-bezier(0.34, 1.26, 0.64, 1) ${delay}ms`,
+                      'box-shadow': mounted() ? `0 2px 6px ${c}40` : 'none',
+                    }} />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
       </div>
-      <div style={{ display: 'flex', gap: '8px', padding: '6px 8px 0' }}>
+
+      {/* X-axis labels */}
+      <div style={{ display: 'flex', gap: '8px', padding: `6px 8px 0 ${PAD_L + 12}px` }}>
         {labels().map((l) => (
-          <div style={{ flex: '1', 'text-align': 'center', 'font-size': '8px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+          <div style={{ flex: '1', 'text-align': 'center', 'font-size': '9px', color: 'var(--text-muted)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
             {l}
           </div>
         ))}
@@ -5738,6 +5833,33 @@ const SvgBarChart: Component<{ spec: ChartSpec; color: string }> = (props) => {
           {datasets()[0].label}
         </div>
       </Show>
+
+      {/* Hover tooltip */}
+      <div data-bar-chart-root style={{ position: 'absolute', inset: '0', 'pointer-events': 'none' }}>
+        <Show when={hover()}>
+          <div style={{
+            position: 'absolute',
+            left: `${hover()!.x}px`, top: `${Math.max(4, hover()!.y - 40)}px`,
+            transform: 'translateX(-50%)',
+            background: 'var(--surface-2)',
+            border: `1px solid ${hover()!.color}66`,
+            'border-radius': '8px', padding: '5px 9px',
+            'box-shadow': '0 4px 12px rgba(0,0,0,0.4)',
+            'font-size': '10px', 'white-space': 'nowrap',
+            'pointer-events': 'none',
+            'z-index': '10',
+          }}>
+            <div style={{ color: 'var(--text-muted)', 'font-size': '9px' }}>{hover()!.label}</div>
+            <div style={{ display: 'flex', 'align-items': 'center', gap: '5px' }}>
+              <span style={{ width: '7px', height: '7px', 'border-radius': '2px', background: hover()!.color }} />
+              <span style={{ color: 'var(--text-primary)', 'font-weight': '600' }}>{hover()!.series}:</span>
+              <span style={{ color: hover()!.color, 'font-weight': '700', 'font-variant-numeric': 'tabular-nums' }}>
+                {fmtCompact(hover()!.value)}
+              </span>
+            </div>
+          </div>
+        </Show>
+      </div>
     </div>
   );
 };
