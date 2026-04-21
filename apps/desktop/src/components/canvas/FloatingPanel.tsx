@@ -914,7 +914,7 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
           // fall through to markdown otherwise. Action-agnostic.
           const parsed = parseChartBlock(md);
           if (parsed) return (
-            <ChartView parsed={parsed} color={props.color} />
+            <ChartView parsed={parsed} color={props.color} panelId={props.panel.id} />
           );
           return renderMarkdown(md);
         })()}
@@ -5235,7 +5235,7 @@ const CHART_COLORS = ['#FFB84D', '#00C9DB', '#FF7A3D', '#a855f7', '#22c55e', '#3
 
 type ChartKind = 'bar' | 'line' | 'pie' | 'doughnut';
 
-const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight: string }; color: string }> = (props) => {
+const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight: string }; color: string; panelId: string }> = (props) => {
   const [spec, setSpec] = createSignal<ChartSpec>(props.parsed.chart);
   const [title, setTitle] = createSignal(props.parsed.title);
   const [insight, setInsight] = createSignal(props.parsed.insight);
@@ -5246,6 +5246,37 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
   const [sending, setSending] = createSignal(false);
   const [exportOpen, setExportOpen] = createSignal(false);
   let chartContainerRef!: HTMLDivElement;
+
+  // Hydrate chat history from persisted synthesis if available
+  onMount(() => {
+    const panel = dataStore.panels.find(p => p.id === props.panelId);
+    const persistedChat = (panel?.synthesis as any)?.chatHistory;
+    if (Array.isArray(persistedChat) && persistedChat.length > 0) {
+      setChatHistory(persistedChat);
+    }
+  });
+
+  /**
+   * Persist the current chart state back into the panel's synthesis.markdown
+   * so it survives page reloads (the persist layer auto-saves panels).
+   * Format: "Title\n\n<json>\n\nInsight" — matches parseChartBlock().
+   */
+  function persistToPanel() {
+    const s = { ...spec(), type: chartType() };
+    const md = `${title()}\n\n${JSON.stringify(s)}\n\n${insight()}`;
+    dataStore.updateSynthesis(props.panelId, {
+      markdown: md,
+      // stash chat history on the synthesis object so it restores too
+      chatHistory: chatHistory(),
+    } as any);
+  }
+
+  // Auto-persist whenever any chart state changes
+  createEffect(() => {
+    // Track dependencies
+    spec(); title(); insight(); chartType(); chatHistory();
+    persistToPanel();
+  });
 
   const specOverride = () => ({ ...spec(), type: chartType() });
 
