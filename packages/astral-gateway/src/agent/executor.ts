@@ -220,5 +220,30 @@ export async function executeToolCall(
     if (data) return { serviceId, success: true, data };
   }
 
+  // ── UADP came back empty — auto-fallback to web search ───────────────────
+  // Keeps the user flow working when Cosmos has no matching data. Web results
+  // render as uadp:web_result cards (same shape the WebResult component expects).
+  if (query) {
+    try {
+      const { executeWebSearch } = await import("./web-executor.js");
+      // Prefix the query with the service persona so results feel on-topic.
+      const contextualQuery = `${query} ${service.label ?? serviceId}`;
+      const webRes = await executeWebSearch(contextualQuery);
+      if (webRes.success && (webRes.data as any)?.items?.length > 0) {
+        return {
+          serviceId,
+          success: true,
+          data: {
+            ...(webRes.data as any),
+            fallback_from: serviceId,
+            type: "uadp:web_search",
+          },
+        };
+      }
+    } catch (e) {
+      console.warn(`[executor] web fallback failed for ${serviceId}:`, (e as any)?.message);
+    }
+  }
+
   return { serviceId, success: false, data: null, error: "No data found" };
 }
