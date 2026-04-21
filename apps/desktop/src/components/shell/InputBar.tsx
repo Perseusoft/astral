@@ -774,35 +774,6 @@ const InputBar: Component = () => {
         </Show>
         {/* END model + mode pickers */}
 
-        {/* Open URL button — opens a live webview panel */}
-        <button
-          title="Open a URL"
-          onClick={() => {
-            const url = window.prompt('Enter URL to open:');
-            if (!url?.trim()) return;
-            let normalized = url.trim();
-            if (!normalized.startsWith('http://') && !normalized.startsWith('https://')) {
-              normalized = 'https://' + normalized;
-            }
-            try { new URL(normalized); } catch { return; }
-            dataStore.spawnWebviewPanel(normalized);
-          }}
-          style={{
-            display: 'flex', "align-items": 'center', gap: '4px',
-            padding: '5px 10px', "border-radius": '8px', border: 'none',
-            background: 'var(--surface-2)', color: 'var(--text-secondary)',
-            cursor: 'pointer', "font-size": '11px', "font-weight": '500',
-            "flex-shrink": '0', transition: 'all 150ms',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--border-default)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; }}
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/>
-          </svg>
-          URL
-        </button>
-
         {/* Selection chip — compact in the bar, popover shows titles */}
         <Show when={selectionStore.count > 0}>
           {(() => {

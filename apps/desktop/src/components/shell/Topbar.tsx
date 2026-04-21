@@ -176,6 +176,9 @@ const Topbar: Component<Props> = (props) => {
             <span class="dot-3" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
           </div>
         </Show>
+
+        {/* ── URL bar — elegant expandable pill ──────────────────────── */}
+        <UrlPill />
       </div>
 
       {/* Center: Mini music player (when a track is loaded) */}
@@ -453,6 +456,116 @@ const Topbar: Component<Props> = (props) => {
           </div>
         </Show>
       </div>
+    </div>
+  );
+};
+
+/**
+ * UrlPill — a subtle expandable URL input that lives in the topbar.
+ * Collapsed: a small pill with globe icon + "URL" hint.
+ * Expanded: a narrow input field (240px). Enter opens a webview panel.
+ * Keyboard shortcut: ⌘L / Ctrl+L to open from anywhere.
+ */
+const UrlPill: Component = () => {
+  const [expanded, setExpanded] = createSignal(false);
+  const [value, setValue] = createSignal('');
+  let inputRef: HTMLInputElement | undefined;
+
+  function open() {
+    setExpanded(true);
+    setTimeout(() => inputRef?.focus(), 50);
+  }
+
+  function close() {
+    setExpanded(false);
+    setValue('');
+  }
+
+  function submit() {
+    const raw = value().trim();
+    if (!raw) { close(); return; }
+    let url = raw;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      // If it looks like a bare domain, prepend https. Otherwise treat as a
+      // DuckDuckGo search and open the results page as a webview.
+      if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(url)) {
+        url = 'https://' + url;
+      } else {
+        url = `https://duckduckgo.com/?q=${encodeURIComponent(url)}`;
+      }
+    }
+    try { new URL(url); } catch { close(); return; }
+    dataStore.spawnWebviewPanel(url);
+    close();
+  }
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        open();
+      }
+      if (e.key === 'Escape' && expanded()) {
+        e.preventDefault();
+        close();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+
+  return (
+    <div style={{
+      display: 'flex', "align-items": 'center', gap: '6px',
+      padding: expanded() ? '3px 10px' : '3px 9px',
+      "border-radius": '999px',
+      background: expanded() ? 'var(--surface-2)' : 'var(--surface-1)',
+      border: `1px solid ${expanded() ? 'var(--accent)' : 'var(--border-subtle)'}`,
+      transition: 'all 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+      cursor: expanded() ? 'text' : 'pointer',
+      "margin-left": '4px',
+    }}
+      onClick={() => { if (!expanded()) open(); }}
+    >
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={expanded() ? 'var(--accent)' : 'var(--text-muted)'} stroke-width="1.8"
+        style={{ transition: 'stroke 200ms ease', "flex-shrink": '0' }}>
+        <circle cx="12" cy="12" r="10"/>
+        <line x1="2" y1="12" x2="22" y2="12"/>
+        <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/>
+      </svg>
+
+      <Show when={expanded()} fallback={
+        <div style={{
+          display: 'flex', "align-items": 'center', gap: '6px',
+          "font-size": '10px', color: 'var(--text-muted)', "font-weight": '500',
+        }}>
+          <span>Open URL</span>
+          <span style={{
+            padding: '1px 4px', "border-radius": '3px',
+            background: 'var(--border-subtle)', color: 'var(--text-ghost)',
+            "font-size": '9px', "font-family": 'ui-monospace, monospace',
+          }}>⌘L</span>
+        </div>
+      }>
+        <input
+          ref={inputRef}
+          type="text"
+          value={value()}
+          onInput={(e) => setValue(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); submit(); }
+            if (e.key === 'Escape') { e.preventDefault(); close(); }
+          }}
+          onBlur={() => { if (!value().trim()) close(); }}
+          placeholder="example.com or search…"
+          style={{
+            background: 'transparent', border: 'none', outline: 'none',
+            color: 'var(--text-primary)', "font-size": '11px',
+            width: '240px', padding: '0',
+            "font-family": 'inherit',
+          }}
+        />
+      </Show>
     </div>
   );
 };
