@@ -1,0 +1,90 @@
+import { Show } from 'solid-js';
+import type { DataSource } from '@astral/uadp-core';
+
+interface Props {
+  source: DataSource;
+}
+
+/**
+ * Visual indicator that distinguishes native UADP services from scraping
+ * adapters. Renders nothing when source is 'unknown' (internal panels such
+ * as synthesis, notes, or webview panels).
+ *
+ * - Green pill with shield icon  → native UADP (service implements the protocol)
+ * - Amber pill with plug icon    → adapter     (service accessed via YAML scraping rules)
+ */
+export function SourceBadge(props: Props) {
+  return (
+    <Show when={props.source !== 'unknown'}>
+      <div
+        style={{
+          display: 'inline-flex',
+          'align-items': 'center',
+          gap: '4px',
+          padding: '2px 7px',
+          'border-radius': '999px',
+          'font-size': '10px',
+          'font-weight': '500',
+          'letter-spacing': '0.02em',
+          'text-transform': 'uppercase',
+          'line-height': '1',
+          'white-space': 'nowrap',
+          'flex-shrink': '0',
+          background:
+            props.source === 'native'
+              ? 'rgba(34, 197, 94, 0.12)'
+              : 'rgba(255, 184, 77, 0.14)',
+          color:
+            props.source === 'native' ? '#22c55e' : '#FFB84D',
+          border:
+            props.source === 'native'
+              ? '1px solid rgba(34, 197, 94, 0.28)'
+              : '1px solid rgba(255, 184, 77, 0.32)',
+        }}
+        title={
+          props.source === 'native'
+            ? 'Native UADP — this service implements the protocol directly'
+            : 'Adapter — this service is accessed via a scraping adapter'
+        }
+      >
+        <Show when={props.source === 'native'}>
+          {/* Shield with checkmark — UADP native */}
+          <svg
+            width="9"
+            height="9"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style={{ 'flex-shrink': '0' }}
+          >
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          UADP
+        </Show>
+        <Show when={props.source === 'adapter'}>
+          {/* Plug / connector icon — scraping adapter */}
+          <svg
+            width="9"
+            height="9"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style={{ 'flex-shrink': '0' }}
+          >
+            <path d="M9 2v6M15 2v6" />
+            <path d="M5 8h14v4a7 7 0 0 1-14 0V8z" />
+            <path d="M12 19v3" />
+          </svg>
+          Adapter
+        </Show>
+      </div>
+    </Show>
+  );
+}

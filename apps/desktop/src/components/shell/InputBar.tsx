@@ -6,9 +6,11 @@ import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { agentSendText } from '../../lib/commands';
 import { searchMode, setMode } from '../../store/search-mode';
+import { demoMode } from '../../store/demoMode';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { EXAMPLE_QUERIES } from '../../lib/example-queries';
 import { labelForProvider } from '../../lib/model-labels';
+import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
 
 interface GatewayProvider {
   id: string;
@@ -31,6 +33,29 @@ const InputBar: Component = () => {
   /** One-time "press me" hint shown until the user has opened the examples. */
   const [hintVisible, setHintVisible] = createSignal(false);
   let inputRef: HTMLInputElement | undefined;
+
+  // Voice input via Web Speech API (supported on macOS/Windows WebView; limited on Linux)
+  // TODO: mic capability may require explicit Tauri WebView permission on some platforms.
+  //       If the OS mic permission dialog does not appear in Tauri, add the `microphone`
+  //       permission to apps/desktop/src-tauri/capabilities/default.json once Tauri
+  //       exposes it — that is rust-engineer scope.
+  const speech = useSpeechRecognition({
+    lang: 'en-US',
+    continuous: false,
+    interimResults: true,
+    onFinal: (text) => {
+      setValue((prev) => (prev ? `${prev} ${text}` : text));
+    },
+  });
+
+  const onMicClick = () => {
+    if (!speech.isSupported) {
+      console.warn('[astral] Voice input requires Chrome/Safari/Edge WebView (SpeechRecognition API).');
+      return;
+    }
+    if (speech.isListening()) speech.stop();
+    else speech.start();
+  };
 
   const HINT_STORAGE_KEY = 'astral:examples-hint-dismissed';
 
@@ -90,6 +115,7 @@ const InputBar: Component = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: [{ role: 'user', content: 'greet me, introduce yourself briefly' }],
+          demoMode: demoMode(),
         }),
       })
         .then(res => res.json())
@@ -157,6 +183,7 @@ const InputBar: Component = () => {
         body: JSON.stringify({
           messages: history,
           mode,
+          demoMode: demoMode(),
           ...(choice ? { provider: choice } : {}),
         }),
         signal: controller.signal,
@@ -821,19 +848,21 @@ const InputBar: Component = () => {
                   </svg>
                 </button>
 
-                {/* Clear button */}
+                {/* Clear button — 32×32 touch zone, icon stays visually small */}
                 <button
                   onClick={() => selectionStore.clear()}
                   title="Clear selection"
                   style={{
-                    position: 'absolute', top: '-4px', right: '-4px',
-                    width: '14px', height: '14px', "border-radius": '50%',
+                    position: 'absolute', top: '-12px', right: '-12px',
+                    width: '32px', height: '32px', "border-radius": '50%',
                     background: 'var(--surface-1)', border: '1px solid var(--border-subtle)',
                     cursor: 'pointer', color: 'var(--text-ghost)',
                     display: 'flex', "align-items": 'center', "justify-content": 'center',
+                    padding: '0',
+                    "box-sizing": 'border-box',
                   }}
                 >
-                  <svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
                     <path d="M18 6 6 18M6 6l12 12"/>
                   </svg>
                 </button>
@@ -907,6 +936,22 @@ const InputBar: Component = () => {
           })()}
         </Show>
 
+        {/* Listening indicator — shown while voice capture is active */}
+        <Show when={speech.isListening()}>
+          <div style={{
+            display: 'flex', 'align-items': 'center', gap: '6px',
+            'font-size': '11px', color: 'var(--text-secondary)',
+            'flex-shrink': '0', 'white-space': 'nowrap',
+          }}>
+            <span style={{
+              width: '6px', height: '6px', 'border-radius': '50%',
+              background: '#ef4444',
+              animation: 'astral-mic-pulse 1.5s ease-in-out infinite',
+            }} />
+            Listening...
+          </div>
+        </Show>
+
         {/* Input field */}
         <input
           ref={inputRef}
@@ -934,6 +979,53 @@ const InputBar: Component = () => {
 
         {/* Right side buttons */}
         <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
+          {/* Mic button — Web Speech API. macOS/Windows supported; Linux limited. */}
+          <button
+            onClick={onMicClick}
+            aria-label={speech.isListening() ? 'Stop voice input' : 'Start voice input'}
+            title={
+              !speech.isSupported
+                ? 'Voice not supported — requires Chrome/Safari/Edge'
+                : speech.isListening()
+                ? 'Stop listening'
+                : 'Start voice input'
+            }
+            class={speech.isListening() ? 'mic-listening' : ''}
+            style={{
+              width: '40px', height: '40px', 'border-radius': '50%',
+              display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+              background: speech.isListening() ? 'var(--accent-bg)' : 'transparent',
+              color: speech.isListening() ? 'var(--accent)' : 'var(--text-secondary)',
+              border: speech.isListening()
+                ? '1px solid rgba(255,122,61,0.35)'
+                : '1px solid transparent',
+              cursor: speech.isSupported ? 'pointer' : 'not-allowed',
+              opacity: speech.isSupported ? '1' : '0.4',
+              'pointer-events': speech.isSupported ? 'auto' : 'none',
+              transition: 'all 0.2s ease',
+              'flex-shrink': '0',
+            }}
+            onMouseEnter={(e) => {
+              if (speech.isSupported && !speech.isListening()) {
+                e.currentTarget.style.color = 'var(--text-primary)';
+                e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (!speech.isListening()) {
+                e.currentTarget.style.color = 'var(--text-secondary)';
+                e.currentTarget.style.background = 'transparent';
+              }
+            }}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="11" rx="3"/>
+              <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="22"/>
+            </svg>
+          </button>
+
           {/* Send button — inherits the active mode's accent color so the
               chip → send visual connection is obvious. UADP = orange,
               Web = cyan. Same icon, same shape, color carries the mode. */}
@@ -942,7 +1034,7 @@ const InputBar: Component = () => {
             disabled={processing() || !hasText()}
             title={searchMode() === 'uadp' ? 'Send (UADP)' : 'Send (Web)'}
             style={{
-              width: '32px', height: '32px', "border-radius": '50%',
+              width: '40px', height: '40px', "border-radius": '50%',
               display: 'flex', "align-items": 'center', "justify-content": 'center',
               background: hasText()
                 ? (searchMode() === 'uadp' ? 'var(--accent)' : '#00C9DB')
@@ -959,7 +1051,7 @@ const InputBar: Component = () => {
                 : 'none',
             }}
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="m5 12 7-7 7 7" />
               <path d="M12 19V5" />
             </svg>

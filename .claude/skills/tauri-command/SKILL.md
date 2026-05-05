@@ -5,6 +5,8 @@ description: Scaffolds a new Tauri IPC command with Rust handler and TypeScript 
 
 # Tauri Command Scaffolder
 
+> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit the Rust handler or TS wrapper yourself — delegate Rust work to the `rust-engineer` subagent and TS work to the `typescript-pro` subagent via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+
 Creates a complete Tauri IPC command: Rust `#[tauri::command]` handler + TypeScript typed `invoke()` wrapper + hook.
 
 ## Instructions

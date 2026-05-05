@@ -8,6 +8,31 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 
 **Language convention**: Documentation is in Spanish, all code and commit messages are in English.
 
+## Orchestration Model (MANDATORY)
+
+This project uses a two-tier model split. **Opus orchestrates, Sonnet builds.**
+
+### Opus (orchestrator only)
+
+- Routes user intent, breaks work into tasks, spawns and coordinates subagents.
+- Reserved for **complex analysis** that Sonnet cannot reliably handle alone: cross-cutting architecture trade-offs, multi-system security reasoning, ambiguous requirement disambiguation, protocol design decisions.
+- **Never** writes, edits, or scaffolds production code directly. Never runs long build/test loops itself. Never does rote implementation.
+
+### Sonnet (worker — all building)
+
+- Performs **every** implementation task: Rust code, TypeScript code, tests, schemas, adapters, components, commands, migrations, config, docs changes, refactors, bug fixes.
+- Runs build/lint/test commands and iterates on failures.
+- All project `.claude/agents/*.md` must declare `model: sonnet` in their frontmatter.
+- Any subagent spawned via the `Agent` tool for implementation work must be invoked with `model: "sonnet"` (either via the agent's own frontmatter or explicit override).
+
+### Skills
+
+Skills run in whatever model the user session is in, but their **implementation steps must be delegated** to a Sonnet-backed subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`, `code-reviewer`, etc.). A skill invoked inside an Opus session should produce a plan + delegation, not a direct Write/Edit blast from Opus.
+
+### Rule of thumb
+
+If the action is "think, decide, delegate" → Opus is allowed. If the action is "touch files, run commands, ship code" → Sonnet does it, via a subagent if Opus is the current session.
+
 ## Documentation
 
 All project specs live in `docs/`:
@@ -29,7 +54,7 @@ All project specs live in `docs/`:
 | Shell / OS bridge | Tauri 2.x | Rust |
 | Identity Broker | webauthn-rs + passkey-rs (**STUB** — behind `stub` feature) | Rust |
 | UADP Client | Custom crate (HTTP + scraping fallback) | Rust |
-| Agent Runtime | `packages/astral-gateway` (TS) — provider chain: Gemini → NVIDIA NIM → Ollama | TypeScript |
+| Agent Runtime | `packages/astral-gateway` (TS) — Vercel AI SDK (@ai-sdk/*), provider chain: Groq → Cerebras → Gemini → Ollama | TypeScript |
 | Auth Service | `packages/astral-sentinel` — JWT issuer (HS256, 32+ char shared secret) | TypeScript |
 | Render Engine | Solid.js + ComponentConfig | TypeScript |
 | App Shell | React 19 (routing, chat UI) | TypeScript |
@@ -130,6 +155,10 @@ const response = await invoke<UadpResponse>('uadp_fetch', { service, action, par
 
 Frontend never accesses private keys or crypto directly — all security-sensitive ops stay in Rust.
 
+## BYOK (Bring Your Own Key)
+
+Users can supply their own LLM provider keys, which are stored in the OS keychain via `identity-broker::SecretStore` (scope `"byok"`). The desktop calls providers directly through the `byok_llm_complete` Tauri command using the `crates/llm-client` OpenAI-compat HTTP client. Keys are write-only from the TS layer — they are never returned to TypeScript and the gateway never sees them. Supported providers: Groq, Cerebras, Mistral, DeepSeek, xAI, OpenRouter, Gemini, Anthropic (via OpenRouter), OpenAI.
+
 ## Current State
 
 Pre-alpha / architecture phase. Specs are complete. Development starts at M1 (basic shell). See `docs/TASKS.md` for the full milestone board.
@@ -150,12 +179,20 @@ production host (systemd unit / container env / hosting panel), never commit the
 
 ### Required
 
+> **NVIDIA NIM free tier is NOT permitted in production defaults** — it forbids serving real end-users. Add manually only if you have an NVIDIA AI Enterprise license.
+
 | Variable | Notes |
 |----------|-------|
 | `JWT_SECRET` | Min 32 chars. Must match `astral-sentinel`. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Rotate = log out all clients. |
-| `LLM_PROVIDER_CHAIN` | Ordered, comma-separated. e.g. `gemini,qwen,llama,gptoss,nemotron,deepseek` |
-| `LLM_GEMINI_API_KEY` | Google AI Studio key (when `gemini` in chain) |
-| `LLM_NVIDIA_API_KEY` | NVIDIA NIM key (shared across qwen/llama/gptoss/nemotron/deepseek aliases) |
+| `LLM_PROVIDER_CHAIN` | Ordered, comma-separated. Default when unset: `groq,cerebras,gemini,ollama`. |
+| `LLM_GEMINI_API_KEY` | Google AI Studio key (when `gemini` in chain). Free tier available. |
+| `LLM_GROQ_API_KEY` | Groq key (when `groq` in chain). Free tier available at console.groq.com. |
+| `LLM_CEREBRAS_API_KEY` | Cerebras key (when `cerebras` in chain). Free tier available at cloud.cerebras.ai. |
+| `LLM_MISTRAL_API_KEY` | Mistral AI key (when `mistral` in chain). Paid key required. |
+| `LLM_DEEPSEEK_API_KEY` | DeepSeek direct API key (when `deepseek-direct` in chain). Paid key required. |
+| `LLM_XAI_API_KEY` | xAI Grok key (when `xai` in chain). Paid key required. |
+| `LLM_OPENROUTER_API_KEY` | OpenRouter key (when `openrouter` in chain, grants access to 200+ models). Paid key required. |
+| `LLM_NVIDIA_API_KEY` | NVIDIA NIM key. Enterprise license required for production use. |
 | `NODE_ENV` | Set to `production` — unlocks fail-closed paths (refuses `dev-token` fallback). |
 
 ### Recommended
@@ -206,4 +243,4 @@ echo "$NEW"
 4. Optionally set `GATEWAY_API_KEY` and mirror it into the desktop build.
 5. Add the client origins (desktop Tauri, playground) to `GATEWAY_ALLOWED_ORIGINS`.
 6. Confirm `/health` returns 200 and `/v1/chat/providers` lists the configured providers.
-7. `cargo build --release` refuses to link `identity-broker` by default — add `--features identity-broker/stub` only if shipping the placeholder signer is acceptable for the release.
+7. `cargo build --release` works without extra feature flags — `identity-broker` now uses the `keyring` crate (v3) for real OS keychain storage and no longer requires `--features identity-broker/stub`.

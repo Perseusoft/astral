@@ -17,6 +17,7 @@ const chatBody = t.Object({
   messages: t.Array(messageSchema, { minItems: 1, maxItems: 50 }),
   mode: t.Optional(t.Union([t.Literal("uadp"), t.Literal("web")])),
   provider: t.Optional(t.String({ maxLength: 32 })),
+  demoMode: t.Optional(t.Boolean()),
 });
 
 /** Agentic component action — summarize/compare/join/speech over items. */
@@ -141,7 +142,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/chat",
     async ({ body }) => {
-      const result = await agentChat(body.messages, body.mode ?? "uadp", body.provider);
+      const result = await agentChat(body.messages, body.mode ?? "uadp", body.provider, body.demoMode ?? false);
       return result;
     },
     { body: chatBody }

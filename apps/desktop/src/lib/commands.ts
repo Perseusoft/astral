@@ -17,3 +17,34 @@ export const uadpRegisterDomain = (domain: string): Promise<void> =>
 
 export const uadpListServices = (): Promise<unknown[]> =>
   invoke('uadp_list_services');
+
+export type ByokProvider =
+  | 'groq'
+  | 'cerebras'
+  | 'gemini'
+  | 'openai'
+  | 'mistral'
+  | 'deepseek'
+  | 'xai'
+  | 'openrouter'
+  | 'ollama';
+
+export const byokLlmComplete = (provider: ByokProvider, body: unknown): Promise<unknown> =>
+  invoke<unknown>('byok_llm_complete', { provider, body });
+
+export const byokLlmHasKey = (provider: ByokProvider): Promise<boolean> =>
+  invoke<boolean>('byok_llm_has_key', { provider });
+
+export type SecretScope = 'byok' | 'uadp' | 'session';
+
+export const secretSet = (scope: SecretScope, key: string, value: string): Promise<void> =>
+  invoke('secret_set', { scope, key, value });
+
+export const secretGet = (scope: SecretScope, key: string): Promise<string | null> =>
+  invoke('secret_get', { scope, key });
+
+export const secretDelete = (scope: SecretScope, key: string): Promise<void> =>
+  invoke('secret_delete', { scope, key });
+
+export const secretList = (scope: SecretScope): Promise<string[]> =>
+  invoke('secret_list', { scope });

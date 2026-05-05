@@ -6,8 +6,9 @@ import { selectionStore } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
-import { SERVICE_COLORS } from '@astral/uadp-core';
+import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
 import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
+import { SourceBadge } from './SourceBadge';
 
 /** Compute transition/transform/opacity for panel enter/exit animations. */
 function panelTransitionStyles(
@@ -213,12 +214,13 @@ const FloatingPanel: Component<Props> = (props) => {
         "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
         cursor: maximized() ? 'default' : 'grab', "user-select": 'none',
       }}>
-        <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
-          <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color() }} />
-          <span style={{ "font-size": '12px', "font-weight": '500', color: 'var(--text-secondary)' }}>{props.panel.title}</span>
-          <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)' }}>
+        <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
+          <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
+          <span style={{ "font-size": '12px', "font-weight": '500', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
+          <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
             {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
           </span>
+          <SourceBadge source={inferDataSource(props.panel.serviceId)} />
         </div>
         <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
           {/* Service indicator */}

@@ -6,6 +6,7 @@ members = [
     "crates/identity-broker",
     "crates/uadp-client",
     "crates/agent-runtime",
+    "crates/llm-client",
 ]
 
 [workspace.package]

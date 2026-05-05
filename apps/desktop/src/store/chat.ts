@@ -17,12 +17,35 @@ export interface TokenUsage {
   llm_calls?: number;
 }
 
+export type ThoughtPhaseType =
+  | 'identify'
+  | 'fetch'
+  | 'auth'
+  | 'parse'
+  | 'synthesize'
+  | 'discover'
+  | 'tool-call'
+  | 'tool-result';
+
+export type ThoughtPhaseStatus = 'pending' | 'active' | 'done' | 'error';
+
+export interface ThoughtPhase {
+  id: string;
+  type: ThoughtPhaseType;
+  label: string;
+  detail?: string;
+  status: ThoughtPhaseStatus;
+  timestamp: number;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
   usage?: TokenUsage;
+  /** Agentic thought trace — populated from Tauri events during processing. */
+  phases?: ThoughtPhase[];
 }
 
 export interface ChatState {
@@ -64,6 +87,38 @@ function createChatStore() {
     }
   }
 
+  /**
+   * Add or update a thought phase on a message.
+   * If a phase with the same `phaseId` already exists, it is replaced.
+   * Otherwise the phase is appended.
+   */
+  function upsertPhase(msgId: string, phase: ThoughtPhase): void {
+    setState('messages', (msg) => msg.id === msgId, (msg) => {
+      const existing = msg.phases ?? [];
+      const idx = existing.findIndex((p) => p.id === phase.id);
+      const next = idx >= 0
+        ? existing.map((p, i) => (i === idx ? phase : p))
+        : [...existing, phase];
+      return { ...msg, phases: next };
+    });
+  }
+
+  /**
+   * Mark all active phases on a message as 'done' (called when the agent
+   * emits its final response).
+   */
+  function finalizePhases(msgId: string): void {
+    setState('messages', (msg) => msg.id === msgId, (msg) => {
+      if (!msg.phases) return msg;
+      return {
+        ...msg,
+        phases: msg.phases.map((p) =>
+          p.status === 'active' ? { ...p, status: 'done' as ThoughtPhaseStatus } : p
+        ),
+      };
+    });
+  }
+
   function clearMessages(): void {
     setState('messages', []);
   }
@@ -84,6 +139,8 @@ function createChatStore() {
     },
     addMessage,
     updateMessage,
+    upsertPhase,
+    finalizePhases,
     clearMessages,
     restoreMessages,
   };

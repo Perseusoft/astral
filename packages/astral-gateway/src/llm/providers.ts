@@ -6,10 +6,37 @@
  * or times out, the chain moves on to the next. A short in-memory
  * circuit breaker prevents hammering providers that are currently hot.
  *
- * All providers expose the OpenAI-compatible /chat/completions shape,
- * so tool_calls / function-calling work uniformly across Gemini,
- * NVIDIA NIM, Anthropic (via OpenAI shim), etc.
+ * SDK-backed providers (gemini, anthropic, openai, groq, cerebras, mistral,
+ * deepseek-direct, xai, openrouter) use the Vercel AI SDK generateText().
+ * Raw-fetch providers (nvidia aliases, ollama, legacy) use the OpenAI-compat
+ * /chat/completions endpoint directly — both are mapped to OpenAI shape so
+ * agent.ts is untouched.
+ *
+ * Legal constraint: NVIDIA NIM free tier forbids serving end-users. The nvidia
+ * aliases (qwen, llama, gptoss, nemotron, deepseek) are kept in the code for
+ * operators who have accepted NIM's commercial ToS, but they MUST NOT appear
+ * in the production default chain.
  */
+
+import {
+  generateText,
+  dynamicTool,
+  jsonSchema,
+  type LanguageModel,
+  type ModelMessage,
+  type ToolChoice,
+  type DynamicToolCall,
+  type ToolSet,
+} from "ai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI } from "@ai-sdk/openai";
+import { createGroq } from "@ai-sdk/groq";
+import { createCerebras } from "@ai-sdk/cerebras";
+import { createMistral } from "@ai-sdk/mistral";
+import { createDeepSeek } from "@ai-sdk/deepseek";
+import { createXai } from "@ai-sdk/xai";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 
 export interface ProviderConfig {
   /** Stable id (gemini, nvidia, anthropic, custom). Used in logs + response. */
@@ -22,9 +49,52 @@ export interface ProviderConfig {
   apiKey: string;
 }
 
+export interface OpenAIMessage {
+  role: string;
+  content: string | null;
+  tool_calls?: OpenAIToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface OpenAIToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export interface OpenAIToolDef {
+  type: "function";
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+export interface OpenAIRawResponse {
+  id?: string;
+  object?: string;
+  model?: string;
+  choices?: Array<{
+    message?: {
+      role?: string;
+      content?: string | null;
+      tool_calls?: OpenAIToolCall[];
+    };
+    finish_reason?: string;
+    index?: number;
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+}
+
 export interface ChatCompletionRequest {
-  messages: any[];
-  tools?: any[];
+  messages: OpenAIMessage[];
+  tools?: OpenAIToolDef[];
   max_tokens?: number;
   temperature?: number;
   stream?: boolean;
@@ -33,15 +103,13 @@ export interface ChatCompletionRequest {
   /**
    * Force the model to call at least one tool ("required") instead of
    * leaving it to the model's discretion ("auto", default).
-   * Used when the user's message has a clear data intent so smaller
-   * models can't silently skip tool use on multi-turn conversations.
    */
-  tool_choice?: "auto" | "required" | "none";
+  tool_choice?: "auto" | "required" | "none" | { type: "function"; function: { name: string } };
 }
 
 export interface ChatCompletionResult {
   /** Raw OpenAI-compatible response body. */
-  raw: any;
+  raw: OpenAIRawResponse;
   /** Which provider actually served the request. */
   provider: string;
   /** Which model string came back from the provider. */
@@ -52,13 +120,6 @@ export interface ChatCompletionResult {
  * Provider chain parsing
  * ──────────────────────────────────────────────────────────────────── */
 
-/**
- * Public-facing aliases. Keep internal ids server-side and expose neutral
- * labels to clients (UI dropdowns, network tab, response payloads).
- * Most providers are exposed by their actual model family (qwen, llama,
- * gemini) — no alias needed. Aliases are only used when we want to hide
- * the upstream vendor (e.g. a direct "nvidia" provider).
- */
 const PUBLIC_ALIAS: Record<string, string> = {};
 
 function toPublicId(id: string): string {
@@ -71,9 +132,9 @@ function fromPublicId(publicId: string): string {
 }
 
 /**
- * NVIDIA NIM model aliases — all share one API key + endpoint, but expose
- * distinct ids to the frontend so users can pick their preferred model
- * without us needing five separate env keys.
+ * NVIDIA NIM model aliases — all share one API key + endpoint.
+ * Legal note: NIM free tier forbids serving end-users. These IDs must
+ * NEVER appear in the production default chain.
  */
 const NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1";
 const NVIDIA_MODELS: Record<string, string> = {
@@ -84,7 +145,13 @@ const NVIDIA_MODELS: Record<string, string> = {
   deepseek: "deepseek-ai/deepseek-v3.1",
 };
 
-/** Built-in defaults for non-NVIDIA providers. Overridden by env. */
+/** Providers handled by the AI SDK (cloud, key-authenticated). */
+const SDK_PROVIDERS = new Set([
+  "gemini", "anthropic", "openai", "groq", "cerebras",
+  "mistral", "deepseek-direct", "xai", "openrouter",
+]);
+
+/** Built-in defaults for all providers. Overridden by env. */
 const PROVIDER_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
   gemini: {
     endpoint: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -106,21 +173,33 @@ const PROVIDER_DEFAULTS: Record<string, { endpoint: string; model: string }> = {
     endpoint: "http://localhost:11434/v1",
     model: "gemma4",
   },
+  cerebras: {
+    endpoint: "https://api.cerebras.ai/v1",
+    model: "llama-3.3-70b",
+  },
+  mistral: {
+    endpoint: "https://api.mistral.ai/v1",
+    model: "mistral-small-latest",
+  },
+  "deepseek-direct": {
+    endpoint: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+  },
+  xai: {
+    endpoint: "https://api.x.ai/v1",
+    model: "grok-3-mini",
+  },
+  openrouter: {
+    endpoint: "https://openrouter.ai/api/v1",
+    model: "meta-llama/llama-3.3-70b-instruct",
+  },
 };
 
 function envUpper(id: string): string {
   return id.toUpperCase().replace(/[^A-Z0-9]/g, "_");
 }
 
-/**
- * Load a single provider's config from env, returning null if disabled.
- *
- * NVIDIA-hosted models (qwen, llama, gptoss, nemotron, deepseek) all resolve
- * to a single NVIDIA key/endpoint but keep distinct ids so the frontend can
- * list them as separate choices. Every other provider has its own key.
- */
 function loadProvider(id: string): ProviderConfig | null {
-  // NVIDIA-hosted model? Single key + endpoint, per-id model override optional.
   if (NVIDIA_MODELS[id]) {
     const apiKey = process.env.LLM_NVIDIA_API_KEY ?? "";
     if (!apiKey) return null;
@@ -129,21 +208,18 @@ function loadProvider(id: string): ProviderConfig | null {
     return { id, endpoint, model, apiKey };
   }
 
-  // Non-NVIDIA provider — requires its own LLM_<ID>_API_KEY.
-  // Exception: Ollama runs locally without an API key.
   const prefix = `LLM_${envUpper(id)}_`;
   const apiKey = process.env[`${prefix}API_KEY`] ?? "";
-
   const defaults = PROVIDER_DEFAULTS[id] ?? { endpoint: "", model: "" };
   const endpoint = process.env[`${prefix}ENDPOINT`] ?? defaults.endpoint;
   const model = process.env[`${prefix}MODEL`] ?? defaults.model;
 
-  // Ollama: no API key needed — just check that endpoint is reachable
   if (id === "ollama") {
     const ollamaEndpoint = endpoint || "http://localhost:11434/v1";
     const ollamaModel = model || "gemma4:27b";
-    // Enable if OLLAMA_ENABLED=true or if ollama is in the provider chain
-    const enabled = process.env.OLLAMA_ENABLED === "true" || process.env.LLM_PROVIDER_CHAIN?.includes("ollama");
+    const enabled =
+      process.env.OLLAMA_ENABLED === "true" ||
+      process.env.LLM_PROVIDER_CHAIN?.includes("ollama");
     if (!enabled) return null;
     return { id: "ollama", endpoint: ollamaEndpoint, model: ollamaModel, apiKey: "ollama" };
   }
@@ -156,14 +232,14 @@ function loadProvider(id: string): ProviderConfig | null {
 
 /** Parse LLM_PROVIDER_CHAIN into an ordered list of available providers. */
 export function loadProviderChain(): ProviderConfig[] {
-  const raw = process.env.LLM_PROVIDER_CHAIN ?? "";
+  const raw = process.env.LLM_PROVIDER_CHAIN
+    ?? (process.env.NODE_ENV === "production" ? "groq,cerebras,gemini,ollama" : "");
+
   const ids = raw
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-  // Back-compat: if no chain is defined, synthesise a single provider from
-  // the legacy GATEWAY_LLM_* vars so existing deploys keep working.
   if (ids.length === 0) {
     const legacyKey = process.env.GATEWAY_LLM_API_KEY ?? "";
     if (!legacyKey) return [];
@@ -182,13 +258,188 @@ export function loadProviderChain(): ProviderConfig[] {
   for (const id of ids) {
     const p = loadProvider(id);
     if (p) chain.push(p);
-    else if (id !== "ollama") console.warn(`[providers] "${id}" listed in LLM_PROVIDER_CHAIN but missing LLM_${envUpper(id)}_API_KEY — skipped`);
+    else if (id !== "ollama")
+      console.warn(
+        `[providers] "${id}" listed in LLM_PROVIDER_CHAIN but missing LLM_${envUpper(id)}_API_KEY — skipped`
+      );
   }
   return chain;
 }
 
 /* ────────────────────────────────────────────────────────────────────
- * Circuit breaker — cooldown providers that just failed hard
+ * AI SDK model factory
+ * ──────────────────────────────────────────────────────────────────── */
+
+function buildSdkModel(cfg: ProviderConfig): LanguageModel | null {
+  switch (cfg.id) {
+    case "gemini":
+      return createGoogleGenerativeAI({ apiKey: cfg.apiKey })(cfg.model);
+    case "anthropic":
+      return createAnthropic({ apiKey: cfg.apiKey })(cfg.model);
+    case "openai":
+      return createOpenAI({ apiKey: cfg.apiKey })(cfg.model);
+    case "groq":
+      return createGroq({ apiKey: cfg.apiKey })(cfg.model);
+    case "cerebras":
+      return createCerebras({ apiKey: cfg.apiKey })(cfg.model);
+    case "mistral":
+      return createMistral({ apiKey: cfg.apiKey })(cfg.model);
+    case "deepseek-direct":
+      return createDeepSeek({ apiKey: cfg.apiKey })(cfg.model);
+    case "xai":
+      return createXai({ apiKey: cfg.apiKey })(cfg.model);
+    case "openrouter":
+      return createOpenRouter({ apiKey: cfg.apiKey })(cfg.model);
+    default:
+      return null;
+  }
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * Message conversion: OpenAI → AI SDK ModelMessage[]
+ * ──────────────────────────────────────────────────────────────────── */
+
+function toModelMessages(messages: OpenAIMessage[]): ModelMessage[] {
+  const out: ModelMessage[] = [];
+  for (const m of messages) {
+    if (m.role === "system") {
+      out.push({ role: "system", content: m.content ?? "" });
+      continue;
+    }
+    if (m.role === "tool") {
+      out.push({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result" as const,
+            toolCallId: m.tool_call_id ?? "",
+            toolName: m.name ?? "",
+            output: { type: "text" as const, value: m.content ?? "" },
+          },
+        ],
+      });
+      continue;
+    }
+    if (m.role === "assistant") {
+      if (m.tool_calls && m.tool_calls.length > 0) {
+        out.push({
+          role: "assistant",
+          content: [
+            ...(m.content ? [{ type: "text" as const, text: m.content }] : []),
+            ...m.tool_calls.map((tc) => ({
+              type: "tool-call" as const,
+              toolCallId: tc.id,
+              toolName: tc.function.name,
+              input:
+                typeof tc.function.arguments === "string"
+                  ? JSON.parse(tc.function.arguments)
+                  : tc.function.arguments,
+            })),
+          ],
+        });
+      } else {
+        out.push({ role: "assistant", content: m.content ?? "" });
+      }
+      continue;
+    }
+    out.push({ role: "user", content: m.content ?? "" });
+  }
+  return out;
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * Tool conversion: OpenAI defs → AI SDK dynamic tools
+ * ──────────────────────────────────────────────────────────────────── */
+
+type SdkToolSet = ToolSet;
+
+function toSdkTools(tools: OpenAIToolDef[]): SdkToolSet {
+  const out: SdkToolSet = {};
+  for (const t of tools) {
+    out[t.function.name] = dynamicTool({
+      description: t.function.description,
+      inputSchema: jsonSchema(
+        (t.function.parameters ?? { type: "object", properties: {} }) as Parameters<typeof jsonSchema>[0]
+      ),
+      // Agent never executes tools server-side; the executor.ts handles it.
+      execute: async (_input: unknown) => _input,
+    });
+  }
+  return out;
+}
+
+function toSdkToolChoice(
+  choice: ChatCompletionRequest["tool_choice"],
+  tools: SdkToolSet
+): ToolChoice<SdkToolSet> {
+  if (!choice || choice === "auto") return "auto";
+  if (choice === "required") return "required";
+  if (choice === "none") return "none";
+  const name = choice.function.name;
+  if (name in tools) return { type: "tool", toolName: name };
+  return "auto";
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * SDK call → OpenAI-shape response
+ * ──────────────────────────────────────────────────────────────────── */
+
+async function callSdkProvider(
+  model: LanguageModel,
+  req: ChatCompletionRequest,
+  providerModel: string
+): Promise<OpenAIRawResponse> {
+  const sdkTools = req.tools && req.tools.length > 0 ? toSdkTools(req.tools) : undefined;
+  const sdkToolChoice =
+    sdkTools && req.tool_choice
+      ? toSdkToolChoice(req.tool_choice, sdkTools)
+      : undefined;
+
+  const result = await generateText({
+    model,
+    messages: toModelMessages(req.messages),
+    maxOutputTokens: req.max_tokens,
+    temperature: req.temperature ?? 0.3,
+    ...(sdkTools ? { tools: sdkTools } : {}),
+    ...(sdkToolChoice ? { toolChoice: sdkToolChoice } : {}),
+  });
+
+  const toolCalls: OpenAIToolCall[] = result.dynamicToolCalls.map(
+    (tc: DynamicToolCall, i: number) => ({
+      id: tc.toolCallId ?? `call_${i}`,
+      type: "function" as const,
+      function: {
+        name: tc.toolName,
+        arguments: JSON.stringify(tc.input),
+      },
+    })
+  );
+
+  const hasToolCalls = toolCalls.length > 0;
+
+  return {
+    model: providerModel,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: result.text || null,
+          ...(hasToolCalls ? { tool_calls: toolCalls } : {}),
+        },
+        finish_reason: hasToolCalls ? "tool_calls" : (result.finishReason ?? "stop"),
+      },
+    ],
+    usage: {
+      prompt_tokens: result.usage?.inputTokens ?? 0,
+      completion_tokens: result.usage?.outputTokens ?? 0,
+      total_tokens: (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0),
+    },
+  };
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * Circuit breaker
  * ──────────────────────────────────────────────────────────────────── */
 
 const COOLDOWN_MS = 60_000;
@@ -213,29 +464,24 @@ function markCooldown(id: string, reason: string) {
  * Error classification
  * ──────────────────────────────────────────────────────────────────── */
 
-/** True if the error/response means "try the next provider". */
 function shouldFallover(status: number, bodyText: string): boolean {
-  if (status === 429) return true; // rate limit / quota
-  if (status === 402) return true; // payment required
+  if (status === 429) return true;
+  if (status === 402) return true;
   if (status === 403 && /quota|exceed|limit/i.test(bodyText)) return true;
-  if (status >= 500) return true; // server errors
+  if (status >= 500) return true;
   if (status === 401 && /quota|exceed/i.test(bodyText)) return true;
   return false;
 }
 
 /* ────────────────────────────────────────────────────────────────────
- * Core call with fallback
+ * Raw-fetch path (nvidia aliases, ollama, legacy)
  * ──────────────────────────────────────────────────────────────────── */
 
-export interface CallOptions {
-  /** Per-request timeout in ms (default 30s). */
-  timeoutMs?: number;
-  /** Force-use a single provider by id (for /v1/llm direct calls). */
-  forceProvider?: string;
-}
-
-function buildBody(provider: ProviderConfig, req: ChatCompletionRequest) {
-  const body: any = {
+function buildRawBody(
+  provider: ProviderConfig,
+  req: ChatCompletionRequest
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
     model: req.model ?? provider.model,
     messages: req.messages,
     max_tokens: req.max_tokens,
@@ -250,71 +496,103 @@ function buildBody(provider: ProviderConfig, req: ChatCompletionRequest) {
   return body;
 }
 
+async function callRawFetch(
+  provider: ProviderConfig,
+  req: ChatCompletionRequest,
+  signal: AbortSignal
+): Promise<OpenAIRawResponse> {
+  const res = await fetch(`${provider.endpoint}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(provider.apiKey && provider.apiKey !== "ollama"
+        ? { Authorization: `Bearer ${provider.apiKey}` }
+        : {}),
+    },
+    body: JSON.stringify(buildRawBody(provider, req)),
+    signal,
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw Object.assign(
+      new Error(`[${provider.id}] ${res.status}: ${text.slice(0, 300)}`),
+      { status: res.status, bodyText: text }
+    );
+  }
+
+  return res.json() as Promise<OpenAIRawResponse>;
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * Core call with fallback
+ * ──────────────────────────────────────────────────────────────────── */
+
+export interface CallOptions {
+  /** Per-request timeout in ms (default 30s). */
+  timeoutMs?: number;
+  /** Force-use a single provider by id (for /v1/llm direct calls). */
+  forceProvider?: string;
+}
+
 /**
  * Non-streaming chat completion with provider fallback.
- * Returns the raw OpenAI-compatible body + which provider served it.
+ * SDK-backed providers go through generateText(); raw-fetch providers
+ * (nvidia aliases, ollama) use the OpenAI-compat endpoint directly.
+ * Response is always mapped to OpenAI shape so agent.ts is unchanged.
  */
 export async function callChatCompletion(
   chain: ProviderConfig[],
-  req: ChatCompletionRequest & { model?: string },
+  req: ChatCompletionRequest,
   opts: CallOptions = {}
 ): Promise<ChatCompletionResult> {
   if (chain.length === 0) {
-    throw Object.assign(new Error("No LLM providers configured. Set LLM_PROVIDER_CHAIN + LLM_<ID>_API_KEY."), { status: 500 });
+    throw Object.assign(
+      new Error("No LLM providers configured. Set LLM_PROVIDER_CHAIN + LLM_<ID>_API_KEY."),
+      { status: 500 }
+    );
   }
 
   const defaultTimeout = opts.timeoutMs ?? 30_000;
-  // Resolve public alias (e.g. "turbo") back to the internal id ("nvidia").
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
   const candidates = resolvedForce
     ? chain.filter((p) => p.id === resolvedForce)
     : chain;
 
   if (candidates.length === 0) {
-    throw Object.assign(new Error(`Provider "${opts.forceProvider}" not configured`), { status: 400 });
+    throw Object.assign(
+      new Error(`Provider "${opts.forceProvider}" not configured`),
+      { status: 400 }
+    );
   }
 
   let lastError: Error | null = null;
 
   for (const provider of candidates) {
-    if (isInCooldown(provider.id) && !opts.forceProvider) {
-      continue;
-    }
+    if (isInCooldown(provider.id) && !opts.forceProvider) continue;
 
-    // Ollama on CPU needs more time than cloud providers
-    const timeoutMs = provider.id === "ollama" ? Math.max(defaultTimeout, 90_000) : defaultTimeout;
+    const timeoutMs =
+      provider.id === "ollama" ? Math.max(defaultTimeout, 90_000) : defaultTimeout;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const res = await fetch(`${provider.endpoint}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
-        },
-        body: JSON.stringify(buildBody(provider, req)),
-        signal: controller.signal,
-      });
+      const useRawFetch = !SDK_PROVIDERS.has(provider.id);
+      let raw: OpenAIRawResponse;
 
-      if (!res.ok) {
-        const text = await res.text();
-        if (shouldFallover(res.status, text)) {
-          markCooldown(provider.id, `HTTP ${res.status}`);
-          lastError = new Error(`[${provider.id}] ${res.status}: ${text.slice(0, 200)}`);
-          continue;
+      if (useRawFetch) {
+        raw = await callRawFetch(provider, req, controller.signal);
+      } else {
+        const sdkModel = buildSdkModel(provider);
+        if (!sdkModel) {
+          raw = await callRawFetch(provider, req, controller.signal);
+        } else {
+          raw = await callSdkProvider(sdkModel, req, provider.model);
         }
-        // Non-falloverable error (4xx bad request, etc.) — surface immediately
-        throw Object.assign(new Error(`[${provider.id}] ${res.status}: ${text.slice(0, 300)}`), {
-          status: res.status,
-        });
       }
 
-      const raw = (await res.json()) as any;
-      const realModel = raw.model ?? provider.model;
-
-      // When the provider is aliased, return the alias as the model string
-      // too — hides raw model names like "qwen/..." from the network tab.
+      clearTimeout(timer);
+      const realModel = (raw.model ?? provider.model) as string;
       const publicId = toPublicId(provider.id);
       const isAliased = publicId !== provider.id;
 
@@ -323,16 +601,26 @@ export async function callChatCompletion(
         provider: publicId,
         model: isAliased ? publicId : realModel,
       };
-    } catch (err: any) {
-      if (err.status && err.status < 500 && err.status !== 429) throw err;
-      if (err.name === "AbortError") {
-        markCooldown(provider.id, "timeout");
-      }
-      lastError = err;
-      console.warn(`[providers] "${provider.id}" failed:`, err.message);
-      continue;
-    } finally {
+    } catch (err: unknown) {
       clearTimeout(timer);
+      const e = err as Error & { status?: number; bodyText?: string };
+
+      if (e.status && e.status < 500 && e.status !== 429) throw e;
+
+      if (e.name === "AbortError") {
+        markCooldown(provider.id, "timeout");
+      } else if (e.status && shouldFallover(e.status, e.bodyText ?? "")) {
+        markCooldown(provider.id, `HTTP ${e.status}`);
+      } else if (!e.status) {
+        const msg = e.message ?? "";
+        if (/rate.?limit|quota|429|503/i.test(msg)) {
+          markCooldown(provider.id, "sdk rate-limit");
+        }
+      }
+
+      lastError = e;
+      console.warn(`[providers] "${provider.id}" failed:`, e.message);
+      continue;
     }
   }
 
@@ -345,12 +633,12 @@ export async function callChatCompletion(
 }
 
 /**
- * Streaming chat completion with provider fallback on *pre-stream* errors only.
+ * Streaming chat completion stays on raw-fetch (SSE).
  * Once the stream starts, mid-stream failures cannot be recovered transparently.
  */
 export async function callChatCompletionStream(
   chain: ProviderConfig[],
-  req: ChatCompletionRequest & { model?: string },
+  req: ChatCompletionRequest,
   opts: CallOptions = {}
 ): Promise<{ stream: ReadableStream<Uint8Array>; provider: string; model: string }> {
   if (chain.length === 0) {
@@ -368,7 +656,10 @@ export async function callChatCompletionStream(
   for (const provider of candidates) {
     if (isInCooldown(provider.id) && !resolvedForce) continue;
 
-    const timeoutMs = provider.id === "ollama" ? Math.max(defaultStreamTimeout, 90_000) : defaultStreamTimeout;
+    const timeoutMs =
+      provider.id === "ollama"
+        ? Math.max(defaultStreamTimeout, 90_000)
+        : defaultStreamTimeout;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -377,9 +668,11 @@ export async function callChatCompletionStream(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {}),
+          ...(provider.apiKey && provider.apiKey !== "ollama"
+            ? { Authorization: `Bearer ${provider.apiKey}` }
+            : {}),
         },
-        body: JSON.stringify(buildBody(provider, { ...req, stream: true })),
+        body: JSON.stringify(buildRawBody(provider, { ...req, stream: true })),
         signal: controller.signal,
       });
 
@@ -392,9 +685,10 @@ export async function callChatCompletionStream(
           continue;
         }
         clearTimeout(timer);
-        throw Object.assign(new Error(`[${provider.id}] ${res.status}: ${text.slice(0, 300)}`), {
-          status: res.status,
-        });
+        throw Object.assign(
+          new Error(`[${provider.id}] ${res.status}: ${text.slice(0, 300)}`),
+          { status: res.status }
+        );
       }
 
       if (!res.body) {
@@ -402,16 +696,20 @@ export async function callChatCompletionStream(
         throw new Error(`[${provider.id}] no response body for stream`);
       }
 
-      // Timeout cleared only on error; the stream manages its own lifecycle.
       clearTimeout(timer);
       const publicId = toPublicId(provider.id);
       const isAliased = publicId !== provider.id;
-      return { stream: res.body, provider: publicId, model: isAliased ? publicId : provider.model };
-    } catch (err: any) {
+      return {
+        stream: res.body,
+        provider: publicId,
+        model: isAliased ? publicId : provider.model,
+      };
+    } catch (err: unknown) {
       clearTimeout(timer);
-      if (err.status && err.status < 500 && err.status !== 429) throw err;
-      if (err.name === "AbortError") markCooldown(provider.id, "timeout");
-      lastError = err;
+      const e = err as Error & { status?: number };
+      if (e.status && e.status < 500 && e.status !== 429) throw e;
+      if (e.name === "AbortError") markCooldown(provider.id, "timeout");
+      lastError = e;
       continue;
     }
   }
@@ -435,14 +733,9 @@ export function describeChain(chain: ProviderConfig[]) {
   }));
 }
 
-/**
- * Public chain description for UI dropdowns.
- * Emits the aliased id plus a cooldown flag so the client can show an
- * "out of quota — retry later" badge without seeing raw upstream errors.
- */
 export function describeChainPublic(chain: ProviderConfig[]) {
   return chain
-    .filter((p) => p.id !== "ollama") // Ollama is an internal fallback, not a user-selectable provider
+    .filter((p) => p.id !== "ollama")
     .map((p) => {
       const until = cooldownUntil.get(p.id);
       const inCooldown = !!until && until > Date.now();
@@ -454,11 +747,6 @@ export function describeChainPublic(chain: ProviderConfig[]) {
     });
 }
 
-/**
- * Best-guess of which provider will serve the next request.
- * Used by callers (agent, chat proxy) to pick the right system prompt
- * before building the conversation. Resolves alias → internal id.
- */
 export function expectedProviderId(
   chain: ProviderConfig[],
   forceProvider?: string

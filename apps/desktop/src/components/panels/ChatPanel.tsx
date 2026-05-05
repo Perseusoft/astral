@@ -1,10 +1,11 @@
 import { type Component, For, Show, createEffect, createSignal, onMount, onCleanup } from 'solid-js';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { chatStore } from '../../store/chat';
+import { chatStore, type ThoughtPhase, type ThoughtPhaseStatus } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
 import { EXAMPLE_QUERIES } from '../../lib/example-queries';
+import ThoughtTrace from '../chat/ThoughtTrace';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -14,6 +15,50 @@ interface Props {
 const ChatPanel: Component<Props> = (props) => {
   const [streaming, setStreaming] = createSignal(false);
   const [streamMsgId, setStreamMsgId] = createSignal<string | null>(null);
+
+  // ── Thought-trace helpers ─────────────────────────────────────────────────
+  /** Counter so each phase within a message gets a stable unique id. */
+  let phaseSeq = 0;
+
+  function makePhaseId(type: ThoughtPhase['type']): string {
+    return `${type}-${++phaseSeq}`;
+  }
+
+  /** Push a new active phase (or replace one by id) on the current streaming message. */
+  function pushPhase(
+    type: ThoughtPhase['type'],
+    label: string,
+    detail?: string,
+    status: ThoughtPhaseStatus = 'active',
+    phaseId?: string,
+  ): string {
+    const id = streamMsgId();
+    if (!id) return phaseId ?? makePhaseId(type);
+    const phase: ThoughtPhase = {
+      id: phaseId ?? makePhaseId(type),
+      type,
+      label,
+      detail,
+      status,
+      timestamp: Date.now(),
+    };
+    chatStore.upsertPhase(id, phase);
+    return phase.id;
+  }
+
+  /**
+   * Resolve a phase while preserving its original label/type.
+   * We look up the existing phase from the store before overwriting.
+   */
+  function resolvePhaseFull(phaseId: string): void {
+    const id = streamMsgId();
+    if (!id) return;
+    const msg = chatStore.messages.find((m) => m.id === id);
+    const existing = msg?.phases?.find((p) => p.id === phaseId);
+    if (existing) {
+      chatStore.upsertPhase(id, { ...existing, status: 'done' });
+    }
+  }
 
   /** Desktop resize handle: drag the left edge to widen/narrow the sidebar. */
   const WIDTH_KEY = 'astral:chat-width';
@@ -113,6 +158,8 @@ const ChatPanel: Component<Props> = (props) => {
 
         // If current message already has real content and the new response is generic, skip it
         if (!isPlaceholder && isGeneric) {
+          // Finalize thought trace even when skipping the text update
+          chatStore.finalizePhases(targetId);
           setStreaming(false); setStreamMsgId(null); agentStatus.setIdle();
           return;
         }
@@ -129,11 +176,19 @@ const ChatPanel: Component<Props> = (props) => {
           result_count: pu.result_count,
         } : undefined;
         chatStore.updateMessage(targetId, e.payload.text, usage);
+
+        // Synthesize phase: mark done and collapse trace
+        pushPhase('synthesize', 'Synthesizing response', undefined, 'done');
+        chatStore.finalizePhases(targetId);
       }
       setStreaming(false); setStreamMsgId(null);
       agentStatus.setIdle();
     });
     unlisteners.push(u2);
+
+    // Track active fetch/discover phase ids so we can resolve them on action_result
+    let activeFetchPhaseId: string | null = null;
+    let activeDiscoverPhaseId: string | null = null;
 
     const u3 = await listen<{ results: any[] }>('agent:action_result', (e) => {
       if (e.payload.results) {
@@ -150,6 +205,21 @@ const ChatPanel: Component<Props> = (props) => {
             totalItems += Array.isArray(items) ? items.length : 1;
           }
         }
+
+        // Resolve active thought-trace phases
+        if (activeFetchPhaseId) {
+          resolvePhaseFull(activeFetchPhaseId);
+          activeFetchPhaseId = null;
+        }
+        if (activeDiscoverPhaseId) {
+          resolvePhaseFull(activeDiscoverPhaseId);
+          activeDiscoverPhaseId = null;
+        }
+        // Mark a parse phase as done — data is processed
+        if (services.length > 0) {
+          pushPhase('parse', `Parsed ${totalItems} item${totalItems !== 1 ? 's' : ''}`, services.join(', '), 'done');
+        }
+
         // Update chat with a friendly summary — find target message
         const id = streamMsgId()
           ?? chatStore.messages.filter(m => m.role === 'assistant').pop()?.id;
@@ -191,6 +261,7 @@ const ChatPanel: Component<Props> = (props) => {
           };
 
           chatStore.updateMessage(id, summary, usage);
+          chatStore.finalizePhases(id);
           setStreaming(false);
           setStreamMsgId(null);
           agentStatus.setIdle();
@@ -203,7 +274,22 @@ const ChatPanel: Component<Props> = (props) => {
       agentStatus.setFetching();
       const svcs = e.payload.services.join(', ');
       const id = streamMsgId();
-      if (id) chatStore.updateMessage(id, `Searching ${svcs} for "${e.payload.query}"...`);
+      if (id) {
+        // Resolve the seed "identify" phase now that we know what to fetch
+        const msg = chatStore.messages.find((m) => m.id === id);
+        const identifyPhase = msg?.phases?.find((p) => p.id === `identify-${id}`);
+        if (identifyPhase) {
+          chatStore.upsertPhase(id, { ...identifyPhase, status: 'done' });
+        }
+        // Keep the placeholder message empty — thought trace shows status
+        chatStore.updateMessage(id, '');
+        activeFetchPhaseId = pushPhase(
+          'fetch',
+          `Searching ${svcs}`,
+          `"${e.payload.query}"`,
+          'active',
+        );
+      }
     });
     unlisteners.push(u5);
 
@@ -212,20 +298,47 @@ const ChatPanel: Component<Props> = (props) => {
       const { status: dStatus, domains, count } = e.payload;
       if (dStatus === 'searching') {
         agentStatus.setDiscovering();
-        if (id) chatStore.updateMessage(id, `No connected services matched. Discovering UADP services...`);
+        if (id) {
+          chatStore.updateMessage(id, '');
+          activeDiscoverPhaseId = pushPhase('discover', 'Discovering UADP services', undefined, 'active');
+        }
       } else if (dStatus === 'probing' && domains) {
         agentStatus.setDiscovering(domains);
-        if (id) chatStore.updateMessage(id, `Probing ${domains.slice(0, 3).join(', ')} for UADP...`);
+        if (id) {
+          // Update existing discover phase detail
+          const domainStr = domains.slice(0, 3).join(', ');
+          activeDiscoverPhaseId = pushPhase(
+            'discover',
+            'Probing services',
+            domainStr,
+            'active',
+            activeDiscoverPhaseId ?? undefined,
+          );
+        }
       } else if (dStatus === 'found' && count) {
         agentStatus.setFetching();
-        if (id) chatStore.updateMessage(id, `Discovered ${count} new UADP service${count > 1 ? 's' : ''}! Fetching data...`);
+        if (activeDiscoverPhaseId) {
+          resolvePhaseFull(activeDiscoverPhaseId);
+          activeDiscoverPhaseId = null;
+        }
+        pushPhase('discover', `Found ${count} UADP service${count > 1 ? 's' : ''}`, undefined, 'done');
       } else if (dStatus === 'none_found') {
-        if (id) chatStore.updateMessage(id, '');
+        if (activeDiscoverPhaseId) {
+          resolvePhaseFull(activeDiscoverPhaseId);
+          activeDiscoverPhaseId = null;
+        }
       }
     });
     unlisteners.push(u6);
 
     const u4 = await listen<string>('agent:error', (e) => {
+      // Mark any active phases as error
+      const id = streamMsgId();
+      if (id) {
+        chatStore.finalizePhases(id);
+        // Replace last active phase with error indicator
+        pushPhase('fetch', 'Error', e.payload, 'error');
+      }
       chatStore.addMessage('assistant', `Error: ${e.payload}`);
       setStreaming(false); setStreamMsgId(null);
     });
@@ -269,6 +382,15 @@ const ChatPanel: Component<Props> = (props) => {
     if (last && last.role === 'assistant' && last.content === '') {
       setStreamMsgId(last.id);
       setStreaming(true);
+      // Seed the thought trace with an "identify" phase so the user immediately
+      // sees that the agent is working — even before the first Tauri event fires.
+      chatStore.upsertPhase(last.id, {
+        id: `identify-${last.id}`,
+        type: 'identify',
+        label: 'Identifying intent',
+        status: 'active',
+        timestamp: Date.now(),
+      });
     }
   });
 
@@ -461,6 +583,14 @@ const ChatPanel: Component<Props> = (props) => {
 
                   {/* Column wrapper: bubble + usage footer */}
                   <div style={{ display: 'flex', "flex-direction": 'column', "max-width": '85%' }}>
+                    {/* Thought trace — shown above bubble for assistant messages that have phases */}
+                    <Show when={!isUser && msg.phases && msg.phases.length > 0}>
+                      <ThoughtTrace
+                        phases={msg.phases!}
+                        allDone={msg.phases!.every((p) => p.status === 'done' || p.status === 'error')}
+                      />
+                    </Show>
+
                     <div
                       class={isStreaming() ? 'streaming-cursor' : ''}
                       style={{
@@ -488,8 +618,8 @@ const ChatPanel: Component<Props> = (props) => {
                       }}
                     >
                       {msg.content || ''}
-                      {/* Thinking/building indicator */}
-                      <Show when={isEmpty() && !isUser}>
+                      {/* Thinking/building indicator — only shown when there are no phases yet */}
+                      <Show when={isEmpty() && !isUser && (!msg.phases || msg.phases.length === 0)}>
                         <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
                           <div class="shimmer" style={{
                             width: '100%', height: '8px', "border-radius": '4px',

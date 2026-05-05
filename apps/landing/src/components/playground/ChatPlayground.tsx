@@ -14,11 +14,11 @@ interface Provider {
 const GATEWAY_URL = import.meta.env.PUBLIC_GATEWAY_URL ?? "https://astral-gateway.perseusoft.tech";
 
 const SUGGESTIONS = [
-  "What is UADP?",
-  "How do passkeys work in Astral?",
-  "What services are available?",
-  "What is the agent runtime?",
-  "How does autodiscovery work?",
+  "Show me my latest transactions",
+  "What's happening on my social feeds?",
+  "Plan my week from my calendar",
+  "Find a recipe with what's in my fridge",
+  "Summarize today's news in one paragraph",
 ];
 
 export default function ChatPlayground() {
@@ -194,7 +194,8 @@ export default function ChatPlayground() {
               <For each={SUGGESTIONS}>
                 {(q) => (
                   <button
-                    class="rounded-full border border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5 text-xs text-gray-400 transition hover:border-[#FF7A3D]/25 hover:text-[#FFB84D] hover:bg-[#FF7A3D]/5"
+                    class="rounded-full border border-white/[0.06] bg-white/[0.02] px-4 py-2.5 text-xs text-gray-400 transition hover:border-[#FF7A3D]/25 hover:text-[#FFB84D] hover:bg-[#FF7A3D]/5"
+                    style="min-height: 44px;"
                     onClick={() => send(q)}
                   >
                     {q}
@@ -202,6 +203,9 @@ export default function ChatPlayground() {
                 )}
               </For>
             </div>
+            <p class="mt-3 text-[10px] text-gray-600 leading-relaxed">
+              These are example prompts — the live playground currently answers questions about Astral &amp; UADP.
+            </p>
           </div>
         </Show>
 
@@ -236,12 +240,14 @@ export default function ChatPlayground() {
             onKeyDown={handleKeyDown}
             placeholder="Ask about Astral or UADP..."
             disabled={loading()}
-            class="flex-1 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-2.5 text-sm text-white placeholder-gray-500 outline-none transition focus:border-[#FF7A3D]/40 focus:ring-1 focus:ring-[#FF7A3D]/20 disabled:opacity-50"
+            class="flex-1 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-white placeholder-gray-500 outline-none transition focus:border-[#FF7A3D]/40 focus:ring-1 focus:ring-[#FF7A3D]/20 disabled:opacity-50"
+            style="min-height: 44px;"
           />
           <button
             onClick={() => send(input())}
             disabled={loading() || !input().trim()}
-            class="rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-5 py-2.5 text-sm font-semibold text-[#0a0a14] transition hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed"
+            class="rounded-xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-5 py-3 text-sm font-semibold text-[#0a0a14] transition hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed"
+            style="min-height: 44px; min-width: 44px;"
           >
             Send
           </button>

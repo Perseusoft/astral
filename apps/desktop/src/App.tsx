@@ -12,11 +12,12 @@ import { chatStore } from './store/chat';
 import { dataStore } from './store/data';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
+import { demoMode, hydrateDemoMode } from './store/demoMode';
 
 // Notification store — shared with Topbar
 export const [notifOpen, setNotifOpen] = createSignal(false);
 
-const NOTIFICATIONS = [
+const ALL_NOTIFICATIONS = [
   { iconPath: 'M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z M7 7h.01', title: 'New MacBook Pro M5 available', body: 'Market has new listings for the M5 Pro and M5 Max models.', time: '2m ago', color: '#f59e0b', unread: true },
   { iconPath: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z', title: 'Camila Ruiz sent a message', body: 'Hey, are we still meeting tomorrow?', time: '15m ago', color: '#3b82f6', unread: true },
   { iconPath: 'M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6', title: 'Payment received', body: 'Salary deposit of $45,000 MXN from TechStartup SA.', time: '1h ago', color: '#22c55e', unread: true },
@@ -24,6 +25,9 @@ const NOTIFICATIONS = [
   { iconPath: 'M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z', title: 'Order shipped', body: 'Your USB-C hub from Market is on its way.', time: '3h ago', color: '#f97316', unread: false },
   { iconPath: 'M9 18V5l12-2v13 M9 18c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3zm12-2c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3z', title: 'Weekly Discover playlist', body: 'Lyra created a new personalized playlist for you.', time: '5h ago', color: '#ec4899', unread: false },
 ];
+
+// Demo-gated notifications: only shown when demoMode is ON
+const NOTIFICATIONS = () => demoMode() ? ALL_NOTIFICATIONS : [];
 
 // Workspace sidebar toggle — exported so Topbar can access it
 export const [workspaceOpen, setWorkspaceOpen] = createSignal(false);
@@ -35,23 +39,26 @@ const App: Component = () => {
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {
+    // Reconcile demoMode from keychain (async — localStorage is the sync default)
+    hydrateDemoMode();
+
     // Restore chat
     const savedChat = loadSession<{ messages: any[] }>('chat');
     if (savedChat?.messages?.length) {
       chatStore.restoreMessages(savedChat.messages);
-      console.log(`[session] Restored ${savedChat.messages.length} chat messages`);
+      if (import.meta.env.DEV) console.log(`[session] Restored ${savedChat.messages.length} chat messages`);
     }
     // Restore workspace panels
     const savedWork = loadSession<{ panels: any[]; nextZ: number }>('workspace');
     if (savedWork?.panels?.length) {
       dataStore.restorePanels(savedWork.panels, savedWork.nextZ);
-      console.log(`[session] Restored ${savedWork.panels.length} panels`);
+      if (import.meta.env.DEV) console.log(`[session] Restored ${savedWork.panels.length} panels`);
     }
     // Restore notes/todos/clipboard
     const savedNotes = loadSession<{ items: any[] }>('notes');
     if (savedNotes?.items?.length) {
       notesStore.restore(savedNotes.items);
-      console.log(`[session] Restored ${savedNotes.items.length} notes/todos/clipboard items`);
+      if (import.meta.env.DEV) console.log(`[session] Restored ${savedNotes.items.length} notes/todos/clipboard items`);
     }
 
     // ── "Read in agentic mode" — transforms a web URL into uadp:article ──
@@ -62,7 +69,7 @@ const App: Component = () => {
     const handleReadAgentic = async (e: Event) => {
       const { url } = (e as CustomEvent).detail;
       if (!url) return;
-      console.log(`[agentic] Extracting article from ${url}`);
+      if (import.meta.env.DEV) console.log(`[agentic] Extracting article from ${url}`);
 
       const gw =
         (import.meta as any).env.VITE_GATEWAY_URL ||
@@ -76,9 +83,9 @@ const App: Component = () => {
         try {
           const { invoke } = await import('@tauri-apps/api/core');
           html = await invoke<string>('fetch_url', { url });
-          console.log(`[agentic] Local fetch OK (${(html.length / 1024).toFixed(0)} KB)`);
+          if (import.meta.env.DEV) console.log(`[agentic] Local fetch OK (${(html.length / 1024).toFixed(0)} KB)`);
         } catch (localErr) {
-          console.log(`[agentic] Local fetch unavailable, using gateway:`, (localErr as any)?.message);
+          if (import.meta.env.DEV) console.log(`[agentic] Local fetch unavailable, using gateway:`, (localErr as any)?.message);
         }
 
         // Step 2: send to gateway for Readability parsing
@@ -226,7 +233,7 @@ const App: Component = () => {
             </button>
           </div>
           <div style={{ flex: '1', overflow: 'auto', padding: '8px' }}>
-            <For each={NOTIFICATIONS}>{(n, i) => (
+            <For each={NOTIFICATIONS()}>{(n, i) => (
               <div class="animate-fade-up" style={{
                 "animation-delay": `${i() * 50}ms`,
                 padding: '12px', "margin-bottom": '4px', "border-radius": '12px',

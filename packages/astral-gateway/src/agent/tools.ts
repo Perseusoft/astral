@@ -147,14 +147,37 @@ function selectRelevantServices(latestUserText: string): Set<string> {
 }
 
 /**
+ * Tools that are safe to expose when the user has not enabled demo mode.
+ * These tools either operate on public data or require no user identity.
+ * All user-scoped services (social feed, banking, email, etc.) are excluded.
+ */
+export const PUBLIC_SAFE_TOOLS: ReadonlySet<string> = new Set([
+  "web_search",
+  "visualize",
+  "search_herald",
+  "search_market",
+  "search_stream",
+  "search_lyra",
+  "search_compass",
+  "search_flame",
+  "get_directions",
+]);
+
+/**
  * Build tool definitions for the LLM — search + action tools.
  * When `latestUserText` is provided (UADP mode), the search_* tool set is
  * trimmed to services whose keywords match the user's intent. This cuts
  * prompt tokens by ~60–70% compared to always shipping all 14 tool defs.
+ *
+ * When `demoMode` is false (the default), the returned list is further
+ * restricted to PUBLIC_SAFE_TOOLS — tools that do not touch user identity
+ * or fake account data. Pass `demoMode: true` only when the user has
+ * explicitly opted into demo mode in Settings.
  */
 export function buildTools(
   mode: "uadp" | "web" = "uadp",
-  latestUserText: string = ""
+  latestUserText: string = "",
+  demoMode: boolean = false
 ): ServiceTool[] {
   const allowedIds = selectRelevantServices(latestUserText);
 
@@ -254,8 +277,16 @@ export function buildTools(
     },
   ];
 
+  let tools: ServiceTool[];
   if (mode === "web") {
-    return [webSearchTool, visualizeTool, ...actionTools];
+    tools = [webSearchTool, visualizeTool, ...actionTools];
+  } else {
+    tools = [...searchTools, visualizeTool, ...actionTools];
   }
-  return [...searchTools, visualizeTool, ...actionTools];
+
+  if (!demoMode) {
+    tools = tools.filter((t) => PUBLIC_SAFE_TOOLS.has(t.function.name));
+  }
+
+  return tools;
 }

@@ -7,6 +7,9 @@ import { dataStore } from '../../store/data';
 import { welcomeStore } from '../../store/welcome';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { notifOpen, setNotifOpen } from '../../App';
+import { demoMode } from '../../store/demoMode';
+import ByokSettings from '../settings/ByokSettings';
+import GeneralSettings from '../settings/GeneralSettings';
 
 const GATEWAY_URL =
   (import.meta as any).env?.VITE_GATEWAY_URL ||
@@ -62,6 +65,7 @@ const Topbar: Component<Props> = (props) => {
   const [np, setNp] = createSignal<NowPlaying | null>(null);
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
   const [pickerOpen, setPickerOpen] = createSignal(false);
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
 
   const updateNp = () => setNp((window as any).__astral_now_playing || null);
 
@@ -101,14 +105,21 @@ const Topbar: Component<Props> = (props) => {
   };
 
   return (
-    <div style={{
-      height: '40px', "flex-shrink": '0',
-      display: 'flex', "align-items": 'center', "justify-content": 'space-between',
-      padding: '0 12px 0 12px',
-      background: isActive() ? 'rgba(255,122,61,0.03)' : 'var(--bg)',
-      "border-bottom": '1px solid var(--border-subtle)',
-      transition: 'background 0.3s ease',
-    }}>
+    <>
+    <div
+      data-tauri-drag-region
+      style={{
+        height: '40px', "flex-shrink": '0',
+        display: 'flex', "align-items": 'center',
+        padding: '0 12px 0 12px',
+        background: isActive() ? 'rgba(255,122,61,0.03)' : 'var(--bg)',
+        "border-bottom": '1px solid var(--border-subtle)',
+        transition: 'background 0.3s ease',
+      }}
+    >
+      {/* macOS traffic-lights spacer — keeps content clear of window controls (~78px) */}
+      <div style={{ width: '78px', "flex-shrink": '0' }} aria-hidden="true" />
+
       {/* Left: Workspace toggle + Logo + Orb + Status */}
       <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
         {/* Workspace sidebar toggle */}
@@ -224,10 +235,10 @@ const Topbar: Component<Props> = (props) => {
                   }} />
                 </Show>
                 <div style={{ "min-width": '0', "max-width": '120px' }}>
-                  <div style={{ "font-size": '10px', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                  <div style={{ "font-size": '12px', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                     {np()!.title}
                   </div>
-                  <div style={{ "font-size": '9px', color: 'var(--text-muted)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                  <div style={{ "font-size": '11px', color: 'var(--text-muted)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                     {np()!.artist}
                   </div>
                 </div>
@@ -275,6 +286,9 @@ const Topbar: Component<Props> = (props) => {
         })()}
       </Show>
 
+      {/* Drag-region flex spacer — fills unused topbar space, allows window dragging */}
+      <div data-tauri-drag-region style={{ flex: '1', "align-self": 'stretch' }} />
+
       {/* Right: chat toggle + cart + theme toggle + settings */}
       <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
         {/* Show-chat moved to a floating bubble (FAB) in App.tsx so the
@@ -307,26 +321,52 @@ const Topbar: Component<Props> = (props) => {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>
           </svg>
-          <span style={{
-            position: 'absolute', top: '-4px', right: '-4px',
-            "min-width": '16px', height: '16px',
-            "border-radius": '8px', "font-size": '9px', "font-weight": '700',
-            background: '#ef4444', color: '#fff',
-            display: 'flex', "align-items": 'center', "justify-content": 'center',
-            padding: '0 4px', "line-height": '1',
-            "box-shadow": '0 1px 4px rgba(0,0,0,0.3)',
-          }}>3</span>
+          <Show when={demoMode()}>
+            <span style={{
+              position: 'absolute', top: '-4px', right: '-4px',
+              "min-width": '16px', height: '16px',
+              "border-radius": '8px', "font-size": '9px', "font-weight": '700',
+              background: '#ef4444', color: '#fff',
+              display: 'flex', "align-items": 'center', "justify-content": 'center',
+              padding: '0 4px', "line-height": '1',
+              "box-shadow": '0 1px 4px rgba(0,0,0,0.3)',
+            }}>3</span>
+          </Show>
         </button>
 
         {/* Theme toggle */}
         <button class="icon-btn" onClick={toggleTheme}
-          title={theme() === 'dark' ? 'Light mode' : 'Dark mode'}
-          style={{ "font-size": '13px' }}>
-          {theme() === 'dark' ? '☀' : '☾'}
+          title={theme() === 'dark' ? 'Light mode' : 'Dark mode'}>
+          {theme() === 'dark'
+            ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+              </svg>
+            )
+            : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+              </svg>
+            )
+          }
         </button>
 
         {/* Search mode toggle moved to InputBar (next to send button) with
             a clearer segmented control + help popover. */}
+
+        {/* Settings / BYOK button */}
+        <button
+          class="icon-btn"
+          onClick={() => setSettingsOpen(v => !v)}
+          title="Settings — API Keys"
+          style={settingsOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
 
         {/* Help / Guide button */}
         <button class="icon-btn" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')}
@@ -457,6 +497,74 @@ const Topbar: Component<Props> = (props) => {
         </Show>
       </div>
     </div>
+
+    {/* Settings side-sheet — slides in from the right when settingsOpen() */}
+    <Show when={settingsOpen()}>
+      <div
+        onClick={() => setSettingsOpen(false)}
+        style={{
+          position: 'fixed', inset: '0',
+          background: 'rgba(0,0,0,0.45)',
+          'z-index': '9996',
+          'backdrop-filter': 'blur(2px)',
+        }}
+      />
+      <div
+        class="animate-slide-right"
+        style={{
+          position: 'fixed', top: '0', right: '0', bottom: '0',
+          width: '680px', 'max-width': '100vw',
+          'z-index': '9997',
+          display: 'flex', 'flex-direction': 'column',
+          background: 'var(--bg)',
+          'border-left': '1px solid var(--border-subtle)',
+          'box-shadow': '-12px 0 40px rgba(0,0,0,0.4)',
+        }}
+      >
+        {/* Sheet header */}
+        <div style={{
+          padding: '14px 18px',
+          display: 'flex', 'align-items': 'center',
+          'border-bottom': '1px solid var(--border-subtle)',
+          'flex-shrink': '0',
+        }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style={{ 'margin-right': '8px' }}>
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span style={{ 'font-size': '14px', 'font-weight': '700', color: 'var(--text-primary)', flex: '1' }}>
+            Settings
+          </span>
+          <button
+            onClick={() => setSettingsOpen(false)}
+            style={{
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              'border-radius': '8px',
+              cursor: 'pointer',
+              color: 'var(--text-muted)',
+              padding: '4px 8px',
+              display: 'flex',
+              transition: 'background 150ms',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        {/* Scrollable content */}
+        <div style={{ flex: '1', overflow: 'auto' }}>
+          <GeneralSettings />
+          <div style={{ height: '1px', background: 'var(--border-subtle)', margin: '0 20px' }} />
+          <ByokSettings />
+        </div>
+      </div>
+    </Show>
+    </>
   );
 };
 

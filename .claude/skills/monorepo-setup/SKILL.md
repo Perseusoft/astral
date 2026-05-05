@@ -5,6 +5,8 @@ description: Initializes or extends the Astral monorepo structure. Use when user
 
 # Astral Monorepo Setup
 
+> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit/Bash scaffolding yourself — delegate each implementation step to a Sonnet-backed subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`) via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+
 Initializes and manages the monorepo structure: Cargo workspace (Rust) + pnpm workspace (TypeScript) + Tauri 2 apps.
 
 ## Instructions

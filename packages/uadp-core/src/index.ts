@@ -145,6 +145,10 @@ export {
   AgentResponseSchema,
 } from './actions';
 
+// Data source inference
+export { inferDataSource } from './source';
+export type { DataSource } from './source';
+
 export type {
   AgentResponseType,
   AgentResponse,

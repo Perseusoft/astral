@@ -5,6 +5,8 @@ description: World-class prompt engineering skill for LLM optimization, prompt p
 
 # Senior Prompt Engineer
 
+> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. Opus may be used for hard prompt-design reasoning and evaluation trade-offs. All file writes (prompt templates, eval harnesses, tool-use code) must be delegated to a Sonnet-backed subagent (`typescript-pro` for TS, `rust-engineer` for Rust) via the `Agent` tool with `model: "sonnet"`.
+
 World-class senior prompt engineer skill for production-grade AI/ML/Data systems.
 
 ## Quick Start

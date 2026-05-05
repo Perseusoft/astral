@@ -1,11 +1,9 @@
 name: Release
 
-# Temporarily disabled — focusing on web playground, will re-enable for desktop releases later
-# on:
-#   push:
-#     tags:
-#       - 'v*'
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -180,3 +178,23 @@ jobs:
 
           echo "=== Upload complete ==="
           echo "Downloads at: https://downloads.perseusoft.tech/astral-releases/${VERSION}/"
+
+      - name: Collect installer paths
+        id: collect
+        run: |
+          files=$(find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" \) | tr '\n' ',' | sed 's/,$//')
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            artifacts/**/*.dmg
+            artifacts/**/*.msi
+            artifacts/**/*.AppImage
+            artifacts/**/*.deb
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

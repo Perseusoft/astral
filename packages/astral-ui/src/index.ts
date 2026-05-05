@@ -1,5 +1,7 @@
 // Design tokens
 export {
+  tokens,
+  cssVar,
   colors,
   spacing,
   fontSizes,
@@ -8,6 +10,7 @@ export {
   shadows,
   transitions,
 } from './tokens';
+export type { SpacingKey } from './tokens';
 
 // Primitives
 export { Button } from './primitives/Button';

@@ -12,17 +12,15 @@
 
 // Guardrail: block the stub from being compiled into release binaries
 // unless the caller explicitly opts in with `--features stub`.
-#[cfg(all(not(debug_assertions), not(feature = "stub")))]
+#[cfg(all(not(debug_assertions), not(feature = "real-keystore")))]
 compile_error!(
-    "identity-broker is a stub (placeholder signatures, no attestation verification). \
-     Refusing to compile in release mode. Enable `--features identity-broker/stub` if \
-     you knowingly want to ship the stub, or finish the real implementation first."
+    "identity-broker requires the `real-keystore` feature in release mode"
 );
 
 pub mod keystore;
 pub mod token;
 pub mod webauthn;
 
-pub use keystore::KeyStore;
+pub use keystore::{KeyStore, KeyStoreError, SecretStore};
 pub use token::UadpToken;
 pub use webauthn::IdentityBroker;

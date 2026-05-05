@@ -32,10 +32,18 @@ fn main() {
     let config = MindConfig::from_env();
 
     // Create clients for sentinel and UADP.
-    let sentinel_base = std::env::var("SENTINEL_BASE_URL")
-        .unwrap_or_else(|_| "http://localhost:4020/v1".into());
-    let device_id = std::env::var("ASTRAL_DEVICE_ID")
-        .unwrap_or_else(|_| "dev-device".into());
+    let sentinel_base = std::env::var("SENTINEL_BASE_URL").unwrap_or_else(|_| {
+        #[cfg(not(debug_assertions))]
+        panic!("SENTINEL_BASE_URL must be set in release builds");
+        #[cfg(debug_assertions)]
+        "http://localhost:4020/v1".to_string()
+    });
+    let device_id = std::env::var("ASTRAL_DEVICE_ID").unwrap_or_else(|_| {
+        #[cfg(not(debug_assertions))]
+        panic!("ASTRAL_DEVICE_ID must be set in release builds");
+        #[cfg(debug_assertions)]
+        "dev-device".to_string()
+    });
 
     let sentinel = sentinel::SentinelClient::new(&sentinel_base, &device_id);
 
@@ -48,6 +56,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
             commands::fetch_url::fetch_url,
+            commands::secret::secret_set,
+            commands::secret::secret_get,
+            commands::secret::secret_delete,
+            commands::secret::secret_list,
+            commands::byok::byok_llm_complete,
+            commands::byok::byok_llm_has_key,
             agent_send_text,
             agent_send_design_delta,
             agent_get_models,

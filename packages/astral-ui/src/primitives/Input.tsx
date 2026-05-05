@@ -1,3 +1,7 @@
+/**
+ * Input — Astral design system primitive (Solid.js).
+ * Optional label and error message. All colors via CSS custom properties.
+ */
 import { Component, JSX, Show, splitProps, createUniqueId } from 'solid-js';
 
 export interface InputProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
@@ -6,29 +10,77 @@ export interface InputProps extends JSX.InputHTMLAttributes<HTMLInputElement> {
 }
 
 /**
- * Text input primitive with optional label and error state.
- * Uses Tailwind classes. Works in both light and dark mode.
+ * Text input with optional label and inline error. Appearance adapts to
+ * the active theme (dark / light) via CSS custom properties from index.css.
  */
 export const Input: Component<InputProps> = (props) => {
-  const [local, rest] = splitProps(props, ['label', 'error', 'class', 'id']);
+  const [local, rest] = splitProps(props, ['label', 'error', 'style', 'id']);
 
   const inputId = local.id ?? createUniqueId();
-
   const hasError = () => !!local.error;
 
-  const inputClasses = () =>
-    `block w-full rounded-md border px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-gray-800 dark:text-gray-100 dark:placeholder:text-gray-500 ${
-      hasError()
-        ? 'border-red-500 text-red-900 focus:border-red-500 focus:ring-red-500 dark:border-red-400 dark:text-red-300'
-        : 'border-gray-300 text-gray-900 focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-600'
-    } ${local.class ?? ''}`;
+  const inputStyle = (): JSX.CSSProperties => ({
+    display:          'block',
+    width:            '100%',
+    'box-sizing':     'border-box',
+    padding:          '8px 12px',
+    'font-family':    'inherit',
+    'font-size':      'var(--font-body)',
+    'line-height':    'var(--line-height-base)',
+    color:            'var(--text-primary)',
+    background:       'var(--input-bg-rest)',
+    border:           hasError()
+                        ? '1px solid var(--red)'
+                        : '1px solid var(--input-border-rest)',
+    'border-radius':  '8px',
+    outline:          'none',
+    transition:       'border-color 150ms ease-out, background 150ms ease-out, box-shadow 150ms ease-out',
+  });
+
+  // Focused / hover states are handled via event handlers because
+  // Solid inline styles don't support pseudo-selectors.
+  const onFocus = (e: FocusEvent) => {
+    const el = e.currentTarget as HTMLInputElement;
+    el.style.background    = 'var(--input-bg-focused)';
+    el.style.borderColor   = hasError() ? 'var(--red)' : 'var(--input-border-focused)';
+    el.style.boxShadow     = hasError()
+      ? '0 0 0 3px rgba(226,75,74,0.18)'
+      : '0 0 0 3px var(--accent-bg)';
+  };
+
+  const onBlur = (e: FocusEvent) => {
+    const el = e.currentTarget as HTMLInputElement;
+    el.style.background    = 'var(--input-bg-rest)';
+    el.style.borderColor   = hasError() ? 'var(--red)' : 'var(--input-border-rest)';
+    el.style.boxShadow     = 'none';
+  };
+
+  const onMouseEnter = (e: MouseEvent) => {
+    const el = e.currentTarget as HTMLInputElement;
+    if (document.activeElement !== el) {
+      el.style.background  = 'var(--input-bg-hover)';
+      el.style.borderColor = hasError() ? 'var(--red)' : 'var(--input-border-default)';
+    }
+  };
+
+  const onMouseLeave = (e: MouseEvent) => {
+    const el = e.currentTarget as HTMLInputElement;
+    if (document.activeElement !== el) {
+      el.style.background  = 'var(--input-bg-rest)';
+      el.style.borderColor = hasError() ? 'var(--red)' : 'var(--input-border-rest)';
+    }
+  };
 
   return (
-    <div class="flex flex-col gap-1.5">
+    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
       <Show when={local.label}>
         <label
           for={inputId}
-          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+          style={{
+            'font-size':   'var(--font-small)',
+            'font-weight': 'var(--font-weight-medium)',
+            color:         'var(--text-secondary)',
+          }}
         >
           {local.label}
         </label>
@@ -36,16 +88,27 @@ export const Input: Component<InputProps> = (props) => {
 
       <input
         id={inputId}
-        class={inputClasses()}
+        style={{
+          ...inputStyle(),
+          ...(typeof local.style === 'object' ? local.style as JSX.CSSProperties : {}),
+        }}
         aria-invalid={hasError()}
         aria-describedby={hasError() ? `${inputId}-error` : undefined}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
         {...rest}
       />
 
       <Show when={hasError()}>
         <p
           id={`${inputId}-error`}
-          class="text-xs text-red-600 dark:text-red-400"
+          style={{
+            'font-size': 'var(--font-caption)',
+            color:       'var(--red)',
+            margin:      '0',
+          }}
           role="alert"
         >
           {local.error}

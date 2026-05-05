@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 :root {
   /* Exact tokens from design.pen — using rgba() for WebKitGTK compatibility */
@@ -33,6 +34,23 @@
   --input-border-focused: rgba(255,122,61,0.4);
   --input-border-default: rgba(255,255,255,0.12);
   --input-border-rest: rgba(255,255,255,0.08);
+
+  /* Type scale */
+  --font-display: 22px;
+  --font-h1: 18px;
+  --font-h2: 16px;
+  --font-body: 14px;
+  --font-small: 12px;
+  --font-caption: 11px;
+  --line-height-tight: 1.2;
+  --line-height-base: 1.5;
+  --line-height-relaxed: 1.75;
+  --letter-spacing-tight: -0.01em;
+  --letter-spacing-wide: 0.02em;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
 
   /* Legacy --c-* aliases (deprecated — use canonical tokens above) */
   --c-base: var(--bg);
@@ -88,7 +106,7 @@ html, body, #root {
 }
 
 body {
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-size: 14px;
@@ -97,6 +115,10 @@ body {
 
 .mono {
   font-family: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
+}
+
+code, pre, kbd, samp {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
 
 /* Animations from design spec */
@@ -526,7 +548,7 @@ body {
 
 /* ─── Icon buttons — used everywhere (topbar, panels, chat) ──────────── */
 .icon-btn {
-  width: 28px; height: 28px; border-radius: 6px;
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px; border-radius: 6px;
   display: flex; align-items: center; justify-content: center;
   background: none; border: none; cursor: pointer;
   color: var(--text-primary);
@@ -638,4 +660,19 @@ button:not(.icon-btn):hover {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Voice input mic pulse — used by InputBar mic button and listening dot */
+@keyframes astral-mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.5); }
+  50% { box-shadow: 0 0 0 8px rgba(255, 122, 61, 0); }
+}
+.mic-listening {
+  animation: astral-mic-pulse 1.5s ease-in-out infinite;
+}
+
+/* ThoughtTrace active-phase pulse dot */
+@keyframes thought-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.6); }
 }

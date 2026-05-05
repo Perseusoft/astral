@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
+import ChatPlayground from "../components/playground/ChatPlayground.tsx";
 
 const playgroundUrl =
   import.meta.env.PUBLIC_PLAYGROUND_URL ?? "https://playground.perseusoft.tech";
@@ -9,9 +10,27 @@ const playgroundUrl =
 <BaseLayout title="Astral Playground — Try the Live App">
   <Navigation currentPage="playground" />
 
-  <main class="pt-16 h-screen flex flex-col">
-    <!-- Astral app iframe — full screen -->
-    <div class="flex-1 relative">
+  <main class="pt-16 min-h-screen flex flex-col">
+
+    <!-- Playground context header -->
+    <div class="border-b border-white/[0.04] bg-[#0a0a14]/80 backdrop-blur-sm px-6 py-5 lg:px-8">
+      <div class="mx-auto max-w-5xl flex flex-col gap-1.5">
+        <div class="flex items-center gap-3 flex-wrap">
+          <h1 class="text-lg font-bold bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+            Astral Live Playground
+          </h1>
+          <span class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full" style="background: rgba(255,122,61,0.12); color: #FF7A3D;">
+            Pre-alpha &middot; Limited features
+          </span>
+        </div>
+        <p class="text-sm text-gray-400 max-w-2xl">
+          Talk to the agent, browse services via UADP, and explore how Astral replaces tabs with structured AI-driven results. Some features are behind a waitlist.
+        </p>
+      </div>
+    </div>
+
+    <!-- Iframe area -->
+    <div class="flex-1 relative" id="iframe-container">
       <!-- Loading state -->
       <div id="playground-loader" class="absolute inset-0 flex flex-col items-center justify-center bg-[#0a0a14] z-10 transition-opacity duration-500">
         <img src="/logo-icon.svg" alt="Astral" class="h-16 w-16 logo-float mb-4" />
@@ -21,22 +40,82 @@ const playgroundUrl =
         </div>
       </div>
 
+      <!-- Fallback — hidden until timeout or onerror fires -->
+      <div id="playground-fallback" class="hidden absolute inset-0 overflow-y-auto bg-[#0a0a14] z-10 px-6 py-12 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center mb-10">
+          <div class="inline-flex items-center gap-2 rounded-full border border-[#FF7A3D]/20 bg-[#FF7A3D]/5 px-4 py-1.5 text-sm text-[#FFB84D] mb-6">
+            <span class="inline-block h-2 w-2 rounded-full bg-[#FFB84D]"></span>
+            Live playground temporarily unavailable
+          </div>
+          <p class="text-gray-300 text-base leading-relaxed">
+            The live playground is temporarily unavailable. Try the chat demo below instead.
+          </p>
+        </div>
+        <div style="max-width: 720px; margin: 0 auto;">
+          <ChatPlayground client:load />
+        </div>
+      </div>
+
       <iframe
         id="astral-frame"
         src={playgroundUrl}
-        class="w-full h-full border-0"
+        class="w-full h-full border-0 min-h-[calc(100vh-9rem)]"
         allow="clipboard-write"
         title="Astral Playground"
-        onload="document.getElementById('playground-loader').style.opacity='0'; setTimeout(() => document.getElementById('playground-loader').style.display='none', 500)"
       ></iframe>
     </div>
   </main>
 </BaseLayout>
+
+<script>
+  const loader = document.getElementById("playground-loader");
+  const fallback = document.getElementById("playground-fallback");
+  const frame = document.getElementById("astral-frame") as HTMLIFrameElement | null;
+
+  function showFallback() {
+    if (!loader || !fallback) return;
+    loader.style.opacity = "0";
+    setTimeout(() => {
+      loader.style.display = "none";
+      fallback.classList.remove("hidden");
+    }, 400);
+  }
+
+  function hideLoader() {
+    if (!loader) return;
+    loader.style.opacity = "0";
+    setTimeout(() => {
+      loader.style.display = "none";
+    }, 500);
+  }
+
+  // 10-second timeout — if iframe hasn't loaded, show fallback
+  const timeoutId = setTimeout(showFallback, 10000);
+
+  frame?.addEventListener("load", () => {
+    clearTimeout(timeoutId);
+    hideLoader();
+  });
+
+  frame?.addEventListener("error", () => {
+    clearTimeout(timeoutId);
+    showFallback();
+  });
+</script>
 
 <style>
   @keyframes loading {
     0% { transform: translateX(-100%); }
     50% { transform: translateX(200%); }
     100% { transform: translateX(-100%); }
+  }
+
+  .logo-float {
+    animation: logo-float 3s ease-in-out infinite;
+  }
+
+  @keyframes logo-float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
   }
 </style>

@@ -41,7 +41,8 @@ export interface AgentResponse {
 export async function agentChat(
   messages: AgentMessage[],
   mode: "uadp" | "web" = "uadp",
-  forceProvider?: string
+  forceProvider?: string,
+  demoMode: boolean = false
 ): Promise<AgentResponse> {
   const startTime = Date.now();
 
@@ -49,7 +50,7 @@ export async function agentChat(
   // This trims the ~5 KB of tool-definition prompt weight down to ~1 KB
   // when the query clearly targets a single domain (videos, blogs, etc.).
   const latestUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
-  const tools = buildTools(mode, latestUser);
+  const tools = buildTools(mode, latestUser, demoMode);
   // Force tool use on the FIRST iteration when the user's message clearly
   // has a data intent. Prevents smaller models (Qwen, sometimes Gemini)
   // from dropping the tool call on follow-up turns just because there's
@@ -74,8 +75,11 @@ export async function agentChat(
   const trimmedHistory = messages
     .filter((m) => m.role !== "system" as any)
     .slice(-MAX_HISTORY_MESSAGES);
+  const demoModeHint = demoMode
+    ? ""
+    : "\n\nOnly public, non-user-account tools are available. Do not promise actions on behalf of a user account. If the user asks for user-data features (email, bank, social feed, orders), explain they can turn on Demo Mode in Settings to see Astral connected to example accounts.";
   const conversation: any[] = [
-    { role: "system", content: getSystemPrompt(mode, promptProvider) },
+    { role: "system", content: getSystemPrompt(mode, promptProvider) + demoModeHint },
     ...trimmedHistory,
   ];
 

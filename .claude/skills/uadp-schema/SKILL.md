@@ -5,6 +5,8 @@ description: Creates or validates UADP schema types, manifests, and scraping ada
 
 # UADP Schema & Adapter Creator
 
+> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit schema files, manifests, or adapter YAML yourself — delegate to the `uadp-architect` subagent (or `rust-engineer` / `typescript-pro` for language-specific parts) via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+
 Creates UADP schema types (Rust + TypeScript), autodiscovery manifests, scraping adapter YAML, and mock servers.
 
 ## Instructions

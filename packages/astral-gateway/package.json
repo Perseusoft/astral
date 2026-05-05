@@ -9,13 +9,24 @@
     "test:e2e": "bun run tests/e2e-providers.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.71",
+    "@ai-sdk/cerebras": "^2.0.45",
+    "@ai-sdk/deepseek": "^2.0.29",
+    "@ai-sdk/google": "^3.0.64",
+    "@ai-sdk/groq": "^3.0.35",
+    "@ai-sdk/mistral": "^3.0.30",
+    "@ai-sdk/openai": "^3.0.53",
+    "@ai-sdk/xai": "^3.0.83",
     "@astral/uadp-core": "workspace:*",
     "@elysiajs/cors": "^1.2.0",
     "@mozilla/readability": "^0.6.0",
+    "@openrouter/ai-sdk-provider": "^2.8.0",
+    "ai": "^6.0.168",
     "elysia": "^1.2.0",
     "jose": "^6.0.0",
     "linkedom": "^0.18.12",
     "msedge-tts": "^2.0.5",
+    "ollama-ai-provider": "^1.2.0",
     "playwright": "^1.59.1"
   },
   "devDependencies": {

@@ -360,9 +360,9 @@ const WelcomeDialog: Component = () => {
           <button
             onClick={() => welcomeStore.dismiss()}
             style={{
-              padding: '6px 14px', "border-radius": '8px',
+              padding: '10px 18px', "border-radius": '8px',
               background: 'none', border: '1px solid var(--border-subtle)',
-              color: 'var(--text-muted)', cursor: 'pointer', "font-size": '12px',
+              color: 'var(--text-muted)', cursor: 'pointer', "font-size": '13px',
               transition: 'all 150ms ease',
             }}
             onMouseEnter={(e) => e.currentTarget.style.color = 'var(--text-primary)'}
@@ -376,9 +376,9 @@ const WelcomeDialog: Component = () => {
               <button
                 onClick={() => setStep(step() - 1)}
                 style={{
-                  padding: '6px 14px', "border-radius": '8px',
+                  padding: '10px 18px', "border-radius": '8px',
                   background: 'none', border: '1px solid var(--border-subtle)',
-                  color: 'var(--text-secondary)', cursor: 'pointer', "font-size": '12px',
+                  color: 'var(--text-secondary)', cursor: 'pointer', "font-size": '13px',
                 }}
               >
                 {t('welcome.back')}
@@ -387,9 +387,9 @@ const WelcomeDialog: Component = () => {
             <button
               onClick={() => step() < 2 ? setStep(step() + 1) : welcomeStore.dismiss()}
               style={{
-                padding: '6px 18px', "border-radius": '8px',
+                padding: '10px 22px', "border-radius": '8px',
                 background: 'var(--accent)', border: 'none',
-                color: '#fff', cursor: 'pointer', "font-size": '12px', "font-weight": '600',
+                color: '#fff', cursor: 'pointer', "font-size": '13px', "font-weight": '600',
                 "box-shadow": '0 2px 8px rgba(255,122,61,0.3)',
                 transition: 'all 150ms ease',
               }}

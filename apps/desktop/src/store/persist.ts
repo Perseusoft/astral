@@ -59,7 +59,7 @@ export function clearSession(): void {
     if (k?.startsWith(PREFIX)) keys.push(k);
   }
   keys.forEach(k => localStorage.removeItem(k));
-  console.log(`[persist] Cleared ${keys.length} session keys`);
+  if (import.meta.env.DEV) console.log(`[persist] Cleared ${keys.length} session keys`);
 }
 
 // ── Force flush ─────────────────────────────────────────────────────
