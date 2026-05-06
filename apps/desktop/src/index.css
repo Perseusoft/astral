@@ -676,3 +676,60 @@ button:not(.icon-btn):hover {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.6); }
 }
+
+/* ============================================================
+   Motion language — agent protocol state visuals
+   ============================================================ */
+
+/* agent:searching — InputBar sweep shimmer (orange) */
+@keyframes input-search-sweep {
+  0%   { background-position: -100% 0; }
+  100% { background-position: 200% 0; }
+}
+.input-searching {
+  background-image: linear-gradient(90deg, transparent 0%, rgba(255,122,61,0.10) 50%, transparent 100%) !important;
+  background-size: 200% 100% !important;
+  animation: input-search-sweep 1.4s linear infinite !important;
+}
+
+/* agent:discovering — Topbar presence orb pulse (teal) */
+@keyframes orb-discover {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(0,201,219,0.55); }
+  50%      { transform: scale(1.12); box-shadow: 0 0 0 6px rgba(0,201,219,0); }
+}
+.orb-discovering {
+  animation: orb-discover 1.6s ease-in-out infinite !important;
+  background: #00C9DB !important;
+  opacity: 1 !important;
+}
+
+/* agent:action_result — FloatingPanel entrance from left */
+@keyframes panel-enter-left {
+  0%   { transform: translateX(-40px) scale(0.94); opacity: 0; }
+  100% { transform: translateX(0) scale(1); opacity: 1; }
+}
+.panel-entering {
+  animation: panel-enter-left 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation-fill-mode: both;
+}
+
+/* agent:error — Shake affected panel or InputBar */
+@keyframes panel-shake {
+  0%, 100% { transform: translateX(0); }
+  20%      { transform: translateX(-4px); }
+  40%      { transform: translateX(4px); }
+  60%      { transform: translateX(-3px); }
+  80%      { transform: translateX(2px); }
+}
+.panel-error-shake {
+  animation: panel-shake 280ms ease-in-out !important;
+}
+
+/* agent:response — Agent message bubble fade-in */
+@keyframes message-fade-in {
+  0%   { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.message-entering {
+  animation: message-fade-in 220ms ease-out;
+}

@@ -3,6 +3,7 @@ import { dataStore } from '../../store/data';
 import FloatingPanel from './FloatingPanel';
 import CanvasActionBar from './CanvasActionBar';
 import SelectionToolbar from './SelectionToolbar';
+import SynthesisActionBar from './SynthesisActionBar';
 import { t } from '../../i18n';
 import { demoMode } from '../../store/demoMode';
 
@@ -23,6 +24,7 @@ const Canvas: Component = () => {
         </For>
       </Show>
       <CanvasActionBar />
+      <SynthesisActionBar />
       <SelectionToolbar />
     </div>
   );

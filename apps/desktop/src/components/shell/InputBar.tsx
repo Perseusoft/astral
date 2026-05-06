@@ -1,4 +1,5 @@
 import { type Component, createSignal, Show, For, onMount, onCleanup } from 'solid-js';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
@@ -32,6 +33,11 @@ const InputBar: Component = () => {
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
   /** One-time "press me" hint shown until the user has opened the examples. */
   const [hintVisible, setHintVisible] = createSignal(false);
+  /** Motion: true while agent:searching is active — drives the sweep shimmer. */
+  const [isSearching, setIsSearching] = createSignal(false);
+  /** Motion: true while agent:error shake is active on the pill. */
+  const [isShaking, setIsShaking] = createSignal(false);
+  const inputBarUnlisteners: UnlistenFn[] = [];
   let inputRef: HTMLInputElement | undefined;
 
   // Voice input via Web Speech API (supported on macOS/Windows WebView; limited on Linux)
@@ -84,7 +90,10 @@ const InputBar: Component = () => {
       if (!target.closest('[data-mode-picker-root]')) setModePickerOpen(false);
     };
     document.addEventListener('click', onDocClick);
-    onCleanup(() => document.removeEventListener('click', onDocClick));
+    onCleanup(() => {
+      document.removeEventListener('click', onDocClick);
+      inputBarUnlisteners.forEach((fn) => fn());
+    });
 
     // Fetch available providers for the model picker. Refresh every 15s
     // so cooldown badges clear themselves after recovery.
@@ -106,6 +115,24 @@ const InputBar: Component = () => {
 
     // Auto-focus the input on launch
     setTimeout(() => inputRef?.focus(), 300);
+
+    // Motion: agent:searching — start sweep shimmer on the pill
+    if (isTauri()) {
+      listen<{ services: string[]; query: string }>('agent:searching', () => {
+        setIsSearching(true);
+      }).then((u) => { inputBarUnlisteners.push(u); });
+
+      // Motion: clear searching shimmer when any terminal event arrives
+      const clearSearching = () => setIsSearching(false);
+      listen('agent:action_result', clearSearching).then((u) => { inputBarUnlisteners.push(u); });
+      listen('agent:response', clearSearching).then((u) => { inputBarUnlisteners.push(u); });
+      listen('agent:error', (e) => {
+        clearSearching();
+        // Shake the InputBar pill — used as fallback when no panel_id in error
+        setIsShaking(true);
+        setTimeout(() => setIsShaking(false), 320);
+      }).then((u) => { inputBarUnlisteners.push(u); });
+    }
 
     // Dynamic greeting from the LLM on first open (not hardcoded)
     if (chatStore.messages.length === 0 && !isTauri()) {
@@ -353,7 +380,7 @@ const InputBar: Component = () => {
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        class={`astral-input-pill ${processing() ? 'input-processing' : ''}`}
+        class={`astral-input-pill ${processing() ? 'input-processing' : ''} ${isSearching() ? 'input-searching' : ''} ${isShaking() ? 'panel-error-shake' : ''}`}
         style={{
           width: '100%',
           "max-width": '640px',

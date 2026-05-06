@@ -1,9 +1,11 @@
 import { type Component, Show, For, createSignal, createMemo, createEffect, onCleanup, onMount } from 'solid-js';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { cartStore } from '../../store/cart';
-import { selectionStore } from '../../store/selection';
+import { selectionStore, draggingPanelId, setDraggingPanelId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
+import { runAgentAction } from '../../lib/agent-action';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
@@ -58,6 +60,16 @@ const FloatingPanel: Component<Props> = (props) => {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [exitAnim, setExitAnim] = createSignal<'none' | 'minimize' | 'hide'>('none');
   const [entered, setEntered] = createSignal(false);
+  /** Drop-target highlight: shown when another panel is dragged over this one. */
+  const [isDropTarget, setIsDropTarget] = createSignal(false);
+  /**
+   * Motion: hasMounted controls the new CSS entrance animation.
+   * false → apply .panel-entering class (400ms slide-from-left).
+   * true  → class removed, normal drag/resize transitions resume.
+   */
+  const [hasMounted, setHasMounted] = createSignal(false);
+  /** Motion: error shake on this specific panel. */
+  const [isShakingPanel, setIsShakingPanel] = createSignal(false);
   // Entrance animation via signal instead of CSS class (avoids animation-fill-mode conflicts)
   setTimeout(() => setEntered(true), 20);
   let dragStart = { x: 0, y: 0, px: 0, py: 0 };
@@ -66,10 +78,32 @@ const FloatingPanel: Component<Props> = (props) => {
   let searchRef: HTMLInputElement | undefined;
   let cleanupDrag: (() => void) | null = null;
   let cleanupResize: (() => void) | null = null;
+  const panelUnlisteners: UnlistenFn[] = [];
+
+  onMount(() => {
+    // Remove entrance class after animation completes (keeps drag/resize unaffected)
+    const mountTimer = setTimeout(() => setHasMounted(true), 500);
+
+    // Motion: agent:error — shake this panel when the error references its panel/service id
+    if (isTauri()) {
+      listen<{ panel_id?: string; service_id?: string; message?: string }>('agent:error', (e) => {
+        const payload = e.payload as any;
+        const targetId = payload?.panel_id || payload?.service_id;
+        // Shake this panel if the error targets it by panel_id or service_id
+        if (targetId && (targetId === props.panel.id || targetId === props.panel.serviceId)) {
+          setIsShakingPanel(true);
+          setTimeout(() => setIsShakingPanel(false), 320);
+        }
+      }).then((u) => { panelUnlisteners.push(u); });
+    }
+
+    onCleanup(() => clearTimeout(mountTimer));
+  });
 
   onCleanup(() => {
     if (cleanupDrag) cleanupDrag();
     if (cleanupResize) cleanupResize();
+    panelUnlisteners.forEach((fn) => fn());
   });
 
   const color = () => SERVICE_COLORS[props.panel.serviceId] || '#FF7A3D';
@@ -156,9 +190,16 @@ const FloatingPanel: Component<Props> = (props) => {
     e.preventDefault();
     dataStore.bringToFront(props.panel.id);
     setDragging(true);
+    setDraggingPanelId(props.panel.id);
     dragStart = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
     const onMove = (ev: MouseEvent) => dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
-    const onUp = () => { setDragging(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cleanupDrag = null; };
+    const onUp = () => {
+      setDragging(false);
+      setDraggingPanelId(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      cleanupDrag = null;
+    };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     cleanupDrag = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
@@ -195,17 +236,81 @@ const FloatingPanel: Component<Props> = (props) => {
       width: `${props.panel.width}px`,
       height: props.panel.minimized ? '36px' : `${props.panel.height}px`,
       "z-index": props.panel.zIndex,
-      background: 'var(--bg)', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
+      background: 'var(--surface-1)', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
       "transform-origin": exitAnim() === 'hide' ? 'top left' : 'center center',
-      ...panelTransitionStyles(exitAnim(), entered(), dragging(), resizing(), props.panel.x),
+      // During entrance animation (!hasMounted), suppress inline transform so CSS
+      // .panel-entering animation runs unimpeded. Exit animations always override.
+      ...(() => {
+        const ts = panelTransitionStyles(exitAnim(), entered(), dragging(), resizing(), props.panel.x);
+        if (!hasMounted() && exitAnim() === 'none') {
+          // Let the CSS animation own transform+opacity during entrance window
+          return { transition: 'none' };
+        }
+        return ts;
+      })(),
     }}
-      class="astral-floating-panel"
+      class={`astral-floating-panel${!hasMounted() ? ' panel-entering' : ''}${isShakingPanel() ? ' panel-error-shake' : ''}`}
       data-panel-id={props.panel.id}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
+      onMouseEnter={() => {
+        // Show drop-to-merge affordance when another panel is being dragged over this one
+        if (draggingPanelId() && draggingPanelId() !== props.panel.id) {
+          setIsDropTarget(true);
+        }
+      }}
+      onMouseLeave={() => setIsDropTarget(false)}
+      onMouseUp={() => {
+        // If a foreign panel was dropped onto this one, trigger a merge
+        const srcId = draggingPanelId();
+        if (srcId && srcId !== props.panel.id && isDropTarget()) {
+          setIsDropTarget(false);
+          const srcPanel = dataStore.panels.find(p => p.id === srcId);
+          const dstPanel = dataStore.panels.find(p => p.id === props.panel.id);
+          if (srcPanel && dstPanel) {
+            const sources = [...srcPanel.items, ...dstPanel.items].slice(0, 20);
+            if (sources.length >= 2) {
+              runAgentAction('join', sources).catch(() => {});
+            }
+          }
+        }
+      }}
     >
+      {/* Drop-to-merge overlay */}
+      <Show when={isDropTarget()}>
+        <div style={{
+          position: 'absolute',
+          inset: '0',
+          'border-radius': 'inherit',
+          border: '2px solid #FF7A3D',
+          'box-shadow': '0 0 0 4px rgba(255,122,61,0.18), inset 0 0 32px rgba(255,122,61,0.10)',
+          'z-index': '200',
+          display: 'flex',
+          'align-items': 'center',
+          'justify-content': 'center',
+          'pointer-events': 'none',
+          animation: 'actionbar-in 150ms ease',
+        }}>
+          <div style={{
+            display: 'flex',
+            'align-items': 'center',
+            gap: '6px',
+            padding: '8px 14px',
+            background: 'rgba(14,10,24,0.90)',
+            border: '1px solid rgba(255,122,61,0.45)',
+            'border-radius': '10px',
+            'backdrop-filter': 'blur(10px)',
+          }}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3v12a4 4 0 004 4h8M18 3v6" />
+              <path d="m14 7 4-4 4 4" />
+            </svg>
+            <span style={{ 'font-size': '12px', 'font-weight': '600', color: '#FF7A3D' }}>Drop to merge</span>
+          </div>
+        </div>
+      </Show>
 
       {/* Header */}
       <div onMouseDown={onDragStart} style={{
@@ -216,7 +321,7 @@ const FloatingPanel: Component<Props> = (props) => {
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
-          <span style={{ "font-size": 'var(--font-small)', "font-weight": '500', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
+          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
           <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
             {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
           </span>
@@ -354,7 +459,7 @@ const FloatingPanel: Component<Props> = (props) => {
               style={{
                 padding: '6px 14px', "border-radius": '20px',
                 background: `${color()}15`, border: `1px solid ${color()}30`,
-                color: color(), cursor: 'pointer', "font-size": 'var(--font-caption)', "font-weight": '500',
+                color: color(), cursor: 'pointer', "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)',
                 transition: 'all 150ms ease',
               }}
               onMouseEnter={(e) => { e.currentTarget.style.background = `${color()}25`; }}
@@ -584,7 +689,7 @@ const WebviewBody: Component<{ url: string; color: string; panelId: string }> = 
             padding: '3px 10px', "border-radius": '6px', border: 'none',
             background: `${props.color}20`, color: props.color,
             cursor: converting() ? 'wait' : 'pointer',
-            "font-size": '10px', "font-weight": '600',
+            "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
             transition: 'all 150ms',
           }}
           onMouseEnter={(e) => { if (!converting()) e.currentTarget.style.background = `${props.color}35`; }}
@@ -752,7 +857,7 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
           {ACTION_META[synth().action]?.icon}
         </div>
         <div style={{ "min-width": '0', flex: '1' }}>
-          <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>
+          <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>
             {ACTION_META[synth().action]?.label}
           </div>
           <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '1px' }}>
@@ -834,7 +939,7 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
           </button>
           <div style={{ flex: '1', "min-width": '0' }}>
             <div style={{ display: 'flex', "align-items": 'center', "justify-content": 'space-between', gap: '8px' }}>
-              <span style={{ "font-size": 'var(--font-caption)', "font-weight": '500', color: 'var(--text-primary)' }}>
+              <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
                 {speaking() ? 'Playing…' : speechProgress() >= 1 ? 'Played' : 'Listen'}
               </span>
               {/* Voice selector — Edge Neural (★) first, OS voices as fallback */}
@@ -1031,7 +1136,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
           </Show>
           {/* Now playing info */}
           <div style={{ padding: '8px 12px', "border-bottom": '1px solid rgba(255,255,255,0.06)' }}>
-            <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', "line-height": '1.3' }}>{s(activeVideo().data.title) || s(activeVideo().data.label)}</div>
+            <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "line-height": '1.3' }}>{s(activeVideo().data.title) || s(activeVideo().data.label)}</div>
             <div style={{ display: 'flex', gap: '8px', "margin-top": '3px', "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>
               <Show when={chName(activeVideo().data)}><span>{chName(activeVideo().data)}</span></Show>
               <Show when={activeVideo().data.views}><span>{Number(activeVideo().data.views).toLocaleString()} views</span></Show>
@@ -1084,7 +1189,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
               {/* Info */}
               <div style={{ flex: '1', "min-width": '0', display: 'flex', "flex-direction": 'column', "justify-content": 'center', gap: '2px' }}>
                 <div style={{
-                  "font-size": 'var(--font-caption)', "font-weight": isActive() ? '600' : '500',
+                  "font-size": 'var(--font-caption)', "font-weight": isActive() ? 'var(--font-weight-semibold)' : 'var(--font-weight-medium)',
                   color: isActive() ? props.color : 'var(--text-primary)',
                   overflow: 'hidden', "text-overflow": 'ellipsis',
                   display: '-webkit-box', "-webkit-line-clamp": '2', "-webkit-box-orient": 'vertical',
@@ -1240,7 +1345,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
 
   const tabStyle = (t: string) => ({
     padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
-    "font-size": '10px', "font-weight": tab() === t ? '600' : '400',
+    "font-size": '10px', "font-weight": tab() === t ? 'var(--font-weight-semibold)' : 'var(--font-weight-regular)',
     background: tab() === t ? `${props.color}20` : 'transparent',
     color: tab() === t ? props.color : 'var(--text-muted)',
     transition: 'all 150ms',
@@ -1283,7 +1388,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
           <div class="animate-pop-in" style={{ padding: '20px', margin: '8px', "border-radius": '14px', background: `linear-gradient(135deg, ${props.color}18, ${props.color}05)`, border: `1px solid ${props.color}25`, position: 'relative', overflow: 'hidden' }}>
             <div style={{ position: 'absolute', top: '-20px', right: '-20px', width: '80px', height: '80px', "border-radius": '50%', background: `${props.color}10`, filter: 'blur(20px)' }} />
             <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.12em', color: 'var(--text-muted)', "margin-bottom": '6px' }}>{t('panel.balance')}</div>
-            <div class="mono" style={{ "font-size": '28px', "font-weight": '700', color: 'var(--text-primary)', "line-height": '1.1', position: 'relative' }}>
+            <div class="mono" style={{ "font-size": '28px', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)', "line-height": '1.1', position: 'relative' }}>
               {fmtMoney(total())}
             </div>
             <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '3px' }}>MXN</div>
@@ -1303,7 +1408,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   >
                     <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color }} />
                     <span>{s(acc.data.label) || s(acc.data.type) || 'Account'}</span>
-                    <span class="mono" style={{ color: 'var(--text-primary)', "font-weight": '600' }}>{fmtMoney(numVal(acc.data.balance))}</span>
+                    <span class="mono" style={{ color: 'var(--text-primary)', "font-weight": 'var(--font-weight-semibold)' }}>{fmtMoney(numVal(acc.data.balance))}</span>
                   </div>
                 )}</For>
               </div>
@@ -1315,13 +1420,13 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             <div style={{ display: 'flex', gap: '8px', padding: '0 8px', margin: '4px 0' }}>
               <div style={{ flex: '1', padding: '10px 12px', "border-radius": '10px', background: 'rgba(29,158,117,0.08)', border: '1px solid rgba(29,158,117,0.15)' }}>
                 <div style={{ "font-size": '9px', color: '#1D9E75', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Income</div>
-                <div class="mono" style={{ "font-size": 'var(--font-h2)', "font-weight": '700', color: '#1D9E75', "margin-top": '2px' }}>
+                <div class="mono" style={{ "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-bold)', color: '#1D9E75', "margin-top": '2px' }}>
                   +{fmtMoney(totalIncome())}
                 </div>
               </div>
               <div style={{ flex: '1', padding: '10px 12px', "border-radius": '10px', background: 'rgba(226,75,74,0.08)', border: '1px solid rgba(226,75,74,0.15)' }}>
                 <div style={{ "font-size": '9px', color: '#E24B4A', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Spending</div>
-                <div class="mono" style={{ "font-size": 'var(--font-h2)', "font-weight": '700', color: '#E24B4A', "margin-top": '2px' }}>
+                <div class="mono" style={{ "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-bold)', color: '#E24B4A', "margin-top": '2px' }}>
                   -{fmtMoney(totalSpending())}
                 </div>
               </div>
@@ -1350,7 +1455,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
 
             {/* Recent transactions — show last 5 */}
             <div style={{ padding: '4px 8px' }}>
-              <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', padding: '8px 4px 4px', "font-weight": '500' }}>Recent</div>
+              <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', padding: '8px 4px 4px', "font-weight": 'var(--font-weight-medium)' }}>Recent</div>
               <For each={transactions().slice(0, 5)}>{(tx) => {
                 const d = tx.data;
                 const amt = numVal(d.amount);
@@ -1361,11 +1466,11 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       {isIn ? '↓' : '↑'}
                     </div>
                     <div style={{ flex: '1', "min-width": '0' }}>
-                      <div style={{ "font-size": 'var(--font-caption)', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                      <div style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                         {s(d.merchant_name) || s(d.merchant) || s(d.label) || 'Transaction'}
                       </div>
                     </div>
-                    <span class="mono" style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: isIn ? '#1D9E75' : 'var(--text-primary)' }}>
+                    <span class="mono" style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: isIn ? '#1D9E75' : 'var(--text-primary)' }}>
                       {isIn ? '+' : '-'}{fmtMoney(Math.abs(amt))}
                     </span>
                   </div>
@@ -1374,7 +1479,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
               <Show when={transactions().length > 5}>
                 <button
                   onClick={() => setTab('transactions')}
-                  style={{ width: '100%', padding: '8px', "margin-top": '4px', "border-radius": '8px', background: 'var(--surface-1)', border: '1px solid var(--border-subtle)', color: props.color, cursor: 'pointer', "font-size": '10px', "font-weight": '500' }}
+                  style={{ width: '100%', padding: '8px', "margin-top": '4px', "border-radius": '8px', background: 'var(--surface-1)', border: '1px solid var(--border-subtle)', color: props.color, cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)' }}
                 >
                   View all {transactions().length} transactions →
                 </button>
@@ -1418,7 +1523,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                     {isIn ? '↓' : '↑'}
                   </div>
                   <div style={{ flex: '1', "min-width": '0' }}>
-                    <div style={{ "font-size": 'var(--font-caption)', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                    <div style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                       {s(d.merchant_name) || s(d.merchant) || s(d.label) || 'Transaction'}
                     </div>
                     <div style={{ display: 'flex', gap: '6px', "margin-top": '1px' }}>
@@ -1431,7 +1536,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                     </div>
                   </div>
                   <span class="mono" style={{
-                    "font-size": 'var(--font-small)', "font-weight": '600', "flex-shrink": '0',
+                    "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', "flex-shrink": '0',
                     color: isIn ? '#1D9E75' : 'var(--text-primary)',
                   }}>
                     {isIn ? '+' : '-'}{fmtMoney(Math.abs(amt))}
@@ -1449,14 +1554,14 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             <div style={{ display: 'flex', gap: '8px', "margin-bottom": '12px' }}>
               <div style={{ flex: '1', padding: '12px', "border-radius": '10px', background: 'rgba(29,158,117,0.08)', border: '1px solid rgba(29,158,117,0.15)', "text-align": 'center' }}>
                 <div style={{ "font-size": '9px', color: '#1D9E75', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Total Income</div>
-                <div class="mono" style={{ "font-size": '18px', "font-weight": '700', color: '#1D9E75', "margin-top": '4px' }}>
+                <div class="mono" style={{ "font-size": '18px', "font-weight": 'var(--font-weight-bold)', color: '#1D9E75', "margin-top": '4px' }}>
                   +{fmtMoney(totalIncome())}
                 </div>
                 <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px' }}>{income().length} transactions</div>
               </div>
               <div style={{ flex: '1', padding: '12px', "border-radius": '10px', background: 'rgba(226,75,74,0.08)', border: '1px solid rgba(226,75,74,0.15)', "text-align": 'center' }}>
                 <div style={{ "font-size": '9px', color: '#E24B4A', "text-transform": 'uppercase', "letter-spacing": '0.08em' }}>Total Spending</div>
-                <div class="mono" style={{ "font-size": '18px', "font-weight": '700', color: '#E24B4A', "margin-top": '4px' }}>
+                <div class="mono" style={{ "font-size": '18px', "font-weight": 'var(--font-weight-bold)', color: '#E24B4A', "margin-top": '4px' }}>
                   -{fmtMoney(totalSpending())}
                 </div>
                 <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px' }}>{spending().length} transactions</div>
@@ -1472,7 +1577,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             }}>
               <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)' }}>Net</span>
               <span class="mono" style={{
-                "font-size": 'var(--font-h2)', "font-weight": '700',
+                "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-bold)',
                 color: totalIncome() - totalSpending() >= 0 ? '#1D9E75' : '#E24B4A',
               }}>
                 {totalIncome() - totalSpending() >= 0 ? '+' : ''}{fmtMoney(totalIncome() - totalSpending())}
@@ -1482,7 +1587,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             {/* Spending by category — bar chart */}
             <Show when={categoryBreakdown().length > 0}>
               <div style={{ "margin-bottom": '12px' }}>
-                <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', "margin-bottom": '8px', "font-weight": '500' }}>Spending by category</div>
+                <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', "margin-bottom": '8px', "font-weight": 'var(--font-weight-medium)' }}>Spending by category</div>
 
                 {/* Horizontal percentage bar */}
                 <div style={{ display: 'flex', height: '8px', "border-radius": '4px', overflow: 'hidden', "margin-bottom": '10px', background: 'var(--surface-1)' }}>
@@ -1503,7 +1608,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       <div style={{ width: '8px', height: '8px', "border-radius": '2px', background: info.color, "flex-shrink": '0' }} />
                       <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-primary)', flex: '1' }}>{cat}</span>
                       <span style={{ "font-size": '9px', color: 'var(--text-muted)', "min-width": '32px', "text-align": 'right' }}>{pct.toFixed(0)}%</span>
-                      <span class="mono" style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: 'var(--text-primary)', "min-width": '70px', "text-align": 'right' }}>
+                      <span class="mono" style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "min-width": '70px', "text-align": 'right' }}>
                         {fmtMoney(info.total)}
                       </span>
                       <span style={{ "font-size": '9px', color: 'var(--text-ghost)', "min-width": '20px', "text-align": 'right' }}>({info.count})</span>
@@ -1516,7 +1621,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             {/* Spending trend chart */}
             <Show when={dailySpending().length >= 2}>
               <div style={{ "margin-bottom": '12px' }}>
-                <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', "margin-bottom": '6px', "font-weight": '500' }}>Daily spending</div>
+                <div style={{ "font-size": '10px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: 'var(--text-ghost)', "margin-bottom": '6px', "font-weight": 'var(--font-weight-medium)' }}>Daily spending</div>
                 <svg width="100%" viewBox="0 0 280 80" style={{ overflow: 'visible' }}>
                   <defs>
                     <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -1581,7 +1686,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                 width: '100%', padding: '10px', "border-radius": '10px',
                 background: `${props.color}15`, border: `1px solid ${props.color}25`,
                 color: props.color, cursor: 'pointer',
-                "font-size": 'var(--font-caption)', "font-weight": '600',
+                "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
                 display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '6px',
               }}
             >
@@ -1765,13 +1870,13 @@ const TweetCard: Component<{
       <div style={{ display: 'flex', "align-items": 'center', "justify-content": 'space-between', "margin-bottom": '10px' }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
           <Show when={author().avatar} fallback={
-            <div style={{ width: props.full ? '42px' : '36px', height: props.full ? '42px' : '36px', "border-radius": '50%', background: `linear-gradient(135deg, ${props.color}40, ${props.color}20)`, display: 'flex', "align-items": 'center', "justify-content": 'center', color: props.color, "font-size": props.full ? '17px' : '15px', "font-weight": '600', "flex-shrink": '0' }}>{author().name.charAt(0) || '?'}</div>
+            <div style={{ width: props.full ? '42px' : '36px', height: props.full ? '42px' : '36px', "border-radius": '50%', background: `linear-gradient(135deg, ${props.color}40, ${props.color}20)`, display: 'flex', "align-items": 'center', "justify-content": 'center', color: props.color, "font-size": props.full ? '17px' : '15px', "font-weight": 'var(--font-weight-semibold)', "flex-shrink": '0' }}>{author().name.charAt(0) || '?'}</div>
           }>
             <img src={author().avatar} style={{ width: props.full ? '42px' : '36px', height: props.full ? '42px' : '36px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0', border: '2px solid var(--border-subtle)' }} />
           </Show>
           <div>
             <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
-              <span style={{ "font-size": props.full ? '14px' : '13px', "font-weight": '600', color: 'var(--text-primary)' }}>{author().name}</span>
+              <span style={{ "font-size": props.full ? '14px' : '13px', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{author().name}</span>
               <Show when={author().verified}><span style={{ color: props.color, "font-size": 'var(--font-caption)' }}>✓</span></Show>
             </div>
             <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
@@ -1793,7 +1898,7 @@ const TweetCard: Component<{
       }}>{body()}</div>
 
       <Show when={isLong() && !props.full}>
-        <button onClick={() => props.onExpand?.()} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px 0', "font-size": 'var(--font-small)', color: 'var(--accent-text)', "font-weight": '500' }}>
+        <button onClick={() => props.onExpand?.()} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px 0', "font-size": 'var(--font-small)', color: 'var(--accent-text)', "font-weight": 'var(--font-weight-medium)' }}>
           {isExpanded() ? '↑ Show less' : '↓ Read more'}
         </button>
       </Show>
@@ -1829,14 +1934,14 @@ const TweetCard: Component<{
       <Show when={d().thread_id}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '8px', padding: '6px 10px', "border-radius": '8px', background: props.color + '08', border: `1px solid ${props.color}15` }}>
           <span style={{ "font-size": 'var(--font-small)' }}>🧵</span>
-          <span style={{ "font-size": '10px', color: props.color, "font-weight": '500' }}>Part of a thread</span>
+          <span style={{ "font-size": '10px', color: props.color, "font-weight": 'var(--font-weight-medium)' }}>Part of a thread</span>
         </div>
       </Show>
 
       {/* Tags */}
       <Show when={tags().length > 0}>
         <div style={{ display: 'flex', gap: '4px', "margin-top": '10px', "flex-wrap": 'wrap' }}>
-          <For each={tags()}>{(tag) => (<span style={{ padding: '2px 8px', "border-radius": '10px', "font-size": '10px', background: props.color + '12', color: props.color, "font-weight": '500' }}>#{tag}</span>)}</For>
+          <For each={tags()}>{(tag) => (<span style={{ padding: '2px 8px', "border-radius": '10px', "font-size": '10px', background: props.color + '12', color: props.color, "font-weight": 'var(--font-weight-medium)' }}>#{tag}</span>)}</For>
         </div>
       </Show>
 
@@ -1854,7 +1959,7 @@ const TweetCard: Component<{
                     {(s(reply.author?.name) || '?').charAt(0)}
                   </div>
                   <div style={{ flex: '1' }}>
-                    <span style={{ "font-size": '10px', "font-weight": '600', color: 'var(--text-primary)' }}>{s(reply.author?.name) || s(reply.author?.handle)}</span>
+                    <span style={{ "font-size": '10px', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{s(reply.author?.name) || s(reply.author?.handle)}</span>
                     <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)', "line-height": '1.4', "margin-top": '2px' }}>{s(reply.body) || s(reply.content)}</p>
                   </div>
                 </div>
@@ -1964,7 +2069,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                     <Show when={s(a.avatar_url)} fallback={<div style={{ width: '28px', height: '28px', "border-radius": '50%', background: props.color + '20', "flex-shrink": '0' }} />}>
                       <img src={s(a.avatar_url)} style={{ width: '28px', height: '28px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0' }} />
                     </Show>
-                    <span style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)' }}>{s(a.name) || s(a.handle)}</span>
+                    <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{s(a.name) || s(a.handle)}</span>
                   </div>
                 );
               }
@@ -1992,7 +2097,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   <div style={{ "margin-top": '12px', "padding-top": '10px', "border-top": '1px solid var(--border-subtle)' }}>
                     <For each={comments.slice(0, 6)}>{(c: any) => (
                       <div style={{ display: 'flex', gap: '6px', padding: '4px 0' }}>
-                        <span style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: 'var(--text-primary)', "flex-shrink": '0' }}>{s(c.author?.name) || s(c.author?.handle) || 'user'}</span>
+                        <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "flex-shrink": '0' }}>{s(c.author?.name) || s(c.author?.handle) || 'user'}</span>
                         <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)' }}>{s(c.body) || s(c.content) || s(c.text)}</span>
                       </div>
                     )}</For>
@@ -2031,7 +2136,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   }>
                     <img src={author.avatar} style={{ width: '26px', height: '26px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0' }} />
                   </Show>
-                  <span style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: 'var(--text-primary)' }}>{author.name}</span>
+                  <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{author.name}</span>
                   <Show when={isVideo}>
                     <span style={{ "font-size": '9px', color: 'var(--text-ghost)', padding: '1px 5px', "border-radius": '3px', background: 'var(--surface-2)' }}>Reel</span>
                   </Show>
@@ -2082,7 +2187,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   {/* Caption */}
                   <Show when={caption}>
                     <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-secondary)', "line-height": '1.5' }}>
-                      <Show when={author.name}><span style={{ "font-weight": '600', color: 'var(--text-primary)' }}>{author.name} </span></Show>
+                      <Show when={author.name}><span style={{ "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{author.name} </span></Show>
                       {caption.length > 300 ? caption.slice(0, 300) + '...' : caption}
                     </p>
                   </Show>
@@ -2183,7 +2288,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         </Show>
 
         {/* Title */}
-        <div style={{ "font-size": 'var(--font-h2)', "font-weight": '600', color: 'var(--text-primary)', "line-height": '1.3', "margin-bottom": '6px' }}>
+        <div style={{ "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "line-height": '1.3', "margin-bottom": '6px' }}>
           {s(d.title) || s(d.name)}
         </div>
 
@@ -2209,7 +2314,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
 
         {/* Price */}
         <div style={{ display: 'flex', "align-items": 'baseline', gap: '8px', "margin-bottom": '12px' }}>
-          <span class="mono" style={{ "font-size": '22px', "font-weight": '700', color: 'var(--text-primary)' }}>
+          <span class="mono" style={{ "font-size": '22px', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
             ${price.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
           </span>
           <Show when={d.original_price || d.compare_at_price}>
@@ -2220,7 +2325,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         </div>
 
         {/* Stock status */}
-        <div style={{ "font-size": 'var(--font-caption)', color: inStock ? 'var(--green)' : 'var(--red)', "margin-bottom": '12px', "font-weight": '500' }}>
+        <div style={{ "font-size": 'var(--font-caption)', color: inStock ? 'var(--green)' : 'var(--red)', "margin-bottom": '12px', "font-weight": 'var(--font-weight-medium)' }}>
           {inStock ? 'In Stock' : 'Out of Stock'}
         </div>
 
@@ -2235,7 +2340,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             background: inStock ? props.color : 'var(--surface-2)',
             color: inStock ? '#fff' : 'var(--text-muted)',
             border: 'none', cursor: inStock ? 'pointer' : 'not-allowed',
-            "font-size": 'var(--font-small)', "font-weight": '600',
+            "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)',
             transition: 'opacity 150ms',
           }}
         >
@@ -2245,7 +2350,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         {/* Description */}
         <Show when={desc}>
           <div style={{ "margin-top": '16px', "border-top": '1px solid var(--border-subtle)', "padding-top": '12px' }}>
-            <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', "margin-bottom": '6px' }}>About this item</div>
+            <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "margin-bottom": '6px' }}>About this item</div>
             <div style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)', "line-height": '1.6', "white-space": 'pre-wrap' }}>{desc}</div>
           </div>
         </Show>
@@ -2253,7 +2358,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         {/* Specs */}
         <Show when={specs && typeof specs === 'object'}>
           <div style={{ "margin-top": '12px', "border-top": '1px solid var(--border-subtle)', "padding-top": '12px' }}>
-            <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', "margin-bottom": '6px' }}>Specifications</div>
+            <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "margin-bottom": '6px' }}>Specifications</div>
             <div style={{ display: 'grid', "grid-template-columns": 'auto 1fr', gap: '4px 12px' }}>
               <For each={Object.entries(specs as Record<string, unknown>)}>{([key, val]) => (
                 <>
@@ -2302,7 +2407,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                 <div style={{ padding: '8px 10px' }}>
                   {/* Title — 2 lines max */}
                   <div style={{
-                    "font-size": 'var(--font-caption)', "font-weight": '500', color: 'var(--text-primary)',
+                    "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-primary)',
                     overflow: 'hidden', display: '-webkit-box',
                     "-webkit-line-clamp": '2', "-webkit-box-orient": 'vertical',
                     "line-height": '1.3', height: '28px',
@@ -2327,7 +2432,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
 
                   {/* Price */}
                   <div style={{ display: 'flex', "align-items": 'baseline', gap: '4px', "margin-top": '4px' }}>
-                    <span class="mono" style={{ "font-size": 'var(--font-body)', "font-weight": '700', color: 'var(--text-primary)' }}>
+                    <span class="mono" style={{ "font-size": 'var(--font-body)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
                       ${price.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                     </span>
                     <Show when={d.original_price || d.compare_at_price}>
@@ -2347,7 +2452,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       width: '100%', padding: '5px', "margin-top": '6px', "border-radius": '6px',
                       background: `${props.color}20`, color: props.color,
                       border: `1px solid ${props.color}30`, cursor: 'pointer',
-                      "font-size": '10px', "font-weight": '600',
+                      "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
                     }}
                   >
                     + Add to Cart
@@ -2510,7 +2615,7 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
 
             {/* Track info */}
             <div style={{ flex: '1', "min-width": '0', display: 'flex', "flex-direction": 'column', "justify-content": 'center' }}>
-              <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+              <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                 {s(npData().title) || s(npData().name)}
               </div>
               <div style={{ "font-size": 'var(--font-caption)', color: props.color, "margin-top": '2px' }}>{npArtist()}</div>
@@ -2609,7 +2714,7 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
                 <img src={cover} style={{ width: '36px', height: '36px', "border-radius": '6px', "object-fit": 'cover', "flex-shrink": '0', "box-shadow": isActive() ? `0 2px 8px ${props.color}30` : 'none', transition: 'box-shadow 200ms ease' }} loading="lazy" />
               </Show>
               <div style={{ flex: '1', "min-width": '0' }}>
-                <div style={{ "font-size": 'var(--font-small)', "font-weight": isActive() ? '600' : '500', color: isActive() ? props.color : 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{s(d.title) || s(d.name)}</div>
+                <div style={{ "font-size": 'var(--font-small)', "font-weight": isActive() ? 'var(--font-weight-semibold)' : 'var(--font-weight-medium)', color: isActive() ? props.color : 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{s(d.title) || s(d.name)}</div>
                 <div style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{artist}{album ? ` · ${s(album.name)}` : ''}</div>
               </div>
               <Show when={hasSc}><span style={{ "font-size": '8px', padding: '1px 4px', "border-radius": '3px', background: '#ff550015', color: '#ff5500', "flex-shrink": '0' }}>SC</span></Show>
@@ -2681,14 +2786,14 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
 
                   {/* SC badge */}
                   <Show when={hasSc}>
-                    <span style={{ position: 'absolute', top: '4px', right: '4px', "font-size": '7px', padding: '1px 4px', "border-radius": '3px', background: '#ff5500', color: 'var(--text-primary)', "font-weight": '600' }}>SC</span>
+                    <span style={{ position: 'absolute', top: '4px', right: '4px', "font-size": '7px', padding: '1px 4px', "border-radius": '3px', background: '#ff5500', color: 'var(--text-primary)', "font-weight": 'var(--font-weight-semibold)' }}>SC</span>
                   </Show>
                 </div>
 
                 {/* Track info */}
                 <div style={{ padding: '8px' }}>
                   <div style={{
-                    "font-size": 'var(--font-caption)', "font-weight": '600',
+                    "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
                     color: isActive() ? props.color : 'var(--text-primary)',
                     overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
                   }}>{s(d.title) || s(d.name)}</div>
@@ -2870,10 +2975,10 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   width: '28px', height: '28px', "border-radius": '50%',
                   background: avatarColor(name), display: 'flex',
                   "align-items": 'center', "justify-content": 'center',
-                  "font-size": 'var(--font-caption)', "font-weight": '700', color: '#fff',
+                  "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-bold)', color: '#fff',
                 }}>{name.charAt(0).toUpperCase()}</div>
                 <div>
-                  <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)' }}>{name}</div>
+                  <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{name}</div>
                   <Show when={d.members}>
                     <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{(d.members as any[])?.length || 0} members</div>
                   </Show>
@@ -2907,7 +3012,7 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                       "align-self": isMe ? 'flex-end' : 'flex-start',
                     }}>
                       <Show when={!isMe}>
-                        <span style={{ "font-size": '9px', color: avatarColor(msgAuthor), "font-weight": '600', "margin-bottom": '1px', "padding-left": '8px' }}>
+                        <span style={{ "font-size": '9px', color: avatarColor(msgAuthor), "font-weight": 'var(--font-weight-semibold)', "margin-bottom": '1px', "padding-left": '8px' }}>
                           {msgAuthor}
                         </span>
                       </Show>
@@ -2974,14 +3079,14 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   width: '40px', height: '40px', "border-radius": '50%',
                   background: avatarColor(name), display: 'flex',
                   "align-items": 'center', "justify-content": 'center',
-                  "font-size": 'var(--font-h2)', "font-weight": '700', color: '#fff',
+                  "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-bold)', color: '#fff',
                   "flex-shrink": '0',
                 }}>{name.charAt(0).toUpperCase()}</div>
 
                 {/* Info */}
                 <div style={{ flex: '1', "min-width": '0' }}>
                   <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "margin-bottom": '2px' }}>
-                    <span style={{ "font-size": 'var(--font-small)', "font-weight": unread ? '700' : '500', color: 'var(--text-primary)', flex: '1', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                    <span style={{ "font-size": 'var(--font-small)', "font-weight": unread ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)', color: 'var(--text-primary)', flex: '1', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                       {name}
                     </span>
                     <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
@@ -2991,14 +3096,14 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
                     <span style={{
                       "font-size": 'var(--font-caption)', color: unread ? 'var(--text-secondary)' : 'var(--text-ghost)',
-                      "font-weight": unread ? '500' : '400',
+                      "font-weight": unread ? 'var(--font-weight-medium)' : 'var(--font-weight-regular)',
                       overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1',
                     }}>{lastMsg(d)}</span>
                     <Show when={unread > 0}>
                       <span style={{
                         "min-width": '18px', height: '18px', "border-radius": '9px',
                         background: isMuted ? 'var(--text-ghost)' : props.color,
-                        color: '#fff', "font-size": '10px', "font-weight": '700',
+                        color: '#fff', "font-size": '10px', "font-weight": 'var(--font-weight-bold)',
                         display: 'flex', "align-items": 'center', "justify-content": 'center',
                         padding: '0 5px', "flex-shrink": '0',
                       }}>{unread}</span>
@@ -3110,11 +3215,11 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                     <div style={{ position: 'absolute', top: '8px', left: '8px', display: 'flex', "flex-direction": 'column', gap: '4px' }}>
                       <div style={{ display: 'flex', "align-items": 'center', gap: '4px', padding: '3px 8px', "border-radius": '6px', background: 'rgba(0,0,0,0.7)', "backdrop-filter": 'blur(4px)' }}>
                         <div style={{ width: '6px', height: '6px', "border-radius": '50%', background: '#22c55e' }} />
-                        <span style={{ "font-size": '9px', color: '#fff', "font-weight": '500' }}>{origin}</span>
+                        <span style={{ "font-size": '9px', color: '#fff', "font-weight": 'var(--font-weight-medium)' }}>{origin}</span>
                       </div>
                       <div style={{ display: 'flex', "align-items": 'center', gap: '4px', padding: '3px 8px', "border-radius": '6px', background: 'rgba(0,0,0,0.7)', "backdrop-filter": 'blur(4px)' }}>
                         <div style={{ width: '6px', height: '6px', "border-radius": '50%', background: props.color }} />
-                        <span style={{ "font-size": '9px', color: '#fff', "font-weight": '500' }}>{dest}</span>
+                        <span style={{ "font-size": '9px', color: '#fff', "font-weight": 'var(--font-weight-medium)' }}>{dest}</span>
                       </div>
                     </div>
                   </div>
@@ -3130,12 +3235,12 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                 </div>
                 <div style={{ flex: '1' }}>
                   <div style={{ "margin-bottom": '20px' }}>
-                    <div style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: '#22c55e', "font-weight": '600' }}>Pickup</div>
-                    <div style={{ "font-size": 'var(--font-body)', "font-weight": '600', color: 'var(--text-primary)' }}>{origin}</div>
+                    <div style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: '#22c55e', "font-weight": 'var(--font-weight-semibold)' }}>Pickup</div>
+                    <div style={{ "font-size": 'var(--font-body)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{origin}</div>
                   </div>
                   <div>
-                    <div style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: props.color, "font-weight": '600' }}>Dropoff</div>
-                    <div style={{ "font-size": 'var(--font-body)', "font-weight": '600', color: 'var(--text-primary)' }}>{dest}</div>
+                    <div style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: props.color, "font-weight": 'var(--font-weight-semibold)' }}>Dropoff</div>
+                    <div style={{ "font-size": 'var(--font-body)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{dest}</div>
                   </div>
                 </div>
               </div>
@@ -3149,7 +3254,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                 ].map(stat => (
                   <div style={{ flex: '1', padding: '12px 8px', background: 'rgba(255,255,255,0.03)', "text-align": 'center' }}>
                     <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "text-transform": 'uppercase', "letter-spacing": '0.06em', "margin-bottom": '4px' }}>{stat.label}</div>
-                    <div style={{ "font-size": 'var(--font-h2)', "font-weight": '700', color: 'var(--text-primary)' }}>{stat.value || '--'}</div>
+                    <div style={{ "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>{stat.value || '--'}</div>
                   </div>
                 ))}
               </div>
@@ -3167,7 +3272,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                       </svg>
                     </div>
                     <div style={{ flex: '1' }}>
-                      <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)' }}>{driver.name}</div>
+                      <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{driver.name}</div>
                       <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '1px' }}>
                         {driver.vehicle || ''} {driver.plate ? `· ${driver.plate}` : ''}
                       </div>
@@ -3175,7 +3280,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                     <Show when={driver.rating}>
                       <div style={{ display: 'flex', "align-items": 'center', gap: '3px', padding: '3px 8px', "border-radius": '6px', background: 'rgba(255,255,255,0.06)' }}>
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="#fbbf24" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                        <span style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: 'var(--text-primary)' }}>{Number(driver.rating).toFixed(1)}</span>
+                        <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{Number(driver.rating).toFixed(1)}</span>
                       </div>
                     </Show>
                   </div>
@@ -3185,7 +3290,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
               {/* Status + ride type */}
               <div style={{ display: 'flex', gap: '8px', padding: '0 16px', "margin-bottom": '8px' }}>
                 <span style={{
-                  padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": '600',
+                  padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
                   "text-transform": 'uppercase', "letter-spacing": '0.04em',
                   background: `${statusColor(s(d.status) || '')}15`, color: statusColor(s(d.status) || ''),
                 }}>{s(d.status)}</span>
@@ -3241,7 +3346,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                 {/* Route info */}
                 <div style={{ flex: '1', "min-width": '0' }}>
                   <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '3px' }}>
-                    <span style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1' }}>
+                    <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1' }}>
                       {origin} <span style={{ color: 'var(--text-ghost)' }}>&rarr;</span> {dest}
                     </span>
                   </div>
@@ -3254,11 +3359,11 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
 
                 {/* Fare + status */}
                 <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'flex-end', gap: '3px', "flex-shrink": '0' }}>
-                  <span style={{ "font-size": 'var(--font-small)', "font-weight": '700', color: 'var(--text-primary)' }}>{fmtFare(d.fare)}</span>
+                  <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>{fmtFare(d.fare)}</span>
                   <span style={{
                     "font-size": '8px', "text-transform": 'uppercase', "letter-spacing": '0.04em',
                     padding: '2px 6px', "border-radius": '4px',
-                    background: `${statusColor(st)}15`, color: statusColor(st), "font-weight": '600',
+                    background: `${statusColor(st)}15`, color: statusColor(st), "font-weight": 'var(--font-weight-semibold)',
                   }}>{st}</span>
                 </div>
               </div>
@@ -3378,11 +3483,11 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                       <img src={item.image_url} style={{ width: '60px', height: '60px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} loading="lazy" />
                     </Show>
                     <div style={{ flex: '1', "min-width": '0' }}>
-                      <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)' }}>{item.name}</div>
+                      <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{item.name}</div>
                       <Show when={item.description}>
                         <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{item.description}</div>
                       </Show>
-                      <div style={{ "font-size": 'var(--font-small)', "font-weight": '700', color: props.color, "margin-top": '4px' }}>{fmtPrice(item.price)}</div>
+                      <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: props.color, "margin-top": '4px' }}>{fmtPrice(item.price)}</div>
                     </div>
                     <button
                       onClick={(e) => {
@@ -3418,13 +3523,13 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
         <div style={{ display: 'flex', gap: '4px', padding: '8px 10px', "flex-shrink": '0', "border-bottom": '1px solid rgba(255,255,255,0.04)' }}>
           <button onClick={() => setTab('restaurants')} style={{
             padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
-            "font-size": 'var(--font-caption)', "font-weight": tab() === 'restaurants' ? '600' : '400',
+            "font-size": 'var(--font-caption)', "font-weight": tab() === 'restaurants' ? 'var(--font-weight-semibold)' : 'var(--font-weight-regular)',
             background: tab() === 'restaurants' ? `${props.color}20` : 'transparent',
             color: tab() === 'restaurants' ? props.color : 'var(--text-muted)',
           }}>Restaurants {restaurants().length > 0 ? `(${restaurants().length})` : ''}</button>
           <button onClick={() => setTab('orders')} style={{
             padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
-            "font-size": 'var(--font-caption)', "font-weight": tab() === 'orders' ? '600' : '400',
+            "font-size": 'var(--font-caption)', "font-weight": tab() === 'orders' ? 'var(--font-weight-semibold)' : 'var(--font-weight-regular)',
             background: tab() === 'orders' ? `${props.color}20` : 'transparent',
             color: tab() === 'orders' ? props.color : 'var(--text-muted)',
           }}>Orders {orders().length > 0 ? `(${orders().length})` : ''}</button>
@@ -3458,7 +3563,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                       <img src={img} style={{ width: '100%', height: '80px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
                     </Show>
                     <div style={{ padding: '8px' }}>
-                      <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                      <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                         {s(d.name) || s(d.label)}
                       </div>
                       <div style={{ display: 'flex', gap: '6px', "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px' }}>
@@ -3494,7 +3599,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                     <img src={rest.image_url} style={{ width: '44px', height: '44px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} />
                   </Show>
                   <div style={{ flex: '1', "min-width": '0' }}>
-                    <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)' }}>{rest?.name || s(d.label)}</div>
+                    <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{rest?.name || s(d.label)}</div>
                     <div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px' }}>
                       {s(d.total) ? `$${Number(d.total).toFixed(2)}` : ''} · {rest?.cuisine || ''}
                     </div>
@@ -3502,7 +3607,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   <span style={{
                     "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.04em',
                     padding: '3px 8px', "border-radius": '4px', "align-self": 'center',
-                    background: `${statusColor}15`, color: statusColor, "font-weight": '600',
+                    background: `${statusColor}15`, color: statusColor, "font-weight": 'var(--font-weight-semibold)',
                   }}>{s(d.status)}</span>
                 </div>
               );
@@ -3607,7 +3712,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
       }}>
         <For each={(['month', 'week', 'day', 'list'] as const)}>{(v) => (
           <button onClick={() => setView(v)} style={{
-            padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": '600',
+            padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
             "text-transform": 'uppercase', "letter-spacing": '0.04em', cursor: 'pointer',
             background: view() === v ? `${props.color}20` : 'transparent',
             color: view() === v ? props.color : 'var(--text-muted)',
@@ -3631,7 +3736,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
             <button onClick={prevMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
             </button>
-            <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": '700', color: 'var(--text-primary)' }}>
+            <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
               {selectedDate().toLocaleDateString('en', { month: 'long', year: 'numeric' })}
             </span>
             <button onClick={nextMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
@@ -3641,7 +3746,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
           {/* Day headers */}
           <div style={{ display: 'grid', "grid-template-columns": 'repeat(7, 1fr)', gap: '1px', "margin-bottom": '2px' }}>
             <For each={['Su','Mo','Tu','We','Th','Fr','Sa']}>{(d) => (
-              <div style={{ "text-align": 'center', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '600', padding: '2px' }}>{d}</div>
+              <div style={{ "text-align": 'center', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": 'var(--font-weight-semibold)', padding: '2px' }}>{d}</div>
             )}</For>
           </div>
           {/* Day grid */}
@@ -3664,7 +3769,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
                   onMouseEnter={(e) => { if (!selected()) e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
                   onMouseLeave={(e) => { if (!selected()) e.currentTarget.style.background = today ? 'rgba(255,255,255,0.04)' : 'transparent'; }}
                 >
-                  <span style={{ "font-size": 'var(--font-caption)', "font-weight": today ? '700' : '400' }}>{day.date.getDate()}</span>
+                  <span style={{ "font-size": 'var(--font-caption)', "font-weight": today ? 'var(--font-weight-bold)' : 'var(--font-weight-regular)' }}>{day.date.getDate()}</span>
                   <Show when={day.eventCount > 0}>
                     <div style={{ display: 'flex', gap: '1px' }}>
                       <For each={Array.from({ length: Math.min(day.eventCount, 3) })}>{() => (
@@ -3679,7 +3784,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
         </div>
         {/* Events for selected date below the grid */}
         <div style={{ flex: '1', overflow: 'auto', padding: '4px 12px', "border-top": '1px solid rgba(255,255,255,0.04)' }}>
-          <div style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": '600', padding: '4px 0', "margin-bottom": '4px' }}>
+          <div style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": 'var(--font-weight-semibold)', padding: '4px 0', "margin-bottom": '4px' }}>
             {fmtDate(selectedDate())} {isToday(selectedDate()) ? '(Today)' : ''}
           </div>
           <Show when={dayEvents().length === 0}>
@@ -3697,7 +3802,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
           <button onClick={() => setSelectedDate(d => new Date(d.getTime() - 86400000))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
           </button>
-          <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": '700', color: 'var(--text-primary)' }}>
+          <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
             {selectedDate().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}
             {isToday(selectedDate()) ? ' (Today)' : ''}
           </span>
@@ -3730,7 +3835,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
             return (
               <div style={{ "margin-bottom": '4px' }}>
                 <div style={{
-                  "font-size": '10px', "font-weight": '600', padding: '4px 8px',
+                  "font-size": '10px', "font-weight": 'var(--font-weight-semibold)', padding: '4px 8px',
                   color: today() ? props.color : 'var(--text-muted)',
                   background: today() ? `${props.color}10` : 'transparent',
                   "border-radius": '4px',
@@ -3787,7 +3892,7 @@ const EventRow: Component<{
     >
       {/* Time column */}
       <div style={{ "min-width": '50px', "flex-shrink": '0' }}>
-        <div style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: 'var(--text-primary)' }}>
+        <div style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>
           {props.fmtTime(d.start_ts || d.ts)}
         </div>
         <Show when={d.end_ts}>
@@ -3796,7 +3901,7 @@ const EventRow: Component<{
       </div>
       {/* Event info */}
       <div style={{ flex: '1', "min-width": '0' }}>
-        <div style={{ "font-size": props.compact ? '11px' : '12px', "font-weight": '600', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+        <div style={{ "font-size": props.compact ? '11px' : '12px', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
           {s(d.title) || s(d.label)}
         </div>
         <Show when={!props.compact && (s(d.location) || s(d.organizer))}>
@@ -3905,7 +4010,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
               {/* Email content */}
               <div style={{ padding: '20px' }}>
                 {/* Subject */}
-                <h2 style={{ "font-size": '18px', "font-weight": '700', color: 'var(--text-primary)', "line-height": '1.3', "margin-bottom": '16px' }}>
+                <h2 style={{ "font-size": '18px', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)', "line-height": '1.3', "margin-bottom": '16px' }}>
                   {s(d.subject) || s(d.label)}
                 </h2>
 
@@ -3915,11 +4020,11 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                     width: '36px', height: '36px', "border-radius": '50%',
                     background: avatarColor(sender), display: 'flex',
                     "align-items": 'center', "justify-content": 'center',
-                    "font-size": 'var(--font-body)', "font-weight": '700', color: '#fff',
+                    "font-size": 'var(--font-body)', "font-weight": 'var(--font-weight-bold)', color: '#fff',
                     "flex-shrink": '0',
                   }}>{senderInitial(d)}</div>
                   <div style={{ flex: '1', "min-width": '0' }}>
-                    <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)' }}>{sender}</div>
+                    <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{sender}</div>
                     <div style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
                       {senderAddr} · {timeAgo(d.ts)}
                     </div>
@@ -4000,7 +4105,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   width: '32px', height: '32px', "border-radius": '50%',
                   background: avatarColor(sender), display: 'flex',
                   "align-items": 'center', "justify-content": 'center',
-                  "font-size": 'var(--font-small)', "font-weight": '700', color: '#fff',
+                  "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: '#fff',
                   "flex-shrink": '0', "margin-top": '2px',
                 }}>{senderInitial(d)}</div>
 
@@ -4009,14 +4114,14 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '2px' }}>
                     <span style={{
                       "font-size": 'var(--font-small)', color: 'var(--text-primary)',
-                      "font-weight": isUnread ? '700' : '500',
+                      "font-weight": isUnread ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)',
                       overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap', flex: '1',
                     }}>{sender}</span>
                     <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>{timeAgo(d.ts)}</span>
                   </div>
                   <div style={{
                     "font-size": 'var(--font-small)', color: isUnread ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    "font-weight": isUnread ? '600' : '400',
+                    "font-weight": isUnread ? 'var(--font-weight-semibold)' : 'var(--font-weight-regular)',
                     overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
                     "margin-bottom": '2px',
                   }}>{s(d.subject) || s(d.label)}</div>
@@ -4104,7 +4209,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                   <div style={{ display: 'flex', gap: '6px', "align-items": 'center', "flex-wrap": 'wrap' }}>
                     <Show when={rating}>
                       <span style={{
-                        padding: '2px 8px', "border-radius": '4px', "font-size": 'var(--font-caption)', "font-weight": '700',
+                        padding: '2px 8px', "border-radius": '4px', "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-bold)',
                         background: ratingColor(rating), color: '#fff',
                       }}>{rating.toFixed(1)}</span>
                     </Show>
@@ -4146,7 +4251,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                   <button style={{
                     flex: '1', padding: '11px', "border-radius": '10px',
                     background: '#fff', color: '#000', border: 'none',
-                    cursor: 'pointer', "font-size": 'var(--font-small)', "font-weight": '700',
+                    cursor: 'pointer', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)',
                     display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '8px',
                     transition: 'opacity 150ms',
                   }}
@@ -4160,7 +4265,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                     padding: '11px 16px', "border-radius": '10px',
                     background: 'rgba(255,255,255,0.08)', color: '#fff',
                     border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
-                    "font-size": 'var(--font-small)', "font-weight": '500',
+                    "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)',
                     display: 'flex', "align-items": 'center', gap: '6px',
                     transition: 'background 150ms',
                   }}
@@ -4183,7 +4288,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
 
                   return (
                     <div style={{ "margin-top": '28px', "border-top": '1px solid rgba(255,255,255,0.06)', "padding-top": '18px' }}>
-                      <h3 style={{ "font-size": 'var(--font-h2)', "font-weight": '700', color: 'rgba(255,255,255,0.85)', "margin-bottom": '14px' }}>
+                      <h3 style={{ "font-size": 'var(--font-h2)', "font-weight": 'var(--font-weight-bold)', color: 'rgba(255,255,255,0.85)', "margin-bottom": '14px' }}>
                         {similar.length >= 3 ? `More ${mainGenre}` : 'More Like This'}
                       </h3>
                       <div style={{ display: 'grid', "grid-template-columns": 'repeat(3, 1fr)', gap: '8px' }}>
@@ -4206,11 +4311,11 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                                 <img src={p} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
                               </Show>
                               <div style={{ position: 'absolute', bottom: '0', left: '0', right: '0', padding: '6px 8px', background: 'linear-gradient(to top, rgba(0,0,0,0.9), transparent)' }}>
-                                <div style={{ "font-size": 'var(--font-caption)', "font-weight": '600', color: '#fff', "line-height": '1.2' }}>{s(td.title) || s(td.label)}</div>
+                                <div style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#fff', "line-height": '1.2' }}>{s(td.title) || s(td.label)}</div>
                                 <div style={{ "font-size": '9px', color: 'rgba(255,255,255,0.5)', "margin-top": '1px' }}>{String(td.year || '')}</div>
                               </div>
                               <Show when={r}>
-                                <span style={{ position: 'absolute', top: '4px', left: '4px', padding: '2px 5px', "border-radius": '4px', "font-size": '9px', "font-weight": '700', background: ratingColor(r), color: '#fff' }}>{r.toFixed(1)}</span>
+                                <span style={{ position: 'absolute', top: '4px', left: '4px', padding: '2px 5px', "border-radius": '4px', "font-size": '9px', "font-weight": 'var(--font-weight-bold)', background: ratingColor(r), color: '#fff' }}>{r.toFixed(1)}</span>
                               </Show>
                             </div>
                           );
@@ -4285,7 +4390,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                     </Show>
 
                     {/* Title + meta */}
-                    <div style={{ "font-size": 'var(--font-small)', "font-weight": '700', color: '#fff', "line-height": '1.25', "margin-bottom": '3px', "letter-spacing": '-0.01em' }}>
+                    <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: '#fff', "line-height": '1.25', "margin-bottom": '3px', "letter-spacing": '-0.01em' }}>
                       {s(d.title) || s(d.label)}
                     </div>
                     <div style={{ "font-size": '10px', color: 'rgba(255,255,255,0.55)', display: 'flex', gap: '5px', "align-items": 'center' }}>
@@ -4458,7 +4563,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
         "border-bottom": '1px solid var(--border-subtle)',
       }}>
         <span style={{
-          "font-size": '9px', "text-transform": 'uppercase', "font-weight": '700',
+          "font-size": '9px', "text-transform": 'uppercase', "font-weight": 'var(--font-weight-bold)',
           "letter-spacing": '0.06em', color: props.color,
           padding: '2px 8px', "border-radius": '4px',
           background: `${props.color}15`,
@@ -4477,7 +4582,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
               background: note()?.done ? '#22c55e22' : 'transparent',
               border: `1px solid ${note()?.done ? '#22c55e' : 'var(--border-subtle)'}`,
               color: note()?.done ? '#22c55e' : 'var(--text-muted)',
-              cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+              cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
             }}
           >
             {note()?.done ? '✓ Done' : 'Mark done'}
@@ -4490,7 +4595,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
             background: editing() ? `${props.color}20` : 'transparent',
             border: `1px solid ${editing() ? props.color : 'var(--border-subtle)'}`,
             color: editing() ? props.color : 'var(--text-muted)',
-            cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+            cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
           }}
         >
           {editing() ? 'Save' : 'Edit'}
@@ -4504,7 +4609,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
           style={{
             padding: '3px 8px', "border-radius": '999px',
             background: 'transparent', border: '1px solid var(--border-subtle)',
-            color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+            color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
           }}
         >PDF</button>
         <button
@@ -4516,7 +4621,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
           style={{
             padding: '3px 8px', "border-radius": '999px',
             background: 'transparent', border: '1px solid var(--border-subtle)',
-            color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": '500',
+            color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
           }}
         >DOCX</button>
         <button onClick={handleDelete} title="Delete" style={{
@@ -4569,7 +4674,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={props.color} stroke-width="2">
                 <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />
               </svg>
-              <span style={{ "font-size": '10px', "font-weight": '600', color: props.color }}>AI Response</span>
+              <span style={{ "font-size": '10px', "font-weight": 'var(--font-weight-semibold)', color: props.color }}>AI Response</span>
               <Show when={aiLoading()}>
                 <span style={{
                   width: '5px', height: '5px', "border-radius": '50%',
@@ -4654,7 +4759,7 @@ const NoteActionBtn: Component<{ label: string; color: string; icon: any; onClic
       background: 'transparent',
       border: `1px solid ${props.color}40`,
       color: props.color, cursor: 'pointer',
-      "font-size": '10px', "font-weight": '500',
+      "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
       transition: 'all 120ms ease',
     }}
     onMouseEnter={(e) => { e.currentTarget.style.background = `${props.color}15`; }}
@@ -4796,7 +4901,7 @@ const ReaderToolbar: Component<{
             background: selected() ? props.color : 'transparent',
             border: `1px solid ${selected() ? props.color : `${props.color}55`}`,
             color: selected() ? '#fff' : props.color,
-            cursor: 'pointer', "font-size": '10px', "font-weight": '600',
+            cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
             padding: '4px 10px', "border-radius": '999px',
           }}
         >
@@ -4835,7 +4940,7 @@ const ToolbarBtn: Component<{
       border: `1px solid ${props.busy ? `${props.color}80` : 'var(--border-subtle)'}`,
       color: props.busy ? props.color : 'var(--text-secondary)',
       cursor: props.busy ? 'wait' : 'pointer',
-      "font-size": '10px', "font-weight": '500',
+      "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
       transition: 'all 150ms ease',
     }}
     onMouseEnter={(e) => {
@@ -4896,7 +5001,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                 <Show when={s(readingItem()!.data.favicon_url)}>
                   <img src={s(readingItem()!.data.favicon_url)} style={{ width: '14px', height: '14px', "border-radius": '3px' }} />
                 </Show>
-                <span style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": '500' }}>
+                <span style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": 'var(--font-weight-medium)' }}>
                   {s(readingItem()!.data.source_domain)}
                 </span>
                 <Show when={s(readingItem()!.data.source_url)}>
@@ -4917,13 +5022,13 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
 
             {/* Category badge */}
             <Show when={s(readingItem()!.data.category)}>
-              <span style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: props.color, "font-weight": '600' }}>
+              <span style={{ "font-size": '9px', "text-transform": 'uppercase', "letter-spacing": '0.08em', color: props.color, "font-weight": 'var(--font-weight-semibold)' }}>
                 {s(readingItem()!.data.category)}
               </span>
             </Show>
 
             {/* Title */}
-            <h1 style={{ "font-size": '18px', "font-weight": '700', color: 'var(--text-primary)', "line-height": '1.3', "margin-top": '6px', "margin-bottom": '8px' }}>
+            <h1 style={{ "font-size": '18px', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)', "line-height": '1.3', "margin-top": '6px', "margin-bottom": '8px' }}>
               {s(readingItem()!.data.title) || s(readingItem()!.data.headline)}
             </h1>
 
@@ -5058,7 +5163,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                   }} loading="lazy" />
                 </Show>
                 <div style={{ flex: '1', "min-width": '0' }}>
-                  <div style={{ "font-size": 'var(--font-small)', "font-weight": '600', color: 'var(--text-primary)', "line-height": '1.35', "margin-bottom": '4px' }}>
+                  <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "line-height": '1.35', "margin-bottom": '4px' }}>
                     {s(d.title) || s(d.headline) || s(d.subject)}
                   </div>
                   <Show when={s(d.summary)}>
@@ -5068,9 +5173,9 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                   </Show>
                   <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '5px' }}>
                     <Show when={s(d.author_name)}><span style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{s(d.author_name)}</span></Show>
-                    <Show when={s(d.category)}><span style={{ "font-size": '9px', padding: '2px 6px', "border-radius": '4px', background: props.color + '15', color: props.color, "font-weight": '500' }}>{s(d.category)}</span></Show>
+                    <Show when={s(d.category)}><span style={{ "font-size": '9px', padding: '2px 6px', "border-radius": '4px', background: props.color + '15', color: props.color, "font-weight": 'var(--font-weight-medium)' }}>{s(d.category)}</span></Show>
                     <Show when={d.read_time_s}><span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{String(d.read_time_s)}s</span></Show>
-                    <Show when={hasBody}><span style={{ "font-size": '9px', color: 'var(--accent-text)', "font-weight": '500' }}>Read →</span></Show>
+                    <Show when={hasBody}><span style={{ "font-size": '9px', color: 'var(--accent-text)', "font-weight": 'var(--font-weight-medium)' }}>Read →</span></Show>
                     <div style={{ flex: '1' }} />
                     {/* Inline action buttons — select + open in panel */}
                     <button
@@ -6084,7 +6189,7 @@ const GenericLayout: Component<{ items: DataItem[]; color: string }> = (props) =
   <div style={{ padding: '8px' }}>
     <For each={props.items}>{(item) => (
       <div style={{ padding: '6px 8px', "border-bottom": '1px solid var(--border-subtle)' }}>
-        <div style={{ "font-size": 'var(--font-caption)', "font-weight": '500', color: 'var(--text-primary)' }}>{s(item.data.title) || s(item.data.name) || s(item.data.label) || 'Item'}</div>
+        <div style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>{s(item.data.title) || s(item.data.name) || s(item.data.label) || 'Item'}</div>
         <Show when={s(item.data.description) || s(item.data.body)}><div style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{s(item.data.description) || s(item.data.body)}</div></Show>
       </div>
     )}</For>

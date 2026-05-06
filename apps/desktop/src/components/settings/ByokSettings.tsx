@@ -237,17 +237,39 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
               onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
               style={{
                 flex: '1', width: '100%', padding: '7px 36px 7px 10px',
-                background: 'var(--surface-2, rgba(255,255,255,0.04))',
-                border: '1px solid var(--border-subtle)',
-                'border-radius': '7px',
+                background: 'var(--input-bg-rest)',
+                border: '1px solid var(--input-border-rest)',
+                'border-radius': '8px',
                 color: 'var(--text-primary)',
                 'font-size': 'var(--font-small)',
+                'font-family': 'inherit',
+                'line-height': 'var(--line-height-base)',
                 outline: 'none',
-                transition: 'border-color 150ms ease',
+                transition: 'border-color 150ms ease-out, background 150ms ease-out, box-shadow 150ms ease-out',
                 'box-sizing': 'border-box',
               }}
-              onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--accent)'; }}
-              onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
+              onFocus={(e) => {
+                e.currentTarget.style.background = 'var(--input-bg-focused)';
+                e.currentTarget.style.borderColor = 'var(--input-border-focused)';
+                e.currentTarget.style.boxShadow = '0 0 0 3px var(--accent-bg)';
+              }}
+              onBlur={(e) => {
+                e.currentTarget.style.background = 'var(--input-bg-rest)';
+                e.currentTarget.style.borderColor = 'var(--input-border-rest)';
+                e.currentTarget.style.boxShadow = 'none';
+              }}
+              onMouseEnter={(e) => {
+                if (document.activeElement !== e.currentTarget) {
+                  e.currentTarget.style.background = 'var(--input-bg-hover)';
+                  e.currentTarget.style.borderColor = 'var(--input-border-default)';
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (document.activeElement !== e.currentTarget) {
+                  e.currentTarget.style.background = 'var(--input-bg-rest)';
+                  e.currentTarget.style.borderColor = 'var(--input-border-rest)';
+                }
+              }}
             />
             <button
               type="button"

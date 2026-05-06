@@ -17,10 +17,11 @@ const app = new Elysia()
 
   // ─── Global error handler ──────────────────────────────────────────────
   .onError(({ error, set }) => {
-    const status = (error as any).status;
-    if (status) set.status = status;
+    const status = (error as { status?: unknown }).status;
+    if (status) set.status = status as number;
     if (!set.status || set.status === 200) set.status = 500;
-    return { error: error.message ?? "Internal Server Error" };
+    const message = "message" in error ? (error as { message: string }).message : String(error);
+    return { error: message ?? "Internal Server Error" };
   })
 
   // ─── Chat routes ──────────────────────────────────────────────────────

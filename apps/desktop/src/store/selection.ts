@@ -6,6 +6,13 @@ import type { DataItem } from './data';
 export const [actionBarHidden, setActionBarHidden] = createSignal(false);
 
 /**
+ * ID of the panel currently being dragged by the user.
+ * Set by FloatingPanel on mousedown-drag-start; cleared on mouseup.
+ * Other panels read this to show a "drop to merge" affordance.
+ */
+export const [draggingPanelId, setDraggingPanelId] = createSignal<string | null>(null);
+
+/**
  * Global multi-panel selection. Users pick items across any open panel
  * (articles, videos, posts…) to feed agentic actions like summarize,
  * compare, join, or speech. Panels remain independent — selection is the

@@ -1,4 +1,5 @@
 import { type Component, Show, For, createSignal, onMount, onCleanup } from 'solid-js';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from '../../i18n';
 import { theme, toggleTheme } from '../../store/theme';
 import { agentStatus } from '../../store/agent-status';
@@ -8,6 +9,7 @@ import { welcomeStore } from '../../store/welcome';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { notifOpen, setNotifOpen } from '../../App';
 import { demoMode } from '../../store/demoMode';
+import { isTauri } from '../../lib/platform';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
 
@@ -66,6 +68,9 @@ const Topbar: Component<Props> = (props) => {
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  /** Motion: true while agent:discovering is active — drives orb teal pulse. */
+  const [isDiscovering, setIsDiscovering] = createSignal(false);
+  const topbarUnlisteners: UnlistenFn[] = [];
 
   const updateNp = () => setNp((window as any).__astral_now_playing || null);
 
@@ -91,11 +96,30 @@ const Topbar: Component<Props> = (props) => {
     };
     document.addEventListener('click', onDocClick);
 
+    // Motion: agent:discovering — teal orb pulse
+    if (isTauri()) {
+      listen<{ status: string }>('agent:discovering', (e) => {
+        const s = e.payload.status;
+        if (s === 'searching' || s === 'probing') {
+          setIsDiscovering(true);
+        } else if (s === 'found' || s === 'none_found') {
+          setIsDiscovering(false);
+        }
+      }).then((u) => { topbarUnlisteners.push(u); });
+
+      // Clear discovering state when flow terminates
+      const clearDiscover = () => setIsDiscovering(false);
+      listen('agent:response', clearDiscover).then((u) => { topbarUnlisteners.push(u); });
+      listen('agent:action_result', clearDiscover).then((u) => { topbarUnlisteners.push(u); });
+      listen('agent:error', clearDiscover).then((u) => { topbarUnlisteners.push(u); });
+    }
+
     onCleanup(() => {
       window.removeEventListener('astral:nowplaying', updateNp);
       clearInterval(interval);
       clearInterval(refresh);
       document.removeEventListener('click', onDocClick);
+      topbarUnlisteners.forEach((fn) => fn());
     });
   });
 
@@ -168,7 +192,7 @@ const Topbar: Component<Props> = (props) => {
             transition: 'border-color 0.3s ease',
           }} />
           <div
-            class={isActive() ? 'animate-orb' : ''}
+            class={isDiscovering() ? 'orb-discovering' : (isActive() ? 'animate-orb' : '')}
             style={{ width: '6px', height: '6px', "border-radius": '50%', background: 'var(--accent)', opacity: isActive() ? '1' : '0.4' }}
           />
         </div>

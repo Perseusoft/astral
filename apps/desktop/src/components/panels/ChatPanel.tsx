@@ -554,6 +554,16 @@ const ChatPanel: Component<Props> = (props) => {
               const isStreaming = () => streaming() && streamMsgId() === msg.id;
               const isEmpty = () => !msg.content;
               const isNew = () => idx() >= renderedCount() - 2; // Last 2 messages are "new"
+              // Motion: fade-in the bubble for new assistant messages.
+              // We use a per-message signal so the class is removed after the animation
+              // and subsequent reactive updates (streaming tokens) don't re-trigger it.
+              const [bubbleEntered, setBubbleEntered] = createSignal(false);
+              if (!isUser && isNew()) {
+                setTimeout(() => setBubbleEntered(true), 260);
+              } else {
+                // Already-rendered messages start as entered
+                setBubbleEntered(true);
+              }
 
               return (
                 <div
@@ -592,7 +602,7 @@ const ChatPanel: Component<Props> = (props) => {
                     </Show>
 
                     <div
-                      class={isStreaming() ? 'streaming-cursor' : ''}
+                      class={`${isStreaming() ? 'streaming-cursor' : ''}${!isUser && !bubbleEntered() ? ' message-entering' : ''}`}
                       style={{
                         padding: isEmpty() ? '10px 14px' : '8px 12px',
                         "font-size": 'var(--font-caption)',
