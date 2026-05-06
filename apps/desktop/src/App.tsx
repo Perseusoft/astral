@@ -13,8 +13,6 @@ import { dataStore } from './store/data';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode, hydrateDemoMode } from './store/demoMode';
-import { BrowserView } from './components/browser/BrowserView';
-import { browserStore } from './store/browser';
 
 // Notification store — shared with Topbar
 export const [notifOpen, setNotifOpen] = createSignal(false);
@@ -117,12 +115,11 @@ const App: Component = () => {
     window.addEventListener('astral:read-agentic', handleReadAgentic);
     onCleanup(() => window.removeEventListener('astral:read-agentic', handleReadAgentic));
 
-    // Cmd+T / Ctrl+T — open a new browser tab (handled by BrowserChrome when
-    // the browser is visible; we keep a fallback here for canvas mode)
+    // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        browserStore.openHomepage();
+        dataStore.spawnBrowserPanel('https://www.google.com');
       }
     };
     window.addEventListener('keydown', onTabShortcut);
@@ -178,15 +175,11 @@ const App: Component = () => {
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 
-      {/* Middle: Workspace sidebar + (Canvas or BrowserView) + Chat sidebar */}
+      {/* Middle: Workspace sidebar + Canvas + Chat sidebar */}
       <div class="astral-main-split" style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>
-        <Show when={!browserStore.visible}>
-          <WorkspaceSidebar open={workspaceOpen()} onClose={() => setWorkspaceOpen(false)} />
-        </Show>
+        <WorkspaceSidebar open={workspaceOpen()} onClose={() => setWorkspaceOpen(false)} />
         <div class="astral-canvas-wrap" style={{ flex: '1', "min-width": '0', overflow: 'hidden' }}>
-          <Show when={browserStore.visible} fallback={<Canvas />}>
-            <BrowserView />
-          </Show>
+          <Canvas />
         </div>
         <Show when={chatMode() === 'sidebar'}>
           <ChatPanel mode="sidebar" onModeChange={setChatMode} />

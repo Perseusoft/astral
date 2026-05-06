@@ -11,6 +11,7 @@ import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
 import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
 import { SourceBadge } from './SourceBadge';
+import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 
 /** Compute transition/transform/opacity for panel enter/exit animations. */
 function panelTransitionStyles(
@@ -438,9 +439,20 @@ const FloatingPanel: Component<Props> = (props) => {
         <WebviewBody url={props.panel.webviewUrl ?? ''} color={color()} panelId={props.panel.id} />
       </Show>
 
+      {/* Browser panel — each FloatingPanel is its own browser tab.
+          Always mounted (never conditionally removed) so the webview persists
+          across minimize/restore cycles. The component handles hide/show internally. */}
+      <Show when={props.panel.kind === 'browser'}>
+        <BrowserPanelBody
+          panelId={props.panel.id}
+          initialUrl={props.panel.browserUrl ?? 'https://www.google.com'}
+          minimized={props.panel.minimized ?? false}
+        />
+      </Show>
+
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
+      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* No results + ask Astral */}
         <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && searchQuery() && filteredItems().length === 0}>

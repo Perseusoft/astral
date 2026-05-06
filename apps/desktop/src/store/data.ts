@@ -48,9 +48,11 @@ export interface FloatingPanel {
    *  - 'detail': single-item drill-down (opened from another panel)
    *  - 'synthesis': agent-generated output (summary, comparison, etc.)
    */
-  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview';
+  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser';
   /** For 'webview' panels: the URL being displayed live. */
   webviewUrl?: string;
+  /** For 'browser' panels: the initial URL to load. */
+  browserUrl?: string;
   /** For 'synthesis' panels: the AI-generated markdown body. */
   synthesis?: {
     action: 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
@@ -331,6 +333,40 @@ function createDataStore() {
     return panel.id;
   }
 
+  /**
+   * Spawn a new browser FloatingPanel. Each panel is its own browser tab —
+   * the webview is positioned by Rust at the placeholder div bounds inside
+   * BrowserPanelBody. No top-level BrowserView needed.
+   */
+  function spawnBrowserPanel(url: string = 'https://www.google.com'): string {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = 900;
+    const h = 650;
+    const x = Math.max(40, Math.round((vw - w) / 2));
+    const y = Math.max(40, Math.round((vh - h) / 2));
+    const id = `browser-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const panel: FloatingPanel = {
+      id,
+      serviceId: 'browser',
+      title: 'Browser',
+      items: [],
+      viewMode: 'list',
+      hints: {},
+      x,
+      y,
+      width: w,
+      height: h,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'browser',
+      browserUrl: url,
+    };
+    setState('panels', (prev) => [...prev, panel]);
+    setState('nextZ', (z) => z + 1);
+    return id;
+  }
+
   function restorePanels(panels: FloatingPanel[], nextZ?: number) {
     setState('panels', panels);
     if (nextZ) setState('nextZ', nextZ);
@@ -342,6 +378,7 @@ function createDataStore() {
     addRawData,
     spawnNotePanel,
     spawnWebviewPanel,
+    spawnBrowserPanel,
     restorePanels,
     bringToFront,
     movePanel,

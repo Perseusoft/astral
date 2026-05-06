@@ -10,7 +10,6 @@ import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { notifOpen, setNotifOpen } from '../../App';
 import { demoMode } from '../../store/demoMode';
 import { isTauri } from '../../lib/platform';
-import { browserStore } from '../../store/browser';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
 
@@ -616,25 +615,8 @@ const UrlPill: Component = () => {
 
   function submit() {
     const raw = value().trim();
-    if (!raw) {
-      // Empty submit → open Google homepage in a new browser tab
-      browserStore.openHomepage();
-      close();
-      return;
-    }
-    let url = raw;
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      // If it looks like a bare domain, prepend https. Otherwise treat as a
-      // DuckDuckGo search and open the results page in a new browser tab.
-      if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(url)) {
-        url = 'https://' + url;
-      } else {
-        url = `https://duckduckgo.com/?q=${encodeURIComponent(url)}`;
-      }
-    }
-    try { new URL(url); } catch { close(); return; }
-    // Open as a native Tauri WebviewWindow (real browser, full UA, cookies).
-    browserStore.openTab(url).catch(() => {});
+    // Spawn a new browser FloatingPanel — normalizeUserUrl handles empty/search/domain
+    dataStore.spawnBrowserPanel(raw);
     close();
   }
 

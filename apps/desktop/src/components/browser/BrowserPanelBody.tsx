@@ -1,0 +1,242 @@
+import { type Component, Show, onMount, onCleanup, createEffect } from 'solid-js';
+import { browserStore } from '../../store/browser';
+
+interface Props {
+  panelId: string;
+  initialUrl: string;
+  minimized: boolean;
+}
+
+/**
+ * BrowserPanelBody — the content area rendered inside a FloatingPanel whose
+ * kind === 'browser'. It owns the address bar + nav buttons, and a transparent
+ * placeholder div that Rust overlays with the native webview at the exact
+ * screen-space bounds of that div.
+ *
+ * Minimize strategy: when minimized=true we call browserStore.hide() which
+ * sets bounds 0×0 via browser_tab_hide. The component stays mounted so the
+ * webview is NOT destroyed — the user can un-minimize and continue browsing.
+ * When the panel is truly closed (onCleanup), browserStore.close() destroys
+ * the underlying webview.
+ */
+export const BrowserPanelBody: Component<Props> = (props) => {
+  let placeholderRef: HTMLDivElement | undefined;
+  let observer: ResizeObserver | undefined;
+  let mounted = false;
+
+  function syncBounds() {
+    if (!placeholderRef) return;
+    const rect = placeholderRef.getBoundingClientRect();
+    const bounds = {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      w: Math.max(1, Math.round(rect.width)),
+      h: Math.max(1, Math.round(rect.height)),
+    };
+    if (!mounted) {
+      mounted = true;
+      browserStore.mount(props.panelId, props.initialUrl, bounds);
+    } else {
+      browserStore.setBounds(props.panelId, bounds);
+    }
+  }
+
+  onMount(() => {
+    if (placeholderRef) {
+      observer = new ResizeObserver(() => syncBounds());
+      observer.observe(placeholderRef);
+      requestAnimationFrame(() => syncBounds());
+    }
+    const onResize = () => syncBounds();
+    window.addEventListener('resize', onResize);
+    onCleanup(() => {
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+      browserStore.close(props.panelId);
+    });
+  });
+
+  // React to minimize/restore: hide the webview when minimized, sync bounds when restored.
+  createEffect(() => {
+    if (props.minimized) {
+      browserStore.hide(props.panelId);
+    } else {
+      // Allow layout to settle after restore before syncing
+      requestAnimationFrame(() => syncBounds());
+    }
+  });
+
+  const panelState = () => browserStore.getPanel(props.panelId);
+
+  let urlInputRef: HTMLInputElement | undefined;
+
+  function onUrlKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && urlInputRef) {
+      e.preventDefault();
+      browserStore.navigate(props.panelId, urlInputRef.value);
+      urlInputRef.blur();
+    }
+    if (e.key === 'Escape' && urlInputRef) {
+      urlInputRef.blur();
+    }
+  }
+
+  function onUrlFocus() {
+    if (urlInputRef) {
+      setTimeout(() => urlInputRef!.select(), 0);
+    }
+  }
+
+  return (
+    <div style={{
+      display: 'flex',
+      'flex-direction': 'column',
+      height: '100%',
+      width: '100%',
+      'min-height': '0',
+    }}>
+      {/* Address bar — only visible when panel is not minimized */}
+      <Show when={!props.minimized}>
+        <div style={{
+          display: 'flex',
+          'align-items': 'center',
+          gap: '4px',
+          padding: '5px 8px',
+          'border-bottom': '1px solid var(--border-subtle)',
+          background: 'var(--surface-1)',
+          'flex-shrink': '0',
+        }}>
+          <NavBtn
+            label="Back"
+            disabled={!panelState() || (panelState()?.current ?? 0) <= 0}
+            onClick={() => browserStore.back(props.panelId)}
+            icon={
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            }
+          />
+          <NavBtn
+            label="Forward"
+            disabled={!panelState() || (panelState()?.current ?? 0) >= (panelState()?.history.length ?? 1) - 1}
+            onClick={() => browserStore.forward(props.panelId)}
+            icon={
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            }
+          />
+          <NavBtn
+            label={panelState()?.isLoading ? 'Loading...' : 'Reload'}
+            disabled={!panelState()}
+            onClick={() => browserStore.reload(props.panelId)}
+            icon={
+              panelState()?.isLoading
+                ? <span class="browser-spinner" />
+                : (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="23 4 23 10 17 10" />
+                    <polyline points="1 20 1 14 7 14" />
+                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                  </svg>
+                )
+            }
+          />
+
+          <input
+            ref={urlInputRef}
+            type="text"
+            value={panelState()?.history[panelState()!.current] ?? props.initialUrl}
+            onKeyDown={onUrlKeyDown}
+            onFocus={onUrlFocus}
+            placeholder="Search Google or type a URL"
+            spellcheck={false}
+            style={{
+              flex: '1',
+              padding: '5px 10px',
+              'min-width': '0',
+              'font-size': 'var(--font-small)',
+              color: 'var(--text-primary)',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border-subtle)',
+              'border-radius': '6px',
+              outline: 'none',
+              'font-family': 'inherit',
+              transition: 'border-color 150ms',
+            }}
+            onFocusIn={(e) => { e.currentTarget.style.borderColor = 'var(--accent)'; }}
+            onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
+          />
+
+          <NavBtn
+            label="DevTools"
+            disabled={!panelState()}
+            onClick={() => browserStore.toggleDevtools(props.panelId)}
+            icon={
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+            }
+          />
+        </div>
+      </Show>
+
+      {/* Transparent placeholder — Rust positions the native webview over this exact area */}
+      <div
+        ref={placeholderRef}
+        style={{
+          flex: '1',
+          background: 'var(--surface-2)',
+          'min-height': '0',
+          display: props.minimized ? 'none' : 'block',
+        }}
+      />
+    </div>
+  );
+};
+
+// ── Small nav button helper ───────────────────────────────────────────────────
+
+interface NavBtnProps {
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  icon: any;
+}
+
+const NavBtn: Component<NavBtnProps> = (props) => (
+  <button
+    onClick={props.onClick}
+    disabled={props.disabled}
+    title={props.label}
+    aria-label={props.label}
+    style={{
+      display: 'flex',
+      'align-items': 'center',
+      'justify-content': 'center',
+      width: '26px',
+      height: '26px',
+      'border-radius': '5px',
+      border: '1px solid var(--border-subtle)',
+      background: 'transparent',
+      color: props.disabled ? 'var(--text-ghost)' : 'var(--text-secondary)',
+      cursor: props.disabled ? 'not-allowed' : 'pointer',
+      opacity: props.disabled ? '0.4' : '1',
+      'flex-shrink': '0',
+      transition: 'background 100ms, color 100ms',
+    }}
+    onMouseEnter={(e) => {
+      if (!props.disabled) {
+        e.currentTarget.style.background = 'var(--surface-2)';
+        e.currentTarget.style.color = 'var(--text-primary)';
+      }
+    }}
+    onMouseLeave={(e) => {
+      e.currentTarget.style.background = 'transparent';
+      e.currentTarget.style.color = props.disabled ? 'var(--text-ghost)' : 'var(--text-secondary)';
+    }}
+  >
+    {props.icon}
+  </button>
+);
