@@ -212,7 +212,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         </div>
       </Show>
 
-      {/* Transparent placeholder — Rust positions the native webview over this exact area */}
+      {/* Transparent placeholder — Rust positions the native webview over this exact area.
+          We leave a 22px margin on the right and bottom so the FloatingPanel's resize
+          handles (corner 22×22 + bottom edge bar) stay visible and clickable above the
+          native webview, which would otherwise cover them. */}
       <div
         ref={placeholderRef}
         style={{
@@ -220,6 +223,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           background: 'var(--surface-2)',
           'min-height': '0',
           display: props.minimized ? 'none' : 'block',
+          'margin-right': '22px',
+          'margin-bottom': '22px',
         }}
       />
     </div>

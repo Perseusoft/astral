@@ -109,17 +109,70 @@ export const browserStore = {
   },
 };
 
-// Listen to Rust page-loaded events to update panel state
+// Listen to Rust page-loaded events to update panel state.
+//
+// The webview can navigate for several reasons:
+//  1. Our own .navigate(url)/back/forward/reload — history was already updated
+//     on our side; the loaded URL should match history[current].
+//  2. Server-side redirect (https → www., etc.) — same intent, different final
+//     URL; replace history[current] with the actual loaded URL.
+//  3. User clicked a link inside the page — push a new entry, current++.
+//  4. Site triggered a back/forward via JS (rare) — adjust current.
+function urlsEqual(a: string, b: string): boolean {
+  if (a === b) return true;
+  // Normalize trailing slash and trailing # so example.com/ === example.com
+  const norm = (u: string) => u.replace(/[#/]+$/, '');
+  return norm(a) === norm(b);
+}
+
 listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
   const { tab_id, url } = event.payload;
   if (!state.panels[tab_id]) return;
   setState('panels', tab_id, (prev) => {
-    let history = prev.history;
-    if (history[prev.current] !== url) {
-      history = [...history.slice(0, prev.current), url, ...history.slice(prev.current + 1)];
+    let { history, current } = prev;
+
+    if (urlsEqual(history[current], url)) {
+      // Case 1 — exact match. Keep history as-is, just normalize the entry to
+      // the canonical loaded URL (trailing slash etc.) so the address bar
+      // displays what the browser actually rendered.
+      if (history[current] !== url) {
+        history = [...history.slice(0, current), url, ...history.slice(current + 1)];
+      }
+    } else if (current > 0 && urlsEqual(history[current - 1], url)) {
+      // Case 4a — site went back via JS
+      current = current - 1;
+    } else if (current < history.length - 1 && urlsEqual(history[current + 1], url)) {
+      // Case 4b — site went forward via JS
+      current = current + 1;
+    } else {
+      // Case 2/3 — fresh navigation. Decide between redirect and link-click.
+      // Heuristic: if the previous-current entry was a "stub" (the user just
+      // typed it and hasn't loaded yet because isLoading was true), this is a
+      // server-side redirect → replace. Otherwise it's a real link click → push.
+      // We approximate "stub" by looking at the panel's prior isLoading state:
+      // if isLoading was true AND we have one entry that hasn't fired
+      // page-loaded yet, treat as redirect. In practice the user-typed URL
+      // tends to differ from the redirected one only by host/scheme, so we
+      // only treat as redirect when the host stays the same.
+      let isRedirect = false;
+      try {
+        const a = new URL(history[current]);
+        const b = new URL(url);
+        if (prev.isLoading && a.host === b.host) {
+          isRedirect = true;
+        }
+      } catch {}
+      if (isRedirect) {
+        history = [...history.slice(0, current), url, ...history.slice(current + 1)];
+      } else {
+        // Push new entry; truncate forward history if any
+        history = [...history.slice(0, current + 1), url];
+        current = history.length - 1;
+      }
     }
+
     let title = prev.title;
     try { title = new URL(url).hostname.replace(/^www\./, ''); } catch {}
-    return { ...prev, isLoading: false, history, title };
+    return { ...prev, isLoading: false, history, current, title };
   });
 }).catch(() => {});
