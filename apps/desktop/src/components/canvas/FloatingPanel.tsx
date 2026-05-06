@@ -3,7 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
 import { cartStore } from '../../store/cart';
-import { selectionStore, draggingPanelId, setDraggingPanelId } from '../../store/selection';
+import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
 import { t } from '../../i18n';
@@ -208,12 +208,13 @@ const FloatingPanel: Component<Props> = (props) => {
 
   function onResizeStart(e: MouseEvent) {
     e.preventDefault(); e.stopPropagation(); setResizing(true);
+    setResizingPanelId(props.panel.id);
     resizeStart = { x: e.clientX, y: e.clientY, w: props.panel.width, h: props.panel.height };
     const onMove = (ev: MouseEvent) => dataStore.resizePanel(props.panel.id, resizeStart.w + ev.clientX - resizeStart.x, resizeStart.h + ev.clientY - resizeStart.y);
-    const onUp = () => { setResizing(false); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cleanupResize = null; };
+    const onUp = () => { setResizing(false); setResizingPanelId(null); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cleanupResize = null; };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
-    cleanupResize = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    cleanupResize = () => { setResizingPanelId(null); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
   }
 
   function toggleMaximize() {

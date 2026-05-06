@@ -13,6 +13,13 @@ export const [actionBarHidden, setActionBarHidden] = createSignal(false);
 export const [draggingPanelId, setDraggingPanelId] = createSignal<string | null>(null);
 
 /**
+ * ID of the panel currently being resized by the user.
+ * Used by BrowserPanelBody to keep the native webview bounds in sync
+ * during resize via a rAF loop (ResizeObserver doesn't fire on every frame).
+ */
+export const [resizingPanelId, setResizingPanelId] = createSignal<string | null>(null);
+
+/**
  * Global multi-panel selection. Users pick items across any open panel
  * (articles, videos, posts…) to feed agentic actions like summarize,
  * compare, join, or speech. Panels remain independent — selection is the

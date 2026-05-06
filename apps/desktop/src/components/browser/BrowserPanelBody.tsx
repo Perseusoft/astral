@@ -1,5 +1,6 @@
 import { type Component, Show, onMount, onCleanup, createEffect } from 'solid-js';
 import { browserStore } from '../../store/browser';
+import { draggingPanelId, resizingPanelId } from '../../store/selection';
 
 interface Props {
   panelId: string;
@@ -63,6 +64,35 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     } else {
       // Allow layout to settle after restore before syncing
       requestAnimationFrame(() => syncBounds());
+    }
+  });
+
+  // While the user drags or resizes THIS panel, ResizeObserver does not fire on
+  // every frame (position changes don't trigger it). Run a rAF loop that polls
+  // bounds each frame so the native webview tracks the panel's HTML chrome
+  // pixel-perfectly. Stop as soon as the interaction ends + one final sync.
+  let rafId: number | null = null;
+  createEffect(() => {
+    const isDragging = draggingPanelId() === props.panelId;
+    const isResizing = resizingPanelId() === props.panelId;
+    const active = isDragging || isResizing;
+    if (active && rafId === null) {
+      const tick = () => {
+        syncBounds();
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    } else if (!active && rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+      // Final sync after layout settles (style.left/top fully applied)
+      requestAnimationFrame(() => syncBounds());
+    }
+  });
+  onCleanup(() => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
     }
   });
 
