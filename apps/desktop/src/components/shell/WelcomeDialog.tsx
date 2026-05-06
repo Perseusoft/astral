@@ -1,4 +1,5 @@
 import { type Component, Show, For, createSignal, JSX } from 'solid-js';
+import { Button } from '@astral/astral-ui';
 import { welcomeStore } from '../../store/welcome';
 import { t } from '../../i18n';
 
@@ -178,10 +179,10 @@ const WelcomeDialog: Component = () => {
             </svg>
           </div>
 
-          <h1 style={{ "font-size": '20px', "font-weight": '700', color: 'var(--text-primary)', margin: '0 0 4px' }}>
+          <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)', margin: '0 0 4px' }}>
             {t('welcome.title')}
           </h1>
-          <p style={{ "font-size": '13px', color: 'var(--text-secondary)', margin: '0', "line-height": '1.5' }}>
+          <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-secondary)', margin: '0', "line-height": '1.5' }}>
             {t('welcome.subtitle')}
           </p>
         </div>
@@ -206,7 +207,7 @@ const WelcomeDialog: Component = () => {
           {/* Step 0: Intro */}
           <Show when={step() === 0}>
             <div style={{ "text-align": 'center' }}>
-              <p style={{ "font-size": '14px', color: 'var(--text-secondary)', "line-height": '1.7', margin: '0 0 16px' }}>
+              <p style={{ "font-size": 'var(--font-body)', color: 'var(--text-secondary)', "line-height": '1.7', margin: '0 0 16px' }}>
                 {t('welcome.intro')}
               </p>
 
@@ -220,9 +221,9 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#FF7A3D">
                       <path d="M12 2 L22 22 H2 Z"/><circle cx="12" cy="16" r="1.5"/>
                     </MiniIcon>
-                    <span style={{ "font-size": '11px', "font-weight": '600', color: 'var(--accent)' }}>UADP Protocol</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--accent)' }}>UADP Protocol</span>
                   </div>
-                  <p style={{ "font-size": '11px', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
+                  <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.uadp_desc')}
                   </p>
                 </div>
@@ -233,9 +234,9 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#00C9DB">
                       <path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
                     </MiniIcon>
-                    <span style={{ "font-size": '11px', "font-weight": '600', color: '#00C9DB' }}>AI Agent</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#00C9DB' }}>AI Agent</span>
                   </div>
-                  <p style={{ "font-size": '11px', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
+                  <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.agent_desc')}
                   </p>
                 </div>
@@ -246,9 +247,9 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#8b5cf6">
                       <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                     </MiniIcon>
-                    <span style={{ "font-size": '11px', "font-weight": '600', color: '#8b5cf6' }}>Passkeys</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#8b5cf6' }}>Passkeys</span>
                   </div>
-                  <p style={{ "font-size": '11px', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
+                  <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.passkey_desc')}
                   </p>
                 </div>
@@ -259,9 +260,9 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#10b981">
                       <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
                     </MiniIcon>
-                    <span style={{ "font-size": '11px', "font-weight": '600', color: '#10b981' }}>Your Data</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#10b981' }}>Your Data</span>
                   </div>
-                  <p style={{ "font-size": '11px', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
+                  <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.data_desc')}
                   </p>
                 </div>
@@ -284,10 +285,10 @@ const WelcomeDialog: Component = () => {
                   >
                     {feat.icon()}
                     <div style={{ "min-width": '0' }}>
-                      <span style={{ "font-size": '13px', "font-weight": '600', color: 'var(--text-primary)' }}>
+                      <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>
                         {t(feat.title)}
                       </span>
-                      <p style={{ "font-size": '11px', color: 'var(--text-muted)', margin: '2px 0 0', "line-height": '1.4' }}>
+                      <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '2px 0 0', "line-height": '1.4' }}>
                         {t(feat.desc)}
                       </p>
                       <Show when={feat.example}>
@@ -310,7 +311,7 @@ const WelcomeDialog: Component = () => {
           {/* Step 2: Try it */}
           <Show when={step() === 2}>
             <div style={{ "text-align": 'center' }}>
-              <p style={{ "font-size": '14px', color: 'var(--text-secondary)', "line-height": '1.7', margin: '0 0 20px' }}>
+              <p style={{ "font-size": 'var(--font-body)', color: 'var(--text-secondary)', "line-height": '1.7', margin: '0 0 20px' }}>
                 {t('welcome.try_intro')}
               </p>
 
@@ -333,7 +334,7 @@ const WelcomeDialog: Component = () => {
                       border: '1px solid rgba(255,122,61,0.12)',
                       color: 'var(--text-primary)',
                       cursor: 'pointer', "text-align": 'left',
-                      "font-size": '12px', "line-height": '1.4',
+                      "font-size": 'var(--font-small)', "line-height": '1.4',
                       display: 'flex', "align-items": 'center', gap: '10px',
                       transition: 'all 150ms ease',
                     }}
@@ -357,47 +358,31 @@ const WelcomeDialog: Component = () => {
           "border-top": '1px solid var(--border-subtle)',
           display: 'flex', "justify-content": 'space-between', "align-items": 'center',
         }}>
-          <button
+          <Button
+            variant="ghost"
+            size="md"
             onClick={() => welcomeStore.dismiss()}
-            style={{
-              padding: '10px 18px', "border-radius": '8px',
-              background: 'none', border: '1px solid var(--border-subtle)',
-              color: 'var(--text-muted)', cursor: 'pointer', "font-size": '13px',
-              transition: 'all 150ms ease',
-            }}
-            onMouseEnter={(e) => e.currentTarget.style.color = 'var(--text-primary)'}
-            onMouseLeave={(e) => e.currentTarget.style.color = 'var(--text-muted)'}
           >
             {t('welcome.skip')}
-          </button>
+          </Button>
 
           <div style={{ display: 'flex', gap: '8px' }}>
             <Show when={step() > 0}>
-              <button
+              <Button
+                variant="secondary"
+                size="md"
                 onClick={() => setStep(step() - 1)}
-                style={{
-                  padding: '10px 18px', "border-radius": '8px',
-                  background: 'none', border: '1px solid var(--border-subtle)',
-                  color: 'var(--text-secondary)', cursor: 'pointer', "font-size": '13px',
-                }}
               >
                 {t('welcome.back')}
-              </button>
+              </Button>
             </Show>
-            <button
+            <Button
+              variant="primary"
+              size="md"
               onClick={() => step() < 2 ? setStep(step() + 1) : welcomeStore.dismiss()}
-              style={{
-                padding: '10px 22px', "border-radius": '8px',
-                background: 'var(--accent)', border: 'none',
-                color: '#fff', cursor: 'pointer', "font-size": '13px', "font-weight": '600',
-                "box-shadow": '0 2px 8px rgba(255,122,61,0.3)',
-                transition: 'all 150ms ease',
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.boxShadow = '0 4px 16px rgba(255,122,61,0.4)'}
-              onMouseLeave={(e) => e.currentTarget.style.boxShadow = '0 2px 8px rgba(255,122,61,0.3)'}
             >
               {step() < 2 ? t('welcome.next') : t('welcome.start')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

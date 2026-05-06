@@ -66,8 +66,8 @@ const EmptyCanvas: Component = () => (
         <ellipse cx="150" cy="180" rx="8" ry="8" fill="url(#ea-eye)"/>
       </svg>
     </div>
-    <h1 style={{ "font-size": '22px', "font-weight": '600', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
-    <p style={{ "font-size": '12px', color: 'var(--text-muted)', "max-width": '240px', "text-align": 'center', "line-height": '1.6' }}>{t('canvas.subtitle')}</p>
+    <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
+    <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '240px', "text-align": 'center', "line-height": '1.6' }}>{t('canvas.subtitle')}</p>
   </div>
 );
 
@@ -108,8 +108,8 @@ const EmptyCanvasNonDemo: Component = () => (
         <ellipse cx="150" cy="180" rx="8" ry="8" fill="url(#ea-eye2)"/>
       </svg>
     </div>
-    <h1 style={{ "font-size": '22px', "font-weight": '600', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
-    <p style={{ "font-size": '12px', color: 'var(--text-muted)', "max-width": '300px', "text-align": 'center', "line-height": '1.6' }}>
+    <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
+    <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '300px', "text-align": 'center', "line-height": '1.6' }}>
       Astral is ready. Ask me anything, or enable Demo Mode in Settings to see example accounts.
     </p>
   </div>

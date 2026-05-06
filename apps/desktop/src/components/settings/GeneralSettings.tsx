@@ -20,11 +20,11 @@ const GeneralSettings: Component = () => {
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
-          <span style={{ 'font-size': '15px', 'font-weight': '700', color: 'var(--text-primary)' }}>
+          <span style={{ 'font-size': 'var(--font-h1)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
             General
           </span>
         </div>
-        <p style={{ 'font-size': '12px', color: 'var(--text-muted)', margin: '0' }}>
+        <p style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', margin: '0' }}>
           Application-wide preferences.
         </p>
       </div>
@@ -43,10 +43,10 @@ const GeneralSettings: Component = () => {
         transition: 'border-color 200ms ease',
       }}>
         <div style={{ flex: '1', 'min-width': '0' }}>
-          <div style={{ 'font-size': '13px', 'font-weight': '700', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
+          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
             Demo Mode
           </div>
-          <div style={{ 'font-size': '11px', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
             See Astral with example accounts connected (social feeds, bank, email). Turn off to use only public web tools.
           </div>
         </div>

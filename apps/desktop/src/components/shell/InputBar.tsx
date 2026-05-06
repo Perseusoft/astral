@@ -445,7 +445,7 @@ const InputBar: Component = () => {
               padding: '6px 10px', "border-radius": '10px',
               background: 'linear-gradient(135deg, #FF7A3D, #FFB84D)',
               color: '#0a0a14',
-              "font-size": '10.5px', "font-weight": '700',
+              "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-bold)',
               "letter-spacing": '0.02em',
               "box-shadow": '0 6px 20px rgba(255,122,61,0.4)',
               "z-index": '50',
@@ -502,7 +502,7 @@ const InputBar: Component = () => {
                         background: `${ex.color}12`,
                         border: `1px solid ${ex.color}30`,
                         color: 'var(--text-primary)',
-                        "font-size": '11.5px', "font-weight": '500',
+                        "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)',
                         cursor: 'pointer',
                         transition: 'all 160ms ease',
                       }}
@@ -544,7 +544,7 @@ const InputBar: Component = () => {
               background: modelPickerOpen() ? 'rgba(255,122,61,0.12)' : 'rgba(255,255,255,0.04)',
               border: `1px solid ${modelPickerOpen() ? 'rgba(255,122,61,0.35)' : 'rgba(255,255,255,0.08)'}`,
               color: modelChoice() ? 'var(--accent)' : 'var(--text-secondary)',
-              "font-size": '11px', "font-weight": '600',
+              "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
               "letter-spacing": '0.01em',
               cursor: 'pointer',
               transition: 'all 160ms ease',
@@ -586,7 +586,7 @@ const InputBar: Component = () => {
                   padding: '8px 10px', "border-radius": '7px', border: 'none',
                   background: modelChoice() === '' ? 'rgba(255,122,61,0.12)' : 'transparent',
                   color: modelChoice() === '' ? 'var(--accent)' : 'var(--text-primary)',
-                  "font-size": '12px', "font-weight": '500', cursor: 'pointer', "text-align": 'left',
+                  "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', cursor: 'pointer', "text-align": 'left',
                 }}
               >
                 <span>Auto</span>
@@ -607,7 +607,7 @@ const InputBar: Component = () => {
                         color: isSelected()
                           ? 'var(--accent)'
                           : isHot() ? 'var(--text-muted)' : 'var(--text-primary)',
-                        "font-size": '12px', "font-weight": '500', cursor: 'pointer',
+                        "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', cursor: 'pointer',
                         "text-align": 'left',
                         opacity: isHot() ? '0.65' : '1',
                       }}
@@ -658,7 +658,7 @@ const InputBar: Component = () => {
               background: modePickerOpen() ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)',
               border: `1px solid ${modePickerOpen() ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.08)'}`,
               color: 'var(--text-secondary)',
-              "font-size": '11px', "font-weight": '600',
+              "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
               "letter-spacing": '0.02em',
               cursor: 'pointer',
               transition: 'all 160ms ease',
@@ -720,7 +720,7 @@ const InputBar: Component = () => {
                 <span style={{ flex: '1', "min-width": '0' }}>
                   <span style={{
                     display: 'flex', "align-items": 'center', gap: '6px',
-                    "font-size": '12.5px', "font-weight": '600',
+                    "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)',
                     color: searchMode() === 'uadp' ? 'var(--accent)' : 'var(--text-primary)',
                   }}>
                     UADP
@@ -775,7 +775,7 @@ const InputBar: Component = () => {
                 <span style={{ flex: '1', "min-width": '0' }}>
                   <span style={{
                     display: 'flex', "align-items": 'center', gap: '6px',
-                    "font-size": '12.5px', "font-weight": '600',
+                    "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)',
                     color: searchMode() === 'web' ? '#00C9DB' : 'var(--text-primary)',
                   }}>
                     Web
@@ -830,7 +830,7 @@ const InputBar: Component = () => {
                     background: 'rgba(255,184,77,0.1)',
                     border: '1px solid rgba(255,184,77,0.25)',
                     color: '#FFB84D', cursor: 'pointer',
-                    "font-size": '11px', "font-weight": '600',
+                    "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
                     transition: 'all 120ms ease',
                   }}
                   onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,184,77,0.18)'; }}
@@ -971,7 +971,7 @@ const InputBar: Component = () => {
             border: 'none',
             outline: 'none',
             color: 'var(--text-primary)',
-            "font-size": '13px',
+            "font-size": 'var(--font-small)',
             "font-family": 'inherit',
             "letter-spacing": '0.01em',
           }}

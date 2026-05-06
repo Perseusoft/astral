@@ -1,4 +1,5 @@
 import { type Component, For, Show, createSignal, onMount } from 'solid-js';
+import { Button } from '@astral/astral-ui';
 import { byokLlmComplete, byokLlmHasKey, secretDelete, secretSet } from '../../lib/commands';
 import type { ByokProvider } from '../../lib/commands';
 
@@ -149,7 +150,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
       <div style={{ display: 'flex', 'align-items': 'flex-start', 'justify-content': 'space-between', gap: '8px' }}>
         <div>
           <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-            <span style={{ 'font-size': '13px', 'font-weight': '700', color: 'var(--text-primary)' }}>
+            <span style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
               {props.meta.name}
             </span>
             <Show when={state().configured}>
@@ -173,14 +174,14 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
               </span>
             </Show>
           </div>
-          <div style={{ 'font-size': '11px', color: 'var(--text-muted)', 'margin-top': '2px' }}>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'margin-top': '2px' }}>
             {props.meta.description}
           </div>
         </div>
 
         {/* Test status indicator */}
         <Show when={state().testStatus === 'ok'}>
-          <div style={{ 'flex-shrink': '0', color: '#22c55e', display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': '11px', 'font-weight': '600' }}>
+          <div style={{ 'flex-shrink': '0', color: '#22c55e', display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', 'font-weight': 'var(--font-weight-semibold)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M20 6L9 17l-5-5"/>
             </svg>
@@ -188,7 +189,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
           </div>
         </Show>
         <Show when={state().testStatus === 'error'}>
-          <div style={{ 'flex-shrink': '0', color: '#ef4444', display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': '11px', 'font-weight': '600' }}>
+          <div style={{ 'flex-shrink': '0', color: '#ef4444', display: 'flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', 'font-weight': 'var(--font-weight-semibold)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M18 6 6 18M6 6l12 12"/>
             </svg>
@@ -203,7 +204,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
       {/* Error message */}
       <Show when={state().testStatus === 'error' && state().testError}>
         <div style={{
-          'font-size': '11px', color: '#ef4444',
+          'font-size': 'var(--font-caption)', color: '#ef4444',
           background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)',
           'border-radius': '6px', padding: '6px 10px',
           'word-break': 'break-word',
@@ -220,7 +221,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             background: 'var(--surface-2, rgba(255,255,255,0.04))',
             border: '1px solid var(--border-subtle)',
             'border-radius': '7px',
-            'font-size': '12px', color: 'var(--text-muted)',
+            'font-size': 'var(--font-small)', color: 'var(--text-muted)',
             'letter-spacing': '0.12em',
           }}>
             ••••••••••••••••
@@ -240,7 +241,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
                 border: '1px solid var(--border-subtle)',
                 'border-radius': '7px',
                 color: 'var(--text-primary)',
-                'font-size': '12px',
+                'font-size': 'var(--font-small)',
                 outline: 'none',
                 transition: 'border-color 150ms ease',
                 'box-sizing': 'border-box',
@@ -279,70 +280,39 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
         </Show>
 
         <Show when={!state().configured}>
-          <button
+          <Button
+            variant="primary"
+            size="sm"
             disabled={!state().keyInput.trim() || state().saving}
             onClick={handleSave}
-            style={{
-              padding: '7px 14px',
-              'border-radius': '7px',
-              border: 'none',
-              background: state().keyInput.trim() ? 'var(--accent)' : 'rgba(255,255,255,0.06)',
-              color: state().keyInput.trim() ? '#fff' : 'var(--text-muted)',
-              'font-size': '12px', 'font-weight': '600',
-              cursor: state().keyInput.trim() ? 'pointer' : 'not-allowed',
-              transition: 'background 150ms ease, color 150ms ease',
-              'flex-shrink': '0',
-              opacity: state().saving ? '0.6' : '1',
-            }}
+            style={{ 'flex-shrink': '0', opacity: state().saving ? '0.6' : '1' }}
           >
             {state().saving ? 'Saving…' : 'Save'}
-          </button>
+          </Button>
         </Show>
 
         <Show when={state().configured}>
-          <button
+          <Button
+            variant="danger"
+            size="sm"
             disabled={state().deleting}
             onClick={handleDelete}
-            style={{
-              padding: '7px 14px',
-              'border-radius': '7px',
-              border: '1px solid rgba(239,68,68,0.3)',
-              background: 'rgba(239,68,68,0.08)',
-              color: '#ef4444',
-              'font-size': '12px', 'font-weight': '600',
-              cursor: 'pointer',
-              transition: 'background 150ms ease',
-              'flex-shrink': '0',
-              opacity: state().deleting ? '0.6' : '1',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(239,68,68,0.14)'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(239,68,68,0.08)'; }}
+            style={{ 'flex-shrink': '0', opacity: state().deleting ? '0.6' : '1' }}
           >
             {state().deleting ? 'Removing…' : 'Delete'}
-          </button>
+          </Button>
         </Show>
 
-        <button
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={handleTest}
           disabled={!state().configured || state().testStatus === 'pending'}
           title={state().configured ? `Test with ${props.meta.defaultModel}` : 'Save a key first'}
-          style={{
-            padding: '7px 14px',
-            'border-radius': '7px',
-            border: '1px solid var(--border-subtle)',
-            background: 'transparent',
-            color: state().configured ? 'var(--text-secondary)' : 'var(--text-muted)',
-            'font-size': '12px', 'font-weight': '600',
-            cursor: state().configured ? 'pointer' : 'not-allowed',
-            transition: 'background 150ms ease, border-color 150ms ease',
-            'flex-shrink': '0',
-            opacity: (!state().configured || state().testStatus === 'pending') ? '0.5' : '1',
-          }}
-          onMouseEnter={(e) => { if (state().configured) e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+          style={{ 'flex-shrink': '0', opacity: (!state().configured || state().testStatus === 'pending') ? '0.5' : '1' }}
         >
           Test
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -373,11 +343,11 @@ const ByokSettings: Component = () => {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/>
           </svg>
-          <span style={{ 'font-size': '15px', 'font-weight': '700', color: 'var(--text-primary)' }}>
+          <span style={{ 'font-size': 'var(--font-h1)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
             API Keys (BYOK)
           </span>
         </div>
-        <p style={{ 'font-size': '12px', color: 'var(--text-muted)', margin: '0' }}>
+        <p style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', margin: '0' }}>
           Bring your own LLM provider keys. Astral bypasses its server-side pool and calls your chosen provider directly.
         </p>
       </div>
@@ -396,7 +366,7 @@ const ByokSettings: Component = () => {
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
           <path d="m9 12 2 2 4-4"/>
         </svg>
-        <p style={{ 'font-size': '11px', color: '#00C9DB', margin: '0', 'line-height': '1.6' }}>
+        <p style={{ 'font-size': 'var(--font-caption)', color: '#00C9DB', margin: '0', 'line-height': '1.6' }}>
           Your keys are stored in your device's secure keychain (macOS Keychain / Windows Credential Manager / Linux libsecret).
           They never leave your computer — not even Astral's servers can see them.
         </p>
@@ -410,7 +380,7 @@ const ByokSettings: Component = () => {
       </For>
 
       {/* Bottom hint */}
-      <p style={{ 'font-size': '10px', color: 'var(--text-ghost, var(--text-muted))', margin: '0', 'text-align': 'center' }}>
+      <p style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost, var(--text-muted))', margin: '0', 'text-align': 'center' }}>
         Keys are encrypted at rest. Astral never transmits them to any server.
       </p>
     </div>

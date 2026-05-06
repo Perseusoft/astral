@@ -174,7 +174,7 @@ const Topbar: Component<Props> = (props) => {
         </div>
 
         {/* Status text */}
-        <span style={{ "font-size": '11px' }}>
+        <span style={{ "font-size": 'var(--font-caption)' }}>
           <span style={{ color: 'var(--accent-text)', "font-weight": '500' }}>Astral</span>
           <span style={{ color: isActive() ? 'var(--text-secondary)' : 'var(--text-muted)' }}> · {agentStatus.text}</span>
         </span>
@@ -235,10 +235,10 @@ const Topbar: Component<Props> = (props) => {
                   }} />
                 </Show>
                 <div style={{ "min-width": '0', "max-width": '120px' }}>
-                  <div style={{ "font-size": '12px', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                  <div style={{ "font-size": 'var(--font-small)', "font-weight": '500', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                     {np()!.title}
                   </div>
-                  <div style={{ "font-size": '11px', color: 'var(--text-muted)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                  <div style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
                     {np()!.artist}
                   </div>
                 </div>
@@ -370,7 +370,7 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Help / Guide button */}
         <button class="icon-btn" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')}
-          style={{ "font-size": '13px', "font-weight": '700' }}>
+          style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="12" cy="12" r="10"/>
             <path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"/>
@@ -392,7 +392,7 @@ const Topbar: Component<Props> = (props) => {
               style={{
                 "min-width": '64px',
                 padding: '0 10px',
-                "font-size": '11px',
+                "font-size": 'var(--font-caption)',
                 "font-weight": '600',
                 "letter-spacing": '0.02em',
                 display: 'flex',
@@ -434,7 +434,7 @@ const Topbar: Component<Props> = (props) => {
                     padding: '8px 10px', "border-radius": '6px', border: 'none',
                     background: modelChoice() === '' ? 'rgba(255,122,61,0.12)' : 'transparent',
                     color: modelChoice() === '' ? 'var(--accent)' : 'var(--text-primary)',
-                    "font-size": '12px', "font-weight": '500', cursor: 'pointer',
+                    "font-size": 'var(--font-small)', "font-weight": '500', cursor: 'pointer',
                     "text-align": 'left',
                   }}
                 >
@@ -462,7 +462,7 @@ const Topbar: Component<Props> = (props) => {
                           color: isSelected()
                             ? 'var(--accent)'
                             : isHot() ? 'var(--text-muted)' : 'var(--text-primary)',
-                          "font-size": '12px', "font-weight": '500', cursor: 'pointer',
+                          "font-size": 'var(--font-small)', "font-weight": '500', cursor: 'pointer',
                           "text-align": 'left',
                           opacity: isHot() ? '0.65' : '1',
                         }}
@@ -532,7 +532,7 @@ const Topbar: Component<Props> = (props) => {
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
-          <span style={{ 'font-size': '14px', 'font-weight': '700', color: 'var(--text-primary)', flex: '1' }}>
+          <span style={{ 'font-size': 'var(--font-body)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', flex: '1' }}>
             Settings
           </span>
           <button
@@ -668,7 +668,7 @@ const UrlPill: Component = () => {
           placeholder="example.com or search…"
           style={{
             background: 'transparent', border: 'none', outline: 'none',
-            color: 'var(--text-primary)', "font-size": '11px',
+            color: 'var(--text-primary)', "font-size": 'var(--font-caption)',
             width: '240px', padding: '0',
             "font-family": 'inherit',
           }}

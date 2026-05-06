@@ -430,7 +430,7 @@ const ChatPanel: Component<Props> = (props) => {
         "border-bottom": '1px solid var(--border-subtle)',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
-          <span style={{ "font-size": '12px', "font-weight": '500', color: 'var(--text-secondary)' }}>Chat</span>
+          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)' }}>Chat</span>
           <Show when={streaming()}>
             <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
               <span class="dot-1" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -462,7 +462,7 @@ const ChatPanel: Component<Props> = (props) => {
           <button
             class="icon-btn"
             aria-label="Hide chat"
-            style={{ width: '20px', height: '20px', "font-size": '12px' }}
+            style={{ width: '20px', height: '20px', "font-size": 'var(--font-small)' }}
             onClick={() => props.onModeChange('hidden')}
             title="Hide chat"
           >&times;</button>
@@ -487,7 +487,7 @@ const ChatPanel: Component<Props> = (props) => {
               "justify-content": 'center', height: '100%', gap: '14px', padding: '16px 8px',
             }}>
               <div class="animate-orb" style={{ width: '20px', height: '20px', "border-radius": '50%', background: 'var(--accent)', opacity: '0.3' }} />
-              <span style={{ "font-size": '11px', color: 'var(--text-ghost)' }}>{t('chat.empty')}</span>
+              <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-ghost)' }}>{t('chat.empty')}</span>
 
               {/* Example query chips — one per UADP service */}
               <div style={{
@@ -521,7 +521,7 @@ const ChatPanel: Component<Props> = (props) => {
                           background: `${ex.color}10`,
                           border: `1px solid ${ex.color}30`,
                           color: 'var(--text-secondary)',
-                          "font-size": '11px', "font-weight": '500',
+                          "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-medium)',
                           cursor: 'pointer',
                           transition: 'all 180ms ease',
                         }}
@@ -595,7 +595,7 @@ const ChatPanel: Component<Props> = (props) => {
                       class={isStreaming() ? 'streaming-cursor' : ''}
                       style={{
                         padding: isEmpty() ? '10px 14px' : '8px 12px',
-                        "font-size": '11px',
+                        "font-size": 'var(--font-caption)',
                         "line-height": '1.6',
                         "word-break": 'break-word',
                         "white-space": 'pre-wrap',
