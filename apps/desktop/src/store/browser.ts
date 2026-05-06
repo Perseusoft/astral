@@ -1,118 +1,207 @@
 import { createStore } from 'solid-js/store';
+import { listen } from '@tauri-apps/api/event';
 import {
-  browserOpen,
-  browserContentNavigate,
-  browserWindowClose,
-  browserRequestNewTab,
-  browserListTabs,
-  type BrowserTab,
+  browserTabOpen,
+  browserTabSetBounds,
+  browserTabHide,
+  browserTabsHideAll,
+  browserTabNavigate,
+  browserTabClose,
+  browserTabToggleDevtools,
 } from '../lib/commands';
 
+export interface BrowserTab {
+  id: string;
+  history: string[];
+  current: number;
+  title: string;
+  isLoading: boolean;
+}
+
 interface BrowserState {
-  /** True when the browser window is known to be open. */
-  windowOpen: boolean;
-  /**
-   * Snapshot of tabs reported by the Rust backend.
-   * In the new architecture this is always 0 or 1 entries
-   * (the single window), but kept for backward compat.
-   */
   tabs: BrowserTab[];
+  activeTabId: string | null;
+  visible: boolean;
+  bounds: { x: number; y: number; w: number; h: number } | null;
 }
 
 const [state, setState] = createStore<BrowserState>({
-  windowOpen: false,
   tabs: [],
+  activeTabId: null,
+  visible: false,
+  bounds: null,
 });
 
-export const browserStore = {
-  get windowOpen() {
-    return state.windowOpen;
-  },
+let nextId = 1;
 
-  /** @deprecated Use tabs from the chrome webview internal state instead. */
-  get tabs() {
+function normalizeUserUrl(input: string): string {
+  const t = input.trim();
+  if (!t) return 'https://www.google.com';
+  if (t.startsWith('http://') || t.startsWith('https://')) return t;
+  if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(t)) return 'https://' + t;
+  return 'https://www.google.com/search?q=' + encodeURIComponent(t);
+}
+
+export const browserStore = {
+  get tabs(): BrowserTab[] {
     return state.tabs;
   },
 
-  /**
-   * Open the browser window (creates it if not open, focuses it if open).
-   * The chrome webview starts with google.com by default.
-   */
-  async openWindow(): Promise<void> {
-    try {
-      await browserOpen();
-      setState('windowOpen', true);
-    } catch (e) {
-      console.error('[browser] openWindow failed:', e);
-      throw e;
+  get activeTabId(): string | null {
+    return state.activeTabId;
+  },
+
+  get activeTab(): BrowserTab | null {
+    return state.tabs.find(t => t.id === state.activeTabId) ?? null;
+  },
+
+  get visible(): boolean {
+    return state.visible;
+  },
+
+  setBounds(b: { x: number; y: number; w: number; h: number }): void {
+    setState('bounds', b);
+    const id = state.activeTabId;
+    if (id && state.visible) {
+      browserTabSetBounds({ tabId: id, ...b }).catch(() => {});
     }
   },
 
-  /**
-   * Open the browser window and navigate to a URL.
-   * If the window is already open a new tab request is emitted.
-   */
-  async openTab(url: string): Promise<void> {
-    const finalUrl = url.trim() || 'https://www.google.com';
-    try {
-      await browserOpen();
-      setState('windowOpen', true);
-      await browserContentNavigate(finalUrl);
-    } catch (e) {
-      console.error('[browser] openTab failed:', e);
-      throw e;
-    }
-  },
-
-  /** Open the browser window and load Google. */
   async openHomepage(): Promise<void> {
     return this.openTab('https://www.google.com');
   },
 
-  /** Request the chrome webview to open a new empty tab. */
-  async newTab(): Promise<void> {
+  async openTab(rawUrl: string): Promise<void> {
+    const url = normalizeUserUrl(rawUrl);
+    const id = String(nextId++);
+    setState('tabs', (prev) => [
+      ...prev,
+      { id, history: [url], current: 0, title: 'New Tab', isLoading: true },
+    ]);
+    setState('activeTabId', id);
+    setState('visible', true);
+    const b = state.bounds ?? { x: 0, y: 0, w: 800, h: 600 };
     try {
-      await browserRequestNewTab();
-      setState('windowOpen', true);
+      await browserTabOpen({ tabId: id, url, ...b });
     } catch (e) {
-      console.error('[browser] newTab failed:', e);
+      console.error('[browser] openTab failed:', e);
+    }
+    // Hide all other tabs
+    for (const t of state.tabs) {
+      if (t.id !== id) await browserTabHide(t.id).catch(() => {});
     }
   },
 
-  /** Close the browser window entirely. */
-  async closeWindow(): Promise<void> {
-    try {
-      await browserWindowClose();
-    } catch (e) {
-      console.error('[browser] closeWindow failed:', e);
-    }
-    setState('windowOpen', false);
-    setState('tabs', []);
-  },
-
-  /**
-   * Refresh window state from Rust.
-   * In the new architecture returns 0 or 1 entries.
-   */
-  async refresh(): Promise<void> {
-    try {
-      const tabs = await browserListTabs();
-      setState('tabs', tabs);
-      setState('windowOpen', tabs.length > 0);
-    } catch (e) {
-      console.warn('[browser] refresh failed:', e);
+  async setActive(id: string): Promise<void> {
+    const tab = state.tabs.find(t => t.id === id);
+    if (!tab) return;
+    setState('activeTabId', id);
+    const b = state.bounds ?? { x: 0, y: 0, w: 800, h: 600 };
+    // Bring this tab to the foreground bounds
+    await browserTabOpen({ tabId: id, ...b }).catch(() => {});
+    // Hide all others
+    for (const t of state.tabs) {
+      if (t.id !== id) await browserTabHide(t.id).catch(() => {});
     }
   },
 
-  // ── Legacy shim ──────────────────────────────────────────────────────────────
-  // Kept so components that call browserStore.closeTab() don't break.
-  async closeTab(_label: string): Promise<void> {
-    return this.closeWindow();
+  async closeTab(id: string): Promise<void> {
+    const idx = state.tabs.findIndex(t => t.id === id);
+    if (idx === -1) return;
+    await browserTabClose(id).catch(() => {});
+    setState('tabs', (prev) => prev.filter(t => t.id !== id));
+    if (state.activeTabId === id) {
+      const remaining = state.tabs;
+      if (remaining.length === 0) {
+        setState('activeTabId', null);
+        setState('visible', false);
+      } else {
+        const next = remaining[Math.max(0, idx - 1)] ?? remaining[0];
+        await this.setActive(next.id);
+      }
+    }
   },
 
-  async focusTab(_label: string): Promise<void> {
-    if (state.windowOpen) {
-      await browserOpen(); // focuses the existing window
-    }
+  async navigate(rawUrl: string): Promise<void> {
+    const url = normalizeUserUrl(rawUrl);
+    const tab = this.activeTab;
+    if (!tab) return;
+    const tabIdx = state.tabs.findIndex(t => t.id === tab.id);
+    setState('tabs', tabIdx, (t) => ({
+      ...t,
+      history: [...t.history.slice(0, t.current + 1), url],
+      current: t.current + 1,
+      isLoading: true,
+    }));
+    await browserTabNavigate(tab.id, url).catch(() => {});
+  },
+
+  async back(): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab || tab.current <= 0) return;
+    const tabIdx = state.tabs.findIndex(t => t.id === tab.id);
+    setState('tabs', tabIdx, 'current', tab.current - 1);
+    setState('tabs', tabIdx, 'isLoading', true);
+    await browserTabNavigate(tab.id, tab.history[tab.current - 1]).catch(() => {});
+  },
+
+  async forward(): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab || tab.current >= tab.history.length - 1) return;
+    const tabIdx = state.tabs.findIndex(t => t.id === tab.id);
+    setState('tabs', tabIdx, 'current', tab.current + 1);
+    setState('tabs', tabIdx, 'isLoading', true);
+    await browserTabNavigate(tab.id, tab.history[tab.current + 1]).catch(() => {});
+  },
+
+  async reload(): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab) return;
+    const tabIdx = state.tabs.findIndex(t => t.id === tab.id);
+    setState('tabs', tabIdx, 'isLoading', true);
+    await browserTabNavigate(tab.id, tab.history[tab.current]).catch(() => {});
+  },
+
+  async toggleDevtools(): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab) return;
+    await browserTabToggleDevtools(tab.id).catch(() => {});
+  },
+
+  async hide(): Promise<void> {
+    setState('visible', false);
+    await browserTabsHideAll().catch(() => {});
+  },
+
+  async show(): Promise<void> {
+    if (!state.activeTabId) return;
+    setState('visible', true);
+    const b = state.bounds ?? { x: 0, y: 0, w: 800, h: 600 };
+    await browserTabOpen({ tabId: state.activeTabId, ...b }).catch(() => {});
   },
 };
+
+// Listen for page-loaded events from Rust to update tab state
+listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
+  const { tab_id, url } = event.payload;
+  const idx = state.tabs.findIndex(t => t.id === tab_id);
+  if (idx === -1) return;
+  setState('tabs', idx, (t) => {
+    let hostname = url;
+    try {
+      hostname = new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      // malformed URL — keep raw string
+    }
+    const updatedHistory =
+      t.history[t.current] !== url
+        ? [...t.history.slice(0, t.current), url, ...t.history.slice(t.current + 1)]
+        : t.history;
+    return {
+      ...t,
+      isLoading: false,
+      history: updatedHistory,
+      title: hostname,
+    };
+  });
+}).catch(() => {});

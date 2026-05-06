@@ -13,7 +13,7 @@ import { dataStore } from './store/data';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode, hydrateDemoMode } from './store/demoMode';
-import { BrowserTabsBar } from './components/shell/BrowserTabsBar';
+import { BrowserView } from './components/browser/BrowserView';
 import { browserStore } from './store/browser';
 
 // Notification store — shared with Topbar
@@ -117,20 +117,12 @@ const App: Component = () => {
     window.addEventListener('astral:read-agentic', handleReadAgentic);
     onCleanup(() => window.removeEventListener('astral:read-agentic', handleReadAgentic));
 
-    // Hydrate browser tabs in case the OS session still has windows open
-    browserStore.refresh();
-
-    // Cmd+T / Ctrl+T — open the browser window or add a new internal tab
+    // Cmd+T / Ctrl+T — open a new browser tab (handled by BrowserChrome when
+    // the browser is visible; we keep a fallback here for canvas mode)
     const onTabShortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        // If window is already open, emit new-tab event to chrome webview.
-        // Otherwise open the window (it starts with Google by default).
-        if (browserStore.windowOpen) {
-          browserStore.newTab();
-        } else {
-          browserStore.openWindow();
-        }
+        browserStore.openHomepage();
       }
     };
     window.addEventListener('keydown', onTabShortcut);
@@ -186,14 +178,15 @@ const App: Component = () => {
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 
-      {/* Browser tabs control bar — visible only when tabs are open */}
-      <BrowserTabsBar />
-
-      {/* Middle: Workspace sidebar + Canvas + Chat sidebar */}
+      {/* Middle: Workspace sidebar + (Canvas or BrowserView) + Chat sidebar */}
       <div class="astral-main-split" style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>
-        <WorkspaceSidebar open={workspaceOpen()} onClose={() => setWorkspaceOpen(false)} />
-        <div class="astral-canvas-wrap" style={{ flex: '1', "min-width": '0', overflow: 'auto' }}>
-          <Canvas />
+        <Show when={!browserStore.visible}>
+          <WorkspaceSidebar open={workspaceOpen()} onClose={() => setWorkspaceOpen(false)} />
+        </Show>
+        <div class="astral-canvas-wrap" style={{ flex: '1', "min-width": '0', overflow: 'hidden' }}>
+          <Show when={browserStore.visible} fallback={<Canvas />}>
+            <BrowserView />
+          </Show>
         </div>
         <Show when={chatMode() === 'sidebar'}>
           <ChatPanel mode="sidebar" onModeChange={setChatMode} />

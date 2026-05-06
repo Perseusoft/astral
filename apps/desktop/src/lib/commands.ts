@@ -51,90 +51,30 @@ export const secretList = (scope: SecretScope): Promise<string[]> =>
 
 // ── Browser commands ──────────────────────────────────────────────────────────
 
-export interface BrowserTab {
-  label: string;
-  url: string;
-  title: string | null;
-  createdAt: number;
+export async function browserTabOpen(args: { tabId: string; url?: string; x: number; y: number; w: number; h: number }): Promise<void> {
+  await invoke('browser_tab_open', args);
 }
 
-interface RawTabInfo {
-  label: string;
-  url: string;
-  title: string | null;
-  created_at: number;
+export async function browserTabSetBounds(args: { tabId: string; x: number; y: number; w: number; h: number }): Promise<void> {
+  await invoke('browser_tab_set_bounds', args);
 }
 
-const fromRawTab = (t: RawTabInfo): BrowserTab => ({
-  label: t.label,
-  url: t.url,
-  title: t.title,
-  createdAt: t.created_at,
-});
-
-// ── New single-window architecture ───────────────────────────────────────────
-
-/** Open the Astral Browser window (or focus if already open). */
-export async function browserOpen(): Promise<void> {
-  await invoke('browser_open');
+export async function browserTabHide(tabId: string): Promise<void> {
+  await invoke('browser_tab_hide', { tabId });
 }
 
-/** Navigate the content webview to a URL. */
-export async function browserContentNavigate(url: string): Promise<void> {
-  await invoke('browser_content_navigate', { url });
+export async function browserTabsHideAll(): Promise<void> {
+  await invoke('browser_tabs_hide_all');
 }
 
-/** Reload the content webview. */
-export async function browserContentReload(): Promise<void> {
-  await invoke('browser_content_reload');
+export async function browserTabNavigate(tabId: string, url: string): Promise<void> {
+  await invoke('browser_tab_navigate', { tabId, url });
 }
 
-/** Go back in the content webview's history. */
-export async function browserContentBack(): Promise<void> {
-  await invoke('browser_content_back');
+export async function browserTabClose(tabId: string): Promise<void> {
+  await invoke('browser_tab_close', { tabId });
 }
 
-/** Go forward in the content webview's history. */
-export async function browserContentForward(): Promise<void> {
-  await invoke('browser_content_forward');
-}
-
-/** Close the browser window entirely. */
-export async function browserWindowClose(): Promise<void> {
-  await invoke('browser_window_close');
-}
-
-/** Request the chrome webview to open a new tab (Cmd+T). */
-export async function browserRequestNewTab(): Promise<void> {
-  await invoke('browser_request_new_tab');
-}
-
-/** Toggle DevTools for the content webview. */
-export async function browserToggleDevtools(): Promise<void> {
-  await invoke('browser_toggle_devtools');
-}
-
-// ── Legacy aliases (TypeScript compatibility) ────────────────────────────────
-// These delegate to the new single-window architecture.
-
-export async function browserOpenTab(url: string): Promise<BrowserTab> {
-  const raw = await invoke<RawTabInfo>('browser_open_tab', { url });
-  return fromRawTab(raw);
-}
-
-export async function browserCloseTab(label: string): Promise<void> {
-  await invoke('browser_close_tab', { label });
-}
-
-export async function browserFocusTab(label: string): Promise<void> {
-  await invoke('browser_focus_tab', { label });
-}
-
-export async function browserNavigateTab(label: string, url: string): Promise<void> {
-  await invoke('browser_navigate_tab', { label, url });
-}
-
-export async function browserListTabs(): Promise<BrowserTab[]> {
-  const raws = await invoke<RawTabInfo[]>('browser_list_tabs');
-  return raws.map(fromRawTab);
+export async function browserTabToggleDevtools(tabId: string): Promise<void> {
+  await invoke('browser_tab_toggle_devtools', { tabId });
 }
