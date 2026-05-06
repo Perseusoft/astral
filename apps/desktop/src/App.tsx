@@ -120,11 +120,17 @@ const App: Component = () => {
     // Hydrate browser tabs in case the OS session still has windows open
     browserStore.refresh();
 
-    // Cmd+T / Ctrl+T — open a new browser tab (Google homepage)
+    // Cmd+T / Ctrl+T — open the browser window or add a new internal tab
     const onTabShortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        browserStore.openHomepage();
+        // If window is already open, emit new-tab event to chrome webview.
+        // Otherwise open the window (it starts with Google by default).
+        if (browserStore.windowOpen) {
+          browserStore.newTab();
+        } else {
+          browserStore.openWindow();
+        }
       }
     };
     window.addEventListener('keydown', onTabShortcut);

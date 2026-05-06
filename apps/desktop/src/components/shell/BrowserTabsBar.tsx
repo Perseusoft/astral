@@ -1,10 +1,19 @@
-import { type Component, For, Show } from 'solid-js';
+import { type Component, Show } from 'solid-js';
 import { browserStore } from '../../store/browser';
-import type { BrowserTab } from '../../lib/commands';
 
+/**
+ * BrowserTabsBar — simplified for the single-window multi-webview architecture.
+ *
+ * Shows one pill ("Astral Browser") when the browser window is open, plus a
+ * "+" button to open a new tab inside the browser chrome.  A "×" button on
+ * the pill closes the browser window entirely.
+ *
+ * Internal tab state lives inside the browser-chrome.html webview; we don't
+ * replicate it here to avoid polling/event complexity in v1.
+ */
 export const BrowserTabsBar: Component = () => {
   return (
-    <Show when={browserStore.tabs.length > 0}>
+    <Show when={browserStore.windowOpen}>
       <div
         style={{
           display: 'flex',
@@ -19,12 +28,13 @@ export const BrowserTabsBar: Component = () => {
           'flex-shrink': '0',
         }}
       >
-        <For each={browserStore.tabs}>
-          {(tab) => <BrowserTabPill tab={tab} />}
-        </For>
+        {/* Single browser window pill */}
+        <BrowserWindowPill />
+
+        {/* New tab button — emits browser:new-tab to chrome webview */}
         <button
-          onClick={() => browserStore.openHomepage()}
-          title="New tab (Google)"
+          onClick={() => browserStore.newTab()}
+          title="New tab"
           aria-label="New tab"
           style={{
             display: 'flex',
@@ -67,127 +77,104 @@ export const BrowserTabsBar: Component = () => {
   );
 };
 
-const BrowserTabPill: Component<{ tab: BrowserTab }> = (props) => {
-  const displayTitle = () => {
-    const t = props.tab.title;
-    if (t && t.length > 0 && !t.startsWith('astral-tab')) {
-      return t;
-    }
-    try {
-      return new URL(props.tab.url).hostname.replace(/^www\./, '');
-    } catch {
-      return props.tab.url;
-    }
-  };
+const BrowserWindowPill: Component = () => (
+  <div
+    onClick={() => browserStore.openWindow()}
+    style={{
+      display: 'flex',
+      'align-items': 'center',
+      gap: '6px',
+      padding: '4px 10px 4px 8px',
+      'border-radius': '6px',
+      border: '1px solid var(--border-subtle)',
+      background: 'var(--surface-2)',
+      color: 'var(--text-primary)',
+      'font-size': 'var(--font-caption)',
+      'font-weight': 'var(--font-weight-medium)',
+      cursor: 'pointer',
+      'flex-shrink': '0',
+      'max-width': '180px',
+      transition: 'all 150ms ease',
+    }}
+    title="Astral Browser"
+    onMouseEnter={(e) => {
+      e.currentTarget.style.background = 'var(--surface-3, var(--surface-2))';
+      e.currentTarget.style.borderColor = 'var(--border-default, var(--border-subtle))';
+    }}
+    onMouseLeave={(e) => {
+      e.currentTarget.style.background = 'var(--surface-2)';
+      e.currentTarget.style.borderColor = 'var(--border-subtle)';
+    }}
+  >
+    {/* Globe icon */}
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      style={{ 'flex-shrink': '0' }}
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="2" y1="12" x2="22" y2="12" />
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+    </svg>
 
-  return (
-    <div
-      onClick={() => browserStore.focusTab(props.tab.label)}
+    <span
+      style={{
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
+        'white-space': 'nowrap',
+      }}
+    >
+      Astral Browser
+    </span>
+
+    {/* Close window button */}
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        browserStore.closeWindow();
+      }}
+      aria-label="Close browser"
       style={{
         display: 'flex',
         'align-items': 'center',
-        gap: '6px',
-        padding: '4px 10px 4px 8px',
-        'border-radius': '6px',
-        border: '1px solid var(--border-subtle)',
-        background: 'var(--surface-2)',
-        color: 'var(--text-primary)',
-        'font-size': 'var(--font-caption)',
-        'font-weight': 'var(--font-weight-medium)',
+        'justify-content': 'center',
+        width: '16px',
+        height: '16px',
+        'border-radius': '3px',
+        border: 'none',
+        background: 'transparent',
+        color: 'var(--text-muted)',
         cursor: 'pointer',
+        'margin-left': '2px',
         'flex-shrink': '0',
-        'max-width': '180px',
-        transition: 'all 150ms ease',
       }}
-      title={props.tab.url}
       onMouseEnter={(e) => {
-        e.currentTarget.style.background = 'var(--surface-3, var(--surface-2))';
-        e.currentTarget.style.borderColor = 'var(--border-default, var(--border-subtle))';
+        e.currentTarget.style.background = 'var(--border-default, rgba(255,255,255,0.15))';
+        e.currentTarget.style.color = 'var(--text-primary)';
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.background = 'var(--surface-2)';
-        e.currentTarget.style.borderColor = 'var(--border-subtle)';
+        e.currentTarget.style.background = 'transparent';
+        e.currentTarget.style.color = 'var(--text-muted)';
       }}
     >
-      <Favicon url={props.tab.url} />
-      <span
-        style={{
-          overflow: 'hidden',
-          'text-overflow': 'ellipsis',
-          'white-space': 'nowrap',
-        }}
+      <svg
+        width="9"
+        height="9"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.5"
+        stroke-linecap="round"
       >
-        {displayTitle()}
-      </span>
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          browserStore.closeTab(props.tab.label);
-        }}
-        aria-label="Close tab"
-        style={{
-          display: 'flex',
-          'align-items': 'center',
-          'justify-content': 'center',
-          width: '16px',
-          height: '16px',
-          'border-radius': '3px',
-          border: 'none',
-          background: 'transparent',
-          color: 'var(--text-muted)',
-          cursor: 'pointer',
-          'margin-left': '2px',
-          'flex-shrink': '0',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = 'var(--border-default, rgba(255,255,255,0.15))';
-          e.currentTarget.style.color = 'var(--text-primary)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'transparent';
-          e.currentTarget.style.color = 'var(--text-muted)';
-        }}
-      >
-        <svg
-          width="9"
-          height="9"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.5"
-          stroke-linecap="round"
-        >
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
-      </button>
-    </div>
-  );
-};
-
-const Favicon: Component<{ url: string }> = (props) => {
-  let host = '';
-  try {
-    host = new URL(props.url).hostname;
-  } catch {
-    // invalid URL — no favicon
-  }
-  if (!host) return null;
-
-  const faviconUrl = `https://www.google.com/s2/favicons?domain=${host}&sz=32`;
-
-  return (
-    <img
-      src={faviconUrl}
-      width="14"
-      height="14"
-      style={{
-        'flex-shrink': '0',
-        'border-radius': '2px',
-      }}
-      onError={(e) => {
-        e.currentTarget.style.display = 'none';
-      }}
-    />
-  );
-};
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+    </button>
+  </div>
+);

@@ -56,6 +56,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
             commands::fetch_url::fetch_url,
+            commands::browser::browser_open,
+            commands::browser::browser_content_navigate,
+            commands::browser::browser_content_reload,
+            commands::browser::browser_content_back,
+            commands::browser::browser_content_forward,
+            commands::browser::browser_window_close,
+            commands::browser::browser_request_new_tab,
+            // Legacy aliases — keep during TS migration
             commands::browser::browser_open_tab,
             commands::browser::browser_close_tab,
             commands::browser::browser_focus_tab,

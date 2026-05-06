@@ -49,7 +49,7 @@ export const secretDelete = (scope: SecretScope, key: string): Promise<void> =>
 export const secretList = (scope: SecretScope): Promise<string[]> =>
   invoke('secret_list', { scope });
 
-// ── Browser tab commands ──────────────────────────────────────────────────────
+// ── Browser commands ──────────────────────────────────────────────────────────
 
 export interface BrowserTab {
   label: string;
@@ -71,6 +71,46 @@ const fromRawTab = (t: RawTabInfo): BrowserTab => ({
   title: t.title,
   createdAt: t.created_at,
 });
+
+// ── New single-window architecture ───────────────────────────────────────────
+
+/** Open the Astral Browser window (or focus if already open). */
+export async function browserOpen(): Promise<void> {
+  await invoke('browser_open');
+}
+
+/** Navigate the content webview to a URL. */
+export async function browserContentNavigate(url: string): Promise<void> {
+  await invoke('browser_content_navigate', { url });
+}
+
+/** Reload the content webview. */
+export async function browserContentReload(): Promise<void> {
+  await invoke('browser_content_reload');
+}
+
+/** Go back in the content webview's history. */
+export async function browserContentBack(): Promise<void> {
+  await invoke('browser_content_back');
+}
+
+/** Go forward in the content webview's history. */
+export async function browserContentForward(): Promise<void> {
+  await invoke('browser_content_forward');
+}
+
+/** Close the browser window entirely. */
+export async function browserWindowClose(): Promise<void> {
+  await invoke('browser_window_close');
+}
+
+/** Request the chrome webview to open a new tab (Cmd+T). */
+export async function browserRequestNewTab(): Promise<void> {
+  await invoke('browser_request_new_tab');
+}
+
+// ── Legacy aliases (TypeScript compatibility) ────────────────────────────────
+// These delegate to the new single-window architecture.
 
 export async function browserOpenTab(url: string): Promise<BrowserTab> {
   const raw = await invoke<RawTabInfo>('browser_open_tab', { url });

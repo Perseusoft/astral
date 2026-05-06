@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Astral Browser Chrome</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #0f0f17;
+    --surface:   #1a1a28;
+    --surface2:  #22223a;
+    --border:    rgba(255,255,255,0.08);
+    --border-hover: rgba(255,255,255,0.16);
+    --text:      #e8e8f0;
+    --text-muted:#8888aa;
+    --accent:    #FF7A3D;
+    --accent-glow: rgba(255,122,61,0.25);
+    --tab-active-bg: #22223a;
+    --tab-bg:    transparent;
+    --font:      'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --radius:    8px;
+  }
+
+  html, body {
+    height: 88px;
+    overflow: hidden;
+    background: var(--bg);
+    font-family: var(--font);
+    color: var(--text);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #chrome {
+    display: flex;
+    flex-direction: column;
+    height: 88px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* ── Tabs row ── */
+  #tabs-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    padding: 8px 10px 0;
+    height: 44px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--bg);
+  }
+  #tabs-row::-webkit-scrollbar { display: none; }
+
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 7px 7px 0 0;
+    background: var(--tab-bg);
+    border: 1px solid transparent;
+    border-bottom: none;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    max-width: 200px;
+    min-width: 80px;
+    flex-shrink: 0;
+    transition: background 120ms, color 120ms, border-color 120ms;
+    height: 36px;
+  }
+  .tab:hover {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border);
+  }
+  .tab.active {
+    background: var(--tab-active-bg);
+    color: var(--text);
+    border-color: var(--border);
+    border-bottom-color: var(--tab-active-bg);
+    position: relative;
+    z-index: 1;
+  }
+  .tab img {
+    flex-shrink: 0;
+    border-radius: 2px;
+  }
+  .tab-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .tab-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    flex-shrink: 0;
+    margin-left: 2px;
+    transition: background 100ms, color 100ms;
+  }
+  .tab-close:hover {
+    background: rgba(255,255,255,0.12);
+    color: var(--text);
+  }
+
+  #new-tab-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    margin-left: 4px;
+    margin-bottom: 4px;
+    font-size: 18px;
+    line-height: 1;
+    transition: background 120ms, color 120ms, border-color 120ms;
+  }
+  #new-tab-btn:hover {
+    background: var(--surface);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  /* ── Address row ── */
+  #address-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px 6px;
+    height: 44px;
+    background: var(--surface2);
+    border-top: 1px solid var(--border);
+  }
+
+  .nav-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 120ms, color 120ms;
+  }
+  .nav-btn:hover {
+    background: var(--surface);
+    color: var(--text);
+  }
+  .nav-btn:active {
+    background: rgba(255,122,61,0.15);
+    color: var(--accent);
+  }
+  .nav-btn svg { display: block; }
+
+  #url {
+    flex: 1;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    outline: none;
+    min-width: 0;
+    transition: border-color 150ms, box-shadow 150ms;
+  }
+  #url:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-glow);
+  }
+  #url::selection {
+    background: var(--accent-glow);
+  }
+
+  /* Accent dot on active tab */
+  .tab.active::after {
+    content: '';
+    position: absolute;
+    bottom: -1px;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 2px 2px 0 0;
+  }
+</style>
+</head>
+<body>
+<div id="chrome">
+  <div id="tabs-row">
+    <div id="tabs"></div>
+    <button id="new-tab-btn" title="New tab" aria-label="New tab">+</button>
+  </div>
+  <div id="address-row">
+    <button class="nav-btn" id="back" title="Back" aria-label="Back">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 18 9 12 15 6"/>
+      </svg>
+    </button>
+    <button class="nav-btn" id="forward" title="Forward" aria-label="Forward">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 18 15 12 9 6"/>
+      </svg>
+    </button>
+    <button class="nav-btn" id="reload" title="Reload" aria-label="Reload">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="23 4 23 10 17 10"/>
+        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+      </svg>
+    </button>
+    <input id="url" type="text" placeholder="Search or enter URL..." spellcheck="false" autocomplete="off" />
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ── Tauri bridge ─────────────────────────────────────────────────────────────
+  // __TAURI__ is injected by Tauri's webview initialization.
+  // We wait for it with a small retry loop to handle slow initialization.
+  let tauriReady = false;
+  let pendingInvokes = [];
+
+  function invoke(cmd, args) {
+    if (tauriReady) {
+      return window.__TAURI__.core.invoke(cmd, args || {});
+    }
+    // Queue and replay once ready
+    return new Promise((resolve, reject) => {
+      pendingInvokes.push({ cmd, args: args || {}, resolve, reject });
+    });
+  }
+
+  function listen(event, cb) {
+    if (tauriReady) {
+      return window.__TAURI__.event.listen(event, cb);
+    }
+    return new Promise((resolve) => {
+      pendingInvokes.push({ listen: true, event, cb, resolve });
+    });
+  }
+
+  function waitForTauri() {
+    if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.event) {
+      tauriReady = true;
+      // Drain the pending queue
+      const pending = pendingInvokes.splice(0);
+      pending.forEach((item) => {
+        if (item.listen) {
+          window.__TAURI__.event.listen(item.event, item.cb).then(item.resolve);
+        } else {
+          window.__TAURI__.core.invoke(item.cmd, item.args)
+            .then(item.resolve)
+            .catch(item.reject);
+        }
+      });
+      return true;
+    }
+    return false;
+  }
+
+  if (!waitForTauri()) {
+    const interval = setInterval(() => {
+      if (waitForTauri()) clearInterval(interval);
+    }, 50);
+  }
+
+  // ── State ─────────────────────────────────────────────────────────────────────
+  const tabs = [];
+  let activeTabId = null;
+  let nextTabId = 1;
+
+  // ── DOM refs ──────────────────────────────────────────────────────────────────
+  const tabsContainer = document.getElementById('tabs');
+  const urlInput = document.getElementById('url');
+  const backBtn = document.getElementById('back');
+  const forwardBtn = document.getElementById('forward');
+  reloadBtn = document.getElementById('reload');
+  const newTabBtn = document.getElementById('new-tab-btn');
+
+  // ── Helpers ───────────────────────────────────────────────────────────────────
+  function getHost(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
+  }
+
+  function escapeHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = String(s);
+    return d.innerHTML;
+  }
+
+  function normalizeUrl(raw) {
+    const s = raw.trim();
+    if (!s) return 'https://www.google.com';
+    if (s.startsWith('http://') || s.startsWith('https://')) return s;
+    if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(s)) return 'https://' + s;
+    return 'https://www.google.com/search?q=' + encodeURIComponent(s);
+  }
+
+  // ── Core actions ─────────────────────────────────────────────────────────────
+  function navigate(url) {
+    invoke('browser_content_navigate', { url }).catch(console.error);
+    urlInput.value = url;
+  }
+
+  function newTab(url) {
+    const id = String(nextTabId++);
+    const finalUrl = normalizeUrl(url || 'https://www.google.com');
+    tabs.push({ id, url: finalUrl, title: getHost(finalUrl) });
+    setActive(id);
+  }
+
+  function setActive(id) {
+    activeTabId = id;
+    const tab = tabs.find((t) => t.id === id);
+    if (!tab) return;
+    navigate(tab.url);
+    render();
+  }
+
+  function closeTab(id) {
+    const idx = tabs.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    tabs.splice(idx, 1);
+    if (tabs.length === 0) {
+      invoke('browser_window_close').catch(console.error);
+      return;
+    }
+    if (activeTabId === id) {
+      setActive(tabs[Math.max(0, idx - 1)].id);
+    } else {
+      render();
+    }
+  }
+
+  // ── Render ────────────────────────────────────────────────────────────────────
+  function render() {
+    tabsContainer.innerHTML = '';
+    tabs.forEach((t) => {
+      const el = document.createElement('div');
+      el.className = 'tab' + (t.id === activeTabId ? ' active' : '');
+      el.title = t.url;
+
+      const host = getHost(t.url);
+      const faviconSrc = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=32';
+
+      el.innerHTML =
+        '<img src="' + escapeHtml(faviconSrc) + '" width="14" height="14" onerror="this.style.display=\'none\'" alt="" />' +
+        '<span class="tab-title">' + escapeHtml(t.title || host) + '</span>' +
+        '<button class="tab-close" data-id="' + escapeHtml(t.id) + '" aria-label="Close tab">×</button>';
+
+      el.addEventListener('click', (ev) => {
+        const closeBtn = ev.target.closest('.tab-close');
+        if (closeBtn) {
+          ev.stopPropagation();
+          closeTab(closeBtn.dataset.id);
+        } else {
+          setActive(t.id);
+        }
+      });
+
+      tabsContainer.appendChild(el);
+    });
+
+    // Sync URL bar to active tab
+    const active = tabs.find((t) => t.id === activeTabId);
+    if (active) urlInput.value = active.url;
+  }
+
+  // ── Event listeners ───────────────────────────────────────────────────────────
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const url = normalizeUrl(urlInput.value);
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (tab) tab.url = url;
+    navigate(url);
+    render();
+    urlInput.blur();
+  });
+
+  urlInput.addEventListener('focus', () => {
+    urlInput.select();
+  });
+
+  backBtn.addEventListener('click', () => invoke('browser_content_back').catch(console.error));
+  forwardBtn.addEventListener('click', () => invoke('browser_content_forward').catch(console.error));
+  reloadBtn.addEventListener('click', () => invoke('browser_content_reload').catch(console.error));
+  newTabBtn.addEventListener('click', () => newTab());
+
+  // ── Tauri event listeners ─────────────────────────────────────────────────────
+  // Content webview reports URL/title changes
+  listen('browser:url-changed', (e) => {
+    const tab = tabs.find((t) => t.id === activeTabId);
+    if (!tab) return;
+    const { url, title } = e.payload;
+    if (url) tab.url = url;
+    if (title) tab.title = title;
+    render();
+  });
+
+  // Shell requests a new tab (Cmd+T)
+  listen('browser:new-tab', () => {
+    newTab();
+  });
+
+  // ── Init ──────────────────────────────────────────────────────────────────────
+  newTab('https://www.google.com');
+})();
+</script>
+</body>
+</html>
