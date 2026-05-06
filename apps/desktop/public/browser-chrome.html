@@ -119,6 +119,20 @@
     color: var(--text);
   }
 
+  /* ── Loading spinner inside tab ── */
+  .tab-spinner {
+    width: 12px;
+    height: 12px;
+    border: 1.5px solid rgba(255, 122, 61, 0.3);
+    border-top-color: #FF7A3D;
+    border-radius: 50%;
+    animation: tab-spin 0.7s linear infinite;
+    flex-shrink: 0;
+  }
+  @keyframes tab-spin {
+    to { transform: rotate(360deg); }
+  }
+
   #new-tab-btn {
     display: flex;
     align-items: center;
@@ -176,6 +190,11 @@
     background: rgba(255,122,61,0.15);
     color: var(--accent);
   }
+  .nav-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+    pointer-events: none;
+  }
   .nav-btn svg { display: block; }
 
   #url {
@@ -211,32 +230,41 @@
     background: var(--accent);
     border-radius: 2px 2px 0 0;
   }
+
+  /* ── Keyboard shortcut hint tooltip ── */
+  [title] { position: relative; }
 </style>
 </head>
 <body>
 <div id="chrome">
   <div id="tabs-row">
     <div id="tabs"></div>
-    <button id="new-tab-btn" title="New tab" aria-label="New tab">+</button>
+    <button id="new-tab-btn" title="New tab (Cmd+T)" aria-label="New tab">+</button>
   </div>
   <div id="address-row">
-    <button class="nav-btn" id="back" title="Back" aria-label="Back">
+    <button class="nav-btn" id="back" title="Back (Cmd+[)" aria-label="Back">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="15 18 9 12 15 6"/>
       </svg>
     </button>
-    <button class="nav-btn" id="forward" title="Forward" aria-label="Forward">
+    <button class="nav-btn" id="forward" title="Forward (Cmd+])" aria-label="Forward">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="9 18 15 12 9 6"/>
       </svg>
     </button>
-    <button class="nav-btn" id="reload" title="Reload" aria-label="Reload">
+    <button class="nav-btn" id="reload" title="Reload (Cmd+R)" aria-label="Reload">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="23 4 23 10 17 10"/>
         <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
       </svg>
     </button>
-    <input id="url" type="text" placeholder="Search or enter URL..." spellcheck="false" autocomplete="off" />
+    <input id="url" type="text" placeholder="Search or enter URL... (Cmd+L to focus)" spellcheck="false" autocomplete="off" />
+    <button class="nav-btn" id="devtools" title="Toggle DevTools (F12)" aria-label="Toggle DevTools">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="16 18 22 12 16 6"/>
+        <polyline points="8 6 2 12 8 18"/>
+      </svg>
+    </button>
   </div>
 </div>
 
@@ -254,7 +282,6 @@
     if (tauriReady) {
       return window.__TAURI__.core.invoke(cmd, args || {});
     }
-    // Queue and replay once ready
     return new Promise((resolve, reject) => {
       pendingInvokes.push({ cmd, args: args || {}, resolve, reject });
     });
@@ -272,7 +299,6 @@
   function waitForTauri() {
     if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.event) {
       tauriReady = true;
-      // Drain the pending queue
       const pending = pendingInvokes.splice(0);
       pending.forEach((item) => {
         if (item.listen) {
@@ -294,18 +320,29 @@
     }, 50);
   }
 
-  // ── State ─────────────────────────────────────────────────────────────────────
+  // ── Per-tab history state ─────────────────────────────────────────────────
+  //
+  // Each tab owns its own history stack so back/forward never call
+  // eval("history.back()") — which is blocked by strict-CSP sites.
+  // Instead we re-navigate to the stored URL via browser_content_navigate.
+  //
+  // Shape: { id: string, history: string[], current: number, title: string, isLoading: boolean }
   const tabs = [];
   let activeTabId = null;
   let nextTabId = 1;
 
+  function activeTab() {
+    return tabs.find((t) => t.id === activeTabId) ?? null;
+  }
+
   // ── DOM refs ──────────────────────────────────────────────────────────────────
   const tabsContainer = document.getElementById('tabs');
-  const urlInput = document.getElementById('url');
-  const backBtn = document.getElementById('back');
-  const forwardBtn = document.getElementById('forward');
-  reloadBtn = document.getElementById('reload');
-  const newTabBtn = document.getElementById('new-tab-btn');
+  const urlInput      = document.getElementById('url');
+  const backBtn       = document.getElementById('back');
+  const forwardBtn    = document.getElementById('forward');
+  const reloadBtn     = document.getElementById('reload');
+  const newTabBtn     = document.getElementById('new-tab-btn');
+  const devtoolsBtn   = document.getElementById('devtools');
 
   // ── Helpers ───────────────────────────────────────────────────────────────────
   function getHost(url) {
@@ -326,16 +363,82 @@
     return 'https://www.google.com/search?q=' + encodeURIComponent(s);
   }
 
-  // ── Core actions ─────────────────────────────────────────────────────────────
-  function navigate(url) {
+  // ── Core navigation (CSP-safe) ────────────────────────────────────────────
+  //
+  // All navigation goes through browser_content_navigate (Tauri's native
+  // webview.navigate()), never through eval("location.href=…") or
+  // eval("history.back()").
+
+  function navigateContentTo(url) {
     invoke('browser_content_navigate', { url }).catch(console.error);
-    urlInput.value = url;
+    const tab = activeTab();
+    if (tab) {
+      tab.isLoading = true;
+      render();
+    }
   }
 
+  // Called when user types a new URL or clicks a link that causes a navigation
+  // that we initiated.  Records the URL in the per-tab history stack.
+  function userNavigate(url) {
+    const tab = activeTab();
+    if (!tab) { newTab(url); return; }
+    // Truncate any forward history beyond current position.
+    tab.history = tab.history.slice(0, tab.current + 1);
+    tab.history.push(url);
+    tab.current = tab.history.length - 1;
+    navigateContentTo(url);
+    syncUrlBar();
+    render();
+  }
+
+  function back() {
+    const tab = activeTab();
+    if (!tab || tab.current <= 0) return;
+    tab.current -= 1;
+    navigateContentTo(tab.history[tab.current]);
+    syncUrlBar();
+    render();
+  }
+
+  function forward() {
+    const tab = activeTab();
+    if (!tab || tab.current >= tab.history.length - 1) return;
+    tab.current += 1;
+    navigateContentTo(tab.history[tab.current]);
+    syncUrlBar();
+    render();
+  }
+
+  function reload() {
+    const tab = activeTab();
+    if (!tab) return;
+    // Re-navigate to the current URL — bypasses any CSP eval restriction.
+    navigateContentTo(tab.history[tab.current]);
+  }
+
+  function syncUrlBar() {
+    const tab = activeTab();
+    urlInput.value = tab ? tab.history[tab.current] : '';
+  }
+
+  function updateNavButtons() {
+    const tab = activeTab();
+    backBtn.disabled    = !tab || tab.current <= 0;
+    forwardBtn.disabled = !tab || tab.current >= tab.history.length - 1;
+  }
+
+  // ── Tab management ────────────────────────────────────────────────────────────
   function newTab(url) {
     const id = String(nextTabId++);
     const finalUrl = normalizeUrl(url || 'https://www.google.com');
-    tabs.push({ id, url: finalUrl, title: getHost(finalUrl) });
+    tabs.push({
+      id,
+      history: [finalUrl],
+      current: 0,
+      title: getHost(finalUrl),
+      isLoading: true,
+    });
     setActive(id);
   }
 
@@ -343,7 +446,8 @@
     activeTabId = id;
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
-    navigate(tab.url);
+    navigateContentTo(tab.history[tab.current]);
+    syncUrlBar();
     render();
   }
 
@@ -368,13 +472,18 @@
     tabs.forEach((t) => {
       const el = document.createElement('div');
       el.className = 'tab' + (t.id === activeTabId ? ' active' : '');
-      el.title = t.url;
+      el.title = t.history[t.current];
 
-      const host = getHost(t.url);
-      const faviconSrc = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=32';
+      const host = getHost(t.history[t.current]);
+      const faviconSrc = 'https://www.google.com/s2/favicons?domain=' +
+        encodeURIComponent(host) + '&sz=32';
+
+      const iconHtml = t.isLoading
+        ? '<span class="tab-spinner"></span>'
+        : '<img src="' + escapeHtml(faviconSrc) + '" width="14" height="14" onerror="this.style.display=\'none\'" alt="" />';
 
       el.innerHTML =
-        '<img src="' + escapeHtml(faviconSrc) + '" width="14" height="14" onerror="this.style.display=\'none\'" alt="" />' +
+        iconHtml +
         '<span class="tab-title">' + escapeHtml(t.title || host) + '</span>' +
         '<button class="tab-close" data-id="' + escapeHtml(t.id) + '" aria-label="Close tab">×</button>';
 
@@ -391,20 +500,75 @@
       tabsContainer.appendChild(el);
     });
 
-    // Sync URL bar to active tab
-    const active = tabs.find((t) => t.id === activeTabId);
-    if (active) urlInput.value = active.url;
+    updateNavButtons();
   }
 
-  // ── Event listeners ───────────────────────────────────────────────────────────
+  // ── Keyboard shortcuts (chrome-focus scope) ───────────────────────────────────
+  //
+  // These shortcuts fire when focus is in the chrome webview (URL bar, tab strip,
+  // buttons).  When focus is in the content webview the events do not reach here.
+  // Limitation: click the URL bar or any chrome element first to enable shortcuts.
+  // Full global shortcuts would require tauri-plugin-global-shortcut (future work).
+  window.addEventListener('keydown', (e) => {
+    const meta = e.metaKey || e.ctrlKey;
+
+    // F12 — toggle devtools (no modifier needed)
+    if (e.key === 'F12') {
+      e.preventDefault();
+      invoke('browser_toggle_devtools').catch(console.error);
+      return;
+    }
+
+    if (!meta) return;
+
+    switch (e.key) {
+      case 't':
+      case 'T':
+        e.preventDefault();
+        newTab();
+        break;
+      case 'w':
+      case 'W':
+        e.preventDefault();
+        if (activeTab()) closeTab(activeTab().id);
+        break;
+      case 'l':
+      case 'L':
+        e.preventDefault();
+        urlInput.focus();
+        urlInput.select();
+        break;
+      case 'r':
+      case 'R':
+        e.preventDefault();
+        reload();
+        break;
+      case '[':
+        // Cmd+[ = back (matches macOS browser convention)
+        e.preventDefault();
+        back();
+        break;
+      case ']':
+        // Cmd+] = forward
+        e.preventDefault();
+        forward();
+        break;
+      case 'ArrowLeft':
+        // Alt+Left = back (Windows/Linux convention)
+        if (e.altKey) { e.preventDefault(); back(); }
+        break;
+      case 'ArrowRight':
+        if (e.altKey) { e.preventDefault(); forward(); }
+        break;
+    }
+  });
+
+  // ── Button event listeners ───────────────────────────────────────────────────
   urlInput.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     const url = normalizeUrl(urlInput.value);
-    const tab = tabs.find((t) => t.id === activeTabId);
-    if (tab) tab.url = url;
-    navigate(url);
-    render();
+    userNavigate(url);
     urlInput.blur();
   });
 
@@ -412,23 +576,42 @@
     urlInput.select();
   });
 
-  backBtn.addEventListener('click', () => invoke('browser_content_back').catch(console.error));
-  forwardBtn.addEventListener('click', () => invoke('browser_content_forward').catch(console.error));
-  reloadBtn.addEventListener('click', () => invoke('browser_content_reload').catch(console.error));
-  newTabBtn.addEventListener('click', () => newTab());
+  backBtn.addEventListener('click',    () => back());
+  forwardBtn.addEventListener('click', () => forward());
+  reloadBtn.addEventListener('click',  () => reload());
+  newTabBtn.addEventListener('click',  () => newTab());
+  devtoolsBtn.addEventListener('click', () => {
+    invoke('browser_toggle_devtools').catch(console.error);
+  });
 
   // ── Tauri event listeners ─────────────────────────────────────────────────────
-  // Content webview reports URL/title changes
-  listen('browser:url-changed', (e) => {
-    const tab = tabs.find((t) => t.id === activeTabId);
+
+  // Fired by Rust when the content webview finishes loading a page.
+  // Payload: { url: string }
+  // We use this to:
+  //   1. Clear the loading spinner.
+  //   2. Update the URL if the final URL differs from what we stored
+  //      (server-side redirects, JS navigation initiated by the page itself).
+  listen('browser:page-loaded', (e) => {
+    const { url } = e.payload;
+    const tab = activeTab();
     if (!tab) return;
-    const { url, title } = e.payload;
-    if (url) tab.url = url;
-    if (title) tab.title = title;
+
+    tab.isLoading = false;
+
+    // If the loaded URL differs from what we navigated to, it was a redirect
+    // or JS-initiated navigation.  Update the current history entry in place
+    // rather than pushing a new one (to avoid polluting back/forward history
+    // with intermediate redirect hops).
+    if (url && tab.history[tab.current] !== url) {
+      tab.history[tab.current] = url;
+    }
+
+    syncUrlBar();
     render();
   });
 
-  // Shell requests a new tab (Cmd+T)
+  // Shell requests a new tab (e.g. Cmd+T from the main window).
   listen('browser:new-tab', () => {
     newTab();
   });

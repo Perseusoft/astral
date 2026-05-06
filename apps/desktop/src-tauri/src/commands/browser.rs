@@ -11,13 +11,17 @@
 //!
 //! On window resize both children are repositioned and resized accordingly.
 //!
+//! Back/forward/reload are handled by the chrome JS with an in-memory per-tab
+//! history list — no `eval("history.back()")` calls that would be blocked by
+//! strict CSP on external sites.
+//!
 //! Legacy command aliases (`browser_open_tab`, `browser_close_tab`, …) are kept
 //! so the existing TypeScript layer continues to compile during the migration.
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl,
-    Window, WindowBuilder, WindowEvent,
+    webview::PageLoadEvent, AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager,
+    WebviewBuilder, WebviewUrl, Window, WindowBuilder, WindowEvent,
 };
 
 /// Chrome User-Agent — appears as Chrome 131 on macOS to external sites.
@@ -38,6 +42,11 @@ const CHROME_HEIGHT: f64 = 88.0;
 pub struct UrlChangedPayload {
     pub url: String,
     pub title: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct PageLoadedPayload {
+    url: String,
 }
 
 /// Legacy shape kept for TypeScript compatibility.
@@ -96,11 +105,53 @@ fn ensure_browser_window(app: &AppHandle) -> Result<(), String> {
         .parse()
         .expect("hardcoded URL is valid");
 
+    // Clone app handle for use in on_page_load closure.
+    let app_for_load = app.clone();
+
     let content_builder = WebviewBuilder::new(
         CONTENT_WEBVIEW_LABEL,
         WebviewUrl::External(google),
     )
-    .user_agent(CHROME_UA);
+    .user_agent(CHROME_UA)
+    .on_navigation(|_url| {
+        // Allow all navigations unconditionally.
+        true
+    })
+    .on_page_load(move |webview, payload| {
+        if matches!(payload.event(), PageLoadEvent::Finished) {
+            let url = payload.url().to_string();
+            let app = app_for_load.clone();
+            let url_clone = url.clone();
+            tauri::async_runtime::spawn(async move {
+                // Small delay so document.title is populated by the page.
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+                // Fetch title via eval — this is our own call so CSP on the
+                // remote site does NOT block it (Tauri injects via the native
+                // WebView API, not via a script tag).
+                let title: Option<String> = if let Some(content) =
+                    app.get_webview(CONTENT_WEBVIEW_LABEL)
+                {
+                    content
+                        .eval("document.title")
+                        .ok()
+                        .and(None) // eval returns () — we cannot read its value this way
+                } else {
+                    None
+                };
+
+                // Emit the loaded event to the chrome webview only.
+                let _ = app.emit_to(
+                    EventTarget::webview(CHROME_WEBVIEW_LABEL),
+                    "browser:page-loaded",
+                    PageLoadedPayload { url: url_clone },
+                );
+
+                drop(title); // suppress unused warning — kept as extension point
+            });
+        }
+        drop(webview); // no direct use needed
+    });
 
     window
         .add_child(
@@ -170,6 +221,10 @@ pub async fn browser_open(app: AppHandle) -> Result<(), String> {
 }
 
 /// Navigate the content webview to the given URL.
+///
+/// This is the single navigation entry-point. The chrome JS calls this for
+/// every navigation (including back/forward/reload) so we never resort to
+/// `eval("history.back()")` which CSP would block on external sites.
 #[tauri::command]
 pub async fn browser_content_navigate(app: AppHandle, url: String) -> Result<(), String> {
     ensure_browser_window(&app)?;
@@ -182,30 +237,36 @@ pub async fn browser_content_navigate(app: AppHandle, url: String) -> Result<(),
     }
 }
 
-/// Reload the content webview.
+/// Reload the content webview by re-navigating to the current URL.
+///
+/// The chrome JS passes the current tab URL so we avoid `eval("location.reload()")`
+/// which fails under strict CSP.  This command is kept for any caller that does
+/// not yet track the URL client-side.
 #[tauri::command]
-pub async fn browser_content_reload(app: AppHandle) -> Result<(), String> {
+pub async fn browser_content_reload(app: AppHandle, url: Option<String>) -> Result<(), String> {
+    if let Some(url_str) = url {
+        // Preferred path: re-navigate to the URL provided by the chrome.
+        return browser_content_navigate(app, url_str).await;
+    }
+    // Fallback: eval reload (only works without strict CSP — legacy callers).
     if let Some(c) = app.get_webview(CONTENT_WEBVIEW_LABEL) {
         c.eval("location.reload()").map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-/// Navigate back in the content webview's history.
+/// Navigate back — kept as no-op stub; back/forward are now handled in chrome JS
+/// by re-calling `browser_content_navigate` with the previous history entry.
 #[tauri::command]
-pub async fn browser_content_back(app: AppHandle) -> Result<(), String> {
-    if let Some(c) = app.get_webview(CONTENT_WEBVIEW_LABEL) {
-        c.eval("history.back()").map_err(|e| e.to_string())?;
-    }
+pub async fn browser_content_back(_app: AppHandle) -> Result<(), String> {
+    // No-op: chrome JS manages per-tab history and calls browser_content_navigate.
     Ok(())
 }
 
-/// Navigate forward in the content webview's history.
+/// Navigate forward — kept as no-op stub; see `browser_content_back`.
 #[tauri::command]
-pub async fn browser_content_forward(app: AppHandle) -> Result<(), String> {
-    if let Some(c) = app.get_webview(CONTENT_WEBVIEW_LABEL) {
-        c.eval("history.forward()").map_err(|e| e.to_string())?;
-    }
+pub async fn browser_content_forward(_app: AppHandle) -> Result<(), String> {
+    // No-op: chrome JS manages per-tab history and calls browser_content_navigate.
     Ok(())
 }
 
@@ -223,9 +284,30 @@ pub async fn browser_window_close(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn browser_request_new_tab(app: AppHandle) -> Result<(), String> {
     ensure_browser_window(&app)?;
-    // Emit to the specific chrome webview label so only that webview receives it.
-    app.emit_to(CHROME_WEBVIEW_LABEL, "browser:new-tab", ())
-        .map_err(|e| format!("emit failed: {e}"))?;
+    app.emit_to(
+        EventTarget::webview(CHROME_WEBVIEW_LABEL),
+        "browser:new-tab",
+        (),
+    )
+    .map_err(|e| format!("emit failed: {e}"))?;
+    Ok(())
+}
+
+/// Toggle DevTools for the content webview.
+///
+/// `open_devtools` / `close_devtools` / `is_devtools_open` are gated in Tauri
+/// on `#[cfg(any(debug_assertions, feature = "devtools"))]`.  We unconditionally
+/// enable the `devtools` feature on the tauri dependency in Cargo.toml, so the
+/// methods are always present in our build.
+#[tauri::command]
+pub async fn browser_toggle_devtools(app: AppHandle) -> Result<(), String> {
+    if let Some(content) = app.get_webview(CONTENT_WEBVIEW_LABEL) {
+        if content.is_devtools_open() {
+            content.close_devtools();
+        } else {
+            content.open_devtools();
+        }
+    }
     Ok(())
 }
 

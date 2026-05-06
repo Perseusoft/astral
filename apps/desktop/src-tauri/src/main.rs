@@ -63,6 +63,7 @@ fn main() {
             commands::browser::browser_content_forward,
             commands::browser::browser_window_close,
             commands::browser::browser_request_new_tab,
+            commands::browser::browser_toggle_devtools,
             // Legacy aliases — keep during TS migration
             commands::browser::browser_open_tab,
             commands::browser::browser_close_tab,

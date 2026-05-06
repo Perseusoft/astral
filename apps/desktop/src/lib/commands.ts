@@ -109,6 +109,11 @@ export async function browserRequestNewTab(): Promise<void> {
   await invoke('browser_request_new_tab');
 }
 
+/** Toggle DevTools for the content webview. */
+export async function browserToggleDevtools(): Promise<void> {
+  await invoke('browser_toggle_devtools');
+}
+
 // ── Legacy aliases (TypeScript compatibility) ────────────────────────────────
 // These delegate to the new single-window architecture.
 
