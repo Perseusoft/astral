@@ -6,6 +6,7 @@ import { agentStatus } from '../../store/agent-status';
 import { cartStore } from '../../store/cart';
 import { dataStore } from '../../store/data';
 import { welcomeStore } from '../../store/welcome';
+import { useBrowserBlocker } from '../../store/browser';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { notifOpen, setNotifOpen } from '../../App';
 import { demoMode } from '../../store/demoMode';
@@ -68,6 +69,9 @@ const Topbar: Component<Props> = (props) => {
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  // Hide native browser webviews while the settings sheet or model picker are open.
+  useBrowserBlocker('settings', () => settingsOpen());
+  useBrowserBlocker('model-picker', () => pickerOpen());
   /** Motion: true while agent:discovering is active — drives orb teal pulse. */
   const [isDiscovering, setIsDiscovering] = createSignal(false);
   const topbarUnlisteners: UnlistenFn[] = [];

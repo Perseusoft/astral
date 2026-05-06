@@ -13,6 +13,8 @@ import { dataStore } from './store/data';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode, hydrateDemoMode } from './store/demoMode';
+import { useBrowserBlocker } from './store/browser';
+import { welcomeStore } from './store/welcome';
 
 // Notification store — shared with Topbar
 export const [notifOpen, setNotifOpen] = createSignal(false);
@@ -36,6 +38,14 @@ const MAX_PERSISTED_MESSAGES = 100;
 
 const App: Component = () => {
   const [chatMode, setChatMode] = createSignal<'sidebar' | 'bubble' | 'hidden'>('sidebar');
+
+  // ── Hide native browser webviews when overlays open ─────────────────
+  // Native webviews always render above HTML (OS layer), so any modal/sheet/
+  // dropdown would be covered by them. These blockers move them off-screen
+  // while the corresponding overlay is visible.
+  useBrowserBlocker('notifications', () => notifOpen());
+  useBrowserBlocker('cart', () => cartStore.open);
+  useBrowserBlocker('welcome', () => welcomeStore.open);
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {

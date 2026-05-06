@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import { createSignal, onCleanup, createEffect } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import {
   browserTabOpen,
@@ -21,6 +22,50 @@ interface State {
 }
 
 const [state, setState] = createStore<State>({ panels: {} });
+
+// ── Overlay blockers ──────────────────────────────────────────────────────────
+// Native webviews live in the OS layer and always render above the HTML, so any
+// modal / sheet / dropdown rendered with z-index would be covered by the
+// browser panels. To compensate, components that show such overlays register
+// themselves as blockers — while at least one is active, browser panels hide
+// their webviews (move them off-screen) and restore them when the overlay
+// closes.
+const [overlayBlockers, setOverlayBlockers] = createSignal<Set<string>>(new Set());
+
+export const browserOverlays = {
+  /** Returns true when at least one overlay blocker is active. */
+  isBlocked(): boolean {
+    return overlayBlockers().size > 0;
+  },
+  block(id: string) {
+    setOverlayBlockers((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  },
+  unblock(id: string) {
+    setOverlayBlockers((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  },
+};
+
+/**
+ * Reactive helper: while `when()` is true, register `id` as a blocker so
+ * browser panels hide their webviews. Auto-unblocks on cleanup.
+ */
+export function useBrowserBlocker(id: string, when: () => boolean) {
+  createEffect(() => {
+    if (when()) browserOverlays.block(id);
+    else browserOverlays.unblock(id);
+  });
+  onCleanup(() => browserOverlays.unblock(id));
+}
 
 export function normalizeUserUrl(input: string): string {
   const t = input.trim();

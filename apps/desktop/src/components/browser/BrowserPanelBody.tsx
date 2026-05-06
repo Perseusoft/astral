@@ -1,5 +1,5 @@
 import { type Component, Show, onMount, onCleanup, createEffect } from 'solid-js';
-import { browserStore } from '../../store/browser';
+import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 
 interface Props {
@@ -61,12 +61,15 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     });
   });
 
-  // React to minimize/restore: hide the webview when minimized, sync bounds when restored.
+  // React to minimize/restore AND to overlay blockers: hide the webview when
+  // minimized OR when any modal/sheet/dropdown is open elsewhere in the UI.
+  // Native webviews always render above HTML in the OS layer, so without this
+  // they'd cover dialogs and dropdowns.
   createEffect(() => {
-    if (props.minimized) {
+    const shouldHide = props.minimized || browserOverlays.isBlocked();
+    if (shouldHide) {
       browserStore.hide(props.panelId);
     } else {
-      // Allow layout to settle after restore before syncing
       requestAnimationFrame(() => syncBounds());
     }
   });
