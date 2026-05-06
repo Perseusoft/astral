@@ -432,7 +432,8 @@ const FloatingPanel: Component<Props> = (props) => {
         <SynthesisBody panel={props.panel} color={color()} />
       </Show>
 
-      {/* Webview panel — live URL rendering via iframe */}
+      {/* DEPRECATED: webview panels via iframe — use browser_open_tab instead */}
+      {/* Kept for backwards-compat with any persisted 'webview' panels in the session store */}
       <Show when={props.panel.kind === 'webview' && !props.panel.minimized}>
         <WebviewBody url={props.panel.webviewUrl ?? ''} color={color()} panelId={props.panel.id} />
       </Show>

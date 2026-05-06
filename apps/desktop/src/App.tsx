@@ -13,6 +13,8 @@ import { dataStore } from './store/data';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode, hydrateDemoMode } from './store/demoMode';
+import { BrowserTabsBar } from './components/shell/BrowserTabsBar';
+import { browserStore } from './store/browser';
 
 // Notification store — shared with Topbar
 export const [notifOpen, setNotifOpen] = createSignal(false);
@@ -114,6 +116,19 @@ const App: Component = () => {
     };
     window.addEventListener('astral:read-agentic', handleReadAgentic);
     onCleanup(() => window.removeEventListener('astral:read-agentic', handleReadAgentic));
+
+    // Hydrate browser tabs in case the OS session still has windows open
+    browserStore.refresh();
+
+    // Cmd+T / Ctrl+T — open a new browser tab (Google homepage)
+    const onTabShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        browserStore.openHomepage();
+      }
+    };
+    window.addEventListener('keydown', onTabShortcut);
+    onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
   });
 
   // Auto-save chat on change (debounced 500ms)
@@ -164,6 +179,9 @@ const App: Component = () => {
     }}>
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
+
+      {/* Browser tabs control bar — visible only when tabs are open */}
+      <BrowserTabsBar />
 
       {/* Middle: Workspace sidebar + Canvas + Chat sidebar */}
       <div class="astral-main-split" style={{ display: 'flex', "flex-direction": 'row', flex: '1', "min-height": '0', overflow: 'hidden' }}>

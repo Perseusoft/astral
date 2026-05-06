@@ -305,6 +305,7 @@ function createDataStore() {
     return panel.id;
   }
 
+  // TODO: remove — replaced by browser tabs (browser_open_tab)
   function spawnWebviewPanel(url: string): string {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;

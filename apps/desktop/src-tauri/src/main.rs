@@ -56,6 +56,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
             commands::fetch_url::fetch_url,
+            commands::browser::browser_open_tab,
+            commands::browser::browser_close_tab,
+            commands::browser::browser_focus_tab,
+            commands::browser::browser_navigate_tab,
+            commands::browser::browser_list_tabs,
             commands::secret::secret_set,
             commands::secret::secret_get,
             commands::secret::secret_delete,
