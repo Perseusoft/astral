@@ -448,6 +448,7 @@ const FloatingPanel: Component<Props> = (props) => {
           panelId={props.panel.id}
           initialUrl={props.panel.browserUrl ?? 'https://www.google.com'}
           minimized={props.panel.minimized ?? false}
+          onResizeStart={onResizeStart}
         />
       </Show>
 

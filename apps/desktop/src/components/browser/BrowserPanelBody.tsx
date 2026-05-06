@@ -6,6 +6,10 @@ interface Props {
   panelId: string;
   initialUrl: string;
   minimized: boolean;
+  /** FloatingPanel resize start handler — passed down so we can render our own
+   * resize grip on top of the placeholder area. The native FloatingPanel grips
+   * sit underneath the OS-level webview and become unclickable. */
+  onResizeStart: (e: MouseEvent) => void;
 }
 
 /**
@@ -212,21 +216,54 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         </div>
       </Show>
 
-      {/* Transparent placeholder — Rust positions the native webview over this exact area.
-          We leave a 22px margin on the right and bottom so the FloatingPanel's resize
-          handles (corner 22×22 + bottom edge bar) stay visible and clickable above the
-          native webview, which would otherwise cover them. */}
-      <div
-        ref={placeholderRef}
-        style={{
-          flex: '1',
-          background: 'var(--surface-2)',
-          'min-height': '0',
-          display: props.minimized ? 'none' : 'block',
-          'margin-right': '22px',
-          'margin-bottom': '22px',
-        }}
-      />
+      {/* Wrapper holds the placeholder (where the native webview is positioned)
+          and our own resize grip rendered above it. Symmetric padding so it
+          looks like a proper inset browser pane. */}
+      <div style={{
+        flex: '1',
+        position: 'relative',
+        'min-height': '0',
+        display: props.minimized ? 'none' : 'block',
+      }}>
+        {/* Transparent placeholder — Rust overlays the native webview here */}
+        <div
+          ref={placeholderRef}
+          style={{
+            position: 'absolute',
+            top: '6px',
+            left: '6px',
+            right: '6px',
+            bottom: '6px',
+            background: 'var(--surface-2)',
+            'border-radius': '6px',
+          }}
+        />
+        {/* Custom resize grip — rendered above the OS webview area so the user
+            can grab it. Triggers the same resize logic as the FloatingPanel
+            corner handle. */}
+        <div
+          onMouseDown={(e) => props.onResizeStart(e)}
+          title="Drag to resize"
+          aria-label="Resize panel"
+          style={{
+            position: 'absolute',
+            right: '0',
+            bottom: '0',
+            width: '18px',
+            height: '18px',
+            cursor: 'se-resize',
+            display: 'flex',
+            'align-items': 'flex-end',
+            'justify-content': 'flex-end',
+            padding: '3px',
+            'z-index': '10',
+          }}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <path d="M9 1 L1 9 M9 5 L5 9" stroke="var(--text-muted)" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </div>
+      </div>
     </div>
   );
 };
