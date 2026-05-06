@@ -29,15 +29,44 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   let observer: ResizeObserver | undefined;
   let mounted = false;
 
+  /** Cached canvas-wrap rect query — the canvas area excludes side panels
+   *  (chat sidebar, workspace sidebar) and is the only area where browser
+   *  webviews should be visible. We clip the placeholder rect to this. */
+  function getCanvasRect(): DOMRect | null {
+    const el = document.querySelector('.astral-canvas-wrap');
+    return el ? el.getBoundingClientRect() : null;
+  }
+
   function syncBounds() {
     if (!placeholderRef) return;
-    const rect = placeholderRef.getBoundingClientRect();
+    const phRect = placeholderRef.getBoundingClientRect();
+    // Clip the placeholder rect against the canvas area so the native webview
+    // never overlaps the chat sidebar or workspace sidebar (which are HTML and
+    // would otherwise be covered by the OS-layer webview).
+    const cv = getCanvasRect();
+    let left = phRect.left;
+    let top = phRect.top;
+    let right = phRect.right;
+    let bottom = phRect.bottom;
+    if (cv) {
+      left = Math.max(left, cv.left);
+      top = Math.max(top, cv.top);
+      right = Math.min(right, cv.right);
+      bottom = Math.min(bottom, cv.bottom);
+    }
+    const w = Math.max(1, Math.round(right - left));
+    const h = Math.max(1, Math.round(bottom - top));
     const bounds = {
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      w: Math.max(1, Math.round(rect.width)),
-      h: Math.max(1, Math.round(rect.height)),
+      x: Math.round(left),
+      y: Math.round(top),
+      w,
+      h,
     };
+    // If the placeholder is fully outside the canvas (panel dragged off), hide.
+    if (right <= left || bottom <= top) {
+      browserStore.hide(props.panelId);
+      return;
+    }
     if (!mounted) {
       mounted = true;
       browserStore.mount(props.panelId, props.initialUrl, bounds);
