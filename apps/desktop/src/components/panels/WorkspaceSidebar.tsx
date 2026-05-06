@@ -103,7 +103,9 @@ const WorkspaceSidebar: Component<Props> = (props) => {
           background: 'var(--bg)',
           "border-right": '1px solid var(--border-subtle)',
           overflow: 'hidden',
-          "z-index": '50',
+          // Match ChatPanel — stack above any FloatingPanel HTML
+          "z-index": '1000',
+          position: 'relative',
         }}
       >
         {/* Header */}

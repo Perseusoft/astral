@@ -411,6 +411,11 @@ const ChatPanel: Component<Props> = (props) => {
       background: 'var(--bg)',
       "border-left": '1px solid var(--border-subtle)',
       position: 'relative',
+      // Stack above any FloatingPanel HTML that might escape the canvas
+      // overflow (e.g. browser panels dragged across the edge). Native browser
+      // webviews are clipped via JS bounds — this ensures the rest of the
+      // FloatingPanel chrome (header, address bar) is also covered.
+      "z-index": '1000',
       animation: 'chat-slide-in 300ms cubic-bezier(0.22, 1, 0.36, 1)',
     }}>
       {/* Resize handle — drag the left edge to widen the sidebar (desktop only) */}
