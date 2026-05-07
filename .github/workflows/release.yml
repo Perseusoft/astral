@@ -73,6 +73,7 @@ jobs:
           workspaces: ". -> target"
 
       - name: Use production env
+        shell: bash
         run: |
           if [ -f apps/desktop/.env.production ]; then
             cp apps/desktop/.env.production apps/desktop/.env
