@@ -34,5 +34,10 @@ jobs:
             set -e
             cd "${{ secrets.LANDING_DEPLOY_PATH }}"
             git pull --ff-only origin main
+            # Tear down any existing landing container — including ones started
+            # outside compose (manual `docker run`) that would otherwise conflict
+            # on the fixed container_name `astral-landing`.
+            docker compose -f apps/landing/docker-compose.yml down --remove-orphans || true
+            docker rm -f astral-landing 2>/dev/null || true
             docker compose -f apps/landing/docker-compose.yml up -d --build
             docker image prune -f
