@@ -1,0 +1,110 @@
+---
+import Download from "./Download.tsx";
+---
+
+<section
+  id="download"
+  class="relative overflow-hidden px-6 py-28 sm:py-32 lg:px-8"
+>
+  <!-- Background accents -->
+  <div class="absolute inset-0 -z-10">
+    <div class="absolute top-1/4 left-1/2 -translate-x-1/2 h-[500px] w-[700px] rounded-full bg-[#FF7A3D]/12 blur-[160px]"></div>
+    <div class="absolute bottom-0 right-1/3 h-[400px] w-[500px] rounded-full bg-[#00C9DB]/8 blur-[140px]"></div>
+    <div class="absolute inset-0 hero-grid opacity-[0.03]"></div>
+  </div>
+
+  <div class="mx-auto max-w-4xl">
+    <!-- Heading -->
+    <div class="text-center mb-12 reveal">
+      <div class="inline-flex items-center gap-2 rounded-full border border-[#FFB84D]/20 bg-[#FFB84D]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#FFB84D] mb-5">
+        <span class="inline-block h-1.5 w-1.5 rounded-full bg-[#FFB84D] animate-pulse"></span>
+        Pre-alpha · v0.1
+      </div>
+      <h2 class="text-4xl font-extrabold tracking-tight sm:text-5xl">
+        <span class="bg-gradient-to-r from-[#FFB84D] via-[#FF7A3D] to-[#00C9DB] bg-clip-text text-transparent">
+          Download Astral
+        </span>
+      </h2>
+      <p class="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-gray-400">
+        Native desktop builds for macOS, Windows, and Linux. Free, open-source, runs locally —
+        your private keys and data never leave your device.
+      </p>
+    </div>
+
+    <!-- Download buttons (Solid island) -->
+    <div class="reveal">
+      <Download client:load />
+    </div>
+
+    <!-- Unsigned-binary disclaimer -->
+    <div class="reveal mt-14 rounded-2xl border border-[#FFB84D]/20 bg-gradient-to-br from-[#FFB84D]/[0.04] to-transparent p-6 sm:p-8">
+      <div class="flex items-start gap-4">
+        <div class="flex-shrink-0 mt-0.5">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-[#FFB84D]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+        </div>
+        <div class="flex-1 min-w-0">
+          <h3 class="text-base font-semibold text-[#FFB84D]">
+            Unsigned build · install at your own decision
+          </h3>
+          <p class="mt-2 text-sm leading-relaxed text-gray-400">
+            Astral is in pre-alpha and ships <strong class="text-gray-300">without code-signing certificates</strong>
+            from Apple or Microsoft. macOS Gatekeeper and Windows SmartScreen
+            <strong class="text-gray-300">will warn you</strong> when you try to open the installer.
+            By downloading, you accept that you are installing software that has not been notarized
+            by an OS vendor. We will introduce signing once the project exits pre-alpha.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bypass instructions -->
+    <details class="reveal mt-4 group rounded-xl border border-white/[0.06] bg-white/[0.015] open:bg-white/[0.025] transition-colors">
+      <summary class="flex items-center justify-between cursor-pointer px-6 py-4 list-none">
+        <span class="text-sm font-medium text-gray-300 group-hover:text-white transition">
+          How to bypass the OS warning
+        </span>
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-gray-500 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </summary>
+      <div class="px-6 pb-6 pt-1 space-y-5 text-sm text-gray-400">
+        <div>
+          <p class="font-semibold text-gray-200 mb-2">macOS</p>
+          <p class="leading-relaxed">
+            After downloading, <strong class="text-gray-300">right-click</strong> the
+            <code class="text-[#FFB84D]">.dmg</code> in Finder and choose
+            <strong class="text-gray-300">Open</strong>. Then drag <code class="text-[#FFB84D]">Astral.app</code> into
+            <code class="text-[#FFB84D]">Applications</code>. If macOS still refuses, run in Terminal:
+          </p>
+          <pre class="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14] px-4 py-3 text-xs text-[#00C9DB]"><code>xattr -d com.apple.quarantine ~/Downloads/Astral_*.dmg</code></pre>
+        </div>
+
+        <div>
+          <p class="font-semibold text-gray-200 mb-2">Windows</p>
+          <p class="leading-relaxed">
+            When SmartScreen says <em>"Windows protected your PC"</em>, click
+            <strong class="text-gray-300">More info</strong> →
+            <strong class="text-gray-300">Run anyway</strong>.
+          </p>
+        </div>
+
+        <div>
+          <p class="font-semibold text-gray-200 mb-2">Linux</p>
+          <p class="leading-relaxed">
+            Make the AppImage executable and run it:
+          </p>
+          <pre class="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14] px-4 py-3 text-xs text-[#00C9DB]"><code>chmod +x Astral_*.AppImage
+./Astral_*.AppImage</code></pre>
+          <p class="mt-2 leading-relaxed">
+            Or install the <code class="text-[#FFB84D]">.deb</code> on Debian/Ubuntu:
+          </p>
+          <pre class="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14] px-4 py-3 text-xs text-[#00C9DB]"><code>sudo dpkg -i Astral_*.deb</code></pre>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>

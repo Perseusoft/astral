@@ -37,8 +37,9 @@ const app = new Elysia()
     if (!set.status || set.status === 200) {
       set.status = 500;
     }
+    const message = error instanceof Error ? error.message : (error as { message?: string }).message;
     return {
-      error: error.message ?? "Internal Server Error",
+      error: message ?? "Internal Server Error",
     };
   })
 

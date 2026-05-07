@@ -1,0 +1,38 @@
+# Required GitHub Actions secrets:
+#   LANDING_SSH_HOST       — VPS hostname or IP
+#   LANDING_SSH_USER       — SSH user
+#   LANDING_SSH_PASSWORD   — SSH password
+#   LANDING_SSH_PORT       — SSH port (optional, default 22)
+#   LANDING_DEPLOY_PATH    — absolute path to the cloned repo on the VPS
+#
+# The VPS is expected to have docker + docker compose installed and the repo
+# already cloned at $LANDING_DEPLOY_PATH. The workflow does git pull + compose up.
+
+name: Deploy landing
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/landing/**'
+      - 'packages/astral-ui/**'
+      - '.github/workflows/deploy-landing.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH deploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.LANDING_SSH_HOST }}
+          username: ${{ secrets.LANDING_SSH_USER }}
+          password: ${{ secrets.LANDING_SSH_PASSWORD }}
+          port: ${{ secrets.LANDING_SSH_PORT || 22 }}
+          script: |
+            set -e
+            cd "${{ secrets.LANDING_DEPLOY_PATH }}"
+            git pull --ff-only origin main
+            docker compose -f apps/landing/docker-compose.yml up -d --build
+            docker image prune -f

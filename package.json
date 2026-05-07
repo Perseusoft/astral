@@ -5,7 +5,7 @@
     "dev": "cd apps/desktop && cargo tauri dev",
     "build": "cd apps/desktop && cargo tauri build",
     "test": "vitest run",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit -p apps/desktop && tsc --noEmit -p apps/landing && tsc --noEmit -p packages/astral-gateway && tsc --noEmit -p packages/astral-sentinel && tsc --noEmit -p packages/astral-mind && tsc --noEmit -p packages/astral-ui && tsc --noEmit -p packages/uadp-core && tsc --noEmit -p packages/uadp-renderer"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

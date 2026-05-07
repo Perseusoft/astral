@@ -84,6 +84,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0.5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/desktop
           args: ${{ matrix.args }}
@@ -156,6 +158,7 @@ jobs:
           {
             "version": "${VERSION}",
             "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "notes": "${{ github.event.head_commit.message || github.ref_name }}",
             "base_url": "https://downloads.perseusoft.tech/astral-releases/${VERSION}",
             "assets": {
               "macos_arm": "Astral_${VERSION}_aarch64.dmg",
@@ -179,22 +182,3 @@ jobs:
           echo "=== Upload complete ==="
           echo "Downloads at: https://downloads.perseusoft.tech/astral-releases/${VERSION}/"
 
-      - name: Collect installer paths
-        id: collect
-        run: |
-          files=$(find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" \) | tr '\n' ',' | sed 's/,$//')
-          echo "files=$files" >> "$GITHUB_OUTPUT"
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            artifacts/**/*.dmg
-            artifacts/**/*.msi
-            artifacts/**/*.AppImage
-            artifacts/**/*.deb
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
