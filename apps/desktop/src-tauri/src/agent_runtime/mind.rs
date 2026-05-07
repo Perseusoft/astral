@@ -132,6 +132,7 @@ struct ServiceRegistry {
     services: HashMap<String, UadpServiceEntry>,
 }
 
+#[allow(dead_code)]
 impl ServiceRegistry {
     /// Find services whose keywords match the user input (word-boundary matching).
     fn match_services(&self, input: &str) -> Vec<&UadpServiceEntry> {
@@ -254,6 +255,7 @@ struct LlmPlan {
 }
 
 pub struct AstralMind {
+    #[allow(dead_code)]
     config: MindConfig,
     http: reqwest::Client,
     registry: Arc<RwLock<ServiceRegistry>>,
@@ -265,6 +267,7 @@ pub struct AstralMind {
     history: Arc<RwLock<Vec<String>>>,
 }
 
+#[allow(dead_code)]
 impl AstralMind {
     pub fn new(config: MindConfig, _sentinel: SentinelClient) -> Self {
         tracing::debug!("[mind] LLM routing via gateway");
@@ -679,7 +682,7 @@ impl AstralMind {
 
         // Register the service
         let id = domain.replace("https://", "").replace("http://", "")
-            .trim_end_matches('/').replace('.', "-").replace('/', "-");
+            .trim_end_matches('/').replace(['.', '/'], "-");
         let entry = Self::parse_manifest(&id, &base_url, &manifest, ServiceSource::External);
 
         tracing::debug!("[discovery] ✓ registered {} as '{}' ({}) — {} endpoints",

@@ -2,7 +2,7 @@
 
 use crate::sentinel::SentinelClient;
 
-use super::{AgentContext, ChatMessage, ConnectorInfo};
+use super::{AgentContext, ConnectorInfo};
 use crate::agent_runtime::input::UnifiedInput;
 use crate::agent_runtime::llm::{LlmMessage, Tool};
 use crate::agent_runtime::MindError;
@@ -28,7 +28,9 @@ struct DiscoveredService {
 /// Builds the [`AgentContext`] that is passed to the LLM on each turn.
 pub struct ContextBuilder {
     sentinel: SentinelClient,
+    #[allow(dead_code)]
     max_context_tokens: usize,
+    #[allow(dead_code)]
     history_turns: usize,
     cosmos_services: Vec<(String, u16)>,
 }
@@ -276,7 +278,7 @@ SERVICIOS CONECTADOS:
         }
     }
 
-    prompt.push_str(&format!("\nPara consultar un servicio, usa la herramienta {{service_id}}_query con el endpoint, método y parámetros apropiados. El sistema ejecutará la llamada UADP real y te devolverá los datos.\n"));
+    prompt.push_str("\nPara consultar un servicio, usa la herramienta {service_id}_query con el endpoint, método y parámetros apropiados. El sistema ejecutará la llamada UADP real y te devolverá los datos.\n");
 
     prompt
 }

@@ -1,6 +1,5 @@
 //! Action executor — runs UADP calls against Cosmos services.
 
-use std::sync::Arc;
 use std::collections::HashMap;
 
 use crate::agent_runtime::intent::{Action, ActionType};
@@ -55,6 +54,12 @@ fn service_base_url(id: &str, port: u16) -> String {
 /// Executes actions from an [`IntentPlan`] against UADP/Cosmos services.
 pub struct ActionExecutor {
     http: reqwest::Client,
+}
+
+impl Default for ActionExecutor {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ActionExecutor {

@@ -52,7 +52,7 @@ impl NonceSequence for OneNonce {
     fn advance(&mut self) -> std::result::Result<Nonce, Unspecified> {
         self.0
             .take()
-            .map(|b| Nonce::assume_unique_for_key(b))
+            .map(Nonce::assume_unique_for_key)
             .ok_or(Unspecified)
     }
 }
