@@ -82,6 +82,7 @@ jobs:
           fi
 
       - name: Build Tauri app
+        id: tauri
         uses: tauri-apps/tauri-action@v0.5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -91,16 +92,31 @@ jobs:
           projectPath: apps/desktop
           args: ${{ matrix.args }}
 
+      - name: List produced bundles (debug)
+        shell: bash
+        run: |
+          echo "=== tauri-action artifactPaths output ==="
+          echo '${{ steps.tauri.outputs.artifactPaths }}'
+          echo "=== Filesystem search ==="
+          find apps/desktop/src-tauri/target -type f \
+            \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.exe" \) \
+            2>/dev/null || true
+          echo "=== End ==="
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
+          if-no-files-found: error
           path: |
             apps/desktop/src-tauri/target/release/bundle/**/*.dmg
             apps/desktop/src-tauri/target/release/bundle/**/*.msi
             apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/**/*.deb
             apps/desktop/src-tauri/target/*/release/bundle/**/*.dmg
+            apps/desktop/src-tauri/target/*/release/bundle/**/*.msi
+            apps/desktop/src-tauri/target/*/release/bundle/**/*.AppImage
+            apps/desktop/src-tauri/target/*/release/bundle/**/*.deb
 
   upload:
     needs: build
@@ -138,7 +154,17 @@ jobs:
           echo "=== Artifacts downloaded ==="
           find artifacts -type f | head -50
 
-          # Create version directory structure
+          # Fail fast if the build job uploaded empty artifacts (e.g. wrong
+          # bundle paths). Without this we'd silently push only latest.json.
+          BUNDLE_COUNT=$(find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" \) | wc -l)
+          if [ "$BUNDLE_COUNT" -eq 0 ]; then
+            echo "::error::No installer bundles found in artifacts. Build jobs probably uploaded empty artifacts — check the 'List produced bundles' debug step in the build matrix."
+            exit 1
+          fi
+          echo "Found ${BUNDLE_COUNT} installer bundle(s)."
+
+          # All binaries live under astral-releases/<version>/ — keep this
+          # invariant so each release has its own folder.
           DEST="astral-releases/${VERSION}"
 
           # Upload all installers with public-read, organized by version
