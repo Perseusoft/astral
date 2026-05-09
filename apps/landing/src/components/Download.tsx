@@ -44,17 +44,41 @@ function fallbackManifest(): Manifest {
   };
 }
 
-function detectOs(): Os {
+// `navigator.platform` reports "MacIntel" on BOTH Intel and Apple Silicon
+// Macs (browser spoofs it for compat). Same with the UA string. So we can't
+// tell them apart synchronously. Modern Chromium exposes the real arch via
+// `navigator.userAgentData.getHighEntropyValues(['architecture'])`.
+type UserAgentDataLike = {
+  getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string }>;
+};
+
+function detectOsSync(): Os {
   if (typeof navigator === "undefined") return "unknown";
   const ua = navigator.userAgent;
   const platform = (navigator.platform || "") + " " + ua;
   if (/Mac/i.test(platform)) {
-    // Apple Silicon: userAgent omits Intel, includes Mac OS X but no "Intel"
-    return /Intel/i.test(platform) ? "macos_intel" : "macos_arm";
+    // Default to Apple Silicon — every Mac sold since Nov 2020 is arm.
+    // The async refinement below corrects to macos_intel when needed.
+    return "macos_arm";
   }
   if (/Win/i.test(platform)) return "windows";
   if (/Linux|X11/i.test(platform)) return "linux_appimage";
   return "unknown";
+}
+
+async function refineMacArchitecture(current: Os): Promise<Os> {
+  if (current !== "macos_arm" && current !== "macos_intel") return current;
+  const uaData = (navigator as unknown as { userAgentData?: UserAgentDataLike })
+    .userAgentData;
+  if (!uaData?.getHighEntropyValues) return current;
+  try {
+    const hints = await uaData.getHighEntropyValues(["architecture"]);
+    if (hints.architecture === "x86") return "macos_intel";
+    if (hints.architecture === "arm") return "macos_arm";
+  } catch {
+    // Ignore; keep current default.
+  }
+  return current;
 }
 
 export default function Download() {
@@ -63,7 +87,12 @@ export default function Download() {
   const [fetched, setFetched] = createSignal(false);
 
   onMount(() => {
-    setOs(detectOs());
+    const initial = detectOsSync();
+    setOs(initial);
+    // Refine macOS arch via userAgentData when available (Chromium).
+    refineMacArchitecture(initial).then((refined) => {
+      if (refined !== initial) setOs(refined);
+    });
     fetch(MANIFEST_URL, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((m: Manifest) => {
