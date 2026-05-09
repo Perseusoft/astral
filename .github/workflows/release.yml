@@ -97,8 +97,8 @@ jobs:
         run: |
           echo "=== tauri-action artifactPaths output ==="
           echo '${{ steps.tauri.outputs.artifactPaths }}'
-          echo "=== Filesystem search ==="
-          find apps/desktop/src-tauri/target -type f \
+          echo "=== Filesystem search (workspace root target/) ==="
+          find target -type f \
             \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.exe" \) \
             2>/dev/null || true
           echo "=== End ==="
@@ -108,15 +108,17 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           if-no-files-found: error
+          # Cargo workspace lives at the repo root, so bundles land in
+          # ./target/, NOT in apps/desktop/src-tauri/target/.
           path: |
-            apps/desktop/src-tauri/target/release/bundle/**/*.dmg
-            apps/desktop/src-tauri/target/release/bundle/**/*.msi
-            apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
-            apps/desktop/src-tauri/target/release/bundle/**/*.deb
-            apps/desktop/src-tauri/target/*/release/bundle/**/*.dmg
-            apps/desktop/src-tauri/target/*/release/bundle/**/*.msi
-            apps/desktop/src-tauri/target/*/release/bundle/**/*.AppImage
-            apps/desktop/src-tauri/target/*/release/bundle/**/*.deb
+            target/release/bundle/**/*.dmg
+            target/release/bundle/**/*.msi
+            target/release/bundle/**/*.AppImage
+            target/release/bundle/**/*.deb
+            target/*/release/bundle/**/*.dmg
+            target/*/release/bundle/**/*.msi
+            target/*/release/bundle/**/*.AppImage
+            target/*/release/bundle/**/*.deb
 
   upload:
     needs: build
