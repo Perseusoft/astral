@@ -112,9 +112,19 @@ jobs:
         with:
           path: artifacts
 
-      - name: Install AWS CLI
+      - name: Install AWS CLI v2
+        # Ubuntu 24.04 (noble) dropped the `awscli` apt package. We use the
+        # official AWS CLI v2 installer and point it at R2 via --endpoint-url.
+        # awscli is still required because R2 implements the S3 API.
         run: |
-          sudo apt-get update && sudo apt-get install -y awscli
+          if command -v aws >/dev/null 2>&1; then
+            echo "aws already installed: $(aws --version)"
+            exit 0
+          fi
+          curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+          unzip -q /tmp/awscliv2.zip -d /tmp
+          sudo /tmp/aws/install --update
+          aws --version
 
       - name: Prepare and upload to R2
         env:
