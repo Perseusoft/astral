@@ -75,10 +75,18 @@ import Download from "./Download.tsx";
         <div>
           <p class="font-semibold text-gray-200 mb-2">macOS</p>
           <p class="leading-relaxed">
-            After downloading, <strong class="text-gray-300">right-click</strong> the
-            <code class="text-[#FFB84D]">.dmg</code> in Finder and choose
-            <strong class="text-gray-300">Open</strong>. Then drag <code class="text-[#FFB84D]">Astral.app</code> into
-            <code class="text-[#FFB84D]">Applications</code>. If macOS still refuses, run in Terminal:
+            macOS attaches a <code class="text-[#FFB84D]">com.apple.quarantine</code> flag
+            to every file your browser downloads. Gatekeeper blocks the app until the flag
+            is removed — even if you allowed apps from anywhere in System Settings.
+          </p>
+          <p class="mt-3 leading-relaxed">
+            <strong class="text-gray-300">If you already moved Astral to Applications</strong>
+            and it refuses to open ("damaged" / "cannot be verified"), run:
+          </p>
+          <pre class="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14] px-4 py-3 text-xs text-[#00C9DB]"><code>sudo xattr -cr /Applications/Astral.app</code></pre>
+          <p class="mt-3 leading-relaxed">
+            Then double-click Astral. Alternative: clean the <code class="text-[#FFB84D]">.dmg</code>
+            <em>before</em> mounting it:
           </p>
           <pre class="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14] px-4 py-3 text-xs text-[#00C9DB]"><code>xattr -d com.apple.quarantine ~/Downloads/Astral_*.dmg</code></pre>
         </div>

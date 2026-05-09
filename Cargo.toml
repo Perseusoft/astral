@@ -13,6 +13,10 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+authors = ["PerseuSoft <info@perseusoft.tech>"]
+homepage = "https://astral.perseusoft.tech"
+repository = "https://github.com/Perseusoft/astral"
+description = "Astral — AI-agent-driven browser using UADP protocol"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

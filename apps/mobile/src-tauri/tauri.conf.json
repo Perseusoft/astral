@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-cli/schema.json",
-  "identifier": "com.astral.mobile",
+  "identifier": "tech.perseusoft.astral.mobile",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420"
@@ -20,6 +20,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "PerseuSoft",
+    "copyright": "© 2026 PerseuSoft. Licensed under MIT.",
+    "category": "Productivity",
+    "shortDescription": "AI-agent-driven browser",
+    "longDescription": "Astral is an AI-agent-driven browser that uses UADP (Universal Agentic Data Protocol) to let AI agents access user data via structured JSON instead of rendering HTML.",
+    "homepage": "https://astral.perseusoft.tech",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

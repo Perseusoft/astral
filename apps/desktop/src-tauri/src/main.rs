@@ -31,19 +31,24 @@ fn main() {
     // Load agent configuration from environment variables.
     let config = MindConfig::from_env();
 
-    // Create clients for sentinel and UADP.
-    let sentinel_base = std::env::var("SENTINEL_BASE_URL").unwrap_or_else(|_| {
-        #[cfg(not(debug_assertions))]
-        panic!("SENTINEL_BASE_URL must be set in release builds");
-        #[cfg(debug_assertions)]
-        "http://localhost:4020/v1".to_string()
-    });
-    let device_id = std::env::var("ASTRAL_DEVICE_ID").unwrap_or_else(|_| {
-        #[cfg(not(debug_assertions))]
-        panic!("ASTRAL_DEVICE_ID must be set in release builds");
-        #[cfg(debug_assertions)]
-        "dev-device".to_string()
-    });
+    // Production deployment URLs are baked in at compile time. They are not
+    // secrets — they are public service endpoints. Users can still override
+    // via env var (`SENTINEL_BASE_URL=...`) for self-hosted deployments.
+    const DEFAULT_SENTINEL_BASE_URL: &str = if cfg!(debug_assertions) {
+        "http://localhost:4020/v1"
+    } else {
+        "https://sentinel.perseusoft.tech/v1"
+    };
+    const DEFAULT_DEVICE_ID: &str = if cfg!(debug_assertions) {
+        "dev-device"
+    } else {
+        "auto"
+    };
+
+    let sentinel_base = std::env::var("SENTINEL_BASE_URL")
+        .unwrap_or_else(|_| DEFAULT_SENTINEL_BASE_URL.to_string());
+    let device_id = std::env::var("ASTRAL_DEVICE_ID")
+        .unwrap_or_else(|_| DEFAULT_DEVICE_ID.to_string());
 
     let sentinel = sentinel::SentinelClient::new(&sentinel_base, &device_id);
 
