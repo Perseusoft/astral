@@ -238,7 +238,10 @@ const FloatingPanel: Component<Props> = (props) => {
       width: `${props.panel.width}px`,
       height: props.panel.minimized ? '36px' : `${props.panel.height}px`,
       "z-index": props.panel.zIndex,
-      background: 'var(--surface-1)', border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
+      background: 'var(--panel-bg)',
+      "backdrop-filter": 'var(--panel-blur)',
+      "-webkit-backdrop-filter": 'var(--panel-blur)',
+      border: `1px solid ${maximized() ? color() + '40' : 'var(--border-default)'}`,
       "border-radius": maximized() ? '0' : '10px',
       overflow: 'hidden', display: 'flex', "flex-direction": 'column',
       "box-shadow": maximized() ? 'none' : '0 8px 32px rgba(0,0,0,0.5)',
@@ -1109,9 +1112,14 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
             <div style={{ position: 'relative' }}>
               <iframe
                 data-key={playerKey()}
-                src={`https://www.youtube.com/embed/${ytId(activeVideo())}?autoplay=1&rel=0&modestbranding=1`}
+                // youtube-nocookie + strict-origin referrerpolicy avoids
+                // YouTube error 153 ("Video player configuration error") in
+                // Tauri webviews, which serve the app over tauri://localhost
+                // and trip YouTube's referer / origin validation.
+                src={`https://www.youtube-nocookie.com/embed/${ytId(activeVideo())}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
                 style={{ width: '100%', "aspect-ratio": '16/9', border: 'none' }}
-                allow="autoplay; encrypted-media; fullscreen"
+                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                referrerpolicy="strict-origin-when-cross-origin"
                 allowfullscreen
               />
               <button class="icon-btn" onClick={() => setPlaying(false)} style={{
@@ -4463,8 +4471,10 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
   }
 
   function gatewayUrl(): string {
+    // Tauri serves the app at tauri://localhost so window.location.hostname is
+    // 'localhost' in BOTH dev and prod. import.meta.env.DEV is the correct flag.
     return (import.meta as any).env.VITE_GATEWAY_URL
-      || (window.location.hostname === 'localhost' ? 'http://localhost:47893' : 'https://astral-gateway.perseusoft.tech');
+      || (import.meta.env.DEV ? 'http://localhost:47893' : 'https://astral-gateway.perseusoft.tech');
   }
 
   async function askAI() {
@@ -5418,7 +5428,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
     setChatInput('');
 
     const gw = (import.meta as any).env.VITE_GATEWAY_URL ||
-      (window.location.hostname === 'localhost' ? 'http://localhost:4030' : 'https://astral-gateway.perseusoft.tech');
+      (import.meta.env.DEV ? 'http://localhost:4030' : 'https://astral-gateway.perseusoft.tech');
 
     const newItems = includeSelection ? selectionStore.items.map(s => {
       const d = s.item.data as any;

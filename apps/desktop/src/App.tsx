@@ -83,7 +83,7 @@ const App: Component = () => {
 
       const gw =
         (import.meta as any).env.VITE_GATEWAY_URL ||
-        (window.location.hostname === 'localhost'
+        (import.meta.env.DEV
           ? 'http://localhost:4030'
           : 'https://astral-gateway.perseusoft.tech');
 

@@ -9,14 +9,16 @@ import { welcomeStore } from '../../store/welcome';
 import { useBrowserBlocker } from '../../store/browser';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { notifOpen, setNotifOpen } from '../../App';
-import { demoMode } from '../../store/demoMode';
+import { demoMode, setDemoMode } from '../../store/demoMode';
 import { isTauri } from '../../lib/platform';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
 
+// Tauri serves the app at tauri://localhost so window.location.hostname is
+// 'localhost' in BOTH dev and prod. import.meta.env.DEV is the correct flag.
 const GATEWAY_URL =
   (import.meta as any).env?.VITE_GATEWAY_URL ||
-  (typeof window !== 'undefined' && window.location.hostname === 'localhost'
+  (import.meta.env.DEV
     ? 'http://localhost:4030'
     : 'https://astral-gateway.perseusoft.tech');
 
@@ -343,6 +345,63 @@ const Topbar: Component<Props> = (props) => {
             </span>
           </Show>
         </button>
+
+        {/* Demo / Real mode toggle — pill switch in the topbar so the user
+            can flip between the seeded showcase data and a clean canvas
+            without diving into Settings. Demo (orange) is the current
+            tour-friendly state; Real (teal) hides all fake user data. */}
+        <div
+          role="group"
+          aria-label="Workspace mode"
+          title={demoMode() ? 'Demo data is visible. Click to switch to a clean workspace.' : 'Clean workspace. Click to enable demo data.'}
+          style={{
+            display: 'inline-flex',
+            "align-items": 'center',
+            background: 'var(--surface-1)',
+            border: '1px solid var(--border-subtle)',
+            "border-radius": '999px',
+            padding: '2px',
+            gap: '0',
+            "margin-right": '4px',
+          }}
+        >
+          <button
+            type="button"
+            role="switch"
+            aria-checked={demoMode()}
+            onClick={() => { if (!demoMode()) setDemoMode(true); }}
+            style={{
+              padding: '4px 10px',
+              "border-radius": '999px',
+              border: 'none',
+              cursor: demoMode() ? 'default' : 'pointer',
+              "font-size": '11px',
+              "font-weight": '600',
+              "letter-spacing": '0.02em',
+              background: demoMode() ? 'rgba(255,122,61,0.18)' : 'transparent',
+              color: demoMode() ? 'var(--accent)' : 'var(--text-muted)',
+              transition: 'background 150ms ease, color 150ms ease',
+            }}
+          >Demo</button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!demoMode()}
+            onClick={() => { if (demoMode()) setDemoMode(false); }}
+            style={{
+              padding: '4px 10px',
+              "border-radius": '999px',
+              border: 'none',
+              cursor: !demoMode() ? 'default' : 'pointer',
+              "font-size": '11px',
+              "font-weight": '600',
+              "letter-spacing": '0.02em',
+              background: !demoMode() ? 'rgba(0,201,219,0.18)' : 'transparent',
+              color: !demoMode() ? 'var(--horizon)' : 'var(--text-muted)',
+              transition: 'background 150ms ease, color 150ms ease',
+            }}
+          >Real</button>
+        </div>
 
         {/* Notifications bell */}
         <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title="Notifications" style={{ position: 'relative' }}>

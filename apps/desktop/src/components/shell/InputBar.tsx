@@ -159,7 +159,9 @@ const InputBar: Component = () => {
   // AstralMind handles UADP autodiscovery, service matching, and data fetching.
   // In web mode, queries go through the gateway's agentic LLM flow.
 
-  const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || (window.location.hostname === 'localhost' ? 'http://localhost:4030' : 'https://astral-gateway.perseusoft.tech');
+  // Tauri serves the app at tauri://localhost so window.location.hostname is
+  // 'localhost' in BOTH dev and prod. import.meta.env.DEV is the correct flag.
+  const GATEWAY_URL = import.meta.env.VITE_GATEWAY_URL || (import.meta.env.DEV ? 'http://localhost:4030' : 'https://astral-gateway.perseusoft.tech');
 
   /**
    * Web-only: agentic flow via gateway.

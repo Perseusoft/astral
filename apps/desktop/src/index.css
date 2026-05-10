@@ -6,6 +6,11 @@
   --bg: #0a0a14;
   --surface-1: rgba(255,255,255,0.04);
   --surface-2: rgba(255,255,255,0.07);
+  /* Floating panels need to occlude content behind them; surface-1 (4% white)
+     is too transparent and bleeds when panels overlap. --panel-bg keeps the
+     dark-glass aesthetic but stays effectively opaque (paired with blur). */
+  --panel-bg: rgba(14, 10, 24, 0.92);
+  --panel-blur: blur(24px) saturate(140%);
   --border-subtle: rgba(255,255,255,0.06);
   --border-default: rgba(255,255,255,0.10);
   --text-primary: rgba(255,255,255,1);
@@ -70,6 +75,8 @@
   --bg: #f5f5f7;
   --surface-1: rgba(0,0,0,0.03);
   --surface-2: rgba(0,0,0,0.06);
+  --panel-bg: rgba(245, 245, 247, 0.94);
+  --panel-blur: blur(24px) saturate(140%);
   --border-subtle: rgba(0,0,0,0.06);
   --border-default: rgba(0,0,0,0.12);
   --text-primary: rgba(0,0,0,0.87);
