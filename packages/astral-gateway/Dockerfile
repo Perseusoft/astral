@@ -1,6 +1,7 @@
 FROM oven/bun:1-debian AS base
 WORKDIR /app
 
+
 # Install Playwright system dependencies (Chromium needs these on Debian)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     wget ca-certificates fonts-liberation libasound2 libatk-bridge2.0-0 \
