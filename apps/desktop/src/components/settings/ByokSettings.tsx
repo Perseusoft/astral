@@ -24,7 +24,8 @@ const PROVIDERS: ProviderMeta[] = [
   { id: 'deepseek',   name: 'DeepSeek',   description: 'Cost-efficient reasoning & chat models.',               defaultModel: 'deepseek-chat',                          docsUrl: 'https://platform.deepseek.com' },
   { id: 'xai',        name: 'xAI',        description: 'Grok models from xAI.',                                defaultModel: 'grok-2-latest',                          docsUrl: 'https://console.x.ai' },
   { id: 'openrouter', name: 'OpenRouter', description: 'Unified API routing to 200+ models.',                  defaultModel: 'meta-llama/llama-3.3-70b-instruct',      docsUrl: 'https://openrouter.ai/keys' },
-  { id: 'ollama',     name: 'Ollama',     description: 'Local models running on your machine.',                 defaultModel: 'llama3.2',                               docsUrl: 'https://ollama.com' },
+  { id: 'anthropic',  name: 'Anthropic',  description: 'Claude 3/4 family — Haiku, Sonnet, Opus.',             defaultModel: 'claude-haiku-4-5',                       docsUrl: 'https://console.anthropic.com/api-keys' },
+  { id: 'nvidia',     name: 'NVIDIA NIM', description: 'Hosted inference on NVIDIA hardware (enterprise).',    defaultModel: 'meta/llama-3.3-70b-instruct',            docsUrl: 'https://build.nvidia.com/nim' },
 ];
 
 // ---------------------------------------------------------------------------

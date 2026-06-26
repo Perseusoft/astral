@@ -233,7 +233,7 @@ function loadProvider(id: string): ProviderConfig | null {
 /** Parse LLM_PROVIDER_CHAIN into an ordered list of available providers. */
 export function loadProviderChain(): ProviderConfig[] {
   const raw = process.env.LLM_PROVIDER_CHAIN
-    ?? (process.env.NODE_ENV === "production" ? "groq,cerebras,gemini,ollama" : "");
+    ?? (process.env.NODE_ENV === "production" ? "openrouter,groq,cerebras,gemini" : "");
 
   const ids = raw
     .split(",")

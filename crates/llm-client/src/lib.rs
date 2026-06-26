@@ -35,8 +35,6 @@ pub enum LlmError {
 }
 
 /// Supported LLM providers.
-///
-/// Anthropic: use OpenRouter for MVP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Provider {
     Groq,
@@ -47,6 +45,8 @@ pub enum Provider {
     DeepSeek,
     Xai,
     OpenRouter,
+    Anthropic,
+    Nvidia,
     Ollama,
 }
 
@@ -63,6 +63,8 @@ impl FromStr for Provider {
             "deepseek" => Ok(Self::DeepSeek),
             "xai" => Ok(Self::Xai),
             "openrouter" => Ok(Self::OpenRouter),
+            "anthropic" => Ok(Self::Anthropic),
+            "nvidia" => Ok(Self::Nvidia),
             "ollama" => Ok(Self::Ollama),
             other => Err(LlmError::UnknownProvider(other.to_owned())),
         }
@@ -81,6 +83,8 @@ impl Provider {
             Self::DeepSeek => "deepseek",
             Self::Xai => "xai",
             Self::OpenRouter => "openrouter",
+            Self::Anthropic => "anthropic",
+            Self::Nvidia => "nvidia",
             Self::Ollama => "ollama",
         }
     }
@@ -95,6 +99,8 @@ impl Provider {
             Self::DeepSeek => "https://api.deepseek.com/v1",
             Self::Xai => "https://api.x.ai/v1",
             Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+            Self::Nvidia => "https://integrate.api.nvidia.com/v1",
             Self::Ollama => "http://localhost:11434/v1",
         }
     }
@@ -197,13 +203,15 @@ mod tests {
         assert_eq!("deepseek".parse::<Provider>().unwrap(), Provider::DeepSeek);
         assert_eq!("xai".parse::<Provider>().unwrap(), Provider::Xai);
         assert_eq!("openrouter".parse::<Provider>().unwrap(), Provider::OpenRouter);
+        assert_eq!("anthropic".parse::<Provider>().unwrap(), Provider::Anthropic);
+        assert_eq!("nvidia".parse::<Provider>().unwrap(), Provider::Nvidia);
         assert_eq!("ollama".parse::<Provider>().unwrap(), Provider::Ollama);
     }
 
     #[test]
     fn provider_from_str_unknown_errors() {
-        let err = "anthropic".parse::<Provider>().unwrap_err();
-        assert!(matches!(err, LlmError::UnknownProvider(s) if s == "anthropic"));
+        let err = "unknown-provider".parse::<Provider>().unwrap_err();
+        assert!(matches!(err, LlmError::UnknownProvider(s) if s == "unknown-provider"));
     }
 
     #[test]
@@ -222,6 +230,8 @@ mod tests {
             Provider::OpenRouter.base_url(),
             "https://openrouter.ai/api/v1"
         );
+        assert_eq!(Provider::Anthropic.base_url(), "https://api.anthropic.com/v1");
+        assert_eq!(Provider::Nvidia.base_url(), "https://integrate.api.nvidia.com/v1");
         assert_eq!(Provider::Ollama.base_url(), "http://localhost:11434/v1");
     }
 

@@ -27,7 +27,8 @@ export type ByokProvider =
   | 'deepseek'
   | 'xai'
   | 'openrouter'
-  | 'ollama';
+  | 'anthropic'
+  | 'nvidia';
 
 export const byokLlmComplete = (provider: ByokProvider, body: unknown): Promise<unknown> =>
   invoke<unknown>('byok_llm_complete', { provider, body });
