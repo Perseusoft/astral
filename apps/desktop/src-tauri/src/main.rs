@@ -68,6 +68,7 @@ fn main() {
             commands::browser::browser_tab_navigate,
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_toggle_devtools,
+            commands::gateway::gateway_sign,
             commands::secret::secret_set,
             commands::secret::secret_get,
             commands::secret::secret_delete,

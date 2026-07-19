@@ -1,4 +1,5 @@
 import { type Component, For, Show, createEffect, createSignal, onMount, onCleanup } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { chatStore, type ThoughtPhase, type ThoughtPhaseStatus } from '../../store/chat';
 import { dataStore } from '../../store/data';
@@ -543,7 +544,9 @@ const ChatPanel: Component<Props> = (props) => {
                           e.currentTarget.style.transform = 'translateY(0)';
                         }}
                       >
-                        <span style={{ color: ex.color, "font-weight": '700' }}>{ex.glyph}</span>
+                        <span style={{ display: 'inline-flex', color: ex.color, "font-weight": '700' }}>
+                          {typeof ex.glyph === 'string' ? ex.glyph : <Dynamic component={ex.glyph} size={12} />}
+                        </span>
                         {ex.label}
                       </button>
                     )}

@@ -21,3 +21,15 @@ tokio.workspace = true
 thiserror.workspace = true
 ring = "0.17"
 chrono = { version = "0.4", features = ["serde"] }
+
+# keyring 3.x ships with no OS backend enabled by default — without these,
+# Entry::set_password()/get_password() silently no-op instead of touching
+# the real OS credential store.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", optional = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", optional = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", optional = true, features = ["linux-native-sync-persistent"] }

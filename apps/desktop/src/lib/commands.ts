@@ -9,11 +9,39 @@ export const ping = (value: string): Promise<string> =>
 export const agentSendText = (content: string, mode: string = 'uadp', agentId: string = 'default'): Promise<void> =>
   invoke('agent_send_text', { content, mode, agentId });
 
-export const agentSetModel = (model: string): Promise<void> =>
-  invoke('agent_set_model', { model });
+export interface ModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  requires_api_key: boolean;
+  is_local: boolean;
+  context_window: number;
+}
+
+export const agentGetModels = (): Promise<ModelInfo[]> =>
+  invoke('agent_get_models');
+
+/** Pass an empty string to reset to the default model (Auto). */
+export const agentSetModel = (model: string, agentId: string = 'default'): Promise<void> =>
+  invoke('agent_set_model', { model, agentId });
 
 export const uadpRegisterDomain = (domain: string): Promise<void> =>
   invoke('uadp_register_domain', { domain });
+
+/**
+ * Fresh X-Gateway-Sig value for the gateway's cost-bearing routes
+ * (/v1/agent/action, /v1/tts). Signed in Rust — the key never reaches TS;
+ * the signature itself expires in 30s. Empty string when no key configured
+ * or outside Tauri (web mode has no key and the gateway skips verification).
+ */
+export async function gatewaySigHeaders(): Promise<Record<string, string>> {
+  try {
+    const sig = await invoke<string>('gateway_sign');
+    return sig ? { 'x-gateway-sig': sig } : {};
+  } catch {
+    return {};
+  }
+}
 
 export const uadpListServices = (): Promise<unknown[]> =>
   invoke('uadp_list_services');

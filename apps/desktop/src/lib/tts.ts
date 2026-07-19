@@ -45,9 +45,10 @@ export function getDefaultEdgeVoice(): string { return defaultVoiceCache; }
  * Fetch synthesized audio as a Blob URL. Caller is responsible for revoking.
  */
 export async function synthesizeEdge(text: string, voice?: string): Promise<string> {
+  const { gatewaySigHeaders } = await import('./commands');
   const res = await fetch(`${gatewayUrl()}/v1/tts`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
     body: JSON.stringify({ text, voice }),
   });
   if (!res.ok) throw new Error(`TTS gateway error: ${res.status}`);

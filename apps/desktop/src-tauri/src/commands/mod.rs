@@ -6,5 +6,6 @@
 pub mod browser;
 pub mod byok;
 pub mod fetch_url;
+pub mod gateway;
 pub mod ping;
 pub mod secret;

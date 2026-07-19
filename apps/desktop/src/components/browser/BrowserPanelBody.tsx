@@ -1,6 +1,7 @@
-import { type Component, Show, onMount, onCleanup, createEffect } from 'solid-js';
+import { type Component, Show, onMount, onCleanup, createEffect, createSignal } from 'solid-js';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
+import { dataStore } from '../../store/data';
 
 interface Props {
   panelId: string;
@@ -28,6 +29,15 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   let placeholderRef: HTMLDivElement | undefined;
   let observer: ResizeObserver | undefined;
   let mounted = false;
+  // Tracks whether the native webview is currently hidden (occluded by a
+  // sibling panel, clipped by a sidebar, minimized, or blocked by an overlay)
+  // so the placeholder can show something more intentional than a blank box.
+  const [isHidden, setIsHidden] = createSignal(false);
+
+  function hideWebview() {
+    setIsHidden(true);
+    browserStore.hide(props.panelId);
+  }
 
   /** Cached canvas-wrap rect query — the canvas area excludes side panels
    *  (chat sidebar, workspace sidebar) and is the only area where browser
@@ -37,23 +47,61 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     return el ? el.getBoundingClientRect() : null;
   }
 
+  /**
+   * Is some OTHER panel currently stacked above this one and overlapping it
+   * on screen? Native webviews always paint above HTML regardless of CSS
+   * z-index, so a panel dragged/brought-to-front over this one would
+   * otherwise stay hidden behind the browser's webview instead of covering it.
+   */
+  function isOccludedBySiblingPanel(rect: DOMRect): boolean {
+    const own = dataStore.panels.find(p => p.id === props.panelId);
+    if (!own) return false;
+    for (const p of dataStore.panels) {
+      if (p.id === props.panelId || p.hidden || p.minimized || p.zIndex <= own.zIndex) continue;
+      const el = document.querySelector(`[data-panel-id="${p.id}"]`) as HTMLElement | null;
+      if (!el) continue;
+      const other = el.getBoundingClientRect();
+      const overlaps = rect.left < other.right && rect.right > other.left && rect.top < other.bottom && rect.bottom > other.top;
+      if (overlaps) return true;
+    }
+    return false;
+  }
+
   function syncBounds() {
     if (!placeholderRef) return;
     const phRect = placeholderRef.getBoundingClientRect();
-    // Clip the placeholder rect against the canvas area so the native webview
-    // never overlaps the chat sidebar or workspace sidebar (which are HTML and
-    // would otherwise be covered by the OS-layer webview).
+    if (isOccludedBySiblingPanel(phRect)) {
+      hideWebview();
+      return;
+    }
+    // Clip the webview's frame to the canvas area, but treat the two axes
+    // differently:
+    //   • HORIZONTAL clip (left/right, i.e. a sidebar covering it) — narrowing
+    //     a native webview reflows the embedded page to a squished layout,
+    //     which looks broken. So if a sidebar would eat into its width, hide
+    //     the webview entirely and show the paused card instead.
+    //   • VERTICAL clip (top/bottom, i.e. the topbar above or the window edge
+    //     below) — cropping height is exactly how a normal browser behaves
+    //     (you just see less of the page, no reflow), so just clamp it.
+    // A small tolerance absorbs rounding/approximation slop (maximize sizes
+    // itself off `window.innerWidth - <sidebar guess>`, rarely pixel-exact).
+    const CLIP_TOLERANCE_PX = 8;
     const cv = getCanvasRect();
-    let left = phRect.left;
     let top = phRect.top;
-    let right = phRect.right;
     let bottom = phRect.bottom;
     if (cv) {
-      left = Math.max(left, cv.left);
+      const clipsLeft = cv.left - phRect.left > CLIP_TOLERANCE_PX;
+      const clipsRight = phRect.right - cv.right > CLIP_TOLERANCE_PX;
+      if (clipsLeft || clipsRight) {
+        hideWebview();
+        return;
+      }
+      // Clamp vertical extent to the canvas — natural cropping, no reflow.
       top = Math.max(top, cv.top);
-      right = Math.min(right, cv.right);
       bottom = Math.min(bottom, cv.bottom);
     }
+    const left = phRect.left;
+    const right = phRect.right;
     const w = Math.max(1, Math.round(right - left));
     const h = Math.max(1, Math.round(bottom - top));
     const bounds = {
@@ -64,9 +112,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     };
     // If the placeholder is fully outside the canvas (panel dragged off), hide.
     if (right <= left || bottom <= top) {
-      browserStore.hide(props.panelId);
+      hideWebview();
       return;
     }
+    setIsHidden(false);
     if (!mounted) {
       mounted = true;
       browserStore.mount(props.panelId, props.initialUrl, bounds);
@@ -97,10 +146,21 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   createEffect(() => {
     const shouldHide = props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
-      browserStore.hide(props.panelId);
+      hideWebview();
     } else {
       requestAnimationFrame(() => syncBounds());
     }
+  });
+
+  // Re-check occlusion whenever ANY panel moves, resizes, closes, or changes
+  // stacking order — not just this one. Dragging a sibling panel over this
+  // browser panel (or bringing it to front) doesn't change this panel's own
+  // bounds, so none of the other effects above would otherwise catch it.
+  createEffect(() => {
+    for (const p of dataStore.panels) {
+      void p.x; void p.y; void p.width; void p.height; void p.zIndex; void p.hidden; void p.minimized;
+    }
+    requestAnimationFrame(() => syncBounds());
   });
 
   // While the user drags or resizes THIS panel, ResizeObserver does not fire on
@@ -257,7 +317,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
         'min-height': '0',
         display: props.minimized ? 'none' : 'block',
       }}>
-        {/* Transparent placeholder — Rust overlays the native webview here */}
+        {/* Transparent placeholder — Rust overlays the native webview here.
+            While hidden (covered by another panel, clipped by a sidebar, or
+            minimized) show an explicit "paused" state instead of a blank box,
+            so it reads as intentional rather than a rendering glitch. */}
         <div
           ref={placeholderRef}
           style={{
@@ -268,8 +331,65 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             bottom: '6px',
             background: 'var(--surface-2)',
             'border-radius': '6px',
+            display: 'flex',
+            'align-items': 'center',
+            'justify-content': 'center',
           }}
-        />
+        >
+          <Show when={isHidden()}>
+            {(() => {
+              const currentUrl = () => panelState()?.history[panelState()!.current] ?? props.initialUrl;
+              const host = () => {
+                try { return new URL(currentUrl()).hostname.replace(/^www\./, ''); } catch { return currentUrl(); }
+              };
+              const initial = () => (host()[0] ?? '?').toUpperCase();
+              // Deterministic brand-ish color from the host so each site's card
+              // reads distinctly (same hashing idea as the model provider badges).
+              const color = () => {
+                const s = host();
+                let hash = 0;
+                for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) | 0;
+                return `hsl(${Math.abs(hash) % 360}, 55%, 48%)`;
+              };
+              return (
+                <div style={{
+                  display: 'flex', 'flex-direction': 'column', 'align-items': 'center', gap: '12px',
+                  padding: '24px', 'text-align': 'center', 'max-width': '80%',
+                }}>
+                  <div style={{
+                    width: '56px', height: '56px', 'border-radius': '14px',
+                    background: color(), color: '#fff',
+                    display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+                    'font-size': '26px', 'font-weight': '700',
+                    'box-shadow': '0 6px 20px rgba(0,0,0,0.18)',
+                  }}>
+                    {initial()}
+                  </div>
+                  <div style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'min-width': '0' }}>
+                    <span style={{
+                      'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-semibold)',
+                      color: 'var(--text-secondary)', 'white-space': 'nowrap', overflow: 'hidden', 'text-overflow': 'ellipsis',
+                    }}>
+                      {panelState()?.title || host()}
+                    </span>
+                    <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)' }}>{host()}</span>
+                  </div>
+                  <span style={{
+                    display: 'inline-flex', 'align-items': 'center', gap: '5px',
+                    'font-size': '10px', color: 'var(--text-ghost)',
+                    padding: '3px 8px', 'border-radius': '999px',
+                    background: 'rgba(0,0,0,0.04)', border: '1px solid var(--border-subtle)',
+                  }}>
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" />
+                    </svg>
+                    Preview paused — bring to front to resume
+                  </span>
+                </div>
+              );
+            })()}
+          </Show>
+        </div>
         {/* Custom resize grip — rendered above the OS webview area so the user
             can grab it. Triggers the same resize logic as the FloatingPanel
             corner handle. */}

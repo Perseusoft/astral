@@ -392,7 +392,7 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
                 onClick={(e: MouseEvent) => {
                   if (props.type === 'clipboard') {
                     navigator.clipboard.writeText(item.content).catch(() => {});
-                    showToast('✓ Copied', e);
+                    showToast('Copied', e);
                   } else {
                     // Open note/todo in editable panel
                     dataStore.spawnNotePanel(item.id, item.title ?? item.content.slice(0, 60), item.content);

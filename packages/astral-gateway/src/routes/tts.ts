@@ -7,6 +7,7 @@
 
 import { Elysia, t } from "elysia";
 import { synthesizeEdgeTTS, EDGE_VOICES, DEFAULT_VOICE } from "../llm/edge-tts.js";
+import { validateSignature } from "../middleware/gateway-sig.js";
 
 const ttsBody = t.Object({
   text: t.String({ minLength: 1, maxLength: 8000 }),
@@ -27,7 +28,9 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
   // a blob URL or an object URL from the response.
   .post(
     "/tts",
-    async ({ body, set }) => {
+    async ({ body, set, headers }) => {
+      // Cost-bearing route (TTS synthesis) — require the same HMAC challenge as /v1/llm.
+      await validateSignature(headers);
       try {
         const audio = await synthesizeEdgeTTS(body.text, {
           voice: body.voice,

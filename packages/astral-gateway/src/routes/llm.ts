@@ -18,13 +18,7 @@
 
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
-
-const GATEWAY_API_KEY = process.env.GATEWAY_API_KEY ?? "";
-if (GATEWAY_API_KEY && GATEWAY_API_KEY.length < 32) {
-  throw new Error("GATEWAY_API_KEY, when set, must be at least 32 characters");
-}
-const HMAC_ENABLED = GATEWAY_API_KEY.length >= 32;
-const MAX_AGE_MS = 30_000; // Signatures valid for 30 seconds
+import { validateSignature } from "../middleware/gateway-sig.js";
 
 // ─── Per-IP rate limit for /v1/llm (defense-in-depth) ─────────────────────
 const LLM_WINDOW_MS = 60_000;
@@ -56,53 +50,8 @@ function enforceLlmRateLimit(ip: string): void {
   }
 }
 
-/** Constant-time hex string comparison to prevent timing attacks. */
-function timingSafeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** Compute HMAC-SHA256 hex digest. */
-async function hmacSign(key: string, message: string): Promise<string> {
-  const enc = new TextEncoder();
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
-  );
-  const sig = await crypto.subtle.sign("HMAC", cryptoKey, enc.encode(message));
-  return Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** Validate the X-Gateway-Sig header. Format: <unix_ms>.<hmac_hex>. No-op if HMAC disabled. */
-async function validateSignature(headers: Record<string, string | undefined>): Promise<void> {
-  if (!HMAC_ENABLED) return;
-
-  const sig = headers["x-gateway-sig"];
-  if (!sig) {
-    throw Object.assign(new Error("Unauthorized — missing X-Gateway-Sig"), { status: 401 });
-  }
-
-  const dotIdx = sig.indexOf(".");
-  if (dotIdx < 0) {
-    throw Object.assign(new Error("Unauthorized — invalid signature format"), { status: 401 });
-  }
-
-  const timestamp = sig.slice(0, dotIdx);
-  const clientHmac = sig.slice(dotIdx + 1);
-
-  // Check timestamp freshness (reject if >30s old)
-  const ts = parseInt(timestamp, 10);
-  if (isNaN(ts) || Math.abs(Date.now() - ts) > MAX_AGE_MS) {
-    throw Object.assign(new Error("Unauthorized — signature expired"), { status: 401 });
-  }
-
-  // Verify HMAC (timing-safe)
-  const expectedHmac = await hmacSign(GATEWAY_API_KEY, timestamp);
-  if (!timingSafeEqualHex(clientHmac, expectedHmac)) {
-    throw Object.assign(new Error("Unauthorized — invalid signature"), { status: 401 });
-  }
-}
+// X-Gateway-Sig validation lives in ../middleware/gateway-sig.ts (shared with
+// /v1/agent/action and /v1/tts so every cost-bearing route enforces it).
 
 const llmBody = t.Object({
   system: t.String({ maxLength: 8000 }),

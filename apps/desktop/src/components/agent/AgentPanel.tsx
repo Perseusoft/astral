@@ -61,7 +61,7 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
     unlisteners.push(u3);
 
     const u4 = await listen<string>('agent:error', (e) => {
-      chatStore.addMessage('assistant', `⚠ ${e.payload}`);
+      chatStore.addMessage('assistant', `Error: ${e.payload}`);
       setStreaming(false); setStreamMsgId(null);
     });
     unlisteners.push(u4);

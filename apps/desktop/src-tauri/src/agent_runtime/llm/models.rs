@@ -19,32 +19,51 @@ pub struct ModelInfo {
     pub context_window: usize,
 }
 
-/// Returns the list of officially supported models.
+/// Returns the list of officially supported models — all served through OpenRouter.
 pub fn supported_models() -> Vec<ModelInfo> {
     vec![
         ModelInfo {
-            id: "nvidia/nemotron-3-super-120b-a12b".into(),
-            name: "Nemotron-3 Super 120B".into(),
-            provider: "NVIDIA".into(),
+            id: "openai/gpt-4o-mini".into(),
+            name: "GPT-4o mini".into(),
+            provider: "OpenRouter".into(),
             requires_api_key: true,
             is_local: false,
-            context_window: 32768,
+            context_window: 128_000,
         },
         ModelInfo {
-            id: "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8".into(),
-            name: "Nemotron-3 Nano 30B".into(),
-            provider: "NVIDIA".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            name: "Claude Sonnet 4.5".into(),
+            provider: "OpenRouter".into(),
             requires_api_key: true,
             is_local: false,
-            context_window: 32768,
+            context_window: 200_000,
         },
         ModelInfo {
-            id: "nvidia/NVIDIA-Nemotron-3-Nano-4B".into(),
-            name: "Nemotron-3 Nano 4B".into(),
-            provider: "NVIDIA".into(),
-            requires_api_key: false,
-            is_local: true,
-            context_window: 8192,
+            id: "google/gemini-2.5-flash".into(),
+            name: "Gemini 2.5 Flash".into(),
+            provider: "OpenRouter".into(),
+            requires_api_key: true,
+            is_local: false,
+            context_window: 1_000_000,
+        },
+        ModelInfo {
+            id: "meta-llama/llama-3.3-70b-instruct".into(),
+            name: "Llama 3.3 70B".into(),
+            provider: "OpenRouter".into(),
+            requires_api_key: true,
+            is_local: false,
+            context_window: 128_000,
+        },
+        ModelInfo {
+            id: "deepseek/deepseek-chat".into(),
+            name: "DeepSeek Chat".into(),
+            provider: "OpenRouter".into(),
+            requires_api_key: true,
+            is_local: false,
+            context_window: 64_000,
         },
     ]
 }
+
+/// Default model used when the user has not picked one explicitly.
+pub const DEFAULT_MODEL: &str = "openai/gpt-4o-mini";

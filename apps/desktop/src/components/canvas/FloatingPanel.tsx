@@ -1,4 +1,5 @@
 import { type Component, Show, For, createSignal, createMemo, createEffect, onCleanup, onMount } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
 import { dataStore } from '../../store/data';
@@ -6,12 +7,14 @@ import { cartStore } from '../../store/cart';
 import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
+import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
 import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
 import { SourceBadge } from './SourceBadge';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
+import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
 /** Compute transition/transform/opacity for panel enter/exit animations. */
 function panelTransitionStyles(
@@ -391,7 +394,7 @@ const FloatingPanel: Component<Props> = (props) => {
             setTimeout(() => {
               setExitAnim('none');
               dataStore.hidePanel(props.panel.id);
-              import('../../App').then(m => { if (!m.workspaceOpen()) m.setWorkspaceOpen(true); });
+              if (!workspaceOpen()) setWorkspaceOpen(true);
             }, 330);
           }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -883,7 +886,9 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
               <Show when={synth().status === 'error'} fallback={
                 <>{props.panel.items.length} source{props.panel.items.length !== 1 ? 's' : ''} · {Math.round((synth().markdown?.length ?? 0) / 6)} words</>
               }>
-                <span style={{ color: '#f87171' }}>⚠ {synth().error ?? 'Failed'}</span>
+                <span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px', color: '#f87171' }}>
+                  <AlertTriangleIcon size={13} /> {synth().error ?? 'Failed'}
+                </span>
               </Show>
             }>
               <span style={{ display: 'inline-flex', "align-items": 'center', gap: '5px' }}>
@@ -1713,7 +1718,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                 display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '6px',
               }}
             >
-              <span style={{ "font-size": 'var(--font-body)' }}>✦</span> Ask Astral for expense analysis
+              <SparkleIcon size={14} /> Ask Astral for expense analysis
             </button>
           </div>
         </Show>
@@ -1900,7 +1905,7 @@ const TweetCard: Component<{
           <div>
             <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
               <span style={{ "font-size": props.full ? '14px' : '13px', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{author().name}</span>
-              <Show when={author().verified}><span style={{ color: props.color, "font-size": 'var(--font-caption)' }}>✓</span></Show>
+              <Show when={author().verified}><span style={{ color: props.color, display: 'inline-flex' }}><CheckIcon size={13} /></span></Show>
             </div>
             <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
               <Show when={author().handle}><span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>@{author().handle}</span></Show>
@@ -1956,7 +1961,7 @@ const TweetCard: Component<{
       {/* Thread indicator */}
       <Show when={d().thread_id}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '8px', padding: '6px 10px', "border-radius": '8px', background: props.color + '08', border: `1px solid ${props.color}15` }}>
-          <span style={{ "font-size": 'var(--font-small)' }}>🧵</span>
+          <MessageCircleIcon size={15} />
           <span style={{ "font-size": '10px', color: props.color, "font-weight": 'var(--font-weight-medium)' }}>Part of a thread</span>
         </div>
       </Show>
@@ -1994,18 +1999,18 @@ const TweetCard: Component<{
 
       {/* Engagement */}
       <div style={{ display: 'flex', "align-items": 'center', "margin-top": '12px', "padding-top": '10px', "border-top": '1px solid var(--border-subtle)' }}>
-        <Show when={d().likes !== undefined}><EngBtn icon="♡" count={Number(d().likes)} color="var(--text-muted)" hoverColor="#f43f5e" /></Show>
-        <EngBtn icon="💬" count={Number(d().replies_count || d().comments_count || 0)} color="var(--text-muted)" hoverColor={props.color} onClick={props.onComment} />
-        <Show when={d().reposts !== undefined || d().shares !== undefined}><EngBtn icon="⟲" count={Number(d().shares || d().reposts)} color="var(--text-muted)" hoverColor="#22c55e" /></Show>
-        <Show when={d().bookmarks !== undefined}><EngBtn icon="🔖" count={Number(d().bookmarks)} color="var(--text-muted)" hoverColor="#f59e0b" /></Show>
-        <Show when={d().views !== undefined}><EngBtn icon="👁" count={Number(d().views)} color="var(--text-ghost)" hoverColor="var(--text-muted)" /></Show>
+        <Show when={d().likes !== undefined}><EngBtn icon={HeartIcon} count={Number(d().likes)} color="var(--text-muted)" hoverColor="#f43f5e" /></Show>
+        <EngBtn icon={MessageCircleIcon} count={Number(d().replies_count || d().comments_count || 0)} color="var(--text-muted)" hoverColor={props.color} onClick={props.onComment} />
+        <Show when={d().reposts !== undefined || d().shares !== undefined}><EngBtn icon={RepeatIcon} count={Number(d().shares || d().reposts)} color="var(--text-muted)" hoverColor="#22c55e" /></Show>
+        <Show when={d().bookmarks !== undefined}><EngBtn icon={BookmarkIcon} count={Number(d().bookmarks)} color="var(--text-muted)" hoverColor="#f59e0b" /></Show>
+        <Show when={d().views !== undefined}><EngBtn icon={EyeIcon} count={Number(d().views)} color="var(--text-ghost)" hoverColor="var(--text-muted)" /></Show>
       </div>
     </div>
   );
 };
 
 /** Engagement button with hover color */
-const EngBtn: Component<{ icon: string; count: number; color: string; hoverColor: string; onClick?: () => void }> = (props) => {
+const EngBtn: Component<{ icon: string | Component<{ size?: number }>; count: number; color: string; hoverColor: string; onClick?: () => void }> = (props) => {
   const fmt = () => {
     if (props.count >= 1000000) return `${(props.count / 1000000).toFixed(1)}M`;
     if (props.count >= 1000) return `${(props.count / 1000).toFixed(1)}K`;
@@ -2022,7 +2027,9 @@ const EngBtn: Component<{ icon: string; count: number; color: string; hoverColor
       onMouseEnter={(e) => e.currentTarget.style.color = props.hoverColor}
       onMouseLeave={(e) => e.currentTarget.style.color = props.color}
     >
-      <span style={{ "font-size": 'var(--font-small)' }}>{props.icon}</span>
+      <span style={{ "font-size": 'var(--font-small)', display: 'inline-flex', "align-items": 'center' }}>
+        {typeof props.icon === 'string' ? props.icon : <Dynamic component={props.icon} size={16} />}
+      </span>
       <span class="mono" style={{ "font-size": '10px' }}>{fmt()}</span>
     </div>
   );
@@ -2105,10 +2112,10 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
 
             {/* Stats row */}
             <div style={{ display: 'flex', gap: '16px', "margin-top": '10px', "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>
-              <Show when={selected()!.data.likes !== undefined}><span>♡ {Number(selected()!.data.likes).toLocaleString()}</span></Show>
-              <Show when={selected()!.data.comments_count || selected()!.data.comments}><span>💬 {Number(selected()!.data.comments_count || (selected()!.data.comments as any[])?.length || 0).toLocaleString()}</span></Show>
-              <Show when={selected()!.data.saves !== undefined}><span>🔖 {Number(selected()!.data.saves).toLocaleString()}</span></Show>
-              <Show when={selected()!.data.views !== undefined}><span>👁 {Number(selected()!.data.views).toLocaleString()}</span></Show>
+              <Show when={selected()!.data.likes !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><HeartIcon size={15} /> {Number(selected()!.data.likes).toLocaleString()}</span></Show>
+              <Show when={selected()!.data.comments_count || selected()!.data.comments}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><MessageCircleIcon size={15} /> {Number(selected()!.data.comments_count || (selected()!.data.comments as any[])?.length || 0).toLocaleString()}</span></Show>
+              <Show when={selected()!.data.saves !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><BookmarkIcon size={15} /> {Number(selected()!.data.saves).toLocaleString()}</span></Show>
+              <Show when={selected()!.data.views !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><EyeIcon size={15} /> {Number(selected()!.data.views).toLocaleString()}</span></Show>
             </div>
 
             {/* Comments */}
@@ -2194,16 +2201,16 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   {/* Action buttons */}
                   <div style={{ display: 'flex', gap: '14px', "margin-bottom": '6px' }}>
                     <Show when={d.likes !== undefined}>
-                      <span style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', cursor: 'pointer' }}>♡ {Number(d.likes as number) > 1000 ? `${(Number(d.likes as number) / 1000).toFixed(1)}K` : String(d.likes)}</span>
+                      <span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px', "font-size": 'var(--font-small)', color: 'var(--text-muted)', cursor: 'pointer' }}><HeartIcon size={15} /> {Number(d.likes as number) > 1000 ? `${(Number(d.likes as number) / 1000).toFixed(1)}K` : String(d.likes)}</span>
                     </Show>
                     <Show when={d.comments_count || d.comments}>
-                      <span style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', cursor: 'pointer' }}>💬 {String(d.comments_count || (d.comments as any[])?.length || 0)}</span>
+                      <span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px', "font-size": 'var(--font-small)', color: 'var(--text-muted)', cursor: 'pointer' }}><MessageCircleIcon size={15} /> {String(d.comments_count || (d.comments as any[])?.length || 0)}</span>
                     </Show>
                     <Show when={d.saves !== undefined}>
-                      <span style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', cursor: 'pointer' }}>🔖 {String(d.saves)}</span>
+                      <span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px', "font-size": 'var(--font-small)', color: 'var(--text-muted)', cursor: 'pointer' }}><BookmarkIcon size={15} /> {String(d.saves)}</span>
                     </Show>
                     <Show when={d.views !== undefined}>
-                      <span style={{ "font-size": 'var(--font-small)', color: 'var(--text-ghost)' }}>👁 {Number(d.views as number) > 1000 ? `${(Number(d.views as number) / 1000).toFixed(0)}K` : String(d.views)}</span>
+                      <span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px', "font-size": 'var(--font-small)', color: 'var(--text-ghost)' }}><EyeIcon size={15} /> {Number(d.views as number) > 1000 ? `${(Number(d.views as number) / 1000).toFixed(0)}K` : String(d.views)}</span>
                     </Show>
                   </div>
 
@@ -2325,7 +2332,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
           <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '8px' }}>
             <div style={{ display: 'flex', gap: '1px' }}>
               <For each={[1,2,3,4,5]}>{(star) => (
-                <span style={{ color: star <= Math.round(rating) ? '#f59e0b' : 'var(--text-ghost)', "font-size": 'var(--font-small)' }}>★</span>
+                <span style={{ color: star <= Math.round(rating) ? '#f59e0b' : 'var(--text-ghost)', display: 'inline-flex' }}><StarFilledIcon size={13} /></span>
               )}</For>
             </div>
             <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)' }}>{rating.toFixed(1)}</span>
@@ -2419,7 +2426,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                 <div style={{ position: 'relative', background: '#fff', height: '120px', display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
                   <Show when={img} fallback={
                     <div style={{ width: '100%', height: '100%', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'var(--surface-2)' }}>
-                      <span style={{ "font-size": '24px', opacity: '0.3' }}>📦</span>
+                      <PackageIcon size={28} style={{ opacity: '0.3' }} />
                     </div>
                   }>
                     <img src={img} style={{ "max-width": '90%', "max-height": '100px', "object-fit": 'contain' }} loading="lazy" />
@@ -2447,7 +2454,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   <Show when={rating > 0}>
                     <div style={{ display: 'flex', "align-items": 'center', gap: '2px', "margin-top": '3px' }}>
                       <For each={[1,2,3,4,5]}>{(star) => (
-                        <span style={{ color: star <= Math.round(rating) ? '#f59e0b' : 'var(--text-ghost)', "font-size": '9px' }}>★</span>
+                        <span style={{ color: star <= Math.round(rating) ? '#f59e0b' : 'var(--text-ghost)', display: 'inline-flex' }}><StarFilledIcon size={11} /></span>
                       )}</For>
                       <span style={{ "font-size": '9px', color: 'var(--text-muted)', "margin-left": '2px' }}>{rating.toFixed(1)}</span>
                     </div>
@@ -2653,7 +2660,7 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
                 </MusicBtn>
                 <MusicBtn onClick={next} size={24}>⏭</MusicBtn>
                 <MusicBtn onClick={toggleRepeat} size={22} active={repeat() !== 'off'}>
-                  {repeat() === 'one' ? '🔂' : '🔁'}
+                  <Dynamic component={repeat() === 'one' ? RepeatOneIcon : RepeatIcon} size={12} />
                 </MusicBtn>
                 <div style={{ flex: '1' }} />
                 <Show when={npData().duration_seconds}>
@@ -3477,7 +3484,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   <h2 style={{ "font-size": '18px', "font-weight": '800', color: '#fff', "margin-bottom": '4px' }}>{s(d.name) || s(d.label)}</h2>
                   <div style={{ display: 'flex', gap: '8px', "font-size": 'var(--font-caption)', color: 'rgba(255,255,255,0.7)' }}>
                     <Show when={d.cuisine}><span>{s(d.cuisine)}</span></Show>
-                    <Show when={d.rating}><span>★ {Number(d.rating).toFixed(1)}</span></Show>
+                    <Show when={d.rating}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '3px' }}><StarFilledIcon size={13} style={{ color: '#f59e0b' }} /> {Number(d.rating).toFixed(1)}</span></Show>
                     <Show when={d.delivery_time}><span>{s(d.delivery_time)}</span></Show>
                   </div>
                 </div>
@@ -3591,7 +3598,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                       </div>
                       <div style={{ display: 'flex', gap: '6px', "font-size": '10px', color: 'var(--text-muted)', "margin-top": '2px' }}>
                         <Show when={d.cuisine}><span>{s(d.cuisine)}</span></Show>
-                        <Show when={d.rating}><span>★ {Number(d.rating).toFixed(1)}</span></Show>
+                        <Show when={d.rating}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '3px' }}><StarFilledIcon size={13} style={{ color: '#f59e0b' }} /> {Number(d.rating).toFixed(1)}</span></Show>
                       </div>
                     </div>
                   </div>
@@ -4608,9 +4615,11 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
               border: `1px solid ${note()?.done ? '#22c55e' : 'var(--border-subtle)'}`,
               color: note()?.done ? '#22c55e' : 'var(--text-muted)',
               cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
+              display: 'inline-flex', "align-items": 'center', gap: '4px',
             }}
           >
-            {note()?.done ? '✓ Done' : 'Mark done'}
+            <Show when={note()?.done}><CheckIcon size={12} /></Show>
+            {note()?.done ? 'Done' : 'Mark done'}
           </button>
         </Show>
         <button

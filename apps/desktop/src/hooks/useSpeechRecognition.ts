@@ -14,6 +14,9 @@ export function useSpeechRecognition(opts?: {
   lang?: string;
   continuous?: boolean;
   interimResults?: boolean;
+  /** Auto-restart after silence/no-speech timeouts so the mic stays "always listening"
+   *  until the user explicitly stops it. Default false (single-utterance behavior). */
+  alwaysListening?: boolean;
   onFinal?: (text: string) => void;
 }): SpeechRecognitionResult {
   const SpeechRecognitionImpl =
@@ -25,6 +28,9 @@ export function useSpeechRecognition(opts?: {
   const [error, setError] = createSignal<string | null>(null);
 
   let recognition: any = null;
+  // True while the user wants the mic on — distinct from isListening, which
+  // reflects the browser session (that can end on its own between restarts).
+  let wantsListening = false;
 
   const init = () => {
     if (!isSupported) return null;
@@ -47,17 +53,38 @@ export function useSpeechRecognition(opts?: {
     };
 
     r.onerror = (event: any) => {
-      setError(event.error || 'Speech recognition error');
-      setIsListening(false);
+      // "no-speech"/"aborted" just mean the browser paused during a silence
+      // gap — not a real failure. Swallow them so alwaysListening can resume
+      // cleanly via onend instead of surfacing a scary error to the user.
+      const recoverable = event.error === 'no-speech' || event.error === 'aborted';
+      if (!recoverable) {
+        setError(event.error || 'Speech recognition error');
+        wantsListening = false;
+      }
     };
 
-    r.onend = () => setIsListening(false);
+    r.onend = () => {
+      setIsListening(false);
+      if (opts?.alwaysListening && wantsListening) {
+        // Some engines require a tick before restarting the same session.
+        setTimeout(() => { if (wantsListening) restart(); }, 250);
+      }
+    };
     r.onstart = () => {
       setError(null);
       setIsListening(true);
     };
 
     return r;
+  };
+
+  const restart = () => {
+    recognition = init();
+    try {
+      recognition?.start();
+    } catch {
+      // Already-started errors are harmless here — a session is live.
+    }
   };
 
   const start = () => {
@@ -67,6 +94,7 @@ export function useSpeechRecognition(opts?: {
     }
     setTranscript('');
     setError(null);
+    wantsListening = true;
     recognition = init();
     try {
       recognition?.start();
@@ -76,6 +104,7 @@ export function useSpeechRecognition(opts?: {
   };
 
   const stop = () => {
+    wantsListening = false;
     try {
       recognition?.stop();
     } catch {
@@ -90,6 +119,7 @@ export function useSpeechRecognition(opts?: {
   };
 
   onCleanup(() => {
+    wantsListening = false;
     try {
       recognition?.abort();
     } catch {

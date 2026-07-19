@@ -1,6 +1,7 @@
 import { type Component, For, Show } from 'solid-js';
 import { cartStore } from '../../store/cart';
 import { SERVICE_COLORS } from '@astral/uadp-core';
+import { PackageIcon } from '../../lib/icons';
 
 const CartPanel: Component = () => {
   const shops = () => cartStore.byShop;
@@ -116,7 +117,7 @@ const CartPanel: Component = () => {
                             width: '48px', height: '48px', "flex-shrink": '0', "border-radius": '6px',
                             background: 'var(--surface-2)', display: 'flex', "align-items": 'center', "justify-content": 'center',
                           }}>
-                            <span style={{ "font-size": '16px', opacity: '0.3' }}>📦</span>
+                            <PackageIcon size={18} style={{ opacity: '0.3' }} />
                           </div>
                         }>
                           <img

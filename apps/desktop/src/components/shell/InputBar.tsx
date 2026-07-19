@@ -1,20 +1,27 @@
-import { type Component, createSignal, Show, For, onMount, onCleanup } from 'solid-js';
+import { type Component, createSignal, createEffect, Show, For, onMount, onCleanup } from 'solid-js';
+import { Dynamic, Portal } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
-import { agentSendText } from '../../lib/commands';
+import { agentSendText, agentSetModel } from '../../lib/commands';
 import { searchMode, setMode } from '../../store/search-mode';
 import { demoMode } from '../../store/demoMode';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
+import { talkMode, setTalkMode, isSpeaking, speak, stopSpeaking } from '../../store/voice';
+import ModelPickerDialog from './ModelPickerDialog';
+import { visibleModels } from '../../store/openrouter-models';
 import { EXAMPLE_QUERIES } from '../../lib/example-queries';
 import { labelForProvider } from '../../lib/model-labels';
+import { providerBadge } from '../../lib/provider-icon';
+import { logoForVendor } from '../../lib/provider-logos';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
 
 interface GatewayProvider {
   id: string;
+  name?: string;
   cooldown?: boolean;
   cooldown_ms?: number;
 }
@@ -29,8 +36,29 @@ const InputBar: Component = () => {
   const [hovered, setHovered] = createSignal(false);
   const [examplesOpen, setExamplesOpen] = createSignal(false);
   const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
+  /** When set, a model switch is pending user confirmation about the conversation context. */
+  const [pendingModel, setPendingModel] = createSignal<{ id: string } | null>(null);
+
+  /** Apply a model switch; when `fresh`, wipe the whole workspace for a clean slate:
+   *  chat messages AND the canvas result panels (which are the visible session). */
+  function applyModelSwitch(id: string, fresh: boolean) {
+    if (fresh) {
+      chatStore.clearMessages();
+      dataStore.clear();
+    }
+    setModelChoice(id);
+    if (isTauri()) agentSetModel(id).catch((e) => console.error('[astral] agentSetModel failed:', e));
+    setPendingModel(null);
+  }
   const [modePickerOpen, setModePickerOpen] = createSignal(false);
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
+  // Tauri: user-picked OpenRouter models (Settings → API Keys). Web: gateway provider chain.
+  const displayModels = (): GatewayProvider[] => (isTauri() ? visibleModels() : providers());
+  const currentModelName = () => {
+    const choice = modelChoice();
+    if (!choice) return 'Auto (fallback)';
+    return displayModels().find((p) => p.id === choice)?.name ?? labelForProvider(choice);
+  };
   /** One-time "press me" hint shown until the user has opened the examples. */
   const [hintVisible, setHintVisible] = createSignal(false);
   /** Motion: true while agent:searching is active — drives the sweep shimmer. */
@@ -46,21 +74,54 @@ const InputBar: Component = () => {
   //       permission to apps/desktop/src-tauri/capabilities/default.json once Tauri
   //       exposes it — that is rust-engineer scope.
   const speech = useSpeechRecognition({
-    lang: 'en-US',
-    continuous: false,
+    lang: 'es-MX',
+    continuous: true,
     interimResults: true,
+    alwaysListening: true,
     onFinal: (text) => {
-      setValue((prev) => (prev ? `${prev} ${text}` : text));
+      const t = text.trim();
+      if (!t) return;
+      if (talkMode()) {
+        // Hands-free: each finished utterance is sent straight to the agent.
+        // Stop any current spoken reply so the user can interrupt Astral.
+        stopSpeaking();
+        setValue(t);
+        setTimeout(() => handleSubmit(), 0);
+      } else {
+        setValue((prev) => (prev ? `${prev} ${t}` : t));
+      }
     },
   });
 
-  const onMicClick = () => {
+  const GREETING = 'Hola, soy Astral. Puedo buscar en tus servicios, mostrarte noticias, música o videos, y navegar por ti. ¿Qué quieres hacer?';
+
+  // Echo guard: while Astral is speaking, pause the mic so it doesn't
+  // transcribe its own voice and loop. Resume listening once it finishes,
+  // as long as talk mode is still on.
+  createEffect(() => {
+    if (!talkMode()) return;
+    if (isSpeaking()) {
+      if (speech.isListening()) speech.stop();
+    } else {
+      if (!speech.isListening()) speech.start();
+    }
+  });
+
+  /** Toggle hands-free talk mode: greets, starts listening, speaks replies. */
+  const onTalkToggle = () => {
     if (!speech.isSupported) {
-      console.warn('[astral] Voice input requires Chrome/Safari/Edge WebView (SpeechRecognition API).');
+      console.warn('[astral] Talk mode requires SpeechRecognition support.');
       return;
     }
-    if (speech.isListening()) speech.stop();
-    else speech.start();
+    const next = !talkMode();
+    setTalkMode(next);
+    if (next) {
+      speak(GREETING);
+      if (!speech.isListening()) speech.start();
+    } else {
+      speech.stop();
+      stopSpeaking();
+    }
   };
 
   const HINT_STORAGE_KEY = 'astral:examples-hint-dismissed';
@@ -86,7 +147,7 @@ const InputBar: Component = () => {
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       if (!target.closest('[data-examples-root]')) setExamplesOpen(false);
-      if (!target.closest('[data-model-picker-root]')) setModelPickerOpen(false);
+      // Model picker is a portaled modal that manages its own dismissal (backdrop).
       if (!target.closest('[data-mode-picker-root]')) setModePickerOpen(false);
     };
     document.addEventListener('click', onDocClick);
@@ -95,17 +156,23 @@ const InputBar: Component = () => {
       inputBarUnlisteners.forEach((fn) => fn());
     });
 
-    // Fetch available providers for the model picker. Refresh every 15s
-    // so cooldown badges clear themselves after recovery.
-    const loadProviders = () => {
-      fetch(`${GATEWAY_URL}/v1/chat/providers`)
-        .then((r) => r.json())
-        .then((data: { providers: GatewayProvider[] }) => setProviders(data.providers ?? []))
-        .catch(() => setProviders([]));
-    };
-    loadProviders();
-    const refreshProviders = setInterval(loadProviders, 15_000);
-    onCleanup(() => clearInterval(refreshProviders));
+    // Fetch available models for the picker.
+    // In Tauri, the chat goes straight through Rust AstralMind → OpenRouter using the
+    // BYOK key, so the picker lists whatever models the user enabled in
+    // Settings → API Keys → OpenRouter (see store/openrouter-models.ts).
+    // In web mode (no Tauri), chat goes through the gateway's provider chain instead.
+    if (!isTauri()) {
+      // Refresh every 15s so cooldown badges clear themselves after recovery.
+      const loadProviders = () => {
+        fetch(`${GATEWAY_URL}/v1/chat/providers`)
+          .then((r) => r.json())
+          .then((data: { providers: GatewayProvider[] }) => setProviders(data.providers ?? []))
+          .catch(() => setProviders([]));
+      };
+      loadProviders();
+      const refreshProviders = setInterval(loadProviders, 15_000);
+      onCleanup(() => clearInterval(refreshProviders));
+    }
 
     // Show the "press me" hint once, a short moment after first launch.
     if (localStorage.getItem(HINT_STORAGE_KEY) !== '1') {
@@ -313,7 +380,11 @@ const InputBar: Component = () => {
       setProcessing(true);
       chatStore.addMessage('user', `[${sources.length} selected] ${prompt}`);
       try {
-        await runAgentAction('summarize', sources, { customPrompt: prompt });
+        // 'ask' — the user is asking a free-form question about the selection,
+        // not requesting a summary. The gateway's 'summarize' fallback prompt
+        // for custom prompts is deliberately terse ("nothing more, nothing
+        // less"); 'ask' actually answers the question in depth.
+        await runAgentAction('ask', sources, { customPrompt: prompt });
       } catch (e) {
         console.error('[astral] context action error:', e);
       } finally {
@@ -382,7 +453,7 @@ const InputBar: Component = () => {
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        class={`astral-input-pill ${processing() ? 'input-processing' : ''} ${isSearching() ? 'input-searching' : ''} ${isShaking() ? 'panel-error-shake' : ''}`}
+        class={`astral-input-pill ${processing() ? 'input-processing' : ''} ${isSearching() ? 'input-searching' : ''} ${isShaking() ? 'panel-error-shake' : ''} ${talkMode() ? (isSpeaking() ? 'input-talking-speaking' : 'input-talking-listening') : ''}`}
         style={{
           width: '100%',
           "max-width": '640px',
@@ -404,7 +475,9 @@ const InputBar: Component = () => {
           "z-index": '1001',
         }}
       >
-        {/* Astral A-logo button — opens the examples popover */}
+        {/* Sparkle button — opens the examples popover (kept visually distinct
+            from the Astral brand mark, which now appears only in the welcome
+            screen and the topbar drag region — not repeated as a UI icon). */}
         <div data-examples-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
             aria-label="Show example queries"
@@ -439,16 +512,8 @@ const InputBar: Component = () => {
             }}
           >
             <Show when={processing()} fallback={
-              <svg viewBox="0 0 64 64" width="14" height="14" style={{ "flex-shrink": '0' }}>
-                <defs>
-                  <linearGradient id="input-a-grad" x1="0.5" y1="1" x2="0.5" y2="0">
-                    <stop offset="0" stop-color="#FFB84D"/>
-                    <stop offset="0.5" stop-color="#FF7A3D"/>
-                    <stop offset="1" stop-color="#00C9DB"/>
-                  </linearGradient>
-                </defs>
-                <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#input-a-grad)"/>
-                <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" style={{ "flex-shrink": '0' }}>
+                <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>
               </svg>
             }>
               <div class="animate-orb" style={{ width: '10px', height: '10px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -480,7 +545,7 @@ const InputBar: Component = () => {
               "z-index": '50',
               "animation": 'astral-hint-bounce 2.4s ease-in-out infinite',
             }}>
-              👋 Tap me for examples
+              Tap me for examples
               <span style={{
                 position: 'absolute', bottom: '-4px', left: '18px',
                 width: '8px', height: '8px',
@@ -498,7 +563,8 @@ const InputBar: Component = () => {
                 position: 'absolute', bottom: 'calc(100% + 12px)', left: '-12px',
                 "min-width": '300px', "max-width": '420px',
                 padding: '10px',
-                background: 'var(--bg-elevated, #1a1525)',
+                background: 'var(--panel-bg)',
+                "backdrop-filter": 'var(--panel-blur)',
                 border: '1px solid var(--border-subtle)',
                 "border-radius": '14px',
                 "box-shadow": '0 16px 40px rgba(0,0,0,0.45)',
@@ -546,7 +612,9 @@ const InputBar: Component = () => {
                         e.currentTarget.style.transform = 'translateY(0)';
                       }}
                     >
-                      <span style={{ color: ex.color, "font-weight": '700' }}>{ex.glyph}</span>
+                      <span style={{ display: 'inline-flex', color: ex.color, "font-weight": '700' }}>
+                        {typeof ex.glyph === 'string' ? ex.glyph : <Dynamic component={ex.glyph} size={12} />}
+                      </span>
                       {ex.label}
                     </button>
                   )}
@@ -561,7 +629,7 @@ const InputBar: Component = () => {
         <div data-model-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
             aria-label="Change model"
-            title="Change model"
+            title={currentModelName()}
             onClick={(e) => {
               e.stopPropagation();
               setModelPickerOpen(!modelPickerOpen());
@@ -569,7 +637,7 @@ const InputBar: Component = () => {
             }}
             style={{
               display: 'flex', "align-items": 'center', gap: '5px',
-              padding: '4px 10px', "border-radius": '999px',
+              padding: '4px 8px', "border-radius": '999px',
               background: modelPickerOpen() ? 'rgba(255,122,61,0.12)' : 'rgba(255,255,255,0.04)',
               border: `1px solid ${modelPickerOpen() ? 'rgba(255,122,61,0.35)' : 'rgba(255,255,255,0.08)'}`,
               color: modelChoice() ? 'var(--accent)' : 'var(--text-secondary)',
@@ -586,84 +654,131 @@ const InputBar: Component = () => {
               if (!modelPickerOpen()) e.currentTarget.style.background = 'rgba(255,255,255,0.04)';
             }}
           >
-            <span class="pill-label">{modelChoice() ? labelForProvider(modelChoice()) : 'Auto'}</span>
+            <Show
+              when={modelChoice()}
+              fallback={<span class="pill-label">Auto</span>}
+            >
+              {(choice) => {
+                const vendor = () => choice().split('/')[0] ?? '';
+                const logo = () => logoForVendor(vendor());
+                const badge = () => providerBadge(choice());
+                return (
+                  <span style={{
+                    display: 'inline-flex', "align-items": 'center', "justify-content": 'center',
+                    width: '16px', height: '16px', "border-radius": '50%',
+                    background: logo()?.color ?? badge().color, color: '#fff',
+                    "font-size": '9px', "font-weight": '700', "line-height": '1',
+                    "flex-shrink": '0',
+                  }}>
+                    <Show when={logo()} fallback={badge().letter}>
+                      {(l) => <Dynamic component={l().Icon} size={10} />}
+                    </Show>
+                  </span>
+                );
+              }}
+            </Show>
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
               style={{ opacity: '0.6', transform: modelPickerOpen() ? 'rotate(180deg)' : 'none', transition: 'transform 180ms ease' }}>
               <path d="M6 9l6 6 6-6" />
             </svg>
           </button>
 
-          <Show when={modelPickerOpen()}>
-            <div
-              class="animate-fade-up"
-              style={{
-                position: 'absolute', bottom: 'calc(100% + 10px)', left: '0',
-                "min-width": '180px',
-                padding: '6px',
-                background: 'var(--bg-elevated, #1a1525)',
-                border: '1px solid var(--border-subtle)',
-                "border-radius": '12px',
-                "box-shadow": '0 16px 40px rgba(0,0,0,0.45)',
-                "z-index": '50',
-                display: 'flex', "flex-direction": 'column', gap: '2px',
-              }}
-            >
-              <button
-                onClick={() => { setModelChoice(''); setModelPickerOpen(false); }}
-                style={{
-                  display: 'flex', "align-items": 'center', "justify-content": 'space-between',
-                  padding: '8px 10px', "border-radius": '7px', border: 'none',
-                  background: modelChoice() === '' ? 'rgba(255,122,61,0.12)' : 'transparent',
-                  color: modelChoice() === '' ? 'var(--accent)' : 'var(--text-primary)',
-                  "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', cursor: 'pointer', "text-align": 'left',
-                }}
-              >
-                <span>Auto</span>
-                <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>fallback</span>
-              </button>
+          <ModelPickerDialog
+            open={modelPickerOpen()}
+            models={displayModels()}
+            current={modelChoice()}
+            onClose={() => setModelPickerOpen(false)}
+            onSelect={(id) => {
+              // If there's an active conversation, confirm what to do with its
+              // context before switching; otherwise switch immediately.
+              if (id !== modelChoice() && chatStore.messages.length > 0) {
+                setPendingModel({ id });
+              } else {
+                applyModelSwitch(id, false);
+              }
+            }}
+          />
 
-              <For each={providers()}>
-                {(p) => {
-                  const isHot = () => !!p.cooldown;
-                  const isSelected = () => modelChoice() === p.id;
-                  return (
-                    <button
-                      onClick={() => { setModelChoice(p.id); setModelPickerOpen(false); }}
+          {/* Model-switch context confirmation */}
+          <Show when={pendingModel()}>
+            {(pm) => {
+              const label = () => {
+                const mid = pm().id;
+                if (!mid) return 'Auto';
+                return displayModels().find((p) => p.id === mid)?.name ?? labelForProvider(mid);
+              };
+              return (
+                <Portal>
+                  <div
+                    onClick={() => setPendingModel(null)}
+                    style={{
+                      position: 'fixed', inset: '0', 'z-index': '10001',
+                      background: 'rgba(0,0,0,0.5)', 'backdrop-filter': 'blur(3px)',
+                      display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+                    }}
+                  >
+                    <div
+                      class="animate-scale-in"
+                      onClick={(e) => e.stopPropagation()}
                       style={{
-                        display: 'flex', "align-items": 'center', "justify-content": 'space-between',
-                        padding: '8px 10px', "border-radius": '7px', border: 'none',
-                        background: isSelected() ? 'rgba(255,122,61,0.12)' : 'transparent',
-                        color: isSelected()
-                          ? 'var(--accent)'
-                          : isHot() ? 'var(--text-muted)' : 'var(--text-primary)',
-                        "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', cursor: 'pointer',
-                        "text-align": 'left',
-                        opacity: isHot() ? '0.65' : '1',
+                        width: '400px', 'max-width': 'calc(100vw - 48px)',
+                        background: 'var(--panel-bg)', 'backdrop-filter': 'var(--panel-blur)',
+                        border: '1px solid var(--border-subtle)', 'border-radius': '16px',
+                        'box-shadow': 'var(--shadow-panel)', padding: '20px',
+                        display: 'flex', 'flex-direction': 'column', gap: '14px',
                       }}
                     >
-                      <span style={{ display: 'inline-flex', "align-items": 'center', gap: '6px' }}>
-                        <span>{labelForProvider(p.id)}</span>
-                        <Show when={isHot()}>
-                          <span style={{
-                            "font-size": '9px', "font-weight": '700',
-                            "letter-spacing": '0.04em', "text-transform": 'uppercase',
-                            padding: '1px 5px', "border-radius": '4px',
-                            background: 'rgba(226,75,74,0.15)',
-                            color: '#e2555a',
-                            border: '1px solid rgba(226,75,74,0.3)',
-                          }}>Quota out</span>
-                        </Show>
-                      </span>
-                      <Show when={isSelected()}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                          <path d="M20 6L9 17l-5-5" />
-                        </svg>
-                      </Show>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
+                      <div>
+                        <div style={{ 'font-size': 'var(--font-h2)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '4px' }}>
+                          Switch to {label()}?
+                        </div>
+                        <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+                          Your current conversation stays by default. Choose to keep it or start a clean chat with the new model.
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
+                        <button
+                          onClick={() => applyModelSwitch(pm().id, false)}
+                          style={{
+                            display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',
+                            padding: '12px 14px', 'border-radius': '11px', cursor: 'pointer',
+                            background: 'var(--accent)', color: '#fff', border: 'none',
+                          }}
+                        >
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                          <span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)' }}>Keep conversation</span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', opacity: '0.85' }}>Continue with full context</span>
+                          </span>
+                        </button>
+                        <button
+                          onClick={() => applyModelSwitch(pm().id, true)}
+                          style={{
+                            display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',
+                            padding: '12px 14px', 'border-radius': '11px', cursor: 'pointer',
+                            background: 'var(--surface-1)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)',
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; }}
+                        >
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+                          <span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)' }}>Start fresh</span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>Clear the chat and canvas, begin new</span>
+                          </span>
+                        </button>
+                      </div>
+                      <button
+                        onClick={() => setPendingModel(null)}
+                        style={{ 'align-self': 'center', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', 'font-size': 'var(--font-caption)', padding: '4px' }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </Portal>
+              );
+            }}
           </Show>
         </div>
 
@@ -719,7 +834,8 @@ const InputBar: Component = () => {
                 position: 'absolute', bottom: 'calc(100% + 10px)', left: '0',
                 width: '260px',
                 padding: '6px',
-                background: 'var(--bg-elevated, #1a1525)',
+                background: 'var(--panel-bg)',
+                "backdrop-filter": 'var(--panel-blur)',
                 border: '1px solid var(--border-subtle)',
                 "border-radius": '12px',
                 "box-shadow": '0 16px 40px rgba(0,0,0,0.45)',
@@ -742,8 +858,10 @@ const InputBar: Component = () => {
                 onMouseLeave={(e) => { if (searchMode() !== 'uadp') e.currentTarget.style.background = 'transparent'; }}
               >
                 <span style={{ "margin-top": '2px', "flex-shrink": '0', color: 'var(--accent)' }}>
-                  <svg width="13" height="13" viewBox="0 0 64 64" fill="currentColor">
-                    <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z"/>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                    <polyline points="2 17 12 22 22 17"/>
+                    <polyline points="2 12 12 17 22 12"/>
                   </svg>
                 </span>
                 <span style={{ flex: '1', "min-width": '0' }}>
@@ -965,18 +1083,16 @@ const InputBar: Component = () => {
           })()}
         </Show>
 
-        {/* Listening indicator — shown while voice capture is active */}
+        {/* Listening indicator — waveform, always-on while voice capture is active */}
         <Show when={speech.isListening()}>
           <div style={{
             display: 'flex', 'align-items': 'center', gap: '6px',
             'font-size': '11px', color: 'var(--text-secondary)',
             'flex-shrink': '0', 'white-space': 'nowrap',
           }}>
-            <span style={{
-              width: '6px', height: '6px', 'border-radius': '50%',
-              background: '#ef4444',
-              animation: 'astral-mic-pulse 1.5s ease-in-out infinite',
-            }} />
+            <span class="voice-waveform">
+              <span /><span /><span /><span /><span />
+            </span>
             Listening...
           </div>
         </Show>
@@ -1008,44 +1124,35 @@ const InputBar: Component = () => {
 
         {/* Right side buttons */}
         <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
-          {/* Mic button — Web Speech API. macOS/Windows supported; Linux limited. */}
+          {/* Single voice button — toggles hands-free talk mode (STT in, TTS out).
+              Active = accent fill; pulses while Astral is listening or speaking. */}
           <button
-            onClick={onMicClick}
-            aria-label={speech.isListening() ? 'Stop voice input' : 'Start voice input'}
+            onClick={onTalkToggle}
+            aria-label={talkMode() ? 'Turn off talk mode' : 'Turn on talk mode'}
             title={
               !speech.isSupported
-                ? 'Voice not supported — requires Chrome/Safari/Edge'
-                : speech.isListening()
-                ? 'Stop listening'
-                : 'Start voice input'
+                ? 'Voice not supported — requires WebKit/Chrome'
+                : speech.error()
+                ? `Voice error: ${speech.error()}`
+                : talkMode()
+                ? 'Talk mode ON — click to stop'
+                : 'Talk to Astral hands-free'
             }
-            class={speech.isListening() ? 'mic-listening' : ''}
+            class={talkMode() && (speech.isListening() || isSpeaking()) ? 'mic-listening' : ''}
             style={{
               width: '40px', height: '40px', 'border-radius': '50%',
               display: 'flex', 'align-items': 'center', 'justify-content': 'center',
-              background: speech.isListening() ? 'var(--accent-bg)' : 'transparent',
-              color: speech.isListening() ? 'var(--accent)' : 'var(--text-secondary)',
-              border: speech.isListening()
-                ? '1px solid rgba(255,122,61,0.35)'
-                : '1px solid transparent',
+              background: talkMode() ? 'var(--accent)' : 'transparent',
+              color: talkMode() ? '#fff' : (speech.error() ? '#ef4444' : 'var(--text-secondary)'),
+              border: talkMode() ? '1px solid var(--accent)' : '1px solid transparent',
               cursor: speech.isSupported ? 'pointer' : 'not-allowed',
               opacity: speech.isSupported ? '1' : '0.4',
               'pointer-events': speech.isSupported ? 'auto' : 'none',
               transition: 'all 0.2s ease',
               'flex-shrink': '0',
             }}
-            onMouseEnter={(e) => {
-              if (speech.isSupported && !speech.isListening()) {
-                e.currentTarget.style.color = 'var(--text-primary)';
-                e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (!speech.isListening()) {
-                e.currentTarget.style.color = 'var(--text-secondary)';
-                e.currentTarget.style.background = 'transparent';
-              }
-            }}
+            onMouseEnter={(e) => { if (speech.isSupported && !talkMode()) { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; } }}
+            onMouseLeave={(e) => { if (!talkMode()) { e.currentTarget.style.color = speech.error() ? '#ef4444' : 'var(--text-secondary)'; e.currentTarget.style.background = 'transparent'; } }}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">

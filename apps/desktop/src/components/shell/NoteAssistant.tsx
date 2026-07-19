@@ -1,6 +1,7 @@
 import { type Component, Show, createSignal, For } from 'solid-js';
 import { notesStore } from '../../store/notes';
-import { runAgentAction } from '../../lib/agent-action';
+import { runAgentAction, type AgentAction } from '../../lib/agent-action';
+import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 
 export interface NoteAssistantData {
   type: 'note' | 'todo';
@@ -39,11 +40,15 @@ const NoteAssistant: Component = () => {
     } else {
       notesStore.addTodo(d.text, { sourceTitle: d.sourceTitle });
     }
-    import('../../App').then(m => { if (!m.workspaceOpen()) m.setWorkspaceOpen(true); });
+    if (!workspaceOpen()) setWorkspaceOpen(true);
     closeNoteAssistant();
   }
 
-  async function handleAsk(prompt?: string) {
+  // Canned quick-action buttons pass a fixed instruction → 'summarize' (the
+  // gateway's structured brief prompt fits those). The free-text box has no
+  // fixed prompt → the user is asking an open question, so use 'ask' (the
+  // gateway's Q&A prompt actually answers in depth instead of being terse).
+  async function handleAsk(prompt?: string, action: AgentAction = prompt ? 'summarize' : 'ask') {
     const d = data();
     if (!d) return;
     const question = prompt ?? input().trim();
@@ -66,27 +71,33 @@ const NoteAssistant: Component = () => {
         data: { title: d.sourceTitle || 'Selected text', body: d.text },
         receivedAt: Date.now(),
       };
-      await runAgentAction('summarize', [fakeItem as any], { customPrompt: question });
+      await runAgentAction(action, [fakeItem as any], { customPrompt: question });
     } catch (e) {
       console.error('[note-assistant]', e);
     } finally {
       setLoading(false);
-      import('../../App').then(m => { if (!m.workspaceOpen()) m.setWorkspaceOpen(true); });
+      if (!workspaceOpen()) setWorkspaceOpen(true);
       closeNoteAssistant();
     }
   }
 
+  // Astral can't yet execute structured actions (create a real calendar event,
+  // etc.) from these quick prompts — asking for "calendar-ready" or structured
+  // fields tempts the model into emitting raw JSON, which just gets dumped as
+  // text in the panel. Keep every prompt explicitly plain-text/markdown until
+  // there's a renderer that can parse and act on structured output.
+  const PLAIN_TEXT_SUFFIX = ' Respond in plain text/markdown for a human to read — do not output JSON or code blocks.';
   const quickActions = () => assistantData()?.type === 'todo'
     ? [
       { label: 'Just save', action: handleJustSave },
-      { label: 'Add deadline & priority', action: () => handleAsk('Turn this into a clear task with priority (high/medium/low), a specific deadline, and sub-tasks if needed') },
-      { label: 'Create reminder', action: () => handleAsk('Create a reminder for this task. Suggest the best time and format it as a calendar-ready reminder') },
+      { label: 'Add deadline & priority', action: () => handleAsk('Turn this into a clear task with priority (high/medium/low) and a specific deadline, written as a short paragraph.' + PLAIN_TEXT_SUFFIX) },
+      { label: 'Create reminder', action: () => handleAsk('Write a short friendly reminder message for this task, suggesting the best time to do it.' + PLAIN_TEXT_SUFFIX) },
     ]
     : [
       { label: 'Just save', action: handleJustSave },
-      { label: 'Format & enhance', action: () => handleAsk('Format this note nicely with a clear title, key takeaways, and structured sections') },
-      { label: 'Summarize', action: () => handleAsk('Summarize this text into 2-3 concise bullet points') },
-      { label: 'Create reminder', action: () => handleAsk('Create a reminder based on this note. Suggest what to follow up on and when') },
+      { label: 'Format & enhance', action: () => handleAsk('Format this note nicely with a clear title, key takeaways, and structured sections.' + PLAIN_TEXT_SUFFIX) },
+      { label: 'Summarize', action: () => handleAsk('Summarize this text into 2-3 concise bullet points.' + PLAIN_TEXT_SUFFIX) },
+      { label: 'Create reminder', action: () => handleAsk('Write a short friendly reminder message based on this note — what to follow up on and when.' + PLAIN_TEXT_SUFFIX) },
     ];
 
   return (

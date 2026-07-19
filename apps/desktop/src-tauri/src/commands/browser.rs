@@ -9,8 +9,11 @@ use tauri::{
     WebviewUrl, Window,
 };
 
-const CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-     AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+// Present an honest Safari UA: the engine IS WebKit, and claiming Chrome while
+// running WebKit is a classic bot-detection signal (UA vs. engine fingerprint
+// mismatch) that triggers Google's "verify you're not a robot" interstitials.
+const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+     AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 const MAIN_WINDOW: &str = "main";
 const TAB_PREFIX: &str = "astral-tab-";
 const HIDDEN_X: f64 = -100_000.0;
@@ -100,7 +103,7 @@ pub async fn browser_tab_open(
     let app_for_handler = app.clone();
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
-        .user_agent(CHROME_UA)
+        .user_agent(BROWSER_UA)
         .auto_resize()
         .on_page_load(move |_webview, payload| {
             use tauri::webview::PageLoadEvent;

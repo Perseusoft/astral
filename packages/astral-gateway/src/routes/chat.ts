@@ -7,6 +7,7 @@ import { chatCompletion, chatCompletionStream } from "../llm/proxy.js";
 import { callChatCompletionStream, describeChainPublic } from "../llm/providers.js";
 import { extractArticle, parseArticleFromHtml } from "../agent/readability.js";
 import { config } from "../config.js";
+import { validateSignature } from "../middleware/gateway-sig.js";
 
 const messageSchema = t.Object({
   role: t.Union([t.Literal("user"), t.Literal("assistant")]),
@@ -186,7 +187,9 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   // provided source text, which keeps it fast on small NIM models.
   .post(
     "/agent/action",
-    async ({ body }) => {
+    async ({ body, headers }) => {
+      // Cost-bearing route (LLM tokens) — require the same HMAC challenge as /v1/llm.
+      await validateSignature(headers);
       let system: string;
       if (body.custom_prompt && body.action === "ask") {
         system = ACTION_PROMPTS["ask"];

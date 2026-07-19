@@ -3,4 +3,5 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: false
+  msedge-tts: true
   sharp: false

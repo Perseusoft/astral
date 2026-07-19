@@ -119,7 +119,7 @@ pub async fn agent_get_models() -> Vec<ModelInfo> {
     supported_models()
 }
 
-/// Change the active LLM model for an agent.
+/// Change the active LLM model for an agent. An empty `model` resets to the default (Auto).
 #[tauri::command]
 pub async fn agent_set_model(
     agent_id: String,
@@ -127,9 +127,13 @@ pub async fn agent_set_model(
     state: State<'_, AgentState>,
 ) -> Result<(), String> {
     validate_ident("agent_id", &agent_id)?;
-    validate_ident("model", &model)?;
     let _ = agent_id; // reserved for per-agent model selection
-    state.mind.set_model(model).await;
+    if model.is_empty() {
+        state.mind.clear_model().await;
+    } else {
+        validate_ident("model", &model)?;
+        state.mind.set_model(model).await;
+    }
     Ok(())
 }
 

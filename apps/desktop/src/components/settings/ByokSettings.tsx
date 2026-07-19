@@ -1,7 +1,9 @@
-import { type Component, For, Show, createSignal, onMount } from 'solid-js';
+import { type Component, For, Show, createSignal, createEffect } from 'solid-js';
 import { Button } from '@astral/astral-ui';
 import { byokLlmComplete, byokLlmHasKey, secretDelete, secretSet } from '../../lib/commands';
 import type { ByokProvider } from '../../lib/commands';
+import OpenRouterModelPicker from './OpenRouterModelPicker';
+import { isProviderEnabled, setProviderEnabled } from '../../store/provider-toggles';
 
 // ---------------------------------------------------------------------------
 // Provider metadata
@@ -74,9 +76,12 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
   });
   const [keyVisible, setKeyVisible] = createSignal(false);
 
-  onMount(async () => {
-    const configured = await byokLlmHasKey(props.meta.id);
-    setState(s => ({ ...s, configured }));
+  // Re-check whenever the selected provider changes (this card is reused
+  // across providers, not remounted, since only one is shown at a time).
+  createEffect(() => {
+    const id = props.meta.id;
+    setState({ configured: false, keyInput: '', testStatus: 'idle', testError: '', saving: false, deleting: false });
+    byokLlmHasKey(id).then((configured) => setState(s => ({ ...s, configured })));
   });
 
   const update = (patch: Partial<CardState>) => setState(s => ({ ...s, ...patch }));
@@ -179,6 +184,35 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             {props.meta.description}
           </div>
         </div>
+
+        {/* Enable/disable — hides this provider's models from the picker
+            without touching the stored key. Only meaningful once configured. */}
+        <Show when={state().configured}>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': '0' }}>
+            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
+              {isProviderEnabled(props.meta.id) ? 'Enabled' : 'Disabled'}
+            </span>
+            <button
+              role="switch"
+              aria-checked={isProviderEnabled(props.meta.id)}
+              aria-label={`${isProviderEnabled(props.meta.id) ? 'Disable' : 'Enable'} ${props.meta.name}`}
+              title={isProviderEnabled(props.meta.id) ? 'Disable — hides its models, keeps the key' : 'Enable — show its models again'}
+              onClick={() => setProviderEnabled(props.meta.id, !isProviderEnabled(props.meta.id))}
+              style={{
+                width: '32px', height: '18px', 'border-radius': '9px', border: 'none', cursor: 'pointer',
+                background: isProviderEnabled(props.meta.id) ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
+                position: 'relative', transition: 'background 150ms ease', padding: '0',
+              }}
+            >
+              <div style={{
+                position: 'absolute', top: '2px',
+                left: isProviderEnabled(props.meta.id) ? '16px' : '2px',
+                width: '14px', height: '14px', 'border-radius': '50%', background: '#fff',
+                transition: 'left 150ms ease', 'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
+              }} />
+            </button>
+          </div>
+        </Show>
 
         {/* Test status indicator */}
         <Show when={state().testStatus === 'ok'}>
@@ -337,6 +371,10 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
           Test
         </Button>
       </div>
+
+      <Show when={props.meta.id === 'openrouter' && state().configured}>
+        <OpenRouterModelPicker />
+      </Show>
     </div>
   );
 };
@@ -348,6 +386,17 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
 const ByokSettings: Component = () => {
   const [reload, setReload] = createSignal(0);
   const forceReload = () => setReload(n => n + 1);
+  const [selected, setSelected] = createSignal<ByokProvider>('openrouter');
+  const [configuredIds, setConfiguredIds] = createSignal<Set<ByokProvider>>(new Set());
+
+  // Recompute the "configured" badges whenever any card saves/deletes a key.
+  createEffect(() => {
+    reload();
+    Promise.all(PROVIDERS.map((p) => byokLlmHasKey(p.id).then((ok) => [p.id, ok] as const)))
+      .then((results) => setConfiguredIds(new Set(results.filter(([, ok]) => ok).map(([id]) => id))));
+  });
+
+  const selectedMeta = () => PROVIDERS.find((p) => p.id === selected()) ?? PROVIDERS[0];
 
   return (
     <div style={{
@@ -395,12 +444,32 @@ const ByokSettings: Component = () => {
         </p>
       </div>
 
-      {/* Provider cards */}
-      <For each={PROVIDERS}>
-        {(meta) => (
-          <ProviderCard meta={meta} onReload={forceReload} />
-        )}
-      </For>
+      {/* Provider select */}
+      <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+        <label style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>Provider</label>
+        <select
+          value={selected()}
+          onChange={(e) => setSelected(e.currentTarget.value as ByokProvider)}
+          style={{
+            padding: '9px 12px',
+            background: 'var(--input-bg-rest)',
+            border: '1px solid var(--input-border-rest)',
+            'border-radius': '8px',
+            color: 'var(--text-primary)',
+            'font-size': 'var(--font-small)',
+            'font-family': 'inherit',
+            outline: 'none',
+            cursor: 'pointer',
+          }}
+        >
+          <For each={PROVIDERS}>
+            {(p) => <option value={p.id}>{p.name}{configuredIds().has(p.id) ? ' — Configured' : ''}</option>}
+          </For>
+        </select>
+      </div>
+
+      {/* Selected provider's card */}
+      <ProviderCard meta={selectedMeta()} onReload={forceReload} />
 
       {/* Bottom hint */}
       <p style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost, var(--text-muted))', margin: '0', 'text-align': 'center' }}>

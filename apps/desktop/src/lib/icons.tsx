@@ -1,0 +1,106 @@
+import type { Component, JSX } from 'solid-js';
+
+/**
+ * Small line-icon set (Feather-style, stroke="currentColor") used to replace
+ * emoji throughout the app for a more formal, consistent look. Size/color
+ * inherit from the parent via `currentColor` and an optional `size` prop.
+ *
+ * IMPORTANT: each icon's markup is built from a FACTORY FUNCTION (`() => <path .../>`),
+ * not a pre-evaluated JSX value. Solid's JSX compiles straight to real DOM node
+ * creation — a bare `<path .../>` passed as a value is a SINGLE shared node, so
+ * reusing the same icon in more than one place on screen (e.g. the same icon in
+ * several feed cards) would move that one node around instead of rendering it in
+ * each spot. The factory re-creates the markup fresh on every render.
+ */
+export interface IconProps {
+  size?: number;
+  style?: JSX.CSSProperties;
+}
+
+function svg(renderChildren: () => JSX.Element, viewBox = '0 0 24 24'): Component<IconProps> {
+  return (props) => (
+    <svg
+      width={props.size ?? 16} height={props.size ?? 16} viewBox={viewBox}
+      fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linecap="round" stroke-linejoin="round"
+      style={{ 'flex-shrink': 0, ...props.style }}
+    >
+      {renderChildren()}
+    </svg>
+  );
+}
+
+/** Solid-fill variant (no stroke) — for icons like rating stars that read as filled shapes. */
+function filledSvg(renderChildren: () => JSX.Element, viewBox = '0 0 24 24'): Component<IconProps> {
+  return (props) => (
+    <svg width={props.size ?? 14} height={props.size ?? 14} viewBox={viewBox} fill="currentColor" style={{ 'flex-shrink': 0, ...props.style }}>
+      {renderChildren()}
+    </svg>
+  );
+}
+
+export const HeartIcon = svg(() => <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />);
+
+export const MessageCircleIcon = svg(() => <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />);
+
+export const BookmarkIcon = svg(() => <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />);
+
+export const EyeIcon = svg(() => <>
+  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+  <circle cx="12" cy="12" r="3" />
+</>);
+
+export const StarIcon = svg(() => <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />);
+
+/** Filled — used for rating stars (active state reads as solid, not outlined). */
+export const StarFilledIcon = filledSvg(() => <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />);
+
+export const PackageIcon = svg(() => <>
+  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+  <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+  <line x1="12" y1="22.08" x2="12" y2="12" />
+</>);
+
+export const RepeatIcon = svg(() => <>
+  <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
+  <polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+</>);
+
+export const RepeatOneIcon = svg(() => <>
+  <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
+  <polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
+  <path d="M11 10h1v4" stroke-width="1.4" />
+</>);
+
+export const AlertTriangleIcon = svg(() => <>
+  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+  <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+</>);
+
+export const CheckIcon = svg(() => <polyline points="20 6 9 17 4 12" />);
+
+export const SparkleIcon = svg(() => <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />);
+
+export const MailIcon = svg(() => <>
+  <path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+  <polyline points="22 6 12 13 2 6" />
+</>);
+
+export const CalendarIcon = svg(() => <>
+  <rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" />
+  <line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" />
+</>);
+
+export const UtensilsIcon = svg(() => <>
+  <path d="M3 2v7c0 1.1.9 2 2 2h0a2 2 0 0 0 2-2V2M5 12v10M9 2v20M17 2a5 5 0 0 0-5 5v6h5M17 13v9" />
+</>);
+
+export const ShoppingCartIcon = svg(() => <>
+  <circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" />
+  <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" />
+</>);
+
+export const NewspaperIcon = svg(() => <>
+  <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" />
+  <path d="M14 2v6l-2-1-2 1V2" />
+</>);

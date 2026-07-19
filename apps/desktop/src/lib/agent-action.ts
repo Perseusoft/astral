@@ -5,6 +5,7 @@
 
 import { dataStore } from '../store/data';
 import type { DataItem } from '../store/data';
+import { gatewaySigHeaders } from './commands';
 
 export type AgentAction = 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
 
@@ -46,7 +47,7 @@ export async function runAgentAction(
   try {
     const res = await fetch(`${gatewayUrl()}/v1/agent/action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
       body: JSON.stringify({
         action,
         items: sources.map(s => ({ id: s.id, ...extractBody(s) })),

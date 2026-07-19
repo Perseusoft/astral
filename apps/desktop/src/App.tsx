@@ -1,4 +1,5 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
+import { createStore } from 'solid-js/store';
 import Topbar from './components/shell/Topbar';
 import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
@@ -12,27 +13,28 @@ import { chatStore } from './store/chat';
 import { dataStore } from './store/data';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
-import { demoMode, hydrateDemoMode } from './store/demoMode';
+import { demoMode } from './store/demoMode';
 import { useBrowserBlocker } from './store/browser';
 import { welcomeStore } from './store/welcome';
+import { notifOpen, setNotifOpen } from './store/notifications';
+import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
+import { initVoiceBridge } from './store/voice';
 
-// Notification store — shared with Topbar
-export const [notifOpen, setNotifOpen] = createSignal(false);
-
-const ALL_NOTIFICATIONS = [
+// A store (not a plain array) so opening a notification can reactively mark it read.
+const [allNotifications, setAllNotifications] = createStore([
   { iconPath: 'M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z M7 7h.01', title: 'New MacBook Pro M5 available', body: 'Market has new listings for the M5 Pro and M5 Max models.', time: '2m ago', color: '#f59e0b', unread: true },
   { iconPath: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z', title: 'Camila Ruiz sent a message', body: 'Hey, are we still meeting tomorrow?', time: '15m ago', color: '#3b82f6', unread: true },
   { iconPath: 'M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6', title: 'Payment received', body: 'Salary deposit of $45,000 MXN from TechStartup SA.', time: '1h ago', color: '#22c55e', unread: true },
   { iconPath: 'M4 22h16a2 2 0 002-2V4a2 2 0 00-2-2H8a2 2 0 00-2 2v16a2 2 0 01-2 2zm0 0a2 2 0 01-2-2v-9c0-1.1.9-2 2-2h2 M14 2v6l-2-1-2 1V2', title: 'Breaking: AI regulation update', body: 'Herald: New AI safety framework announced at EU summit.', time: '2h ago', color: '#8b5cf6', unread: false },
   { iconPath: 'M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z', title: 'Order shipped', body: 'Your USB-C hub from Market is on its way.', time: '3h ago', color: '#f97316', unread: false },
   { iconPath: 'M9 18V5l12-2v13 M9 18c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3zm12-2c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3z', title: 'Weekly Discover playlist', body: 'Lyra created a new personalized playlist for you.', time: '5h ago', color: '#ec4899', unread: false },
-];
+]);
 
 // Demo-gated notifications: only shown when demoMode is ON
-const NOTIFICATIONS = () => demoMode() ? ALL_NOTIFICATIONS : [];
+const NOTIFICATIONS = () => demoMode() ? allNotifications : [];
 
-// Workspace sidebar toggle — exported so Topbar can access it
-export const [workspaceOpen, setWorkspaceOpen] = createSignal(false);
+// Full-content dialog for a clicked notification — null when closed.
+const [openNotifIdx, setOpenNotifIdx] = createSignal<number | null>(null);
 
 const MAX_PERSISTED_MESSAGES = 100;
 
@@ -49,8 +51,8 @@ const App: Component = () => {
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {
-    // Reconcile demoMode from keychain (async — localStorage is the sync default)
-    hydrateDemoMode();
+    // Talk mode: speak the agent's replies aloud when enabled.
+    initVoiceBridge();
 
     // Restore chat
     const savedChat = loadSession<{ messages: any[] }>('chat');
@@ -261,6 +263,7 @@ const App: Component = () => {
                 border: `1px solid ${n.unread ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.02)'}`,
                 cursor: 'pointer', transition: 'all 150ms ease',
               }}
+                onClick={() => { setAllNotifications(i(), 'unread', false); setOpenNotifIdx(i()); }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.07)'; e.currentTarget.style.transform = 'translateX(-2px)'; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = n.unread ? 'rgba(255,255,255,0.04)' : 'transparent'; e.currentTarget.style.transform = 'translateX(0)'; }}
               >
@@ -286,6 +289,52 @@ const App: Component = () => {
             )}</For>
           </div>
         </div>
+      </Show>
+
+      {/* Notification detail dialog — opened by clicking a row above */}
+      <Show when={openNotifIdx() !== null && allNotifications[openNotifIdx()!]}>
+        {(n) => (
+          <>
+            <div onClick={() => setOpenNotifIdx(null)} style={{
+              position: 'fixed', inset: '0', background: 'rgba(0,0,0,0.5)',
+              "z-index": '9998', "backdrop-filter": 'blur(2px)',
+            }} />
+            <div class="animate-scale-in" style={{
+              position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
+              width: '360px', "max-width": 'calc(100vw - 40px)',
+              "z-index": '9999',
+              background: 'var(--panel-bg)', "backdrop-filter": 'var(--panel-blur)',
+              border: '1px solid var(--border-subtle)', "border-radius": '16px',
+              "box-shadow": 'var(--shadow-panel)',
+              overflow: 'hidden',
+            }}>
+              <div style={{ padding: '18px', display: 'flex', "flex-direction": 'column', gap: '12px' }}>
+                <div style={{ display: 'flex', "align-items": 'flex-start', gap: '10px' }}>
+                  <div style={{
+                    width: '36px', height: '36px', "border-radius": '10px', "flex-shrink": '0',
+                    background: `${n().color}18`, display: 'flex', "align-items": 'center', "justify-content": 'center',
+                  }}>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={n().color} stroke-width="1.5"><path d={n().iconPath}/></svg>
+                  </div>
+                  <div style={{ flex: '1', "min-width": '0' }}>
+                    <div style={{ "font-size": '14px', "font-weight": '700', color: 'var(--text-primary)' }}>{n().title}</div>
+                    <div style={{ "font-size": '10px', color: 'var(--text-ghost)', "margin-top": '2px' }}>{n().time}</div>
+                  </div>
+                  <button onClick={() => setOpenNotifIdx(null)} title="Close" aria-label="Close" style={{
+                    background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
+                    "border-radius": '8px', cursor: 'pointer', color: 'var(--text-muted)',
+                    padding: '4px 8px', display: 'flex', "flex-shrink": '0',
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                  </button>
+                </div>
+                <div style={{ "font-size": '13px', color: 'var(--text-secondary)', "line-height": '1.6' }}>
+                  {n().body}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </Show>
 
       {/* Cart overlay */}

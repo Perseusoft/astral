@@ -8,8 +8,9 @@ import { dataStore } from '../../store/data';
 import { welcomeStore } from '../../store/welcome';
 import { useBrowserBlocker } from '../../store/browser';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
-import { notifOpen, setNotifOpen } from '../../App';
-import { demoMode, setDemoMode } from '../../store/demoMode';
+import { notifOpen, setNotifOpen } from '../../store/notifications';
+import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
+import { demoMode } from '../../store/demoMode';
 import { isTauri } from '../../lib/platform';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
@@ -71,6 +72,7 @@ const Topbar: Component<Props> = (props) => {
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [settingsTab, setSettingsTab] = createSignal<'general' | 'keys'>('general');
   // Hide native browser webviews while the settings sheet or model picker are open.
   useBrowserBlocker('settings', () => settingsOpen());
   useBrowserBlocker('model-picker', () => pickerOpen());
@@ -154,9 +156,7 @@ const Topbar: Component<Props> = (props) => {
       <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
         {/* Workspace sidebar toggle */}
         <button
-          onClick={() => {
-            import('../../App').then(m => m.setWorkspaceOpen(!m.workspaceOpen()));
-          }}
+          onClick={() => setWorkspaceOpen(!workspaceOpen())}
           title="Workspace"
           style={{
             width: '28px', height: '28px', "border-radius": '6px',
@@ -172,21 +172,6 @@ const Topbar: Component<Props> = (props) => {
             <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
           </svg>
         </button>
-
-        {/* Astral brand logo */}
-        <div style={{ width: '24px', height: '24px', "border-radius": '6px', background: 'var(--accent-bg)', display: 'flex', "align-items": 'center', "justify-content": 'center', padding: '3px' }}>
-          <svg viewBox="0 0 64 64" width="16" height="16">
-            <defs>
-              <linearGradient id="a-grad-tb" x1="0.5" y1="1" x2="0.5" y2="0">
-                <stop offset="0" stop-color="#FFB84D"/>
-                <stop offset="0.5" stop-color="#FF7A3D"/>
-                <stop offset="1" stop-color="#00C9DB"/>
-              </linearGradient>
-            </defs>
-            <path d="M 32 6 L 58 58 L 46 58 L 32 23 L 18 58 L 6 58 Z" fill="url(#a-grad-tb)"/>
-            <ellipse cx="32" cy="45" rx="4" ry="4" fill="#FFB84D"/>
-          </svg>
-        </div>
 
         <div style={{ width: '1px', height: '14px', background: 'var(--border-subtle)' }} />
 
@@ -298,16 +283,16 @@ const Topbar: Component<Props> = (props) => {
 
               {/* Controls */}
               <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
-                <button class="icon-btn" aria-label="Previous track" style={{ width: '20px', height: '20px' }} onClick={np()!.onPrev}>
+                <button class="icon-btn" title="Previous track" aria-label="Previous track" style={{ width: '20px', height: '20px' }} onClick={np()!.onPrev}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 20L9 12l10-8v16zM5 19V5h2v14H5z"/></svg>
                 </button>
-                <button class="icon-btn" aria-label={np()!.playing ? 'Pause' : 'Play'} style={{ width: '24px', height: '24px', background: `${np()!.color}15`, "border-radius": '50%' }} onClick={np()!.onToggle}>
+                <button class="icon-btn" title={np()!.playing ? 'Pause' : 'Play'} aria-label={np()!.playing ? 'Pause' : 'Play'} style={{ width: '24px', height: '24px', background: `${np()!.color}15`, "border-radius": '50%' }} onClick={np()!.onToggle}>
                   {np()!.playing
                     ? <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
                     : <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                   }
                 </button>
-                <button class="icon-btn" aria-label="Next track" style={{ width: '20px', height: '20px' }} onClick={np()!.onNext}>
+                <button class="icon-btn" title="Next track" aria-label="Next track" style={{ width: '20px', height: '20px' }} onClick={np()!.onNext}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4l10 8-10 8V4zm12-1h2v18h-2V3z"/></svg>
                 </button>
               </div>
@@ -333,7 +318,7 @@ const Topbar: Component<Props> = (props) => {
           </svg>
           <Show when={cartStore.count > 0}>
             <span style={{
-              position: 'absolute', top: '-4px', right: '-4px',
+              position: 'absolute', top: '0px', right: '-4px',
               "min-width": '16px', height: '16px',
               "border-radius": '8px', "font-size": '9px', "font-weight": '700',
               background: '#f59e0b', color: '#000',
@@ -346,63 +331,6 @@ const Topbar: Component<Props> = (props) => {
           </Show>
         </button>
 
-        {/* Demo / Real mode toggle — pill switch in the topbar so the user
-            can flip between the seeded showcase data and a clean canvas
-            without diving into Settings. Demo (orange) is the current
-            tour-friendly state; Real (teal) hides all fake user data. */}
-        <div
-          role="group"
-          aria-label="Workspace mode"
-          title={demoMode() ? 'Demo data is visible. Click to switch to a clean workspace.' : 'Clean workspace. Click to enable demo data.'}
-          style={{
-            display: 'inline-flex',
-            "align-items": 'center',
-            background: 'var(--surface-1)',
-            border: '1px solid var(--border-subtle)',
-            "border-radius": '999px',
-            padding: '2px',
-            gap: '0',
-            "margin-right": '4px',
-          }}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={demoMode()}
-            onClick={() => { if (!demoMode()) setDemoMode(true); }}
-            style={{
-              padding: '4px 10px',
-              "border-radius": '999px',
-              border: 'none',
-              cursor: demoMode() ? 'default' : 'pointer',
-              "font-size": '11px',
-              "font-weight": '600',
-              "letter-spacing": '0.02em',
-              background: demoMode() ? 'rgba(255,122,61,0.18)' : 'transparent',
-              color: demoMode() ? 'var(--accent)' : 'var(--text-muted)',
-              transition: 'background 150ms ease, color 150ms ease',
-            }}
-          >Demo</button>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!demoMode()}
-            onClick={() => { if (demoMode()) setDemoMode(false); }}
-            style={{
-              padding: '4px 10px',
-              "border-radius": '999px',
-              border: 'none',
-              cursor: !demoMode() ? 'default' : 'pointer',
-              "font-size": '11px',
-              "font-weight": '600',
-              "letter-spacing": '0.02em',
-              background: !demoMode() ? 'rgba(0,201,219,0.18)' : 'transparent',
-              color: !demoMode() ? 'var(--horizon)' : 'var(--text-muted)',
-              transition: 'background 150ms ease, color 150ms ease',
-            }}
-          >Real</button>
-        </div>
-
         {/* Notifications bell */}
         <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title="Notifications" style={{ position: 'relative' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -410,7 +338,7 @@ const Topbar: Component<Props> = (props) => {
           </svg>
           <Show when={demoMode()}>
             <span style={{
-              position: 'absolute', top: '-4px', right: '-4px',
+              position: 'absolute', top: '0px', right: '-4px',
               "min-width": '16px', height: '16px',
               "border-radius": '8px', "font-size": '9px', "font-weight": '700',
               background: '#ef4444', color: '#fff',
@@ -503,7 +431,8 @@ const Topbar: Component<Props> = (props) => {
                   top: 'calc(100% + 6px)',
                   right: '0',
                   "min-width": '160px',
-                  background: 'var(--bg-elevated, #1a1525)',
+                  background: 'var(--panel-bg)',
+                  "backdrop-filter": 'var(--panel-blur)',
                   border: '1px solid var(--border-subtle)',
                   "border-radius": '10px',
                   "box-shadow": '0 10px 30px rgba(0,0,0,0.35)',
@@ -624,6 +553,8 @@ const Topbar: Component<Props> = (props) => {
           </span>
           <button
             onClick={() => setSettingsOpen(false)}
+            title="Close settings"
+            aria-label="Close settings"
             style={{
               background: 'rgba(255,255,255,0.06)',
               border: '1px solid rgba(255,255,255,0.08)',
@@ -643,11 +574,42 @@ const Topbar: Component<Props> = (props) => {
           </button>
         </div>
 
+        {/* Tab bar */}
+        <div style={{
+          display: 'flex', gap: '4px', padding: '10px 18px 0', 'flex-shrink': '0',
+          'border-bottom': '1px solid var(--border-subtle)',
+        }}>
+          <For each={[
+            { id: 'general' as const, label: 'General' },
+            { id: 'keys' as const, label: 'API Keys' },
+          ]}>
+            {(t) => {
+              const active = () => settingsTab() === t.id;
+              return (
+                <button
+                  onClick={() => setSettingsTab(t.id)}
+                  style={{
+                    padding: '8px 14px 10px', border: 'none', background: 'transparent',
+                    cursor: 'pointer', 'font-size': 'var(--font-small)',
+                    'font-weight': active() ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)',
+                    color: active() ? 'var(--accent)' : 'var(--text-muted)',
+                    'border-bottom': `2px solid ${active() ? 'var(--accent)' : 'transparent'}`,
+                    'margin-bottom': '-1px', transition: 'color 120ms ease',
+                  }}
+                  onMouseEnter={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-primary)'; }}
+                  onMouseLeave={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-muted)'; }}
+                >
+                  {t.label}
+                </button>
+              );
+            }}
+          </For>
+        </div>
+
         {/* Scrollable content */}
         <div style={{ flex: '1', overflow: 'auto' }}>
-          <GeneralSettings />
-          <div style={{ height: '1px', background: 'var(--border-subtle)', margin: '0 20px' }} />
-          <ByokSettings />
+          <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
+          <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
         </div>
       </div>
     </Show>

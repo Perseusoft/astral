@@ -19,9 +19,29 @@ const SelectionToolbar: Component = () => {
     setTimeout(() => setFeedback(''), 1200);
   }
 
-  function handleMouseUp() {
+  /** Shared guard: is there a real (non-collapsed, ≥3 char) selection inside a floating panel? */
+  function activeSelectionInPanel() {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+    if (!sel || sel.isCollapsed) return null;
+    const selected = sel.toString().trim();
+    if (selected.length < 3) return null;
+    const anchor = sel.anchorNode?.parentElement;
+    const panel = anchor?.closest('.astral-floating-panel');
+    if (!panel) return null;
+    return { sel, selected, panel };
+  }
+
+  function showToolbarFor(selected: string, panel: Element, at: { x: number; y: number }) {
+    const titleEl = panel.querySelector('[style*="font-size"]')?.textContent ?? '';
+    setText(selected);
+    setSourceTitle(titleEl.slice(0, 80));
+    setPos(at);
+    setVisible(true);
+  }
+
+  function handleMouseUp() {
+    const active = activeSelectionInPanel();
+    if (!active) {
       // Delay hide so button clicks can fire first
       setTimeout(() => {
         const sel2 = window.getSelection();
@@ -30,25 +50,18 @@ const SelectionToolbar: Component = () => {
       return;
     }
 
-    const selected = sel.toString().trim();
-    if (selected.length < 3) return;
-
-    // Only show if selection is inside a floating panel
-    const anchor = sel.anchorNode?.parentElement;
-    const panel = anchor?.closest('.astral-floating-panel');
-    if (!panel) return;
-
     // Get position from selection range
-    const range = sel.getRangeAt(0);
+    const range = active.sel.getRangeAt(0);
     const rect = range.getBoundingClientRect();
+    showToolbarFor(active.selected, active.panel, { x: rect.left + rect.width / 2, y: rect.top - 8 });
+  }
 
-    // Get source title from panel header
-    const titleEl = panel.querySelector('[style*="font-size"]')?.textContent ?? '';
-
-    setText(selected);
-    setSourceTitle(titleEl.slice(0, 80));
-    setPos({ x: rect.left + rect.width / 2, y: rect.top - 8 });
-    setVisible(true);
+  /** Right-click on selected text shows our menu instead of the WebView's native one. */
+  function handleContextMenu(e: MouseEvent) {
+    const active = activeSelectionInPanel();
+    if (!active) return; // no selection — let the native menu through elsewhere
+    e.preventDefault();
+    showToolbarFor(active.selected, active.panel, { x: e.clientX, y: e.clientY });
   }
 
   function handleCopy() {
@@ -91,7 +104,11 @@ const SelectionToolbar: Component = () => {
 
   onMount(() => {
     document.addEventListener('mouseup', handleMouseUp);
-    onCleanup(() => document.removeEventListener('mouseup', handleMouseUp));
+    document.addEventListener('contextmenu', handleContextMenu);
+    onCleanup(() => {
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('contextmenu', handleContextMenu);
+    });
   });
 
   return (
@@ -104,10 +121,11 @@ const SelectionToolbar: Component = () => {
           transform: 'translate(-50%, -100%)',
           display: 'flex', "align-items": 'center', gap: '2px',
           padding: '4px 6px',
-          background: 'linear-gradient(135deg, #1a1520 0%, #1e1418 100%)',
+          background: 'var(--panel-bg)',
+          "backdrop-filter": 'var(--panel-blur)',
           border: '1px solid rgba(255,184,77,0.35)',
           "border-radius": '10px',
-          "box-shadow": '0 8px 28px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,122,61,0.1), inset 0 1px 0 rgba(255,184,77,0.08)',
+          "box-shadow": 'var(--shadow-panel), 0 0 0 1px rgba(255,122,61,0.1)',
           "z-index": '9999',
           "user-select": 'none',
           animation: 'popover-up 150ms cubic-bezier(0.22, 1, 0.36, 1)',

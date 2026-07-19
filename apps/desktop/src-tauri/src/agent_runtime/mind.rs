@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use tokio::sync::RwLock;
 use tauri::Emitter;
 use crate::sentinel::SentinelClient;
+use llm_client::{LlmClient, LlmError, Provider};
 use super::MindError;
 
 // ─── Configuration ──────────────────────────────────────────────────────────
@@ -265,6 +266,8 @@ pub struct AstralMind {
     model_override: Arc<RwLock<Option<String>>>,
     /// Conversation history — keeps last N user messages for context
     history: Arc<RwLock<Vec<String>>>,
+    /// BYOK client — reads the OpenRouter key from the OS keychain at call time.
+    llm: LlmClient,
 }
 
 #[allow(dead_code)]
@@ -291,6 +294,7 @@ impl AstralMind {
             auth: Arc::new(RwLock::new(UadpAuth { email: auth_email, ..Default::default() })),
             model_override: Arc::new(RwLock::new(None)),
             history: Arc::new(RwLock::new(Vec::new())),
+            llm: LlmClient::default(),
         }
     }
 
@@ -744,8 +748,10 @@ impl AstralMind {
              Reply ONLY with JSON, no markdown:\n\
              {{\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}}\n\n\
              Rules:\n\
-             - \"query\" = ONLY the topic/subject, lowercase. NEVER include format words (videos, articles, music, photos, posts, news, emails).\n\
+             - \"query\" = ONLY the topic/subject, lowercase. NEVER include format/content-type words — these name WHAT KIND of content, not a topic: videos, articles, music, photos, posts, news, emails, tweets, tweet, messages, chats, shop, shopping, store, products, deals, feed, playlist, playlists, transactions, balance, rides, orders, food, calendar, inbox.\n\
+             - If the user names a content-type word but NO actual subject/entity after it (e.g. 'tweets', 'shop', 'my feed', 'news'), that is a BROWSE request, not a search — ALWAYS use query:'latest'. Only use a real query when a SPECIFIC topic/person/product/artist/place is named.\n\
              - Examples: 'quiero ver videos de macbook pro' → query:'macbook pro' | 'show me news about AI' → query:'AI' | 'busca canciones de bad bunny' → query:'bad bunny'\n\
+             - More browse examples (no specific subject named → query:'latest'): 'que tal tweets' → nova, query:'latest' | 'quiero leer tweets' → nova, query:'latest' | 'y shop' / 'quiero ir de shopping' → market, query:'latest' | 'tweets y shop' → nova+market, query:'latest'.\n\
              - Pick 1-3 services. The service type already handles the format (stream=video, herald=news, lyra=music).\n\
              - conversation=true ONLY for greetings ('hi','hello','hola'), small talk, or questions about Astral itself.\n\
              - IMPORTANT: If the user mentions ANY service data (chat, messages, emails, videos, music, balance, etc.), it is NOT conversation — route to the service.\n\
@@ -754,16 +760,24 @@ impl AstralMind {
              - 'Analyze my spending' → orbit, query:'latest'. 'Financial summary' → orbit, query:'latest'. 'Recent transactions' → orbit, query:'latest'.\n\
              - 'My credit cards' → zinc, query:'latest'. 'Compare my cards' → zinc, query:'latest'. 'My rides' → compass, query:'latest'. 'Order food' → flame, query:'latest'.\n\
              - The user HAS accounts on ALL services. NEVER say 'I don't have access' or 'no data'. Always route to the service.\n\
-             - CRITICAL: When the user wants to BROWSE/VIEW/ANALYZE a service (calendar, inbox, balance, spending, feed, playlist, transactions) without searching for a specific item/person/topic, ALWAYS use query:'latest'.\n\
+             - CRITICAL: When the user wants to BROWSE/VIEW/ANALYZE a service (calendar, inbox, balance, spending, feed, playlist, transactions, tweets, shop) without naming a specific item/person/topic, ALWAYS use query:'latest'.\n\
+             - When multiple services are picked (e.g. 'tweets y shop'), the SAME query string is sent to all of them — so if EITHER side lacks a specific subject, use query:'latest' for the whole request rather than a word that only makes sense for one service.\n\
              - Fix typos. Translate search terms to English if the service is English-only.\n\
-             - Use conversation history for context references.",
+             - HISTORY IS FOR EXPLICIT CONTINUATIONS ONLY. Only reuse a topic/query from a previous message when the CURRENT message clearly refers back to it — 'more of that', 'anything else about it', 'and X too', a bare pronoun ('it', 'that'), or a direct follow-up question about the same named thing.\n\
+             - The new message is its OWN request by default. A new generic browse word ('read', 'news', 'show me', 'what do you have', 'more') with NO topic named is a FRESH browse — use query:'latest', even if the previous turn searched for something specific. Do NOT keep re-searching yesterday's topic just because it's the most recent thing in history.\n\
+             - Example: history says previous message searched 'oil news' with 0 results, then user just says 'read' → treat as a brand-new generic request: query:'latest', NOT 'oil'.",
             catalog, history_block, user_input
         );
 
-        let (response, plan_usage) = self.call_gateway(
+        // Fixed reliable model for routing — independent of the user's chosen
+        // conversational model, which may follow strict-JSON instructions poorly
+        // (e.g. reasoning models or "-latest" alias models).
+        let (response, plan_usage) = self.call_openrouter(
+            super::llm::models::DEFAULT_MODEL,
             "You route user requests to UADP services. Reply with ONLY valid JSON.",
             &prompt,
             None,
+            Some(0.1),
         ).await;
 
         // Parse the JSON response
@@ -1096,8 +1110,10 @@ impl AstralMind {
                 };
 
                 // 1. Search using the manifest's search endpoint (skip for generic "latest" queries)
+                let mut searched_specific = false;
                 if q != "latest" {
                     if let Some(ref search) = svc.search {
+                        searched_specific = true;
                         let url = format!("{}{}?{}={}",
                             base, search.endpoint, search.param,
                             urlencoding::encode(&q));
@@ -1114,22 +1130,27 @@ impl AstralMind {
                     }
                 }
 
-                // 2. Fallback to feed/list endpoints when query is "latest" (generic browse)
-                if q == "latest" {
-                    for ep in &svc.endpoints {
-                        if ep.method != "GET" { continue; }
-                        if ep.path.contains("auth") || ep.path.contains(":id") || ep.path.contains(":cat") { continue; }
-                        if ep.path.contains("search") || ep.path.contains("stream") { continue; }
+                // 2. Feed/list endpoints — for generic "latest" browsing AND as a
+                //    graceful fallback when a specific search found nothing, so the
+                //    user always sees real content instead of an empty answer.
+                for ep in &svc.endpoints {
+                    if ep.method != "GET" { continue; }
+                    if ep.path.contains("auth") || ep.path.contains(":id") || ep.path.contains(":cat") { continue; }
+                    if ep.path.contains("search") || ep.path.contains("stream") { continue; }
 
-                        let url = format!("{}{}", base, ep.path);
-                        tracing::debug!("[mind] → {} feed: {}", svc.id, url);
+                    let url = format!("{}{}", base, ep.path);
+                    tracing::debug!("[mind] → {} feed: {}", svc.id, url);
 
-                        if let Some(d) = fetch(url).await {
-                            let count = Self::count_data_items(&d);
-                            if count > 0 {
-                                tracing::debug!("[mind] → {} ✓ {} items via feed endpoint", svc.id, count);
-                                return (svc, d);
+                    if let Some(mut d) = fetch(url).await {
+                        let count = Self::count_data_items(&d);
+                        if count > 0 {
+                            tracing::debug!("[mind] → {} ✓ {} items via feed endpoint", svc.id, count);
+                            if searched_specific {
+                                // Marker consumed by the data_summary builder so the
+                                // LLM can say "no exact matches — showing latest".
+                                d["_fallback_latest"] = serde_json::json!(true);
                             }
+                            return (svc, d);
                         }
                     }
                 }
@@ -1170,15 +1191,18 @@ impl AstralMind {
             data_summary.push_str(&format!("\n{} ({}):", svc.name, svc.category));
 
             if count > 0 {
-                data_summary.push_str(&format!(" {} items found.", count));
+                // Was this the graceful "no exact matches → latest feed" fallback?
+                if data.get("_fallback_latest").is_some() {
+                    data_summary.push_str(&format!(
+                        " no exact matches for '{}' — showing their latest items instead:", query));
+                } else {
+                    data_summary.push_str(&format!(" {} items found.", count));
+                }
                 if let Some(items) = items_arr {
                     for item in items.iter().take(3) {
                         // Use preview_fields from manifest if available
-                        let title = if let Some(ref search) = svc.search {
-                            if let Some(ref pf) = search.preview_fields {
-                                Self::resolve_jsonpath(item, &pf.title)
-                            } else { None }
-                        } else { None };
+                        let pf = svc.search.as_ref().and_then(|s| s.preview_fields.as_ref());
+                        let title = pf.and_then(|pf| Self::resolve_jsonpath(item, &pf.title));
 
                         // Fallback: try common UADP base fields (label is guaranteed)
                         let title = title
@@ -1192,23 +1216,46 @@ impl AstralMind {
                             data_summary.push_str(&format!("\n  - {}", &title[..title.len().min(100)]));
 
                             // Snippet from preview_fields or fallback
-                            let snippet = if let Some(ref search) = svc.search {
-                                if let Some(ref pf) = search.preview_fields {
-                                    if !pf.snippet.is_empty() {
-                                        Self::resolve_jsonpath(item, &pf.snippet)
-                                    } else { None }
-                                } else { None }
-                            } else { None };
-
+                            let snippet = pf
+                                .filter(|pf| !pf.snippet.is_empty())
+                                .and_then(|pf| Self::resolve_jsonpath(item, &pf.snippet));
                             if let Some(snip) = snippet {
                                 let short = &snip[..snip.len().min(60)];
                                 data_summary.push_str(&format!(" — {}", short));
+                            }
+
+                            // Metadata fields (price, rating, likes…) from the
+                            // manifest's preview_fields.meta — lets the LLM cite
+                            // real amounts/stats instead of guessing.
+                            if let Some(pf) = pf {
+                                let metas: Vec<String> = pf.meta.iter()
+                                    .filter_map(|path| Self::resolve_jsonpath(item, path))
+                                    .filter(|v| !v.is_empty())
+                                    .take(3)
+                                    .collect();
+                                if !metas.is_empty() {
+                                    data_summary.push_str(&format!(" [{}]", metas.join(", ")));
+                                }
                             }
                         }
                     }
                 }
             } else {
-                data_summary.push_str(" no results.");
+                // Zero results — give the LLM the service's real scope so it can
+                // pivot helpfully instead of a flat "nothing found".
+                data_summary.push_str(&format!(" no matches for '{}'.", query));
+                if !svc.content_taxonomy.is_empty() {
+                    data_summary.push_str(&format!(" This service covers: {}.",
+                        svc.content_taxonomy.join(", ")));
+                }
+                let featured_titles: Vec<String> = svc.featured.iter()
+                    .filter_map(|f| f.get("label").or_else(|| f.get("title")).and_then(|v| v.as_str()).map(String::from))
+                    .take(3)
+                    .collect();
+                if !featured_titles.is_empty() {
+                    data_summary.push_str(&format!(" Featured right now: {}.",
+                        featured_titles.join("; ")));
+                }
             }
         }
 
@@ -1235,6 +1282,10 @@ impl AstralMind {
              (mention titles, channel names, amounts, etc.). The data is already shown in visual panels, \
              so don't list everything — highlight 2-3 interesting finds and suggest what else you could search. \
              Use conversation context to make relevant suggestions (e.g. if they mentioned buying, suggest prices). \
+             If a service shows 'showing their latest items instead', mention there were no exact matches but \
+             present those latest items naturally. If a service has no matches at all, don't dwell on the miss — \
+             pivot in the SAME sentence to what that service covers or its featured items, and offer ONE concrete \
+             alternative search. Never say 'I don't have access' or blame the data. \
              Keep it to 2-3 sentences. Respond in the same language the user used.",
             user_input, history_block, data_summary
         );
@@ -1332,70 +1383,62 @@ impl AstralMind {
         text
     }
 
-    /// Call the Astral Gateway's LLM proxy — ALL LLM calls go through here.
-    /// No API keys on the client. Gateway handles provider routing + key management.
+    /// Call OpenRouter with the user's chosen conversational model (Settings → picker).
+    /// The key comes from the OS keychain via the BYOK store, the same one
+    /// `byok_llm_complete` reads from. No env vars, no gateway hop.
     /// Returns (response_text, usage_json).
     async fn call_gateway(&self, system: &str, user_msg: &str, tools: Option<serde_json::Value>) -> (String, Option<serde_json::Value>) {
-        let gateway_url = std::env::var("ASTRAL_GATEWAY_URL")
-            .unwrap_or_else(|_| "https://astral-gateway.perseusoft.tech".into());
+        let model = self.model_override.read().await.clone()
+            .unwrap_or_else(|| super::llm::models::DEFAULT_MODEL.to_string());
+        // No temperature override — let the conversational model's default
+        // sampling apply, so replies don't feel robotic/repetitive.
+        self.call_openrouter(&model, system, user_msg, tools, None).await
+    }
 
+    /// Call OpenRouter with an explicit model — used for routing/classification
+    /// steps that need strict JSON output, independent of whatever conversational
+    /// model the user picked (which may be a weaker or "-latest" alias model).
+    /// `temperature`: pass a low value (e.g. 0.1) for classification/routing
+    /// calls that need consistent, repeatable output; `None` for conversational replies.
+    async fn call_openrouter(&self, model: &str, system: &str, user_msg: &str, tools: Option<serde_json::Value>, temperature: Option<f32>) -> (String, Option<serde_json::Value>) {
         let mut body = serde_json::json!({
-            "system": system,
-            "user": user_msg,
-            "max_tokens": 300
+            "model": model,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user_msg }
+            ],
+            "max_tokens": 300,
+            // Guarantees OpenRouter includes the real per-request dollar cost
+            // in usage.cost regardless of account-level defaults.
+            "usage": { "include": true }
         });
+
+        if let Some(temp) = temperature {
+            body["temperature"] = serde_json::json!(temp);
+        }
 
         if let Some(t) = tools {
             body["tools"] = t;
         }
 
-        tracing::info!("[mind] → gateway LLM: {}...", &user_msg[..user_msg.len().min(80)]);
+        tracing::info!("[mind] → openrouter ({}): {}...", model, &user_msg[..user_msg.len().min(80)]);
 
-        // HMAC challenge: sign current timestamp with the shared secret.
-        // The signature expires in 30s so capturing it in DevTools is useless.
-        let gateway_sig = {
-            let key = std::env::var("GATEWAY_API_KEY").unwrap_or_default();
-            if key.is_empty() {
-                String::new()
-            } else {
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH).unwrap().as_millis().to_string();
-                let hmac_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
-                let sig = ring::hmac::sign(&hmac_key, ts.as_bytes());
-                let hex: String = sig.as_ref().iter().map(|b| format!("{:02x}", b)).collect();
-                format!("{}.{}", ts, hex)
-            }
-        };
-
-        match self.http.post(format!("{}/v1/llm", gateway_url))
-            .header("content-type", "application/json")
-            .header("x-gateway-sig", &gateway_sig)
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(20))
-            .send().await
-        {
-            Ok(resp) => {
-                let text = resp.text().await.unwrap_or_default();
-                let raw: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-
-                if let Some(err) = raw["error"].as_str() {
-                    tracing::error!("[mind] gateway error: {}", err);
-                    return ("Something went wrong. Please try again.".to_string(), None);
-                }
-
-                let content = raw["content"].as_str().unwrap_or("").to_string();
-                let model = raw["model"].as_str().unwrap_or("unknown").to_string();
-                let provider = raw["provider"].as_str().unwrap_or("unknown").to_string();
+        match self.llm.complete(Provider::OpenRouter, body).await {
+            Ok(raw) => {
+                let content = raw["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+                let returned_model = raw["model"].as_str().unwrap_or(model).to_string();
+                let provider = returned_model.split('/').next().unwrap_or("openrouter").to_string();
 
                 let usage = raw.get("usage").map(|u| {
                     let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
                     let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
                     let total = u["total_tokens"].as_u64().unwrap_or(input_tokens + output_tokens);
-                    let cost = u["cost_usd"].as_f64().unwrap_or(0.0);
+                    // OpenRouter reports the real per-request dollar cost in usage.cost.
+                    let cost = u["cost"].as_f64().unwrap_or(0.0);
 
                     tracing::info!(
                         "[mind] ← {} ({}): {} in + {} out = {} tokens (${:.6})",
-                        provider, model, input_tokens, output_tokens, total, cost
+                        provider, returned_model, input_tokens, output_tokens, total, cost
                     );
 
                     serde_json::json!({
@@ -1403,7 +1446,7 @@ impl AstralMind {
                         "completion_tokens": output_tokens,
                         "total_tokens": total,
                         "cost_usd": cost,
-                        "model": model
+                        "model": returned_model
                     })
                 });
 
@@ -1413,9 +1456,13 @@ impl AstralMind {
 
                 (content, usage)
             }
+            Err(LlmError::MissingKey(provider)) => {
+                tracing::error!("[mind] no BYOK key stored for '{}'", provider);
+                ("Add your OpenRouter API key in Settings → API Keys to start chatting.".to_string(), None)
+            }
             Err(e) => {
-                tracing::error!("[mind] gateway request failed: {}", e);
-                ("Could not reach the gateway. Please check your connection.".to_string(), None)
+                tracing::error!("[mind] openrouter request failed: {}", e);
+                ("Could not reach OpenRouter. Please check your connection.".to_string(), None)
             }
         }
     }
@@ -1523,10 +1570,12 @@ impl AstralMind {
              Reply with ONLY the search keywords. No explanation.",
             history_block, input
         );
-        let (result, _) = self.call_gateway(
+        let (result, _) = self.call_openrouter(
+            super::llm::models::DEFAULT_MODEL,
             "You extract search queries. Reply with ONLY the keywords, nothing else.",
             &prompt,
             None,
+            Some(0.1),
         ).await;
         let cleaned = result.trim().trim_matches('"').trim_matches('`').to_string();
         if !cleaned.is_empty() && cleaned.len() < 50 {
@@ -1755,6 +1804,11 @@ impl AstralMind {
 
     pub async fn set_model(&self, model: String) {
         *self.model_override.write().await = Some(model);
+    }
+
+    /// Reset to the default model (used by the "Auto" option in the picker).
+    pub async fn clear_model(&self) {
+        *self.model_override.write().await = None;
     }
 
     pub async fn model(&self) -> String {

@@ -3,6 +3,7 @@ import { selectionStore, actionBarHidden } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { dataStore } from '../../store/data';
 import { runAgentAction, type AgentAction } from '../../lib/agent-action';
+import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 
 /**
  * Floating action bar that appears over the canvas when the user has
@@ -98,7 +99,7 @@ const CanvasActionBar: Component = () => {
                const noteId = notesStore.addNote(doc, { title: `Research: ${sources.length} sources`, sourceTitle: 'Multi-source' });
                dataStore.spawnNotePanel(noteId, `Research: ${sources.length} sources`, doc);
                selectionStore.clear();
-               import('../../App').then(m => { if (!m.workspaceOpen()) m.setWorkspaceOpen(true); });
+               if (!workspaceOpen()) setWorkspaceOpen(true);
              }} />
 
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />

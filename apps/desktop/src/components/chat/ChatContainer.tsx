@@ -60,7 +60,7 @@ const ChatContainer: Component = () => {
 
     // Listen for errors
     const unlisten4 = await listen<string>('agent:error', (e) => {
-      chatStore.addMessage('assistant', `⚠ Error: ${e.payload}`);
+      chatStore.addMessage('assistant', `Error: ${e.payload}`);
       setStreaming(false);
       setStreamBuffer('');
       setStreamMsgId(null);
@@ -85,7 +85,7 @@ const ChatContainer: Component = () => {
       await agentSendText(content);
     } catch (e) {
       const errMsg = String(e);
-      chatStore.updateMessage(placeholderId, `⚠ ${errMsg}`);
+      chatStore.updateMessage(placeholderId, `Error: ${errMsg}`);
       setStreaming(false);
       setStreamMsgId(null);
     }
