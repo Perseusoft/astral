@@ -100,7 +100,7 @@ impl ActionExecutor {
                 // Build URL from service base + endpoint path
                 let endpoint = action.action_name.clone();
                 let base = service_base_url(&service_id, port);
-                let url = format!("{}{}", base, &endpoint);
+                let url = format!("{}{}", base, endpoint);
 
                 // Get method from params or default to GET
                 let method = action.params.get("method")
