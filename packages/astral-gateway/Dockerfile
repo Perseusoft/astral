@@ -17,6 +17,12 @@ COPY packages/uadp-core/ packages/uadp-core/
 COPY packages/astral-gateway/package.json packages/astral-gateway/
 COPY packages/astral-gateway/src/ packages/astral-gateway/src/
 
+# Install uadp-core's own deps (zod). `bun install` in the gateway links
+# ../uadp-core by path but does NOT install its dependencies, so importing
+# uadp-core failed at runtime with "Unexpected while resolving package 'zod'".
+WORKDIR /app/packages/uadp-core
+RUN bun install --production
+
 # Patch workspace:* to relative path for Docker (bun can't resolve pnpm workspaces)
 WORKDIR /app/packages/astral-gateway
 RUN sed -i 's|"workspace:\*"|"file:../uadp-core"|g' package.json && bun install --production
