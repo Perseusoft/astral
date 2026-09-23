@@ -105,13 +105,17 @@ docker run -d \
   -p 127.0.0.1:39172:39172 \
   astral-playground
 
-docker run -d \
-  --name astral-sentinel \
-  --restart unless-stopped \
-  --env-file "$ROOT_DIR/packages/astral-sentinel/.env" \
-  -e SENTINEL_PORT=4009 \
-  -p 127.0.0.1:4009:4009 \
-  astral-sentinel
+# Sentinel is the one service started via compose rather than `docker run`.
+# It now depends on the astral-postgres service defined in the same compose
+# file, and a bare `docker run` cannot express "wait until the database
+# healthcheck passes" — src/db/index.ts connects at import time, so starting
+# early is a crash-loop. Compose brings up Postgres, waits for pg_isready,
+# then starts Sentinel. The `migrate` profile is not named here, so the
+# migration runner stays opt-in and does not start.
+# Note: compose builds and tags its own sentinel image from the `runtime`
+# target; the image built in step [5/5] is kept for manual `docker run` use.
+docker compose -f "$ROOT_DIR/packages/astral-sentinel/docker-compose.yml" \
+  up -d astral-postgres astral-sentinel
 
 # ─── Verify ──────────────────────────────────────────────────────────────
 sleep 4
@@ -144,5 +148,9 @@ echo ""
 echo "If astral-sentinel is DOWN, check: docker logs astral-sentinel"
 echo "It refuses to start without a valid JWT_SECRET (>=32 chars, not the"
 echo "placeholder) and a DATABASE_URL in packages/astral-sentinel/.env."
+echo "Postgres runs as astral-postgres in the sentinel compose file and needs"
+echo "POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD in that same .env."
 echo ""
-echo "To stop:  docker rm -f astral-landing astral-gateway astral-playground astral-sentinel"
+echo "To stop:  docker rm -f astral-landing astral-gateway astral-playground"
+echo "          docker compose -f packages/astral-sentinel/docker-compose.yml down"
+echo "          (add -v to that last one only to destroy the Postgres volume)"

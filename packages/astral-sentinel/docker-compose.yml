@@ -1,4 +1,51 @@
+# astral-sentinel stack.
+#
+# Postgres lives HERE, inside this compose file, rather than as an external
+# managed instance. The external database the project was originally pointed
+# at is unreachable, so Sentinel owns its own database and the deploy pipeline
+# needs nothing provisioned outside this file. `astral-postgres` publishes no
+# port at all: Sentinel reaches it over the compose network by service name
+# (`astral-postgres:5432`), so it needs to be reachable neither from the public
+# internet nor from the host. Data lives in the named volume below and survives
+# `docker compose down` (use `down -v` only when you mean to destroy it).
+#
+# Migrations are NOT part of `up`. `astral-sentinel-migrate` sits behind the
+# opt-in `migrate` profile and must be invoked explicitly — see the comment on
+# that service.
 services:
+  astral-postgres:
+    image: postgres:16-alpine
+    container_name: astral-postgres
+    restart: unless-stopped
+    # No `ports:` key on purpose. Every other port in this repo is bound to
+    # 127.0.0.1 to keep it off the public internet; this one goes one step
+    # further and is not published at all. Adding "5432:5432" here would bind
+    # 0.0.0.0 and put the auth database on the internet.
+    environment:
+      # Sourced from .env — never hardcode credentials in this file.
+      # `:?` (no default) makes compose abort with an error when the value is
+      # missing, instead of silently initialising the cluster with an empty or
+      # guessable password.
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set in packages/astral-sentinel/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in packages/astral-sentinel/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in packages/astral-sentinel/.env}
+    volumes:
+      - astral-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Gate for the `service_healthy` conditions below. `pg_isready` returns 0
+      # only once the postmaster accepts connections, which is what Sentinel
+      # needs — the image's entrypoint briefly starts a local-only server
+      # during first-run initdb, so `-h 127.0.0.1` avoids a false "ready".
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
   astral-sentinel:
     build:
       context: ../../
@@ -16,6 +63,12 @@ services:
       - SENTINEL_PORT=4009
     restart: unless-stopped
     container_name: astral-sentinel
+    depends_on:
+      astral-postgres:
+        # src/db/index.ts opens the connection pool at import time, so a
+        # started-but-not-yet-accepting Postgres means a crash-loop. Wait for
+        # the healthcheck, not just for the container to exist.
+        condition: service_healthy
 
   # One-off migration runner. Guarded by a compose profile so it NEVER starts
   # with a plain `docker compose up` — concurrent restarts racing drizzle-kit
@@ -32,3 +85,11 @@ services:
     env_file:
       - .env
     restart: "no"
+    depends_on:
+      astral-postgres:
+        # drizzle-kit connects immediately too; same reasoning as above.
+        condition: service_healthy
+
+volumes:
+  # Named so the data outlives `docker compose down` and image rebuilds.
+  astral-postgres-data:
