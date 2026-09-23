@@ -13,9 +13,19 @@ if (isNaN(temperature)) throw new Error("GATEWAY_LLM_TEMPERATURE must be a numbe
 const maxTokens = parseInt(process.env.GATEWAY_LLM_MAX_TOKENS ?? "2000", 10);
 if (isNaN(maxTokens)) throw new Error("GATEWAY_LLM_MAX_TOKENS must be a number");
 
+// Published in this package's own .env.example and in repo docs as the
+// example value. It is long enough (49 chars) to pass a length-only check,
+// so it must be explicitly denylisted — anyone can read it and forge JWTs.
+const PLACEHOLDER_JWT_SECRET = "dev-secret-change-in-production-minimum-32-chars!!";
+
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret || jwtSecret.length < 32) {
   throw new Error("JWT_SECRET must be set and be at least 32 characters");
+}
+if (jwtSecret === PLACEHOLDER_JWT_SECRET) {
+  throw new Error(
+    "JWT_SECRET is set to the published placeholder value from .env.example. Generate a real secret: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\""
+  );
 }
 
 /** Ordered list of LLM providers. First one is tried first. */

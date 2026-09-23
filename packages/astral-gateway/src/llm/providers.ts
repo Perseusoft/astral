@@ -555,7 +555,11 @@ export async function callChatCompletion(
 
   const defaultTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
-  const candidates = resolvedForce
+  // A forced provider still has to respect its own cooldown — if it's
+  // cooling, fall through to the rest of the chain instead of restricting
+  // to (and erroring on) the single forced provider.
+  const forcedIsCooling = resolvedForce ? isInCooldown(resolvedForce) : false;
+  const candidates = resolvedForce && !forcedIsCooling
     ? chain.filter((p) => p.id === resolvedForce)
     : chain;
 
@@ -569,7 +573,7 @@ export async function callChatCompletion(
   let lastError: Error | null = null;
 
   for (const provider of candidates) {
-    if (isInCooldown(provider.id) && !opts.forceProvider) continue;
+    if (isInCooldown(provider.id)) continue;
 
     const timeoutMs =
       provider.id === "ollama" ? Math.max(defaultTimeout, 90_000) : defaultTimeout;
@@ -647,14 +651,18 @@ export async function callChatCompletionStream(
 
   const defaultStreamTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
-  const candidates = resolvedForce
+  // A forced provider still has to respect its own cooldown — if it's
+  // cooling, fall through to the rest of the chain instead of restricting
+  // to (and erroring on) the single forced provider.
+  const forcedIsCooling = resolvedForce ? isInCooldown(resolvedForce) : false;
+  const candidates = resolvedForce && !forcedIsCooling
     ? chain.filter((p) => p.id === resolvedForce)
     : chain;
 
   let lastError: Error | null = null;
 
   for (const provider of candidates) {
-    if (isInCooldown(provider.id) && !resolvedForce) continue;
+    if (isInCooldown(provider.id)) continue;
 
     const timeoutMs =
       provider.id === "ollama"

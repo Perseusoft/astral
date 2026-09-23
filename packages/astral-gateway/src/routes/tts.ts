@@ -8,6 +8,7 @@
 import { Elysia, t } from "elysia";
 import { synthesizeEdgeTTS, EDGE_VOICES, DEFAULT_VOICE } from "../llm/edge-tts.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
+import { chatRateLimit } from "../middleware/rate-limit.js";
 
 const ttsBody = t.Object({
   text: t.String({ minLength: 1, maxLength: 8000 }),
@@ -17,6 +18,8 @@ const ttsBody = t.Object({
 });
 
 export const ttsRoutes = new Elysia({ prefix: "/v1" })
+  .use(chatRateLimit)
+
   // ─── List available neural voices ──────────────────────────────
   .get("/tts/voices", () => ({
     voices: Object.entries(EDGE_VOICES).map(([id, meta]) => ({ id, ...meta })),

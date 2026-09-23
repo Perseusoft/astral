@@ -138,11 +138,23 @@ Hard rules in REAL mode:
       };
     }
 
-    // Execute all tool calls for this iteration in parallel
-    const toolCalls = choice.message.tool_calls;
+    // Execute all tool calls for this iteration in parallel, capped to
+    // avoid unbounded fan-out (each call can trigger a paid web search
+    // and/or LLM completion downstream).
+    const MAX_TOOL_CALLS_PER_ITERATION = 3;
+    const allToolCalls = choice.message.tool_calls;
+    const toolCalls = allToolCalls.slice(0, MAX_TOOL_CALLS_PER_ITERATION);
+    if (allToolCalls.length > MAX_TOOL_CALLS_PER_ITERATION) {
+      console.warn(
+        `[agent] ${allToolCalls.length} tool calls requested, capping to ${MAX_TOOL_CALLS_PER_ITERATION}`
+      );
+    }
 
-    // Add assistant message with tool calls to conversation first
-    conversation.push(choice.message);
+    // Add assistant message with tool calls to conversation first. Trim
+    // tool_calls to the capped set so every tool_call_id below has a
+    // matching "tool" response message (required by the OpenAI-compatible
+    // contract most providers enforce).
+    conversation.push({ ...choice.message, tool_calls: toolCalls });
 
     // Run all tool calls concurrently
     const toolResults = await Promise.all(

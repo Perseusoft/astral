@@ -24,6 +24,7 @@ if (typeof timer === "object" && "unref" in timer) timer.unref();
  * Authenticated users: 30 req/min, anonymous: 5 req/min.
  */
 export const chatRateLimit = new Elysia({ name: "chat-rate-limit" }).onBeforeHandle(
+  { as: "global" },
   ({ set, request, auth }: { set: any; request: Request; auth?: GatewayAuth }) => {
     const url = new URL(request.url);
     // Use the LAST entry of x-forwarded-for (the closest proxy) to prevent
