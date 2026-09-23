@@ -34,7 +34,16 @@ export interface LlmResponse {
   raw_blocks?: any[];
 }
 
-/** Rough pricing table ($/M tokens). Unknowns fall back to 0. */
+/**
+ * Rough pricing table ($/M tokens). Unknowns fall back to 0.
+ *
+ * NOTE: this is DISPLAY ONLY — it populates `usage.cost_usd` in the /v1/llm
+ * response for the client's benefit. It is NOT the budget accounting. Real
+ * spend is recorded inside callChatCompletion() (see metering/meter.ts
+ * recordLlmCost), which prefers the provider's own reported `usage.cost` and
+ * otherwise falls back to a deliberately-high blended rate. Do not "fix" the
+ * ceiling by editing this table; edit GATEWAY_FALLBACK_COST_PER_MTOK.
+ */
 const PRICING: Record<string, [number, number]> = {
   // Gemini free tier — nominal 0 cost
   "gemini-2.0-flash": [0, 0],
@@ -55,6 +64,15 @@ function computeCost(model: string, input: number, output: number): number {
   return (input * inR + output * outR) / 1_000_000;
 }
 
+/**
+ * Shared completion helper. Used by /v1/llm (the desktop's free-tier path),
+ * the `visualize` tool's chart-extraction call and /v1/agent/chart-modify.
+ *
+ * Every one of those goes through callChatCompletion below, which is where
+ * the ceiling check and the real-cost recording live — so /v1/llm spend lands
+ * in the same monthly total as the agent loop, and a request that makes
+ * several calls here pays for all of them.
+ */
 export async function llmComplete(req: LlmRequest): Promise<LlmResponse> {
   const { raw, provider, model } = await callChatCompletion(
     config.providers,

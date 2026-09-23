@@ -89,13 +89,23 @@ docker run -d \
   -p 127.0.0.1:58420:58420 \
   astral-landing
 
+# The astral-gateway-metering volume holds the spend ledger (monthly total +
+# per-device counters). Without it the SQLite file sits in the container's
+# writable layer and is destroyed on every redeploy, resetting the month's
+# spend to zero and making GATEWAY_MONTHLY_BUDGET_USD defeatable by
+# redeploying. The mount covers the DIRECTORY because SQLite runs in WAL mode
+# and keeps -wal/-shm sidecar files next to the database. Same volume name and
+# same path as packages/astral-gateway/docker-compose.yml, so both deployment
+# paths share one ledger. `-e` overrides any GATEWAY_METERING_DB in .env.
 docker run -d \
   --name astral-gateway \
   --restart unless-stopped \
   --env-file "$ROOT_DIR/packages/astral-gateway/.env" \
   -e GATEWAY_PORT=47893 \
+  -e GATEWAY_METERING_DB=/var/lib/astral-gateway/metering.sqlite \
   -p 127.0.0.1:47893:47893 \
   --add-host=host.docker.internal:host-gateway \
+  -v astral-gateway-metering:/var/lib/astral-gateway \
   -v "${PW_CACHE}:/root/.cache/ms-playwright:ro" \
   astral-gateway
 
@@ -150,6 +160,10 @@ echo "It refuses to start without a valid JWT_SECRET (>=32 chars, not the"
 echo "placeholder) and a DATABASE_URL in packages/astral-sentinel/.env."
 echo "Postgres runs as astral-postgres in the sentinel compose file and needs"
 echo "POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD in that same .env."
+echo ""
+echo "The gateway's spend ledger lives in the named volume astral-gateway-metering"
+echo "and survives container removal. Delete it only to wipe the month's spend:"
+echo "          docker volume rm astral-gateway-metering"
 echo ""
 echo "To stop:  docker rm -f astral-landing astral-gateway astral-playground"
 echo "          docker compose -f packages/astral-sentinel/docker-compose.yml down"

@@ -1,6 +1,7 @@
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "../middleware/auth.js";
 import { chatRateLimit } from "../middleware/rate-limit.js";
+import { quotaGuard } from "../middleware/quota.js";
 import { topicFilter } from "../middleware/topic-filter.js";
 import { agentChat } from "../agent/agent.js";
 import { chatCompletion, chatCompletionStream } from "../llm/proxy.js";
@@ -132,6 +133,10 @@ function formatSources(items: { id: string; title: string; body: string; source?
 export const chatRoutes = new Elysia({ prefix: "/v1" })
   .use(authMiddleware)
   .use(chatRateLimit)
+  // Must come AFTER authMiddleware so `auth` is populated — the quota guard
+  // reads it to decide whether this is a free-tier request. 429 (rate limit)
+  // is cheaper to answer than 402 (quota), so it stays first.
+  .use(quotaGuard)
   .use(topicFilter)
 
   // ─── Public provider list (aliased ids only, no internal names) ──

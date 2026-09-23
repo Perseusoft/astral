@@ -9,6 +9,7 @@ import { Elysia, t } from "elysia";
 import { synthesizeEdgeTTS, EDGE_VOICES, DEFAULT_VOICE } from "../llm/edge-tts.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
 import { chatRateLimit } from "../middleware/rate-limit.js";
+import { quotaGuard } from "../middleware/quota.js";
 
 const ttsBody = t.Object({
   text: t.String({ minLength: 1, maxLength: 8000 }),
@@ -19,6 +20,11 @@ const ttsBody = t.Object({
 
 export const ttsRoutes = new Elysia({ prefix: "/v1" })
   .use(chatRateLimit)
+  // TTS spends the operator's bandwidth and Edge quota, and it is trivially
+  // scriptable, so it consumes the same per-device daily allowance as chat.
+  // No LLM call happens here, so the admission reservation is refunded at
+  // settle and TTS contributes nothing to the month's dollar total.
+  .use(quotaGuard)
 
   // ─── List available neural voices ──────────────────────────────
   .get("/tts/voices", () => ({

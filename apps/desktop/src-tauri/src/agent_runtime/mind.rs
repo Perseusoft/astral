@@ -12,6 +12,16 @@ use crate::sentinel::SentinelClient;
 use llm_client::{LlmClient, LlmError, Provider};
 use super::MindError;
 
+// ─── Astral gateway (free metered tier) ─────────────────────────────────────
+
+/// Public production gateway, used when `ASTRAL_GATEWAY_URL` is not set.
+/// Not a secret — a public service endpoint, same pattern as the sentinel URL.
+const DEFAULT_GATEWAY_URL: &str = "https://astral-gateway.perseusoft.tech";
+
+/// Per-installation metering header. The value is a random UUID v4 from
+/// `crate::device` — never a hardware identifier.
+const DEVICE_ID_HEADER: &str = "X-Astral-Device-Id";
+
 // ─── Configuration ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -1292,7 +1302,7 @@ impl AstralMind {
 
         // Call LLM with usage tracking
         let persona = self.build_persona().await;
-        let (llm_response, usage) = self.call_gateway(&persona, &summary_prompt, None).await;
+        let (llm_response, usage) = self.call_byok_openrouter(&persona, &summary_prompt, None).await;
 
         let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
         let services_called: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
@@ -1376,18 +1386,23 @@ impl AstralMind {
         )
     }
 
-    /// Call LLM with Astral persona via gateway.
+    /// Call the LLM with the Astral persona (BYOK OpenRouter, or the Astral
+    /// gateway's free tier when the user has no key stored).
     async fn call_llm_with_persona(&self, prompt: &str) -> String {
         let persona = self.build_persona().await;
-        let (text, _usage) = self.call_gateway(&persona, prompt, None).await;
+        let (text, _usage) = self.call_byok_openrouter(&persona, prompt, None).await;
         text
     }
 
-    /// Call OpenRouter with the user's chosen conversational model (Settings → picker).
-    /// The key comes from the OS keychain via the BYOK store, the same one
-    /// `byok_llm_complete` reads from. No env vars, no gateway hop.
+    /// Call OpenRouter **directly** with the user's chosen conversational model
+    /// (Settings → picker), using their own BYOK key from the OS keychain — the
+    /// same one `byok_llm_complete` reads. No env vars and no Astral gateway hop.
+    ///
+    /// When no key is stored, `call_openrouter` transparently falls back to the
+    /// Astral gateway's free metered tier (see `call_astral_gateway`).
+    ///
     /// Returns (response_text, usage_json).
-    async fn call_gateway(&self, system: &str, user_msg: &str, tools: Option<serde_json::Value>) -> (String, Option<serde_json::Value>) {
+    async fn call_byok_openrouter(&self, system: &str, user_msg: &str, tools: Option<serde_json::Value>) -> (String, Option<serde_json::Value>) {
         let model = self.model_override.read().await.clone()
             .unwrap_or_else(|| super::llm::models::DEFAULT_MODEL.to_string());
         // No temperature override — let the conversational model's default
@@ -1401,6 +1416,10 @@ impl AstralMind {
     /// `temperature`: pass a low value (e.g. 0.1) for classification/routing
     /// calls that need consistent, repeatable output; `None` for conversational replies.
     async fn call_openrouter(&self, model: &str, system: &str, user_msg: &str, tools: Option<serde_json::Value>, temperature: Option<f32>) -> (String, Option<serde_json::Value>) {
+        // Kept before `tools` is moved into the body so the free-tier fallback
+        // can forward the exact same tool definitions to the gateway.
+        let tools_for_fallback = tools.clone();
+
         let mut body = serde_json::json!({
             "model": model,
             "messages": [
@@ -1457,8 +1476,15 @@ impl AstralMind {
                 (content, usage)
             }
             Err(LlmError::MissingKey(provider)) => {
-                tracing::error!("[mind] no BYOK key stored for '{}'", provider);
-                ("Add your OpenRouter API key in Settings → API Keys to start chatting.".to_string(), None)
+                // No BYOK key stored — fall back to Astral's free metered tier
+                // through the operator's gateway. The user can still chat; the
+                // gateway answers 402 once their allowance is spent.
+                tracing::info!(
+                    "[mind] no BYOK key stored for '{}' — falling back to the Astral gateway free tier",
+                    provider
+                );
+                self.call_astral_gateway(system, user_msg, tools_for_fallback, temperature)
+                    .await
             }
             Err(e) => {
                 tracing::error!("[mind] openrouter request failed: {}", e);
@@ -1466,6 +1492,202 @@ impl AstralMind {
             }
         }
     }
+
+    // ── Astral gateway (free metered tier) ──────────────────────────────
+
+    /// Call Astral's own gateway — the free, operator-funded tier used when
+    /// the user has not supplied their own provider key.
+    ///
+    /// `POST {ASTRAL_GATEWAY_URL}/v1/llm` with an `X-Astral-Device-Id` header
+    /// so the gateway can meter the allowance per installation. The body
+    /// matches `llmBody` in `packages/astral-gateway/src/routes/llm.ts`.
+    ///
+    /// `/v1/llm` — not `/v1/chat` — because it is a raw completion proxy that
+    /// preserves the caller's prompt contract: `system` and `user` stay
+    /// separate fields and the reply is the model's own text. `/v1/chat` is the
+    /// agentic endpoint; it prepends its own system prompt, drops any system
+    /// role and runs a tool loop, so callers like `ask_llm_for_plan` that
+    /// demand strict JSON would get conversational prose back and fail to
+    /// parse it.
+    ///
+    /// `model` is deliberately omitted: the user has no key, so the gateway
+    /// picks from its own provider chain.
+    ///
+    /// Returns (response_text, usage_json) exactly like the BYOK path, and
+    /// never returns an empty string.
+    async fn call_astral_gateway(
+        &self,
+        system: &str,
+        user_msg: &str,
+        tools: Option<serde_json::Value>,
+        temperature: Option<f32>,
+    ) -> (String, Option<serde_json::Value>) {
+        let url = format!("{}/v1/llm", Self::gateway_base_url());
+
+        let mut body = serde_json::json!({
+            "system": system,
+            "user": user_msg,
+        });
+
+        if let Some(temp) = temperature {
+            body["temperature"] = serde_json::json!(temp);
+        }
+
+        if let Some(t) = tools {
+            body["tools"] = t;
+        }
+
+        // `chars().take()` rather than byte slicing: a user message can end
+        // mid-codepoint at byte 80 and slicing there would panic.
+        tracing::info!(
+            "[mind] → astral gateway /v1/llm: {}...",
+            user_msg.chars().take(80).collect::<String>()
+        );
+
+        let mut request = self
+            .http
+            .post(&url)
+            .header(DEVICE_ID_HEADER, crate::device::device_id());
+
+        // Cost-bearing route: attach the HMAC challenge when the operator has
+        // configured GATEWAY_API_KEY. Same signing logic the `gateway_sign`
+        // command hands the frontend, called in-process so the key never
+        // leaves Rust. No key -> no header, which the gateway treats as a
+        // no-op (see middleware/gateway-sig.ts).
+        if let Some(signature) = crate::commands::gateway::sign() {
+            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
+        }
+
+        let response = request.json(&body).send().await;
+
+        let response = match response {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!("[mind] astral gateway unreachable: {}", e);
+                return (Self::GATEWAY_UNREACHABLE_MSG.to_string(), None);
+            }
+        };
+
+        let status = response.status().as_u16();
+
+        // 402 — the free allowance is spent. Distinct from 429: waiting does
+        // not help, the user needs their own key (or a new allowance window).
+        if status == 402 {
+            let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+            tracing::warn!(
+                "[mind] astral gateway quota exhausted (scope: {})",
+                payload["scope"].as_str().unwrap_or("unknown")
+            );
+            return (Self::quota_exhausted_message(&payload), None);
+        }
+
+        // 429 — the rate limiter. Transient: retrying shortly works.
+        if status == 429 {
+            tracing::warn!("[mind] astral gateway rate-limited");
+            return (Self::RATE_LIMITED_MSG.to_string(), None);
+        }
+
+        if !(200..300).contains(&status) {
+            let detail = response.text().await.unwrap_or_default();
+            tracing::error!(
+                "[mind] astral gateway HTTP {}: {}",
+                status,
+                detail.chars().take(200).collect::<String>()
+            );
+            return (Self::GATEWAY_UNREACHABLE_MSG.to_string(), None);
+        }
+
+        let raw = match response.json::<serde_json::Value>().await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("[mind] astral gateway sent an unreadable body: {}", e);
+                return (Self::GATEWAY_UNREACHABLE_MSG.to_string(), None);
+            }
+        };
+
+        let content = raw["content"].as_str().unwrap_or("").to_string();
+        let model = raw["model"].as_str().unwrap_or("astral-gateway").to_string();
+
+        let usage = raw.get("usage").map(|u| {
+            let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
+            let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
+            let total = u["total_tokens"]
+                .as_u64()
+                .unwrap_or(input_tokens + output_tokens);
+
+            tracing::info!(
+                "[mind] ← astral gateway ({}): {} in + {} out = {} tokens (free tier)",
+                model, input_tokens, output_tokens, total
+            );
+
+            serde_json::json!({
+                "prompt_tokens": input_tokens,
+                "completion_tokens": output_tokens,
+                "total_tokens": total,
+                // The free tier is funded by the operator — no user-visible cost.
+                "cost_usd": 0.0,
+                "model": model,
+                "tier": "astral_free",
+            })
+        });
+
+        if content.trim().is_empty() {
+            return (Self::GATEWAY_EMPTY_MSG.to_string(), usage);
+        }
+
+        (content, usage)
+    }
+
+    /// Base URL of the Astral gateway.
+    ///
+    /// Single source of truth: `ASTRAL_GATEWAY_URL` (documented in
+    /// `apps/desktop/src-tauri/.env.example`), falling back to the public
+    /// production deployment when unset.
+    fn gateway_base_url() -> String {
+        std::env::var("ASTRAL_GATEWAY_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string())
+    }
+
+    /// Shown when the gateway answers 402 `quota_exhausted`.
+    ///
+    /// The gateway's own `message` is preferred so the wording lives in one
+    /// place; the BYOK hint is appended only when the gateway asked for it
+    /// (`byok_hint`) and hasn't already said it itself.
+    fn quota_exhausted_message(payload: &serde_json::Value) -> String {
+        let base = payload["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or(Self::QUOTA_EXHAUSTED_FALLBACK);
+
+        let wants_hint = payload["byok_hint"].as_bool().unwrap_or(true);
+        let already_hinted = base.contains("API Keys");
+
+        if wants_hint && !already_hinted {
+            format!("{base} {}", Self::BYOK_HINT)
+        } else {
+            base.to_string()
+        }
+    }
+
+    /// Used when the gateway sends no `message` with its 402.
+    const QUOTA_EXHAUSTED_FALLBACK: &'static str =
+        "You've used up Astral's free allowance for now.";
+
+    const BYOK_HINT: &'static str =
+        "Add your own OpenRouter API key in Settings → API Keys to chat without limits.";
+
+    const RATE_LIMITED_MSG: &'static str =
+        "Astral is handling a lot of requests right now. Wait a moment and try again.";
+
+    const GATEWAY_UNREACHABLE_MSG: &'static str =
+        "Could not reach Astral's service. Please check your connection and try again.";
+
+    const GATEWAY_EMPTY_MSG: &'static str =
+        "Astral's service replied without any text. Please try again.";
 
     /// Detect if the input is conversational (greetings, small talk, questions about Astral)
     /// rather than a service data request.
@@ -1526,7 +1748,7 @@ impl AstralMind {
             Self::ASTRAL_PERSONA_BASE, registry_summary
         );
 
-        let (response, usage) = self.call_gateway(&system, content, None).await;
+        let (response, usage) = self.call_byok_openrouter(&system, content, None).await;
 
         self.emit_response_with_usage(&response, usage, app);
         Ok(())
@@ -1618,7 +1840,7 @@ impl AstralMind {
             Self::ASTRAL_PERSONA_BASE, registry_summary, history_block
         );
 
-        let (response, usage) = self.call_gateway(&system, content, None).await;
+        let (response, usage) = self.call_byok_openrouter(&system, content, None).await;
 
         self.emit_response_with_usage(&response, usage, app);
         Ok(())
@@ -1665,7 +1887,7 @@ impl AstralMind {
 
         tracing::info!("[mind:web] → gateway web_search query: {}", user_input);
 
-        let (response_text_raw, gateway_usage) = self.call_gateway(&system, user_input, Some(tools)).await;
+        let (response_text_raw, gateway_usage) = self.call_byok_openrouter(&system, user_input, Some(tools)).await;
 
         let elapsed_ms = start.elapsed().as_millis();
 
@@ -1814,5 +2036,81 @@ impl AstralMind {
     pub async fn model(&self) -> String {
         self.model_override.read().await.clone()
             .unwrap_or_else(|| "gateway".to_string())
+    }
+}
+
+#[cfg(test)]
+mod gateway_tests {
+    use super::*;
+
+    #[test]
+    fn quota_message_prefers_the_gateway_wording() {
+        let payload = serde_json::json!({
+            "error": "quota_exhausted",
+            "scope": "device",
+            "message": "Your free Astral messages for today are used up.",
+            "byok_hint": true,
+        });
+
+        let msg = AstralMind::quota_exhausted_message(&payload);
+        assert!(msg.starts_with("Your free Astral messages for today are used up."));
+        assert!(msg.contains("Settings → API Keys"));
+    }
+
+    #[test]
+    fn quota_message_does_not_duplicate_an_existing_hint() {
+        let payload = serde_json::json!({
+            "error": "quota_exhausted",
+            "scope": "global",
+            "message": "Out of free capacity — add a key in Settings → API Keys.",
+            "byok_hint": true,
+        });
+
+        let msg = AstralMind::quota_exhausted_message(&payload);
+        assert_eq!(msg.matches("API Keys").count(), 1);
+    }
+
+    #[test]
+    fn quota_message_falls_back_when_gateway_sends_none() {
+        let payload = serde_json::json!({ "error": "quota_exhausted", "scope": "global" });
+
+        let msg = AstralMind::quota_exhausted_message(&payload);
+        assert!(msg.contains("free allowance"));
+        assert!(msg.contains("Settings → API Keys"));
+    }
+
+    #[test]
+    fn quota_message_respects_byok_hint_false() {
+        let payload = serde_json::json!({
+            "error": "quota_exhausted",
+            "scope": "global",
+            "message": "Astral is at capacity, try again tomorrow.",
+            "byok_hint": false,
+        });
+
+        assert_eq!(
+            AstralMind::quota_exhausted_message(&payload),
+            "Astral is at capacity, try again tomorrow."
+        );
+    }
+
+    #[test]
+    fn rate_limit_message_is_not_a_quota_message() {
+        // 429 must never tell the user they are out of allowance.
+        assert!(!AstralMind::RATE_LIMITED_MSG.contains("allowance"));
+        assert!(!AstralMind::RATE_LIMITED_MSG.contains("API Keys"));
+        assert!(AstralMind::RATE_LIMITED_MSG.contains("try again"));
+    }
+
+    #[test]
+    fn gateway_base_url_comes_from_the_env_var() {
+        std::env::set_var("ASTRAL_GATEWAY_URL", "https://gw.example.test/");
+        assert_eq!(AstralMind::gateway_base_url(), "https://gw.example.test");
+
+        std::env::set_var("ASTRAL_GATEWAY_URL", "  ");
+        assert_eq!(AstralMind::gateway_base_url(), DEFAULT_GATEWAY_URL);
+
+        std::env::remove_var("ASTRAL_GATEWAY_URL");
+        assert_eq!(AstralMind::gateway_base_url(), DEFAULT_GATEWAY_URL);
     }
 }
