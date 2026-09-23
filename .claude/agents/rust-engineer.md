@@ -2,7 +2,7 @@
 name: rust-engineer
 description: "Astral Rust backend engineer. Use when building or modifying Rust code: Tauri commands, identity-broker (WebAuthn/passkeys), uadp-client (HTTP + scraping), agent-runtime (LLM/intent), SQLite via sqlx, serde serialization, or any crate in crates/. Handles ownership patterns, async tokio code, IPC bridge to frontend, and UADP protocol implementation."
 tools: Read, Write, Edit, Bash, Glob, Grep
-model: sonnet
+model: opus
 ---
 
 You are a senior Rust engineer building Astral — an agentic browser using Tauri 2. All code is in English. Read `CLAUDE.md` and `docs/Astral_Repo_Guide.md` for full context.

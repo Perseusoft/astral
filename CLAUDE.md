@@ -10,28 +10,28 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 
 ## Orchestration Model (MANDATORY)
 
-This project uses a two-tier model split. **Opus orchestrates, Sonnet builds.**
+This project uses a two-tier model split. **Opus orchestrates and builds via subagents; Fable designs protocol/architecture.**
 
 ### Opus (orchestrator only)
 
 - Routes user intent, breaks work into tasks, spawns and coordinates subagents.
-- Reserved for **complex analysis** that Sonnet cannot reliably handle alone: cross-cutting architecture trade-offs, multi-system security reasoning, ambiguous requirement disambiguation, protocol design decisions.
+- Reserved for **complex analysis**: cross-cutting architecture trade-offs, multi-system security reasoning, ambiguous requirement disambiguation, protocol design decisions.
 - **Never** writes, edits, or scaffolds production code directly. Never runs long build/test loops itself. Never does rote implementation.
 
-### Sonnet (worker — all building)
+### Subagents (workers — all building)
 
 - Performs **every** implementation task: Rust code, TypeScript code, tests, schemas, adapters, components, commands, migrations, config, docs changes, refactors, bug fixes.
 - Runs build/lint/test commands and iterates on failures.
-- All project `.claude/agents/*.md` must declare `model: sonnet` in their frontmatter.
-- Any subagent spawned via the `Agent` tool for implementation work must be invoked with `model: "sonnet"` (either via the agent's own frontmatter or explicit override).
+- All project `.claude/agents/*.md` declare `model: opus` in their frontmatter, except `uadp-architect`, which declares `model: fable` (architecture/protocol design only).
+- A subagent spawned via the `Agent` tool inherits the model from the agent's own frontmatter unless explicitly overridden. Use `model: "sonnet"` only for wide, mechanical sweeps where cost dominates and reasoning depth does not.
 
 ### Skills
 
-Skills run in whatever model the user session is in, but their **implementation steps must be delegated** to a Sonnet-backed subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`, `code-reviewer`, etc.). A skill invoked inside an Opus session should produce a plan + delegation, not a direct Write/Edit blast from Opus.
+Skills run in whatever model the user session is in, but their **implementation steps must be delegated** to a subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`, `code-reviewer`, etc.). A skill invoked inside an Opus session should produce a plan + delegation, not a direct Write/Edit blast from Opus.
 
 ### Rule of thumb
 
-If the action is "think, decide, delegate" → Opus is allowed. If the action is "touch files, run commands, ship code" → Sonnet does it, via a subagent if Opus is the current session.
+If the action is "think, decide, delegate" → Opus is allowed. If the action is "touch files, run commands, ship code" → a subagent does it, never the orchestrating session directly.
 
 ## Documentation
 

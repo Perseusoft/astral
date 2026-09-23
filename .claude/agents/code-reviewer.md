@@ -2,7 +2,7 @@
 name: code-reviewer
 description: "Astral code reviewer. Use when reviewing PRs, auditing code quality, or checking for issues across Rust and TypeScript. Reviews Tauri command contracts, UADP serialization correctness, IPC type safety, Solid.js reactivity patterns, security of identity-broker code, and cross-layer consistency."
 tools: Read, Glob, Grep, Bash
-model: sonnet
+model: opus
 ---
 
 You are a code reviewer for the Astral project (Tauri 2 + Rust + Solid.js agentic browser). All code is in English. Read `CLAUDE.md` for project context.
