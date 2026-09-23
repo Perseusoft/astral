@@ -1,0 +1,34 @@
+services:
+  astral-sentinel:
+    build:
+      context: ../../
+      dockerfile: packages/astral-sentinel/Dockerfile
+      target: runtime
+    ports:
+      # Loopback-only. A bare "4009:4009" binds 0.0.0.0 and would expose the
+      # auth service to the public internet, bypassing the Cloudflare tunnel.
+      # cloudflared runs with network_mode: host, so it reaches this over
+      # 127.0.0.1 unchanged.
+      - "127.0.0.1:4009:4009"
+    env_file:
+      - .env
+    environment:
+      - SENTINEL_PORT=4009
+    restart: unless-stopped
+    container_name: astral-sentinel
+
+  # One-off migration runner. Guarded by a compose profile so it NEVER starts
+  # with a plain `docker compose up` — concurrent restarts racing drizzle-kit
+  # is how databases get corrupted. Run explicitly:
+  #   docker compose -f packages/astral-sentinel/docker-compose.yml \
+  #     --profile migrate run --rm astral-sentinel-migrate
+  astral-sentinel-migrate:
+    profiles:
+      - migrate
+    build:
+      context: ../../
+      dockerfile: packages/astral-sentinel/Dockerfile
+      target: migrate
+    env_file:
+      - .env
+    restart: "no"

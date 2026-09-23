@@ -4,7 +4,11 @@ services:
       context: ../../
       dockerfile: packages/astral-gateway/Dockerfile
     ports:
-      - "47893:47893"
+      # Loopback-only. A bare "47893:47893" binds 0.0.0.0 and exposes the
+      # gateway directly to the public internet, bypassing the Cloudflare
+      # tunnel. The cloudflared container runs with network_mode: host, so it
+      # still reaches the service over 127.0.0.1.
+      - "127.0.0.1:47893:47893"
     env_file:
       - .env
     environment:
