@@ -1,10 +1,7 @@
 import { Elysia } from "elysia";
 import { jwtVerify } from "jose";
 import type { JwtPayload } from "../types.js";
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET ?? "dev-secret-change-in-production-minimum-32-chars!!"
-);
+import { JWT_SECRET } from "../config.js";
 
 /**
  * Elysia plugin that extracts and verifies JWT from Authorization header.

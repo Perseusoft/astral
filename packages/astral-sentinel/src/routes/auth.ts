@@ -3,12 +3,15 @@ import { SignJWT } from "jose";
 import { v7 as uuidv7 } from "uuid";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
+import {
+  verifyAuthenticationResponse,
+  type AuthenticationResponseJSON,
+} from "@simplewebauthn/server";
+import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { db, schema } from "../db/index.js";
 import { eq } from "drizzle-orm";
+import { JWT_SECRET } from "../config.js";
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET ?? "dev-secret-change-in-production-minimum-32-chars!!"
-);
 const JWT_TTL = parseInt(process.env.JWT_TTL ?? "3600", 10);
 const WEBAUTHN_RP_ID = process.env.WEBAUTHN_RP_ID ?? "localhost";
 const WEBAUTHN_RP_NAME = process.env.WEBAUTHN_RP_NAME ?? "Astral Sentinel (dev)";
@@ -128,9 +131,9 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
       const {
         session_id,
         credential_id,
-        authenticator_data: _authData,
-        client_data_json: _clientData,
-        signature: _sig,
+        authenticator_data,
+        client_data_json,
+        signature,
       } = body;
 
       const session = challengeStore.get(session_id);
@@ -152,14 +155,63 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
         return { error: "Unknown credential" };
       }
 
-      // NOTE: In production, verify the WebAuthn signature here using the
-      // stored public key against authenticator_data + client_data_json.
-      // For dev we accept any request with a matching credential_id.
+      // If the challenge was requested for a specific user (session.userId),
+      // the credential presented at /verify must belong to that same user.
+      // Without this check an attacker who knows any credential_id (they are
+      // not secret per the WebAuthn spec — they're broadcast in
+      // allowCredentials on every login) could authenticate as a different
+      // user than the one the challenge was issued for.
+      if (session.userId && session.userId !== passkey.userId) {
+        set.status = 401;
+        return { error: "Credential does not match challenge session" };
+      }
 
-      // Update signature counter
+      // Reconstruct the WebAuthn AuthenticationResponseJSON shape expected by
+      // @simplewebauthn/server from the flat fields the client sends.
+      const authenticationResponse: AuthenticationResponseJSON = {
+        id: credential_id,
+        rawId: credential_id,
+        response: {
+          clientDataJSON: client_data_json,
+          authenticatorData: authenticator_data,
+          signature,
+        },
+        clientExtensionResults: {},
+        type: "public-key",
+      };
+
+      let verification;
+      try {
+        verification = await verifyAuthenticationResponse({
+          response: authenticationResponse,
+          expectedChallenge: session.challenge,
+          expectedOrigin: WEBAUTHN_ORIGIN,
+          expectedRPID: WEBAUTHN_RP_ID,
+          credential: {
+            id: passkey.credentialId,
+            publicKey: isoBase64URL.toBuffer(passkey.publicKey),
+            counter: passkey.counter,
+          },
+        });
+      } catch (err) {
+        set.status = 401;
+        return {
+          error: "WebAuthn assertion verification failed",
+          details: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      if (!verification.verified) {
+        set.status = 401;
+        return { error: "WebAuthn assertion verification failed" };
+      }
+
+      // Persist the authenticator-reported counter (never trust a blind
+      // increment — it must strictly increase to guard against cloned
+      // authenticators/replay).
       await db
         .update(schema.passkeys)
-        .set({ counter: passkey.counter + 1 })
+        .set({ counter: verification.authenticationInfo.newCounter })
         .where(eq(schema.passkeys.id, passkey.id));
 
       const deviceId = body.device_id ?? "unknown-device";

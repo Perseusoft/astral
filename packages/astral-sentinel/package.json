@@ -11,13 +11,14 @@
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
-    "elysia": "^1.2.0",
     "@elysiajs/cors": "^1.2.0",
-    "drizzle-orm": "^0.38.0",
-    "postgres": "^3.4.0",
-    "jose": "^6.0.0",
     "@noble/ciphers": "^1.2.0",
     "@noble/hashes": "^1.7.0",
+    "@simplewebauthn/server": "^14.0.2",
+    "drizzle-orm": "^0.38.0",
+    "elysia": "^1.2.0",
+    "jose": "^6.0.0",
+    "postgres": "^3.4.0",
     "uuid": "^11.0.0"
   },
   "devDependencies": {
