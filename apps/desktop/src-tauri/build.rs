@@ -14,5 +14,33 @@ fn main() {
         }
     }
 
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&[
+                "ping",
+                "fetch_url",
+                "browser_tab_open",
+                "browser_tab_hide",
+                "browser_tabs_hide_all",
+                "browser_tab_set_bounds",
+                "browser_tab_navigate",
+                "browser_tab_close",
+                "browser_tab_toggle_devtools",
+                "gateway_sign",
+                "secret_set",
+                "secret_get",
+                "secret_delete",
+                "secret_list",
+                "byok_llm_complete",
+                "byok_llm_has_key",
+                "agent_send_text",
+                "agent_send_design_delta",
+                "agent_get_models",
+                "agent_set_model",
+                "uadp_register_domain",
+                "uadp_list_services",
+            ]),
+        ),
+    )
+    .expect("failed to run tauri-build");
 }

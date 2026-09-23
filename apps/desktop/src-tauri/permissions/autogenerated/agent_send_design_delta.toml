@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-send-design-delta"
+description = "Enables the agent_send_design_delta command without any pre-configured scope."
+commands.allow = ["agent_send_design_delta"]
+
+[[permission]]
+identifier = "deny-agent-send-design-delta"
+description = "Denies the agent_send_design_delta command without any pre-configured scope."
+commands.deny = ["agent_send_design_delta"]

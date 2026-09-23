@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-tabs-hide-all"
+description = "Enables the browser_tabs_hide_all command without any pre-configured scope."
+commands.allow = ["browser_tabs_hide_all"]
+
+[[permission]]
+identifier = "deny-browser-tabs-hide-all"
+description = "Denies the browser_tabs_hide_all command without any pre-configured scope."
+commands.deny = ["browser_tabs_hide_all"]

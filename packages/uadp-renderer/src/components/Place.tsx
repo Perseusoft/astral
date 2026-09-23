@@ -12,7 +12,8 @@ export const PlaceComponent: Component<AstralComponentProps> = (props) => {
   const ratingStars = () => {
     const r = d().rating as number;
     if (!r) return null;
-    return '\u2605'.repeat(Math.floor(r)) + '\u2606'.repeat(Math.max(0, 5 - Math.floor(r)));
+    const full = Math.max(0, Math.min(5, Math.floor(Number(r) || 0)));
+    return '\u2605'.repeat(full) + '\u2606'.repeat(Math.max(0, 5 - full));
   };
 
   const addressStr = () => {

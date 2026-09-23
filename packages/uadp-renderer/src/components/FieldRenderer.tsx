@@ -64,7 +64,7 @@ function formatMoney(value: unknown): string {
 }
 
 function formatStars(value: number): string {
-  const full = Math.floor(value);
+  const full = Math.max(0, Math.min(5, Math.floor(Number(value) || 0)));
   const empty = 5 - full;
   return '★'.repeat(full) + '☆'.repeat(Math.max(0, empty));
 }

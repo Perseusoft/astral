@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-uadp-register-domain"
+description = "Enables the uadp_register_domain command without any pre-configured scope."
+commands.allow = ["uadp_register_domain"]
+
+[[permission]]
+identifier = "deny-uadp-register-domain"
+description = "Denies the uadp_register_domain command without any pre-configured scope."
+commands.deny = ["uadp_register_domain"]

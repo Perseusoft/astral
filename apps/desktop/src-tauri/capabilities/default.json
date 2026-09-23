@@ -3,6 +3,7 @@
   "identifier": "default",
   "description": "Default capabilities for the Astral desktop app",
   "windows": ["main"],
+  "webviews": ["main"],
   "permissions": [
     "core:default",
     "opener:default",
@@ -11,6 +12,28 @@
     "core:webview:allow-webview-close",
     "core:webview:allow-set-webview-focus",
     "core:webview:allow-set-webview-position",
-    "core:webview:allow-set-webview-size"
+    "core:webview:allow-set-webview-size",
+    "allow-ping",
+    "allow-fetch-url",
+    "allow-browser-tab-open",
+    "allow-browser-tab-hide",
+    "allow-browser-tabs-hide-all",
+    "allow-browser-tab-set-bounds",
+    "allow-browser-tab-navigate",
+    "allow-browser-tab-close",
+    "allow-browser-tab-toggle-devtools",
+    "allow-gateway-sign",
+    "allow-secret-set",
+    "allow-secret-get",
+    "allow-secret-delete",
+    "allow-secret-list",
+    "allow-byok-llm-complete",
+    "allow-byok-llm-has-key",
+    "allow-agent-send-text",
+    "allow-agent-send-design-delta",
+    "allow-agent-get-models",
+    "allow-agent-set-model",
+    "allow-uadp-register-domain",
+    "allow-uadp-list-services"
   ]
 }

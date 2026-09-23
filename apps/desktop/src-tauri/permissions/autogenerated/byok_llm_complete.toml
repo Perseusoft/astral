@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-byok-llm-complete"
+description = "Enables the byok_llm_complete command without any pre-configured scope."
+commands.allow = ["byok_llm_complete"]
+
+[[permission]]
+identifier = "deny-byok-llm-complete"
+description = "Denies the byok_llm_complete command without any pre-configured scope."
+commands.deny = ["byok_llm_complete"]

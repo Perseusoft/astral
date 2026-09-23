@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-uadp-list-services"
+description = "Enables the uadp_list_services command without any pre-configured scope."
+commands.allow = ["uadp_list_services"]
+
+[[permission]]
+identifier = "deny-uadp-list-services"
+description = "Denies the uadp_list_services command without any pre-configured scope."
+commands.deny = ["uadp_list_services"]
