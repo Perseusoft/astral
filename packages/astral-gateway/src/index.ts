@@ -13,7 +13,20 @@ const app = new Elysia()
     cors({
       origin: config.allowedOrigins,
       methods: ["GET", "POST", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization"],
+      // Must list every header our own clients send, or the browser blocks the
+      // request at preflight before it ever leaves. Both of these are ours:
+      //   x-gateway-sig       — anti-bot HMAC, sent when GATEWAY_API_KEY is
+      //                         baked into the desktop build (see gateway-sig.ts)
+      //   x-astral-device-id  — free-tier quota identity (see metering/identity.ts)
+      // Omitting x-gateway-sig broke every browser-side call from a build that
+      // had the key: "Request header field x-gateway-sig is not allowed by
+      // Access-Control-Allow-Headers".
+      allowedHeaders: [
+        "Content-Type",
+        "Authorization",
+        "x-gateway-sig",
+        "x-astral-device-id",
+      ],
     })
   )
 
