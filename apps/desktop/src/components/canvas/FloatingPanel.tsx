@@ -13,6 +13,8 @@ import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
 import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
 import { SourceBadge } from './SourceBadge';
+import { ComparisonTableView } from './ComparisonTableView';
+import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
@@ -1019,21 +1021,30 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
       {(() => {
         const md = synth().markdown;
         const parsed = md ? parseChartBlock(md) : null;
+        // Comparison tables are only looked for when the body is not a chart.
+        // While the response streams we hand the parser `streaming: true` so it
+        // refuses to render a half-written table (see lib/comparison-table.ts).
+        const table = md && !parsed
+          ? parseComparisonTable(md, { streaming: synth().status === 'streaming' })
+          : null;
         const isChart = !!parsed;
+        // Charts and tables are structured views, not preformatted text: they
+        // get the full panel width and normal whitespace handling.
+        const isRich = isChart || !!table;
         return (
           <div
             style={{
               flex: '1',
               padding: '16px 20px',
-              // Charts fill the panel width; text keeps a readable column
-              "max-width": isChart ? '100%' : '660px',
+              // Rich views fill the panel width; text keeps a readable column
+              "max-width": isRich ? '100%' : '660px',
               width: '100%',
               margin: '0 auto',
               "overflow-y": 'auto',
               "font-size": isSpeech() ? '14px' : '13px',
               "line-height": isSpeech() ? '1.8' : '1.7',
               color: 'var(--text-primary)',
-              "white-space": isChart ? 'normal' : 'pre-wrap',
+              "white-space": isRich ? 'normal' : 'pre-wrap',
               "word-break": 'break-word',
               "font-family": isSpeech() ? "'Georgia', serif" : 'inherit',
               "letter-spacing": isSpeech() ? '0.005em' : 'normal',
@@ -1047,6 +1058,8 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
               </div>
             ) : parsed ? (
               <ChartView parsed={parsed} color={props.color} panelId={props.panel.id} />
+            ) : table ? (
+              <ComparisonTableView parsed={table} color={props.color} />
             ) : (
               renderMarkdown(md)
             )}

@@ -93,28 +93,59 @@ export function formatSelectedSources(items: SourceItem[]): string {
   return wrapUntrusted("user-selected content", body);
 }
 
-/** Max web results forwarded to the answering call. */
-const MAX_WEB_RESULTS = 6;
+/**
+ * Max web results per search forwarded to the answering call.
+ *
+ * A single search still gets 6 — that is the old budget and it costs nothing
+ * to keep. Once we run 2-3 searches the per-search cap drops to 4, so the worst
+ * case is 12 results rather than 18: roughly 3 x 4 x 480 chars ~= 1.5k input
+ * tokens of web block. Enough for every column of a comparison to be filled,
+ * bounded enough not to crowd out the selected content.
+ */
+const MAX_WEB_RESULTS_SINGLE = 6;
+const MAX_WEB_RESULTS_MULTI = 4;
 /** Per-snippet character budget — keeps the answering prompt bounded. */
 const MAX_SNIPPET_CHARS = 400;
 
-/** Web search results, fenced as untrusted content. */
-export function formatWebResults(query: string, items: Record<string, unknown>[]): string {
-  if (items.length === 0) {
-    return wrapUntrusted("web search", `Web search for "${query}" returned no results.`);
+/** One search's worth of results, tagged with the query that produced it. */
+export interface WebResultGroup {
+  query: string;
+  items: Record<string, unknown>[];
+}
+
+/**
+ * Web search results, fenced as untrusted content.
+ *
+ * Each group is labelled with its own query so the model can tell which
+ * findings belong to which subject — without that, a two-sided comparison
+ * cannot attribute a price to the right column.
+ */
+export function formatWebResults(groups: WebResultGroup[]): string {
+  if (groups.length === 0) {
+    return wrapUntrusted("web search", "No web searches were performed.");
   }
-  const body =
-    `Web search results for "${query}":\n\n` +
-    items
-      .slice(0, MAX_WEB_RESULTS)
-      .map((it, i) => {
-        const title = typeof it.title === "string" ? it.title : "";
-        const domain = typeof it.source_domain === "string" ? it.source_domain : "";
-        const snippet =
-          typeof it.snippet === "string" ? it.snippet.slice(0, MAX_SNIPPET_CHARS) : "";
-        return `${i + 1}. ${title}\n   ${domain}\n   ${snippet}`;
-      })
-      .join("\n\n");
+  const perSearch =
+    groups.length > 1 ? MAX_WEB_RESULTS_MULTI : MAX_WEB_RESULTS_SINGLE;
+
+  const body = groups
+    .map((g) => {
+      if (g.items.length === 0) {
+        return `### Results for "${g.query}"\n(no results)`;
+      }
+      const lines = g.items
+        .slice(0, perSearch)
+        .map((it, i) => {
+          const title = typeof it.title === "string" ? it.title : "";
+          const domain = typeof it.source_domain === "string" ? it.source_domain : "";
+          const snippet =
+            typeof it.snippet === "string" ? it.snippet.slice(0, MAX_SNIPPET_CHARS) : "";
+          return `${i + 1}. ${title}\n   ${domain}\n   ${snippet}`;
+        })
+        .join("\n\n");
+      return `### Results for "${g.query}"\n${lines}`;
+    })
+    .join("\n\n");
+
   return wrapUntrusted("web search", body);
 }
 
@@ -123,15 +154,30 @@ export function formatWebResults(query: string, items: Record<string, unknown>[]
  * ──────────────────────────────────────────────────────────────────── */
 
 export const TRIAGE_SYSTEM_PROMPT =
-  "You are Astral's search router. Decide whether answering the user's question requires information from OUTSIDE the content they selected.\n\n" +
+  "You are Astral's search router. Decide whether answering the user's question requires information from OUTSIDE the content they selected, and if so, what to search for.\n\n" +
   "You are given the user's question and ONLY the titles of the selected content. You cannot see the bodies — assume a title covers its own subject in normal depth.\n\n" +
   "Return needs_external = true when the question:\n" +
   "- names a product, company, person, or event that no title covers (e.g. 'how does this compare to the Apple Vision Pro?'),\n" +
   "- asks for current prices, specs, dates, scores, or other live facts,\n" +
   "- asks to compare the selected subject against something not in the titles.\n\n" +
   "Return needs_external = false when the question is about the selected material itself — summarizing it, explaining it, extracting from it, rewriting it, or answering from general background knowledge that needs no lookup.\n\n" +
-  'Respond with ONE valid JSON object and nothing else — no prose, no code fences:\n{"needs_external": true, "query": "Apple Vision Pro price specs release date"}\n' +
-  '`query` must be a short keyword search string (under 12 words) covering ONLY the missing information. When needs_external is false, use an empty string.';
+  "## One query per THING, not one query per question\n" +
+  "`queries` is an ARRAY. When the question compares, contrasts or weighs two or more things, emit a SEPARATE query for EACH thing being compared — including the one the selected content is about. A single combined query researches only whichever side the search engine favours and leaves the other side blank.\n\n" +
+  "Worked example.\n" +
+  "Titles: ['Meta Connect 2025: the new VR glasses']\n" +
+  "Question: 'how does this compare to the Apple Vision Pro?'\n" +
+  "Two things are being compared — Meta's headset and the Vision Pro — so emit two queries:\n" +
+  '{"needs_external": true, "queries": ["Meta Connect 2025 VR glasses price specs release date", "Apple Vision Pro price specs release date"]}\n' +
+  "Emitting only [\"Apple Vision Pro specs\"] would be WRONG: the Meta column would come back empty.\n\n" +
+  "Counter-example — one subject, one query.\n" +
+  "Question: 'what does the Vision Pro cost now?' → {\"needs_external\": true, \"queries\": [\"Apple Vision Pro current price\"]}\n\n" +
+  "## Output\n" +
+  "Respond with ONE valid JSON object and nothing else — no prose, no code fences:\n" +
+  '{"needs_external": true, "queries": ["first search", "second search"]}\n' +
+  "- Each entry is a short keyword search string, under 12 words, covering ONE subject.\n" +
+  "- At most 3 entries. Do not pad: only add a query for something actually needed.\n" +
+  "- Make the entries distinct — near-duplicate queries waste a search and return the same pages.\n" +
+  "- When needs_external is false, use an empty array: {\"needs_external\": false, \"queries\": []}";
 
 export function buildTriageUser(question: string, titles: string[]): string {
   const list = titles.length
@@ -142,8 +188,13 @@ export function buildTriageUser(question: string, titles: string[]): string {
 
 export interface TriageDecision {
   needs_external: boolean;
-  query: string;
+  queries: string[];
 }
+
+/** Hard cap on searches per ask. Three covers a three-way comparison. */
+export const MAX_QUERIES = 3;
+/** Longest accepted query string; anything beyond is a malformed response. */
+const MAX_QUERY_CHARS = 300;
 
 /** Extract the first balanced JSON object from LLM text. */
 function extractJsonObject(text: string): unknown | null {
@@ -185,13 +236,36 @@ function extractJsonObject(text: string): unknown | null {
   }
 }
 
+/** Keep the strings that are actually searchable, de-duplicated, capped. */
+function normalizeQueries(raw: unknown[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    // Non-strings (numbers, nulls, nested objects) are dropped, not coerced —
+    // "[object Object]" is not a search anybody wants to pay for.
+    if (typeof entry !== "string") continue;
+    const q = entry.trim();
+    if (q.length === 0 || q.length > MAX_QUERY_CHARS) continue;
+    const key = q.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(q);
+    if (out.length >= MAX_QUERIES) break;
+  }
+  return out;
+}
+
 /**
  * Parse the triage response. Anything malformed degrades to "no search" — the
  * user still gets an answer from the sources, which is strictly better than
  * erroring out or paying for a search we could not justify.
+ *
+ * Accepts both shapes: the current `queries: string[]` and the older
+ * `query: string`. Models drift back to the single-string form often enough
+ * that treating it as malformed would silently cost us searches.
  */
 export function parseTriageResponse(raw: string | null | undefined): TriageDecision {
-  const fallback: TriageDecision = { needs_external: false, query: "" };
+  const fallback: TriageDecision = { needs_external: false, queries: [] };
   if (!raw) return fallback;
 
   const parsed = extractJsonObject(raw);
@@ -200,11 +274,26 @@ export function parseTriageResponse(raw: string | null | undefined): TriageDecis
   const obj = parsed as Record<string, unknown>;
   if (obj.needs_external !== true) return fallback;
 
-  const query = typeof obj.query === "string" ? obj.query.trim() : "";
-  // "Search needed" with no usable query is not actionable — answer instead.
-  if (query.length === 0 || query.length > 300) return fallback;
+  // Preferred shape: an array. Legacy/drift shapes: a bare string under
+  // `queries`, or the original `query` key.
+  let candidates: unknown[];
+  if (Array.isArray(obj.queries)) {
+    candidates = obj.queries;
+  } else if (typeof obj.queries === "string") {
+    candidates = [obj.queries];
+  } else if (Array.isArray(obj.query)) {
+    candidates = obj.query;
+  } else if (typeof obj.query === "string") {
+    candidates = [obj.query];
+  } else {
+    candidates = [];
+  }
 
-  return { needs_external: true, query };
+  const queries = normalizeQueries(candidates);
+  // "Search needed" with nothing usable to search is not actionable.
+  if (queries.length === 0) return fallback;
+
+  return { needs_external: true, queries };
 }
 
 /* ────────────────────────────────────────────────────────────────────
@@ -225,18 +314,21 @@ export interface AskSearchDeps {
 }
 
 export interface AskContext {
-  /** Fenced web-results block, or null when no search ran. */
+  /** Fenced web-results block, or null when no search ran / all searches failed. */
   webBlock: string | null;
-  /** Whether a search was actually performed. */
+  /** Whether at least one search returned usable results. */
   searched: boolean;
-  /** The query used, when searched. */
-  query: string | null;
+  /** The queries that produced `webBlock`. Empty when nothing was searched. */
+  queries: string[];
   /** LLM completions spent inside this helper (0 or 1). */
   triageCalls: number;
 }
 
-/** Output cap for triage. It emits ~20 tokens of JSON; 120 is generous. */
-export const TRIAGE_MAX_TOKENS = 120;
+/**
+ * Output cap for triage. Up to 3 queries of JSON is ~60 tokens; 160 leaves
+ * headroom for a model that formats generously without inviting prose.
+ */
+export const TRIAGE_MAX_TOKENS = 160;
 
 async function defaultComplete(req: {
   system: string;
@@ -269,7 +361,8 @@ export async function resolveAskContext(
   const search = opts.deps?.search ?? defaultSearch;
 
   let triageCalls = 0;
-  let decision: TriageDecision = { needs_external: false, query: "" };
+  let decision: TriageDecision = { needs_external: false, queries: [] };
+  const none: AskContext = { webBlock: null, searched: false, queries: [], triageCalls: 0 };
 
   try {
     const res = await complete({
@@ -287,25 +380,46 @@ export async function resolveAskContext(
     decision = parseTriageResponse(res?.content);
   } catch (e) {
     console.warn("[ask-search] triage failed, answering without search:", (e as Error)?.message);
-    return { webBlock: null, searched: false, query: null, triageCalls };
+    return { ...none, triageCalls };
   }
 
   if (!decision.needs_external) {
-    return { webBlock: null, searched: false, query: null, triageCalls };
+    return { ...none, triageCalls };
   }
 
-  try {
-    const result = await search(decision.query);
-    const webItems = ((result?.data as { items?: Record<string, unknown>[] } | undefined)?.items ??
-      []) as Record<string, unknown>[];
-    return {
-      webBlock: formatWebResults(decision.query, webItems),
-      searched: true,
-      query: decision.query,
-      triageCalls,
-    };
-  } catch (e) {
-    console.warn("[ask-search] web search failed:", (e as Error)?.message);
-    return { webBlock: null, searched: false, query: decision.query, triageCalls };
+  // Independent HTTP fetches — run them together. allSettled (not all) so one
+  // slow or dead search cannot discard the others: a comparison with one good
+  // column beats no columns at all.
+  const settled = await Promise.allSettled(decision.queries.map((q) => search(q)));
+
+  const groups: WebResultGroup[] = [];
+  for (let i = 0; i < settled.length; i++) {
+    const query = decision.queries[i];
+    const outcome = settled[i];
+    if (outcome.status === "rejected") {
+      console.warn(
+        `[ask-search] web search failed for "${query}":`,
+        (outcome.reason as Error)?.message
+      );
+      continue;
+    }
+    const items = ((outcome.value?.data as { items?: Record<string, unknown>[] } | undefined)
+      ?.items ?? []) as Record<string, unknown>[];
+    groups.push({ query, items });
   }
+
+  // Every search threw — nothing to show, answer from the sources.
+  if (groups.length === 0) {
+    return { ...none, triageCalls };
+  }
+
+  return {
+    webBlock: formatWebResults(groups),
+    // A group that came back empty still tells the model the lookup happened
+    // and found nothing, which is better than silence — but if NONE of them
+    // found anything, this was not a useful search.
+    searched: groups.some((g) => g.items.length > 0),
+    queries: groups.map((g) => g.query),
+    triageCalls,
+  };
 }
