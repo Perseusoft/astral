@@ -8,6 +8,7 @@
 
 mod agent_runtime;
 mod commands;
+mod device;
 mod sentinel;
 
 use agent_runtime::commands::{
@@ -39,16 +40,16 @@ fn main() {
     } else {
         "https://sentinel.perseusoft.tech/v1"
     };
-    const DEFAULT_DEVICE_ID: &str = if cfg!(debug_assertions) {
-        "dev-device"
-    } else {
-        "auto"
-    };
-
     let sentinel_base = std::env::var("SENTINEL_BASE_URL")
         .unwrap_or_else(|_| DEFAULT_SENTINEL_BASE_URL.to_string());
-    let device_id = std::env::var("ASTRAL_DEVICE_ID")
-        .unwrap_or_else(|_| DEFAULT_DEVICE_ID.to_string());
+
+    // Stable per-installation id: a random UUID v4 kept in the OS keychain.
+    // Used both as the sentinel device header and as the gateway's free-tier
+    // metering key (`X-Astral-Device-Id`). Resolving it here means the very
+    // first run generates and persists it before any request goes out.
+    // `device::device_id()` honours `ASTRAL_DEVICE_ID` itself, so there is no
+    // separate env lookup here.
+    let device_id = device::device_id();
 
     let sentinel = sentinel::SentinelClient::new(&sentinel_base, &device_id);
 

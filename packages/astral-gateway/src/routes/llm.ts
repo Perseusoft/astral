@@ -19,6 +19,8 @@
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
+import { quotaGuard } from "../middleware/quota.js";
+import { clampMaxTokens } from "../metering/meter.js";
 
 // ─── Per-IP rate limit for /v1/llm (defense-in-depth) ─────────────────────
 const LLM_WINDOW_MS = 60_000;
@@ -64,8 +66,23 @@ const llmBody = t.Object({
 });
 
 export const llmRoutes = new Elysia({ prefix: "/v1" })
+  // ─── Spend quota ──────────────────────────────────────────────────────
+  // This is the desktop client's main free-tier path: with no BYOK key it
+  // sends every LLM call here, not to /v1/chat. Neither of this route's
+  // existing controls is a spend control — `enforceLlmRateLimit` bounds
+  // requests per MINUTE (not dollars per month) and `validateSignature` is a
+  // no-op whenever GATEWAY_API_KEY is unset, which is the case on the
+  // deployed gateway. So the quota guard runs independently of both, as an
+  // onBeforeHandle hook, i.e. before the handler body and therefore before
+  // llmComplete() can reach a provider.
+  //
+  // Metering is entirely transparent to the payload: `system`, `user` and the
+  // response shape are untouched. The desktop parses `content` with a strict
+  // JSON parser for its routing/classification prompts, so nothing may be
+  // injected into either direction.
+  .use(quotaGuard)
 
-  // ─── LLM completion (rate-limited; HMAC optional) ─────────────────────
+  // ─── LLM completion (quota-gated; rate-limited; HMAC optional) ────────
   .post(
     "/llm",
     async ({ body, headers, request }) => {
@@ -76,7 +93,11 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
       const result = await llmComplete({
         system: body.system,
         user: body.user,
-        max_tokens: body.max_tokens,
+        // The body schema permits up to 4096 output tokens. Free-tier callers
+        // are clamped to GATEWAY_FREE_MAX_TOKENS; authenticated paths keep the
+        // existing default. Clamping only lowers the cap — it never rewrites
+        // the prompt.
+        max_tokens: clampMaxTokens(body.max_tokens),
         temperature: body.temperature,
         provider: body.provider,
         model: body.model,

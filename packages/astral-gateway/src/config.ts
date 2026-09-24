@@ -13,9 +13,139 @@ if (isNaN(temperature)) throw new Error("GATEWAY_LLM_TEMPERATURE must be a numbe
 const maxTokens = parseInt(process.env.GATEWAY_LLM_MAX_TOKENS ?? "2000", 10);
 if (isNaN(maxTokens)) throw new Error("GATEWAY_LLM_MAX_TOKENS must be a number");
 
+// Published in this package's own .env.example and in repo docs as the
+// example value. It is long enough (49 chars) to pass a length-only check,
+// so it must be explicitly denylisted — anyone can read it and forge JWTs.
+const PLACEHOLDER_JWT_SECRET = "dev-secret-change-in-production-minimum-32-chars!!";
+
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret || jwtSecret.length < 32) {
   throw new Error("JWT_SECRET must be set and be at least 32 characters");
+}
+if (jwtSecret === PLACEHOLDER_JWT_SECRET) {
+  throw new Error(
+    "JWT_SECRET is set to the published placeholder value from .env.example. Generate a real secret: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\""
+  );
+}
+
+/* ── Spend metering / free-tier quotas ───────────────────────────────────
+ *
+ * The gateway serves a free, keyless tier. Users who bring their own
+ * OpenRouter key bypass the gateway entirely (the desktop calls OpenRouter
+ * direct), so none of these limits touch them.
+ *
+ * The operator's ceiling is a hard one: the monthly budget must not be
+ * exceedable, regardless of how many callers or forged device ids appear.
+ */
+
+/*
+ * Per-minute request ceilings. These bound how FAST the free tier can be
+ * consumed, not how MUCH it can cost — GATEWAY_MONTHLY_BUDGET_USD is the
+ * spend control. Do not lower these believing they cap the bill; they only
+ * throttle throughput, and 5/min made ordinary conversation unusable.
+ */
+const rateLimitAnonymous = parseInt(process.env.GATEWAY_RATE_LIMIT_ANONYMOUS ?? "30", 10);
+if (isNaN(rateLimitAnonymous) || rateLimitAnonymous < 1) {
+  throw new Error("GATEWAY_RATE_LIMIT_ANONYMOUS must be a positive integer");
+}
+
+const rateLimitAuthenticated = parseInt(process.env.GATEWAY_RATE_LIMIT_AUTHENTICATED ?? "30", 10);
+if (isNaN(rateLimitAuthenticated) || rateLimitAuthenticated < 1) {
+  throw new Error("GATEWAY_RATE_LIMIT_AUTHENTICATED must be a positive integer");
+}
+
+/*
+ * Operator devices exempt from the PER-DEVICE DAILY quota only.
+ *
+ * They are deliberately NOT exempt from GATEWAY_MONTHLY_BUDGET_USD. The id
+ * travels in a client-supplied header, so a leaked id (a screen recording,
+ * an issue, a log) would otherwise become a bearer credential against the
+ * operator's wallet. Keeping the monthly ceiling means the worst case of a
+ * leak is an unfair share of the budget, never an unbounded bill. If the
+ * operator needs more room they raise the budget explicitly.
+ */
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const unmeteredDeviceIds: ReadonlySet<string> = new Set(
+  (process.env.GATEWAY_UNMETERED_DEVICE_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean)
+    .map((id) => {
+      if (!UUID_V4_RE.test(id)) {
+        throw new Error(
+          `GATEWAY_UNMETERED_DEVICE_IDS contains a value that is not a UUID v4: "${id}"`
+        );
+      }
+      return id;
+    })
+);
+
+const monthlyBudgetUsd = parseFloat(process.env.GATEWAY_MONTHLY_BUDGET_USD ?? "40");
+if (isNaN(monthlyBudgetUsd) || monthlyBudgetUsd < 0) {
+  throw new Error("GATEWAY_MONTHLY_BUDGET_USD must be a non-negative number");
+}
+
+/**
+ * Per-device requests per UTC day. Default 20.
+ *
+ * Arithmetic behind the 20, against the $40/month ceiling:
+ *   - A free-tier agent turn is capped at GATEWAY_FREE_MAX_TOKENS (800) output
+ *     and typically runs 2–3 LLM calls (tool call → tool result → answer) with
+ *     a few thousand prompt tokens each: call it ~10k tokens per request.
+ *   - Priced at the conservative fallback rate of $1.00 / 1M tokens, that is
+ *     ~$0.01 per request.
+ *   - 20 requests/day x 30 days x $0.01 = ~$6.00, i.e. ~15% of the $40 ceiling.
+ *
+ * So a single enthusiastic (or scripted) device can claim at most roughly a
+ * seventh of the month before its own counter stops it, and it takes ~7
+ * sustained daily users to reach the ceiling — at which point the GLOBAL
+ * budget, not this per-device number, is the control that matters.
+ *
+ * 20 turns/day is also comfortably more than a genuine demo session needs; the
+ * intent is "explore UADP", not "use this as your daily assistant". Users who
+ * want more bring their own key.
+ */
+const deviceDailyLimit = parseInt(process.env.GATEWAY_DEVICE_DAILY_LIMIT ?? "20", 10);
+if (isNaN(deviceDailyLimit) || deviceDailyLimit < 0) {
+  throw new Error("GATEWAY_DEVICE_DAILY_LIMIT must be a non-negative integer");
+}
+
+/**
+ * Output-token cap for free-tier requests. Lower than GATEWAY_LLM_MAX_TOKENS
+ * (2000) because output tokens are the expensive half of every bill and the
+ * free tier exists to demo UADP rendering, not to write essays.
+ */
+const freeMaxTokens = parseInt(process.env.GATEWAY_FREE_MAX_TOKENS ?? "800", 10);
+if (isNaN(freeMaxTokens) || freeMaxTokens < 1) {
+  throw new Error("GATEWAY_FREE_MAX_TOKENS must be a positive number");
+}
+
+/**
+ * Blended $/1M tokens used ONLY when a provider does not report a real cost.
+ *
+ * Default 1.00. This MUST err high. An underestimate here is the one thing
+ * that can let real spend sail past the ceiling: we would keep admitting
+ * requests believing there is budget left that has in fact already been spent.
+ * Overestimating merely closes the free tier early, which costs nobody money.
+ *
+ * $1.00/1M is 3x the most expensive model in the default production chain
+ * (llama-3.3-70b output on OpenRouter is ~$0.28/1M; gemini-2.5-flash-lite
+ * ~$0.30/1M; groq/cerebras cheaper still). Operators who put a Claude- or
+ * GPT-4-class model in LLM_PROVIDER_CHAIN MUST raise this to match, or the
+ * ceiling stops being a ceiling.
+ *
+ * Conversely, an operator running a chain that is genuinely free (Gemini free
+ * tier, local Ollama) can set this to 0 so notional cost is not charged
+ * against a budget that is never actually billed.
+ */
+const fallbackCostPerMTok = parseFloat(process.env.GATEWAY_FALLBACK_COST_PER_MTOK ?? "1.00");
+if (isNaN(fallbackCostPerMTok) || fallbackCostPerMTok < 0) {
+  throw new Error("GATEWAY_FALLBACK_COST_PER_MTOK must be a non-negative number");
+}
+
+const meteringDbPath = (process.env.GATEWAY_METERING_DB ?? "./data/metering.sqlite").trim();
+if (!meteringDbPath) {
+  throw new Error("GATEWAY_METERING_DB must be a non-empty path");
 }
 
 /** Ordered list of LLM providers. First one is tried first. */
@@ -49,8 +179,35 @@ export const config = {
 
   /** Rate limits per minute. */
   rateLimit: {
-    authenticated: 30,
-    anonymous: 5,
+    authenticated: rateLimitAuthenticated,
+    anonymous: rateLimitAnonymous,
+  },
+
+  /**
+   * Spend metering + free-tier quotas. See the block comments above each
+   * value for the reasoning behind the defaults.
+   */
+  metering: {
+    /** Hard monthly ceiling in USD for the whole free tier. */
+    monthlyBudgetUsd,
+    /** Requests per device per UTC day. */
+    deviceDailyLimit,
+    /** Device ids exempt from the daily quota. NOT exempt from the monthly ceiling. */
+    unmeteredDeviceIds,
+    /** Output-token cap applied to free-tier (unauthenticated) requests. */
+    freeMaxTokens,
+    /** $/1M tokens assumed when a provider reports no real cost. Errs high. */
+    fallbackCostPerMTok,
+    /** SQLite file holding monthly spend + device counters. */
+    dbPath: meteringDbPath,
+    /**
+     * Tokens assumed for the admission-time reservation. Sized for the
+     * pessimistic case: the agent loop runs up to 8 iterations plus a final
+     * call, each with a growing prompt and up to `freeMaxTokens` of output.
+     * The reservation is refunded when the request settles, so this only
+     * bounds how many requests may be in flight at once near the ceiling.
+     */
+    reserveTokens: 60_000,
   },
 
   /** UADP services base URL. */

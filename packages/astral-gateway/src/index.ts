@@ -4,6 +4,8 @@ import { config } from "./config.js";
 import { chatRoutes } from "./routes/chat.js";
 import { llmRoutes } from "./routes/llm.js";
 import { ttsRoutes } from "./routes/tts.js";
+import { quotaRoutes } from "./routes/quota.js";
+import { getMeteringStore } from "./metering/meter.js";
 
 const app = new Elysia()
   // ─── Global middleware ──────────────────────────────────────────────────
@@ -19,6 +21,17 @@ const app = new Elysia()
   .onError(({ error, set }) => {
     const status = (error as { status?: unknown }).status;
     if (status) set.status = status as number;
+
+    // Quota rejections raised from below the middleware layer (the provider
+    // chokepoint's hard-ceiling backstop) carry the full 402 contract body.
+    // Pass it through verbatim so clients see the same shape no matter which
+    // layer stopped them.
+    const quota = (error as { quotaBody?: unknown }).quotaBody;
+    if (quota) {
+      set.status = 402;
+      return quota;
+    }
+
     if (!set.status || set.status === 200) set.status = 500;
     const message = "message" in error ? (error as { message: string }).message : String(error);
     return { error: message ?? "Internal Server Error" };
@@ -33,6 +46,9 @@ const app = new Elysia()
   // ─── TTS routes (Edge neural voices) ─────────────────────────────────
   .use(ttsRoutes)
 
+  // ─── Spend/quota visibility (no auth, no quota guard — see routes/quota) ─
+  .use(quotaRoutes)
+
   // ─── Health check ─────────────────────────────────────────────────────
   .get("/health", () => ({
     status: "ok",
@@ -43,6 +59,15 @@ const app = new Elysia()
   // ─── Start ────────────────────────────────────────────────────────────
   .listen(config.port);
 
+// Open the metering database at boot rather than on the first chat request, so
+// a bad GATEWAY_METERING_DB path fails loudly here instead of 500-ing a user.
+const meteringStore = getMeteringStore();
+meteringStore.cleanupOldDeviceRows();
+console.log(
+  `[metering] month-to-date $${meteringStore.monthSnapshot().spentUsd.toFixed(4)} / ` +
+    `$${config.metering.monthlyBudgetUsd} · device limit ${config.metering.deviceDailyLimit}/day`
+);
+
 console.log(`
   ╔══════════════════════════════════════════════╗
   ║         astral-gateway v0.1.0                ║
@@ -51,6 +76,7 @@ console.log(`
   ║  Chat:    POST /v1/chat                      ║
   ║  Stream:  POST /v1/chat/stream               ║
   ║  LLM:     POST /v1/llm                       ║
+  ║  Quota:   GET  /v1/quota                     ║
   ║  Health:  GET  /health                       ║
   ║                                              ║
   ║  Deploy:  astral-gateway.perseusoft.tech      ║

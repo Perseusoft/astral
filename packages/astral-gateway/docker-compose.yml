@@ -4,10 +4,41 @@ services:
       context: ../../
       dockerfile: packages/astral-gateway/Dockerfile
     ports:
-      - "47893:47893"
+      # Loopback-only. A bare "47893:47893" binds 0.0.0.0 and exposes the
+      # gateway directly to the public internet, bypassing the Cloudflare
+      # tunnel. The cloudflared container runs with network_mode: host, so it
+      # still reaches the service over 127.0.0.1.
+      - "127.0.0.1:47893:47893"
     env_file:
       - .env
     environment:
       - GATEWAY_PORT=47893
+      # Spend metering database. MUST point inside the named volume mounted
+      # below: with the default relative path the file lives in the container's
+      # writable layer and is destroyed on every redeploy, which resets the
+      # month's accumulated spend to zero and makes GATEWAY_MONTHLY_BUDGET_USD
+      # defeatable by simply redeploying.
+      #
+      # Set here rather than only in .env because `environment:` wins over
+      # `env_file:`, so a stale GATEWAY_METERING_DB in .env cannot quietly move
+      # the database back off the volume.
+      - GATEWAY_METERING_DB=/var/lib/astral-gateway/metering.sqlite
+    volumes:
+      # The DIRECTORY, not the single file: SQLite runs in WAL mode and keeps
+      # `metering.sqlite-wal` and `metering.sqlite-shm` alongside the database.
+      # Mounting just the file would leave the sidecars on the ephemeral layer
+      # and lose the most recent committed transactions on restart.
+      - astral-gateway-metering:/var/lib/astral-gateway
     restart: unless-stopped
     container_name: astral-gateway
+
+volumes:
+  # Named so the spend ledger outlives `docker compose down`, image rebuilds
+  # and the deploy workflow's `down --remove-orphans` + `up --build` cycle.
+  # `name:` pins the literal volume name instead of letting compose prefix it
+  # with the project directory, so the `docker run` path in deploy.sh mounts
+  # the SAME volume and the two deployment methods share one ledger.
+  # `docker compose down -v` destroys it — only do that if you mean to wipe
+  # the month's recorded spend.
+  astral-gateway-metering:
+    name: astral-gateway-metering

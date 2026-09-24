@@ -4,7 +4,7 @@
 
 /** Export to PDF via browser print dialog. */
 export function exportPDF(title: string, content: string) {
-  const html = markdownToHtml(content);
+  const html = markdownToHtml(escapeHtml(content));
   const win = window.open('', '_blank');
   if (!win) return;
   win.document.write(`
@@ -161,6 +161,9 @@ function escapeHtml(s: string): string {
 }
 
 function markdownToHtml(md: string): string {
+  // NOTE: `md` is expected to already be HTML-escaped (see exportPDF), so
+  // literal '<' and '>' from remote/LLM content are entities by this point.
+  // The blockquote marker below matches the escaped '&gt;' form accordingly.
   return md
     .replace(/^### (.+)$/gm, '<h3>$1</h3>')
     .replace(/^## (.+)$/gm, '<h2>$1</h2>')
@@ -170,7 +173,7 @@ function markdownToHtml(md: string): string {
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
     .replace(/`(.+?)`/g, '<code>$1</code>')
     .replace(/^- (.+)$/gm, '<li>$1</li>')
-    .replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>')
+    .replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>')
     .replace(/^---$/gm, '<hr>')
     .replace(/\n\n/g, '</p><p>')
     .replace(/\n/g, '<br>')

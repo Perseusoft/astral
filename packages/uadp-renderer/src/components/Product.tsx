@@ -18,7 +18,7 @@ export const ProductComponent: Component<AstralComponentProps> = (props) => {
   const ratingStars = () => {
     const rating = d().rating as number;
     if (!rating) return null;
-    const full = Math.floor(rating);
+    const full = Math.max(0, Math.min(5, Math.floor(Number(rating) || 0)));
     return '\u2605'.repeat(full) + '\u2606'.repeat(Math.max(0, 5 - full));
   };
 

@@ -10,6 +10,7 @@ import { buildTools, hasDataIntent, hasChartIntent } from "./tools.js";
 import { executeToolCall, type ServiceResult } from "./executor.js";
 import { executeWebSearch } from "./web-executor.js";
 import { executeVisualize } from "./visualize.js";
+import { clampMaxTokens, isFreeTierRequest } from "../metering/meter.js";
 
 export interface AgentMessage {
   role: "user" | "assistant";
@@ -50,7 +51,11 @@ export async function agentChat(
   // This trims the ~5 KB of tool-definition prompt weight down to ~1 KB
   // when the query clearly targets a single domain (videos, blogs, etc.).
   const latestUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
-  const tools = buildTools(mode, latestUser, demoMode);
+  // Free tier (no JWT) does not get the expensive `visualize` tool — it costs
+  // a web search plus an extra completion on top of the turn. Fails closed:
+  // with no request context, isFreeTierRequest() returns true.
+  const freeTier = isFreeTierRequest();
+  const tools = buildTools(mode, latestUser, demoMode, !freeTier);
   // Force tool use on the FIRST iteration when the user's message clearly
   // has a data intent. Prevents smaller models (Qwen, sometimes Gemini)
   // from dropping the tool call on follow-up turns just because there's
@@ -59,7 +64,11 @@ export async function agentChat(
   // When the user asks for a graph/chart, force the `visualize` tool
   // specifically. Chatty models (Qwen, some NIM models) otherwise narrate
   // a fake chart in text instead of calling the tool.
-  const forceVisualize = hasChartIntent(latestUser);
+  // Only force a tool that is actually on the table — on the free tier
+  // `visualize` has been filtered out, and naming a missing tool in
+  // tool_choice makes providers 400.
+  const forceVisualize =
+    hasChartIntent(latestUser) && tools.some((t) => t.function.name === "visualize");
   const allData: ServiceResult[] = [];
 
   // Pick the prompt variant that fits whichever provider is most likely to
@@ -138,11 +147,23 @@ Hard rules in REAL mode:
       };
     }
 
-    // Execute all tool calls for this iteration in parallel
-    const toolCalls = choice.message.tool_calls;
+    // Execute all tool calls for this iteration in parallel, capped to
+    // avoid unbounded fan-out (each call can trigger a paid web search
+    // and/or LLM completion downstream).
+    const MAX_TOOL_CALLS_PER_ITERATION = 3;
+    const allToolCalls = choice.message.tool_calls;
+    const toolCalls = allToolCalls.slice(0, MAX_TOOL_CALLS_PER_ITERATION);
+    if (allToolCalls.length > MAX_TOOL_CALLS_PER_ITERATION) {
+      console.warn(
+        `[agent] ${allToolCalls.length} tool calls requested, capping to ${MAX_TOOL_CALLS_PER_ITERATION}`
+      );
+    }
 
-    // Add assistant message with tool calls to conversation first
-    conversation.push(choice.message);
+    // Add assistant message with tool calls to conversation first. Trim
+    // tool_calls to the capped set so every tool_call_id below has a
+    // matching "tool" response message (required by the OpenAI-compatible
+    // contract most providers enforce).
+    conversation.push({ ...choice.message, tool_calls: toolCalls });
 
     // Run all tool calls concurrently
     const toolResults = await Promise.all(
@@ -227,7 +248,11 @@ async function callLLM(
     {
       messages,
       tools,
-      max_tokens: config.llm.maxTokens,
+      // Free-tier requests are capped at GATEWAY_FREE_MAX_TOKENS (800);
+      // authenticated ones keep GATEWAY_LLM_MAX_TOKENS (2000). Every LLM call
+      // in this loop — there can be up to MAX_ITERATIONS + 1 of them — goes
+      // through here, and each one is metered by the provider chokepoint.
+      max_tokens: clampMaxTokens(config.llm.maxTokens),
       temperature: config.llm.temperature,
       tool_choice: toolChoice as any,
     },

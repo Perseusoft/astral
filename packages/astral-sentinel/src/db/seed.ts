@@ -5,7 +5,19 @@
 import { v7 as uuidv7 } from "uuid";
 import { db, schema } from "./index.js";
 
+function randomBase64Url(byteLength: number): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(byteLength))).toString(
+    "base64url"
+  );
+}
+
 async function seed() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Refusing to run db:seed with NODE_ENV=production — this script inserts a well-known dev user, connector, and passkey credential into the database."
+    );
+  }
+
   console.log("Seeding astral-sentinel database...");
 
   // ─── Test User ────────────────────────────────────────────────────────
@@ -19,12 +31,19 @@ async function seed() {
   console.log(`  Created user: ${userId}`);
 
   // ─── Passkey (fake credential for dev) ────────────────────────────────
+  // credentialId is randomly generated per seed run rather than hardcoded:
+  // WebAuthn credential IDs aren't secret, but a fixed, publicly-known value
+  // committed to source lets anyone probe any deployment seeded from this
+  // script with a known-valid /auth/verify credential_id.
   const passkeyId = uuidv7();
   await db.insert(schema.passkeys).values({
     id: passkeyId,
     userId,
-    credentialId: "ZGV2LWNyZWRlbnRpYWwtaWQ", // base64url of "dev-credential-id"
-    publicKey: "ZGV2LXB1YmxpYy1rZXk", // base64url of "dev-public-key"
+    credentialId: randomBase64Url(32),
+    // NOTE: this is not a real COSE-encoded public key, so this seeded
+    // passkey cannot complete a real WebAuthn assertion via /auth/verify.
+    // It exists only to satisfy FK/schema constraints for other seeded rows.
+    publicKey: randomBase64Url(32),
     counter: 0,
   });
   console.log(`  Created passkey: ${passkeyId}`);

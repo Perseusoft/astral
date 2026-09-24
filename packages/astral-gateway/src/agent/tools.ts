@@ -164,6 +164,19 @@ export const PUBLIC_SAFE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Tools whose execution costs materially more than a normal turn and which
+ * are therefore withheld from the free tier.
+ *
+ * `visualize` runs a web search and then a SECOND paid LLM completion (see
+ * agent/visualize.ts) purely to extract a chart spec — roughly 2-3x the cost
+ * of the turn that triggered it.
+ *
+ * This is a budget control, unrelated to PUBLIC_SAFE_TOOLS above (which is
+ * about which UADP services are reachable).
+ */
+export const EXPENSIVE_TOOLS: ReadonlySet<string> = new Set(["visualize"]);
+
+/**
  * Build tool definitions for the LLM — search + action tools.
  * When `latestUserText` is provided (UADP mode), the search_* tool set is
  * trimmed to services whose keywords match the user's intent. This cuts
@@ -173,11 +186,15 @@ export const PUBLIC_SAFE_TOOLS: ReadonlySet<string> = new Set([
  * restricted to PUBLIC_SAFE_TOOLS — tools that do not touch user identity
  * or fake account data. Pass `demoMode: true` only when the user has
  * explicitly opted into demo mode in Settings.
+ *
+ * `allowExpensiveTools` is a separate, SPEND concern (not a data-access one):
+ * pass false for free-tier requests to drop EXPENSIVE_TOOLS. See below.
  */
 export function buildTools(
   mode: "uadp" | "web" = "uadp",
   latestUserText: string = "",
-  demoMode: boolean = false
+  demoMode: boolean = false,
+  allowExpensiveTools: boolean = true
 ): ServiceTool[] {
   const allowedIds = selectRelevantServices(latestUserText);
 
@@ -286,6 +303,17 @@ export function buildTools(
 
   if (!demoMode) {
     tools = tools.filter((t) => PUBLIC_SAFE_TOOLS.has(t.function.name));
+  }
+
+  // Spend gate — orthogonal to demoMode above. `visualize` is the single most
+  // expensive action the agent can take: a web search PLUS an extra paid
+  // completion to extract the chart spec, on top of the turn that called it.
+  // The free tier exists to demo UADP rendering, not to fund chart research,
+  // so it does not get offered the tool at all. Removing it from the tool list
+  // (rather than refusing at execution time) means the model never proposes it
+  // and no tokens are wasted on a rejection round-trip.
+  if (!allowExpensiveTools) {
+    tools = tools.filter((t) => !EXPENSIVE_TOOLS.has(t.function.name));
   }
 
   return tools;

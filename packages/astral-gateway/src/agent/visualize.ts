@@ -56,6 +56,11 @@ export async function executeVisualize(args: {
     (searchBlock ? `## Web search results\n${searchBlock}\n\n` : "") +
     "Extract the chart data now.";
 
+  // SPEND: this is a SECOND paid completion inside a request that already
+  // paid for the turn that called the tool. It goes through llmComplete →
+  // callChatCompletion, so metering/meter.ts records its cost on top of the
+  // agent loop's calls rather than replacing them. This extra call is also
+  // why `visualize` is in EXPENSIVE_TOOLS and is withheld from the free tier.
   const { llmComplete } = await import("../llm/multi-provider.js");
   const result = await llmComplete({
     system, user,

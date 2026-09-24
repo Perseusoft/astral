@@ -1,0 +1,85 @@
+# Required GitHub Actions secrets:
+#   DEPLOY_SSH_HOST      — VPS hostname or IP
+#   DEPLOY_SSH_USER      — SSH user
+#   DEPLOY_SSH_PASSWORD  — SSH password
+#   DEPLOY_SSH_PORT      — SSH port (optional, default 22)
+#   DEPLOY_PATH          — absolute path to the cloned repo on the VPS
+#
+# Same VPS as deploy-landing.yml, but under neutral names — LANDING_SSH_* is
+# misleading for non-landing services. deploy-landing.yml intentionally keeps
+# its own LANDING_SSH_* secrets so nothing currently working breaks; create
+# the DEPLOY_* set as duplicates of the LANDING_* values.
+#
+# The VPS is expected to have docker + docker compose installed, the repo
+# already cloned at $DEPLOY_PATH, and packages/astral-sentinel/.env present
+# (gitignored, never shipped by this workflow). See .env.example for the full
+# variable list. The container refuses to start without a real JWT_SECRET and
+# a DATABASE_URL — both fail closed at import time, by design.
+#
+# ─── Migration policy ──────────────────────────────────────────────────────
+# Migrations are NOT run on container start. drizzle-kit is a devDependency
+# (absent from the runtime image) and an automatic migrate-on-boot means every
+# restart — including the restart: unless-stopped crash loop — races the same
+# schema change, which is a reliable way to corrupt a database.
+#
+# Instead migrations are an explicit, opt-in step: trigger this workflow via
+# "Run workflow" and set run_migrations = true. That runs the dedicated
+# `migrate` build target once, as a one-off `docker compose run --rm` guarded
+# behind the `migrate` compose profile, BEFORE the new service image goes up.
+# A plain push to main never migrates.
+
+name: Deploy sentinel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/astral-sentinel/**'
+      - '.github/workflows/deploy-sentinel.yml'
+  workflow_dispatch:
+    inputs:
+      run_migrations:
+        description: 'Run drizzle-kit migrations before deploying (destructive — review the pending SQL first)'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH run migrations (opt-in)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_migrations }}
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_SSH_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER }}
+          password: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          port: ${{ secrets.DEPLOY_SSH_PORT || 22 }}
+          script: |
+            set -e
+            cd "${{ secrets.DEPLOY_PATH }}"
+            git pull --ff-only origin main
+            # One-off container from the `migrate` target (devDependencies
+            # included so drizzle-kit exists). --rm so nothing lingers.
+            docker compose -f packages/astral-sentinel/docker-compose.yml \
+              --profile migrate run --rm --build astral-sentinel-migrate
+
+      - name: SSH deploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_SSH_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER }}
+          password: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          port: ${{ secrets.DEPLOY_SSH_PORT || 22 }}
+          script: |
+            set -e
+            cd "${{ secrets.DEPLOY_PATH }}"
+            git pull --ff-only origin main
+            # Tear down any existing sentinel container — including ones started
+            # outside compose (manual `docker run`) that would otherwise conflict
+            # on the fixed container_name `astral-sentinel`.
+            docker compose -f packages/astral-sentinel/docker-compose.yml down --remove-orphans || true
+            docker rm -f astral-sentinel 2>/dev/null || true
+            docker compose -f packages/astral-sentinel/docker-compose.yml up -d --build astral-sentinel
+            docker image prune -f

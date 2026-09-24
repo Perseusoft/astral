@@ -37,6 +37,11 @@ import { createMistral } from "@ai-sdk/mistral";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createXai } from "@ai-sdk/xai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import {
+  assertBudgetAvailable,
+  clampMaxTokens,
+  recordLlmCost,
+} from "../metering/meter.js";
 
 export interface ProviderConfig {
   /** Stable id (gemini, nvidia, anthropic, custom). Used in logs + response. */
@@ -89,6 +94,14 @@ export interface OpenAIRawResponse {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
+    /**
+     * The provider's OWN dollar figure for this call, when it reports one.
+     * OpenRouter returns this (as `usage.cost`) and it is the only exact
+     * number we ever get — everything else is token math against a price card
+     * we do not control. Present on the OpenRouter SDK path and on any
+     * OpenAI-compatible raw-fetch provider that includes it.
+     */
+    cost?: number;
   };
 }
 
@@ -289,7 +302,12 @@ function buildSdkModel(cfg: ProviderConfig): LanguageModel | null {
     case "xai":
       return createXai({ apiKey: cfg.apiKey })(cfg.model);
     case "openrouter":
-      return createOpenRouter({ apiKey: cfg.apiKey })(cfg.model);
+      // `usage.include` turns on OpenRouter's usage accounting, which is what
+      // makes the true per-request dollar cost come back in providerMetadata.
+      // Without it we would be guessing at the price of every call.
+      return createOpenRouter({ apiKey: cfg.apiKey })(cfg.model, {
+        usage: { include: true },
+      });
     default:
       return null;
   }
@@ -417,6 +435,11 @@ async function callSdkProvider(
 
   const hasToolCalls = toolCalls.length > 0;
 
+  // OpenRouter (and only OpenRouter, today) reports the real dollar cost of
+  // the call. Surface it so recordLlmCost can charge the actual amount rather
+  // than a token estimate.
+  const reportedCost = extractReportedCost(result.providerMetadata);
+
   return {
     model: providerModel,
     choices: [
@@ -434,8 +457,28 @@ async function callSdkProvider(
       prompt_tokens: result.usage?.inputTokens ?? 0,
       completion_tokens: result.usage?.outputTokens ?? 0,
       total_tokens: (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0),
+      ...(reportedCost !== undefined ? { cost: reportedCost } : {}),
     },
   };
+}
+
+/**
+ * Pull a real USD cost out of AI SDK provider metadata.
+ *
+ * Shape (OpenRouter usage accounting):
+ *   providerMetadata.openrouter.usage.cost  → number (USD)
+ *
+ * Returns undefined when the provider reports nothing, which pushes
+ * recordLlmCost onto its deliberately-high token estimate.
+ */
+function extractReportedCost(metadata: unknown): number | undefined {
+  if (!metadata || typeof metadata !== "object") return undefined;
+  const openrouter = (metadata as Record<string, unknown>)["openrouter"];
+  if (!openrouter || typeof openrouter !== "object") return undefined;
+  const usage = (openrouter as Record<string, unknown>)["usage"];
+  if (!usage || typeof usage !== "object") return undefined;
+  const cost = (usage as Record<string, unknown>)["cost"];
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : undefined;
 }
 
 /* ────────────────────────────────────────────────────────────────────
@@ -528,6 +571,22 @@ async function callRawFetch(
  * Core call with fallback
  * ──────────────────────────────────────────────────────────────────── */
 
+/**
+ * Rough prompt size from raw characters (~4 chars/token for English).
+ *
+ * Used only when a provider reports no usage at all. Divides by 3.5 rather
+ * than 4 so the estimate lands above the true count: on this path an
+ * underestimate is money we spend without recording.
+ */
+function estimatePromptTokens(messages: OpenAIMessage[]): number {
+  let chars = 0;
+  for (const m of messages) {
+    chars += (m.content ?? "").length;
+    if (m.tool_calls) chars += JSON.stringify(m.tool_calls).length;
+  }
+  return Math.ceil(chars / 3.5);
+}
+
 export interface CallOptions {
   /** Per-request timeout in ms (default 30s). */
   timeoutMs?: number;
@@ -553,9 +612,24 @@ export async function callChatCompletion(
     );
   }
 
+  // ── Hard ceiling, last line of defence ────────────────────────────────
+  // middleware/quota.ts is the primary control, but it only protects the
+  // routes it is mounted on. This sits underneath EVERY caller — agent loop,
+  // visualize, chart-modify, /v1/llm, /v1/chat/simple — so a route that
+  // forgets the plugin still cannot spend past the month's budget.
+  assertBudgetAvailable();
+
+  // Free-tier requests get the lower GATEWAY_FREE_MAX_TOKENS cap. Applied
+  // here so it holds for every entry point, not just the agent loop.
+  req = { ...req, max_tokens: clampMaxTokens(req.max_tokens) };
+
   const defaultTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
-  const candidates = resolvedForce
+  // A forced provider still has to respect its own cooldown — if it's
+  // cooling, fall through to the rest of the chain instead of restricting
+  // to (and erroring on) the single forced provider.
+  const forcedIsCooling = resolvedForce ? isInCooldown(resolvedForce) : false;
+  const candidates = resolvedForce && !forcedIsCooling
     ? chain.filter((p) => p.id === resolvedForce)
     : chain;
 
@@ -569,7 +643,7 @@ export async function callChatCompletion(
   let lastError: Error | null = null;
 
   for (const provider of candidates) {
-    if (isInCooldown(provider.id) && !opts.forceProvider) continue;
+    if (isInCooldown(provider.id)) continue;
 
     const timeoutMs =
       provider.id === "ollama" ? Math.max(defaultTimeout, 90_000) : defaultTimeout;
@@ -595,6 +669,25 @@ export async function callChatCompletion(
       const realModel = (raw.model ?? provider.model) as string;
       const publicId = toPublicId(provider.id);
       const isAliased = publicId !== provider.id;
+
+      // ── Meter every successful completion ───────────────────────────
+      // This is the single funnel for non-streaming LLM traffic, so the
+      // agent loop's per-iteration calls, the visualize tool's extra
+      // completion and the chart-modify two-step all accumulate here. Cost
+      // ADDS to the month on each call — the last call never overwrites the
+      // earlier ones.
+      recordLlmCost({
+        costUsd: raw.usage?.cost,
+        promptTokens: raw.usage?.prompt_tokens,
+        completionTokens: raw.usage?.completion_tokens,
+        // If a provider returns no usage block at all, assume it produced the
+        // full output budget it was given, and a prompt of comparable size.
+        // Overcharging a silent provider is the safe direction.
+        assumedCompletionTokens: req.max_tokens ?? 0,
+        assumedPromptTokens: estimatePromptTokens(req.messages),
+        provider: publicId,
+        model: realModel,
+      });
 
       return {
         raw,
@@ -645,16 +738,24 @@ export async function callChatCompletionStream(
     throw Object.assign(new Error("No LLM providers configured."), { status: 500 });
   }
 
+  // Same hard ceiling + free-tier token cap as the non-streaming path.
+  assertBudgetAvailable();
+  req = { ...req, max_tokens: clampMaxTokens(req.max_tokens) };
+
   const defaultStreamTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
-  const candidates = resolvedForce
+  // A forced provider still has to respect its own cooldown — if it's
+  // cooling, fall through to the rest of the chain instead of restricting
+  // to (and erroring on) the single forced provider.
+  const forcedIsCooling = resolvedForce ? isInCooldown(resolvedForce) : false;
+  const candidates = resolvedForce && !forcedIsCooling
     ? chain.filter((p) => p.id === resolvedForce)
     : chain;
 
   let lastError: Error | null = null;
 
   for (const provider of candidates) {
-    if (isInCooldown(provider.id) && !resolvedForce) continue;
+    if (isInCooldown(provider.id)) continue;
 
     const timeoutMs =
       provider.id === "ollama"
@@ -699,6 +800,20 @@ export async function callChatCompletionStream(
       clearTimeout(timer);
       const publicId = toPublicId(provider.id);
       const isAliased = publicId !== provider.id;
+
+      // ── Meter the stream up front ───────────────────────────────────
+      // The body is handed straight to the client, so we never see the final
+      // usage block. Charge the WORST case now — the full output budget plus
+      // the measured prompt — rather than charging nothing. An unmetered
+      // stream is a hole in the ceiling; an overcharged one just closes the
+      // free tier a little early.
+      recordLlmCost({
+        assumedCompletionTokens: req.max_tokens ?? 0,
+        assumedPromptTokens: estimatePromptTokens(req.messages),
+        provider: publicId,
+        model: provider.model,
+      });
+
       return {
         stream: res.body,
         provider: publicId,

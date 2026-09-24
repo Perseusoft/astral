@@ -6,6 +6,8 @@ services:
       args:
         PUBLIC_GA_MEASUREMENT_ID: ${PUBLIC_GA_MEASUREMENT_ID:-}
     ports:
-      - "58420:58420"
+      # Loopback-only — the public entrypoint is the Cloudflare tunnel, which
+      # runs with network_mode: host and reaches this over 127.0.0.1.
+      - "127.0.0.1:58420:58420"
     restart: unless-stopped
     container_name: astral-landing

@@ -55,6 +55,7 @@ export function checkTopic(content: string): string | null {
  * Topic filter middleware. Checks the last user message in the conversation.
  */
 export const topicFilter = new Elysia({ name: "topic-filter" }).onBeforeHandle(
+  { as: "global" },
   ({ body, set }: { body: any; set: any }) => {
     const messages = body?.messages;
     if (!Array.isArray(messages) || messages.length === 0) return;

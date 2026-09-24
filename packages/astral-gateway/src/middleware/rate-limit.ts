@@ -20,11 +20,77 @@ const timer = setInterval(() => {
 if (typeof timer === "object" && "unref" in timer) timer.unref();
 
 /**
+ * Routes this limiter must never throttle, checked explicitly by path.
+ *
+ * `{ as: "global" }` below is required for the hook to run at all once the
+ * plugin is `.use()`d into a route group — a hook with the default "local"
+ * scope is silently dropped on plugin merge and never runs, which is how this
+ * limiter was dead in production. But "global" also propagates OUTWARD to the
+ * parent app, so the hook ends up in front of EVERY route mounted in
+ * index.ts — including `/health`. That regression was live: ten consecutive
+ * GETs to `/health` from one IP returned 200 x5 then 429 x5, throttling
+ * uptime monitors.
+ *
+ * So, exactly as `middleware/quota.ts` does, cost-bearing requests are opted
+ * in by rule and everything else is skipped. Do NOT "simplify" this list away:
+ * deleting it re-throttles health checks the moment the scope stays "global",
+ * and narrowing the scope back to "local" silently disables the limiter.
+ *
+ *   - /health                     — liveness/uptime polling; must always answer
+ *   - /v1/quota                   — the remaining-allowance readout
+ *   - the provider/voice listings — free introspection GETs, no provider call
+ *
+ * Everything that can reach an LLM (or Edge TTS) is a POST and is therefore
+ * NOT in this set. Note the deliberate difference from quota.ts:
+ * `/v1/agent/readability` is exempt from *quota* (it burns no tokens) but is
+ * still rate limited here, because it makes the gateway fetch an arbitrary URL
+ * and is worth bounding per-IP.
+ */
+const EXEMPT_PATHS: ReadonlySet<string> = new Set([
+  "/health",
+  "/v1/quota",
+  "/v1/chat/providers",
+  "/v1/llm/providers",
+  "/v1/tts/voices",
+]);
+
+/**
+ * Prefixes of the request-consuming surface. A non-POST request is only
+ * limited if it lands under one of these; anything else (static routes, the
+ * root, future non-metered GETs mounted next to us) is skipped.
+ */
+const LIMITED_PREFIXES = ["/v1/chat", "/v1/agent", "/v1/llm", "/v1/tts"] as const;
+
+/**
+ * Methods that are never limited. CORS preflight and liveness probes reach no
+ * handler and therefore no provider; throttling them only breaks browser
+ * clients and monitors.
+ */
+const UNLIMITED_METHODS: ReadonlySet<string> = new Set(["OPTIONS", "HEAD"]);
+
+/** Exported for tests: does this request count against the per-minute budget? */
+export function isRateLimitedRequest(request: Request): boolean {
+  if (UNLIMITED_METHODS.has(request.method)) return false;
+
+  const path = new URL(request.url).pathname;
+  if (EXEMPT_PATHS.has(path)) return false;
+
+  // Every cost-bearing endpoint is a POST.
+  if (request.method === "POST") return true;
+
+  // Non-POST: only the chat/agent/llm/tts surface is limited.
+  return LIMITED_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+}
+
+/**
  * Chat-specific rate limiter.
  * Authenticated users: 30 req/min, anonymous: 5 req/min.
  */
 export const chatRateLimit = new Elysia({ name: "chat-rate-limit" }).onBeforeHandle(
+  { as: "global" },
   ({ set, request, auth }: { set: any; request: Request; auth?: GatewayAuth }) => {
+    if (!isRateLimitedRequest(request)) return;
+
     const url = new URL(request.url);
     // Use the LAST entry of x-forwarded-for (the closest proxy) to prevent
     // IP spoofing via a client-controlled first entry.

@@ -1,0 +1,52 @@
+# Required GitHub Actions secrets:
+#   DEPLOY_SSH_HOST      — VPS hostname or IP
+#   DEPLOY_SSH_USER      — SSH user
+#   DEPLOY_SSH_PASSWORD  — SSH password
+#   DEPLOY_SSH_PORT      — SSH port (optional, default 22)
+#   DEPLOY_PATH          — absolute path to the cloned repo on the VPS
+#
+# Same VPS as deploy-landing.yml, but under neutral names — LANDING_SSH_* is
+# misleading for non-landing services. deploy-landing.yml intentionally keeps
+# its own LANDING_SSH_* secrets so nothing currently working breaks; create
+# the DEPLOY_* set as duplicates of the LANDING_* values.
+#
+# The VPS is expected to have docker + docker compose installed, the repo
+# already cloned at $DEPLOY_PATH, and packages/astral-gateway/.env present
+# (it is gitignored and never shipped by this workflow).
+#
+# The gateway port is published on 127.0.0.1 only; public access is via the
+# Cloudflare tunnel, which runs with network_mode: host.
+
+name: Deploy gateway
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/astral-gateway/**'
+      - 'packages/uadp-core/**'
+      - '.github/workflows/deploy-gateway.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH deploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_SSH_HOST }}
+          username: ${{ secrets.DEPLOY_SSH_USER }}
+          password: ${{ secrets.DEPLOY_SSH_PASSWORD }}
+          port: ${{ secrets.DEPLOY_SSH_PORT || 22 }}
+          script: |
+            set -e
+            cd "${{ secrets.DEPLOY_PATH }}"
+            git pull --ff-only origin main
+            # Tear down any existing gateway container — including ones started
+            # outside compose (manual `docker run`) that would otherwise conflict
+            # on the fixed container_name `astral-gateway`.
+            docker compose -f packages/astral-gateway/docker-compose.yml down --remove-orphans || true
+            docker rm -f astral-gateway 2>/dev/null || true
+            docker compose -f packages/astral-gateway/docker-compose.yml up -d --build
+            docker image prune -f

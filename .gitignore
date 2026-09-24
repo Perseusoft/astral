@@ -41,3 +41,10 @@ apps/mobile/src-tauri/gen/
 *.msi
 *.dmg
 *.apk
+
+# Gateway spend metering database (runtime state — must persist on the host,
+# must never be committed). Default path is GATEWAY_METERING_DB.
+packages/astral-gateway/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

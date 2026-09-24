@@ -4,4 +4,5 @@
 
 pub mod agent_runtime;
 pub mod commands;
+pub mod device;
 pub mod sentinel;

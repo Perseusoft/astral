@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-get-models"
+description = "Enables the agent_get_models command without any pre-configured scope."
+commands.allow = ["agent_get_models"]
+
+[[permission]]
+identifier = "deny-agent-get-models"
+description = "Denies the agent_get_models command without any pre-configured scope."
+commands.deny = ["agent_get_models"]

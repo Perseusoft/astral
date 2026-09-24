@@ -197,13 +197,20 @@ export async function executeToolCall(
   const endpoints = SEARCH_ENDPOINTS[serviceId] ?? ["/uadp/v1/search", "/uadp/v1/feed"];
 
   // Build query variations: "macbook pro review" → "macbook pro" → "macbook"
+  // Capped to avoid unbounded endpoints × variations fan-out on long queries.
+  const MAX_VARIATIONS = 4;
   const variations: string[] = [];
   if (query) {
     const words = query.split(/\s+/).filter((w: string) => w.length > 2);
+    const seen = new Set<string>();
+    seen.add(query);
     variations.push(query);
-    for (let i = words.length - 1; i >= 1; i--) {
+    for (let i = words.length - 1; i >= 1 && variations.length < MAX_VARIATIONS; i--) {
       const v = words.slice(0, i).join(" ");
-      if (!variations.includes(v)) variations.push(v);
+      if (!seen.has(v)) {
+        seen.add(v);
+        variations.push(v);
+      }
     }
   }
 

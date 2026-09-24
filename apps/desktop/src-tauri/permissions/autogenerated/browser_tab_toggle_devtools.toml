@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-tab-toggle-devtools"
+description = "Enables the browser_tab_toggle_devtools command without any pre-configured scope."
+commands.allow = ["browser_tab_toggle_devtools"]
+
+[[permission]]
+identifier = "deny-browser-tab-toggle-devtools"
+description = "Denies the browser_tab_toggle_devtools command without any pre-configured scope."
+commands.deny = ["browser_tab_toggle_devtools"]
