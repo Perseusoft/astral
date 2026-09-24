@@ -1475,14 +1475,28 @@ impl AstralMind {
 
                 (content, usage)
             }
-            Err(LlmError::MissingKey(provider)) => {
-                // No BYOK key stored — fall back to Astral's free metered tier
-                // through the operator's gateway. The user can still chat; the
-                // gateway answers 402 once their allowance is spent.
-                tracing::info!(
-                    "[mind] no BYOK key stored for '{}' — falling back to the Astral gateway free tier",
-                    provider
-                );
+            // No usable BYOK key — fall back to Astral's free metered tier
+            // through the operator's gateway. The user can still chat; the
+            // gateway answers 402 once their allowance is spent.
+            //
+            // Keychain errors fall back too, not just a missing entry. A Linux
+            // box with no Secret Service (headless sessions, minimal desktops
+            // — and we ship .deb and .AppImage) fails the lookup itself rather
+            // than reporting "no key". Treating that as a hard error would
+            // deny those users the free tier for a reason that has nothing to
+            // do with their account. The two are logged distinctly so a broken
+            // keychain is still diagnosable.
+            Err(e @ (LlmError::MissingKey(_) | LlmError::Keychain(_))) => {
+                match &e {
+                    LlmError::MissingKey(provider) => tracing::info!(
+                        "[mind] no BYOK key stored for '{}' — falling back to the Astral gateway free tier",
+                        provider
+                    ),
+                    _ => tracing::warn!(
+                        "[mind] BYOK keychain unavailable ({}) — falling back to the Astral gateway free tier",
+                        e
+                    ),
+                }
                 self.call_astral_gateway(system, user_msg, tools_for_fallback, temperature)
                     .await
             }
