@@ -34,11 +34,28 @@ function parseResults(html: string): Record<string, unknown>[] {
 
   // Extract result links: class="result__a" href="..."
   const linkRegex = /class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs;
-  // Extract snippets: class="result__snippet">...</span>
-  const snippetRegex = /class="result__snippet">(.*?)<\/span>/gs;
+  // Extract snippets. DuckDuckGo currently closes this block with </a>, not
+  // </span>: the snippet text sits inside the result link. The old pattern
+  // only accepted </span> and so matched ZERO snippets against live HTML —
+  // verified against a real response: 10 links, 0 snippets. Every web answer
+  // was therefore built from titles and URLs with no body text at all, which
+  // degraded silently because links still parsed. Accept either closing tag
+  // so a future markup change does not reintroduce the same silent failure.
+  const snippetRegex = /class="result__snippet"[^>]*>(.*?)<\/(?:a|span|div)>/gs;
 
   const links = [...html.matchAll(linkRegex)];
   const snippets = [...html.matchAll(snippetRegex)];
+
+  // Loud signal for the next time the markup moves. Links parsing while
+  // snippets do not is exactly the shape of the bug above, and it is
+  // invisible from the outside: the caller still gets results, just empty ones.
+  if (links.length > 0 && snippets.length === 0) {
+    console.warn(
+      "[web-executor] parsed %d links but 0 snippets — DuckDuckGo markup likely changed; " +
+        "search results will have no body text",
+      links.length
+    );
+  }
 
   for (let i = 0; i < links.length && i < 10; i++) {
     const rawUrl = links[i][1];
