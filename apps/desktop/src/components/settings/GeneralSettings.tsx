@@ -1,5 +1,6 @@
-import { type Component } from 'solid-js';
+import { type Component, For } from 'solid-js';
 import { demoMode, setDemoMode } from '../../store/demoMode';
+import { LANGUAGES, language, languageDef, setLanguage } from '../../store/language';
 
 const GeneralSettings: Component = () => {
   return (
@@ -27,6 +28,69 @@ const GeneralSettings: Component = () => {
         <p style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', margin: '0' }}>
           Application-wide preferences.
         </p>
+      </div>
+
+      {/* Voice language row — segmented picker, same card language as Demo Mode */}
+      <div style={{
+        background: 'var(--surface-1)',
+        border: '1px solid var(--border-subtle)',
+        'border-radius': '12px',
+        padding: '14px 16px',
+        display: 'flex',
+        'align-items': 'center',
+        gap: '12px',
+      }}>
+        <div style={{ flex: '1', 'min-width': '0' }}>
+          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
+            Voice language
+          </div>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+            {languageDef().hint} Applies to speech recognition, the spoken replies and the greeting — the rest of the interface stays in English.
+          </div>
+        </div>
+
+        {/* Segmented control */}
+        <div
+          role="radiogroup"
+          aria-label="Voice language"
+          style={{
+            'flex-shrink': '0',
+            display: 'flex',
+            gap: '2px',
+            padding: '2px',
+            'border-radius': '9px',
+            background: 'rgba(255,255,255,0.06)',
+          }}
+        >
+          <For each={LANGUAGES}>
+            {(lang) => {
+              const active = () => language() === lang.code;
+              return (
+                <button
+                  role="radio"
+                  aria-checked={active()}
+                  title={lang.hint}
+                  onClick={() => setLanguage(lang.code)}
+                  style={{
+                    padding: '6px 12px',
+                    'border-radius': '7px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    'font-size': 'var(--font-caption)',
+                    'font-weight': 'var(--font-weight-bold)',
+                    'font-family': 'inherit',
+                    color: active() ? '#fff' : 'var(--text-secondary)',
+                    background: active() ? 'var(--accent)' : 'transparent',
+                    transition: 'background 200ms ease, color 200ms ease',
+                    'white-space': 'nowrap',
+                  }}
+                >
+                  {lang.label}
+                </button>
+              );
+            }}
+          </For>
+        </div>
       </div>
 
       {/* Demo Mode row */}

@@ -4,6 +4,8 @@
  * network call fails (offline, gateway down, etc.).
  */
 
+import { defaultTtsVoice } from '../store/language';
+
 function gatewayUrl(): string {
   // Tauri serves the app at tauri://localhost so window.location.hostname is
   // 'localhost' in BOTH dev and prod. import.meta.env.DEV is the correct flag.
@@ -23,7 +25,9 @@ export interface EdgeVoiceMeta {
 }
 
 let voiceListCache: EdgeVoiceMeta[] | null = null;
-let defaultVoiceCache: string = 'en-US-AriaNeural';
+/** The gateway's own default, learned from /v1/tts/voices. Only used when the
+ *  active voice language has no voice of its own. */
+let gatewayDefaultVoice: string | null = null;
 
 export async function listEdgeVoices(): Promise<EdgeVoiceMeta[]> {
   if (voiceListCache) return voiceListCache;
@@ -32,14 +36,18 @@ export async function listEdgeVoices(): Promise<EdgeVoiceMeta[]> {
     if (!res.ok) return [];
     const data = await res.json();
     voiceListCache = data.voices ?? [];
-    if (data.default) defaultVoiceCache = data.default;
+    if (data.default) gatewayDefaultVoice = data.default;
     return voiceListCache!;
   } catch {
     return [];
   }
 }
 
-export function getDefaultEdgeVoice(): string { return defaultVoiceCache; }
+/** The voice Astral speaks with by default: driven by the voice-language
+ *  preference (Settings → General), with the gateway default as a fallback. */
+export function getDefaultEdgeVoice(): string {
+  return defaultTtsVoice() || gatewayDefaultVoice || 'en-US-AriaNeural';
+}
 
 /**
  * Fetch synthesized audio as a Blob URL. Caller is responsible for revoking.
@@ -86,23 +94,35 @@ export async function createEdgeTTS(text: string, voice?: string): Promise<TTSHa
   const progressListeners = new Set<(r: number) => void>();
   const endListeners = new Set<() => void>();
 
+  // Every termination path funnels through here exactly once, so listeners
+  // can't miss the end and the blob URL is never leaked or double-revoked.
+  let ended = false;
+  const fireEnd = () => {
+    if (ended) return;
+    ended = true;
+    endListeners.forEach(cb => cb());
+    URL.revokeObjectURL(url);
+  };
+
   audio.addEventListener('timeupdate', () => {
     if (audio.duration && isFinite(audio.duration)) {
       const r = Math.min(1, audio.currentTime / audio.duration);
       progressListeners.forEach(cb => cb(r));
     }
   });
-  audio.addEventListener('ended', () => {
-    endListeners.forEach(cb => cb());
-    URL.revokeObjectURL(url);
-  });
-  audio.addEventListener('error', () => {
-    endListeners.forEach(cb => cb());
-    URL.revokeObjectURL(url);
-  });
+  audio.addEventListener('ended', fireEnd);
+  audio.addEventListener('error', fireEnd);
 
   return {
-    play() { audio.play().catch(() => {/* autoplay can be blocked */}); },
+    // A rejected play() (blocked autoplay, no output device) fires neither
+    // 'ended' nor 'error'. Callers gate the microphone on "is speaking", so
+    // swallowing this would mute the mic forever — report it as an end.
+    play() {
+      audio.play().catch((e) => {
+        console.warn('[tts] playback was blocked:', (e as Error)?.message);
+        fireEnd();
+      });
+    },
     pause() { audio.pause(); },
     stop() { audio.pause(); audio.currentTime = 0; },
     get duration() { return isFinite(audio.duration) ? audio.duration : 0; },
