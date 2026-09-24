@@ -238,18 +238,22 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       }
       // ── `ask`: two-step, model-decided web search ────────────────────
       // A cheap triage completion (question + source TITLES only) decides
-      // whether the question reaches past the selection. Only then do we pay
-      // for a search. Sources and web results are both fenced as untrusted.
-      // Cost: 1 LLM call when the sources suffice, 2 when a search runs.
+      // whether the question reaches past the selection, and returns up to 3
+      // queries — one per thing being compared, so a two-sided comparison
+      // researches BOTH sides instead of whichever one the question named
+      // last. The searches run concurrently. Sources and web results are both
+      // fenced as untrusted.
+      // Cost: 1 LLM call when the sources suffice, 2 when a search runs —
+      // searches themselves are plain HTTP fetches, so 3 cost the same as 1.
       let askSearchNote = "none";
       let user: string;
       if (body.action === "ask" && body.custom_prompt) {
         const ctx = await resolveAskContext(body.custom_prompt, body.items, {
           provider: body.provider,
         });
-        // Header value: ASCII-only, no CR/LF — the query is model-generated.
-        askSearchNote = ctx.searched
-          ? (ctx.query ?? "").replace(/[^\x20-\x7E]/g, " ").slice(0, 120) || "yes"
+        // Header value: ASCII-only, no CR/LF — the queries are model-generated.
+        askSearchNote = ctx.queries.length
+          ? ctx.queries.join(" | ").replace(/[^\x20-\x7E]/g, " ").slice(0, 200) || "yes"
           : "none";
         user =
           `## User's question\n${body.custom_prompt}\n\n` +
