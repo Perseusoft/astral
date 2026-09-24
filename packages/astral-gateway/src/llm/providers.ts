@@ -592,6 +592,13 @@ export interface CallOptions {
   timeoutMs?: number;
   /** Force-use a single provider by id (for /v1/llm direct calls). */
   forceProvider?: string;
+  /**
+   * Raise the free-tier output ceiling for this call only, for formats that
+   * genuinely need the room (a comparison table loses its last rows and its
+   * closing verdict when truncated — i.e. the answer). Never lowers the
+   * configured ceiling; see clampMaxTokens.
+   */
+  freeCeiling?: number;
 }
 
 /**
@@ -621,7 +628,7 @@ export async function callChatCompletion(
 
   // Free-tier requests get the lower GATEWAY_FREE_MAX_TOKENS cap. Applied
   // here so it holds for every entry point, not just the agent loop.
-  req = { ...req, max_tokens: clampMaxTokens(req.max_tokens) };
+  req = { ...req, max_tokens: clampMaxTokens(req.max_tokens, opts.freeCeiling) };
 
   const defaultTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;
@@ -740,7 +747,7 @@ export async function callChatCompletionStream(
 
   // Same hard ceiling + free-tier token cap as the non-streaming path.
   assertBudgetAvailable();
-  req = { ...req, max_tokens: clampMaxTokens(req.max_tokens) };
+  req = { ...req, max_tokens: clampMaxTokens(req.max_tokens, opts.freeCeiling) };
 
   const defaultStreamTimeout = opts.timeoutMs ?? 30_000;
   const resolvedForce = opts.forceProvider ? fromPublicId(opts.forceProvider) : undefined;

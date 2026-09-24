@@ -120,10 +120,19 @@ export function isFreeTierRequest(): boolean {
  * Free tier gets GATEWAY_FREE_MAX_TOKENS (800); authenticated paths keep the
  * existing GATEWAY_LLM_MAX_TOKENS default (2000).
  */
-export function clampMaxTokens(requested?: number): number {
+export function clampMaxTokens(requested?: number, freeCeiling?: number): number {
   const base = requested && requested > 0 ? requested : config.llm.maxTokens;
   if (!isFreeTierRequest()) return base;
-  return Math.min(base, config.metering.freeMaxTokens);
+  // `freeCeiling` lets a caller raise the free-tier ceiling for a format that
+  // genuinely needs the room. A truncated markdown table is a worse failure
+  // than a truncated paragraph: what gets cut is the last rows and the closing
+  // verdict, i.e. the answer. Never lets a caller go BELOW the configured
+  // ceiling by accident — it is a max(), not a replacement.
+  const ceiling =
+    freeCeiling && freeCeiling > 0
+      ? Math.max(config.metering.freeMaxTokens, freeCeiling)
+      : config.metering.freeMaxTokens;
+  return Math.min(base, ceiling);
 }
 
 /* ────────────────────────────────────────────────────────────────────
