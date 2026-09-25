@@ -1,16 +1,18 @@
 import { createSignal } from 'solid-js';
 
 /**
- * Voice language preference.
+ * Language preference — the single source of truth for what language Astral
+ * speaks, listens in, and renders its UI in.
  *
- * Scope is deliberately narrow: this drives what Astral LISTENS for (the
- * BCP-47 tag handed to SpeechRecognition), what it SPEAKS (the default Edge
- * TTS voice) and the greeting said when talk mode starts. It does NOT
- * translate the UI — the UI dictionary lives in `src/i18n` and is still
- * auto-detected from the OS locale.
+ * This drives what Astral LISTENS for (the BCP-47 tag handed to
+ * SpeechRecognition), what it SPEAKS (the default Edge TTS voice), the
+ * greeting said when talk mode starts, and the UI dictionary in `src/i18n`
+ * (`t()` reads `language()`). Nothing is sniffed from the OS locale: English
+ * is the default and Spanish is an explicit opt-in.
  *
- * Adding a third language is a data change: append one entry to `LANGUAGES`.
- * Every consumer reads the table, nobody branches on the code.
+ * Adding a third language is a data change: append one entry to `LANGUAGES`
+ * and add a dictionary in `src/i18n`. Every consumer reads the table, nobody
+ * branches on the code.
  */
 
 export type LanguageCode = 'en' | 'es';
@@ -40,7 +42,7 @@ export const LANGUAGES: readonly LanguageDef[] = [
     ttsVoice: 'en-US-AriaNeural',
     greeting:
       "Hi, I'm Astral. I can search your services, pull up news, music or video, and browse for you. What do you want to do?",
-    hint: 'Listens and replies in English.',
+    hint: 'Astral listens, speaks and reads in English.',
   },
   {
     code: 'es',
@@ -50,7 +52,7 @@ export const LANGUAGES: readonly LanguageDef[] = [
     ttsVoice: 'es-ES-ElviraNeural',
     greeting:
       'Hola, soy Astral. Puedo buscar en tus servicios, mostrarte noticias, música o vídeos, y navegar por ti. ¿Qué quieres hacer?',
-    hint: 'Escucha y responde en español.',
+    hint: 'Astral escucha, habla y se muestra en español.',
   },
 ];
 

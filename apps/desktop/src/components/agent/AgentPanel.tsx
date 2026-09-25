@@ -2,6 +2,7 @@ import { type Component, For, Show, createEffect, createSignal, onMount, onClean
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
+import { t } from '../../i18n';
 
 interface AgentPanelProps { onClose: () => void }
 
@@ -55,7 +56,7 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
             count++;
           }
         }
-        if (count > 0) chatStore.addMessage('assistant', `↗ ${count} result(s) loaded`);
+        if (count > 0) chatStore.addMessage('assistant', t('agent.results_loaded', { count: String(count) }));
       }
     });
     unlisteners.push(u3);

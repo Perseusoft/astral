@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import { createEdgeTTS, type TTSHandle } from '../lib/tts';
 import { defaultTtsVoice, languageDef } from './language';
+import { t } from '../i18n';
 
 /**
  * Voice / "talk mode" state.
@@ -176,9 +177,7 @@ const SILENT_FILLERS = new Set([
 
 /** Spoken instead of nothing when the agent's only reply is a placeholder. */
 function fillerAck(): string {
-  return languageDef().code === 'es'
-    ? 'Listo, tienes los resultados en pantalla.'
-    : 'Done — the results are on screen.';
+  return t('voice.filler_ack');
 }
 
 let initialized = false;
@@ -188,9 +187,10 @@ export function initVoiceBridge() {
   listen<{ text?: string; type?: string }>('agent:response', (e) => {
     if (!talkMode()) return;
     // `type: 'components'` payloads carry no prose — nothing to read out.
-    const t = e.payload?.text;
-    if (!t || !t.trim()) return;
-    speak(SILENT_FILLERS.has(t.trim()) ? fillerAck() : t);
+    // NOTE: named `text`, not `t` — `t` is the translation function.
+    const text = e.payload?.text;
+    if (!text || !text.trim()) return;
+    speak(SILENT_FILLERS.has(text.trim()) ? fillerAck() : text);
   }).catch((err) => {
     console.error('[astral] voice bridge failed to attach:', err);
   });

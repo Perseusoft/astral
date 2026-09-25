@@ -133,7 +133,7 @@ const Topbar: Component<Props> = (props) => {
 
   const currentLabel = () => {
     const choice = modelChoice();
-    return choice ? labelFor(choice) : 'Auto';
+    return choice ? labelFor(choice) : t('input.model.auto');
   };
 
   return (
@@ -157,7 +157,7 @@ const Topbar: Component<Props> = (props) => {
         {/* Workspace sidebar toggle */}
         <button
           onClick={() => setWorkspaceOpen(!workspaceOpen())}
-          title="Workspace"
+          title={t('topbar.workspace')}
           style={{
             width: '28px', height: '28px', "border-radius": '6px',
             background: 'none', border: 'none', cursor: 'pointer',
@@ -240,7 +240,7 @@ const Topbar: Component<Props> = (props) => {
                     // If panel was closed, the now_playing is already cleared
                   }
                 }}
-                title="Click to show music panel"
+                title={t('topbar.music.show')}
               >
                 <Show when={np()!.cover}>
                   <img src={np()!.cover} style={{
@@ -283,16 +283,16 @@ const Topbar: Component<Props> = (props) => {
 
               {/* Controls */}
               <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
-                <button class="icon-btn" title="Previous track" aria-label="Previous track" style={{ width: '20px', height: '20px' }} onClick={np()!.onPrev}>
+                <button class="icon-btn" title={t('player.prev')} aria-label={t('player.prev')} style={{ width: '20px', height: '20px' }} onClick={np()!.onPrev}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M19 20L9 12l10-8v16zM5 19V5h2v14H5z"/></svg>
                 </button>
-                <button class="icon-btn" title={np()!.playing ? 'Pause' : 'Play'} aria-label={np()!.playing ? 'Pause' : 'Play'} style={{ width: '24px', height: '24px', background: `${np()!.color}15`, "border-radius": '50%' }} onClick={np()!.onToggle}>
+                <button class="icon-btn" title={np()!.playing ? t('player.pause') : t('player.play')} aria-label={np()!.playing ? t('player.pause') : t('player.play')} style={{ width: '24px', height: '24px', background: `${np()!.color}15`, "border-radius": '50%' }} onClick={np()!.onToggle}>
                   {np()!.playing
                     ? <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
                     : <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                   }
                 </button>
-                <button class="icon-btn" title="Next track" aria-label="Next track" style={{ width: '20px', height: '20px' }} onClick={np()!.onNext}>
+                <button class="icon-btn" title={t('player.next')} aria-label={t('player.next')} style={{ width: '20px', height: '20px' }} onClick={np()!.onNext}>
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4l10 8-10 8V4zm12-1h2v18h-2V3z"/></svg>
                 </button>
               </div>
@@ -310,7 +310,7 @@ const Topbar: Component<Props> = (props) => {
             topbar stays clean when the sidebar is collapsed. */}
 
         {/* Cart button */}
-        <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={`Cart (${cartStore.count})`}
+        <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })}
           style={{ position: 'relative', ...(cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}) }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" />
@@ -332,7 +332,7 @@ const Topbar: Component<Props> = (props) => {
         </button>
 
         {/* Notifications bell */}
-        <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title="Notifications" style={{ position: 'relative' }}>
+        <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title={t('topbar.notifications')} style={{ position: 'relative' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>
           </svg>
@@ -351,7 +351,7 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Theme toggle */}
         <button class="icon-btn" onClick={toggleTheme}
-          title={theme() === 'dark' ? 'Light mode' : 'Dark mode'}>
+          title={theme() === 'dark' ? t('topbar.theme.light') : t('topbar.theme.dark')}>
           {theme() === 'dark'
             ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -374,7 +374,7 @@ const Topbar: Component<Props> = (props) => {
         <button
           class="icon-btn"
           onClick={() => setSettingsOpen(v => !v)}
-          title="Settings — API Keys"
+          title={t('topbar.settings')}
           style={settingsOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -399,7 +399,7 @@ const Topbar: Component<Props> = (props) => {
         <div data-model-picker style={{ position: 'relative' }}>
             <button
               class="icon-btn"
-              title={`Model: ${currentLabel()}`}
+              title={t('topbar.model', { model: currentLabel() })}
               onClick={(e) => {
                 e.stopPropagation();
                 setPickerOpen(!pickerOpen());
@@ -454,8 +454,8 @@ const Topbar: Component<Props> = (props) => {
                     "text-align": 'left',
                   }}
                 >
-                  <span>Auto</span>
-                  <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>fallback</span>
+                  <span>{t('input.model.auto')}</span>
+                  <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{t('topbar.fallback')}</span>
                 </button>
 
                 <For each={providers()}>
@@ -494,7 +494,7 @@ const Topbar: Component<Props> = (props) => {
                               color: '#e2555a',
                               border: '1px solid rgba(226,75,74,0.3)',
                             }}>
-                              Quota out
+                              {t('topbar.quota_out')}
                             </span>
                           </Show>
                         </span>
@@ -549,12 +549,12 @@ const Topbar: Component<Props> = (props) => {
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
           <span style={{ 'font-size': 'var(--font-body)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', flex: '1' }}>
-            Settings
+            {t('settings.title')}
           </span>
           <button
             onClick={() => setSettingsOpen(false)}
-            title="Close settings"
-            aria-label="Close settings"
+            title={t('settings.close')}
+            aria-label={t('settings.close')}
             style={{
               background: 'rgba(255,255,255,0.06)',
               border: '1px solid rgba(255,255,255,0.08)',
@@ -580,14 +580,14 @@ const Topbar: Component<Props> = (props) => {
           'border-bottom': '1px solid var(--border-subtle)',
         }}>
           <For each={[
-            { id: 'general' as const, label: 'General' },
-            { id: 'keys' as const, label: 'API Keys' },
+            { id: 'general' as const, labelKey: 'settings.tab.general' },
+            { id: 'keys' as const, labelKey: 'settings.tab.keys' },
           ]}>
-            {(t) => {
-              const active = () => settingsTab() === t.id;
+            {(tab) => {
+              const active = () => settingsTab() === tab.id;
               return (
                 <button
-                  onClick={() => setSettingsTab(t.id)}
+                  onClick={() => setSettingsTab(tab.id)}
                   style={{
                     padding: '8px 14px 10px', border: 'none', background: 'transparent',
                     cursor: 'pointer', 'font-size': 'var(--font-small)',
@@ -599,7 +599,7 @@ const Topbar: Component<Props> = (props) => {
                   onMouseEnter={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-primary)'; }}
                   onMouseLeave={(e) => { if (!active()) e.currentTarget.style.color = 'var(--text-muted)'; }}
                 >
-                  {t.label}
+                  {t(tab.labelKey)}
                 </button>
               );
             }}
@@ -685,7 +685,7 @@ const UrlPill: Component = () => {
           display: 'flex', "align-items": 'center', gap: '6px',
           "font-size": '10px', color: 'var(--text-muted)', "font-weight": '500',
         }}>
-          <span>Open URL</span>
+          <span>{t('topbar.url.open')}</span>
           <span style={{
             padding: '1px 4px', "border-radius": '3px',
             background: 'var(--border-subtle)', color: 'var(--text-ghost)',
@@ -703,7 +703,7 @@ const UrlPill: Component = () => {
             if (e.key === 'Escape') { e.preventDefault(); close(); }
           }}
           onBlur={() => { if (!value().trim()) close(); }}
-          placeholder="example.com or search…"
+          placeholder={t('topbar.url.placeholder')}
           style={{
             background: 'transparent', border: 'none', outline: 'none',
             color: 'var(--text-primary)', "font-size": 'var(--font-caption)',

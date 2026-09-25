@@ -2,6 +2,7 @@ import { type Component, Show, createSignal, onMount, onCleanup } from 'solid-js
 import { notesStore } from '../../store/notes';
 import { selectionStore } from '../../store/selection';
 import { openNoteAssistant } from '../shell/NoteAssistant';
+import { t } from '../../i18n';
 
 /**
  * Floating toolbar that appears when the user selects text inside a panel.
@@ -67,7 +68,7 @@ const SelectionToolbar: Component = () => {
   function handleCopy() {
     navigator.clipboard.writeText(text()).catch(() => {});
     notesStore.addClipboard(text(), { sourceTitle: sourceTitle() });
-    showFeedback('Copied');
+    showFeedback(t('selection.copied'));
     window.getSelection()?.removeAllRanges();
     setTimeout(() => setVisible(false), 800);
   }
@@ -94,7 +95,7 @@ const SelectionToolbar: Component = () => {
       id: `sel-${Date.now()}`,
       serviceId: 'astral',
       uadpType: 'uadp:text_selection',
-      data: { title: sourceTitle() || 'Selected text', body: text(), summary: text().slice(0, 200) },
+      data: { title: sourceTitle() || t('note.selected_text'), body: text(), summary: text().slice(0, 200) },
       receivedAt: Date.now(),
     };
     selectionStore.toggle('', fakeItem as any);
@@ -141,14 +142,14 @@ const SelectionToolbar: Component = () => {
           </span>
         </Show>
         <Show when={!feedback()}>
-          <TBtn label="Copy" onClick={handleCopy}
+          <TBtn label={t('selection.copy')} onClick={handleCopy}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>} />
-          <TBtn label="Note" onClick={handleNote}
+          <TBtn label={t('selection.note')} onClick={handleNote}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>} />
-          <TBtn label="Todo" onClick={handleTodo}
+          <TBtn label={t('selection.todo')} onClick={handleTodo}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>} />
           <div style={{ width: '1px', height: '16px', background: 'var(--border-subtle)', margin: '0 2px' }} />
-          <TBtn label="Ask AI" onClick={handleAskAI}
+          <TBtn label={t('selection.ask_ai')} onClick={handleAskAI}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>} />
         </Show>
       </div>

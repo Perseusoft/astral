@@ -1,4 +1,5 @@
 import { type Component, Show, For, createMemo } from 'solid-js';
+import { t } from '../../i18n';
 import { dataStore } from '../../store/data';
 import DataCard from './DataCard';
 
@@ -22,7 +23,7 @@ const DataPlayground: Component = () => {
         <div class="flex items-center justify-between px-5 py-3" style={{ "border-bottom": '1px solid var(--c-edge)' }}>
           <div class="flex items-center gap-3">
             <h2 class="text-[13px] font-semibold uppercase tracking-widest" style={{ color: 'var(--c-muted)' }}>
-              {dataStore.filter || 'All services'}
+              {dataStore.filter || t('playground.all_services')}
             </h2>
             <span class="mono text-[11px]" style={{ color: 'var(--c-dim)' }}>{count()} items</span>
           </div>

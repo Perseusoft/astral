@@ -4,6 +4,7 @@ import { byokLlmComplete, byokLlmHasKey, secretDelete, secretSet } from '../../l
 import type { ByokProvider } from '../../lib/commands';
 import OpenRouterModelPicker from './OpenRouterModelPicker';
 import { isProviderEnabled, setProviderEnabled } from '../../store/provider-toggles';
+import { t } from '../../i18n';
 
 // ---------------------------------------------------------------------------
 // Provider metadata
@@ -11,23 +12,25 @@ import { isProviderEnabled, setProviderEnabled } from '../../store/provider-togg
 
 interface ProviderMeta {
   id: ByokProvider;
+  /** Brand name — never translated. */
   name: string;
-  description: string;
+  /** i18n key for the one-line description. */
+  descKey: string;
   defaultModel: string;
   docsUrl: string;
 }
 
 const PROVIDERS: ProviderMeta[] = [
-  { id: 'groq',       name: 'Groq',       description: 'Ultra-fast inference via GroqCloud.',                  defaultModel: 'llama-3.3-70b-versatile',                docsUrl: 'https://console.groq.com/keys' },
-  { id: 'cerebras',   name: 'Cerebras',   description: 'Wafer-scale AI chips, extremely low latency.',          defaultModel: 'llama3.1-8b',                            docsUrl: 'https://cloud.cerebras.ai' },
-  { id: 'gemini',     name: 'Gemini',     description: 'Google DeepMind multimodal models.',                   defaultModel: 'gemini-2.5-flash',                       docsUrl: 'https://aistudio.google.com/app/apikey' },
-  { id: 'openai',     name: 'OpenAI',     description: 'GPT-4o and GPT-4o-mini.',                              defaultModel: 'gpt-4o-mini',                            docsUrl: 'https://platform.openai.com/api-keys' },
-  { id: 'mistral',    name: 'Mistral',    description: 'Open-weight models from Mistral AI.',                  defaultModel: 'mistral-small-latest',                   docsUrl: 'https://console.mistral.ai/api-keys' },
-  { id: 'deepseek',   name: 'DeepSeek',   description: 'Cost-efficient reasoning & chat models.',               defaultModel: 'deepseek-chat',                          docsUrl: 'https://platform.deepseek.com' },
-  { id: 'xai',        name: 'xAI',        description: 'Grok models from xAI.',                                defaultModel: 'grok-2-latest',                          docsUrl: 'https://console.x.ai' },
-  { id: 'openrouter', name: 'OpenRouter', description: 'Unified API routing to 200+ models.',                  defaultModel: 'meta-llama/llama-3.3-70b-instruct',      docsUrl: 'https://openrouter.ai/keys' },
-  { id: 'anthropic',  name: 'Anthropic',  description: 'Claude 3/4 family — Haiku, Sonnet, Opus.',             defaultModel: 'claude-haiku-4-5',                       docsUrl: 'https://console.anthropic.com/api-keys' },
-  { id: 'nvidia',     name: 'NVIDIA NIM', description: 'Hosted inference on NVIDIA hardware (enterprise).',    defaultModel: 'meta/llama-3.3-70b-instruct',            docsUrl: 'https://build.nvidia.com/nim' },
+  { id: 'groq',       name: 'Groq',       descKey: 'byok.provider.groq.desc',       defaultModel: 'llama-3.3-70b-versatile',           docsUrl: 'https://console.groq.com/keys' },
+  { id: 'cerebras',   name: 'Cerebras',   descKey: 'byok.provider.cerebras.desc',   defaultModel: 'llama3.1-8b',                       docsUrl: 'https://cloud.cerebras.ai' },
+  { id: 'gemini',     name: 'Gemini',     descKey: 'byok.provider.gemini.desc',     defaultModel: 'gemini-2.5-flash',                  docsUrl: 'https://aistudio.google.com/app/apikey' },
+  { id: 'openai',     name: 'OpenAI',     descKey: 'byok.provider.openai.desc',     defaultModel: 'gpt-4o-mini',                       docsUrl: 'https://platform.openai.com/api-keys' },
+  { id: 'mistral',    name: 'Mistral',    descKey: 'byok.provider.mistral.desc',    defaultModel: 'mistral-small-latest',              docsUrl: 'https://console.mistral.ai/api-keys' },
+  { id: 'deepseek',   name: 'DeepSeek',   descKey: 'byok.provider.deepseek.desc',   defaultModel: 'deepseek-chat',                     docsUrl: 'https://platform.deepseek.com' },
+  { id: 'xai',        name: 'xAI',        descKey: 'byok.provider.xai.desc',        defaultModel: 'grok-2-latest',                     docsUrl: 'https://console.x.ai' },
+  { id: 'openrouter', name: 'OpenRouter', descKey: 'byok.provider.openrouter.desc', defaultModel: 'meta-llama/llama-3.3-70b-instruct', docsUrl: 'https://openrouter.ai/keys' },
+  { id: 'anthropic',  name: 'Anthropic',  descKey: 'byok.provider.anthropic.desc',  defaultModel: 'claude-haiku-4-5',                  docsUrl: 'https://console.anthropic.com/api-keys' },
+  { id: 'nvidia',     name: 'NVIDIA NIM', descKey: 'byok.provider.nvidia.desc',     defaultModel: 'meta/llama-3.3-70b-instruct',       docsUrl: 'https://build.nvidia.com/nim' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -121,14 +124,14 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
         max_tokens: 5,
       });
       if (!isLlmResponse(raw)) {
-        update({ testStatus: 'error', testError: 'Unexpected response shape.' });
+        update({ testStatus: 'error', testError: t('byok.test.bad_shape') });
         return;
       }
       const content = raw.choices?.[0]?.message?.content;
       if (content !== undefined) {
         update({ testStatus: 'ok' });
       } else {
-        update({ testStatus: 'error', testError: 'No choices in response.' });
+        update({ testStatus: 'error', testError: t('byok.test.no_choices') });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -166,7 +169,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
                 background: 'rgba(0,201,219,0.12)', color: '#00C9DB',
                 border: '1px solid rgba(0,201,219,0.25)',
               }}>
-                Configured
+                {t('byok.configured')}
               </span>
             </Show>
             <Show when={!state().configured}>
@@ -176,12 +179,12 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
                 background: 'rgba(255,255,255,0.04)', color: 'var(--text-muted)',
                 border: '1px solid var(--border-subtle)',
               }}>
-                Not configured
+                {t('byok.not_configured')}
               </span>
             </Show>
           </div>
           <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'margin-top': '2px' }}>
-            {props.meta.description}
+            {t(props.meta.descKey)}
           </div>
         </div>
 
@@ -190,13 +193,15 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
         <Show when={state().configured}>
           <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': '0' }}>
             <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
-              {isProviderEnabled(props.meta.id) ? 'Enabled' : 'Disabled'}
+              {isProviderEnabled(props.meta.id) ? t('byok.enabled') : t('byok.disabled')}
             </span>
             <button
               role="switch"
               aria-checked={isProviderEnabled(props.meta.id)}
-              aria-label={`${isProviderEnabled(props.meta.id) ? 'Disable' : 'Enable'} ${props.meta.name}`}
-              title={isProviderEnabled(props.meta.id) ? 'Disable — hides its models, keeps the key' : 'Enable — show its models again'}
+              aria-label={isProviderEnabled(props.meta.id)
+                ? t('byok.toggle.disable', { provider: props.meta.name })
+                : t('byok.toggle.enable', { provider: props.meta.name })}
+              title={isProviderEnabled(props.meta.id) ? t('byok.toggle.disable_hint') : t('byok.toggle.enable_hint')}
               onClick={() => setProviderEnabled(props.meta.id, !isProviderEnabled(props.meta.id))}
               style={{
                 width: '32px', height: '18px', 'border-radius': '9px', border: 'none', cursor: 'pointer',
@@ -220,7 +225,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M20 6L9 17l-5-5"/>
             </svg>
-            OK
+            {t('byok.test.ok')}
           </div>
         </Show>
         <Show when={state().testStatus === 'error'}>
@@ -228,11 +233,11 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M18 6 6 18M6 6l12 12"/>
             </svg>
-            Failed
+            {t('byok.test.failed')}
           </div>
         </Show>
         <Show when={state().testStatus === 'pending'}>
-          <div style={{ 'flex-shrink': '0', color: 'var(--text-muted)', 'font-size': '11px' }}>Testing…</div>
+          <div style={{ 'flex-shrink': '0', color: 'var(--text-muted)', 'font-size': '11px' }}>{t('byok.test.pending')}</div>
         </Show>
       </div>
 
@@ -266,7 +271,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
           <div style={{ flex: '1', position: 'relative', display: 'flex', 'align-items': 'center' }}>
             <input
               type={keyVisible() ? 'text' : 'password'}
-              placeholder="Paste your key..."
+              placeholder={t('byok.key.placeholder')}
               value={state().keyInput}
               onInput={(e) => update({ keyInput: e.currentTarget.value })}
               onKeyDown={(e) => { if (e.key === 'Enter') handleSave(); }}
@@ -309,7 +314,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             <button
               type="button"
               onClick={() => setKeyVisible(v => !v)}
-              aria-label={keyVisible() ? 'Hide key' : 'Show key'}
+              aria-label={keyVisible() ? t('byok.key.hide') : t('byok.key.show')}
               style={{
                 position: 'absolute', right: '6px',
                 background: 'none', border: 'none', cursor: 'pointer',
@@ -344,7 +349,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             onClick={handleSave}
             style={{ 'flex-shrink': '0', opacity: state().saving ? '0.6' : '1' }}
           >
-            {state().saving ? 'Saving…' : 'Save'}
+            {state().saving ? t('common.saving') : t('common.save')}
           </Button>
         </Show>
 
@@ -356,7 +361,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             onClick={handleDelete}
             style={{ 'flex-shrink': '0', opacity: state().deleting ? '0.6' : '1' }}
           >
-            {state().deleting ? 'Removing…' : 'Delete'}
+            {state().deleting ? t('common.removing') : t('common.delete')}
           </Button>
         </Show>
 
@@ -365,10 +370,10 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
           size="sm"
           onClick={handleTest}
           disabled={!state().configured || state().testStatus === 'pending'}
-          title={state().configured ? `Test with ${props.meta.defaultModel}` : 'Save a key first'}
+          title={state().configured ? t('byok.test.with_model', { model: props.meta.defaultModel }) : t('byok.test.need_key')}
           style={{ 'flex-shrink': '0', opacity: (!state().configured || state().testStatus === 'pending') ? '0.5' : '1' }}
         >
-          Test
+          {t('byok.test')}
         </Button>
       </div>
 
@@ -416,11 +421,11 @@ const ByokSettings: Component = () => {
             <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/>
           </svg>
           <span style={{ 'font-size': 'var(--font-h1)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            API Keys (BYOK)
+            {t('byok.title')}
           </span>
         </div>
         <p style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', margin: '0' }}>
-          Bring your own LLM provider keys. Astral bypasses its server-side pool and calls your chosen provider directly.
+          {t('byok.subtitle')}
         </p>
       </div>
 
@@ -439,14 +444,13 @@ const ByokSettings: Component = () => {
           <path d="m9 12 2 2 4-4"/>
         </svg>
         <p style={{ 'font-size': 'var(--font-caption)', color: '#00C9DB', margin: '0', 'line-height': '1.6' }}>
-          Your keys are stored in your device's secure keychain (macOS Keychain / Windows Credential Manager / Linux libsecret).
-          They never leave your computer — not even Astral's servers can see them.
+          {t('byok.security')}
         </p>
       </div>
 
       {/* Provider select */}
       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
-        <label style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>Provider</label>
+        <label style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>{t('byok.provider_label')}</label>
         <select
           value={selected()}
           onChange={(e) => setSelected(e.currentTarget.value as ByokProvider)}
@@ -463,7 +467,7 @@ const ByokSettings: Component = () => {
           }}
         >
           <For each={PROVIDERS}>
-            {(p) => <option value={p.id}>{p.name}{configuredIds().has(p.id) ? ' — Configured' : ''}</option>}
+            {(p) => <option value={p.id}>{p.name}{configuredIds().has(p.id) ? t('byok.option.configured_suffix') : ''}</option>}
           </For>
         </select>
       </div>
@@ -473,7 +477,7 @@ const ByokSettings: Component = () => {
 
       {/* Bottom hint */}
       <p style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost, var(--text-muted))', margin: '0', 'text-align': 'center' }}>
-        Keys are encrypted at rest. Astral never transmits them to any server.
+        {t('byok.footer')}
       </p>
     </div>
   );

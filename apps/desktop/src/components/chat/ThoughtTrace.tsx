@@ -9,6 +9,7 @@
 
 import { type Component, For, Show } from 'solid-js';
 import type { ThoughtPhase } from '../../store/chat';
+import { t } from '../../i18n';
 
 interface Props {
   phases: ThoughtPhase[];
@@ -80,7 +81,7 @@ const ThoughtTrace: Component<Props> = (props) => {
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
           </svg>
-          <span>Agent thoughts</span>
+          <span>{t('trace.title')}</span>
           <span style={{
             'margin-left': '2px',
             padding: '0 5px',

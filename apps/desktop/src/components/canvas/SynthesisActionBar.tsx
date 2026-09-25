@@ -1,6 +1,7 @@
 import { type Component, Show, createSignal } from 'solid-js';
 import { selectionStore, actionBarHidden } from '../../store/selection';
 import { runAgentAction, type AgentAction } from '../../lib/agent-action';
+import { t } from '../../i18n';
 
 /**
  * Floating synthesis action bar that appears when 2+ items are selected
@@ -42,7 +43,7 @@ const SynthesisActionBar: Component = () => {
     // Prefill the InputBar with a context-aware prompt via CustomEvent.
     // InputBar listens on 'astral:prefill-input' and focuses itself.
     const ids = selectionStore.items.map(s => s.item.id).join(', ');
-    const prefill = `Using the selected data (${ids}): `;
+    const prefill = t('synthesis.prefill', { ids }) + ' ';
     window.dispatchEvent(
       new CustomEvent('astral:prefill-input', { detail: { text: prefill } }),
     );
@@ -98,7 +99,7 @@ const SynthesisActionBar: Component = () => {
             color: 'var(--accent)',
             'letter-spacing': '0.01em',
           }}>
-            {selectionStore.count} selected
+            {t('input.selection.count', { count: String(selectionStore.count) })}
           </span>
         </div>
 
@@ -106,7 +107,7 @@ const SynthesisActionBar: Component = () => {
 
         {/* Merge */}
         <SynthBtn
-          label="Merge"
+          label={t('action.merge')}
           icon={mergeIcon}
           busy={busy() === 'join'}
           onClick={handleMerge}
@@ -114,7 +115,7 @@ const SynthesisActionBar: Component = () => {
 
         {/* Compare */}
         <SynthBtn
-          label="Compare"
+          label={t('action.compare')}
           icon={compareIcon}
           busy={busy() === 'compare'}
           onClick={handleCompare}
@@ -122,7 +123,7 @@ const SynthesisActionBar: Component = () => {
 
         {/* Summarize */}
         <SynthBtn
-          label="Summarize"
+          label={t('action.summarize')}
           icon={summarizeIcon}
           busy={busy() === 'summarize'}
           onClick={handleSummarize}
@@ -132,7 +133,7 @@ const SynthesisActionBar: Component = () => {
 
         {/* Ask agent — primary CTA */}
         <SynthBtn
-          label="Ask agent"
+          label={t('action.ask_agent')}
           icon={askIcon}
           busy={false}
           primary
@@ -142,8 +143,8 @@ const SynthesisActionBar: Component = () => {
         {/* Clear */}
         <button
           onClick={handleClear}
-          title="Clear selection"
-          aria-label="Clear selection"
+          title={t('input.selection.clear')}
+          aria-label={t('input.selection.clear')}
           style={{
             width: '28px',
             height: '28px',

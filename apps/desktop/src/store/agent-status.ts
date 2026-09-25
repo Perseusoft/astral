@@ -3,36 +3,52 @@ import { t } from '../i18n';
 
 export type AgentStatus = 'idle' | 'thinking' | 'fetching' | 'streaming' | 'discovering';
 
+/**
+ * What the agent is doing, and the line the topbar shows for it.
+ *
+ * We store the i18n KEY plus its params, never the rendered string: `text` is
+ * a getter that calls `t()` on read. Storing the rendered string would freeze
+ * it in whatever language was active when the status last changed, so an idle
+ * agent would keep saying "ready — ask me anything" after a switch to Spanish.
+ */
+interface StatusLine {
+  key: string;
+  params?: Record<string, string>;
+}
+
 const [status, setStatus] = createSignal<AgentStatus>('idle');
-const [statusText, setStatusText] = createSignal(t('status.idle'));
+const [line, setLine] = createSignal<StatusLine>({ key: 'status.idle' });
 
 export const agentStatus = {
   get status() { return status(); },
-  get text() { return statusText(); },
+  get text() {
+    const l = line();
+    return t(l.key, l.params);
+  },
 
   setIdle() {
     setStatus('idle');
-    setStatusText(t('status.idle'));
+    setLine({ key: 'status.idle' });
   },
   setThinking(query: string) {
     setStatus('thinking');
     const short = query.length > 30 ? query.slice(0, 30) + '...' : query;
-    setStatusText(t('status.thinking', { query: short }));
+    setLine({ key: 'status.thinking', params: { query: short } });
   },
   setFetching() {
     setStatus('fetching');
-    setStatusText(t('status.fetching'));
+    setLine({ key: 'status.fetching' });
   },
   setStreaming() {
     setStatus('streaming');
-    setStatusText(t('status.streaming'));
+    setLine({ key: 'status.streaming' });
   },
   setDiscovering(domains?: string[]) {
     setStatus('discovering');
     if (domains && domains.length > 0) {
-      setStatusText(t('status.discovering_domains', { domains: domains.slice(0, 3).join(', ') }));
+      setLine({ key: 'status.discovering_domains', params: { domains: domains.slice(0, 3).join(', ') } });
     } else {
-      setStatusText(t('status.discovering'));
+      setLine({ key: 'status.discovering' });
     }
   },
 };

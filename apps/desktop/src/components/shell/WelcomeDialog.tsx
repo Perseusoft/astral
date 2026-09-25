@@ -67,6 +67,7 @@ const MiniIcon = (props: { children: JSX.Element; color: string }) => (
 // Feature list
 // ---------------------------------------------------------------------------
 
+/** All three text fields hold i18n keys, not literals. */
 interface Feature {
   icon: () => JSX.Element;
   title: string;
@@ -79,31 +80,31 @@ const features: Feature[] = [
     icon: IconDiscover,
     title: 'welcome.feature.discover.title',
     desc: 'welcome.feature.discover.desc',
-    example: '"show me my YouTube subscriptions"',
+    example: 'welcome.feature.discover.example',
   },
   {
     icon: IconFinance,
     title: 'welcome.feature.finance.title',
     desc: 'welcome.feature.finance.desc',
-    example: '"show me my bank transactions from this week"',
+    example: 'welcome.feature.finance.example',
   },
   {
     icon: IconShopping,
     title: 'welcome.feature.shopping.title',
     desc: 'welcome.feature.shopping.desc',
-    example: '"find wireless headphones under $100"',
+    example: 'welcome.feature.shopping.example',
   },
   {
     icon: IconNews,
     title: 'welcome.feature.news.title',
     desc: 'welcome.feature.news.desc',
-    example: '"what are today\'s top tech headlines?"',
+    example: 'welcome.feature.news.example',
   },
   {
     icon: IconMusic,
     title: 'welcome.feature.music.title',
     desc: 'welcome.feature.music.desc',
-    example: '"play my favorite playlist"',
+    example: 'welcome.feature.music.example',
   },
   {
     icon: IconShield,
@@ -221,7 +222,7 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#FF7A3D">
                       <path d="M12 2 L22 22 H2 Z"/><circle cx="12" cy="16" r="1.5"/>
                     </MiniIcon>
-                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--accent)' }}>UADP Protocol</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--accent)' }}>{t('welcome.card.uadp')}</span>
                   </div>
                   <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.uadp_desc')}
@@ -234,7 +235,7 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#00C9DB">
                       <path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
                     </MiniIcon>
-                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#00C9DB' }}>AI Agent</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#00C9DB' }}>{t('welcome.card.agent')}</span>
                   </div>
                   <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.agent_desc')}
@@ -247,7 +248,7 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#8b5cf6">
                       <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                     </MiniIcon>
-                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#8b5cf6' }}>Passkeys</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#8b5cf6' }}>{t('welcome.card.passkeys')}</span>
                   </div>
                   <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.passkey_desc')}
@@ -260,7 +261,7 @@ const WelcomeDialog: Component = () => {
                     <MiniIcon color="#10b981">
                       <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
                     </MiniIcon>
-                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#10b981' }}>Your Data</span>
+                    <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#10b981' }}>{t('welcome.card.data')}</span>
                   </div>
                   <p style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', margin: '0', "line-height": '1.4' }}>
                     {t('welcome.data_desc')}
@@ -298,7 +299,7 @@ const WelcomeDialog: Component = () => {
                           padding: '2px 6px', "border-radius": '4px',
                           display: 'inline-block', "margin-top": '4px',
                         }}>
-                          {feat.example}
+                          {t(feat.example)}
                         </code>
                       </Show>
                     </div>

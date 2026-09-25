@@ -1,6 +1,7 @@
 import { type Component, createSignal } from 'solid-js';
 import { chatStore } from '../../store/chat';
 import { agentSendText } from '../../lib/commands';
+import { t } from '../../i18n';
 
 const CommandBar: Component = () => {
   const [value, setValue] = createSignal('');
@@ -54,7 +55,7 @@ const CommandBar: Component = () => {
       <input
         ref={inputRef}
         type="text"
-        placeholder="Ask Astral anything... (Ctrl+K)"
+        placeholder={t('commandbar.placeholder')}
         value={value()}
         onInput={(e) => setValue(e.currentTarget.value)}
         onFocus={() => setFocused(true)}

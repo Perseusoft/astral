@@ -1,4 +1,5 @@
 import { type Component, Show, onMount, onCleanup, createEffect, createSignal } from 'solid-js';
+import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
@@ -253,7 +254,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             }
           />
           <NavBtn
-            label={panelState()?.isLoading ? 'Loading...' : 'Reload'}
+            label={panelState()?.isLoading ? t('common.loading') : t('browser.reload')}
             disabled={!panelState()}
             onClick={() => browserStore.reload(props.panelId)}
             icon={
@@ -275,7 +276,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             value={panelState()?.history[panelState()!.current] ?? props.initialUrl}
             onKeyDown={onUrlKeyDown}
             onFocus={onUrlFocus}
-            placeholder="Search Google or type a URL"
+            placeholder={t('browser.url_placeholder')}
             spellcheck={false}
             style={{
               flex: '1',
@@ -395,8 +396,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             corner handle. */}
         <div
           onMouseDown={(e) => props.onResizeStart(e)}
-          title="Drag to resize"
-          aria-label="Resize panel"
+          title={t('panel.drag_resize')}
+          aria-label={t('panel.resize')}
           style={{
             position: 'absolute',
             right: '0',

@@ -1,4 +1,5 @@
 import { Show } from 'solid-js';
+import { t } from '../../i18n';
 import type { DataSource } from '@astral/uadp-core';
 
 interface Props {
@@ -43,8 +44,8 @@ export function SourceBadge(props: Props) {
         }}
         title={
           props.source === 'native'
-            ? 'Native UADP — this service implements the protocol directly'
-            : 'Adapter — this service is accessed via a scraping adapter'
+            ? t('source.native')
+            : t('source.adapter')
         }
       >
         <Show when={props.source === 'native'}>

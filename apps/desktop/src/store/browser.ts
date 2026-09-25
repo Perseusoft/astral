@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import { t } from '../i18n';
 import { createSignal, onCleanup, createEffect } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -68,11 +69,12 @@ export function useBrowserBlocker(id: string, when: () => boolean) {
 }
 
 export function normalizeUserUrl(input: string): string {
-  const t = input.trim();
-  if (!t) return 'https://www.google.com';
-  if (t.startsWith('http://') || t.startsWith('https://')) return t;
-  if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(t)) return 'https://' + t;
-  return 'https://www.google.com/search?q=' + encodeURIComponent(t);
+  // NOTE: named `raw`, not `t` — `t` is the translation function.
+  const raw = input.trim();
+  if (!raw) return 'https://www.google.com';
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+  if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(raw)) return 'https://' + raw;
+  return 'https://www.google.com/search?q=' + encodeURIComponent(raw);
 }
 
 export const browserStore = {
@@ -85,7 +87,7 @@ export const browserStore = {
     const url = normalizeUserUrl(initialUrl);
     if (!state.panels[panelId]) {
       setState('panels', panelId, {
-        history: [url], current: 0, title: 'New Tab', isLoading: true,
+        history: [url], current: 0, title: t('browser.new_tab'), isLoading: true,
       });
     }
     try {
