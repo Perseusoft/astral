@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { language } from '../store/language';
 
 /**
  * Ping the Tauri backend. Returns a greeting string.
@@ -6,8 +7,17 @@ import { invoke } from '@tauri-apps/api/core';
 export const ping = (value: string): Promise<string> =>
   invoke('ping', { value });
 
+/**
+ * Send a turn to the Rust agent.
+ *
+ * `language` is the code from the language setting and tells AstralMind which
+ * language to write the user-visible reply in. Read here rather than at every
+ * call site so no caller can forget it — the failure mode is silent (an English
+ * reply read aloud by a Spanish voice), which is exactly the kind of bug that
+ * survives review. Rust re-validates it and falls back to English.
+ */
 export const agentSendText = (content: string, mode: string = 'uadp', agentId: string = 'default'): Promise<void> =>
-  invoke('agent_send_text', { content, mode, agentId });
+  invoke('agent_send_text', { content, mode, agentId, language: language() });
 
 export interface ModelInfo {
   id: string;

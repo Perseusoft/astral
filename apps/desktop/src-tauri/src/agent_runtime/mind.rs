@@ -10,6 +10,7 @@ use tokio::sync::RwLock;
 use tauri::Emitter;
 use crate::sentinel::SentinelClient;
 use llm_client::{LlmClient, LlmError, Provider};
+use super::language::ReplyLanguage;
 use super::MindError;
 
 // ─── Astral gateway (free metered tier) ─────────────────────────────────────
@@ -716,6 +717,14 @@ impl AstralMind {
 
     /// Ask the LLM to analyze the user message and produce a routing plan.
     /// This replaces all hardcoded keyword matching, stop words, and relevance scoring.
+    ///
+    /// DELIBERATELY NOT LOCALISED. The output of this call is parsed by
+    /// `serde_json::from_str` and read through the English keys `conversation`,
+    /// `services` and `query`; the service ids it returns are matched against
+    /// the registry. Asking for this in Spanish would get Spanish keys, fail to
+    /// parse, and drop every turn into `fallback_plan`. The user's reply
+    /// language is applied to the prose prompts instead — see
+    /// `agent_runtime::language`.
     async fn ask_llm_for_plan(&self, user_input: &str) -> LlmPlan {
 
         // Build service catalog from discovered manifests
@@ -1008,14 +1017,26 @@ impl AstralMind {
 
     // ── Main process pipeline ───────────────────────────────────────────
 
+    /// Run one turn.
+    ///
+    /// `language` is the language the user picked in Settings; it reaches every
+    /// prompt whose output the user reads and none of the prompts that are
+    /// machine contracts (`ask_llm_for_plan`, `extract_query_with_context`,
+    /// `suggest_domains`).
     pub async fn process(
         &self,
         input: super::input::UnifiedInput,
         mode: String,
         _agent_id: String,
+        language: ReplyLanguage,
         app: tauri::AppHandle,
     ) -> Result<(), MindError> {
-        tracing::debug!("[mind] input: {} (mode={})", input.content, mode);
+        tracing::debug!(
+            "[mind] input: {} (mode={}, language={})",
+            input.content,
+            mode,
+            language.code()
+        );
 
         // Save to history
         {
@@ -1027,7 +1048,7 @@ impl AstralMind {
         // Web mode — Anthropic web search
         if mode == "web" {
             let query = Self::extract_query(&input.content);
-            return self.process_web_search(&query, &input.content, &app).await;
+            return self.process_web_search(&query, &input.content, language, &app).await;
         }
 
         self.ensure_discovered().await;
@@ -1048,12 +1069,14 @@ impl AstralMind {
 
         if plan.is_conversation {
             let history_ctx = self.get_history_context().await;
-            return self.process_conversation_with_history(&input.content, &history_ctx, &app).await;
+            return self
+                .process_conversation_with_history(&input.content, &history_ctx, language, &app)
+                .await;
         }
 
         if plan.services.is_empty() {
             // LLM couldn't find relevant services — conversational response
-            return self.process_conversation(&input.content, &app).await;
+            return self.process_conversation(&input.content, language, &app).await;
         }
 
         // Resolve service IDs to entries
@@ -1065,10 +1088,18 @@ impl AstralMind {
         };
 
         if services.is_empty() {
-            return self.process_conversation(&input.content, &app).await;
+            return self.process_conversation(&input.content, language, &app).await;
         }
 
-        self.process_matched_services(&services, &plan.query, &input.content, &app, plan.plan_usage).await
+        self.process_matched_services(
+            &services,
+            &plan.query,
+            &input.content,
+            language,
+            &app,
+            plan.plan_usage,
+        )
+        .await
     }
 
     /// Process services that matched the user query — call them in parallel, emit results.
@@ -1077,6 +1108,7 @@ impl AstralMind {
         services: &[UadpServiceEntry],
         query: &str,
         user_input: &str,
+        language: ReplyLanguage,
         app: &tauri::AppHandle,
         prior_usage: Option<serde_json::Value>,
     ) -> Result<(), MindError> {
@@ -1296,12 +1328,12 @@ impl AstralMind {
              present those latest items naturally. If a service has no matches at all, don't dwell on the miss — \
              pivot in the SAME sentence to what that service covers or its featured items, and offer ONE concrete \
              alternative search. Never say 'I don't have access' or blame the data. \
-             Keep it to 2-3 sentences. Respond in the same language the user used.",
-            user_input, history_block, data_summary
+             Keep it to 2-3 sentences.\n\n{}",
+            user_input, history_block, data_summary, language.reply_instruction()
         );
 
         // Call LLM with usage tracking
-        let persona = self.build_persona().await;
+        let persona = self.build_persona(language).await;
         let (llm_response, usage) = self.call_byok_openrouter(&persona, &summary_prompt, None).await;
 
         let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
@@ -1347,7 +1379,13 @@ impl AstralMind {
 
     // ── LLM helper ──────────────────────────────────────────────────────
 
-    /// Astral system prompt — used for all LLM calls
+    /// Astral system prompt — used for all LLM calls whose output the user reads.
+    ///
+    /// Language-neutral on purpose. The old "Always respond in the same
+    /// language the user writes in" line lived here and made the reply language
+    /// a function of the question, which contradicted the explicit setting in
+    /// Settings → General. `persona_base` now appends the chosen language
+    /// instead; see `agent_runtime::language`.
     const ASTRAL_PERSONA_BASE: &'static str = "\
         You are Astral, the AI agent inside the Astral browser by PerseuSoft. \
         Your name is Astral — always refer to yourself as Astral.\n\
@@ -1355,14 +1393,26 @@ impl AstralMind {
         IMPORTANT: The user HAS connected accounts on all services. You DO have access to their data via UADP. \
         Never say 'I don't have access' or 'I can't see your data'. The data is already loaded in the panels.\n\
         Keep responses to 2-3 sentences. Be specific — mention actual titles, names, and numbers from the data.\n\
-        Always respond in the same language the user writes in.\n\
         Never say 'Data loaded' or generic robot messages. Be a friend.";
 
+    /// The persona plus the reply-language instruction.
+    ///
+    /// Every system prompt that produces prose the user reads must be built
+    /// through here, so a new user-facing path cannot silently go back to
+    /// English.
+    fn persona_base(language: ReplyLanguage) -> String {
+        format!(
+            "{}\n{}",
+            Self::ASTRAL_PERSONA_BASE,
+            language.reply_instruction()
+        )
+    }
+
     /// Build persona dynamically from discovered services — no hardcoded service names.
-    async fn build_persona(&self) -> String {
+    async fn build_persona(&self, language: ReplyLanguage) -> String {
         let reg = self.registry.read().await;
         if reg.services.is_empty() {
-            return Self::ASTRAL_PERSONA_BASE.to_string();
+            return Self::persona_base(language);
         }
 
         let capabilities: Vec<String> = reg.services.values()
@@ -1381,15 +1431,19 @@ impl AstralMind {
 
         format!(
             "{}\n\nYour connected services:\n{}",
-            Self::ASTRAL_PERSONA_BASE,
+            Self::persona_base(language),
             capabilities.join("\n")
         )
     }
 
     /// Call the LLM with the Astral persona (BYOK OpenRouter, or the Astral
     /// gateway's free tier when the user has no key stored).
+    ///
+    /// Pinned to English. The only caller is `suggest_domains`, whose output is
+    /// parsed as a JSON array of hostnames — a machine contract, not prose, so
+    /// the user's reply language must not reach it.
     async fn call_llm_with_persona(&self, prompt: &str) -> String {
-        let persona = self.build_persona().await;
+        let persona = self.build_persona(ReplyLanguage::English).await;
         let (text, _usage) = self.call_byok_openrouter(&persona, prompt, None).await;
         text
     }
@@ -1739,6 +1793,7 @@ impl AstralMind {
     async fn process_conversation(
         &self,
         content: &str,
+        language: ReplyLanguage,
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         let registry_summary = {
@@ -1759,7 +1814,7 @@ impl AstralMind {
              Vary your greetings — never repeat the same one. \
              When users ask what you can do, list your capabilities with enthusiasm.\n\
              If the user seems to want data but you're not sure which service, suggest options.",
-            Self::ASTRAL_PERSONA_BASE, registry_summary
+            Self::persona_base(language), registry_summary
         );
 
         let (response, usage) = self.call_byok_openrouter(&system, content, None).await;
@@ -1828,6 +1883,7 @@ impl AstralMind {
         &self,
         content: &str,
         history: &str,
+        language: ReplyLanguage,
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         let registry_summary = {
@@ -1851,7 +1907,7 @@ impl AstralMind {
              Vary your greetings — never repeat the same one. \
              Use the conversation history to maintain context and continuity.\
              If the user seems to want data but you're not sure which service, suggest options based on what they asked before.",
-            Self::ASTRAL_PERSONA_BASE, registry_summary, history_block
+            Self::persona_base(language), registry_summary, history_block
         );
 
         let (response, usage) = self.call_byok_openrouter(&system, content, None).await;
@@ -1869,6 +1925,7 @@ impl AstralMind {
         &self,
         query: &str,
         user_input: &str,
+        language: ReplyLanguage,
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         let start = std::time::Instant::now();
@@ -1887,8 +1944,8 @@ impl AstralMind {
              You are in WEB SEARCH mode. Use the web_search tool to find real information.\n\
              Search thoroughly, then synthesize what you found.\n\
              Always cite sources with their domain names.\n\
-             Respond in the same language the user writes in.",
-            Self::ASTRAL_PERSONA_BASE
+             Search in whatever language is most likely to surface good sources, then write the answer in your reply language.",
+            Self::persona_base(language)
         );
 
         let tools = serde_json::json!([
@@ -1996,7 +2053,7 @@ impl AstralMind {
         final_usage["pages_crawled"] = serde_json::json!(pages_crawled);
 
         if response_text.is_empty() {
-            response_text = "I searched the web but couldn't synthesize a response. Check the results panel!".to_string();
+            response_text = language.web_search_empty_reply().to_string();
         }
 
         self.emit_response_with_usage(&response_text, Some(final_usage), app);

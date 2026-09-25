@@ -9,6 +9,7 @@ pub mod context;
 pub mod execution;
 pub mod input;
 pub mod intent;
+pub mod language;
 pub mod llm;
 pub mod memory;
 pub mod mind;
@@ -24,6 +25,7 @@ pub use input::{
 pub use intent::{
     Action, ActionType, ComponentConfigPatch, Entity, Intent, IntentParser, IntentPlan,
 };
+pub use language::ReplyLanguage;
 pub use llm::{LlmAdapter, LlmMessage, LlmResponse, ModelInfo, TokenUsage, Tool, ToolCall};
 pub use memory::{MemoryRetriever, MemoryWriter, MindMemoryEntry, MemorySource};
 pub use mind::{AstralMind, MindConfig};

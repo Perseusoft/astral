@@ -6,6 +6,7 @@
 import { dataStore } from '../store/data';
 import type { DataItem } from '../store/data';
 import { gatewaySigHeaders } from './commands';
+import { language } from '../store/language';
 
 export type AgentAction = 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
 
@@ -53,6 +54,10 @@ export async function runAgentAction(
         items: sources.map(s => ({ id: s.id, ...extractBody(s) })),
         provider: opts?.provider,
         custom_prompt: opts?.customPrompt,
+        // The language the synthesis is WRITTEN in. For `translate` this is
+        // not the target language — that still comes from the user's own
+        // instruction in `custom_prompt`; see ACTION_PROMPTS.translate.
+        language: language(),
       }),
     });
     if (!res.ok || !res.body) {

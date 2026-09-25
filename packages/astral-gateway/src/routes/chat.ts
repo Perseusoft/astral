@@ -14,6 +14,12 @@ import {
   resolveAskContext,
   stripFenceDelimiters,
 } from "../agent/ask-search.js";
+import {
+  outputLanguageDirective,
+  resolveLanguage,
+  translateFallbackLanguage,
+  type LanguageCode,
+} from "../agent/language.js";
 
 const messageSchema = t.Object({
   role: t.Union([t.Literal("user"), t.Literal("assistant")]),
@@ -50,7 +56,25 @@ const actionBody = t.Object({
   ),
   provider: t.Optional(t.String({ maxLength: 32 })),
   custom_prompt: t.Optional(t.String({ maxLength: 2000 })),
+  /**
+   * Language the synthesis is WRITTEN in — the caller's UI language setting.
+   * Optional and defaults to English, so callers predating it are unaffected.
+   * For `translate` this is not the target language; see ACTION_PROMPTS.
+   */
+  language: t.Optional(t.String({ maxLength: 16 })),
 });
+
+/**
+ * Placeholder in `ACTION_PROMPTS.translate`, filled with the caller's language.
+ *
+ * `translate` is the one action where the user names the output language
+ * themselves, so it must NOT receive the generic "write in X" directive — that
+ * would fight the request and turn "translate this to German" into Spanish. The
+ * setting is injected here instead, as the DEFAULT used only when the user
+ * names no target at all. Previously that default was hardcoded to English,
+ * which is the wrong guess for someone who has told Astral they read Spanish.
+ */
+const TRANSLATE_FALLBACK_TOKEN = "{{FALLBACK_LANGUAGE}}";
 
 const ACTION_PROMPTS: Record<string, string> = {
   summarize:
@@ -113,7 +137,8 @@ const ACTION_PROMPTS: Record<string, string> = {
     "- Translate ALL content faithfully — do not summarize or skip sections.\n" +
     "- Preserve the original structure: paragraphs, bullet points, emphasis.\n" +
     "- Use natural, fluent language — not literal word-by-word translation.\n" +
-    "- If the user does not specify a target language, translate to English.\n" +
+    "- The target language is whatever the user asked for. Their request always wins.\n" +
+    `- ONLY if the user names no target language at all, translate to ${TRANSLATE_FALLBACK_TOKEN}.\n` +
     "- Do NOT add translator notes, disclaimers, or 'Here is the translation:' prefixes.\n" +
     "- Output the translated text directly, using markdown for formatting.",
   ask:
@@ -148,6 +173,33 @@ const ACTION_PROMPTS: Record<string, string> = {
  * gateway builds. The `ask` path additionally wraps its sources — see
  * formatSelectedSources in agent/ask-search.ts.
  */
+/**
+ * Apply the caller's language to an action's system prompt.
+ *
+ * Two shapes, because the actions do not agree on what "the language" means:
+ *
+ * - `translate` — the user states the target language in their own request, so
+ *   appending "write in X" would contradict them. The setting fills the
+ *   placeholder that supplies the default target instead. A `translate` carrying
+ *   a `custom_prompt` uses the generic assistant prompt, which has no
+ *   placeholder; it then gets no directive at all, which is the intended
+ *   outcome — the user's own instruction is the only thing naming a language.
+ * - everything else — the prompt gains an explicit output-language directive.
+ *
+ * Exported for tests: the translate/append split is the part most likely to be
+ * broken by a later edit, and breaking it is invisible without a live call.
+ */
+export function composeSystemPrompt(
+  action: string,
+  system: string,
+  language: LanguageCode
+): string {
+  if (action === "translate") {
+    return system.split(TRANSLATE_FALLBACK_TOKEN).join(translateFallbackLanguage(language));
+  }
+  return `${system}\n\n${outputLanguageDirective(language)}`;
+}
+
 function formatSources(items: { id: string; title: string; body: string; source?: string }[]): string {
   return items
     .map(
@@ -222,6 +274,9 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
     async ({ body, headers }) => {
       // Cost-bearing route (LLM tokens) — require the same HMAC challenge as /v1/llm.
       await validateSignature(headers);
+      // Closed whitelist — an unknown or absent tag becomes English rather
+      // than reaching the prompt.
+      const language = resolveLanguage(body.language);
       let system: string;
       if (body.custom_prompt && body.action === "ask") {
         system = ACTION_PROMPTS["ask"];
@@ -236,6 +291,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       } else {
         system = ACTION_PROMPTS[body.action];
       }
+      system = composeSystemPrompt(body.action, system, language);
       // ── `ask`: two-step, model-decided web search ────────────────────
       // A cheap triage completion (question + source TITLES only) decides
       // whether the question reaches past the selection, and returns up to 3
