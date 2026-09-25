@@ -37,6 +37,7 @@ const ChatInput: Component<ChatInputProps> = (props) => {
         <button
           onClick={send}
           disabled={!value().trim() || props.disabled}
+          title={t('chatpanel.send_tip')}
           class="rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 text-sm font-medium text-white transition-colors"
         >
           Send

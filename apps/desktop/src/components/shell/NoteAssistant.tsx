@@ -93,15 +93,15 @@ const NoteAssistant: Component = () => {
   const ask = (key: string) => () => handleAsk(t(key) + plainTextSuffix());
   const quickActions = () => assistantData()?.type === 'todo'
     ? [
-      { label: t('note.action.just_save'), action: handleJustSave },
-      { label: t('note.action.deadline'), action: ask('note.prompt.deadline') },
-      { label: t('note.action.reminder'), action: ask('note.prompt.reminder_todo') },
+      { label: t('note.action.just_save'), tip: t('note.tip.just_save'), action: handleJustSave },
+      { label: t('note.action.deadline'), tip: t('note.tip.deadline'), action: ask('note.prompt.deadline') },
+      { label: t('note.action.reminder'), tip: t('note.tip.reminder'), action: ask('note.prompt.reminder_todo') },
     ]
     : [
-      { label: t('note.action.just_save'), action: handleJustSave },
-      { label: t('note.action.format'), action: ask('note.prompt.format') },
-      { label: t('note.action.summarize'), action: ask('note.prompt.summarize') },
-      { label: t('note.action.reminder'), action: ask('note.prompt.reminder_note') },
+      { label: t('note.action.just_save'), tip: t('note.tip.just_save'), action: handleJustSave },
+      { label: t('note.action.format'), tip: t('note.tip.format'), action: ask('note.prompt.format') },
+      { label: t('note.action.summarize'), tip: t('note.tip.summarize'), action: ask('note.prompt.summarize') },
+      { label: t('note.action.reminder'), tip: t('note.tip.reminder'), action: ask('note.prompt.reminder_note') },
     ];
 
   return (
@@ -144,6 +144,8 @@ const NoteAssistant: Component = () => {
             </Show>
             <button
               onClick={closeNoteAssistant}
+              title={t('note.close')}
+              aria-label={t('note.close')}
               style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-ghost)', display: 'flex' }}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -178,6 +180,7 @@ const NoteAssistant: Component = () => {
                 {(qa) => (
                   <button
                     onClick={qa.action}
+                    title={qa.tip}
                     style={{
                       padding: '4px 10px', "border-radius": '999px',
                       background: 'rgba(255,255,255,0.04)',
@@ -214,6 +217,8 @@ const NoteAssistant: Component = () => {
               <Show when={input().trim()}>
                 <button
                   onClick={() => handleAsk()}
+                  title={t('note.ask')}
+                  aria-label={t('note.ask')}
                   style={{
                     width: '26px', height: '26px', "border-radius": '50%',
                     background: '#FFB84D', border: 'none', color: '#000',

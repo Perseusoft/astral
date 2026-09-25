@@ -314,6 +314,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             <button
               type="button"
               onClick={() => setKeyVisible(v => !v)}
+              title={keyVisible() ? t('byok.key.hide') : t('byok.key.show')}
               aria-label={keyVisible() ? t('byok.key.hide') : t('byok.key.show')}
               style={{
                 position: 'absolute', right: '6px',
@@ -347,6 +348,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             size="sm"
             disabled={!state().keyInput.trim() || state().saving}
             onClick={handleSave}
+            title={t('byok.save_hint')}
             style={{ 'flex-shrink': '0', opacity: state().saving ? '0.6' : '1' }}
           >
             {state().saving ? t('common.saving') : t('common.save')}
@@ -359,6 +361,7 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
             size="sm"
             disabled={state().deleting}
             onClick={handleDelete}
+            title={t('byok.delete_hint', { provider: props.meta.name })}
             style={{ 'flex-shrink': '0', opacity: state().deleting ? '0.6' : '1' }}
           >
             {state().deleting ? t('common.removing') : t('common.delete')}

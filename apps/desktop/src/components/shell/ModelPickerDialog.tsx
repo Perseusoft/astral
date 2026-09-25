@@ -124,6 +124,7 @@ const ModelPickerDialog: Component<Props> = (props) => {
             {/* Auto */}
             <button
               onClick={() => { props.onSelect(''); props.onClose(); }}
+              title={t('topbar.model_auto_tip')}
               style={{
                 width: '100%', display: 'flex', 'align-items': 'center', gap: '10px',
                 padding: '10px 12px', 'border-radius': '11px', border: 'none', cursor: 'pointer',
@@ -166,6 +167,7 @@ const ModelPickerDialog: Component<Props> = (props) => {
                       return (
                         <button
                           onClick={() => { props.onSelect(m.id); props.onClose(); }}
+                          title={t(m.cooldown ? 'topbar.model_cooldown_tip' : 'topbar.model_select_tip', { model: m.name ?? labelForProvider(m.id) })}
                           style={{
                             width: '100%', display: 'flex', 'align-items': 'center', gap: '10px',
                             padding: '9px 12px', 'border-radius': '11px', border: 'none', cursor: 'pointer',

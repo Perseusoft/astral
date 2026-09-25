@@ -101,6 +101,8 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
           <span class="mono text-[10px]" style={{ color: 'var(--c-dim)' }}>Ctrl+J</span>
           <button
             onClick={props.onClose}
+            title={t('agentpanel.collapse')}
+            aria-label={t('agentpanel.collapse')}
             class="w-6 h-6 rounded flex items-center justify-center transition-all"
             style={{ color: 'var(--c-dim)' }}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--c-primary)'; e.currentTarget.style.background = 'var(--c-hover)'; }}

@@ -44,6 +44,7 @@ const CartPanel: Component = () => {
         <div style={{ display: 'flex', gap: '4px' }}>
           <Show when={cartStore.count > 0}>
             <button
+              title={t('cart.clear_all_tip')}
               onClick={() => cartStore.clearCart()}
               style={{
                 background: 'none', border: 'none', color: 'var(--text-muted)',
@@ -54,6 +55,8 @@ const CartPanel: Component = () => {
             </button>
           </Show>
           <button
+            title={t('cart.close')}
+            aria-label={t('cart.close')}
             onClick={() => cartStore.setOpen(false)}
             style={{
               width: '28px', height: '28px', display: 'flex', "align-items": 'center', "justify-content": 'center',
@@ -145,6 +148,7 @@ const CartPanel: Component = () => {
                           {/* Quantity controls */}
                           <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '4px' }}>
                             <button
+                              title={t('cart.decrease')}
                               aria-label={t('cart.decrease')}
                               onClick={() => cartStore.updateQuantity(item.id, item.quantity - 1)}
                               style={{
@@ -160,6 +164,7 @@ const CartPanel: Component = () => {
                               {item.quantity}
                             </span>
                             <button
+                              title={t('cart.increase')}
                               aria-label={t('cart.increase')}
                               onClick={() => cartStore.updateQuantity(item.id, item.quantity + 1)}
                               style={{
@@ -174,6 +179,7 @@ const CartPanel: Component = () => {
 
                             {/* Remove */}
                             <button
+                              title={t('cart.remove')}
                               aria-label={t('cart.remove')}
                               onClick={() => cartStore.removeFromCart(item.id)}
                               style={{
@@ -223,7 +229,7 @@ const CartPanel: Component = () => {
             </span>
           </div>
 
-          <button style={{
+          <button title={t('cart.checkout_tip')} style={{
             width: '100%', padding: '12px', "border-radius": '10px',
             background: 'var(--accent)', color: '#fff', border: 'none',
             cursor: 'pointer', "font-size": '14px', "font-weight": '600',

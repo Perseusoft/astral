@@ -121,6 +121,8 @@ const GeneralSettings: Component = () => {
         <button
           role="switch"
           aria-checked={demoMode()}
+          title={t(demoMode() ? 'settings.demo.off_hint' : 'settings.demo.on_hint')}
+          aria-label={t(demoMode() ? 'settings.demo.off_hint' : 'settings.demo.on_hint')}
           onClick={() => setDemoMode(!demoMode())}
           style={{
             'flex-shrink': '0',

@@ -157,7 +157,8 @@ const Topbar: Component<Props> = (props) => {
         {/* Workspace sidebar toggle */}
         <button
           onClick={() => setWorkspaceOpen(!workspaceOpen())}
-          title={t('topbar.workspace')}
+          title={t(workspaceOpen() ? 'topbar.workspace_hide' : 'topbar.workspace_show')}
+          aria-label={t(workspaceOpen() ? 'topbar.workspace_hide' : 'topbar.workspace_show')}
           style={{
             width: '28px', height: '28px', "border-radius": '6px',
             background: 'none', border: 'none', cursor: 'pointer',
@@ -310,7 +311,7 @@ const Topbar: Component<Props> = (props) => {
             topbar stays clean when the sidebar is collapsed. */}
 
         {/* Cart button */}
-        <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })}
+        <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })} aria-label={t('topbar.cart', { count: String(cartStore.count) })}
           style={{ position: 'relative', ...(cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}) }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" />
@@ -332,7 +333,7 @@ const Topbar: Component<Props> = (props) => {
         </button>
 
         {/* Notifications bell */}
-        <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title={t('topbar.notifications')} style={{ position: 'relative' }}>
+        <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title={t('topbar.notifications')} aria-label={t('topbar.notifications')} style={{ position: 'relative' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>
           </svg>
@@ -351,7 +352,8 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Theme toggle */}
         <button class="icon-btn" onClick={toggleTheme}
-          title={theme() === 'dark' ? t('topbar.theme.light') : t('topbar.theme.dark')}>
+          title={theme() === 'dark' ? t('topbar.theme.light') : t('topbar.theme.dark')}
+          aria-label={theme() === 'dark' ? t('topbar.theme.light') : t('topbar.theme.dark')}>
           {theme() === 'dark'
             ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -375,6 +377,7 @@ const Topbar: Component<Props> = (props) => {
           class="icon-btn"
           onClick={() => setSettingsOpen(v => !v)}
           title={t('topbar.settings')}
+          aria-label={t('topbar.settings')}
           style={settingsOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -384,7 +387,7 @@ const Topbar: Component<Props> = (props) => {
         </button>
 
         {/* Help / Guide button */}
-        <button class="icon-btn" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')}
+        <button class="icon-btn" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')} aria-label={t('welcome.help_tooltip')}
           style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="12" cy="12" r="10"/>
@@ -445,6 +448,7 @@ const Topbar: Component<Props> = (props) => {
               >
                 <button
                   onClick={() => { setModelChoice(''); setPickerOpen(false); }}
+                  title={t('topbar.model_auto_tip')}
                   style={{
                     display: 'flex', "align-items": 'center', "justify-content": 'space-between',
                     padding: '8px 10px', "border-radius": '6px', border: 'none',
@@ -471,6 +475,7 @@ const Topbar: Component<Props> = (props) => {
                           setModelChoice(p.id);
                           setPickerOpen(false);
                         }}
+                        title={t(isHot() ? 'topbar.model_cooldown_tip' : 'topbar.model_select_tip', { model: labelFor(p.id) })}
                         style={{
                           display: 'flex', "align-items": 'center', "justify-content": 'space-between',
                           padding: '8px 10px', "border-radius": '6px', border: 'none',
@@ -588,6 +593,7 @@ const Topbar: Component<Props> = (props) => {
               return (
                 <button
                   onClick={() => setSettingsTab(tab.id)}
+                  title={t(`${tab.labelKey}_tip`)}
                   style={{
                     padding: '8px 14px 10px', border: 'none', background: 'transparent',
                     cursor: 'pointer', 'font-size': 'var(--font-small)',
@@ -671,6 +677,7 @@ const UrlPill: Component = () => {
       cursor: expanded() ? 'text' : 'pointer',
       "margin-left": '4px',
     }}
+      title={expanded() ? undefined : t('topbar.url.tip')}
       onClick={() => { if (!expanded()) open(); }}
     >
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={expanded() ? 'var(--accent)' : 'var(--text-muted)'} stroke-width="1.8"

@@ -126,6 +126,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
           </span>
           <button
             onClick={props.onClose}
+            title={t('workspace.close_sidebar')}
+            aria-label={t('workspace.close_sidebar')}
             style={{
               background: 'none', border: 'none', cursor: 'pointer',
               color: 'var(--text-muted)', display: 'flex',
@@ -157,6 +159,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                   {/* Group header */}
                   <button
                     onClick={() => toggleGroup(groupKey)}
+                    title={t(collapsed() ? 'workspace.group_expand' : 'workspace.group_collapse', { group: t(meta.label) })}
                     style={{
                       width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
                       padding: '6px 14px', background: 'none', border: 'none',
@@ -187,6 +190,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                         const color = SERVICE_COLORS[panel.serviceId] || '#FF7A3D';
                         return (
                           <div
+                            title={t('workspace.focus_panel')}
                             style={{
                               display: 'flex', "align-items": 'center', gap: '8px',
                               padding: '5px 14px 5px 34px',
@@ -257,6 +261,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                                 }
                               }}
                               title={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
+                              aria-label={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
                               style={{
                                 width: '18px', height: '18px', "border-radius": '4px',
                                 background: 'none', border: 'none', cursor: 'pointer',
@@ -276,6 +281,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                             <button
                               onClick={(e) => { e.stopPropagation(); dataStore.closePanel(panel.id); }}
                               title={t('workspace.close')}
+                              aria-label={t('workspace.close')}
                               style={{
                                 width: '18px', height: '18px', "border-radius": '4px',
                                 background: 'none', border: 'none', cursor: 'pointer',
@@ -320,6 +326,7 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
     <div style={{ "margin-bottom": '2px' }}>
       <button
         onClick={() => setExpanded(e => !e)}
+        title={t(expanded() ? 'workspace.group_collapse' : 'workspace.group_expand', { group: props.label })}
         style={{
           width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
           padding: '6px 14px', background: 'none', border: 'none',
@@ -361,6 +368,8 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
               <Show when={props.type === 'todo'}>
                 <button
                   onClick={() => notesStore.toggleDone(item.id)}
+                  title={t(item.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
+                  aria-label={t(item.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
                   style={{
                     width: '14px', height: '14px', "border-radius": '3px', "flex-shrink": '0',
                     "margin-top": '1px',
@@ -399,7 +408,7 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
                     dataStore.spawnNotePanel(item.id, item.title ?? item.content.slice(0, 60), item.content);
                   }
                 }}
-                title={props.type === 'clipboard' ? t('workspace.click_to_copy') : undefined}
+                title={props.type === 'clipboard' ? t('workspace.click_to_copy') : t('workspace.open_note')}
               >
                 <div data-note-id={item.id} style={{
                   "font-size": '11px',
@@ -424,6 +433,8 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
 
               <button
                 onClick={() => notesStore.removeItem(item.id)}
+                title={t('workspace.remove_item')}
+                aria-label={t('workspace.remove_item')}
                 style={{
                   width: '16px', height: '16px', "border-radius": '4px',
                   background: 'none', border: 'none', cursor: 'pointer',

@@ -33,6 +33,7 @@ const DataPlayground: Component = () => {
             onMouseEnter={(e) => e.currentTarget.style.color = 'var(--c-err)'}
             onMouseLeave={(e) => e.currentTarget.style.color = 'var(--c-dim)'}
             onClick={() => dataStore.clear()}
+            title={t('playground.clear_tip')}
           >
             clear
           </button>

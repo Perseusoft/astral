@@ -383,10 +383,14 @@ const FloatingPanel: Component<Props> = (props) => {
               </svg>
             </HdrBtn>
           </Show>
-          <HdrBtn aria-label={t('panel.search')} onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
+          <HdrBtn
+            aria-label={t(searchOpen() ? 'panel.search_close' : 'panel.search')}
+            title={t(searchOpen() ? 'panel.search_close' : 'panel.search_tip')}
+            active={searchOpen()}
+            onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </HdrBtn>
-          <HdrBtn aria-label={t('panel.minimize')} onClick={() => {
+          <HdrBtn aria-label={t(props.panel.minimized ? 'panel.restore' : 'panel.minimize')} onClick={() => {
             if (props.panel.minimized) {
               // Restore — just toggle, the height transition in normal styles handles it
               dataStore.toggleMinimize(props.panel.id);
@@ -463,7 +467,7 @@ const FloatingPanel: Component<Props> = (props) => {
             }}
           />
           <Show when={searchQuery()}>
-            <button class="icon-btn" onClick={() => setSearchQuery('')} style={{ width: '18px', height: '18px' }}>
+            <button class="icon-btn" onClick={() => setSearchQuery('')} title={t('panel.clear_filter')} aria-label={t('panel.clear_filter')} style={{ width: '18px', height: '18px' }}>
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </Show>
@@ -528,6 +532,7 @@ const FloatingPanel: Component<Props> = (props) => {
                 setSearchQuery('');
                 setSearchOpen(false);
               }}
+              title={t('panel.ask_astral_tip')}
               style={{
                 padding: '6px 14px', "border-radius": '20px',
                 background: `${color()}15`, border: `1px solid ${color()}30`,
@@ -694,7 +699,7 @@ const HdrBtn: Component<{
   <button
     class="icon-btn"
     aria-label={props['aria-label']}
-    title={props.title}
+    title={props.title ?? props['aria-label']}
     aria-pressed={props.active === undefined ? undefined : props.active}
     onMouseDown={(e: MouseEvent) => e.stopPropagation()}
     onClick={props.onClick}
@@ -784,6 +789,7 @@ const WebviewBody: Component<{ url: string; color: string; panelId: string }> = 
         <button
           onClick={readAgentic}
           disabled={converting()}
+          title={t('webview.read_agentic_tip')}
           style={{
             display: 'flex', "align-items": 'center', gap: '4px',
             padding: '3px 10px', "border-radius": '6px', border: 'none',
@@ -807,6 +813,7 @@ const WebviewBody: Component<{ url: string; color: string; panelId: string }> = 
             catch { window.open(props.url, '_blank'); }
           }}
           title={t('webview.open_in_browser')}
+          aria-label={t('webview.open_in_browser')}
           style={{
             padding: '3px 6px', "border-radius": '4px', border: 'none',
             background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer',
@@ -1023,6 +1030,8 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
         }}>
           <button
             onClick={() => speaking() ? stop() : speak()}
+            title={t(speaking() ? 'synthesis.stop_tip' : 'synthesis.listen_tip')}
+            aria-label={t(speaking() ? 'synthesis.stop_tip' : 'synthesis.listen_tip')}
             style={{
               width: '34px', height: '34px', "border-radius": '50%',
               background: props.color, border: 'none', color: '#fff',
@@ -1218,7 +1227,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                 referrerpolicy="strict-origin-when-cross-origin"
                 allowfullscreen
               />
-              <button class="icon-btn" onClick={() => setPlaying(false)} style={{
+              <button class="icon-btn" onClick={() => setPlaying(false)} title={t('video.close_player')} aria-label={t('video.close_player')} style={{
                 position: 'absolute', top: '6px', right: '6px', width: '28px', height: '28px',
                 "border-radius": '50%', background: 'rgba(0,0,0,0.7)',
               }}>
@@ -1228,7 +1237,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
           </Show>
           {/* Thumbnail state — clickable to play (YouTube) or static preview (non-YouTube) */}
           <Show when={!playing() || !ytId(activeVideo())}>
-            <div style={{ position: 'relative', cursor: isPlayable(activeVideo()) ? 'pointer' : 'default' }} onClick={() => {
+            <div title={t(ytId(activeVideo()) ? 'video.play_here' : 'video.preview_only')} style={{ position: 'relative', cursor: isPlayable(activeVideo()) ? 'pointer' : 'default' }} onClick={() => {
               if (ytId(activeVideo())) setPlaying(true);
             }}>
               <img src={s(activeVideo().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
@@ -1276,6 +1285,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
           const isActive = () => activeVideo()?.id === item.id;
           return (
             <div
+              title={t('video.select_tip')}
               style={{
                 display: 'flex', gap: '8px', padding: '6px 8px', cursor: 'pointer',
                 background: isActive() ? 'rgba(255,255,255,0.06)' : 'transparent',
@@ -1474,15 +1484,16 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
     <div style={{ height: '100%', display: 'flex', "flex-direction": 'column' }}>
       {/* Tabs + hide toggle */}
       <div style={{ display: 'flex', gap: '4px', padding: '8px 8px 0', "flex-shrink": '0', "align-items": 'center' }}>
-        <button style={tabStyle('overview')} onClick={() => setTab('overview')}>{t('finance.tab.overview')}</button>
-        <button style={tabStyle('transactions')} onClick={() => setTab('transactions')}>
+        <button style={tabStyle('overview')} onClick={() => setTab('overview')} title={t('finance.tab.overview_tip')}>{t('finance.tab.overview')}</button>
+        <button style={tabStyle('transactions')} onClick={() => setTab('transactions')} title={t('finance.tab.transactions_tip')}>
           {t('finance.tab.transactions')} {transactions().length > 0 ? `(${transactions().length})` : ''}
         </button>
-        <button style={tabStyle('analytics')} onClick={() => setTab('analytics')}>{t('finance.tab.analytics')}</button>
+        <button style={tabStyle('analytics')} onClick={() => setTab('analytics')} title={t('finance.tab.analytics_tip')}>{t('finance.tab.analytics')}</button>
         <div style={{ flex: '1' }} />
         <button
           onClick={() => setHideAmounts(h => !h)}
           title={hideAmounts() ? t('finance.show_amounts') : t('finance.hide_amounts')}
+          aria-label={hideAmounts() ? t('finance.show_amounts') : t('finance.hide_amounts')}
           style={{
             background: hideAmounts() ? `${props.color}15` : 'rgba(255,255,255,0.04)',
             border: `1px solid ${hideAmounts() ? props.color + '30' : 'rgba(255,255,255,0.06)'}`,
@@ -1598,6 +1609,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
               <Show when={transactions().length > 5}>
                 <button
                   onClick={() => setTab('transactions')}
+                  title={t('finance.view_all_tip')}
                   style={{ width: '100%', padding: '8px', "margin-top": '4px', "border-radius": '8px', background: 'var(--surface-1)', border: '1px solid var(--border-subtle)', color: props.color, cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)' }}
                 >
                   {t('finance.view_all', { count: String(transactions().length) })}
@@ -1801,6 +1813,7 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   setTimeout(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 50);
                 }
               }}
+              title={t('finance.ask_analysis_tip')}
               style={{
                 width: '100%', padding: '10px', "border-radius": '10px',
                 background: `${props.color}15`, border: `1px solid ${props.color}25`,
@@ -1916,7 +1929,7 @@ const ThreadView: Component<{ item: DataItem; color: string; onBack: () => void 
   return (
     <div style={{ flex: '1', overflow: 'auto' }}>
       <div style={{ padding: '8px 12px', "border-bottom": '1px solid var(--border-subtle)', display: 'flex', "align-items": 'center', gap: '8px' }}>
-        <button onClick={props.onBack} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)', "font-size": 'var(--font-caption)' }}>{t('common.back_arrow')}</button>
+        <button onClick={props.onBack} title={t('social.back_tip')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)', "font-size": 'var(--font-caption)' }}>{t('common.back_arrow')}</button>
         <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>{t('social.thread_replies', { count: String(replies().length) })}</span>
       </div>
 
@@ -2018,7 +2031,7 @@ const TweetCard: Component<{
       }}>{body()}</div>
 
       <Show when={isLong() && !props.full}>
-        <button onClick={() => props.onExpand?.()} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px 0', "font-size": 'var(--font-small)', color: 'var(--accent-text)', "font-weight": 'var(--font-weight-medium)' }}>
+        <button onClick={() => props.onExpand?.()} title={t(isExpanded() ? 'social.collapse_tip' : 'social.expand_tip')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px 0', "font-size": 'var(--font-small)', color: 'var(--accent-text)', "font-weight": 'var(--font-weight-medium)' }}>
           {isExpanded() ? t('common.show_less') : t('common.read_more')}
         </button>
       </Show>
@@ -2091,18 +2104,18 @@ const TweetCard: Component<{
 
       {/* Engagement */}
       <div style={{ display: 'flex', "align-items": 'center', "margin-top": '12px', "padding-top": '10px', "border-top": '1px solid var(--border-subtle)' }}>
-        <Show when={d().likes !== undefined}><EngBtn icon={HeartIcon} count={Number(d().likes)} color="var(--text-muted)" hoverColor="#f43f5e" /></Show>
-        <EngBtn icon={MessageCircleIcon} count={Number(d().replies_count || d().comments_count || 0)} color="var(--text-muted)" hoverColor={props.color} onClick={props.onComment} />
-        <Show when={d().reposts !== undefined || d().shares !== undefined}><EngBtn icon={RepeatIcon} count={Number(d().shares || d().reposts)} color="var(--text-muted)" hoverColor="#22c55e" /></Show>
-        <Show when={d().bookmarks !== undefined}><EngBtn icon={BookmarkIcon} count={Number(d().bookmarks)} color="var(--text-muted)" hoverColor="#f59e0b" /></Show>
-        <Show when={d().views !== undefined}><EngBtn icon={EyeIcon} count={Number(d().views)} color="var(--text-ghost)" hoverColor="var(--text-muted)" /></Show>
+        <Show when={d().likes !== undefined}><EngBtn icon={HeartIcon} count={Number(d().likes)} tip={t('social.eng.likes')} color="var(--text-muted)" hoverColor="#f43f5e" /></Show>
+        <EngBtn icon={MessageCircleIcon} count={Number(d().replies_count || d().comments_count || 0)} tip={t('social.eng.replies')} color="var(--text-muted)" hoverColor={props.color} onClick={props.onComment} />
+        <Show when={d().reposts !== undefined || d().shares !== undefined}><EngBtn icon={RepeatIcon} count={Number(d().shares || d().reposts)} tip={t('social.eng.reposts')} color="var(--text-muted)" hoverColor="#22c55e" /></Show>
+        <Show when={d().bookmarks !== undefined}><EngBtn icon={BookmarkIcon} count={Number(d().bookmarks)} tip={t('social.eng.bookmarks')} color="var(--text-muted)" hoverColor="#f59e0b" /></Show>
+        <Show when={d().views !== undefined}><EngBtn icon={EyeIcon} count={Number(d().views)} tip={t('social.eng.views')} color="var(--text-ghost)" hoverColor="var(--text-muted)" /></Show>
       </div>
     </div>
   );
 };
 
 /** Engagement button with hover color */
-const EngBtn: Component<{ icon: string | Component<{ size?: number }>; count: number; color: string; hoverColor: string; onClick?: () => void }> = (props) => {
+const EngBtn: Component<{ icon: string | Component<{ size?: number }>; count: number; color: string; hoverColor: string; tip?: string; onClick?: () => void }> = (props) => {
   const fmt = () => {
     if (props.count >= 1000000) return `${(props.count / 1000000).toFixed(1)}M`;
     if (props.count >= 1000) return `${(props.count / 1000).toFixed(1)}K`;
@@ -2111,6 +2124,7 @@ const EngBtn: Component<{ icon: string | Component<{ size?: number }>; count: nu
   return (
     <div
       onClick={() => props.onClick?.()}
+      title={props.tip}
       style={{
         flex: '1', display: 'flex', "align-items": 'center', "justify-content": 'center',
         gap: '4px', padding: '4px', "border-radius": '6px', cursor: 'pointer',
@@ -2142,7 +2156,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
       <Show when={selected()}>
         <div class="animate-scale-in" style={{ flex: '1', overflow: 'auto' }}>
           <div style={{ padding: '8px 12px', "border-bottom": '1px solid var(--border-subtle)', display: 'flex', "align-items": 'center', "justify-content": 'space-between' }}>
-            <button onClick={() => { setSelectedId(null); setCarouselIdx(0); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)', "font-size": 'var(--font-caption)' }}>{t('common.back_arrow')}</button>
+            <button onClick={() => { setSelectedId(null); setCarouselIdx(0); }} title={t('social.back_tip')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)', "font-size": 'var(--font-caption)' }}>{t('common.back_arrow')}</button>
             <span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{selected()!.data.media_type as string || 'post'}</span>
           </div>
 
@@ -2159,7 +2173,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   <img src={mediaItems[carouselIdx()]} style={{ width: '100%', "max-height": '400px', "object-fit": 'contain', background: '#000' }} />
                   <div style={{ display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '4px', padding: '8px' }}>
                     <For each={mediaItems}>{(_, i) => (
-                      <div onClick={() => setCarouselIdx(i())} style={{ width: carouselIdx() === i() ? '12px' : '5px', height: '5px', "border-radius": '3px', background: carouselIdx() === i() ? props.color : 'var(--text-ghost)', cursor: 'pointer', transition: 'all 200ms ease' }} />
+                      <div onClick={() => setCarouselIdx(i())} title={t('social.carousel_dot', { n: String(i() + 1) })} style={{ width: carouselIdx() === i() ? '12px' : '5px', height: '5px', "border-radius": '3px', background: carouselIdx() === i() ? props.color : 'var(--text-ghost)', cursor: 'pointer', transition: 'all 200ms ease' }} />
                     )}</For>
                   </div>
                 </div>
@@ -2265,7 +2279,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                 </div>
 
                 {/* Media — click to open detail */}
-                <div style={{ position: 'relative', cursor: 'pointer', background: '#000' }} onClick={() => setSelectedId(item.id)}>
+                <div title={t('social.open_post')} style={{ position: 'relative', cursor: 'pointer', background: '#000' }} onClick={() => setSelectedId(item.id)}>
                   <Show when={img}>
                     <img src={img} style={{
                       width: '100%',
@@ -2374,6 +2388,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         {/* Back button */}
         <button
           onClick={() => { setSelectedId(null); setImgIdx(0); }}
+          title={t('product.back_tip')}
           style={{ background: 'none', border: 'none', color: 'var(--accent-text)', cursor: 'pointer', "font-size": 'var(--font-small)', "margin-bottom": '8px', padding: '4px 0' }}
         >
           {t('product.back')}
@@ -2391,6 +2406,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                 <For each={images()}>{(img, idx) => (
                   <div
                     onClick={() => setImgIdx(idx())}
+                    title={t('product.view_image', { n: String(idx() + 1) })}
                     style={{
                       width: '36px', height: '36px', "border-radius": '4px', overflow: 'hidden', cursor: 'pointer',
                       border: imgIdx() === idx() ? `2px solid ${props.color}` : '2px solid transparent',
@@ -2457,6 +2473,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             cartStore.addToCart(d, detailProps.item.serviceId, detailProps.item.serviceId);
           }}
           disabled={!inStock}
+          title={t(inStock ? 'product.add_to_cart_tip' : 'product.unavailable_tip')}
           style={{
             width: '100%', padding: '10px', "border-radius": '8px',
             background: inStock ? props.color : 'var(--surface-2)',
@@ -2513,6 +2530,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   border: '1px solid var(--border-subtle)', cursor: 'pointer',
                 }}
                 onClick={() => { setSelectedId(item.id); setImgIdx(0); }}
+                title={t('product.open_tip')}
               >
                 {/* Product image */}
                 <div style={{ position: 'relative', background: '#fff', height: '120px', display: 'flex', "align-items": 'center', "justify-content": 'center' }}>
@@ -2570,6 +2588,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       e.stopPropagation();
                       cartStore.addToCart(d, item.serviceId, item.serviceId);
                     }}
+                    title={t('product.quick_add_tip')}
                     style={{
                       width: '100%', padding: '5px', "margin-top": '6px', "border-radius": '6px',
                       background: `${props.color}20`, color: props.color,
@@ -2745,13 +2764,13 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
 
               {/* Controls */}
               <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "margin-top": '8px' }}>
-                <MusicBtn onClick={() => setShuffle(s => !s)} size={22} active={shuffle()}>⇄</MusicBtn>
-                <MusicBtn onClick={prev} size={24}>⏮</MusicBtn>
-                <MusicBtn onClick={togglePlay} size={32} accent={props.color}>
+                <MusicBtn onClick={() => setShuffle(s => !s)} size={22} label={t(shuffle() ? 'music.shuffle_off' : 'music.shuffle_on')} active={shuffle()}>⇄</MusicBtn>
+                <MusicBtn onClick={prev} size={24} label={t('player.prev')}>⏮</MusicBtn>
+                <MusicBtn onClick={togglePlay} size={32} label={t(isPlaying() ? 'player.pause' : 'player.play')} accent={props.color}>
                   {isPlaying() ? '⏸' : '▶'}
                 </MusicBtn>
-                <MusicBtn onClick={next} size={24}>⏭</MusicBtn>
-                <MusicBtn onClick={toggleRepeat} size={22} active={repeat() !== 'off'}>
+                <MusicBtn onClick={next} size={24} label={t('player.next')}>⏭</MusicBtn>
+                <MusicBtn onClick={toggleRepeat} size={22} label={t(repeat() === 'off' ? 'music.repeat_all' : repeat() === 'all' ? 'music.repeat_one' : 'music.repeat_off')} active={repeat() !== 'off'}>
                   <Dynamic component={repeat() === 'one' ? RepeatOneIcon : RepeatIcon} size={12} />
                 </MusicBtn>
                 <div style={{ flex: '1' }} />
@@ -2765,7 +2784,7 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
           {/* Progress bar + time */}
           <div style={{ padding: '0 12px 6px', display: 'flex', "align-items": 'center', gap: '8px' }}>
             <span class="mono" style={{ "font-size": '9px', color: 'var(--text-ghost)', "min-width": '30px' }}>{elapsedFmt()}</span>
-            <div style={{ flex: '1', height: '3px', background: 'var(--surface-2)', "border-radius": '2px', overflow: 'hidden', cursor: 'pointer' }}
+            <div title={t('music.seek')} style={{ flex: '1', height: '3px', background: 'var(--surface-2)', "border-radius": '2px', overflow: 'hidden', cursor: 'pointer' }}
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const pct = (e.clientX - rect.left) / rect.width;
@@ -2823,7 +2842,7 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
               background: isActive() ? `${props.color}10` : 'transparent',
               "border-left": isActive() ? `3px solid ${props.color}` : '3px solid transparent',
               transition: 'all 150ms ease',
-            }} onClick={() => props.onPlay(i())}
+            }} title={t('music.play_track')} onClick={() => props.onPlay(i())}
               onMouseEnter={(e) => { if (!isActive()) e.currentTarget.style.background = 'var(--surface-1)'; }}
               onMouseLeave={(e) => { if (!isActive()) e.currentTarget.style.background = 'transparent'; }}
             >
@@ -2858,6 +2877,7 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
             return (
               <div
                 class="animate-fade-up hover-lift"
+                title={t('music.play_track')}
                 style={{
                   "animation-delay": `${i() * 40}ms`,
                   "border-radius": '10px', overflow: 'hidden', cursor: 'pointer',
@@ -2936,8 +2956,8 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
 };
 
 /** Music control button */
-const MusicBtn: Component<{ onClick: () => void; size: number; accent?: string; active?: boolean; children: any }> = (props) => (
-  <button onClick={props.onClick} style={{
+const MusicBtn: Component<{ onClick: () => void; size: number; label?: string; accent?: string; active?: boolean; children: any }> = (props) => (
+  <button onClick={props.onClick} title={props.label} aria-label={props.label} style={{
     width: `${props.size}px`, height: `${props.size}px`, "border-radius": '50%',
     display: 'flex', "align-items": 'center', "justify-content": 'center',
     background: props.accent ? props.accent : props.active ? 'var(--accent)' : 'var(--surface-2)',
@@ -2981,6 +3001,7 @@ const ChatInput: Component<{ color: string; onSend: (text: string) => void }> = 
       />
       <div
         onClick={send}
+        title={t('chatlayout.send_tip')}
         style={{
           width: '34px', height: '34px', "border-radius": '50%',
           background: text().trim() ? props.color : 'rgba(255,255,255,0.08)',
@@ -3088,7 +3109,7 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                 "border-bottom": '1px solid rgba(255,255,255,0.06)',
                 background: 'rgba(255,255,255,0.02)',
               }}>
-                <button onClick={() => setOpenConvId(null)} style={{
+                <button onClick={() => setOpenConvId(null)} title={t('chatlayout.back')} aria-label={t('chatlayout.back')} style={{
                   background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)',
                   padding: '4px', display: 'flex',
                 }}>
@@ -3193,6 +3214,7 @@ const ChatLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   "border-bottom": '1px solid rgba(255,255,255,0.03)',
                   transition: 'background 150ms',
                 }}
+                title={t('chatlayout.open_conv')}
                 onClick={() => openConversation(item)}
                 onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.04)'}
                 onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
@@ -3306,7 +3328,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
 
           return (
             <div style={{ flex: '1', overflow: 'auto' }}>
-              <button onClick={() => setSelectedId(null)} style={{
+              <button onClick={() => setSelectedId(null)} title={t('rides.back')} aria-label={t('rides.back')} style={{
                 background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent-text)',
                 "font-size": 'var(--font-caption)', padding: '10px 14px', display: 'flex', "align-items": 'center', gap: '4px',
               }}>
@@ -3456,6 +3478,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                   border: '1px solid rgba(255,255,255,0.04)',
                   cursor: 'pointer', transition: 'all 150ms',
                 }}
+                title={t('rides.open_tip')}
                 onClick={() => setSelectedId(item.id)}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.transform = 'translateX(2px)'; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.02)'; e.currentTarget.style.transform = 'translateX(0)'; }}
@@ -3565,7 +3588,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                 <Show when={img}>
                   <img src={img} style={{ width: '100%', height: '100%', "object-fit": 'cover', display: 'block', filter: 'brightness(0.6)' }} />
                 </Show>
-                <button onClick={() => setSelectedRestId(null)} style={{
+                <button onClick={() => setSelectedRestId(null)} title={t('food.back')} aria-label={t('food.back')} style={{
                   position: 'absolute', top: '8px', left: '8px',
                   background: 'rgba(0,0,0,0.5)', "backdrop-filter": 'blur(8px)',
                   border: '1px solid rgba(255,255,255,0.1)', "border-radius": '20px',
@@ -3615,6 +3638,8 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                       <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: props.color, "margin-top": '4px' }}>{fmtPrice(item.price)}</div>
                     </div>
                     <button
+                      title={t('food.add_dish', { dish: item.name })}
+                      aria-label={t('food.add_dish', { dish: item.name })}
                       onClick={(e) => {
                         e.stopPropagation();
                         cartStore.addToCart({
@@ -3646,13 +3671,13 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
       <Show when={!selectedRest()}>
         {/* Tabs */}
         <div style={{ display: 'flex', gap: '4px', padding: '8px 10px', "flex-shrink": '0', "border-bottom": '1px solid rgba(255,255,255,0.04)' }}>
-          <button onClick={() => setTab('restaurants')} style={{
+          <button onClick={() => setTab('restaurants')} title={t('food.tab.restaurants_tip')} style={{
             padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
             "font-size": 'var(--font-caption)', "font-weight": tab() === 'restaurants' ? 'var(--font-weight-semibold)' : 'var(--font-weight-regular)',
             background: tab() === 'restaurants' ? `${props.color}20` : 'transparent',
             color: tab() === 'restaurants' ? props.color : 'var(--text-muted)',
           }}>{t('food.tab.restaurants')} {restaurants().length > 0 ? `(${restaurants().length})` : ''}</button>
-          <button onClick={() => setTab('orders')} style={{
+          <button onClick={() => setTab('orders')} title={t('food.tab.orders_tip')} style={{
             padding: '5px 12px', "border-radius": '6px', border: 'none', cursor: 'pointer',
             "font-size": 'var(--font-caption)', "font-weight": tab() === 'orders' ? 'var(--font-weight-semibold)' : 'var(--font-weight-regular)',
             background: tab() === 'orders' ? `${props.color}20` : 'transparent',
@@ -3676,6 +3701,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                       background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.04)',
                       transition: 'all 150ms',
                     }}
+                    title={t('food.open_tip')}
                     onClick={() => openRestaurant(item)}
                     onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.3)'; }}
                     onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = 'none'; }}
@@ -3836,7 +3862,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
         "border-bottom": '1px solid rgba(255,255,255,0.06)', "flex-shrink": '0',
       }}>
         <For each={(['month', 'week', 'day', 'list'] as const)}>{(v) => (
-          <button onClick={() => setView(v)} style={{
+          <button onClick={() => setView(v)} title={t(`calendar.view.${v}_tip`)} style={{
             padding: '4px 10px', "border-radius": '6px', "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
             "text-transform": 'uppercase', "letter-spacing": '0.04em', cursor: 'pointer',
             background: view() === v ? `${props.color}20` : 'transparent',
@@ -3846,7 +3872,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
           }}>{t(`calendar.view.${v}`)}</button>
         )}</For>
         <div style={{ flex: '1' }} />
-        <button onClick={goToday} style={{
+        <button onClick={goToday} title={t('calendar.today_tip')} style={{
           padding: '3px 8px', "border-radius": '4px', "font-size": '9px',
           background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
           color: 'var(--text-muted)', cursor: 'pointer',
@@ -3858,13 +3884,13 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
         <div style={{ "flex-shrink": '0', padding: '6px 12px' }}>
           {/* Month nav */}
           <div style={{ display: 'flex', "align-items": 'center', "margin-bottom": '8px' }}>
-            <button onClick={prevMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
+            <button onClick={prevMonth} title={t('calendar.prev_month')} aria-label={t('calendar.prev_month')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
             </button>
             <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
               {selectedDate().toLocaleDateString('en', { month: 'long', year: 'numeric' })}
             </span>
-            <button onClick={nextMonth} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
+            <button onClick={nextMonth} title={t('calendar.next_month')} aria-label={t('calendar.next_month')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
             </button>
           </div>
@@ -3882,6 +3908,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
               return (
                 <div
                   onClick={() => { setSelectedDate(day.date); setView('day'); }}
+                  title={t('calendar.open_day')}
                   style={{
                     "aspect-ratio": '1', display: 'flex', "flex-direction": 'column',
                     "align-items": 'center', "justify-content": 'center', gap: '1px',
@@ -3924,14 +3951,14 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
       {/* ─── DAY VIEW ─── */}
       <Show when={view() === 'day'}>
         <div style={{ "flex-shrink": '0', padding: '8px 12px', display: 'flex', "align-items": 'center', gap: '8px', "border-bottom": '1px solid rgba(255,255,255,0.04)' }}>
-          <button onClick={() => setSelectedDate(d => new Date(d.getTime() - 86400000))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
+          <button onClick={() => setSelectedDate(d => new Date(d.getTime() - 86400000))} title={t('calendar.prev_day')} aria-label={t('calendar.prev_day')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
           </button>
           <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
             {selectedDate().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}
             {isToday(selectedDate()) ? ' (Today)' : ''}
           </span>
-          <button onClick={() => setSelectedDate(d => new Date(d.getTime() + 86400000))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
+          <button onClick={() => setSelectedDate(d => new Date(d.getTime() + 86400000))} title={t('calendar.next_day')} aria-label={t('calendar.next_day')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
           </button>
         </div>
@@ -4114,7 +4141,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                 "border-bottom": '1px solid rgba(255,255,255,0.06)',
                 background: 'rgba(255,255,255,0.02)',
               }}>
-                <button onClick={() => setReadingId(null)} style={{
+                <button onClick={() => setReadingId(null)} title={t('email.back_tip')} style={{
                   background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
                   "border-radius": '8px', cursor: 'pointer', color: 'var(--text-primary)',
                   padding: '5px 12px', "font-size": 'var(--font-caption)', display: 'flex', "align-items": 'center', gap: '4px',
@@ -4168,7 +4195,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
 
                 {/* Reply actions */}
                 <div style={{ display: 'flex', gap: '8px', "margin-top": '16px' }}>
-                  <button style={{
+                  <button title={t('email.reply_tip')} style={{
                     flex: '1', padding: '9px', "border-radius": '8px',
                     background: 'rgba(255,255,255,0.06)', color: 'var(--text-primary)',
                     border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
@@ -4181,7 +4208,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
                     {t('email.reply')}
                   </button>
-                  <button style={{
+                  <button title={t('email.forward_tip')} style={{
                     padding: '9px 14px', "border-radius": '8px',
                     background: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)',
                     border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
@@ -4221,6 +4248,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   "border-left": isUnread ? `3px solid ${props.color}` : '3px solid transparent',
                   transition: 'background 150ms ease',
                 }}
+                title={t('email.open_tip')}
                 onClick={() => setReadingId(item.id)}
                 onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
                 onMouseLeave={(e) => e.currentTarget.style.background = isUnread ? 'rgba(255,255,255,0.03)' : 'transparent'}
@@ -4311,7 +4339,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                 <div style={{ position: 'absolute', inset: '0', background: 'linear-gradient(to top, #08080c 0%, rgba(8,8,12,0.6) 50%, rgba(8,8,12,0.3) 100%)' }} />
 
                 {/* Back button overlay */}
-                <button onClick={() => setSelectedId(null)} style={{
+                <button onClick={() => setSelectedId(null)} title={t('media.back_tip')} style={{
                   position: 'absolute', top: '10px', left: '10px',
                   background: 'rgba(0,0,0,0.5)', "backdrop-filter": 'blur(8px)',
                   border: '1px solid rgba(255,255,255,0.1)', "border-radius": '20px',
@@ -4373,7 +4401,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
 
                 {/* Action buttons */}
                 <div style={{ display: 'flex', gap: '8px' }}>
-                  <button style={{
+                  <button title={t('media.play_tip')} style={{
                     flex: '1', padding: '11px', "border-radius": '10px',
                     background: '#fff', color: '#000', border: 'none',
                     cursor: 'pointer', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)',
@@ -4386,7 +4414,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="#000" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                     {t('media.play')}
                   </button>
-                  <button style={{
+                  <button title={t('media.my_list_tip')} style={{
                     padding: '11px 16px', "border-radius": '10px',
                     background: 'rgba(255,255,255,0.08)', color: '#fff',
                     border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
@@ -4423,6 +4451,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                           const r = Number(td.rating || 0);
                           return (
                             <div
+                              title={t('media.open_tip')}
                               style={{ cursor: 'pointer', "border-radius": '8px', overflow: 'hidden', position: 'relative', transition: 'transform 150ms' }}
                               onClick={() => setSelectedId(item.id)}
                               onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.04)'}
@@ -4468,6 +4497,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
               return (
                 <div
                   class="animate-fade-up"
+                  title={t('media.open_tip')}
                   style={{
                     "animation-delay": `${Math.min(i(), 15) * 30}ms`,
                     cursor: 'pointer', "border-radius": '8px', overflow: 'hidden',
@@ -4706,6 +4736,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
         <Show when={note()?.type === 'todo'}>
           <button
             onClick={() => { const n = note(); if (n) notesStore.toggleDone(n.id); }}
+            title={t(note()?.done ? 'workspace.todo_reopen' : 'workspace.todo_complete')}
             style={{
               padding: '3px 8px', "border-radius": '999px',
               background: note()?.done ? '#22c55e22' : 'transparent',
@@ -4721,6 +4752,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
         </Show>
         <button
           onClick={() => editing() ? saveEdit() : startEdit()}
+          title={t(editing() ? 'noteeditor.save_tip' : 'noteeditor.edit_tip')}
           style={{
             padding: '3px 8px', "border-radius": '999px',
             background: editing() ? `${props.color}20` : 'transparent',
@@ -4737,6 +4769,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
             exportPDF(note()?.title ?? t('noteeditor.badge.note'), currentContent());
           }}
           title={t('noteeditor.export_pdf')}
+          aria-label={t('noteeditor.export_pdf')}
           style={{
             padding: '3px 8px', "border-radius": '999px',
             background: 'transparent', border: '1px solid var(--border-subtle)',
@@ -4749,13 +4782,14 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
             exportDOCX(note()?.title ?? t('noteeditor.badge.note'), currentContent());
           }}
           title={t('noteeditor.export_docx')}
+          aria-label={t('noteeditor.export_docx')}
           style={{
             padding: '3px 8px', "border-radius": '999px',
             background: 'transparent', border: '1px solid var(--border-subtle)',
             color: 'var(--text-muted)', cursor: 'pointer', "font-size": '10px', "font-weight": 'var(--font-weight-medium)',
           }}
         >DOCX</button>
-        <button onClick={handleDelete} title={t('common.delete')} style={{
+        <button onClick={handleDelete} title={t('noteeditor.delete_tip')} aria-label={t('noteeditor.delete_tip')} style={{
           background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-ghost)', display: 'flex',
         }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -4829,13 +4863,13 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
               <div style={{
                 display: 'flex', gap: '6px', "margin-top": '8px', "flex-wrap": 'wrap',
               }}>
-                <NoteActionBtn label={t('noteeditor.replace')} color={props.color} onClick={handleReplace}
+                <NoteActionBtn label={t('noteeditor.replace')} tip={t('noteeditor.replace_tip')} color={props.color} onClick={handleReplace}
                   icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>} />
-                <NoteActionBtn label={t('noteeditor.append')} color={props.color} onClick={handleAppend}
+                <NoteActionBtn label={t('noteeditor.append')} tip={t('noteeditor.append_tip')} color={props.color} onClick={handleAppend}
                   icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>} />
-                <NoteActionBtn label={t('selection.copy')} color={props.color} onClick={() => { navigator.clipboard.writeText(aiResponse()); }}
+                <NoteActionBtn label={t('selection.copy')} tip={t('noteeditor.copy_tip')} color={props.color} onClick={() => { navigator.clipboard.writeText(aiResponse()); }}
                   icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>} />
-                <NoteActionBtn label={t('common.dismiss')} color="var(--text-ghost)" onClick={() => setAiResponse('')}
+                <NoteActionBtn label={t('common.dismiss')} tip={t('noteeditor.dismiss_tip')} color="var(--text-ghost)" onClick={() => setAiResponse('')}
                   icon={<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>} />
               </div>
             </Show>
@@ -4866,7 +4900,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
           }}
         />
         <Show when={aiInput().trim() && !aiLoading()}>
-          <button onClick={askAI} style={{
+          <button onClick={askAI} title={t('note.ask')} aria-label={t('note.ask')} style={{
             width: '22px', height: '22px', "border-radius": '50%',
             background: props.color, border: 'none', color: '#fff',
             cursor: 'pointer', display: 'flex', "align-items": 'center', "justify-content": 'center',
@@ -4881,9 +4915,10 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
   );
 };
 
-const NoteActionBtn: Component<{ label: string; color: string; icon: any; onClick: () => void }> = (props) => (
+const NoteActionBtn: Component<{ label: string; tip?: string; color: string; icon: any; onClick: () => void }> = (props) => (
   <button
     onClick={props.onClick}
+    title={props.tip ?? props.label}
     style={{
       display: 'flex', "align-items": 'center', gap: '4px',
       padding: '4px 10px', "border-radius": '999px',
@@ -5000,7 +5035,7 @@ const ReaderToolbar: Component<{
         display: 'flex', "align-items": 'center', gap: '6px',
       }}>
         <Show when={props.showBack}>
-          <button onClick={props.onBack} style={{
+          <button onClick={props.onBack} title={t('detail.back_tip')} style={{
             background: 'none', border: 'none', cursor: 'pointer',
             color: 'var(--text-secondary)', "font-size": 'var(--font-caption)',
             display: 'flex', "align-items": 'center', gap: '4px',
@@ -5009,12 +5044,13 @@ const ReaderToolbar: Component<{
         <div style={{ flex: '1' }} />
 
         <ToolbarBtn
-          label={t('action.summarize')} busy={running() === 'summarize'} color={props.color}
+          label={t('action.summarize')} tip={t('detail.summarize_tip')} busy={running() === 'summarize'} color={props.color}
           onClick={summarize}
           icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>}
         />
         <ToolbarBtn
           label={loadingAudio() ? t('common.loading') : speaking() ? t('player.pause') : t('synthesis.listen')}
+          tip={t(speaking() ? 'synthesis.stop_tip' : 'synthesis.listen_tip')}
           busy={loadingAudio()}
           color={props.color}
           onClick={() => loadingAudio() ? undefined : speaking() ? stopInline() : speakInline()}
@@ -5026,6 +5062,7 @@ const ReaderToolbar: Component<{
         />
         <button
           title={selected() ? t('selection.deselect') : t('selection.add')}
+          aria-label={selected() ? t('selection.deselect') : t('selection.add')}
           onClick={() => selectionStore.toggle(props.panelId, props.item)}
           style={{
             display: 'flex', "align-items": 'center', gap: '5px',
@@ -5058,12 +5095,13 @@ const ReaderToolbar: Component<{
 };
 
 const ToolbarBtn: Component<{
-  label: string; icon: any; busy?: boolean; color: string; onClick: () => void;
+  label: string; tip?: string; icon: any; busy?: boolean; color: string; onClick: () => void;
 }> = (props) => (
   <button
     onClick={props.onClick}
     disabled={props.busy}
-    title={props.label}
+    title={props.tip ?? props.label}
+    aria-label={props.label}
     style={{
       display: 'flex', "align-items": 'center', gap: '5px',
       padding: '4px 10px', "border-radius": '999px',
@@ -5138,6 +5176,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                 <Show when={s(readingItem()!.data.source_url)}>
                   <a
                     href={s(readingItem()!.data.source_url)}
+                    title={t('article.source_tip')}
                     onClick={async (e) => {
                       e.preventDefault();
                       try { const { openUrl } = await import('@tauri-apps/plugin-opener'); await openUrl(s(readingItem()!.data.source_url)); }
@@ -5312,6 +5351,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                     <button
                       data-article-action
                       title={selected() ? t('selection.deselect') : t('selection.select_for_ai')}
+                      aria-label={selected() ? t('selection.deselect') : t('selection.select_for_ai')}
                       onClick={(e) => { e.stopPropagation(); selectionStore.toggle(props.panelId ?? '', item); }}
                       style={{
                         width: '18px', height: '18px', "border-radius": '4px',
@@ -5333,6 +5373,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                       <button
                         data-article-action
                         title={t('panel.open_in_new')}
+                        aria-label={t('panel.open_in_new')}
                         onClick={(e) => { e.stopPropagation(); dataStore.spawnDetailPanel(item, props.panelId); }}
                         style={{
                           width: '18px', height: '18px', "border-radius": '4px',
@@ -5666,6 +5707,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
     <button
       onClick={() => setChartType(btn.kind)}
       title={btn.title}
+      aria-label={btn.title}
       style={{
         display: 'flex', 'align-items': 'center', 'justify-content': 'center',
         width: '26px', height: '26px', border: 'none', 'border-radius': '5px',
@@ -5711,6 +5753,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
             <button
               onClick={() => setExportOpen(v => !v)}
               title={t('chart.export')}
+              aria-label={t('chart.export')}
               style={{
                 display: 'flex', 'align-items': 'center', 'justify-content': 'center',
                 width: '28px', height: '30px', border: '1px solid var(--border-subtle)',
@@ -5738,6 +5781,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
                 ].map(o => (
                   <button
                     onClick={o.fn}
+                    title={t('chart.export_as', { format: o.label })}
                     style={{
                       display: 'block', width: '100%', 'text-align': 'left',
                       padding: '7px 10px', border: 'none', background: 'transparent',
@@ -5851,6 +5895,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
             <button
               onClick={() => sendChat(true)}
               title={t('chart.add_selected', { count: String(selectionStore.count) })}
+              aria-label={t('chart.add_selected', { count: String(selectionStore.count) })}
               disabled={sending()}
               style={{
                 padding: '8px 10px', 'border-radius': '8px', border: 'none',
@@ -5868,6 +5913,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
           <button
             onClick={() => sendChat(false)}
             disabled={sending() || !chatInput().trim()}
+            title={t('chart.send_tip')}
             style={{
               padding: '8px 12px', 'border-radius': '8px', border: 'none',
               background: props.color, color: '#fff',
