@@ -56,9 +56,12 @@ const JsonBlock: Component<{ value: unknown; highlight?: readonly string[] }> = 
           'font-size': '10.5px',
           'line-height': '1.55',
           color: 'var(--text-secondary)',
-          // Wide payloads scroll sideways instead of squashing; vertical scroll
-          // is owned by the inspector body so short blocks never clip.
-          'overflow-x': 'auto',
+          // Long values WRAP rather than scrolling sideways. Horizontal scroll
+          // inside a block that itself sits in a vertically-scrolling panel is
+          // miserable to drive with a trackpad, and UADP payloads are full of
+          // long URLs and body text — the part you most want to read was the
+          // part you could not reach.
+          'overflow-x': 'hidden',
           'overscroll-behavior': 'contain',
         }}
       >
@@ -69,7 +72,10 @@ const JsonBlock: Component<{ value: unknown; highlight?: readonly string[] }> = 
             // the guaranteed part of the object reads apart from the ext.* part.
             const isBase = parsed.topLevel && highlighted().has(parsed.key!);
             return (
-              <div style={{ 'white-space': 'pre', 'min-width': 'max-content' }}>
+              // pre-wrap keeps the indentation that makes the nesting readable
+              // while letting a long string break; anywhere is needed because a
+              // URL has no spaces to break on.
+              <div style={{ 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere', 'word-break': 'normal' }}>
                 <span>{parsed.indent}</span>
                 <Show when={parsed.key !== undefined}>
                   <span
