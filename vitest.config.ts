@@ -15,6 +15,12 @@ export default defineConfig({
       'ref/**',
       'packages/astral-gateway/**',
       'packages/astral-sentinel/**',
+      // Agent worktrees are full copies of the repo living inside it. Without
+      // this, every test file in every worktree is collected twice over —
+      // and the gateway ones fail to import at all, since a worktree has no
+      // node_modules. The run then reports failed FILES while every real test
+      // passes, which reads like a regression and is not one.
+      '.claude/worktrees/**',
     ],
   },
 });
