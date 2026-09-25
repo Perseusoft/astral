@@ -48,3 +48,8 @@ packages/astral-gateway/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# Agent worktrees: full copies of this repo created under it.
+# They must never be tracked — git sees them as embedded repositories
+# and `git add -A` will happily commit them as gitlinks.
+.claude/worktrees/
