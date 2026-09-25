@@ -5,7 +5,7 @@ import { chatStore, type ThoughtPhase, type ThoughtPhaseStatus } from '../../sto
 import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
-import { EXAMPLE_QUERIES } from '../../lib/example-queries';
+import { exampleQueries } from '../../lib/example-queries';
 import ThoughtTrace from '../chat/ThoughtTrace';
 
 interface Props {
@@ -139,7 +139,13 @@ const ChatPanel: Component<Props> = (props) => {
     });
     unlisteners.push(u1);
 
-    const thinkingPhrases = ['Thinking...', 'Thinking deeply...', 'Searching services...', 'Still working on it...', 'Processing multiple sources...', 'Searching', ''];
+    // Placeholder sentinels: content that may be safely overwritten by the
+    // real answer. Localized so the check still works in Spanish. 'Searching'
+    // is a bare prefix sentinel, not displayed copy — leave it untranslated.
+    const thinkingPhrases = () => [
+      t('thinking.1'), t('thinking.2'), t('thinking.3'), t('thinking.4'), t('thinking.5'),
+      'Searching', '',
+    ];
 
     const u2 = await listen<{ text: string; usage?: { prompt_tokens: number; completion_tokens: number } }>('agent:response', (e) => {
       if (!e.payload.text) return;
@@ -154,7 +160,7 @@ const ChatPanel: Component<Props> = (props) => {
         // a good contextual message from agent:action_result with a generic LLM response
         const current = chatStore.messages.find(m => m.id === targetId);
         const currentContent = current?.content ?? '';
-        const isPlaceholder = !currentContent || thinkingPhrases.some(p => currentContent.startsWith(p));
+        const isPlaceholder = !currentContent || thinkingPhrases().some(p => currentContent.startsWith(p));
         const isGeneric = e.payload.text.includes('Check the panels') || e.payload.text === 'Done.';
 
         // If current message already has real content and the new response is generic, skip it
@@ -179,7 +185,7 @@ const ChatPanel: Component<Props> = (props) => {
         chatStore.updateMessage(targetId, e.payload.text, usage);
 
         // Synthesize phase: mark done and collapse trace
-        pushPhase('synthesize', 'Synthesizing response', undefined, 'done');
+        pushPhase('synthesize', t('phase.synthesize'), undefined, 'done');
         chatStore.finalizePhases(targetId);
       }
       setStreaming(false); setStreamMsgId(null);
@@ -218,7 +224,12 @@ const ChatPanel: Component<Props> = (props) => {
         }
         // Mark a parse phase as done — data is processed
         if (services.length > 0) {
-          pushPhase('parse', `Parsed ${totalItems} item${totalItems !== 1 ? 's' : ''}`, services.join(', '), 'done');
+          pushPhase(
+            'parse',
+            t(totalItems === 1 ? 'phase.parsed_one' : 'phase.parsed', { count: String(totalItems) }),
+            services.join(', '),
+            'done',
+          );
         }
 
         // Update chat with a friendly summary — find target message
@@ -228,26 +239,33 @@ const ChatPanel: Component<Props> = (props) => {
           const uniqueSvcs = [...new Set(services)];
           const svcNames = uniqueSvcs.map(s => s.charAt(0).toUpperCase() + s.slice(1));
 
-          // Build a friendly, context-aware message
-          let summary = '';
+          // Build a friendly, context-aware message. Each branch is a whole
+          // sentence — never assembled from translated fragments, because word
+          // order differs between languages. The trailing tip is a complete
+          // clause appended to an unterminated sentence, which reads correctly
+          // in both.
+          const svcList = svcNames.join(t('chat.summary.and'));
+          let summary: string;
           if (totalItems === 0) {
-            summary = `I checked ${svcNames.join(' and ')} but couldn't find anything matching that. Try rephrasing or I can search other services!`;
+            summary = t('chat.summary.none', { services: svcList });
           } else {
-            const itemWord = totalItems === 1 ? 'result' : 'results';
-            const greeting = totalItems > 5 ? 'Great news!' : 'Here you go!';
-            summary = `${greeting} I found ${totalItems} ${itemWord} on ${svcNames.join(' and ')}. Check out the panels on the left`;
+            const shape =
+              totalItems === 1 ? 'chat.summary.found_one'
+              : totalItems > 5 ? 'chat.summary.found_many'
+              : 'chat.summary.found';
+            summary = t(shape, { count: String(totalItems), services: svcList });
 
             // Add contextual suggestions based on services
             if (uniqueSvcs.includes('stream') && !uniqueSvcs.includes('market')) {
-              summary += ` — want me to check Market for prices too?`;
+              summary += t('chat.summary.tip.market');
             } else if (uniqueSvcs.includes('market') && !uniqueSvcs.includes('herald')) {
-              summary += ` — I can also search Herald for reviews if you want.`;
+              summary += t('chat.summary.tip.herald');
             } else if (uniqueSvcs.includes('herald') && !uniqueSvcs.includes('stream')) {
-              summary += ` — want me to find related videos on Stream?`;
+              summary += t('chat.summary.tip.stream');
             } else if (uniqueSvcs.includes('orbit') && !uniqueSvcs.includes('zinc')) {
-              summary += ` — I can also check Zinc for recent payments.`;
+              summary += t('chat.summary.tip.zinc');
             } else {
-              summary += `.`;
+              summary += '.';
             }
           }
 
@@ -286,7 +304,7 @@ const ChatPanel: Component<Props> = (props) => {
         chatStore.updateMessage(id, '');
         activeFetchPhaseId = pushPhase(
           'fetch',
-          `Searching ${svcs}`,
+          t('phase.searching', { services: svcs }),
           `"${e.payload.query}"`,
           'active',
         );
@@ -301,7 +319,7 @@ const ChatPanel: Component<Props> = (props) => {
         agentStatus.setDiscovering();
         if (id) {
           chatStore.updateMessage(id, '');
-          activeDiscoverPhaseId = pushPhase('discover', 'Discovering UADP services', undefined, 'active');
+          activeDiscoverPhaseId = pushPhase('discover', t('phase.discover'), undefined, 'active');
         }
       } else if (dStatus === 'probing' && domains) {
         agentStatus.setDiscovering(domains);
@@ -310,7 +328,7 @@ const ChatPanel: Component<Props> = (props) => {
           const domainStr = domains.slice(0, 3).join(', ');
           activeDiscoverPhaseId = pushPhase(
             'discover',
-            'Probing services',
+            t('phase.probing'),
             domainStr,
             'active',
             activeDiscoverPhaseId ?? undefined,
@@ -322,7 +340,12 @@ const ChatPanel: Component<Props> = (props) => {
           resolvePhaseFull(activeDiscoverPhaseId);
           activeDiscoverPhaseId = null;
         }
-        pushPhase('discover', `Found ${count} UADP service${count > 1 ? 's' : ''}`, undefined, 'done');
+        pushPhase(
+          'discover',
+          t(count === 1 ? 'phase.found_one' : 'phase.found', { count: String(count) }),
+          undefined,
+          'done',
+        );
       } else if (dStatus === 'none_found') {
         if (activeDiscoverPhaseId) {
           resolvePhaseFull(activeDiscoverPhaseId);
@@ -338,9 +361,9 @@ const ChatPanel: Component<Props> = (props) => {
       if (id) {
         chatStore.finalizePhases(id);
         // Replace last active phase with error indicator
-        pushPhase('fetch', 'Error', e.payload, 'error');
+        pushPhase('fetch', t('phase.error'), e.payload, 'error');
       }
-      chatStore.addMessage('assistant', `Error: ${e.payload}`);
+      chatStore.addMessage('assistant', t('error.prefixed', { detail: String(e.payload) }));
       setStreaming(false); setStreamMsgId(null);
     });
     unlisteners.push(u4);
@@ -388,7 +411,7 @@ const ChatPanel: Component<Props> = (props) => {
       chatStore.upsertPhase(last.id, {
         id: `identify-${last.id}`,
         type: 'identify',
-        label: 'Identifying intent',
+        label: t('phase.identify'),
         status: 'active',
         timestamp: Date.now(),
       });
@@ -424,7 +447,7 @@ const ChatPanel: Component<Props> = (props) => {
         class={`astral-chat-resize-handle ${isResizing() ? 'dragging' : ''}`}
         onMouseDown={onResizeStart}
         role="separator"
-        aria-label="Resize chat panel"
+        aria-label={t('chat.resize')}
       />
 
       {/* Header */}
@@ -436,7 +459,7 @@ const ChatPanel: Component<Props> = (props) => {
         "border-bottom": '1px solid var(--border-subtle)',
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
-          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)' }}>Chat</span>
+          <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)' }}>{t('chat.title')}</span>
           <Show when={streaming()}>
             <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
               <span class="dot-1" style={{ width: '3px', height: '3px', "border-radius": '50%', background: 'var(--accent)' }} />
@@ -450,7 +473,7 @@ const ChatPanel: Component<Props> = (props) => {
               "font-size": '9px', color: 'var(--text-muted)',
               "margin-left": '6px', "font-family": 'ui-monospace, monospace',
             }}>
-              {chatStore.totalTokens.toLocaleString()} tok
+              {t('chat.usage.tok', { count: chatStore.totalTokens.toLocaleString() })}
               <Show when={chatStore.totalCost > 0}>
                 {` · $${chatStore.totalCost.toFixed(4)}`}
               </Show>
@@ -460,17 +483,17 @@ const ChatPanel: Component<Props> = (props) => {
         <div style={{ display: 'flex', gap: '2px' }}>
           <button
             class="icon-btn"
-            aria-label="Clear chat"
+            aria-label={t('chat.clear')}
             style={{ width: '20px', height: '20px', "font-size": '9px' }}
             onClick={() => chatStore.clearMessages()}
-            title="Clear chat"
+            title={t('chat.clear')}
           >&#x2298;</button>
           <button
             class="icon-btn"
-            aria-label="Hide chat"
+            aria-label={t('chat.hide')}
             style={{ width: '20px', height: '20px', "font-size": 'var(--font-small)' }}
             onClick={() => props.onModeChange('hidden')}
-            title="Hide chat"
+            title={t('chat.hide')}
           >&times;</button>
         </div>
       </div>
@@ -506,13 +529,13 @@ const ChatPanel: Component<Props> = (props) => {
                   "font-size": '10px', color: 'var(--text-ghost)',
                   "letter-spacing": '0.12em', "text-transform": 'uppercase',
                 }}>
-                  Try asking
+                  {t('chat.try_asking')}
                 </span>
                 <div style={{
                   display: 'flex', "flex-wrap": 'wrap',
                   "justify-content": 'center', gap: '6px', "max-width": '100%',
                 }}>
-                  <For each={EXAMPLE_QUERIES}>
+                  <For each={exampleQueries()}>
                     {(ex) => (
                       <button
                         onClick={() => {
@@ -694,7 +717,7 @@ const ChatPanel: Component<Props> = (props) => {
                             );
                           })()}
                         </Show>
-                        {msg.usage!.total_tokens.toLocaleString()} tokens
+                        {t('chat.usage.tokens', { count: msg.usage!.total_tokens.toLocaleString() })}
                         <Show when={msg.usage!.cost_usd !== undefined && msg.usage!.cost_usd! > 0}>
                           {` \u00B7 $${msg.usage!.cost_usd!.toFixed(6)}`}
                         </Show>
@@ -702,7 +725,7 @@ const ChatPanel: Component<Props> = (props) => {
                           {` \u00B7 ${(msg.usage!.response_time_ms! / 1000).toFixed(1)}s`}
                         </Show>
                         <Show when={msg.usage!.services_called && msg.usage!.services_called!.length > 0}>
-                          {` \u00B7 ${msg.usage!.services_called!.length} service${msg.usage!.services_called!.length !== 1 ? 's' : ''}`}
+                          {' \u00B7 ' + t(msg.usage!.services_called!.length === 1 ? 'chat.usage.services_one' : 'chat.usage.services', { count: String(msg.usage!.services_called!.length) })}
                           {' \u00B7 '}
                           <span
                             style={{ cursor: 'pointer', "text-decoration": 'underline', color: 'var(--accent)' }}
@@ -713,16 +736,16 @@ const ChatPanel: Component<Props> = (props) => {
                                 window.dispatchEvent(new CustomEvent('astral:submit-query', { detail: { text: userMsg.content } }));
                               }
                             }}
-                          >reopen</span>
+                          >{t('chat.usage.reopen')}</span>
                         </Show>
                         <Show when={msg.usage!.result_count}>
-                          {` \u00B7 ${msg.usage!.result_count} results`}
+                          {' \u00B7 ' + t(msg.usage!.result_count === 1 ? 'chat.usage.results_one' : 'chat.usage.results', { count: String(msg.usage!.result_count) })}
                         </Show>
                         <Show when={msg.usage!.pages_crawled !== undefined && msg.usage!.pages_crawled! > 0}>
-                          {` \u00B7 ${msg.usage!.pages_crawled} pages crawled`}
+                          {' \u00B7 ' + t(msg.usage!.pages_crawled === 1 ? 'chat.usage.pages_one' : 'chat.usage.pages', { count: String(msg.usage!.pages_crawled) })}
                         </Show>
                         <Show when={msg.usage!.search_queries && msg.usage!.search_queries!.length > 0}>
-                          {` \u00B7 ${msg.usage!.search_queries!.length} search${msg.usage!.search_queries!.length !== 1 ? 'es' : ''}`}
+                          {' \u00B7 ' + t(msg.usage!.search_queries!.length === 1 ? 'chat.usage.searches_one' : 'chat.usage.searches', { count: String(msg.usage!.search_queries!.length) })}
                         </Show>
                       </span>
                     </Show>

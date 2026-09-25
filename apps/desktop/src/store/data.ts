@@ -1,4 +1,5 @@
 import { createStore, produce } from 'solid-js/store';
+import { t } from '../i18n';
 import { SERVICE_BY_ID } from '@astral/uadp-core';
 
 export interface DataItem {
@@ -184,7 +185,7 @@ function createDataStore() {
       ?? (item.data.label as string)
       ?? (item.data.headline as string)
       ?? (item.data.subject as string)
-      ?? 'Detail';
+      ?? t('panel.detail');
     const panel: FloatingPanel = {
       id: `panel-detail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       serviceId: item.serviceId,
@@ -213,13 +214,15 @@ function createDataStore() {
     const h = Math.max(420, Math.min(780, Math.round(vh * 0.82)));
     const pos = findEmptySlot(state.panels, w, h);
     const label: Record<string, string> = {
-      summarize: 'Summary', compare: 'Comparison', join: 'Combined', speech: 'Speech',
-      chart: 'Chart', translate: 'Translation', ask: 'Answer',
+      summarize: t('synthesis.summary'), compare: t('synthesis.comparison'),
+      join: t('synthesis.combined'), speech: t('action.speech'),
+      chart: t('chart.untitled'), translate: t('synthesis.translation'),
+      ask: t('synthesis.answer'),
     };
     const panel: FloatingPanel = {
       id: `panel-synth-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       serviceId: 'astral',
-      title: title ?? `${label[action]} · ${sources.length} source${sources.length > 1 ? 's' : ''}`,
+      title: title ?? `${label[action]} · ${t(sources.length === 1 ? 'synthesis.sources_one' : 'synthesis.sources', { count: String(sources.length) })}`,
       items: sources,
       viewMode: 'list', hints: {},
       x: pos.x, y: pos.y, width: w, height: h,
@@ -288,7 +291,7 @@ function createDataStore() {
     const panel: FloatingPanel = {
       id: `panel-chart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       serviceId: 'astral',
-      title: `Chart · ${d.title ?? 'Untitled'}`,
+      title: `${t('chart.untitled')} · ${d.title ?? t('common.untitled')}`,
       items: [],
       viewMode: 'list', hints: {},
       x: pos.x, y: pos.y, width: w, height: h,
@@ -319,7 +322,7 @@ function createDataStore() {
     const panel: FloatingPanel = {
       id: `panel-web-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       serviceId: 'webview',
-      title: domain || 'Web Page',
+      title: domain || t('panel.web_page'),
       items: [],
       viewMode: 'list', hints: {},
       x: pos.x, y: pos.y, width: w, height: h,
@@ -349,7 +352,7 @@ function createDataStore() {
     const panel: FloatingPanel = {
       id,
       serviceId: 'browser',
-      title: 'Browser',
+      title: t('panel.browser'),
       items: [],
       viewMode: 'list',
       hints: {},

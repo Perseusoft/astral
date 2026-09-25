@@ -2,6 +2,7 @@ import { type Component, For, Show } from 'solid-js';
 import { cartStore } from '../../store/cart';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { PackageIcon } from '../../lib/icons';
+import { t } from '../../i18n';
 
 const CartPanel: Component = () => {
   const shops = () => cartStore.byShop;
@@ -10,7 +11,7 @@ const CartPanel: Component = () => {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Shopping cart"
+      aria-label={t('cart.aria')}
       style={{
       position: 'fixed', top: '0', right: '0', bottom: '0',
       width: '360px', "max-width": '100vw',
@@ -30,13 +31,13 @@ const CartPanel: Component = () => {
       }}>
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-primary)" stroke-width="1.5"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 002 1.58h9.78a2 2 0 001.95-1.57l1.65-7.43H5.12"/></svg>
-          <span style={{ "font-size": '14px', "font-weight": '600', color: 'var(--text-primary)' }}>Cart</span>
+          <span style={{ "font-size": '14px', "font-weight": '600', color: 'var(--text-primary)' }}>{t('cart.title')}</span>
           <Show when={cartStore.count > 0}>
             <span style={{
               "font-size": '10px', color: 'var(--text-muted)',
               background: 'var(--surface-2)', padding: '2px 6px', "border-radius": '10px',
             }}>
-              {cartStore.count} item{cartStore.count !== 1 ? 's' : ''}
+              {t(cartStore.count === 1 ? 'cart.items_one' : 'cart.items', { count: String(cartStore.count) })}
             </span>
           </Show>
         </div>
@@ -49,7 +50,7 @@ const CartPanel: Component = () => {
                 cursor: 'pointer', "font-size": '10px', padding: '4px 8px',
               }}
             >
-              Clear all
+              {t('cart.clear_all')}
             </button>
           </Show>
           <button
@@ -71,7 +72,7 @@ const CartPanel: Component = () => {
           fallback={
             <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', "justify-content": 'center', height: '200px', gap: '8px' }}>
               <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1" style={{ opacity: '0.3' }}><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 002 1.58h9.78a2 2 0 001.95-1.57l1.65-7.43H5.12"/></svg>
-              <span style={{ "font-size": '12px', color: 'var(--text-muted)' }}>Your cart is empty</span>
+              <span style={{ "font-size": '12px', color: 'var(--text-muted)' }}>{t('cart.empty')}</span>
             </div>
           }
         >
@@ -99,7 +100,7 @@ const CartPanel: Component = () => {
                       {shop.shopName}
                     </span>
                     <span style={{ "font-size": '10px', color: 'var(--text-muted)', "margin-left": 'auto' }}>
-                      {shop.items.length} item{shop.items.length > 1 ? 's' : ''}
+                      {t(shop.items.length === 1 ? 'cart.items_one' : 'cart.items', { count: String(shop.items.length) })}
                     </span>
                   </div>
 
@@ -144,7 +145,7 @@ const CartPanel: Component = () => {
                           {/* Quantity controls */}
                           <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-top": '4px' }}>
                             <button
-                              aria-label="Decrease quantity"
+                              aria-label={t('cart.decrease')}
                               onClick={() => cartStore.updateQuantity(item.id, item.quantity - 1)}
                               style={{
                                 width: '22px', height: '22px', "border-radius": '4px',
@@ -159,7 +160,7 @@ const CartPanel: Component = () => {
                               {item.quantity}
                             </span>
                             <button
-                              aria-label="Increase quantity"
+                              aria-label={t('cart.increase')}
                               onClick={() => cartStore.updateQuantity(item.id, item.quantity + 1)}
                               style={{
                                 width: '22px', height: '22px', "border-radius": '4px',
@@ -173,7 +174,7 @@ const CartPanel: Component = () => {
 
                             {/* Remove */}
                             <button
-                              aria-label="Remove item"
+                              aria-label={t('cart.remove')}
                               onClick={() => cartStore.removeFromCart(item.id)}
                               style={{
                                 "margin-left": 'auto',
@@ -181,7 +182,7 @@ const CartPanel: Component = () => {
                                 color: 'var(--red)', cursor: 'pointer', "font-size": '10px',
                               }}
                             >
-                              Remove
+                              {t('common.remove')}
                             </button>
                           </div>
                         </div>
@@ -196,7 +197,7 @@ const CartPanel: Component = () => {
                     background: `${shopColor()}08`, "border-radius": '6px',
                     border: `1px solid ${shopColor()}15`,
                   }}>
-                    <span style={{ "font-size": '11px', color: 'var(--text-secondary)' }}>Subtotal</span>
+                    <span style={{ "font-size": '11px', color: 'var(--text-secondary)' }}>{t('cart.subtotal')}</span>
                     <span class="mono" style={{ "font-size": '14px', "font-weight": '700', color: shopColor() }}>
                       ${shop.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                     </span>
@@ -216,7 +217,7 @@ const CartPanel: Component = () => {
           background: 'var(--surface-1)',
         }}>
           <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center', "margin-bottom": '10px' }}>
-            <span style={{ "font-size": '13px', "font-weight": '500', color: 'var(--text-secondary)' }}>Total</span>
+            <span style={{ "font-size": '13px', "font-weight": '500', color: 'var(--text-secondary)' }}>{t('cart.total')}</span>
             <span class="mono" style={{ "font-size": '18px', "font-weight": '700', color: 'var(--text-primary)' }}>
               ${cartStore.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
             </span>
@@ -227,12 +228,12 @@ const CartPanel: Component = () => {
             background: 'var(--accent)', color: '#fff', border: 'none',
             cursor: 'pointer', "font-size": '14px', "font-weight": '600',
           }}>
-            Checkout ({cartStore.count} item{cartStore.count !== 1 ? 's' : ''})
+            {t(cartStore.count === 1 ? 'cart.checkout_one' : 'cart.checkout', { count: String(cartStore.count) })}
           </button>
 
           <Show when={shops().length > 1}>
             <div style={{ "font-size": '10px', color: 'var(--text-muted)', "text-align": 'center', "margin-top": '6px' }}>
-              Items from {shops().length} different shops
+              {t('cart.multi_shop', { count: String(shops().length) })}
             </div>
           </Show>
         </div>

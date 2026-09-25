@@ -4,6 +4,7 @@ import { notesStore } from '../../store/notes';
 import { dataStore } from '../../store/data';
 import { runAgentAction, type AgentAction } from '../../lib/agent-action';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
+import { t } from '../../i18n';
 
 /**
  * Floating action bar that appears over the canvas when the user has
@@ -52,29 +53,29 @@ const CanvasActionBar: Component = () => {
           "font-size": '11px', color: 'var(--text-secondary)',
           padding: '0 8px', "font-weight": '500',
         }}>
-          {selectionStore.count} selected
+          {t('input.selection.count', { count: String(selectionStore.count) })}
         </span>
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
 
-        <Btn label="Summarize" icon="sparkles" busy={busy() === 'summarize'}
+        <Btn label={t('action.summarize')} icon="sparkles" busy={busy() === 'summarize'}
              onClick={() => run('summarize')} />
-        <Btn label="Compare" icon="compare" busy={busy() === 'compare'}
+        <Btn label={t('action.compare')} icon="compare" busy={busy() === 'compare'}
              disabled={selectionStore.count < 2}
              onClick={() => run('compare')} />
-        <Btn label="Join" icon="merge" busy={busy() === 'join'}
+        <Btn label={t('action.join')} icon="merge" busy={busy() === 'join'}
              onClick={() => run('join')} />
-        <Btn label="Chart" icon="chart" busy={busy() === 'chart'}
+        <Btn label={t('action.chart')} icon="chart" busy={busy() === 'chart'}
              onClick={() => run('chart')} />
-        <Btn label="Translate" icon="translate" busy={busy() === 'translate'}
+        <Btn label={t('action.translate')} icon="translate" busy={busy() === 'translate'}
              onClick={() => run('translate')} />
-        <Btn label="Speech" icon="speaker" busy={busy() === 'speech'}
+        <Btn label={t('action.speech')} icon="speaker" busy={busy() === 'speech'}
              onClick={() => run('speech')} />
 
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
 
-        <Btn label="Ask" icon="ask" busy={busy() === 'ask'}
+        <Btn label={t('action.ask')} icon="ask" busy={busy() === 'ask'}
              onClick={() => {
-               const prompt = window.prompt('What do you want to know about the selected items?');
+               const prompt = window.prompt(t('action.ask.prompt'));
                if (!prompt?.trim()) return;
                const sources = selectionStore.items.map(s => s.item);
                if (sources.length === 0) return;
@@ -83,21 +84,23 @@ const CanvasActionBar: Component = () => {
                  .finally(() => { setBusy(null); selectionStore.clear(); });
              }} />
 
-        <Btn label="Create Doc" icon="doc" busy={false}
+        <Btn label={t('action.create_doc')} icon="doc" busy={false}
              onClick={() => {
                const sources = selectionStore.items.map(s => s.item);
                if (sources.length === 0) return;
                // Build a document with references
                const sections = sources.map(s => {
                  const d = s.data as any;
-                 const title = d.title ?? d.label ?? d.headline ?? 'Untitled';
+                 const title = d.title ?? d.label ?? d.headline ?? t('common.untitled');
                  const body = d.body_md ?? d.body_markdown ?? d.body ?? d.content ?? d.summary ?? d.description ?? '';
                  const source = s.serviceId;
-                 return `## ${title}\n*Source: ${source}*\n\n${body.slice(0, 3000)}`;
+                 return `## ${title}\n*${t('doc.source', { source })}*\n\n${body.slice(0, 3000)}`;
                });
-               const doc = `# Research Document\n*${sources.length} sources compiled*\n\n${sections.join('\n\n---\n\n')}`;
-               const noteId = notesStore.addNote(doc, { title: `Research: ${sources.length} sources`, sourceTitle: 'Multi-source' });
-               dataStore.spawnNotePanel(noteId, `Research: ${sources.length} sources`, doc);
+               const count = String(sources.length);
+               const doc = `# ${t('doc.title')}\n*${t('doc.sources_compiled', { count })}*\n\n${sections.join('\n\n---\n\n')}`;
+               const noteTitle = t('doc.note_title', { count });
+               const noteId = notesStore.addNote(doc, { title: noteTitle, sourceTitle: t('doc.multi_source') });
+               dataStore.spawnNotePanel(noteId, noteTitle, doc);
                selectionStore.clear();
                if (!workspaceOpen()) setWorkspaceOpen(true);
              }} />
@@ -105,7 +108,7 @@ const CanvasActionBar: Component = () => {
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
         <button
           onClick={() => selectionStore.clear()}
-          title="Clear selection"
+          title={t('input.selection.clear')}
           style={{
             width: '26px', height: '26px', border: 'none', background: 'transparent',
             cursor: 'pointer', color: 'var(--text-muted)', "border-radius": '50%',

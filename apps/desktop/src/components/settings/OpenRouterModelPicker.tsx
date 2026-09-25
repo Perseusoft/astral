@@ -5,6 +5,7 @@ import { CheckIcon } from '../../lib/icons';
 import { Dynamic } from 'solid-js/web';
 import { logoForVendor } from '../../lib/provider-logos';
 import { providerBadge } from '../../lib/provider-icon';
+import { t } from '../../i18n';
 
 /** Round brand mark for a model id — real logo when known, else colored initial. */
 const ModelMark: Component<{ id: string }> = (props) => {
@@ -90,16 +91,16 @@ const OpenRouterModelPicker: Component = () => {
     }}>
       <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between' }}>
         <span style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>
-          Models shown in the picker
+          {t('orpicker.title')}
         </span>
         <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
-          {picked().size} selected
+          {t('orpicker.selected', { count: String(picked().size) })}
         </span>
       </div>
 
       <input
         type="text"
-        placeholder="Search models (e.g. claude, gpt, llama)..."
+        placeholder={t('orpicker.search')}
         value={query()}
         onInput={(e) => setQuery(e.currentTarget.value)}
         style={{
@@ -116,12 +117,12 @@ const OpenRouterModelPicker: Component = () => {
 
       <Show when={status() === 'loading'}>
         <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', padding: '8px 0' }}>
-          Loading OpenRouter catalog…
+          {t('orpicker.loading')}
         </div>
       </Show>
       <Show when={status() === 'error'}>
         <div style={{ 'font-size': 'var(--font-caption)', color: '#ef4444', padding: '4px 0' }}>
-          Couldn't reach OpenRouter — showing the default list instead.
+          {t('orpicker.offline')}
         </div>
       </Show>
 
@@ -173,18 +174,18 @@ const OpenRouterModelPicker: Component = () => {
         </For>
         <Show when={filtered().length === 0 && status() === 'ok'}>
           <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', padding: '10px', 'text-align': 'center' }}>
-            No models match "{query()}".
+            {t('modelpicker.no_match', { query: query() })}
           </div>
         </Show>
       </div>
 
       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
         <Button variant="primary" size="sm" onClick={handleSave}>
-          Save selection
+          {t('orpicker.save')}
         </Button>
         <Show when={saved()}>
           <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px', 'font-size': 'var(--font-caption)', color: '#22c55e' }}>
-            <CheckIcon size={13} /> Saved
+            <CheckIcon size={13} /> {t('common.saved')}
           </span>
         </Show>
       </div>

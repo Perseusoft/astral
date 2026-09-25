@@ -2,6 +2,7 @@ import { type Component, Show, For, createSignal, createMemo, onCleanup } from '
 import { dataStore, type FloatingPanel } from '../../store/data';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
+import { t } from '../../i18n';
 
 interface Props {
   open: boolean;
@@ -22,29 +23,29 @@ function showToast(msg: string, e?: MouseEvent) {
 function formatTimeAgo(ts: number): string {
   const diff = Date.now() - ts;
   const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return t('time.just_now');
+  if (mins < 60) return t('time.ago_m', { n: String(mins) });
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24) return t('time.ago_h', { n: String(hrs) });
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
+  if (days < 7) return t('time.ago_d', { n: String(days) });
   return new Date(ts).toLocaleDateString();
 }
 
-/** Group label + icon per panel kind / content type. */
+/** Group label key + icon per panel kind / content type. `label` is an i18n key. */
 const GROUP_META: Record<string, { label: string; icon: string }> = {
-  article:   { label: 'Articles',    icon: 'M4 19.5v-15A2.5 2.5 0 016.5 2H20v20H6.5a2.5 2.5 0 010-5H20' },
-  video:     { label: 'Videos',      icon: 'M23 7l-7 5 7 5V7zM14 5H3a2 2 0 00-2 2v10a2 2 0 002 2h11' },
-  music:     { label: 'Music',       icon: 'M9 18V5l12-2v13M9 18c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3z' },
-  social:    { label: 'Social',      icon: 'M17 2.1l4 4-4 4M3 12.2h16M7 21.9l-4-4 4-4' },
-  finance:   { label: 'Finance',     icon: 'M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6' },
-  email:     { label: 'Email',       icon: 'M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zM22 6l-10 7L2 6' },
-  product:   { label: 'Products',    icon: 'M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0' },
-  synthesis: { label: 'AI Results',  icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8' },
-  detail:    { label: 'Reading',     icon: 'M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2zM22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z' },
-  calendar:  { label: 'Calendar',    icon: 'M19 4H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V6a2 2 0 00-2-2zM16 2v4M8 2v4M3 10h18' },
-  food:      { label: 'Food',        icon: 'M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8zM6 1v3M10 1v3M14 1v3' },
-  other:     { label: 'Other',       icon: 'M4 6h16M4 12h16M4 18h16' },
+  article:   { label: 'group.article',    icon: 'M4 19.5v-15A2.5 2.5 0 016.5 2H20v20H6.5a2.5 2.5 0 010-5H20' },
+  video:     { label: 'group.video',      icon: 'M23 7l-7 5 7 5V7zM14 5H3a2 2 0 00-2 2v10a2 2 0 002 2h11' },
+  music:     { label: 'group.music',       icon: 'M9 18V5l12-2v13M9 18c0 1.66-1.34 3-3 3s-3-1.34-3-3 1.34-3 3-3 3 1.34 3 3z' },
+  social:    { label: 'group.social',      icon: 'M17 2.1l4 4-4 4M3 12.2h16M7 21.9l-4-4 4-4' },
+  finance:   { label: 'group.finance',     icon: 'M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6' },
+  email:     { label: 'group.email',       icon: 'M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zM22 6l-10 7L2 6' },
+  product:   { label: 'group.product',    icon: 'M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0' },
+  synthesis: { label: 'group.synthesis',  icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8' },
+  detail:    { label: 'group.detail',     icon: 'M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2zM22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z' },
+  calendar:  { label: 'group.calendar',    icon: 'M19 4H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V6a2 2 0 00-2-2zM16 2v4M8 2v4M3 10h18' },
+  food:      { label: 'group.food',        icon: 'M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8zM6 1v3M10 1v3M14 1v3' },
+  other:     { label: 'group.other',       icon: 'M4 6h16M4 12h16M4 18h16' },
 };
 
 /** Detect content type from a panel — mirrors FloatingPanel logic. */
@@ -118,7 +119,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
           </svg>
           <span style={{ "font-size": '12px', "font-weight": '700', color: 'var(--text-primary)', flex: '1', "letter-spacing": '0.03em' }}>
-            Workspace
+            {t('topbar.workspace')}
           </span>
           <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "margin-right": '8px' }}>
             {dataStore.panels.length}
@@ -143,7 +144,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
               padding: '24px 16px', "text-align": 'center',
               color: 'var(--text-ghost)', "font-size": '11px',
             }}>
-              No panels open yet. Ask Astral for something!
+              {t('workspace.empty')}
             </div>
           </Show>
 
@@ -173,7 +174,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                       <path d={meta.icon} />
                     </svg>
-                    {meta.label}
+                    {t(meta.label)}
                     <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400' }}>
                       {panels.length}
                     </span>
@@ -255,7 +256,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                                   dataStore.hidePanel(panel.id);
                                 }
                               }}
-                              title={panel.hidden ? 'Restore to canvas' : 'Hide from canvas'}
+                              title={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
                               style={{
                                 width: '18px', height: '18px', "border-radius": '4px',
                                 background: 'none', border: 'none', cursor: 'pointer',
@@ -274,7 +275,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
                             {/* Close permanently */}
                             <button
                               onClick={(e) => { e.stopPropagation(); dataStore.closePanel(panel.id); }}
-                              title="Close permanently"
+                              title={t('workspace.close')}
                               style={{
                                 width: '18px', height: '18px', "border-radius": '4px',
                                 background: 'none', border: 'none', cursor: 'pointer',
@@ -301,9 +302,9 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             "margin-top": '8px', "padding-top": '8px',
             "border-top": '1px solid var(--border-subtle)',
           }}>
-            <NoteSection type="note" label="Notes" icon="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8" color="#a78bfa" />
-            <NoteSection type="todo" label="Todos" icon="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" color="#22c55e" />
-            <NoteSection type="clipboard" label="Clipboard" icon="M9 2H5a2 2 0 00-2 2v16a2 2 0 002 2h14a2 2 0 002-2V8l-6-6zM9 2v4h4" color="#60a5fa" />
+            <NoteSection type="note" label={t('workspace.notes')} icon="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8" color="#a78bfa" />
+            <NoteSection type="todo" label={t('workspace.todos')} icon="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" color="#22c55e" />
+            <NoteSection type="clipboard" label={t('workspace.clipboard')} icon="M9 2H5a2 2 0 00-2 2v16a2 2 0 002 2h14a2 2 0 002-2V8l-6-6zM9 2v4h4" color="#60a5fa" />
           </div>
         </div>
       </div>
@@ -392,13 +393,13 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
                 onClick={(e: MouseEvent) => {
                   if (props.type === 'clipboard') {
                     navigator.clipboard.writeText(item.content).catch(() => {});
-                    showToast('Copied', e);
+                    showToast(t('selection.copied'), e);
                   } else {
                     // Open note/todo in editable panel
                     dataStore.spawnNotePanel(item.id, item.title ?? item.content.slice(0, 60), item.content);
                   }
                 }}
-                title={props.type === 'clipboard' ? 'Click to copy to clipboard' : undefined}
+                title={props.type === 'clipboard' ? t('workspace.click_to_copy') : undefined}
               >
                 <div data-note-id={item.id} style={{
                   "font-size": '11px',
@@ -442,7 +443,11 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
 
       <Show when={expanded() && items().length === 0}>
         <div style={{ padding: '4px 14px 4px 34px', "font-size": '10px', color: 'var(--text-ghost)' }}>
-          {props.type === 'clipboard' ? 'Select text → Copy' : props.type === 'todo' ? 'Select text → Todo' : 'Select text → Note'}
+          {props.type === 'clipboard'
+            ? t('workspace.hint.clipboard')
+            : props.type === 'todo'
+            ? t('workspace.hint.todo')
+            : t('workspace.hint.note')}
         </div>
       </Show>
     </div>

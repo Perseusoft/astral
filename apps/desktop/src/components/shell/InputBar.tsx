@@ -14,7 +14,7 @@ import { talkMode, setTalkMode, isSpeaking, speak, stopSpeaking } from '../../st
 import { speechLang, voiceGreeting, language } from '../../store/language';
 import ModelPickerDialog from './ModelPickerDialog';
 import { visibleModels } from '../../store/openrouter-models';
-import { EXAMPLE_QUERIES } from '../../lib/example-queries';
+import { exampleQueries } from '../../lib/example-queries';
 import { labelForProvider } from '../../lib/model-labels';
 import { providerBadge } from '../../lib/provider-icon';
 import { logoForVendor } from '../../lib/provider-logos';
@@ -57,7 +57,7 @@ const InputBar: Component = () => {
   const displayModels = (): GatewayProvider[] => (isTauri() ? visibleModels() : providers());
   const currentModelName = () => {
     const choice = modelChoice();
-    if (!choice) return 'Auto (fallback)';
+    if (!choice) return t('input.model.auto_fallback');
     return displayModels().find((p) => p.id === choice)?.name ?? labelForProvider(choice);
   };
   /** One-time "press me" hint shown until the user has opened the examples. */
@@ -87,8 +87,9 @@ const InputBar: Component = () => {
     interimResults: true,
     alwaysListening: true,
     onFinal: (text) => {
-      const t = text.trim();
-      if (!t) return;
+      // NOTE: named `utterance`, not `t` — `t` is the translation function.
+      const utterance = text.trim();
+      if (!utterance) return;
       if (talkMode()) {
         // Anything transcribed while Astral is speaking is Astral's own voice
         // leaking back through the speakers — the mic is muted for exactly
@@ -103,13 +104,13 @@ const InputBar: Component = () => {
           // floor while leaving the transcript sitting in the box — which is
           // exactly what made talk mode feel like plain dictation. Hold it
           // and send it as soon as the agent is free.
-          setQueuedUtterance(t);
+          setQueuedUtterance(utterance);
           return;
         }
-        setValue(t);
+        setValue(utterance);
         setTimeout(() => handleSubmit(), 0);
       } else {
-        setValue((prev) => (prev ? `${prev} ${t}` : t));
+        setValue((prev) => (prev ? `${prev} ${utterance}` : utterance));
       }
     },
   });
@@ -167,9 +168,7 @@ const InputBar: Component = () => {
   /** Toggle hands-free talk mode: greets, starts listening, speaks replies. */
   const onTalkToggle = () => {
     if (!speech.isSupported) {
-      setVoiceNotice(
-        'Talk mode needs speech recognition, which this webview does not provide. Typing still works.',
-      );
+      setVoiceNotice(t('voice.notice.unsupported'));
       return;
     }
     const next = !talkMode();
@@ -275,10 +274,10 @@ const InputBar: Component = () => {
       })
         .then(res => res.json())
         .then(result => {
-          chatStore.updateMessage(greetingId, result.content || 'Hey! I\'m Astral. What can I find for you?');
+          chatStore.updateMessage(greetingId, result.content || t('chat.greeting.short'));
         })
         .catch(() => {
-          chatStore.updateMessage(greetingId, 'Hey! I\'m Astral, your AI agent. Tell me what you\'re looking for!');
+          chatStore.updateMessage(greetingId, t('chat.greeting.fallback'));
         });
     }
   });
@@ -301,11 +300,11 @@ const InputBar: Component = () => {
 
     // Thinking status messages that progress over time
     const thinkingMessages = [
-      'Thinking...',
-      'Thinking deeply...',
-      'Searching services...',
-      'Still working on it...',
-      'Processing multiple sources...',
+      t('thinking.1'),
+      t('thinking.2'),
+      t('thinking.3'),
+      t('thinking.4'),
+      t('thinking.5'),
     ];
     let thinkingIdx = 0;
     const thinkingInterval = setInterval(() => {
@@ -355,13 +354,13 @@ const InputBar: Component = () => {
       }
 
       if (res.status === 429) {
-        if (msgId) chatStore.updateMessage(msgId, 'Too many requests. Please wait a moment and try again.');
+        if (msgId) chatStore.updateMessage(msgId, t('error.too_many_requests'));
         return;
       }
 
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        const errMsg: string = body?.error || `Error (${res.status})`;
+        const errMsg: string = body?.error || t('error.with_status', { status: String(res.status) });
         // Distinguish quota vs generic rate-limit — helps the user pick
         // another model from the dropdown instead of just "wait a minute".
         const isQuotaOut =
@@ -372,13 +371,13 @@ const InputBar: Component = () => {
         const picked = choice || 'Auto';
         let msg: string;
         if (isQuotaOut && choice === 'gemini') {
-          msg = `Gemini free tier is out of quota right now. Switch to Qwen or Llama from the model selector (top right) to keep going.`;
+          msg = t('error.quota.gemini');
         } else if (isQuotaOut) {
-          msg = `${picked} is out of quota right now. Try another model from the top-right selector.`;
+          msg = t('error.quota.model', { model: picked });
         } else if (isRateLimit) {
-          msg = `The AI is busy right now. Please try again in a minute.`;
+          msg = t('error.ai_busy');
         } else {
-          msg = `Something went wrong. Please try again.`;
+          msg = t('error.generic');
         }
         if (msgId) chatStore.updateMessage(msgId, msg);
         return;
@@ -398,7 +397,7 @@ const InputBar: Component = () => {
           response_time_ms: result.response_time_ms,
           search_mode: mode as 'uadp' | 'web',
         } : undefined;
-        chatStore.updateMessage(msgId, result.content || 'Done.', usage);
+        chatStore.updateMessage(msgId, result.content || t('common.done'), usage);
       }
 
       // Render data panels from UADP services (decided by the LLM)
@@ -420,9 +419,9 @@ const InputBar: Component = () => {
     } catch (e: any) {
       console.error('[astral] Gateway error:', e?.message || e, `URL: ${GATEWAY_URL}/v1/chat`);
       if (e?.name === 'AbortError') {
-        if (msgId) chatStore.updateMessage(msgId, 'Request timed out. The AI might be overloaded — try again in a moment.');
+        if (msgId) chatStore.updateMessage(msgId, t('error.timeout'));
       } else {
-        if (msgId) chatStore.updateMessage(msgId, `Could not reach the gateway (${GATEWAY_URL}). ${e?.message || 'Check your connection.'}`);
+        if (msgId) chatStore.updateMessage(msgId, t('error.gateway_unreachable', { url: GATEWAY_URL, detail: e?.message || t('error.check_connection') }));
       }
     } finally {
       clearInterval(thinkingInterval);
@@ -449,7 +448,7 @@ const InputBar: Component = () => {
       const prompt = content;
       setValue('');
       setProcessing(true);
-      chatStore.addMessage('user', `[${sources.length} selected] ${prompt}`);
+      chatStore.addMessage('user', `${t('input.selection.prefix', { count: String(sources.length) })} ${prompt}`);
       try {
         // 'ask' — the user is asking a free-form question about the selection,
         // not requesting a summary. The gateway's 'summarize' fallback prompt
@@ -482,7 +481,7 @@ const InputBar: Component = () => {
       }
     } catch (e) {
       console.error('[astral] submit error:', e);
-      chatStore.addMessage('assistant', `Error: ${e}`);
+      chatStore.addMessage('assistant', t('error.prefixed', { detail: String(e) }));
     } finally {
       setProcessing(false);
       agentStatus.setIdle();
@@ -559,7 +558,7 @@ const InputBar: Component = () => {
             <span style={{ flex: '1' }}>{notice()}</span>
             <button
               onClick={() => setVoiceNotice(null)}
-              aria-label="Dismiss"
+              aria-label={t('common.dismiss')}
               style={{
                 background: 'none', border: 'none', cursor: 'pointer', padding: '0',
                 color: 'var(--text-muted)', display: 'flex', "flex-shrink": '0',
@@ -604,8 +603,8 @@ const InputBar: Component = () => {
             screen and the topbar drag region — not repeated as a UI icon). */}
         <div data-examples-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
-            aria-label="Show example queries"
-            title="Examples of what to ask"
+            aria-label={t('input.examples.aria')}
+            title={t('input.examples.title')}
             onClick={(e) => {
               e.stopPropagation();
               setExamplesOpen(!examplesOpen());
@@ -669,7 +668,7 @@ const InputBar: Component = () => {
               "z-index": '50',
               "animation": 'astral-hint-bounce 2.4s ease-in-out infinite',
             }}>
-              Tap me for examples
+              {t('input.examples.hint')}
               <span style={{
                 position: 'absolute', bottom: '-4px', left: '18px',
                 width: '8px', height: '8px',
@@ -700,12 +699,12 @@ const InputBar: Component = () => {
                 "letter-spacing": '0.12em', "text-transform": 'uppercase',
                 padding: '4px 6px 8px',
               }}>
-                Try asking Astral
+                {t('input.examples.heading')}
               </div>
               <div style={{
                 display: 'flex', "flex-wrap": 'wrap', gap: '6px',
               }}>
-                <For each={EXAMPLE_QUERIES}>
+                <For each={exampleQueries()}>
                   {(ex) => (
                     <button
                       onClick={() => {
@@ -752,7 +751,7 @@ const InputBar: Component = () => {
         <Show when={selectionStore.count === 0}>
         <div data-model-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
-            aria-label="Change model"
+            aria-label={t('input.model.aria')}
             title={currentModelName()}
             onClick={(e) => {
               e.stopPropagation();
@@ -780,7 +779,7 @@ const InputBar: Component = () => {
           >
             <Show
               when={modelChoice()}
-              fallback={<span class="pill-label">Auto</span>}
+              fallback={<span class="pill-label">{t('input.model.auto')}</span>}
             >
               {(choice) => {
                 const vendor = () => choice().split('/')[0] ?? '';
@@ -828,7 +827,7 @@ const InputBar: Component = () => {
             {(pm) => {
               const label = () => {
                 const mid = pm().id;
-                if (!mid) return 'Auto';
+                if (!mid) return t('input.model.auto');
                 return displayModels().find((p) => p.id === mid)?.name ?? labelForProvider(mid);
               };
               return (
@@ -854,10 +853,10 @@ const InputBar: Component = () => {
                     >
                       <div>
                         <div style={{ 'font-size': 'var(--font-h2)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '4px' }}>
-                          Switch to {label()}?
+                          {t('input.model.switch_title', { model: label() })}
                         </div>
                         <div style={{ 'font-size': 'var(--font-small)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
-                          Your current conversation stays by default. Choose to keep it or start a clean chat with the new model.
+                          {t('input.model.switch_desc')}
                         </div>
                       </div>
                       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
@@ -871,8 +870,8 @@ const InputBar: Component = () => {
                         >
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
                           <span>
-                            <span style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)' }}>Keep conversation</span>
-                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', opacity: '0.85' }}>Continue with full context</span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)' }}>{t('input.model.keep')}</span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', opacity: '0.85' }}>{t('input.model.keep_desc')}</span>
                           </span>
                         </button>
                         <button
@@ -887,8 +886,8 @@ const InputBar: Component = () => {
                         >
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
                           <span>
-                            <span style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)' }}>Start fresh</span>
-                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>Clear the chat and canvas, begin new</span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)' }}>{t('input.model.fresh')}</span>
+                            <span style={{ display: 'block', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>{t('input.model.fresh_desc')}</span>
                           </span>
                         </button>
                       </div>
@@ -896,7 +895,7 @@ const InputBar: Component = () => {
                         onClick={() => setPendingModel(null)}
                         style={{ 'align-self': 'center', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', 'font-size': 'var(--font-caption)', padding: '4px' }}
                       >
-                        Cancel
+                        {t('common.cancel')}
                       </button>
                     </div>
                   </div>
@@ -912,8 +911,8 @@ const InputBar: Component = () => {
             the send button inherits the mode's accent color downstream. */}
         <div data-mode-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
-            aria-label="Change search mode"
-            title={searchMode() === 'uadp' ? 'Search your connected services' : 'Search the live internet'}
+            aria-label={t('input.mode.aria')}
+            title={searchMode() === 'uadp' ? t('input.mode.uadp.tooltip') : t('input.mode.web.tooltip')}
             onClick={(e) => {
               e.stopPropagation();
               setModePickerOpen(!modePickerOpen());
@@ -1003,7 +1002,7 @@ const InputBar: Component = () => {
                       color: 'var(--accent)',
                       border: '1px solid rgba(255,122,61,0.3)',
                     }}>
-                      Default
+                      {t('common.default')}
                     </span>
                     <Show when={searchMode() === 'uadp'}>
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
@@ -1017,7 +1016,7 @@ const InputBar: Component = () => {
                     "font-size": '10.5px', color: 'var(--text-muted)',
                     "line-height": '1.4',
                   }}>
-                    Search your connected apps — bank, email, social, shopping.
+                    {t('input.mode.uadp.desc')}
                   </span>
                 </span>
               </button>
@@ -1061,7 +1060,7 @@ const InputBar: Component = () => {
                     "font-size": '10.5px', color: 'var(--text-muted)',
                     "line-height": '1.4',
                   }}>
-                    Search the live internet and synthesise results from public pages.
+                    {t('input.mode.web.desc')}
                   </span>
                 </span>
               </button>
@@ -1110,7 +1109,7 @@ const InputBar: Component = () => {
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                     <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>
                   </svg>
-                  {selectionStore.count} selected
+                  {t('input.selection.count', { count: String(selectionStore.count) })}
                   <svg width="8" height="8" viewBox="0 0 24 24" fill="currentColor" style={{
                     transition: 'transform 150ms',
                     transform: popoverOpen() ? 'rotate(180deg)' : 'rotate(0)',
@@ -1122,7 +1121,7 @@ const InputBar: Component = () => {
                 {/* Clear button — 32×32 touch zone, icon stays visually small */}
                 <button
                   onClick={() => selectionStore.clear()}
-                  title="Clear selection"
+                  title={t('input.selection.clear')}
                   style={{
                     position: 'absolute', top: '-12px', right: '-12px',
                     width: '32px', height: '32px', "border-radius": '50%',
@@ -1153,12 +1152,12 @@ const InputBar: Component = () => {
                       "font-size": '9px', "text-transform": 'uppercase',
                       "letter-spacing": '0.06em', color: 'var(--text-ghost)', "font-weight": '600',
                     }}>
-                      Selected items
+                      {t('input.selection.heading')}
                     </div>
                     <For each={selectionStore.items}>
                       {(sel) => {
                         const d = sel.item.data as any;
-                        const title = (d.title ?? d.label ?? d.headline ?? d.subject ?? 'Untitled') as string;
+                        const title = (d.title ?? d.label ?? d.headline ?? d.subject ?? t('common.untitled')) as string;
                         const source = sel.item.serviceId;
                         return (
                           <div style={{
@@ -1186,7 +1185,7 @@ const InputBar: Component = () => {
                             </div>
                             <button
                               onClick={(e) => { e.stopPropagation(); selectionStore.toggle(sel.panelId, sel.item); }}
-                              title="Remove"
+                              title={t('common.remove')}
                               style={{
                                 background: 'none', border: 'none', cursor: 'pointer',
                                 color: 'var(--text-ghost)', display: 'flex', "flex-shrink": '0',
@@ -1219,12 +1218,12 @@ const InputBar: Component = () => {
               <span /><span /><span /><span /><span />
             </span>
             {queuedUtterance()
-              ? 'Heard you — waiting'
+              ? t('voice.heard_waiting')
               : isSpeaking()
-              ? 'Speaking...'
+              ? t('voice.speaking')
               : talkMode()
-              ? 'Listening — talk mode'
-              : 'Listening...'}
+              ? t('voice.listening_talk')
+              : t('voice.listening')}
           </div>
         </Show>
 
@@ -1232,7 +1231,7 @@ const InputBar: Component = () => {
         <input
           ref={inputRef}
           type="text"
-          placeholder={selectionStore.count > 0 ? 'Ask about selected items...' : t('input.placeholder')}
+          placeholder={selectionStore.count > 0 ? t('input.placeholder.selection') : t('input.placeholder')}
           value={value()}
           onInput={(e) => setValue(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSubmit(); } }}
@@ -1259,16 +1258,16 @@ const InputBar: Component = () => {
               Active = accent fill; pulses while Astral is listening or speaking. */}
           <button
             onClick={onTalkToggle}
-            aria-label={talkMode() ? 'Turn off talk mode' : 'Turn on talk mode'}
+            aria-label={talkMode() ? t('voice.talk.aria_off') : t('voice.talk.aria_on')}
             aria-pressed={talkMode()}
             title={
               !speech.isSupported
-                ? 'Voice not supported — requires WebKit/Chrome'
+                ? t('voice.title.unsupported')
                 : speech.error()
-                ? `Voice error: ${speech.error()}`
+                ? t('voice.title.error', { detail: speech.error() ?? '' })
                 : talkMode()
-                ? `Talk mode ON (${speechLang()}) — click to stop`
-                : `Talk to Astral hands-free (${speechLang()})`
+                ? t('voice.title.on', { lang: speechLang() })
+                : t('voice.title.off', { lang: speechLang() })
             }
             class={talkMode() && (speech.isListening() || isSpeaking()) ? 'mic-listening' : ''}
             style={{
@@ -1303,7 +1302,7 @@ const InputBar: Component = () => {
           <button
             onClick={handleSubmit}
             disabled={processing() || !hasText()}
-            title={searchMode() === 'uadp' ? 'Send (UADP)' : 'Send (Web)'}
+            title={searchMode() === 'uadp' ? t('input.send.uadp') : t('input.send.web')}
             style={{
               width: '40px', height: '40px', "border-radius": '50%',
               display: 'flex', "align-items": 'center', "justify-content": 'center',

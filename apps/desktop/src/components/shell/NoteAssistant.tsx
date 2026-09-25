@@ -2,6 +2,7 @@ import { type Component, Show, createSignal, For } from 'solid-js';
 import { notesStore } from '../../store/notes';
 import { runAgentAction, type AgentAction } from '../../lib/agent-action';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
+import { t } from '../../i18n';
 
 export interface NoteAssistantData {
   type: 'note' | 'todo';
@@ -68,7 +69,7 @@ const NoteAssistant: Component = () => {
         id: `${d.type}-${Date.now()}`,
         serviceId: 'astral',
         uadpType: `uadp:${d.type}`,
-        data: { title: d.sourceTitle || 'Selected text', body: d.text },
+        data: { title: d.sourceTitle || t('note.selected_text'), body: d.text },
         receivedAt: Date.now(),
       };
       await runAgentAction(action, [fakeItem as any], { customPrompt: question });
@@ -86,18 +87,21 @@ const NoteAssistant: Component = () => {
   // fields tempts the model into emitting raw JSON, which just gets dumped as
   // text in the panel. Keep every prompt explicitly plain-text/markdown until
   // there's a renderer that can parse and act on structured output.
-  const PLAIN_TEXT_SUFFIX = ' Respond in plain text/markdown for a human to read — do not output JSON or code blocks.';
+  // The prompts are localized too: they decide what language the answer comes
+  // back in, so a Spanish user gets a Spanish summary rather than an English one.
+  const plainTextSuffix = () => ' ' + t('note.prompt.plain_text_suffix');
+  const ask = (key: string) => () => handleAsk(t(key) + plainTextSuffix());
   const quickActions = () => assistantData()?.type === 'todo'
     ? [
-      { label: 'Just save', action: handleJustSave },
-      { label: 'Add deadline & priority', action: () => handleAsk('Turn this into a clear task with priority (high/medium/low) and a specific deadline, written as a short paragraph.' + PLAIN_TEXT_SUFFIX) },
-      { label: 'Create reminder', action: () => handleAsk('Write a short friendly reminder message for this task, suggesting the best time to do it.' + PLAIN_TEXT_SUFFIX) },
+      { label: t('note.action.just_save'), action: handleJustSave },
+      { label: t('note.action.deadline'), action: ask('note.prompt.deadline') },
+      { label: t('note.action.reminder'), action: ask('note.prompt.reminder_todo') },
     ]
     : [
-      { label: 'Just save', action: handleJustSave },
-      { label: 'Format & enhance', action: () => handleAsk('Format this note nicely with a clear title, key takeaways, and structured sections.' + PLAIN_TEXT_SUFFIX) },
-      { label: 'Summarize', action: () => handleAsk('Summarize this text into 2-3 concise bullet points.' + PLAIN_TEXT_SUFFIX) },
-      { label: 'Create reminder', action: () => handleAsk('Write a short friendly reminder message based on this note — what to follow up on and when.' + PLAIN_TEXT_SUFFIX) },
+      { label: t('note.action.just_save'), action: handleJustSave },
+      { label: t('note.action.format'), action: ask('note.prompt.format') },
+      { label: t('note.action.summarize'), action: ask('note.prompt.summarize') },
+      { label: t('note.action.reminder'), action: ask('note.prompt.reminder_note') },
     ];
 
   return (
@@ -131,11 +135,11 @@ const NoteAssistant: Component = () => {
               }
             </svg>
             <span style={{ "font-size": '12px', "font-weight": '600', color: '#FFB84D', flex: '1' }}>
-              {isNote() ? 'Create Note' : 'Create Todo'}
+              {isNote() ? t('note.title.note') : t('note.title.todo')}
             </span>
             <Show when={data()?.sourceTitle}>
               <span style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>
-                from {data()!.sourceTitle}
+                {t('note.from', { source: data()!.sourceTitle })}
               </span>
             </Show>
             <button
@@ -168,7 +172,7 @@ const NoteAssistant: Component = () => {
               "border-bottom": '1px solid var(--border-subtle)',
             }}>
               <span style={{ "font-size": '10px', color: 'var(--text-ghost)', "align-self": 'center', "margin-right": '4px' }}>
-                Quick:
+                {t('note.quick')}
               </span>
               <For each={quickActions()}>
                 {(qa) => (
@@ -198,7 +202,7 @@ const NoteAssistant: Component = () => {
             }}>
               <input
                 type="text"
-                placeholder={isNote() ? 'Or tell AI what to do with this note...' : 'Or tell AI what to do with this task...'}
+                placeholder={isNote() ? t('note.placeholder.note') : t('note.placeholder.todo')}
                 value={input()}
                 onInput={(e) => setInput(e.currentTarget.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleAsk(); if (e.key === 'Escape') closeNoteAssistant(); }}
@@ -235,7 +239,7 @@ const NoteAssistant: Component = () => {
                 width: '6px', height: '6px', "border-radius": '50%',
                 background: '#FFB84D', animation: 'pulse 1.1s ease-in-out infinite',
               }} />
-              AI is processing your {isNote() ? 'note' : 'task'}...
+              {isNote() ? t('note.processing.note') : t('note.processing.todo')}
             </div>
           </Show>
         </div>

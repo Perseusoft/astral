@@ -1,4 +1,5 @@
 import { type Component, createSignal } from 'solid-js';
+import { t } from '../../i18n';
 
 interface ChatInputProps {
   onSend: (message: string) => void;
@@ -27,7 +28,7 @@ const ChatInput: Component<ChatInputProps> = (props) => {
       <div class="flex items-center gap-3">
         <input
           type="text"
-          placeholder="Type a message..."
+          placeholder={t('chatpanel.type_message')}
           value={value()}
           onInput={(e) => setValue(e.currentTarget.value)}
           onKeyDown={handleKeyDown}
