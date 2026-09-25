@@ -1,6 +1,7 @@
 import { type Component, For } from 'solid-js';
 import { dataStore } from '../../store/data';
 import { UADP_SERVICES } from '@astral/uadp-core';
+import { t } from '../../i18n';
 
 const SERVICES = UADP_SERVICES;
 
@@ -41,7 +42,8 @@ const NavRail: Component = () => {
                   ? { background: svc.color, color: '#fff', "box-shadow": `0 0 12px ${svc.color}40` }
                   : { color: 'var(--c-dim)' }
               }
-              title={`${svc.id} — ${svc.label}`}
+              title={t(active() === svc.id ? 'nav.service_unfilter' : 'nav.service_filter', { service: svc.label })}
+              aria-label={t(active() === svc.id ? 'nav.service_unfilter' : 'nav.service_filter', { service: svc.label })}
               onClick={() => dataStore.setFilter(active() === svc.id ? null : svc.id)}
               onMouseEnter={(e) => {
                 if (active() !== svc.id) {
@@ -64,7 +66,7 @@ const NavRail: Component = () => {
 
       {/* Status */}
       <div class="pt-2 flex flex-col items-center" style={{ "border-top": '1px solid var(--c-edge)' }}>
-        <div class="w-9 h-9 flex flex-col items-center justify-center" title="14 services connected">
+        <div class="w-9 h-9 flex flex-col items-center justify-center" title={t('nav.services_connected', { count: String(SERVICES.length) })}>
           <span class="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--c-ok)' }} />
           <span class="mono text-[8px] mt-0.5" style={{ color: 'var(--c-dim)' }}>14</span>
         </div>

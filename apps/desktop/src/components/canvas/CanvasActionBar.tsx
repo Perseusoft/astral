@@ -57,23 +57,23 @@ const CanvasActionBar: Component = () => {
         </span>
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
 
-        <Btn label={t('action.summarize')} icon="sparkles" busy={busy() === 'summarize'}
+        <Btn label={t('action.summarize')} tip={t('action.summarize_tip')} icon="sparkles" busy={busy() === 'summarize'}
              onClick={() => run('summarize')} />
-        <Btn label={t('action.compare')} icon="compare" busy={busy() === 'compare'}
+        <Btn label={t('action.compare')} tip={t('action.compare_tip')} icon="compare" busy={busy() === 'compare'}
              disabled={selectionStore.count < 2}
              onClick={() => run('compare')} />
-        <Btn label={t('action.join')} icon="merge" busy={busy() === 'join'}
+        <Btn label={t('action.join')} tip={t('action.join_tip')} icon="merge" busy={busy() === 'join'}
              onClick={() => run('join')} />
-        <Btn label={t('action.chart')} icon="chart" busy={busy() === 'chart'}
+        <Btn label={t('action.chart')} tip={t('action.chart_tip')} icon="chart" busy={busy() === 'chart'}
              onClick={() => run('chart')} />
-        <Btn label={t('action.translate')} icon="translate" busy={busy() === 'translate'}
+        <Btn label={t('action.translate')} tip={t('action.translate_tip')} icon="translate" busy={busy() === 'translate'}
              onClick={() => run('translate')} />
-        <Btn label={t('action.speech')} icon="speaker" busy={busy() === 'speech'}
+        <Btn label={t('action.speech')} tip={t('action.speech_tip')} icon="speaker" busy={busy() === 'speech'}
              onClick={() => run('speech')} />
 
         <div style={{ width: '1px', height: '18px', background: 'var(--border-subtle)' }} />
 
-        <Btn label={t('action.ask')} icon="ask" busy={busy() === 'ask'}
+        <Btn label={t('action.ask')} tip={t('action.ask_tip')} icon="ask" busy={busy() === 'ask'}
              onClick={() => {
                const prompt = window.prompt(t('action.ask.prompt'));
                if (!prompt?.trim()) return;
@@ -84,7 +84,7 @@ const CanvasActionBar: Component = () => {
                  .finally(() => { setBusy(null); selectionStore.clear(); });
              }} />
 
-        <Btn label={t('action.create_doc')} icon="doc" busy={false}
+        <Btn label={t('action.create_doc')} tip={t('action.create_doc_tip')} icon="doc" busy={false}
              onClick={() => {
                const sources = selectionStore.items.map(s => s.item);
                if (sources.length === 0) return;
@@ -127,13 +127,14 @@ const CanvasActionBar: Component = () => {
 };
 
 const Btn: Component<{
-  label: string; icon: string; busy?: boolean; disabled?: boolean;
+  label: string; icon: string; tip?: string; busy?: boolean; disabled?: boolean;
   onClick: () => void;
 }> = (props) => (
   <button
     onClick={props.onClick}
     disabled={props.busy || props.disabled}
-    title={props.label}
+    title={props.tip ?? props.label}
+    aria-label={props.label}
     style={{
       display: 'flex', "align-items": 'center', gap: '5px',
       padding: '6px 10px',

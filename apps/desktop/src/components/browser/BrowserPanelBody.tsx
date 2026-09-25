@@ -234,7 +234,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           'flex-shrink': '0',
         }}>
           <NavBtn
-            label="Back"
+            label={t('browser.back')}
+            tip={t('browser.back_tip')}
             disabled={!panelState() || (panelState()?.current ?? 0) <= 0}
             onClick={() => browserStore.back(props.panelId)}
             icon={
@@ -244,7 +245,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             }
           />
           <NavBtn
-            label="Forward"
+            label={t('browser.forward')}
+            tip={t('browser.forward_tip')}
             disabled={!panelState() || (panelState()?.current ?? 0) >= (panelState()?.history.length ?? 1) - 1}
             onClick={() => browserStore.forward(props.panelId)}
             icon={
@@ -255,6 +257,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           />
           <NavBtn
             label={panelState()?.isLoading ? t('common.loading') : t('browser.reload')}
+            tip={t('browser.reload_tip')}
             disabled={!panelState()}
             onClick={() => browserStore.reload(props.panelId)}
             icon={
@@ -296,7 +299,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
           />
 
           <NavBtn
-            label="DevTools"
+            label={t('browser.devtools')}
+            tip={t('browser.devtools_tip')}
             disabled={!panelState()}
             onClick={() => browserStore.toggleDevtools(props.panelId)}
             icon={
@@ -425,6 +429,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
 interface NavBtnProps {
   label: string;
+  tip?: string;
   disabled?: boolean;
   onClick: () => void;
   icon: any;
@@ -434,7 +439,7 @@ const NavBtn: Component<NavBtnProps> = (props) => (
   <button
     onClick={props.onClick}
     disabled={props.disabled}
-    title={props.label}
+    title={props.tip ?? props.label}
     aria-label={props.label}
     style={{
       display: 'flex',

@@ -451,6 +451,7 @@ const ChatPanel: Component<Props> = (props) => {
         class={`astral-chat-resize-handle ${isResizing() ? 'dragging' : ''}`}
         onMouseDown={onResizeStart}
         role="separator"
+        title={t('chat.resize')}
         aria-label={t('chat.resize')}
       />
 
@@ -547,7 +548,7 @@ const ChatPanel: Component<Props> = (props) => {
                             new CustomEvent('astral:submit-query', { detail: { text: ex.query } })
                           );
                         }}
-                        title={ex.query}
+                        title={t('input.examples.run', { query: ex.query })}
                         style={{
                           display: 'inline-flex', "align-items": 'center', gap: '5px',
                           padding: '5px 10px', "border-radius": '999px',
@@ -733,6 +734,7 @@ const ChatPanel: Component<Props> = (props) => {
                           {' \u00B7 '}
                           <span
                             style={{ cursor: 'pointer', "text-decoration": 'underline', color: 'var(--accent)' }}
+                            title={t('chat.usage.reopen_tip')}
                             onClick={() => {
                               // Re-submit the original query to reopen panels
                               const userMsg = chatStore.messages.find(m => m.timestamp < msg.timestamp && m.role === 'user');

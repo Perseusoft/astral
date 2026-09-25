@@ -108,6 +108,7 @@ const SynthesisActionBar: Component = () => {
         {/* Merge */}
         <SynthBtn
           label={t('action.merge')}
+          tip={t('action.merge_tip')}
           icon={mergeIcon}
           busy={busy() === 'join'}
           onClick={handleMerge}
@@ -116,6 +117,7 @@ const SynthesisActionBar: Component = () => {
         {/* Compare */}
         <SynthBtn
           label={t('action.compare')}
+          tip={t('action.compare_tip')}
           icon={compareIcon}
           busy={busy() === 'compare'}
           onClick={handleCompare}
@@ -124,6 +126,7 @@ const SynthesisActionBar: Component = () => {
         {/* Summarize */}
         <SynthBtn
           label={t('action.summarize')}
+          tip={t('action.summarize_tip')}
           icon={summarizeIcon}
           busy={busy() === 'summarize'}
           onClick={handleSummarize}
@@ -134,6 +137,7 @@ const SynthesisActionBar: Component = () => {
         {/* Ask agent — primary CTA */}
         <SynthBtn
           label={t('action.ask_agent')}
+          tip={t('action.ask_agent_tip')}
           icon={askIcon}
           busy={false}
           primary
@@ -181,6 +185,7 @@ const SynthesisActionBar: Component = () => {
 
 interface SynthBtnProps {
   label: string;
+  tip?: string;
   icon: any;
   busy: boolean;
   primary?: boolean;
@@ -191,7 +196,8 @@ const SynthBtn: Component<SynthBtnProps> = (props) => (
   <button
     onClick={props.onClick}
     disabled={props.busy}
-    title={props.label}
+    title={props.tip ?? props.label}
+    aria-label={props.label}
     style={{
       display: 'flex',
       'align-items': 'center',

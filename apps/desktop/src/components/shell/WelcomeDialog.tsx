@@ -195,6 +195,7 @@ const WelcomeDialog: Component = () => {
             {[0, 1, 2].map((i) => (
               <div
                 onClick={() => setStep(i)}
+                title={t('welcome.step_dot', { n: String(i + 1) })}
                 style={{
                   width: step() === i ? '20px' : '6px', height: '6px',
                   "border-radius": '3px', cursor: 'pointer',
@@ -329,6 +330,7 @@ const WelcomeDialog: Component = () => {
                       window.dispatchEvent(new CustomEvent('astral:submit-query', { detail: { text } }));
                       welcomeStore.dismiss();
                     }}
+                    title={t('welcome.try_tooltip')}
                     style={{
                       padding: '10px 14px', "border-radius": '10px',
                       background: 'rgba(255,122,61,0.04)',

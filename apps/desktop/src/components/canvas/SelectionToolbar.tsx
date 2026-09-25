@@ -142,14 +142,14 @@ const SelectionToolbar: Component = () => {
           </span>
         </Show>
         <Show when={!feedback()}>
-          <TBtn label={t('selection.copy')} onClick={handleCopy}
+          <TBtn label={t('selection.copy')} tip={t('selection.copy_tip')} onClick={handleCopy}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>} />
-          <TBtn label={t('selection.note')} onClick={handleNote}
+          <TBtn label={t('selection.note')} tip={t('selection.note_tip')} onClick={handleNote}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>} />
-          <TBtn label={t('selection.todo')} onClick={handleTodo}
+          <TBtn label={t('selection.todo')} tip={t('selection.todo_tip')} onClick={handleTodo}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>} />
           <div style={{ width: '1px', height: '16px', background: 'var(--border-subtle)', margin: '0 2px' }} />
-          <TBtn label={t('selection.ask_ai')} onClick={handleAskAI}
+          <TBtn label={t('selection.ask_ai')} tip={t('selection.ask_ai_tip')} onClick={handleAskAI}
             icon={<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>} />
         </Show>
       </div>
@@ -157,10 +157,11 @@ const SelectionToolbar: Component = () => {
   );
 };
 
-const TBtn: Component<{ label: string; icon: any; onClick: () => void }> = (props) => (
+const TBtn: Component<{ label: string; tip?: string; icon: any; onClick: () => void }> = (props) => (
   <button
     onClick={props.onClick}
-    title={props.label}
+    title={props.tip ?? props.label}
+    aria-label={props.label}
     style={{
       display: 'flex', "align-items": 'center', gap: '4px',
       padding: '5px 8px', "border-radius": '7px',

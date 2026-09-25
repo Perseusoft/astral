@@ -558,7 +558,8 @@ const InputBar: Component = () => {
             <span style={{ flex: '1' }}>{notice()}</span>
             <button
               onClick={() => setVoiceNotice(null)}
-              aria-label={t('common.dismiss')}
+              title={t('voice.notice.dismiss')}
+              aria-label={t('voice.notice.dismiss')}
               style={{
                 background: 'none', border: 'none', cursor: 'pointer', padding: '0',
                 color: 'var(--text-muted)', display: 'flex', "flex-shrink": '0',
@@ -713,7 +714,7 @@ const InputBar: Component = () => {
                           new CustomEvent('astral:submit-query', { detail: { text: ex.query } })
                         );
                       }}
-                      title={ex.query}
+                      title={t('input.examples.run', { query: ex.query })}
                       style={{
                         display: 'inline-flex', "align-items": 'center', gap: '6px',
                         padding: '6px 11px', "border-radius": '999px',
@@ -752,7 +753,7 @@ const InputBar: Component = () => {
         <div data-model-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
             aria-label={t('input.model.aria')}
-            title={currentModelName()}
+            title={t('input.model.tooltip', { model: currentModelName() })}
             onClick={(e) => {
               e.stopPropagation();
               setModelPickerOpen(!modelPickerOpen());
@@ -862,6 +863,7 @@ const InputBar: Component = () => {
                       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
                         <button
                           onClick={() => applyModelSwitch(pm().id, false)}
+                          title={t('input.model.keep_tip')}
                           style={{
                             display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',
                             padding: '12px 14px', 'border-radius': '11px', cursor: 'pointer',
@@ -876,6 +878,7 @@ const InputBar: Component = () => {
                         </button>
                         <button
                           onClick={() => applyModelSwitch(pm().id, true)}
+                          title={t('input.model.fresh_tip')}
                           style={{
                             display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',
                             padding: '12px 14px', 'border-radius': '11px', cursor: 'pointer',
@@ -893,6 +896,7 @@ const InputBar: Component = () => {
                       </div>
                       <button
                         onClick={() => setPendingModel(null)}
+                        title={t('input.model.cancel_tip')}
                         style={{ 'align-self': 'center', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', 'font-size': 'var(--font-caption)', padding: '4px' }}
                       >
                         {t('common.cancel')}
@@ -969,6 +973,7 @@ const InputBar: Component = () => {
               {/* UADP row */}
               <button
                 onClick={() => { setMode('uadp'); setModePickerOpen(false); }}
+                title={t('input.mode.uadp.tooltip')}
                 style={{
                   display: 'flex', "align-items": 'flex-start', gap: '10px',
                   padding: '10px 12px', "border-radius": '8px', border: 'none',
@@ -1024,6 +1029,7 @@ const InputBar: Component = () => {
               {/* Web row */}
               <button
                 onClick={() => { setMode('web'); setModePickerOpen(false); }}
+                title={t('input.mode.web.tooltip')}
                 style={{
                   display: 'flex', "align-items": 'flex-start', gap: '10px',
                   padding: '10px 12px', "border-radius": '8px', border: 'none',
@@ -1094,6 +1100,7 @@ const InputBar: Component = () => {
               <div data-selection-popover style={{ position: 'relative', "flex-shrink": '0' }}>
                 <button
                   onClick={(e) => { e.stopPropagation(); togglePopover(); }}
+                  title={t('input.selection.tooltip')}
                   style={{
                     display: 'flex', "align-items": 'center', gap: '5px',
                     padding: '4px 10px', "border-radius": '20px',
@@ -1122,6 +1129,7 @@ const InputBar: Component = () => {
                 <button
                   onClick={() => selectionStore.clear()}
                   title={t('input.selection.clear')}
+                  aria-label={t('input.selection.clear')}
                   style={{
                     position: 'absolute', top: '-12px', right: '-12px',
                     width: '32px', height: '32px', "border-radius": '50%',
@@ -1185,7 +1193,8 @@ const InputBar: Component = () => {
                             </div>
                             <button
                               onClick={(e) => { e.stopPropagation(); selectionStore.toggle(sel.panelId, sel.item); }}
-                              title={t('common.remove')}
+                              title={t('input.selection.remove_one')}
+                              aria-label={t('input.selection.remove_one')}
                               style={{
                                 background: 'none', border: 'none', cursor: 'pointer',
                                 color: 'var(--text-ghost)', display: 'flex', "flex-shrink": '0',
@@ -1302,7 +1311,8 @@ const InputBar: Component = () => {
           <button
             onClick={handleSubmit}
             disabled={processing() || !hasText()}
-            title={searchMode() === 'uadp' ? t('input.send.uadp') : t('input.send.web')}
+            title={searchMode() === 'uadp' ? t('input.send.uadp_tip') : t('input.send.web_tip')}
+            aria-label={searchMode() === 'uadp' ? t('input.send.uadp') : t('input.send.web')}
             style={{
               width: '40px', height: '40px', "border-radius": '50%',
               display: 'flex', "align-items": 'center', "justify-content": 'center',

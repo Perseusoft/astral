@@ -246,7 +246,7 @@ const App: Component = () => {
               <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>
             </svg>
             <span style={{ "font-size": '14px', "font-weight": '700', color: 'var(--text-primary)', flex: '1' }}>{t('topbar.notifications')}</span>
-            <button onClick={() => setNotifOpen(false)} style={{
+            <button onClick={() => setNotifOpen(false)} title={t('notif.close')} aria-label={t('notif.close')} style={{
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
               "border-radius": '8px', cursor: 'pointer', color: 'var(--text-muted)',
               padding: '4px 8px', display: 'flex', transition: 'background 150ms',
@@ -266,6 +266,7 @@ const App: Component = () => {
                 border: `1px solid ${n.unread ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.02)'}`,
                 cursor: 'pointer', transition: 'all 150ms ease',
               }}
+                title={t('notif.open_detail')}
                 onClick={() => { setAllNotifications(i(), 'unread', false); setOpenNotifIdx(i()); }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.07)'; e.currentTarget.style.transform = 'translateX(-2px)'; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = n.unread ? 'rgba(255,255,255,0.04)' : 'transparent'; e.currentTarget.style.transform = 'translateX(0)'; }}

@@ -142,6 +142,7 @@ const OpenRouterModelPicker: Component = () => {
             return (
               <div
                 onClick={() => toggle(m.id)}
+                title={t(on() ? 'orpicker.remove_tip' : 'orpicker.add_tip', { model: m.name ?? m.id })}
                 style={{
                   display: 'flex', 'align-items': 'center', gap: '10px',
                   padding: '8px 10px', 'border-radius': '9px', cursor: 'pointer',
@@ -180,7 +181,7 @@ const OpenRouterModelPicker: Component = () => {
       </div>
 
       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-        <Button variant="primary" size="sm" onClick={handleSave}>
+        <Button variant="primary" size="sm" onClick={handleSave} title={t('orpicker.save_tip')}>
           {t('orpicker.save')}
         </Button>
         <Show when={saved()}>
