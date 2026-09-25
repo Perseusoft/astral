@@ -28,6 +28,23 @@ export interface RenderHints {
   [key: string]: unknown;
 }
 
+/**
+ * The `ai_hints` block exactly as the service declared it in its manifest,
+ * untouched by the client.
+ *
+ * `RenderHints` above is a *flattened* derivative (`category` + the contents of
+ * `rendering`) built for the view-mode/content-type heuristics — it drops
+ * `description` and `key_concepts` and loses the nesting. The inspector needs
+ * to show what the service actually said, so we keep the original alongside it.
+ */
+export interface DeclaredHints {
+  category?: string;
+  description?: string;
+  key_concepts?: unknown;
+  rendering?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 export interface FloatingPanel {
   id: string;
   serviceId: string;
@@ -35,6 +52,8 @@ export interface FloatingPanel {
   items: DataItem[];
   viewMode: 'list' | 'cards' | 'carousel' | 'table';
   hints: RenderHints;
+  /** Untouched `ai_hints` from the manifest — shown by the UADP inspector. */
+  declaredHints?: DeclaredHints;
   x: number;
   y: number;
   width: number;
@@ -75,7 +94,12 @@ function createDataStore() {
     nextZ: 10,
   });
 
-  function addRawData(serviceId: string, data: unknown, hints?: RenderHints) {
+  /**
+   * @param hints         flattened rendering hints used by the layout heuristics
+   * @param declaredHints the raw `ai_hints` block from the manifest, kept verbatim
+   *                      so the inspector can show what the service declared
+   */
+  function addRawData(serviceId: string, data: unknown, hints?: RenderHints, declaredHints?: DeclaredHints) {
     const items = extractItems(serviceId, data);
     if (items.length === 0) return;
 
@@ -102,6 +126,7 @@ function createDataStore() {
       setState('panels', p => p.id === existing.id, 'items', [...items, ...kept]);
       // Update hints if new ones provided
       if (hints) setState('panels', p => p.id === existing.id, 'hints', renderHints);
+      if (declaredHints) setState('panels', p => p.id === existing.id, 'declaredHints', declaredHints);
     } else {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -115,6 +140,7 @@ function createDataStore() {
         items,
         viewMode: hintsToViewMode(renderHints, items),
         hints: renderHints,
+        declaredHints,
         x: pos.x,
         y: pos.y,
         width: defaultW,
@@ -192,7 +218,13 @@ function createDataStore() {
       title: title.length > 48 ? title.slice(0, 45) + '…' : title,
       items: [item],
       viewMode: 'list',
+      // `hints` stays empty on purpose: it feeds the content-type heuristics and
+      // a detail panel has always picked its layout from the item alone.
+      // `declaredHints` is inspector-only (no rendering effect), so we DO carry
+      // it over — otherwise every drill-down would show an empty "declared by
+      // the service" section for data that plainly came with hints.
       hints: {},
+      declaredHints: source?.declaredHints,
       x: pos.x, y: pos.y, width: w, height: h,
       minimized: false,
       zIndex: state.nextZ,

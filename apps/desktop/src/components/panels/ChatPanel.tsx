@@ -205,8 +205,12 @@ const ChatPanel: Component<Props> = (props) => {
         for (const r of e.payload.results) {
           if (r.success && r.data) {
             const svcId = r.service || (typeof r.action === 'string' ? r.action : r.action?.service_id) || 'unknown';
+            // `hints` is the flattened form the layout heuristics consume.
+            // `r.hints` is the service's `ai_hints` block verbatim — kept as-is
+            // so the UADP inspector can show what the service actually declared
+            // (the flattening drops `description` and `key_concepts`).
             const hints = { category: r.hints?.category, ...(r.hints?.rendering || {}) };
-            dataStore.addRawData(svcId, r.data, hints);
+            dataStore.addRawData(svcId, r.data, hints, r.hints ?? undefined);
             services.push(svcId);
             const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? [r.data]);
             totalItems += Array.isArray(items) ? items.length : 1;
