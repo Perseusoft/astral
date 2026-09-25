@@ -153,6 +153,21 @@ export function formatWebResults(groups: WebResultGroup[]): string {
  * Step 1 — triage
  * ──────────────────────────────────────────────────────────────────── */
 
+/**
+ * Triage system prompt.
+ *
+ * DELIBERATELY NOT LOCALISED, on two separate counts.
+ *
+ * 1. The RESPONSE is a machine contract. `parseTriageResponse` reads the
+ *    English keys `needs_external` and `queries`; anything else parses to the
+ *    "no search" fallback, silently costing every ask its web results. The
+ *    user's language must never reach this prompt.
+ * 2. The QUERIES are aimed at a search engine, not at the user. See the
+ *    "Query language" section below — they follow the subject, not the UI.
+ *
+ * The user's language is applied to the ANSWER instead, in routes/chat.ts,
+ * where `ACTION_PROMPTS.ask` gets the output-language directive appended.
+ */
 export const TRIAGE_SYSTEM_PROMPT =
   "You are Astral's search router. Decide whether answering the user's question requires information from OUTSIDE the content they selected, and if so, what to search for.\n\n" +
   "You are given the user's question and ONLY the titles of the selected content. You cannot see the bodies — assume a title covers its own subject in normal depth.\n\n" +
@@ -171,6 +186,12 @@ export const TRIAGE_SYSTEM_PROMPT =
   "Emitting only [\"Apple Vision Pro specs\"] would be WRONG: the Meta column would come back empty.\n\n" +
   "Counter-example — one subject, one query.\n" +
   "Question: 'what does the Vision Pro cost now?' → {\"needs_external\": true, \"queries\": [\"Apple Vision Pro current price\"]}\n\n" +
+  "## Query language — follow the SUBJECT, not the question\n" +
+  "A query is aimed at a search engine, not at the user, so write it in whichever language indexes the best sources for that subject.\n" +
+  "- Default to English. Specs, prices, release dates, research and global products are covered far more thoroughly in English, and the answer is translated for the user afterwards.\n" +
+  "- Use the subject's own language when the subject is local to it: a regional business, a national election or sports league, local regulation, or a work whose title exists only in that language. 'cuándo juega el Betis' is better searched in Spanish than in English.\n" +
+  "- Keep proper nouns in their original form either way — never translate a brand or product name.\n" +
+  "- The language the user WROTE the question in does not decide this on its own. A Spanish question about the iPhone 17 price still searches best in English.\n\n" +
   "## Output\n" +
   "Respond with ONE valid JSON object and nothing else — no prose, no code fences:\n" +
   '{"needs_external": true, "queries": ["first search", "second search"]}\n' +

@@ -16,6 +16,7 @@ import { SourceBadge } from './SourceBadge';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
+import { language } from '../../store/language';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
 /** Compute transition/transform/opacity for panel enter/exit animations. */
@@ -4513,6 +4514,8 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
           action: 'summarize',
           items: [{ id: noteId(), title: note()?.title ?? '', body: body.slice(0, 11000) }],
           custom_prompt: prompt,
+          // Note assistant answers in the user's chosen language too.
+          language: language(),
         }),
       });
       if (!res.ok || !res.body) { setAiResponse('Error: could not reach AI'); return; }
