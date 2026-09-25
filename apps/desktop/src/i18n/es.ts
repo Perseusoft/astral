@@ -620,6 +620,28 @@ export default {
   'notif.playlist.title': 'Playlist Descubrimiento semanal',
   'notif.playlist.body': 'Lyra creó una nueva playlist personalizada para ti.',
 
+  // ── Inspector UADP ("¿cómo se renderiza esto?") ───────────────────────
+  'inspector.open': 'Entiende cómo renderizamos esto',
+  'inspector.close': 'Cerrar el inspector',
+  'inspector.empty': 'Aquí no hay ningún objeto UADP que inspeccionar.',
+  'inspector.item_of': '{current} de {total}',
+  'inspector.prev_item': 'Elemento anterior',
+  'inspector.next_item': 'Elemento siguiente',
+  'inspector.truncated': 'Salida limitada a {lines} líneas / {chars} caracteres.',
+  'inspector.sent.title': 'Lo que envió el servicio',
+  'inspector.sent.subtitle': 'El objeto UADP de este elemento, tal y como llegó.',
+  'inspector.sent.base': 'Campos base — garantizados por UADP',
+  'inspector.sent.payload': 'Carga del servicio',
+  'inspector.sent.ext': 'Extensiones — ext.*',
+  'inspector.sent.no_ext': 'Este objeto no declara extensiones ext.*',
+  'inspector.declared.title': 'Renderizado, declarado por el servicio',
+  'inspector.declared.subtitle': 'Los ai_hints que este servicio publica en su manifiesto.',
+  'inspector.declared.empty': 'Este servicio no declaró hints de renderizado.',
+  'inspector.used.title': 'Renderizado, usado hoy por Astral',
+  'inspector.used.subtitle': 'El ComponentConfig integrado para {type}.',
+  'inspector.used.fallback': 'No hay ningún renderizador registrado para este tipo, así que Astral usó la configuración de reserva.',
+  'inspector.note': 'Astral todavía no lee los hints declarados — el diseño viene de la configuración integrada de arriba. Respetarlos es la dirección en la que vamos.',
+
   // ── Tiempo relativo ───────────────────────────────────────────────────
   'time.just_now': 'ahora mismo',
   'time.now': 'ahora',

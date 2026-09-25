@@ -628,6 +628,28 @@ export default {
   'notif.playlist.title': 'Weekly Discover playlist',
   'notif.playlist.body': 'Lyra created a new personalized playlist for you.',
 
+  // ── UADP inspector ("how is this rendered?") ──────────────────────────
+  'inspector.open': 'Understand how we render this',
+  'inspector.close': 'Close inspector',
+  'inspector.empty': 'There is no UADP object to inspect here.',
+  'inspector.item_of': '{current} of {total}',
+  'inspector.prev_item': 'Previous item',
+  'inspector.next_item': 'Next item',
+  'inspector.truncated': 'Output capped at {lines} lines / {chars} characters.',
+  'inspector.sent.title': 'What the service sent',
+  'inspector.sent.subtitle': 'The UADP object for this item, exactly as it arrived.',
+  'inspector.sent.base': 'Base fields — guaranteed by UADP',
+  'inspector.sent.payload': 'Service payload',
+  'inspector.sent.ext': 'Extensions — ext.*',
+  'inspector.sent.no_ext': 'This object declares no ext.* extensions.',
+  'inspector.declared.title': 'Rendering, declared by the service',
+  'inspector.declared.subtitle': 'The ai_hints this service publishes in its manifest.',
+  'inspector.declared.empty': 'This service declared no rendering hints.',
+  'inspector.used.title': 'Rendering, used by Astral today',
+  'inspector.used.subtitle': 'The built-in ComponentConfig for {type}.',
+  'inspector.used.fallback': 'No renderer is registered for this type, so Astral used the fallback config.',
+  'inspector.note': 'Astral does not read the declared hints yet — the layout comes from the built-in config above. Honouring them is the direction of travel.',
+
   // ── Relative time ─────────────────────────────────────────────────────
   'time.just_now': 'just now',
   'time.now': 'now',

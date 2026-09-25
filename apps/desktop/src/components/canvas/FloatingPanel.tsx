@@ -13,6 +13,9 @@ import { isTauri } from '../../lib/platform';
 import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
 import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
 import { SourceBadge } from './SourceBadge';
+import { UadpInspector, InspectorDemoBar } from './UadpInspector';
+import { demoMode } from '../../store/demoMode';
+import { useBrowserBlocker } from '../../store/browser';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
@@ -65,6 +68,8 @@ const FloatingPanel: Component<Props> = (props) => {
   const [maximized, setMaximized] = createSignal(false);
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [searchQuery, setSearchQuery] = createSignal('');
+  /** "How is this rendered?" — the UADP inspector overlay for this panel. */
+  const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [exitAnim, setExitAnim] = createSignal<'none' | 'minimize' | 'hide'>('none');
   const [entered, setEntered] = createSignal(false);
   /** Drop-target highlight: shown when another panel is dragged over this one. */
@@ -114,6 +119,24 @@ const FloatingPanel: Component<Props> = (props) => {
   });
 
   const color = () => SERVICE_COLORS[props.panel.serviceId] || '#FF7A3D';
+
+  /**
+   * The UADP inspector only makes sense where there is a UADP object behind the
+   * pixels: data panels and single-item drill-downs. Synthesis, notes, browser
+   * and webview panels render something Astral (or the web) produced, not
+   * something a service sent.
+   */
+  const inspectable = createMemo(() => {
+    const kind = props.panel.kind;
+    if (kind && kind !== 'data' && kind !== 'detail') return false;
+    return props.panel.items.length > 0;
+  });
+
+  const inspectorVisible = createMemo(() => inspectorOpen() && inspectable() && !props.panel.minimized);
+
+  // Native browser webviews paint above all HTML — hide them while the
+  // inspector is up, the same way every other overlay in the app does.
+  useBrowserBlocker(`inspector:${props.panel.id}`, inspectorVisible);
 
   // Filter items by search query
   const filteredItems = createMemo(() => {
@@ -346,6 +369,20 @@ const FloatingPanel: Component<Props> = (props) => {
               <path d="M8 7h6" /><path d="M8 11h4" />
             </svg>
           </div>
+          {/* UADP inspector — always available on data panels, not just in Demo Mode */}
+          <Show when={inspectable()}>
+            <HdrBtn
+              aria-label={t('inspector.open')}
+              title={t('inspector.open')}
+              active={inspectorOpen()}
+              onClick={() => setInspectorOpen(o => !o)}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/>
+                <path d="m9 9 3 6 3-6"/>
+              </svg>
+            </HdrBtn>
+          </Show>
           <HdrBtn aria-label={t('panel.search')} onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </HdrBtn>
@@ -465,6 +502,17 @@ const FloatingPanel: Component<Props> = (props) => {
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
       <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
+        {/* Demo Mode: a discreet strip above the component pointing at the
+            protocol data behind it. Hidden outside Demo Mode — the header icon
+            is the always-on entry point. */}
+        <Show when={demoMode() && inspectable()}>
+          <InspectorDemoBar
+            uadpType={props.panel.items[0]?.uadpType ?? 'uadp:unknown'}
+            color={color()}
+            onOpen={() => setInspectorOpen(true)}
+          />
+        </Show>
+
         {/* No results + ask Astral */}
         <Show when={contentType() !== 'video' && contentType() !== 'chat' && contentType() !== 'calendar' && contentType() !== 'food' && contentType() !== 'rides' && searchQuery() && filteredItems().length === 0}>
           <div style={{
@@ -620,15 +668,43 @@ const FloatingPanel: Component<Props> = (props) => {
         </Show>
         </div>
       </Show>
+
+      {/* UADP inspector — covers the panel body, leaves the drag header free */}
+      <Show when={inspectorVisible()}>
+        <UadpInspector
+          panel={props.panel}
+          items={props.panel.items}
+          color={color()}
+          onClose={() => setInspectorOpen(false)}
+        />
+      </Show>
     </div>
   );
 };
 
 // ============ Header button ============
-const HdrBtn: Component<{ onClick: () => void; children: any; 'aria-label'?: string }> = (props) => (
-  <button class="icon-btn" aria-label={props['aria-label']} onMouseDown={(e: MouseEvent) => e.stopPropagation()} onClick={props.onClick} style={{
-    width: '22px', height: '22px', "font-size": 'var(--font-caption)',
-  }}>{props.children}</button>
+const HdrBtn: Component<{
+  onClick: () => void;
+  children: any;
+  'aria-label'?: string;
+  title?: string;
+  /** Toggle buttons tint themselves while their panel-level overlay is open. */
+  active?: boolean;
+}> = (props) => (
+  <button
+    class="icon-btn"
+    aria-label={props['aria-label']}
+    title={props.title}
+    aria-pressed={props.active === undefined ? undefined : props.active}
+    onMouseDown={(e: MouseEvent) => e.stopPropagation()}
+    onClick={props.onClick}
+    style={{
+      width: '22px', height: '22px', "font-size": 'var(--font-caption)',
+      ...(props.active
+        ? { background: 'var(--accent-bg)', color: 'var(--accent)' }
+        : {}),
+    }}
+  >{props.children}</button>
 );
 
 /**
