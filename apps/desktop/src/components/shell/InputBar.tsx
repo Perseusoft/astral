@@ -11,6 +11,7 @@ import { searchMode, setMode } from '../../store/search-mode';
 import { demoMode } from '../../store/demoMode';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { talkMode, setTalkMode, isSpeaking, speak, stopSpeaking } from '../../store/voice';
+import { speechLang, voiceGreeting, language } from '../../store/language';
 import ModelPickerDialog from './ModelPickerDialog';
 import { visibleModels } from '../../store/openrouter-models';
 import { EXAMPLE_QUERIES } from '../../lib/example-queries';
@@ -73,8 +74,15 @@ const InputBar: Component = () => {
   //       If the OS mic permission dialog does not appear in Tauri, add the `microphone`
   //       permission to apps/desktop/src-tauri/capabilities/default.json once Tauri
   //       exposes it — that is rust-engineer scope.
+  /** Talk-mode failure surfaced in the UI — never only in the console. */
+  const [voiceNotice, setVoiceNotice] = createSignal<string | null>(null);
+  /** Utterance captured while the agent was still answering; sent when it frees up. */
+  const [queuedUtterance, setQueuedUtterance] = createSignal<string | null>(null);
+
   const speech = useSpeechRecognition({
-    lang: 'es-MX',
+    // Getter, not a literal: changing the language in Settings takes effect on
+    // the next recognition session without remounting the input bar.
+    lang: speechLang,
     continuous: true,
     interimResults: true,
     alwaysListening: true,
@@ -82,9 +90,22 @@ const InputBar: Component = () => {
       const t = text.trim();
       if (!t) return;
       if (talkMode()) {
-        // Hands-free: each finished utterance is sent straight to the agent.
-        // Stop any current spoken reply so the user can interrupt Astral.
+        // Anything transcribed while Astral is speaking is Astral's own voice
+        // leaking back through the speakers — the mic is muted for exactly
+        // that reason, but a result can still land in the gap between the TTS
+        // starting and the guard closing the mic. Never submit it.
+        if (isSpeaking()) return;
+        // Cancel a reply whose audio is still being synthesized — the user has
+        // moved on, they should not hear the previous answer start up now.
         stopSpeaking();
+        if (processing()) {
+          // A turn is still in flight. handleSubmit() would drop this on the
+          // floor while leaving the transcript sitting in the box — which is
+          // exactly what made talk mode feel like plain dictation. Hold it
+          // and send it as soon as the agent is free.
+          setQueuedUtterance(t);
+          return;
+        }
         setValue(t);
         setTimeout(() => handleSubmit(), 0);
       } else {
@@ -93,31 +114,71 @@ const InputBar: Component = () => {
     },
   });
 
-  const GREETING = 'Hola, soy Astral. Puedo buscar en tus servicios, mostrarte noticias, música o videos, y navegar por ti. ¿Qué quieres hacer?';
+  // Flush a queued utterance as soon as the agent finishes its turn.
+  createEffect(() => {
+    if (processing()) return;
+    const queued = queuedUtterance();
+    if (!queued) return;
+    if (!talkMode()) { setQueuedUtterance(null); return; }
+    setQueuedUtterance(null);
+    // The user's follow-up supersedes the answer to the previous turn.
+    stopSpeaking();
+    setValue(queued);
+    setTimeout(() => handleSubmit(), 0);
+  });
+
+  // Surface recognition failures instead of leaving talk mode dead and silent.
+  createEffect(() => {
+    const err = speech.error();
+    if (!err) return;
+    setVoiceNotice(err);
+    // The session is gone; don't leave the button glowing as if it were live.
+    if (talkMode()) setTalkMode(false);
+  });
 
   // Echo guard: while Astral is speaking, pause the mic so it doesn't
   // transcribe its own voice and loop. Resume listening once it finishes,
-  // as long as talk mode is still on.
+  // as long as talk mode is still on. When talk mode goes off the mic must
+  // stop here too — otherwise anything that turns it off outside the toggle
+  // leaves a hot mic feeding the manual-dictation branch of onFinal.
   createEffect(() => {
-    if (!talkMode()) return;
+    if (!talkMode()) {
+      if (speech.isListening()) speech.stop();
+      return;
+    }
     if (isSpeaking()) {
       if (speech.isListening()) speech.stop();
     } else {
-      if (!speech.isListening()) speech.start();
+      // start() is idempotent — it will not open a second recognizer.
+      speech.start();
     }
+  });
+
+  // Language switched mid-conversation: re-open the session so the new BCP-47
+  // tag applies to the very next utterance, no restart required.
+  let appliedLang = language();
+  createEffect(() => {
+    const lang = language();
+    if (lang === appliedLang) return;
+    appliedLang = lang;
+    if (talkMode() && !isSpeaking()) speech.restart();
   });
 
   /** Toggle hands-free talk mode: greets, starts listening, speaks replies. */
   const onTalkToggle = () => {
     if (!speech.isSupported) {
-      console.warn('[astral] Talk mode requires SpeechRecognition support.');
+      setVoiceNotice(
+        'Talk mode needs speech recognition, which this webview does not provide. Typing still works.',
+      );
       return;
     }
     const next = !talkMode();
+    setVoiceNotice(null);
+    setQueuedUtterance(null);
     setTalkMode(next);
     if (next) {
-      speak(GREETING);
-      if (!speech.isListening()) speech.start();
+      speak(voiceGreeting());
+      speech.start();
     } else {
       speech.stop();
       stopSpeaking();
@@ -370,7 +431,17 @@ const InputBar: Component = () => {
 
   async function handleSubmit() {
     const content = value().trim();
-    if (!content || processing()) return;
+    if (!content) return;
+    if (processing()) {
+      // Never silently drop a spoken utterance. In talk mode the user has no
+      // way of knowing the agent was busy — hold it and send it when the turn
+      // ends. Typed input stays in the box, as before.
+      if (talkMode()) {
+        setQueuedUtterance(content);
+        setValue('');
+      }
+      return;
+    }
 
     // If items are selected, send as contextual AI action
     if (selectionStore.count > 0) {
@@ -448,6 +519,59 @@ const InputBar: Component = () => {
         transition: 'all 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
         filter: isActive() ? 'blur(20px)' : 'blur(15px)',
       }} />
+
+      {/* Voice notice — talk mode must never fail silently. Anything that
+          prevents the loop from running (no speech API, denied mic, dead
+          session) is said here, above the pill, with a way to dismiss it. */}
+      <Show when={voiceNotice()}>
+        {(notice) => (
+          <div
+            role="status"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              bottom: 'calc(100% + 10px)',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              "max-width": '560px',
+              display: 'flex',
+              "align-items": 'flex-start',
+              gap: '10px',
+              padding: '10px 12px',
+              "border-radius": '10px',
+              background: 'rgba(239,68,68,0.12)',
+              border: '1px solid rgba(239,68,68,0.35)',
+              color: 'var(--text-primary)',
+              "font-size": 'var(--font-caption)',
+              "line-height": '1.45',
+              "backdrop-filter": 'blur(12px)',
+              "z-index": '1003',
+              cursor: 'default',
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444"
+              stroke-width="2" stroke-linecap="round" style={{ "flex-shrink": '0', "margin-top": '1px' }}>
+              <line x1="1" y1="1" x2="23" y2="23" />
+              <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
+              <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
+              <line x1="12" y1="19" x2="12" y2="22" />
+            </svg>
+            <span style={{ flex: '1' }}>{notice()}</span>
+            <button
+              onClick={() => setVoiceNotice(null)}
+              aria-label="Dismiss"
+              style={{
+                background: 'none', border: 'none', cursor: 'pointer', padding: '0',
+                color: 'var(--text-muted)', display: 'flex', "flex-shrink": '0',
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
+      </Show>
 
       {/* Main input container */}
       <div
@@ -1083,8 +1207,9 @@ const InputBar: Component = () => {
           })()}
         </Show>
 
-        {/* Listening indicator — waveform, always-on while voice capture is active */}
-        <Show when={speech.isListening()}>
+        {/* Voice status — waveform plus what the loop is actually doing, so the
+            user can tell listening from speaking from "held until I'm free". */}
+        <Show when={speech.isListening() || (talkMode() && (isSpeaking() || queuedUtterance()))}>
           <div style={{
             display: 'flex', 'align-items': 'center', gap: '6px',
             'font-size': '11px', color: 'var(--text-secondary)',
@@ -1093,7 +1218,13 @@ const InputBar: Component = () => {
             <span class="voice-waveform">
               <span /><span /><span /><span /><span />
             </span>
-            Listening...
+            {queuedUtterance()
+              ? 'Heard you — waiting'
+              : isSpeaking()
+              ? 'Speaking...'
+              : talkMode()
+              ? 'Listening — talk mode'
+              : 'Listening...'}
           </div>
         </Show>
 
@@ -1129,14 +1260,15 @@ const InputBar: Component = () => {
           <button
             onClick={onTalkToggle}
             aria-label={talkMode() ? 'Turn off talk mode' : 'Turn on talk mode'}
+            aria-pressed={talkMode()}
             title={
               !speech.isSupported
                 ? 'Voice not supported — requires WebKit/Chrome'
                 : speech.error()
                 ? `Voice error: ${speech.error()}`
                 : talkMode()
-                ? 'Talk mode ON — click to stop'
-                : 'Talk to Astral hands-free'
+                ? `Talk mode ON (${speechLang()}) — click to stop`
+                : `Talk to Astral hands-free (${speechLang()})`
             }
             class={talkMode() && (speech.isListening() || isSpeaking()) ? 'mic-listening' : ''}
             style={{
@@ -1145,9 +1277,12 @@ const InputBar: Component = () => {
               background: talkMode() ? 'var(--accent)' : 'transparent',
               color: talkMode() ? '#fff' : (speech.error() ? '#ef4444' : 'var(--text-secondary)'),
               border: talkMode() ? '1px solid var(--accent)' : '1px solid transparent',
-              cursor: speech.isSupported ? 'pointer' : 'not-allowed',
-              opacity: speech.isSupported ? '1' : '0.4',
-              'pointer-events': speech.isSupported ? 'auto' : 'none',
+              cursor: 'pointer',
+              opacity: speech.isSupported ? '1' : '0.45',
+              // Deliberately clickable even when unsupported: `pointer-events:
+              // none` also killed the tooltip, so the one explanation the user
+              // could have gotten never rendered. Now the click explains itself.
+              'pointer-events': 'auto',
               transition: 'all 0.2s ease',
               'flex-shrink': '0',
             }}
