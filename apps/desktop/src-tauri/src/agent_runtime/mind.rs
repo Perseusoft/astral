@@ -210,6 +210,89 @@ const COSMOS_SERVICES: &[(&str, u16)] = &[
     ("flame", 4013), ("atlas", 4014),
 ];
 
+/// Astral's own landing page, which publishes a UADP manifest describing the
+/// product: what Astral is, how UADP works, what Astral can do and where to
+/// download it. It is a separate origin from `UADP_BASE_URL`, so it is probed
+/// by absolute URL rather than through `service_base_url`.
+const ASTRAL_LANDING_URL: &str = "https://astral.perseusoft.tech";
+
+/// External UADP origins probed on every startup so the router has a catalog
+/// entry for them with no user action.
+///
+/// `ASTRAL_LANDING_URL` overrides the landing origin, which is what you want
+/// when running the Astro dev server (`http://localhost:4321`).
+fn bootstrap_origins() -> Vec<String> {
+    let landing = std::env::var("ASTRAL_LANDING_URL")
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ASTRAL_LANDING_URL.to_string());
+
+    vec![landing]
+}
+
+/// Slugify a domain or URL into a registry id, e.g.
+/// `https://astral.perseusoft.tech/` → `astral-perseusoft-tech`.
+///
+/// Derived locally from the hostname, so it is always safe to use as a key.
+fn domain_slug(domain: &str) -> String {
+    domain
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .replace(['.', '/', ':'], "-")
+        .to_lowercase()
+}
+
+/// True if `id` is one of the reference service ids bootstrapped under
+/// `UADP_BASE_URL`. Those names are reserved: an external domain must not be
+/// able to claim them.
+fn is_reserved_service_id(id: &str) -> bool {
+    COSMOS_SERVICES.iter().any(|&(cosmos_id, _)| cosmos_id == id)
+}
+
+/// Resolve the registry id for an externally discovered service.
+///
+/// The manifest's own `service_id` wins when it is usable. That is the correct
+/// reading of the protocol — the id a service publishes is the id agents are
+/// meant to address it by — and it is what makes Astral's landing page
+/// register as `astral` rather than as the `astral-perseusoft-tech` its
+/// hostname would slugify to.
+///
+/// A manifest is remote input, so a declared id is only honoured when it is a
+/// plain ASCII slug and does not squat a reserved reference id: otherwise any
+/// domain could publish `"service_id": "orbit"` and quietly take over every
+/// banking query. Rejected ids fall back to the locally derived hostname slug.
+fn resolve_external_service_id(manifest: &serde_json::Value, fallback_slug: &str) -> String {
+    let declared = manifest
+        .get("service_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+
+    let is_safe_slug = !declared.is_empty()
+        && declared.len() <= 64
+        && declared.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && declared
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+
+    if is_safe_slug && !is_reserved_service_id(&declared) {
+        return declared;
+    }
+
+    if !declared.is_empty() {
+        tracing::debug!(
+            "[discovery] ignoring declared service_id '{}' — registering as '{}'",
+            declared, fallback_slug
+        );
+    }
+
+    fallback_slug.to_string()
+}
+
 /// Returns the base URL for a service. Uses UADP_BASE_URL env if set,
 /// otherwise falls back to localhost:port for local dev.
 fn service_base_url(id: &str, port: u16) -> String {
@@ -652,19 +735,74 @@ impl AstralMind {
             }
         }).collect();
 
-        let results = futures::future::join_all(futs).await;
-        let mut reg = self.registry.write().await;
-        let mut count = 0;
-        for entry in results.into_iter().flatten() {
-            tracing::debug!("[registry] + {} ({}) — {} keywords, {} endpoints",
-                entry.id, entry.category, entry.keywords.len(), entry.endpoints.len());
-            reg.services.insert(entry.id.clone(), entry);
-            count += 1;
+        // Probe the external origins that are not served under UADP_BASE_URL —
+        // today that is Astral's own landing page, which answers "what is
+        // Astral", "how does UADP work" and "download Astral" over UADP.
+        //
+        // Best-effort on purpose: every failure path returns None, so an
+        // unreachable site, a non-200, a body that is not JSON or a manifest
+        // without category/endpoints all just mean "no entry this launch". A
+        // landing page being down is not a reason for the browser not to open.
+        let ext_futs: Vec<_> = bootstrap_origins().into_iter().map(|origin| {
+            let c = self.http.clone();
+            async move {
+                let url = format!("{}/.well-known/uadp.json", origin);
+                let resp = c.get(&url)
+                    .timeout(std::time::Duration::from_secs(5))
+                    .send().await.ok()?;
+                if !resp.status().is_success() {
+                    tracing::debug!("[bootstrap] {} → {}", url, resp.status());
+                    return None;
+                }
+                let manifest: serde_json::Value = resp.json().await.ok()?;
+                if manifest.get("category").is_none() && manifest.get("endpoints").is_none() {
+                    tracing::debug!("[bootstrap] {} → invalid manifest (no category/endpoints)", url);
+                    return None;
+                }
+                let id = resolve_external_service_id(&manifest, &domain_slug(&origin));
+                Some(Self::parse_manifest(&id, &origin, &manifest, ServiceSource::External))
+            }
+        }).collect();
+
+        let (results, ext_results) = futures::future::join(
+            futures::future::join_all(futs),
+            futures::future::join_all(ext_futs),
+        ).await;
+
+        let mut bootstrapped = false;
+        {
+            let mut reg = self.registry.write().await;
+            let mut count = 0;
+            for entry in results.into_iter().flatten() {
+                tracing::debug!("[registry] + {} ({}) — {} keywords, {} endpoints",
+                    entry.id, entry.category, entry.keywords.len(), entry.endpoints.len());
+                reg.services.insert(entry.id.clone(), entry);
+                count += 1;
+            }
+
+            for entry in ext_results.into_iter().flatten() {
+                tracing::debug!("[registry] + {} ({}) via bootstrap {} — {} keywords, {} endpoints",
+                    entry.id, entry.category, entry.base_url, entry.keywords.len(), entry.endpoints.len());
+                // Drop any stale entry for the same origin under a different
+                // id — e.g. an `astral-perseusoft-tech` slug persisted by a
+                // manual `register_domain` before the manifest's `service_id`
+                // was honoured. Two catalog entries for one origin would just
+                // give the router a coin to flip.
+                reg.services.retain(|id, svc| svc.base_url != entry.base_url || *id == entry.id);
+                reg.services.insert(entry.id.clone(), entry);
+                bootstrapped = true;
+            }
+
+            let external_count = reg.services.values().filter(|s| s.source == ServiceSource::External).count();
+            tracing::debug!("[mind] registry: {} cosmos + {} external services", count, external_count);
         }
 
         *self.discovered.write().await = true;
-        let external_count = reg.services.values().filter(|s| s.source == ServiceSource::External).count();
-        tracing::debug!("[mind] registry: {} cosmos + {} external services", count, external_count);
+
+        // Persist so the entry survives a launch where the site is unreachable.
+        if bootstrapped {
+            self.save_registry().await;
+        }
     }
 
     /// Probe a domain and register it if it has a valid UADP manifest.
@@ -695,9 +833,10 @@ impl AstralMind {
             }
         };
 
-        // Register the service
-        let id = domain.replace("https://", "").replace("http://", "")
-            .trim_end_matches('/').replace(['.', '/'], "-");
+        // Register the service under the id its manifest declares, falling
+        // back to the hostname slug. Same rule as the startup bootstrap, so a
+        // domain gets the same id however it was discovered.
+        let id = resolve_external_service_id(&manifest, &domain_slug(domain));
         let entry = Self::parse_manifest(&id, &base_url, &manifest, ServiceSource::External);
 
         tracing::debug!("[discovery] ✓ registered {} as '{}' ({}) — {} endpoints",
@@ -725,6 +864,37 @@ impl AstralMind {
     /// parse, and drop every turn into `fallback_plan`. The user's reply
     /// language is applied to the prose prompts instead — see
     /// `agent_runtime::language`.
+    /// The static half of the routing prompt: the JSON contract plus the
+    /// routing rules. Split out of the `format!` so the rules can be asserted
+    /// on in tests without an LLM call — the service catalog, history and user
+    /// message are the only interpolated parts.
+    ///
+    /// Not a format string: braces here are literal.
+    const ROUTING_RULES: &'static str = "\
+        Reply ONLY with JSON, no markdown:\n\
+        {\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}\n\n\
+        Rules:\n\
+        - \"query\" = ONLY the topic/subject, lowercase. NEVER include format/content-type words — these name WHAT KIND of content, not a topic: videos, articles, music, photos, posts, news, emails, tweets, tweet, messages, chats, shop, shopping, store, products, deals, feed, playlist, playlists, transactions, balance, rides, orders, food, calendar, inbox.\n\
+        - If the user names a content-type word but NO actual subject/entity after it (e.g. 'tweets', 'shop', 'my feed', 'news'), that is a BROWSE request, not a search — ALWAYS use query:'latest'. Only use a real query when a SPECIFIC topic/person/product/artist/place is named.\n\
+        - Examples: 'quiero ver videos de macbook pro' → query:'macbook pro' | 'show me news about AI' → query:'AI' | 'busca canciones de bad bunny' → query:'bad bunny'\n\
+        - More browse examples (no specific subject named → query:'latest'): 'que tal tweets' → nova, query:'latest' | 'quiero leer tweets' → nova, query:'latest' | 'y shop' / 'quiero ir de shopping' → market, query:'latest' | 'tweets y shop' → nova+market, query:'latest'.\n\
+        - Pick 1-3 services. The service type already handles the format (stream=video, herald=news, lyra=music).\n\
+        - conversation=true ONLY for greetings ('hi','hello','hola','buenas'), thanks, and pure small talk ('how are you','qué tal','cómo estás') — a message with no answerable question in it.\n\
+        - Questions ABOUT Astral itself, about UADP, about what Astral can do, or about downloading/installing it are NOT conversation. Astral publishes those answers as a UADP service — route them to the 'astral' service instead of answering from your own knowledge.\n\
+        - Astral examples: 'what is Astral' / '¿qué es Astral?' → astral, query:'latest' | 'how does Astral work' / 'cómo funciona UADP' → astral, query:'uadp' | 'what can Astral do' / 'qué puede hacer Astral' → astral, query:'latest' | 'download Astral' / 'descargar Astral' → astral, query:'download'.\n\
+        - IMPORTANT: If the user mentions ANY service data (chat, messages, emails, videos, music, balance, etc.), it is NOT conversation — route to the service.\n\
+        - 'I want to chat with family' → echo, query:'family'. 'Show me my messages' → echo, query:'latest'. 'Check my balance' → orbit, query:'latest'.\n\
+        - 'See my calendar' → atlas, query:'latest'. 'Show me my inbox' → beacon, query:'latest'. 'My bank account' → orbit, query:'latest'.\n\
+        - 'Analyze my spending' → orbit, query:'latest'. 'Financial summary' → orbit, query:'latest'. 'Recent transactions' → orbit, query:'latest'.\n\
+        - 'My credit cards' → zinc, query:'latest'. 'Compare my cards' → zinc, query:'latest'. 'My rides' → compass, query:'latest'. 'Order food' → flame, query:'latest'.\n\
+        - The user HAS accounts on ALL services. NEVER say 'I don't have access' or 'no data'. Always route to the service.\n\
+        - CRITICAL: When the user wants to BROWSE/VIEW/ANALYZE a service (calendar, inbox, balance, spending, feed, playlist, transactions, tweets, shop) without naming a specific item/person/topic, ALWAYS use query:'latest'.\n\
+        - When multiple services are picked (e.g. 'tweets y shop'), the SAME query string is sent to all of them — so if EITHER side lacks a specific subject, use query:'latest' for the whole request rather than a word that only makes sense for one service.\n\
+        - Fix typos. Translate search terms to English if the service is English-only.\n\
+        - HISTORY IS FOR EXPLICIT CONTINUATIONS ONLY. Only reuse a topic/query from a previous message when the CURRENT message clearly refers back to it — 'more of that', 'anything else about it', 'and X too', a bare pronoun ('it', 'that'), or a direct follow-up question about the same named thing.\n\
+        - The new message is its OWN request by default. A new generic browse word ('read', 'news', 'show me', 'what do you have', 'more') with NO topic named is a FRESH browse — use query:'latest', even if the previous turn searched for something specific. Do NOT keep re-searching yesterday's topic just because it's the most recent thing in history.\n\
+        - Example: history says previous message searched 'oil news' with 0 results, then user just says 'read' → treat as a brand-new generic request: query:'latest', NOT 'oil'.";
+
     async fn ask_llm_for_plan(&self, user_input: &str) -> LlmPlan {
 
         // Build service catalog from discovered manifests
@@ -763,29 +933,8 @@ impl AstralMind {
         };
 
         let prompt = format!(
-            "Available UADP services:\n{}\n{}\nUser message: \"{}\"\n\n\
-             Reply ONLY with JSON, no markdown:\n\
-             {{\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}}\n\n\
-             Rules:\n\
-             - \"query\" = ONLY the topic/subject, lowercase. NEVER include format/content-type words — these name WHAT KIND of content, not a topic: videos, articles, music, photos, posts, news, emails, tweets, tweet, messages, chats, shop, shopping, store, products, deals, feed, playlist, playlists, transactions, balance, rides, orders, food, calendar, inbox.\n\
-             - If the user names a content-type word but NO actual subject/entity after it (e.g. 'tweets', 'shop', 'my feed', 'news'), that is a BROWSE request, not a search — ALWAYS use query:'latest'. Only use a real query when a SPECIFIC topic/person/product/artist/place is named.\n\
-             - Examples: 'quiero ver videos de macbook pro' → query:'macbook pro' | 'show me news about AI' → query:'AI' | 'busca canciones de bad bunny' → query:'bad bunny'\n\
-             - More browse examples (no specific subject named → query:'latest'): 'que tal tweets' → nova, query:'latest' | 'quiero leer tweets' → nova, query:'latest' | 'y shop' / 'quiero ir de shopping' → market, query:'latest' | 'tweets y shop' → nova+market, query:'latest'.\n\
-             - Pick 1-3 services. The service type already handles the format (stream=video, herald=news, lyra=music).\n\
-             - conversation=true ONLY for greetings ('hi','hello','hola'), small talk, or questions about Astral itself.\n\
-             - IMPORTANT: If the user mentions ANY service data (chat, messages, emails, videos, music, balance, etc.), it is NOT conversation — route to the service.\n\
-             - 'I want to chat with family' → echo, query:'family'. 'Show me my messages' → echo, query:'latest'. 'Check my balance' → orbit, query:'latest'.\n\
-             - 'See my calendar' → atlas, query:'latest'. 'Show me my inbox' → beacon, query:'latest'. 'My bank account' → orbit, query:'latest'.\n\
-             - 'Analyze my spending' → orbit, query:'latest'. 'Financial summary' → orbit, query:'latest'. 'Recent transactions' → orbit, query:'latest'.\n\
-             - 'My credit cards' → zinc, query:'latest'. 'Compare my cards' → zinc, query:'latest'. 'My rides' → compass, query:'latest'. 'Order food' → flame, query:'latest'.\n\
-             - The user HAS accounts on ALL services. NEVER say 'I don't have access' or 'no data'. Always route to the service.\n\
-             - CRITICAL: When the user wants to BROWSE/VIEW/ANALYZE a service (calendar, inbox, balance, spending, feed, playlist, transactions, tweets, shop) without naming a specific item/person/topic, ALWAYS use query:'latest'.\n\
-             - When multiple services are picked (e.g. 'tweets y shop'), the SAME query string is sent to all of them — so if EITHER side lacks a specific subject, use query:'latest' for the whole request rather than a word that only makes sense for one service.\n\
-             - Fix typos. Translate search terms to English if the service is English-only.\n\
-             - HISTORY IS FOR EXPLICIT CONTINUATIONS ONLY. Only reuse a topic/query from a previous message when the CURRENT message clearly refers back to it — 'more of that', 'anything else about it', 'and X too', a bare pronoun ('it', 'that'), or a direct follow-up question about the same named thing.\n\
-             - The new message is its OWN request by default. A new generic browse word ('read', 'news', 'show me', 'what do you have', 'more') with NO topic named is a FRESH browse — use query:'latest', even if the previous turn searched for something specific. Do NOT keep re-searching yesterday's topic just because it's the most recent thing in history.\n\
-             - Example: history says previous message searched 'oil news' with 0 results, then user just says 'read' → treat as a brand-new generic request: query:'latest', NOT 'oil'.",
-            catalog, history_block, user_input
+            "Available UADP services:\n{}\n{}\nUser message: \"{}\"\n\n{}",
+            catalog, history_block, user_input, Self::ROUTING_RULES
         );
 
         // Fixed reliable model for routing — independent of the user's chosen
@@ -2107,6 +2256,137 @@ impl AstralMind {
     pub async fn model(&self) -> String {
         self.model_override.read().await.clone()
             .unwrap_or_else(|| "gateway".to_string())
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    fn manifest_with_id(service_id: &str) -> serde_json::Value {
+        serde_json::json!({ "service_id": service_id, "category": "uadp:informational" })
+    }
+
+    #[test]
+    fn domain_slug_strips_scheme_and_punctuation() {
+        assert_eq!(domain_slug("https://astral.perseusoft.tech/"), "astral-perseusoft-tech");
+        assert_eq!(domain_slug("astral.perseusoft.tech"), "astral-perseusoft-tech");
+        assert_eq!(domain_slug("http://localhost:4321"), "localhost-4321");
+    }
+
+    #[test]
+    fn the_manifests_own_service_id_wins() {
+        // This is the case the landing page depends on: the manifest declares
+        // `astral`, which is what the router must address it by — not the
+        // `astral-perseusoft-tech` its hostname slugifies to.
+        let manifest = manifest_with_id("astral");
+        assert_eq!(
+            resolve_external_service_id(&manifest, "astral-perseusoft-tech"),
+            "astral"
+        );
+    }
+
+    #[test]
+    fn declared_service_id_is_normalised() {
+        assert_eq!(resolve_external_service_id(&manifest_with_id("  Astral  "), "slug"), "astral");
+        assert_eq!(resolve_external_service_id(&manifest_with_id("my_svc-2"), "slug"), "my_svc-2");
+    }
+
+    #[test]
+    fn falls_back_to_the_slug_when_no_id_is_declared() {
+        let manifest = serde_json::json!({ "category": "uadp:informational" });
+        assert_eq!(resolve_external_service_id(&manifest, "example-com"), "example-com");
+
+        assert_eq!(resolve_external_service_id(&manifest_with_id(""), "example-com"), "example-com");
+        assert_eq!(resolve_external_service_id(&manifest_with_id("   "), "example-com"), "example-com");
+    }
+
+    #[test]
+    fn an_external_manifest_cannot_squat_a_reference_service_id() {
+        // Otherwise any domain could publish "service_id": "orbit" and take
+        // over every banking query.
+        for &(reserved, _) in COSMOS_SERVICES {
+            assert_eq!(
+                resolve_external_service_id(&manifest_with_id(reserved), "evil-com"),
+                "evil-com",
+                "'{reserved}' must stay reserved"
+            );
+        }
+        // Case-insensitively, too.
+        assert_eq!(resolve_external_service_id(&manifest_with_id("ORBIT"), "evil-com"), "evil-com");
+    }
+
+    #[test]
+    fn unsafe_declared_ids_are_rejected() {
+        // A registry id is used as a map key and printed into the LLM catalog;
+        // it must not carry paths, whitespace, control characters or novels.
+        for bad in ["../etc/passwd", "a/b", "has space", "emoji-🚀", "-leading-dash", "uadp:post"] {
+            assert_eq!(
+                resolve_external_service_id(&manifest_with_id(bad), "example-com"),
+                "example-com",
+                "'{bad}' must be rejected"
+            );
+        }
+        let too_long = "a".repeat(65);
+        assert_eq!(resolve_external_service_id(&manifest_with_id(&too_long), "example-com"), "example-com");
+    }
+
+    #[test]
+    fn a_non_string_service_id_is_ignored() {
+        let manifest = serde_json::json!({ "service_id": 42, "category": "x" });
+        assert_eq!(resolve_external_service_id(&manifest, "example-com"), "example-com");
+    }
+
+    #[test]
+    fn the_landing_origin_is_bootstrapped_and_overridable() {
+        std::env::remove_var("ASTRAL_LANDING_URL");
+        assert_eq!(bootstrap_origins(), vec![ASTRAL_LANDING_URL.to_string()]);
+
+        std::env::set_var("ASTRAL_LANDING_URL", "http://localhost:4321/");
+        assert_eq!(bootstrap_origins(), vec!["http://localhost:4321".to_string()]);
+
+        // Blank must not produce an empty origin to probe.
+        std::env::set_var("ASTRAL_LANDING_URL", "   ");
+        assert_eq!(bootstrap_origins(), vec![ASTRAL_LANDING_URL.to_string()]);
+
+        std::env::remove_var("ASTRAL_LANDING_URL");
+    }
+}
+
+#[cfg(test)]
+mod routing_prompt_tests {
+    use super::*;
+
+    /// The landing service only gets reached if the router prompt stops
+    /// classifying "what is Astral" as small talk. Guard the rule's substance
+    /// so a future prompt edit cannot silently send these questions back to
+    /// the model's own memory.
+    #[test]
+    fn the_router_prompt_sends_astral_questions_to_the_astral_service() {
+        let prompt = AstralMind::ROUTING_RULES;
+
+        assert!(prompt.contains("'astral' service"), "must name the astral service");
+        assert!(prompt.contains("what is Astral"));
+        assert!(prompt.contains("¿qué es Astral?"), "Spanish must route too");
+        assert!(prompt.contains("descargar Astral"));
+
+        // Greetings and small talk stay conversational.
+        assert!(prompt.contains("conversation=true ONLY for greetings"));
+        assert!(prompt.contains("small talk"));
+
+        // The old rule must be gone.
+        assert!(
+            !prompt.contains("or questions about Astral itself"),
+            "the rule that routed Astral questions to chat must be gone"
+        );
+    }
+
+    /// The reply is parsed with `serde_json::from_str` against English keys —
+    /// the example in the prompt must keep declaring exactly those.
+    #[test]
+    fn the_json_contract_is_unchanged() {
+        let prompt = AstralMind::ROUTING_RULES;
+        assert!(prompt.contains("{\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}"));
     }
 }
 

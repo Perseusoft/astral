@@ -118,8 +118,14 @@ function createDataStore() {
 
     const renderHints: RenderHints = hints || {};
 
-    // Find existing panel for this service — replace items (don't accumulate duplicates)
-    const existing = state.panels.find(p => p.serviceId === serviceId);
+    // Find existing DATA panel for this service — replace items (don't accumulate duplicates).
+    // Only data panels are reusable: synthesis, note-editor, webview and browser
+    // panels all carry serviceId 'astral', which is now also the registry id of
+    // Astral's own landing service. Without the kind check, fetching from that
+    // service would dump its items into whatever note or summary happened to be open.
+    const existing = state.panels.find(
+      p => p.serviceId === serviceId && (!p.kind || p.kind === 'data'),
+    );
     if (existing) {
       const newDataIds = new Set(items.map(i => (i.data as any).id || i.id));
       const kept = existing.items.filter(old => !newDataIds.has((old.data as any).id || old.id));
