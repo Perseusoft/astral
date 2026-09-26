@@ -1,0 +1,82 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. Titles and bodies are the landing page's own (Features.astro).",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "total": 6,
+  "items": [
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "feat_agent_driven",
+      "ts": 1790380800,
+      "label": "Agent-Driven",
+      "title": "Agent-Driven",
+      "body": "No tabs, no URLs. Tell your AI agent what you need and it fetches, filters, and presents your data across all connected services.",
+      "ext": {
+        "astral": { "section": "features", "order": 0, "accent": "#FFB84D", "icon": "sparkles" }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "feat_uadp_protocol",
+      "ts": 1790380800,
+      "label": "UADP Protocol",
+      "title": "UADP Protocol",
+      "body": "Universal Agentic Data Protocol — structured JSON instead of HTML scraping. Services expose data via standardized manifests that agents discover automatically.",
+      "url": "https://github.com/joseespana/uadp-protocol",
+      "ext": {
+        "astral": { "section": "features", "order": 1, "accent": "#00C9DB", "icon": "link", "url_label": "View on GitHub →" }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "feat_passkey_security",
+      "ts": 1790380800,
+      "label": "Passkey Security",
+      "title": "Passkey Security",
+      "body": "Your private keys never leave your device. WebAuthn passkeys backed by Secure Enclave, TPM, or StrongBox provide zero-password authentication.",
+      "ext": {
+        "astral": { "section": "features", "order": 2, "accent": "#FF7A3D", "icon": "fingerprint" }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "feat_14_services",
+      "ts": 1790380800,
+      "label": "14 UADP Services",
+      "title": "14 UADP Services",
+      "body": "Social feeds, banking, commerce, streaming, news, messaging, music, maps, food delivery, email — all accessible through a single conversational interface.",
+      "ext": {
+        "astral": { "section": "features", "order": 3, "accent": "#00C9DB", "icon": "globe-alt" }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "feat_customizable_ui",
+      "ts": 1790380800,
+      "label": "Customizable UI",
+      "title": "Customizable UI",
+      "body": "ComponentConfig is serializable JSON. Customize your entire layout by voice, sync across devices, and let the agent arrange your panels.",
+      "ext": {
+        "astral": { "section": "features", "order": 4, "accent": "#FFB84D", "icon": "feather" }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "feat_cross_platform",
+      "ts": 1790380800,
+      "label": "Cross-Platform",
+      "title": "Cross-Platform",
+      "body": "Built with Tauri 2 — runs natively on macOS, Windows, Linux, Android, and iOS. Same codebase, same experience everywhere.",
+      "ext": {
+        "astral": { "section": "features", "order": 5, "accent": "#FF7A3D", "icon": "devices" }
+      }
+    }
+  ]
+}

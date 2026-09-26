@@ -1,0 +1,146 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. It deliberately embeds NO version and NO installer URL: the landing page itself (Download.tsx) reads https://downloads.perseusoft.tech/astral-releases/latest.json at runtime, and so must any consumer of these objects — see release_manifest and ext.astral.resolve. Platform labels, formats, asset keys and install hints are the landing page's own (Download.tsx, Download.astro).",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "total": 5,
+  "release_manifest": {
+    "url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+    "shape": { "version": "string", "date": "ISO-8601 string (optional)", "notes": "string (optional)", "base_url": "string", "assets": "{ asset_key: file_name }" },
+    "installer_url": "{base_url}/{assets[ext.astral.resolve.asset_key]}"
+  },
+  "items": [
+    {
+      "uadp_type": "uadp:download",
+      "uadp_version": "1.0",
+      "id": "dl_macos_arm",
+      "ts": 1790380800,
+      "label": "Astral for macOS · Apple Silicon (.dmg)",
+      "name": "macOS · Apple Silicon",
+      "platform": "macos",
+      "arch": "aarch64",
+      "format": "dmg",
+      "ext": {
+        "astral": {
+          "section": "downloads",
+          "order": 0,
+          "accent": "#FF7A3D",
+          "icon": "download",
+          "resolve": {
+            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "asset_key": "macos_arm",
+            "url": "{base_url}/{assets.macos_arm}"
+          },
+          "unsigned": true,
+          "os_warning": "gatekeeper",
+          "install_hint": "sudo xattr -cr /Applications/Astral.app"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:download",
+      "uadp_version": "1.0",
+      "id": "dl_macos_intel",
+      "ts": 1790380800,
+      "label": "Astral for macOS · Intel (.dmg)",
+      "name": "macOS · Intel",
+      "platform": "macos",
+      "arch": "x86_64",
+      "format": "dmg",
+      "ext": {
+        "astral": {
+          "section": "downloads",
+          "order": 1,
+          "accent": "#FF7A3D",
+          "icon": "download",
+          "resolve": {
+            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "asset_key": "macos_intel",
+            "url": "{base_url}/{assets.macos_intel}"
+          },
+          "unsigned": true,
+          "os_warning": "gatekeeper",
+          "install_hint": "sudo xattr -cr /Applications/Astral.app"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:download",
+      "uadp_version": "1.0",
+      "id": "dl_windows",
+      "ts": 1790380800,
+      "label": "Astral for Windows 10/11 (.msi)",
+      "name": "Windows 10/11",
+      "platform": "windows",
+      "format": "msi",
+      "ext": {
+        "astral": {
+          "section": "downloads",
+          "order": 2,
+          "accent": "#00C9DB",
+          "icon": "download",
+          "resolve": {
+            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "asset_key": "windows",
+            "url": "{base_url}/{assets.windows}"
+          },
+          "unsigned": true,
+          "os_warning": "smartscreen",
+          "install_hint": "When SmartScreen says \"Windows protected your PC\", click More info → Run anyway."
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:download",
+      "uadp_version": "1.0",
+      "id": "dl_linux_appimage",
+      "ts": 1790380800,
+      "label": "Astral for Linux · AppImage",
+      "name": "Linux · AppImage",
+      "platform": "linux",
+      "format": "AppImage",
+      "ext": {
+        "astral": {
+          "section": "downloads",
+          "order": 3,
+          "accent": "#FFB84D",
+          "icon": "download",
+          "resolve": {
+            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "asset_key": "linux_appimage",
+            "url": "{base_url}/{assets.linux_appimage}"
+          },
+          "unsigned": true,
+          "os_warning": "none",
+          "install_hint": "chmod +x Astral_*.AppImage && ./Astral_*.AppImage"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:download",
+      "uadp_version": "1.0",
+      "id": "dl_linux_deb",
+      "ts": 1790380800,
+      "label": "Astral for Linux · Debian/Ubuntu (.deb)",
+      "name": "Linux · Debian/Ubuntu",
+      "platform": "linux",
+      "format": "deb",
+      "ext": {
+        "astral": {
+          "section": "downloads",
+          "order": 4,
+          "accent": "#FFB84D",
+          "icon": "download",
+          "resolve": {
+            "manifest_url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
+            "asset_key": "linux_deb",
+            "url": "{base_url}/{assets.linux_deb}"
+          },
+          "unsigned": true,
+          "os_warning": "none",
+          "install_hint": "sudo dpkg -i Astral_*.deb"
+        }
+      }
+    }
+  ]
+}

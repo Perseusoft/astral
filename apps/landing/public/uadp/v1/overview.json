@@ -1,0 +1,41 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. Copy is the landing page's own (Hero.astro); nothing here is generated at request time.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "total": 1,
+  "items": [
+    {
+      "uadp_type": "uadp:knowledge_panel",
+      "uadp_version": "1.0",
+      "id": "astral_overview",
+      "ts": 1790380800,
+      "label": "ASTRAL : The Agentic Browser",
+      "entity": "Astral",
+      "type": "product",
+      "description": "Astral replaces traditional web browsing with intelligent agents that access your data through UADP (Universal Agentic Data Protocol). No more tabs, no more forms — just tell your agent what you need.",
+      "facts": [
+        { "label": "Tagline", "value": "Your AI window to the digital world" },
+        { "label": "Status", "value": "Pre-alpha · Concept Preview" },
+        { "label": "Protocol", "value": "UADP (Universal Agentic Data Protocol)" },
+        { "label": "Built with", "value": "Tauri 2" },
+        { "label": "Downloads", "value": "macOS · Windows · Linux" },
+        { "label": "Reference services", "value": "14 UADP services" }
+      ],
+      "image_url": "https://astral.perseusoft.tech/logo-icon.svg",
+      "source_url": "https://astral.perseusoft.tech",
+      "ext": {
+        "astral": {
+          "section": "overview",
+          "order": 0,
+          "accent": "#FF7A3D",
+          "icon": "sparkles",
+          "tagline": "Your AI window to the digital world",
+          "status": "pre-alpha",
+          "playground_url": "https://astral.perseusoft.tech/playground",
+          "protocol_repo": "https://github.com/joseespana/uadp-protocol"
+        }
+      }
+    }
+  ]
+}

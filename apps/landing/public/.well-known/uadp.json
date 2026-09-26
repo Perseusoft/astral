@@ -1,0 +1,406 @@
+{
+  "$comment": "Astral's own landing page as a UADP service. The landing is a static Astro site served by nginx, so every endpoint below is a JSON file on disk (apps/landing/public/uadp/v1/*.json, plus /uadp/v1/page.json assembled at build time). There is no backend, no auth and no server-side filtering: /uadp/v1/search returns the full page for any q and the agent filters client-side. That is legitimate UADP — a manifest plus UADP+JSON responses — and it is stated here rather than pretended otherwise.",
+
+  "service_id": "astral",
+  "service_name": "Astral",
+  "uadp_version": "1.0",
+  "provider": {
+    "name": "PerseuSoft",
+    "domain": "astral.perseusoft.tech",
+    "logo_url": "https://astral.perseusoft.tech/logo-icon.svg"
+  },
+  "category": "uadp:informational",
+  "base_url": "https://astral.perseusoft.tech",
+
+  "schema_types": [
+    "uadp:knowledge_panel",
+    "uadp:flow_step",
+    "uadp:feature",
+    "uadp:content_section",
+    "uadp:download"
+  ],
+  "actions": ["feed.latest", "feed.category", "feed.search"],
+
+  "endpoints": [
+    {
+      "path": "/uadp/v1/page",
+      "method": "GET",
+      "description": "The whole landing page as one UADP+JSON feed: product overview, how-it-works flow, features, protocol notes and downloads. Items carry ext.astral.section and ext.astral.order for grouping.",
+      "auth_required": false,
+      "returns": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"]
+    },
+    {
+      "path": "/uadp/v1/overview",
+      "method": "GET",
+      "description": "What Astral is — one uadp:knowledge_panel with headline, value proposition and facts.",
+      "auth_required": false,
+      "returns": ["uadp:knowledge_panel"]
+    },
+    {
+      "path": "/uadp/v1/flow",
+      "method": "GET",
+      "description": "How Astral works — five ordered uadp:flow_step objects (Ask, Mind, UADP, Auth, Render).",
+      "auth_required": false,
+      "returns": ["uadp:flow_step"]
+    },
+    {
+      "path": "/uadp/v1/features",
+      "method": "GET",
+      "description": "What Astral can do — six uadp:feature objects.",
+      "auth_required": false,
+      "returns": ["uadp:feature"]
+    },
+    {
+      "path": "/uadp/v1/protocol",
+      "method": "GET",
+      "description": "What UADP is and how Astral uses it — three uadp:content_section objects.",
+      "auth_required": false,
+      "returns": ["uadp:content_section"]
+    },
+    {
+      "path": "/uadp/v1/downloads",
+      "method": "GET",
+      "description": "Desktop downloads — five uadp:download objects. Version and file URLs are NOT embedded: resolve them from the release manifest declared in ext.astral.resolve.",
+      "auth_required": false,
+      "returns": ["uadp:download"]
+    },
+    {
+      "path": "/uadp/v1/search",
+      "method": "GET",
+      "description": "Static search: returns the same feed as /uadp/v1/page for any value of q. Filter client-side.",
+      "auth_required": false,
+      "params": [{ "name": "q", "type": "string", "required": false }],
+      "returns": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"]
+    }
+  ],
+
+  "auth": {
+    "type": "none",
+    "note": "Public, read-only service. No token is required; an Authorization header, if sent, is ignored."
+  },
+
+  "ai_hints": {
+    "hints_version": "1.0.0",
+    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, or how to download Astral — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
+    "language": "en",
+    "locale_notes": "All content is English copy from the landing page. Reply in the user's language, but quote labels, commands and paths verbatim.",
+
+    "versioning": {
+      "hints_version": "1.0.0",
+      "last_updated": 1790380800,
+      "changelog": "Initial manifest: landing page content as five UADP types with ext.astral extensions."
+    },
+
+    "rendering": {
+      "layout": "article_reader",
+      "accent": "#FF7A3D",
+      "date_format": "absolute",
+      "number_format": "full",
+
+      "card": {
+        "title": "$.title || $.entity || $.heading || $.name || $.label",
+        "subtitle": "$.stage || $.platform || $.type",
+        "body": "$.body || $.description || $.body_md",
+        "image": "$.image_url",
+        "badge": "$.ext.astral.section",
+        "color_field": "$.ext.astral.accent",
+        "meta": [
+          { "field": "$.step", "show_when": "$.step != null" },
+          { "field": "$.format", "show_when": "$.format != null", "badge": true },
+          { "field": "$.ext.astral.unsigned", "show_when": "$.ext.astral.unsigned == true", "badge": true, "style": "warning" }
+        ]
+      },
+
+      "detail": {
+        "body": "$.body_md || $.body || $.description",
+        "media": "$.image_url",
+        "media_type": "image",
+        "fields": [
+          { "label": "Section", "value": "$.ext.astral.section" },
+          { "label": "Link", "value": "$.source_url || $.url" },
+          { "label": "Updated", "value": "$.ts | date_abs" }
+        ]
+      },
+
+      "fragments": {
+        "header": {
+          "type": "product_hero",
+          "card": { "title": "$.entity", "subtitle": "$.label", "body": "$.description", "image": "$.image_url" },
+          "collapsible": false
+        },
+        "main": {
+          "type": "section_stack",
+          "card": {
+            "title": "$.title || $.heading || $.label",
+            "subtitle": "$.stage",
+            "body": "$.body || $.body_md",
+            "color_field": "$.ext.astral.accent"
+          }
+        },
+        "sidebar": {
+          "type": "protocol_notes",
+          "card": { "title": "$.heading", "body": "$.body_md" },
+          "collapsible": true,
+          "default_collapsed": false
+        },
+        "footer": {
+          "type": "download_list",
+          "card": { "title": "$.name", "subtitle": "$.platform", "badge": "$.format" }
+        },
+        "ai_can_rearrange": true,
+        "ai_can_hide_fragments": true
+      },
+
+      "config": {
+        "$comment": "Layout-specific configuration (UADP_Flexibility §2.3.5). The four fragment slots above are the spec's fixed vocabulary; `sections` is the precise per-type contract for this service. Group the feed by ext.astral.section, render each section with the presentation named here, in this order, sorting items by ext.astral.order.",
+        "group_by": "$.ext.astral.section",
+        "sort": "$.ext.astral.order asc",
+        "sections": [
+          {
+            "id": "overview",
+            "uadp_type": "uadp:knowledge_panel",
+            "slot": "header",
+            "presentation": "hero",
+            "fields": { "headline": "$.label", "title": "$.entity", "tagline": "$.ext.astral.tagline", "body": "$.description", "image": "$.image_url", "facts": "$.facts", "link": "$.source_url" },
+            "focus_when": "user asks what Astral is / qué es Astral"
+          },
+          {
+            "id": "how_it_works",
+            "uadp_type": "uadp:flow_step",
+            "slot": "main",
+            "presentation": "stepper",
+            "direction": "horizontal",
+            "fields": { "index": "$.step", "eyebrow": "$.stage", "title": "$.title", "body": "$.body", "accent": "$.ext.astral.accent", "icon": "$.ext.astral.icon", "next": "$.next_id" },
+            "focus_when": "user asks how Astral or UADP works / cómo funciona"
+          },
+          {
+            "id": "features",
+            "uadp_type": "uadp:feature",
+            "slot": "main",
+            "presentation": "grid",
+            "columns": 3,
+            "fields": { "title": "$.title", "body": "$.body", "accent": "$.ext.astral.accent", "icon": "$.ext.astral.icon", "link": "$.url" },
+            "focus_when": "user asks what Astral can do / qué puede hacer"
+          },
+          {
+            "id": "protocol",
+            "uadp_type": "uadp:content_section",
+            "slot": "sidebar",
+            "presentation": "prose",
+            "fields": { "heading": "$.heading", "body_md": "$.body_md", "level": "$.level" },
+            "focus_when": "user asks what UADP is / qué es UADP"
+          },
+          {
+            "id": "downloads",
+            "uadp_type": "uadp:download",
+            "slot": "footer",
+            "presentation": "download_list",
+            "highlight": "the item whose platform and arch match the user's device",
+            "fields": { "name": "$.name", "platform": "$.platform", "arch": "$.arch", "format": "$.format", "resolve": "$.ext.astral.resolve", "unsigned": "$.ext.astral.unsigned", "install_hint": "$.ext.astral.install_hint" },
+            "focus_when": "user wants to download or install Astral / descargar Astral"
+          }
+        ]
+      },
+
+      "composable_views": [
+        {
+          "id": "downloads_table",
+          "layout": "table",
+          "fields": ["name", "platform", "arch", "format"],
+          "activate_when": "user wants to see or compare every download option"
+        },
+        {
+          "id": "elevator_pitch",
+          "layout": "card_single",
+          "ai_generated": true,
+          "activate_when": "user asks for Astral in one sentence or a short summary"
+        }
+      ],
+
+      "actions": [
+        { "id": "downloads.show", "label": "Download Astral", "icon": "download", "endpoint": "/uadp/v1/downloads", "method": "GET" }
+      ],
+
+      "ai_render_hints": {
+        "context_rules": [
+          { "when": "user_query contains 'download'", "suggest": "downloads_table", "reason": "The user wants installers, not the pitch." }
+        ],
+        "smart_grouping": {
+          "enabled": true,
+          "group_by": ["$.ext.astral.section"],
+          "sort_within_group": "$.ext.astral.order asc"
+        },
+        "ai_summary_position": "before_list",
+        "allow_ai_reorder": false,
+        "allow_ai_filter": true
+      },
+
+      "empty_state": {
+        "icon": "sparkles",
+        "message": "Nothing to show — the landing page feed is empty.",
+        "action": "Open https://astral.perseusoft.tech"
+      }
+    },
+
+    "render_components": {
+      "uadp:knowledge_panel": "Hero. Headline from label, entity as the big title, description as the paragraph, facts as a compact label/value list, image_url as the logo, source_url as the link.",
+      "uadp:flow_step": "One stage in a five-step horizontal stepper (vertical on narrow viewports), ordered by step. Show stage as a small uppercase eyebrow tinted with ext.astral.accent, title in bold, body in monospace. Draw a connector to next_id.",
+      "uadp:feature": "One tile in a three-column grid: title, body, an icon named by ext.astral.icon tinted with ext.astral.accent. If url is present, render it as a small outbound link.",
+      "uadp:content_section": "Prose. heading as the section title (level 1 is larger than level 2), body_md rendered as Markdown; inline code stays monospace.",
+      "uadp:download": "One row per installer: name, platform/arch badge, format badge. Do NOT print a version or file URL from the object — resolve both from ext.astral.resolve (fetch manifest_url, read version, then base_url + '/' + assets[asset_key]). When ext.astral.unsigned is true, show the install_hint beneath the row."
+    },
+
+    "key_concepts": {
+      "ext.astral.section": "Which landing-page section the object belongs to: overview | how_it_works | features | protocol | downloads. Use it to group the mixed /uadp/v1/page feed.",
+      "ext.astral.order": "Zero-based position inside its section. Sort ascending; never reorder flow steps.",
+      "ext.astral.accent": "Hex colour the landing page uses for this item. Use it as the tint for icons, eyebrows and connectors.",
+      "ext.astral.icon": "Name of the glyph the landing page shows for this item (speech, brain, globe, key, panels, sparkles, link, fingerprint, globe-alt, feather, devices).",
+      "ext.astral.services": "On the Mind flow step: ids of the UADP reference services matched in the example (orbit = bank, nova = social).",
+      "ext.astral.subsystem": "On flow steps: the Astral crate or package that performs the stage (agent_runtime::mind, uadp-client, identity-broker, uadp-renderer).",
+      "ext.astral.resolve": "On downloads: { manifest_url, asset_key, url }. Fetch manifest_url (a JSON release manifest with version, date, base_url, assets{}), then the installer URL is base_url + '/' + assets[asset_key]. The object deliberately carries no version so that it can never advertise a stale one.",
+      "ext.astral.unsigned": "On downloads: true means the build ships without an Apple or Microsoft code-signing certificate; the OS will warn on first open.",
+      "ext.astral.os_warning": "On downloads: which OS warning the user will see — gatekeeper (macOS), smartscreen (Windows) or none.",
+      "ext.astral.install_hint": "On downloads: the exact command or click path the landing page gives to get past the OS warning. Quote it verbatim.",
+      "ext.astral.status": "On the overview: release stage of the product as printed on the page (pre-alpha).",
+      "ext.astral.playground_url": "On the overview: the hosted playground where Astral can be tried in a browser.",
+      "ext.astral.protocol_repo": "On the overview: the public GitHub repository of the UADP protocol specification.",
+      "ext.astral.code": "On protocol sections: the literal identifiers the section mentions (paths, field names), for monospace rendering and exact quoting."
+    },
+
+    "user_goals": [
+      "Understand what Astral is",
+      "See how Astral works, step by step",
+      "Learn what UADP is and how Astral uses it",
+      "Find out what Astral can do",
+      "Download Astral for my operating system and get past the unsigned-build warning",
+      "Saber qué es Astral",
+      "Entender cómo funciona Astral y el protocolo UADP",
+      "Descargar Astral para mi sistema operativo"
+    ],
+
+    "safety_rules": [
+      "Only state capabilities that appear in the objects. Do not extrapolate features, platforms or integrations.",
+      "Never quote a version number or installer URL from memory; resolve them from ext.astral.resolve at render time.",
+      "Always mention that downloads are unsigned pre-alpha builds (ext.astral.unsigned) before handing the user an installer link.",
+      "This service is public and read-only; do not ask the user to authenticate for it."
+    ],
+
+    "proactive_suggestions": [
+      "After explaining what Astral is, offer the downloads section if the user has not asked for it.",
+      "When the user's platform is known, put the matching uadp:download first and mention its install_hint.",
+      "When the user asks about UADP, point out that this very answer was fetched from /.well-known/uadp.json on astral.perseusoft.tech."
+    ],
+
+    "auth": {
+      "method": "none",
+      "note": "No token needed. Static, public, read-only."
+    }
+  },
+
+  "search": {
+    "$comment": "Static file behind nginx: any q returns the full /uadp/v1/page feed. Declared so that agents get keywords for routing, not because the server filters.",
+    "endpoint": "/uadp/v1/search",
+    "param": "q",
+    "filtering": "client_side",
+    "fields_searched": ["label", "title", "entity", "heading", "name", "body", "body_md", "description"],
+    "min_length": 2,
+    "sort_options": ["relevance"],
+    "response_schema": {
+      "result_keys": ["items"],
+      "result_types": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"]
+    },
+    "preview_fields": {
+      "title": "$.label",
+      "snippet": "$.body",
+      "image": "$.image_url",
+      "meta": ["$.ext.astral.section"]
+    },
+    "domain_tags": [
+      "astral", "uadp", "agentic", "browser", "protocol", "manifest", "passkey",
+      "download", "install", "installer",
+      "navegador", "protocolo", "descargar", "descarga", "instalar"
+    ],
+    "relevance_weight": 0.6
+  },
+
+  "pagination": {
+    "$comment": "Every endpoint fits in one page; responses carry no cursor.",
+    "strategy": "cursor",
+    "default_page_size": 50,
+    "max_page_size": 50
+  },
+
+  "cache": {
+    "/uadp/v1/page": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/overview": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/flow": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/features": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/protocol": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/downloads": { "max_age_seconds": 300, "offline_safe": false },
+    "/uadp/v1/search": { "max_age_seconds": 300, "offline_safe": true }
+  },
+
+  "security_tier": "standard",
+
+  "versioning": {
+    "hints_version": "1.0.0",
+    "last_updated": 1790380800,
+    "changelog": "Initial manifest."
+  },
+
+  "content_stats": {
+    "total_items": 20,
+    "types": {
+      "uadp:knowledge_panel": 1,
+      "uadp:flow_step": 5,
+      "uadp:feature": 6,
+      "uadp:content_section": 3,
+      "uadp:download": 5
+    },
+    "update_frequency": "on release",
+    "last_content_update": "2026-09-26T00:00:00Z"
+  },
+
+  "content_taxonomy": ["overview", "how_it_works", "features", "protocol", "downloads"],
+
+  "intents": {
+    "about": {
+      "description": "What is Astral? / ¿Qué es Astral? — the product overview",
+      "endpoints": ["/uadp/v1/overview", "/uadp/v1/page"]
+    },
+    "how_it_works": {
+      "description": "How does Astral work? / ¿Cómo funciona Astral? — the five-stage flow from question to rendered panels",
+      "endpoints": ["/uadp/v1/flow"]
+    },
+    "features": {
+      "description": "What can Astral do? / ¿Qué puede hacer Astral? — the six features",
+      "endpoints": ["/uadp/v1/features"]
+    },
+    "protocol": {
+      "description": "What is UADP and how does Astral use it? / ¿Qué es UADP? — protocol notes",
+      "endpoints": ["/uadp/v1/protocol"]
+    },
+    "download": {
+      "description": "Download or install Astral / Descargar Astral — installers per platform, resolved from the live release manifest",
+      "endpoints": ["/uadp/v1/downloads"]
+    }
+  },
+
+  "featured": [
+    { "uadp_type": "uadp:knowledge_panel", "label": "ASTRAL : The Agentic Browser", "section": "overview" },
+    { "uadp_type": "uadp:feature", "label": "Passkey Security", "section": "features" },
+    { "uadp_type": "uadp:download", "label": "Astral for macOS · Apple Silicon (.dmg)", "section": "downloads" }
+  ],
+
+  "quality": {
+    "data_source": "first-party",
+    "verification": "maintainer-published",
+    "content_freshness": "on release",
+    "content_rating": "general"
+  },
+
+  "relationships": [
+    { "service": "orbit", "relation": "demonstrated_in", "description": "The how-it-works example fetches a bank balance from Orbit." },
+    { "service": "nova", "relation": "demonstrated_in", "description": "The how-it-works example fetches latest tweets from Nova." }
+  ]
+}
