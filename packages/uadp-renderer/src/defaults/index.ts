@@ -381,6 +381,133 @@ export const placeDefault: ComponentConfig = {
 };
 
 // ---------------------------------------------------------------------------
+// Informational services — Astral's own UADP service publishes these five.
+// `uadp:knowledge_panel` no longer borrows the search-result config: a product
+// hero is not a blue link with a two-line snippet.
+// ---------------------------------------------------------------------------
+
+export const knowledgePanelDefault: ComponentConfig = {
+  uadp_type: 'uadp:knowledge_panel',
+  config_version: '2.0',
+  layout: 'expanded',
+  columns: 1,
+  density: 'spacious',
+  fields: [
+    { field: 'entity', visible: true, position: 'header', style: 'bold' },
+    { field: 'label', visible: true, position: 'header', style: 'muted' },
+    { field: 'description', visible: true, position: 'body', style: 'normal' },
+    { field: 'facts', visible: true, position: 'body', style: 'normal' },
+    { field: 'image_url', visible: true, position: 'header', style: 'normal' },
+    { field: 'source_url', visible: true, position: 'footer', style: 'accent' },
+  ],
+  theme: {
+    accent: '#FF7A3D',
+    surface: 'elevated',
+    border_radius: 'large',
+    font_size: 'large',
+    dark_mode: 'auto',
+  },
+  on_tap: 'nothing',
+  show_actions: false,
+  media_autoplay: false,
+};
+
+export const flowStepDefault: ComponentConfig = {
+  uadp_type: 'uadp:flow_step',
+  config_version: '2.0',
+  layout: 'compact',
+  columns: 1,
+  density: 'compact',
+  fields: [
+    { field: 'step', visible: true, position: 'header', style: 'accent' },
+    { field: 'stage', visible: true, position: 'header', style: 'accent' },
+    { field: 'title', visible: true, position: 'header', style: 'bold' },
+    { field: 'body', visible: true, position: 'body', style: 'normal' },
+  ],
+  theme: {
+    accent: '#FF7A3D',
+    surface: 'default',
+    border_radius: 'none',
+    font_size: 'small',
+    dark_mode: 'auto',
+  },
+  on_tap: 'nothing',
+  show_actions: false,
+  media_autoplay: false,
+};
+
+export const featureDefault: ComponentConfig = {
+  uadp_type: 'uadp:feature',
+  config_version: '2.0',
+  layout: 'compact',
+  columns: 3,
+  density: 'comfortable',
+  fields: [
+    { field: 'title', visible: true, position: 'header', style: 'bold' },
+    { field: 'body', visible: true, position: 'body', style: 'normal' },
+    { field: 'url', visible: true, position: 'footer', style: 'accent' },
+  ],
+  theme: {
+    accent: '#00C9DB',
+    surface: 'default',
+    border_radius: 'none',
+    font_size: 'normal',
+    dark_mode: 'auto',
+  },
+  on_tap: 'nothing',
+  show_actions: false,
+  media_autoplay: false,
+};
+
+export const contentSectionDefault: ComponentConfig = {
+  uadp_type: 'uadp:content_section',
+  config_version: '2.0',
+  layout: 'expanded',
+  columns: 1,
+  density: 'comfortable',
+  fields: [
+    { field: 'heading', visible: true, position: 'header', style: 'bold' },
+    { field: 'body_md', visible: true, position: 'body', style: 'normal' },
+  ],
+  theme: {
+    accent: '#C084FC',
+    surface: 'default',
+    border_radius: 'none',
+    font_size: 'normal',
+    dark_mode: 'auto',
+  },
+  on_tap: 'nothing',
+  show_actions: false,
+  media_autoplay: false,
+};
+
+export const downloadDefault: ComponentConfig = {
+  uadp_type: 'uadp:download',
+  config_version: '2.0',
+  layout: 'row',
+  columns: 1,
+  density: 'compact',
+  fields: [
+    { field: 'name', visible: true, position: 'header', style: 'bold' },
+    { field: 'arch', visible: true, position: 'meta', style: 'muted' },
+    { field: 'format', visible: true, position: 'meta', style: 'muted' },
+    // Version and installer URL are deliberately absent from the object — they
+    // are resolved at render time from ext.astral.resolve, so that a stale
+    // version can never be advertised.
+  ],
+  theme: {
+    accent: '#FFB84D',
+    surface: 'default',
+    border_radius: 'medium',
+    font_size: 'small',
+    dark_mode: 'auto',
+  },
+  on_tap: 'nothing',
+  show_actions: true,
+  media_autoplay: false,
+};
+
+// ---------------------------------------------------------------------------
 // Lookup map for all defaults
 // ---------------------------------------------------------------------------
 
@@ -398,8 +525,12 @@ export const defaultConfigs: Record<string, ComponentConfig> = {
   'uadp:reel': mediaPostDefault,
   'uadp:story': mediaPostDefault,
   'uadp:search_result': searchResultDefault,
-  'uadp:knowledge_panel': searchResultDefault,
   'uadp:featured_snippet': searchResultDefault,
+  'uadp:knowledge_panel': knowledgePanelDefault,
+  'uadp:flow_step': flowStepDefault,
+  'uadp:feature': featureDefault,
+  'uadp:content_section': contentSectionDefault,
+  'uadp:download': downloadDefault,
   'uadp:web_result': webResultDefault,
   'uadp:account': accountDefault,
   'uadp:card': cardDefault,

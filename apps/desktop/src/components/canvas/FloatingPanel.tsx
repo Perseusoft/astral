@@ -10,8 +10,15 @@ import { runAgentAction } from '../../lib/agent-action';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
-import { SERVICE_COLORS, inferDataSource } from '@astral/uadp-core';
-import { AstralComponent, resolveComponent, UnknownComponent, defaultConfigs } from '@astral/uadp-renderer';
+import { SERVICE_COLORS, inferDataSource, type UadpObject } from '@astral/uadp-core';
+import {
+  AstralComponent,
+  AstralSectionsView,
+  defaultConfigs,
+  hasAstralSections,
+  resolveComponent,
+  UnknownComponent,
+} from '@astral/uadp-renderer';
 import { SourceBadge } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
@@ -57,6 +64,27 @@ function panelTransitionStyles(
       : 'left 300ms cubic-bezier(0.22, 1, 0.36, 1), top 300ms cubic-bezier(0.22, 1, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, border-radius 300ms ease',
     transform: 'scale(1)',
     opacity: '1',
+  };
+}
+
+/**
+ * Normalize a panel item into the UADP object shape the renderers expect.
+ *
+ * `DataItem` keeps the payload in `data` and the type alongside it; every
+ * renderer wants one object with the guaranteed base fields present. Shared by
+ * the per-item path and the grouped Astral service view so both see exactly the
+ * same object — including `ext`, which the grouping reads.
+ */
+function toUadpObject(item: DataItem): UadpObject {
+  const data = item.data;
+  return {
+    ...data,
+    uadp_type: item.uadpType,
+    uadp_version: (data.uadp_version as string) ?? '1.0',
+    id: (data.id as string) ?? item.id,
+    ts: (data.ts as number) ?? item.receivedAt,
+    label: (data.label ?? data.title ?? data.name ?? data.subject ?? '') as string,
+    ext: (data.ext as Record<string, unknown>) ?? {},
   };
 }
 
@@ -601,20 +629,22 @@ const FloatingPanel: Component<Props> = (props) => {
                 || contentType() === 'vod' || contentType() === 'email' || contentType() === 'chat';
 
               if (hasRegisteredRenderer && !useLegacy) {
+                // A feed whose items carry ext.astral.section asked to be grouped:
+                // the manifest names a presentation per section (hero, stepper,
+                // grid, prose, download list) instead of one card per object.
+                // Honouring that is the whole point of publishing render hints.
+                const uadpObjects = items.map(toUadpObject);
+                if (hasAstralSections(uadpObjects)) {
+                  return <AstralSectionsView items={uadpObjects} />;
+                }
                 return (
                   <div style={{ display: 'flex', "flex-direction": 'column', gap: '8px', padding: '8px' }}>
                     <For each={items}>
                       {(item) => {
-                        const uadpObj = {
-                          ...item.data,
-                          uadp_type: item.uadpType,
-                          id: item.data.id as string ?? item.id,
-                          ts: item.data.ts as number ?? item.receivedAt,
-                          label: (item.data.label ?? item.data.title ?? item.data.name ?? item.data.subject ?? '') as string,
-                        };
+                        const uadpObj = toUadpObject(item);
                         const itemConfig = defaultConfigs[item.uadpType] ?? defaultConfigs['uadp:unknown'];
                         const themedConfig = { ...itemConfig, theme: { ...itemConfig.theme, accent: color() } };
-                        return <AstralComponent data={uadpObj as any} config={themedConfig} />;
+                        return <AstralComponent data={uadpObj} config={themedConfig} />;
                       }}
                     </For>
                   </div>
