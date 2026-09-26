@@ -1,0 +1,113 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. The five stages and their example lines are the landing page's own (HowItWorks.astro).",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "total": 5,
+  "items": [
+    {
+      "uadp_type": "uadp:flow_step",
+      "uadp_version": "1.0",
+      "id": "flow_ask",
+      "ts": 1790380800,
+      "label": "Ask — User",
+      "step": 1,
+      "stage": "Ask",
+      "title": "User",
+      "body": "\"Show me my bank balance and latest tweets\"",
+      "next_id": "flow_mind",
+      "ext": {
+        "astral": {
+          "section": "how_it_works",
+          "order": 0,
+          "accent": "#FFB84D",
+          "icon": "speech"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:flow_step",
+      "uadp_version": "1.0",
+      "id": "flow_mind",
+      "ts": 1790380800,
+      "label": "Mind — Intent",
+      "step": 2,
+      "stage": "Mind",
+      "title": "Intent",
+      "body": "Matched 2 services: orbit, nova",
+      "next_id": "flow_uadp",
+      "ext": {
+        "astral": {
+          "section": "how_it_works",
+          "order": 1,
+          "accent": "#FF7A3D",
+          "icon": "brain",
+          "services": ["orbit", "nova"],
+          "subsystem": "agent_runtime::mind"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:flow_step",
+      "uadp_version": "1.0",
+      "id": "flow_uadp",
+      "ts": 1790380800,
+      "label": "UADP — Discover",
+      "step": 3,
+      "stage": "UADP",
+      "title": "Discover",
+      "body": "/.well-known/uadp.json → manifests",
+      "next_id": "flow_auth",
+      "ext": {
+        "astral": {
+          "section": "how_it_works",
+          "order": 2,
+          "accent": "#C084FC",
+          "icon": "globe",
+          "subsystem": "uadp-client"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:flow_step",
+      "uadp_version": "1.0",
+      "id": "flow_auth",
+      "ts": 1790380800,
+      "label": "Auth — Passkey",
+      "step": 4,
+      "stage": "Auth",
+      "title": "Passkey",
+      "body": "Token valid for 3600s",
+      "next_id": "flow_render",
+      "ext": {
+        "astral": {
+          "section": "how_it_works",
+          "order": 3,
+          "accent": "#34D399",
+          "icon": "key",
+          "subsystem": "identity-broker"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:flow_step",
+      "uadp_version": "1.0",
+      "id": "flow_render",
+      "ts": 1790380800,
+      "label": "Render — UI",
+      "step": 5,
+      "stage": "Render",
+      "title": "UI",
+      "body": "2 panels: BankAccountCard + SocialFeed",
+      "ext": {
+        "astral": {
+          "section": "how_it_works",
+          "order": 4,
+          "accent": "#00C9DB",
+          "icon": "panels",
+          "subsystem": "uadp-renderer"
+        }
+      }
+    }
+  ]
+}

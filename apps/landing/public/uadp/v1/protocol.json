@@ -1,0 +1,54 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. Headings and bullet copy are the landing page's own (UadpDetail.astro); bullets are carried as Markdown lists in body_md.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "total": 3,
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "proto_what_is_uadp",
+      "ts": 1790380800,
+      "label": "What is UADP?",
+      "heading": "What is UADP?",
+      "level": 1,
+      "body_md": "A lightweight open protocol that lets AI agents talk to any service through the same interface — no custom SDKs, no per-service integrations.",
+      "ext": {
+        "astral": { "section": "protocol", "order": 0, "accent": "#C084FC", "icon": "globe" }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "proto_three_lines",
+      "ts": 1790380800,
+      "label": "UADP in three lines",
+      "heading": "UADP in three lines",
+      "level": 2,
+      "body_md": "- Every service publishes a manifest at `/.well-known/uadp.json`.\n- The manifest lists endpoints, types and AI hints — agents read it and know what to do.\n- All responses use UADP+JSON with a `uadp_type` field, so rendering is uniform.",
+      "ext": {
+        "astral": {
+          "section": "protocol",
+          "order": 1,
+          "accent": "#C084FC",
+          "icon": "globe",
+          "code": ["/.well-known/uadp.json", "uadp_type"]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "proto_inside_the_browser",
+      "ts": 1790380800,
+      "label": "Inside the browser",
+      "heading": "Inside the browser",
+      "level": 2,
+      "body_md": "- You type or say what you want. No URLs, no forms.\n- The agent picks the matching UADP services and fetches their manifests.\n- It authenticates with your passkey and pulls the data as UADP+JSON.\n- Astral renders the result as native UI panels — no HTML scraping.",
+      "ext": {
+        "astral": { "section": "protocol", "order": 2, "accent": "#FF7A3D", "icon": "sparkles" }
+      }
+    }
+  ]
+}
