@@ -21,6 +21,12 @@ import { PlaceComponent } from './components/Place';
 import { RideRequestComponent } from './components/RideRequest';
 import { RouteComponent } from './components/Route';
 import { WebResultComponent } from './components/WebResult';
+// Astral's own UADP service (service_id: "astral")
+import { KnowledgePanelComponent } from './components/KnowledgePanel';
+import { FlowStepComponent } from './components/FlowStep';
+import { FeatureComponent } from './components/Feature';
+import { ContentSectionComponent } from './components/ContentSection';
+import { DownloadComponent } from './components/Download';
 
 // ---------------------------------------------------------------------------
 // Component Props — shared interface for all UADP components
@@ -51,8 +57,15 @@ const REGISTRY: Record<string, Component<AstralComponentProps>> = {
   'uadp:news_feed': ArticleComponent,
   // Search
   'uadp:search_result': SearchResultComponent,
-  'uadp:knowledge_panel': SearchResultComponent,
   'uadp:featured_snippet': SearchResultComponent,
+  // Informational services (Astral's own manifest publishes all five).
+  // uadp:knowledge_panel used to fall through to SearchResultComponent, which
+  // renders a blue search link — wrong for a product hero.
+  'uadp:knowledge_panel': KnowledgePanelComponent,
+  'uadp:flow_step': FlowStepComponent,
+  'uadp:feature': FeatureComponent,
+  'uadp:content_section': ContentSectionComponent,
+  'uadp:download': DownloadComponent,
   // Banking / finance
   'uadp:account': AccountComponent,
   'uadp:transaction': TransactionComponent,
@@ -139,6 +152,13 @@ export { PlaceComponent } from './components/Place';
 export { RideRequestComponent } from './components/RideRequest';
 export { RouteComponent } from './components/Route';
 export { WebResultComponent } from './components/WebResult';
+export { KnowledgePanelComponent } from './components/KnowledgePanel';
+export { FlowStepComponent } from './components/FlowStep';
+export { FeatureComponent } from './components/Feature';
+export { ContentSectionComponent } from './components/ContentSection';
+export { DownloadComponent } from './components/Download';
+export { AstralSectionsView } from './components/AstralSectionsView';
+export { astralIcon } from './components/AstralIcons';
 export { EmailCompose } from './components/EmailCompose';
 export { CalendarGrid } from './components/CalendarGrid';
 export { FieldRenderer } from './components/FieldRenderer';
@@ -152,7 +172,37 @@ export { LayoutFragmentRenderer } from './fragments/FragmentRenderer';
 // Expression evaluator
 export { evaluateExpression, resolveJsonPath, parseFieldRef } from './lib/expression';
 
+// Astral service view — grouping, download resolution, i18n bridge
+export {
+  ASTRAL_SECTION_ORDER,
+  ASTRAL_SECTION_PRESENTATION,
+  astralExt,
+  groupAstralSections,
+  hasAstralSections,
+  isKnownAstralSection,
+} from './lib/astral-sections';
+export type { AstralExt, AstralResolve, AstralSectionGroup, AstralSectionId } from './lib/astral-sections';
+export {
+  clearReleaseManifestCache,
+  displayVersion,
+  fetchReleaseManifest,
+  installerUrl,
+  ReleaseManifestError,
+  setReleaseManifestFetcher,
+} from './lib/release-manifest';
+export type { JsonFetcher, ReleaseManifest, ReleaseManifestErrorReason } from './lib/release-manifest';
+export { clearReleaseManifestStates, releaseManifestState } from './lib/release-manifest-store';
+export type { ReleaseManifestEntry, ReleaseManifestState } from './lib/release-manifest-store';
+export { parseSimpleMarkdown, parseMarkdownSpans } from './lib/simple-markdown';
+export type { MarkdownBlock, MarkdownSpan } from './lib/simple-markdown';
+export { contrastRatio, readableAccent, themeBackground } from './lib/astral-theme';
+export { setRendererTranslator } from './lib/i18n';
+export type { Translate } from './lib/i18n';
+
 // Defaults
 export { defaultConfigs } from './defaults/index';
 
 export type { AstralComponentProps as ComponentProps };
+export type { AstralSectionsViewProps } from './components/AstralSectionsView';
+export type { FlowStepProps } from './components/FlowStep';
+export type { FeatureProps } from './components/Feature';

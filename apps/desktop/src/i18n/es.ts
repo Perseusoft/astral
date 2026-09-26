@@ -807,4 +807,46 @@ export default {
   'status.streaming': 'generando respuesta',
   'status.discovering': 'descubriendo servicios UADP...',
   'status.discovering_domains': 'probando {domains} para UADP...',
+
+  // ── Servicio UADP propio de Astral (astral.perseusoft.tech) ───────────
+  // Solo el marco. El contenido de la página llega del servicio en inglés y
+  // se muestra tal cual — traducimos el marco, no el contenido.
+  'astral.section.overview': 'Resumen',
+  'astral.section.how_it_works': 'Cómo funciona',
+  'astral.section.features': 'Qué hace',
+  'astral.section.protocol': 'El protocolo',
+  'astral.section.downloads': 'Descargas',
+
+  'astral.hero.status_tip': 'Fase de lanzamiento',
+  'astral.hero.facts': 'Datos clave',
+  'astral.hero.open_site': 'Abrir {host} en tu navegador',
+  'astral.hero.playground': 'Playground',
+  'astral.hero.open_playground': 'Prueba Astral en tu navegador',
+
+  'astral.flow.step': 'Paso {n}: {stage}',
+  'astral.flow.step_of': 'Paso {n} de {total}: {stage}',
+  'astral.flow.subsystem': 'La parte de Astral que hace esto',
+
+  'astral.feature.open_link': 'Saber más',
+  'astral.feature.open_link_tip': 'Abrir la página de {title}',
+
+  'astral.download.get': 'Descargar',
+  'astral.download.get_tip': 'Descargar Astral para {name}',
+  'astral.download.resolving': 'Comprobando la última versión…',
+  'astral.download.version_tip': 'Versión leída del manifiesto de releases en vivo',
+  'astral.download.unavailable_tip': 'La última versión no incluye archivo para esta plataforma',
+  'astral.download.your_system': 'Tu sistema',
+  'astral.download.your_system_tip': 'Coincide con el sistema que estás usando',
+  'astral.download.retry': 'Reintentar',
+  'astral.download.copy_command': 'Copiar comando',
+  'astral.download.copied': 'Copiado',
+  'astral.download.unsigned_notice': 'Son builds pre-alpha sin firmar, así que tu sistema te avisará la primera vez que abras una. Cada fila indica exactamente cómo continuar.',
+  'astral.download.error.network': 'No se pudo acceder al manifiesto de releases, así que no hay versión que mostrar.',
+  'astral.download.error.http': 'El manifiesto de releases rechazó la petición, así que no hay versión que mostrar.',
+  'astral.download.error.timeout': 'El manifiesto de releases tardó demasiado en responder, así que no hay versión que mostrar.',
+  'astral.download.error.malformed': 'No se pudo leer el manifiesto de releases, así que no hay versión que mostrar.',
+  'astral.download.error.missing_resolve': 'Esta descarga no indica dónde está su manifiesto de releases, así que no hay versión que mostrar.',
+  'astral.download.warning.gatekeeper': 'macOS lo bloqueará al abrirlo por primera vez — ejecuta:',
+  'astral.download.warning.smartscreen': 'SmartScreen de Windows te avisará:',
+  'astral.download.warning.none': 'Para ejecutarlo:',
 } as Record<string, string>;

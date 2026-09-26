@@ -815,4 +815,46 @@ export default {
   'status.streaming': 'generating response',
   'status.discovering': 'discovering UADP services...',
   'status.discovering_domains': 'probing {domains} for UADP...',
+
+  // ── Astral's own UADP service (astral.perseusoft.tech) ────────────────
+  // Chrome only. The page copy itself arrives from the service in English
+  // and is rendered verbatim — we translate the frame, not the content.
+  'astral.section.overview': 'Overview',
+  'astral.section.how_it_works': 'How it works',
+  'astral.section.features': 'What it does',
+  'astral.section.protocol': 'The protocol',
+  'astral.section.downloads': 'Downloads',
+
+  'astral.hero.status_tip': 'Release stage',
+  'astral.hero.facts': 'Key facts',
+  'astral.hero.open_site': 'Open {host} in your browser',
+  'astral.hero.playground': 'Playground',
+  'astral.hero.open_playground': 'Try Astral in your browser',
+
+  'astral.flow.step': 'Step {n}: {stage}',
+  'astral.flow.step_of': 'Step {n} of {total}: {stage}',
+  'astral.flow.subsystem': 'The part of Astral that does this',
+
+  'astral.feature.open_link': 'Learn more',
+  'astral.feature.open_link_tip': 'Open the page for {title}',
+
+  'astral.download.get': 'Download',
+  'astral.download.get_tip': 'Download Astral for {name}',
+  'astral.download.resolving': 'Checking the latest version…',
+  'astral.download.version_tip': 'Version read from the live release manifest',
+  'astral.download.unavailable_tip': 'The latest release has no file for this platform',
+  'astral.download.your_system': 'Your system',
+  'astral.download.your_system_tip': 'This matches the system you are running',
+  'astral.download.retry': 'Try again',
+  'astral.download.copy_command': 'Copy command',
+  'astral.download.copied': 'Copied',
+  'astral.download.unsigned_notice': 'These are unsigned pre-alpha builds, so your system will warn you the first time you open one. Each row says exactly how to get past it.',
+  'astral.download.error.network': 'Could not reach the release manifest, so there is no version to show.',
+  'astral.download.error.http': 'The release manifest refused the request, so there is no version to show.',
+  'astral.download.error.timeout': 'The release manifest took too long to answer, so there is no version to show.',
+  'astral.download.error.malformed': 'The release manifest could not be read, so there is no version to show.',
+  'astral.download.error.missing_resolve': 'This download does not say where its release manifest is, so there is no version to show.',
+  'astral.download.warning.gatekeeper': 'macOS will block it on first open — run:',
+  'astral.download.warning.smartscreen': 'Windows SmartScreen will warn you:',
+  'astral.download.warning.none': 'To run it:',
 } as Record<string, string>;
