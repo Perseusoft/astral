@@ -143,6 +143,72 @@ export type {
   ThemeFloor,
 } from './theme';
 
+// Navigation — multi-collection map and object links (§18)
+export {
+  NAVIGATION_FLOOR,
+  NodeIdSchema,
+  EndpointPathSchema,
+  LinkHrefSchema,
+  LinkRelSchema,
+  LinkSchema,
+  LinksSchema,
+  NavigationNodeSchema,
+  NavigationSchema,
+  linkIsSameOrigin,
+  nodeChildren,
+  nodeAncestors,
+  nodeLanguages,
+  checkNavigationLanguages,
+} from './navigation';
+
+export type {
+  NavigationFloor,
+  NodeId,
+  EndpointPath,
+  LinkHref,
+  LinkRel,
+  Link,
+  Links,
+  NavigationNode,
+  Navigation,
+} from './navigation';
+
+// Content language — declaration, negotiation, provenance, prose rules (§19)
+export {
+  LANGUAGE_FLOOR,
+  PROSE_FIELDS,
+  UNTRANSLATABLE_BASE_FIELDS,
+  LangTagSchema,
+  FieldPathSchema,
+  FieldPathsByTypeSchema,
+  NegotiationSchema,
+  LanguagesSchema,
+  I18nOverlayLangSchema,
+  I18nOverlaySchema,
+  TranslationSchema,
+  primarySubtag,
+  buildAcceptLanguage,
+  parseAcceptLanguage,
+  negotiateLanguage,
+  resolveFieldPath,
+  translatableFields,
+  translationCacheKey,
+} from './language';
+
+export type {
+  LanguageFloor,
+  ProseField,
+  LangTag,
+  FieldPath,
+  FieldPathsByType,
+  Negotiation,
+  Languages,
+  I18nOverlayLang,
+  I18nOverlay,
+  Translation,
+  ResolvedField,
+} from './language';
+
 // Manifest types
 export {
   AiHintsSchema,

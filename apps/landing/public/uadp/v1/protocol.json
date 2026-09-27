@@ -3,7 +3,21 @@
   "type": "uadp:feed",
   "uadp_version": "1.0",
   "service_id": "astral",
+  "node": "index",
+  "lang": "en",
   "total": 3,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/"
+    },
+    {
+      "rel": "collection",
+      "node": "index",
+      "href": "/uadp/v1/page",
+      "label": "The whole index page as one feed"
+    }
+  ],
   "items": [
     {
       "uadp_type": "uadp:content_section",
@@ -14,8 +28,21 @@
       "heading": "What is UADP?",
       "level": 1,
       "body_md": "A lightweight open protocol that lets AI agents talk to any service through the same interface — no custom SDKs, no per-service integrations.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
-        "astral": { "section": "protocol", "order": 0, "accent": "#C084FC", "icon": "globe" }
+        "astral": {
+          "page": "index",
+          "section": "protocol",
+          "order": 0,
+          "accent": "#C084FC",
+          "icon": "globe"
+        }
       }
     },
     {
@@ -27,13 +54,24 @@
       "heading": "UADP in three lines",
       "level": 2,
       "body_md": "- Every service publishes a manifest at `/.well-known/uadp.json`.\n- The manifest lists endpoints, types and AI hints — agents read it and know what to do.\n- All responses use UADP+JSON with a `uadp_type` field, so rendering is uniform.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "protocol",
           "order": 1,
           "accent": "#C084FC",
           "icon": "globe",
-          "code": ["/.well-known/uadp.json", "uadp_type"]
+          "code": [
+            "/.well-known/uadp.json",
+            "uadp_type"
+          ]
         }
       }
     },
@@ -46,8 +84,21 @@
       "heading": "Inside the browser",
       "level": 2,
       "body_md": "- You type or say what you want. No URLs, no forms.\n- The agent picks the matching UADP services and fetches their manifests.\n- It authenticates with your passkey and pulls the data as UADP+JSON.\n- Astral renders the result as native UI panels — no HTML scraping.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
-        "astral": { "section": "protocol", "order": 2, "accent": "#FF7A3D", "icon": "sparkles" }
+        "astral": {
+          "page": "index",
+          "section": "protocol",
+          "order": 2,
+          "accent": "#FF7A3D",
+          "icon": "sparkles"
+        }
       }
     }
   ]

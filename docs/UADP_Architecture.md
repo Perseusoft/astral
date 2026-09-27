@@ -278,6 +278,14 @@ The manifest tells the Agentic Browser everything it needs to know: what data is
 | `security_tier` | `standard` or `elevated` (banking/gov — shorter token TTL, biometric confirmation) |
 | `versioning` | Semantic version of ai_hints for cache invalidation |
 
+**New in v0.3 — structure and language (see UADP_Flexibility.md §18–§19):**
+
+| Block | Purpose |
+| --- | --- |
+| `navigation` | The service's map: named nodes (pages, collections), a tree via `parent`, one endpoint per fetchable node, per-node language availability, routing hints (`focus_when`, `tags`). Objects and responses point into it with `links[]` (`up`, `collection`, `next`, `related`, `alternate`, `canonical`, …). Distinct from `pagination`: a cursor moves *within* one collection, a link moves *between* them. |
+| `languages` | Which languages content exists in (`content`), the `default`, and the negotiation mechanism — HTTP `Accept-Language` / `Content-Language` / `Vary`, never a query parameter — plus which fields are prose (`translatable`) and which are literal. Replaces `ai_hints.language`. |
+| `i18n` | Translated **user-facing** manifest strings (navigation labels, empty state, action labels) keyed by language. The manifest stays one document; agent-facing prose is not translated. |
+
 ### 5.2 Schema registry
 
 ```
@@ -378,6 +386,8 @@ All UADP list endpoints MUST implement cursor-based pagination. Offset-based pag
 
 
 A cursor is an opaque, base64url-encoded string that encodes the position in the result set. The service issues a cursor with each response. The agent uses the cursor to fetch the next or previous page. Cursors are short-lived (default TTL: 10 minutes) and single-use.
+
+Pagination is movement *within* one collection. Movement *between* a service's collections — its pages, sections, related content — is **navigation**, declared in the manifest's `navigation` block and expressed on objects with `links[]` (UADP_Flexibility.md §18). The two never share a field: a cursor is never a link, and a link is never a cursor.
 
 
 ### 7.2 Agent-controlled depth

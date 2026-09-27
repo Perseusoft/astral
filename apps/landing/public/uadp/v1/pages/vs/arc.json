@@ -1,0 +1,232 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/pages/vs/. Copy is the landing page's own (src/pages/vs/arc.astro). The side-by-side table is carried as a Markdown table in body_md.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "vs/arc",
+  "lang": "en",
+  "total": 7,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/vs/arc"
+    },
+    {
+      "rel": "up",
+      "node": "index",
+      "href": "/uadp/v1/page"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_intro",
+      "ts": 1790380800,
+      "label": "Astral vs Arc: The Agentic Alternative to the Arc Browser",
+      "heading": "Astral vs Arc: The Agentic Alternative to the Arc Browser",
+      "level": 1,
+      "body_md": "Arc is genuinely beautiful. The Browser Company set a new standard for what a browser could look and feel like — Spaces, Easels, Little Arc, command bar. It is the most thoughtful browser UX in years, and we mean that sincerely.\n\nAstral is the next step that Arc's philosophy points toward: what if you did not need to browse at all? An AI agent accesses your data as structured JSON through the open [UADP protocol](/uadp), signs requests with your passkey, and presents results in a [conversational interface](/agentic-browser) you configure by voice. No tabs. No URLs. No browsing.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/vs/arc"
+        },
+        {
+          "rel": "related",
+          "node": "agentic-browser",
+          "href": "/uadp/v1/pages/agentic-browser",
+          "label": "What is an agentic browser?"
+        },
+        {
+          "rel": "related",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp",
+          "label": "About UADP"
+        },
+        {
+          "rel": "related",
+          "node": "vs/chrome",
+          "href": "/uadp/v1/pages/vs/chrome",
+          "label": "Astral vs Chrome"
+        },
+        {
+          "rel": "related",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia",
+          "label": "Astral vs Dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "intro",
+          "order": 0,
+          "kind": "intro",
+          "accent": "#FFB84D",
+          "eyebrow": "Comparison · Agentic Alternative to Arc"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_comparison",
+      "ts": 1790380800,
+      "label": "Side-by-side: Agentic alternative vs Arc browser",
+      "heading": "Side-by-side: Agentic alternative vs Arc browser",
+      "level": 2,
+      "body_md": "| Feature | Astral | Arc |\n| --- | --- | --- |\n| Philosophy | No browsing — agents fetch, filter, and present data on your behalf | Beautiful browsing — reimagined tabs, spaces, and command bar |\n| Primary input | Voice or text command to your AI agent | Keyboard-first browsing with a polished command bar |\n| Tabs | None — services and agent workflows replace tabs | Spaces, pinned tabs, and auto-archive |\n| AI integration | Agent-native — AI is the primary driver, not a sidebar feature | Arc Max AI features (summaries, question-answering) as add-ons |\n| Privacy | Local-first, passkey-signed tokens, zero passwords, keys never leave device | Cloud-synced via The Browser Company servers |\n| Data access model | Structured JSON via open UADP protocol with scraping fallback | Standard HTTP / HTML rendering with JS execution |\n| Cross-service workflows | Native — agent orchestrates email, banking, shopping in one request | Manual — user opens tabs across services |\n| Open protocol | Yes — UADP is an open spec anyone can implement | No open protocol; proprietary sync and AI layer |",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "comparison",
+          "order": 0,
+          "kind": "comparison",
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_loved_arc",
+      "ts": 1790380800,
+      "label": "If you loved Arc, you will love Astral",
+      "heading": "If you loved Arc, you will love Astral",
+      "level": 2,
+      "body_md": "Arc users tend to share a certain disposition: they want their computer to work intelligently, not just render pages. Astral takes that instinct to its logical conclusion.\n\n- **You hate managing tabs** — Arc's auto-archive was a step in the right direction. Astral removes the tab paradigm entirely — your agent brings the information to you.\n- **You want AI to do more** — Arc Max adds AI to a browser. Astral makes AI the browser. The difference is not cosmetic — it is architectural.\n- **You care about privacy** — If Arc's cloud sync ever felt like a compromise, Astral's local-first design and Secure Enclave-backed passkeys will feel like coming home.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "if_you_loved_arc",
+          "order": 0,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_faq_1",
+      "ts": 1790380800,
+      "label": "Is Astral a replacement for Arc?",
+      "heading": "Is Astral a replacement for Arc?",
+      "level": 2,
+      "body_md": "Astral is not a direct replacement for Arc — it is the next step beyond Arc's vision. Arc reimagined how humans browse. Astral removes the browsing layer entirely: an AI agent fetches, filters, and presents your data through UADP so you never open a tab in the first place. If you loved Arc's philosophy, Astral is where that philosophy leads.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "faq",
+          "order": 0,
+          "kind": "faq",
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_faq_2",
+      "ts": 1790380800,
+      "label": "Can I run Astral alongside Arc?",
+      "heading": "Can I run Astral alongside Arc?",
+      "level": 2,
+      "body_md": "Yes. Astral is a native Tauri 2 desktop application and runs happily alongside Arc, Chrome, or any other browser. Use Arc for interactive web pages and beautifully organised spaces; use Astral when you want your agent to handle a task without you opening a browser at all.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "faq",
+          "order": 1,
+          "kind": "faq",
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_faq_3",
+      "ts": 1790380800,
+      "label": "Does Astral have a visual browsing interface like Arc?",
+      "heading": "Does Astral have a visual browsing interface like Arc?",
+      "level": 2,
+      "body_md": "Astral has a UI — a conversational shell and structured data panels rendered by ComponentConfig — but it does not render arbitrary web pages. The interface is built for reading agent responses and managing services, not for traditional tab-based navigation.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "faq",
+          "order": 2,
+          "kind": "faq",
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsa_faq_4",
+      "ts": 1790380800,
+      "label": "What happens to Arc's Spaces and Easels in an agentic workflow?",
+      "heading": "What happens to Arc's Spaces and Easels in an agentic workflow?",
+      "level": 2,
+      "body_md": "Arc Spaces are a great way to organise open tabs. In Astral, you organise services and agent workflows instead of tabs. ComponentConfig lets your agent arrange panels, cards, and feeds — all driven by voice or text commands, persisted to your local profile, and synced across devices.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/arc",
+          "section": "faq",
+          "order": 3,
+          "kind": "faq",
+          "accent": "#FFB84D"
+        }
+      }
+    }
+  ]
+}

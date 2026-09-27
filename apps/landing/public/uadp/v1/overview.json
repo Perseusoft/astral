@@ -3,7 +3,21 @@
   "type": "uadp:feed",
   "uadp_version": "1.0",
   "service_id": "astral",
+  "node": "index",
+  "lang": "en",
   "total": 1,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/"
+    },
+    {
+      "rel": "collection",
+      "node": "index",
+      "href": "/uadp/v1/page",
+      "label": "The whole index page as one feed"
+    }
+  ],
   "items": [
     {
       "uadp_type": "uadp:knowledge_panel",
@@ -15,17 +29,107 @@
       "type": "product",
       "description": "Astral replaces traditional web browsing with intelligent agents that access your data through UADP (Universal Agentic Data Protocol). No more tabs, no more forms — just tell your agent what you need.",
       "facts": [
-        { "label": "Tagline", "value": "Your AI window to the digital world" },
-        { "label": "Status", "value": "Pre-alpha · Concept Preview" },
-        { "label": "Protocol", "value": "UADP (Universal Agentic Data Protocol)" },
-        { "label": "Built with", "value": "Tauri 2" },
-        { "label": "Downloads", "value": "macOS · Windows · Linux" },
-        { "label": "Reference services", "value": "14 UADP services" }
+        {
+          "label": "Tagline",
+          "value": "Your AI window to the digital world"
+        },
+        {
+          "label": "Status",
+          "value": "Pre-alpha · Concept Preview"
+        },
+        {
+          "label": "Protocol",
+          "value": "UADP (Universal Agentic Data Protocol)"
+        },
+        {
+          "label": "Built with",
+          "value": "Tauri 2"
+        },
+        {
+          "label": "Downloads",
+          "value": "macOS · Windows · Linux"
+        },
+        {
+          "label": "Reference services",
+          "value": "14 UADP services"
+        }
       ],
       "image_url": "https://astral.perseusoft.tech/logo-icon.svg",
       "source_url": "https://astral.perseusoft.tech",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/"
+        },
+        {
+          "rel": "collection",
+          "node": "manifesto",
+          "href": "/uadp/v1/pages/manifesto",
+          "label": "The Agentic Web Manifesto"
+        },
+        {
+          "rel": "collection",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp",
+          "label": "UADP — Universal Agentic Data Protocol"
+        },
+        {
+          "rel": "collection",
+          "node": "agentic-browser",
+          "href": "/uadp/v1/pages/agentic-browser",
+          "label": "What is an Agentic Browser?"
+        },
+        {
+          "rel": "collection",
+          "node": "playground",
+          "href": "/uadp/v1/pages/playground",
+          "label": "Astral Live Playground"
+        },
+        {
+          "rel": "collection",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking",
+          "label": "Use case: Banking"
+        },
+        {
+          "rel": "collection",
+          "node": "use-cases/email",
+          "href": "/uadp/v1/pages/use-cases/email",
+          "label": "Use case: Email"
+        },
+        {
+          "rel": "collection",
+          "node": "use-cases/shopping",
+          "href": "/uadp/v1/pages/use-cases/shopping",
+          "label": "Use case: Shopping"
+        },
+        {
+          "rel": "collection",
+          "node": "vs/chrome",
+          "href": "/uadp/v1/pages/vs/chrome",
+          "label": "Astral vs Chrome"
+        },
+        {
+          "rel": "collection",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc",
+          "label": "Astral vs Arc"
+        },
+        {
+          "rel": "collection",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia",
+          "label": "Astral vs Dia"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "overview",
           "order": 0,
           "accent": "#FF7A3D",

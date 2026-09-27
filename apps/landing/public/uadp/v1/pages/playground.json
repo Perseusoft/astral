@@ -1,0 +1,106 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/pages/. Copy is the landing page's own (src/pages/playground.astro). The playground itself is interactive (GuidedDemo, ChatPlayground) and has no UADP form; these objects describe it and point to it.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "playground",
+  "lang": "en",
+  "total": 3,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/playground"
+    },
+    {
+      "rel": "up",
+      "node": "index",
+      "href": "/uadp/v1/page"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "pg_intro",
+      "ts": 1790380800,
+      "label": "Astral Live Playground",
+      "heading": "Astral Live Playground",
+      "level": 1,
+      "body_md": "Watch Astral's agentic loop in action — service discovery, UADP data fetch, and structured rendering. Then try the live chat below.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "playground",
+          "href": "/uadp/v1/pages/playground"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/playground"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "playground",
+          "section": "intro",
+          "order": 0,
+          "kind": "intro",
+          "accent": "#FF7A3D",
+          "eyebrow": "Pre-alpha · Limited features",
+          "playground_url": "https://astral.perseusoft.tech/playground"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "pg_guided_demo",
+      "ts": 1790380800,
+      "label": "See how the agent thinks",
+      "heading": "See how the agent thinks",
+      "level": 2,
+      "body_md": "One natural-language request triggers service discovery, structured data fetching, and intelligent synthesis — all without a single browser tab.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "playground",
+          "href": "/uadp/v1/pages/playground"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "playground",
+          "section": "guided_demo",
+          "order": 0,
+          "accent": "#00C9DB",
+          "eyebrow": "Interactive Demo"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "pg_live_chat",
+      "ts": 1790380800,
+      "label": "Chat with the Astral agent",
+      "heading": "Chat with the Astral agent",
+      "level": 2,
+      "body_md": "Ask about Astral, the UADP protocol, or how agentic browsing works. The live gateway responds in real time.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "playground",
+          "href": "/uadp/v1/pages/playground"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "playground",
+          "section": "live_chat",
+          "order": 0,
+          "accent": "#FFB84D",
+          "eyebrow": "Try it yourself"
+        }
+      }
+    }
+  ]
+}

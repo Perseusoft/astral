@@ -130,6 +130,11 @@ export const UserPreferencesSchema = z.object({
   //   palette_only — colours only; the client's own type, shape and motion
   //   off          — the client's theme, with the service accent measured as ink
   service_theme: z.enum(['full', 'palette_only', 'off']).optional(),
+  // What to do when a service cannot serve the user's language (§19.8).
+  //   never  — show the source language, labelled; never call a translator
+  //   ask    — offer once per service and session (default)
+  //   always — translate automatically, labelled, within the budget
+  translate_content: z.enum(['never', 'ask', 'always']).optional(),
   audio_enabled: z.boolean(),
   audio_voice: z.string().optional(),
 });

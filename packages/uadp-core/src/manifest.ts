@@ -3,6 +3,8 @@ import {
   PrescriptiveRenderingSchema,
   RenderCapabilitiesSchema,
 } from './rendering';
+import { I18nOverlaySchema, LanguagesSchema } from './language';
+import { NavigationSchema, checkNavigationLanguages } from './navigation';
 
 // ---------------------------------------------------------------------------
 // AI Hints — instructions from the service to the agent (v3)
@@ -20,6 +22,8 @@ export const AiHintsSchema = z.object({
   // Identity
   hints_version: z.string(),
   persona: z.string().optional(),
+  // Deprecated in favour of the manifest-level `languages` block (§19.3).
+  // Still accepted; when both are present it must equal `languages.default`.
   language: z.string().optional(),
   locale_notes: z.string().optional(),
 
@@ -117,6 +121,39 @@ export const UadpManifestSchema = z.object({
     .optional(),
   realtime: RealtimeConfigSchema.optional(),
   purchase_confirmation: z.enum(['required', 'optional']).optional(),
+  // Multi-collection structure (§18): the map of nodes and the home node.
+  navigation: NavigationSchema.optional(),
+  // Content language declaration (§19): default, available, negotiation, prose rules.
+  languages: LanguagesSchema.optional(),
+  // Translated USER-facing manifest strings, keyed by language (§19.4).
+  i18n: I18nOverlaySchema.optional(),
+}).superRefine((m, ctx) => {
+  if (m.ai_hints?.language && m.languages && m.ai_hints.language !== m.languages.default) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['ai_hints', 'language'],
+      message: 'ai_hints.language (deprecated) must equal languages.default',
+    });
+  }
+  if (m.navigation && m.languages) {
+    for (const msg of checkNavigationLanguages(m.navigation, m.languages.content)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['navigation'], message: msg });
+    }
+  }
+  if (m.i18n && m.navigation) {
+    const ids = new Set(m.navigation.nodes.map((n) => n.id));
+    for (const [lang, overlay] of Object.entries(m.i18n)) {
+      for (const id of Object.keys(overlay.navigation ?? {})) {
+        if (!ids.has(id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['i18n', lang, 'navigation', id],
+            message: `${id} is not a navigation node`,
+          });
+        }
+      }
+    }
+  }
 });
 
 export type UadpManifest = z.infer<typeof UadpManifestSchema>;

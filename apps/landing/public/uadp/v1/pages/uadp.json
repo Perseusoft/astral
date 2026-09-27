@@ -1,0 +1,453 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/pages/. Copy is the landing page's own (src/pages/uadp.astro). Code samples the page shows are carried as fenced blocks inside body_md — literal by the prose rule, never translated.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "uadp",
+  "lang": "en",
+  "total": 15,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/uadp"
+    },
+    {
+      "rel": "up",
+      "node": "index",
+      "href": "/uadp/v1/page"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_intro",
+      "ts": 1790380800,
+      "label": "UADP — Universal Agentic Data Protocol",
+      "heading": "UADP — Universal Agentic Data Protocol",
+      "level": 1,
+      "body_md": "A protocol that gives AI agents direct, structured access to service data — no HTML scraping, no browser automation, no guessing. Just typed JSON that agents can reason over.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/uadp"
+        },
+        {
+          "rel": "related",
+          "node": "agentic-browser",
+          "href": "/uadp/v1/pages/agentic-browser",
+          "label": "What is an agentic browser?"
+        },
+        {
+          "rel": "related",
+          "node": "use-cases/email",
+          "href": "/uadp/v1/pages/use-cases/email",
+          "label": "Use case: Email"
+        },
+        {
+          "rel": "related",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking",
+          "label": "Use case: Banking"
+        },
+        {
+          "rel": "related",
+          "node": "use-cases/shopping",
+          "href": "/uadp/v1/pages/use-cases/shopping",
+          "label": "Use case: Shopping"
+        },
+        {
+          "rel": "related",
+          "node": "manifesto",
+          "href": "/uadp/v1/pages/manifesto",
+          "label": "The Agentic Web Manifesto"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "intro",
+          "order": 0,
+          "kind": "intro",
+          "accent": "#00C9DB",
+          "eyebrow": "Open Protocol · Agent-Readable Web",
+          "protocol_repo": "https://github.com/joseespana/uadp-protocol"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_problem",
+      "ts": 1790380800,
+      "label": "The problem with HTML for agents",
+      "heading": "The problem with HTML for agents",
+      "level": 2,
+      "body_md": "Every website on the internet was built for human eyes. The data you actually care about — your balance, your inbox, your order status — is buried inside HTML templates, React components, and JavaScript that runs only in a browser runtime. Agents cannot use any of that efficiently.\n\nThe current state of the art is browser automation: agents spin up a Chromium instance, navigate to a URL, wait for JavaScript to render, parse the DOM, and hope the layout hasn't changed since the last time someone updated the adapter. It's slow, it's brittle, and it fails silently.\n\nUADP solves this at the protocol level. Instead of agents reading pages, services expose data. Instead of scraping, agents query. Instead of layout-dependent parsing, agents receive typed schema objects.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "problem",
+          "order": 0,
+          "accent": "#FF7A3D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "uadp_60s_autodiscovery",
+      "ts": 1790380800,
+      "label": "Autodiscovery",
+      "title": "Autodiscovery",
+      "body": "A service publishes /.well-known/uadp.json. Astral finds it, parses the manifest, and knows what data is available — before the agent asks anything.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "in_60_seconds",
+          "order": 0,
+          "accent": "#FFB84D",
+          "icon": "globe"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "uadp_60s_typed_schema",
+      "ts": 1790380800,
+      "label": "Typed schema",
+      "title": "Typed schema",
+      "body": "52 canonical types across 10 categories. Every uadp:transaction has the same guaranteed fields. Agents don't adapt per-service — they read the schema.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "in_60_seconds",
+          "order": 1,
+          "accent": "#FF7A3D",
+          "icon": "sparkles"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "uadp_60s_signed_tokens",
+      "ts": 1790380800,
+      "label": "Signed tokens",
+      "title": "Signed tokens",
+      "body": "Requests are signed with your passkey. The service validates the signature. No passwords transit the network. Your private key never leaves your device.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "in_60_seconds",
+          "order": 2,
+          "accent": "#00C9DB",
+          "icon": "fingerprint"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_defines_autodiscovery",
+      "ts": 1790380800,
+      "label": "Autodiscovery — /.well-known/uadp.json",
+      "heading": "Autodiscovery — /.well-known/uadp.json",
+      "level": 2,
+      "body_md": "Any service that supports UADP publishes a manifest at a well-known path. Astral fetches this on first contact. No manual configuration required.\n\n```json\n/* /.well-known/uadp.json */\n{\n  \"version\": \"1.0\",\n  \"service\": \"example-bank\",\n  \"endpoints\": {\n    \"transactions\": \"/uadp/v1/transactions\",\n    \"accounts\":     \"/uadp/v1/accounts\",\n    \"balance\":      \"/uadp/v1/balance\"\n  },\n  \"schema_types\": [\"uadp:transaction\", \"uadp:account\", \"uadp:balance\"],\n  \"auth\": {\n    \"type\": \"passkey\",\n    \"challenge_endpoint\": \"/uadp/v1/auth/challenge\"\n  },\n  \"ai_hints\": {\n    \"primary_use\": \"financial overview and transaction history\",\n    \"pagination\": \"cursor-based\"\n  }\n}\n```",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "protocol_defines",
+          "order": 0,
+          "accent": "#00C9DB",
+          "code": [
+            "/.well-known/uadp.json"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_defines_schema_registry",
+      "ts": 1790380800,
+      "label": "Schema registry — 10 categories, 52 types",
+      "heading": "Schema registry — 10 categories, 52 types",
+      "level": 2,
+      "body_md": "Every UADP object carries guaranteed base fields: `uadp_type`, `id`, `ts`, `label`, `ext`. Service-specific fields live in `ext.*` namespaces.\n\n- **Social** — post, comment, profile, feed\n- **Finance** — transaction, account, invoice, balance\n- **Commerce** — product, order, cart, review\n- **Calendar** — event, reminder, availability\n- **Messaging** — message, thread, contact\n- **Content** — article, video, podcast, bookmark\n- **Music** — track, playlist, album, artist\n- **Maps** — location, route, venue, poi\n- **Food** — restaurant, menu, delivery_order\n- **Email** — email, draft, label, attachment",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "protocol_defines",
+          "order": 1,
+          "accent": "#00C9DB",
+          "code": [
+            "uadp_type",
+            "id",
+            "ts",
+            "label",
+            "ext",
+            "ext.*"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_defines_ai_hints",
+      "ts": 1790380800,
+      "label": "ai_hints — context for agents, not users",
+      "heading": "ai_hints — context for agents, not users",
+      "level": 2,
+      "body_md": "UADP manifests and responses include an `ai_hints` field — free-form guidance written for the agent, not displayed to the user. Hints describe how to paginate, what actions are common, what data is stale, and what the agent should prioritize.\n\n```json\n/* ai_hints on a uadp:transaction response */\n\"ai_hints\": {\n  \"summary\": \"User's primary checking account. High-frequency transactions.\",\n  \"stale_after\": \"PT5M\",\n  \"common_actions\": [\"filter_by_merchant\", \"export_csv\", \"flag_unusual\"]\n}\n```",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "protocol_defines",
+          "order": 2,
+          "accent": "#00C9DB",
+          "code": [
+            "ai_hints"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_defines_degradation",
+      "ts": 1790380800,
+      "label": "Graceful degradation — scraping adapters",
+      "heading": "Graceful degradation — scraping adapters",
+      "level": 2,
+      "body_md": "Services that don't natively speak UADP are handled by scraping adapters: YAML-configured normalizers that extract data from HTML and map it to the appropriate schema types. The agent always receives a typed UADP object. Native UADP support is always preferred; adapters are the practical bridge while adoption grows.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "protocol_defines",
+          "order": 3,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_why_protocol",
+      "ts": 1790380800,
+      "label": "Why agents need a protocol",
+      "heading": "Why agents need a protocol",
+      "level": 2,
+      "body_md": "The history of the web is a history of protocols: HTTP for transport, HTML for documents, CSS for style. Each protocol solved a coordination problem — it gave publishers and browsers a shared contract so either side could evolve independently.\n\nThe agentic web needs the same thing. Without UADP, every AI agent team builds its own scraping layer for every service, and those layers break every time a service updates its layout. With UADP, services expose a stable API, agents consume a typed schema, and both sides can evolve independently.\n\nThis is the same bet the web made in 1994: standardize the protocol, let the ecosystem grow on top. UADP is that bet for agents. Explore the spec and implementation at [github.com/joseespana/uadp-protocol](https://github.com/joseespana/uadp-protocol).",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "why_protocol",
+          "order": 0,
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_faq_1",
+      "ts": 1790380800,
+      "label": "What is UADP?",
+      "heading": "What is UADP?",
+      "level": 2,
+      "body_md": "UADP (Universal Agentic Data Protocol) is an open protocol that lets services expose their data as structured JSON instead of HTML. AI agents query UADP endpoints directly, receiving typed objects they can reason over and act on — no HTML parsing required.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "faq",
+          "order": 0,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_faq_2",
+      "ts": 1790380800,
+      "label": "How does UADP autodiscovery work?",
+      "heading": "How does UADP autodiscovery work?",
+      "level": 2,
+      "body_md": "A service publishes a manifest at /.well-known/uadp.json describing its endpoints, supported schema types, and authentication requirements. Astral's UADP client fetches this manifest on first contact and caches it. The agent then knows exactly what data the service can provide.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "faq",
+          "order": 1,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_faq_3",
+      "ts": 1790380800,
+      "label": "What happens if a service doesn't support UADP?",
+      "heading": "What happens if a service doesn't support UADP?",
+      "level": 2,
+      "body_md": "Astral includes scraping adapters — YAML-configured normalizers that parse a service's HTML and map it to the appropriate UADP schema types. The agent always receives structured data, even from non-native UADP services. Native support is always preferable; adapters are the fallback.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "faq",
+          "order": 2,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_faq_4",
+      "ts": 1790380800,
+      "label": "Is UADP open source?",
+      "heading": "Is UADP open source?",
+      "level": 2,
+      "body_md": "Yes. The protocol specification and reference implementation are available on GitHub at github.com/joseespana/uadp-protocol. Any service can implement UADP endpoints without licensing fees.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "faq",
+          "order": 3,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "uadp_faq_5",
+      "ts": 1790380800,
+      "label": "How does authentication work with UADP?",
+      "heading": "How does authentication work with UADP?",
+      "level": 2,
+      "body_md": "UADP uses passkey-signed tokens. When you authenticate, your device signs a challenge using a private key that never leaves the hardware (Secure Enclave, TPM, or StrongBox). The resulting token is attached to UADP requests. Services validate the token without ever seeing your credentials.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "uadp",
+          "section": "faq",
+          "order": 4,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    }
+  ]
+}
