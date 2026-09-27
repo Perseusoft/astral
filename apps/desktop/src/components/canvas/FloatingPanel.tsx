@@ -30,7 +30,7 @@ import {
   type ContentLanguageReport,
 } from '../../lib/content-language';
 import { elevatedAuthorized } from '../../store/content-language';
-import { serviceTheme } from '../../store/render-prefs';
+import { motionReduced, serviceTheme } from '../../store/render-prefs';
 import { SourceBadge } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
@@ -789,6 +789,7 @@ const FloatingPanel: Component<Props> = (props) => {
                     theme={declaredTheme()}
                     level={serviceTheme()}
                     density={baseConfig.density}
+                    reducedMotion={motionReduced()}
                     showAttribution={attributable()}
                   >
                     {children}

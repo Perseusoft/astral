@@ -29,6 +29,12 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+// The renderer's neutral resolution paints `--uadp-t-accent-ink` on Astral's own
+// `var(--accent)`, so that pairing is measured here with everything else on the
+// accent. Imported rather than copied: this used to be pinned as the literal
+// `var(--bg)` the resolver happened to emit, which measured the stand-in instead
+// of the code and would have gone on passing after the resolver changed.
+import { neutralServiceThemeVars } from '@astral/uadp-renderer';
 
 // Read off disk rather than `import '../index.css?raw'`: Vitest runs with
 // `css: false`, so a CSS import resolves to an empty string and every
@@ -258,7 +264,10 @@ const INK_ON_FILL: ReadonlyArray<{ ink: string; fill: string; where: string }> =
   {
     ink: '#0a0a14',
     fill: '--accent',
-    where: 'astral-ui Button variant=primary (gradient start), 12–16px label',
+    where:
+      'astral-ui Button variant=primary (gradient start), 12–16px label; ' +
+      'InputBar send / talk / model-switch buttons and CartPanel checkout, which ' +
+      'hardcode this ink inline over background: var(--accent)',
   },
   {
     ink: '#0a0a14',
@@ -336,6 +345,33 @@ describe('theme colour tokens meet their WCAG contrast floor', () => {
           ).toBeGreaterThanOrEqual(TEXT_FLOOR);
         });
       }
+
+      it(`the renderer's neutral --uadp-t-accent-ink reads on --accent (>= ${TEXT_FLOOR}:1)`, () => {
+        // The neutral resolution is the fallback every un-themed service gets, so
+        // this is the most-painted ink/fill pair in the render layer. It is one
+        // literal for both themes on purpose — `chrome-tokens.ts` embeds the
+        // neutral resolution in a static stylesheet — so it has to clear the floor
+        // on whichever accent is live, and that is why it is asserted per theme.
+        const declared = neutralServiceThemeVars()['--uadp-t-accent-ink'];
+        expect(
+          declared,
+          `--uadp-t-accent-ink is "${declared}". It must be a measurable colour, not a ` +
+            'token: `var(--bg)` is Astral\'s page, which flips to #f5f5f7 in light mode ' +
+            'and cannot be measured from here at all.',
+        ).toMatch(/^#[0-9a-f]{3,8}$/i);
+
+        const fill = composite(parseColor(resolve(tokens, '--accent')), bg);
+        const ink = composite(parseColor(declared), fill);
+        const ratio = contrast(ink, fill);
+        expect(
+          ratio,
+          `${name} theme: neutral --uadp-t-accent-ink (${toHex(ink)}) on --accent ` +
+            `(${toHex(fill)}) measures ${round(ratio)}:1, needs ${round(TEXT_FLOOR)}:1. ` +
+            'Set by neutralServiceThemeVars() in packages/uadp-renderer/src/lib/' +
+            'service-theme.ts, which derives it from the luminance of the accents in ' +
+            'ASTRAL_BASE — if those drifted from index.css, fix them there.',
+        ).toBeGreaterThanOrEqual(TEXT_FLOOR);
+      });
     });
   }
 });
@@ -362,38 +398,23 @@ describe('light-mode accent cannot be both text and a dark-ink fill', () => {
   });
 });
 
-describe('known contrast gaps outside this layer (ratchet)', () => {
-  // These fail AA and cannot be fixed from index.css, because the ink is
-  // hardcoded in components rather than read from a token. They are pinned at
-  // their current measured value so the palette cannot quietly slide back —
-  // each improved when the light tokens were darkened, and must not un-improve.
-  const bg = parseColor(resolve(lightTokens, '--bg'));
-  const accent = composite(parseColor(resolve(lightTokens, '--accent')), bg);
-
-  it('white ink on --accent is still better than it was (needs a component fix)', () => {
-    // components/shell/InputBar.tsx send button and components/panels/CartPanel.tsx
-    // checkout button both hardcode `color: '#fff'` over `background: var(--accent)`.
-    // Was 3.47:1. Real fix: those two call sites should use --accent-text as the
-    // fill, or the ink should be darkened. 4.5:1 is unreachable while
-    // astral-ui's Button needs --accent light enough for #0a0a14.
-    const ratio = contrast(composite(parseColor('#ffffff'), accent), accent);
-    expect(
-      ratio,
-      `white ink on --accent (${toHex(accent)}) measures ${round(ratio)}:1; ` +
-        'it was 3.47:1 before the light palette was measured and must not regress.',
-    ).toBeGreaterThanOrEqual(4.3);
-  });
-
-  it('--uadp-t-accent-ink on --accent is still better than it was', () => {
-    // packages/uadp-renderer/src/lib/service-theme.ts neutralVars() sets
-    // `--uadp-t-accent-ink: var(--bg)`, which is near-white in light mode.
-    // Was 3.19:1. Real fix: neutralVars should pick ink by luminance, the way
-    // the themed path already does at service-theme.ts:393.
-    const ratio = contrast(bg, accent);
-    expect(
-      ratio,
-      `--bg ink on --accent (${toHex(accent)}) measures ${round(ratio)}:1; ` +
-        'it was 3.19:1 before the light palette was measured and must not regress.',
-    ).toBeGreaterThanOrEqual(3.9);
-  });
-});
+/*
+ * The ratchet that used to live here is gone because both gaps it pinned are
+ * closed, and it is worth recording where its coverage went rather than leaving
+ * a reader to wonder whether it was deleted to make something pass.
+ *
+ * It held two pairings that fail AA and could not be fixed from `index.css`,
+ * because the ink was hardcoded in a component rather than read from a token:
+ * white ink on `--accent` (3.47:1, then 4.31:1 once the light palette was
+ * darkened) and the renderer's neutral `--uadp-t-accent-ink: var(--bg)` (3.19:1,
+ * then 3.96:1). Both were pinned at their measured value so the palette could not
+ * slide back, and both said in a comment what the real fix was.
+ *
+ * Both took it: the four call sites now paint #0a0a14 on the accent fill and the
+ * neutral resolution derives its ink from the fill's luminance. So the pairings
+ * moved up into the assertions above, at the 4.5:1 floor rather than a pin —
+ * `INK_ON_FILL` covers the components, and the neutral ink is read out of the
+ * resolver and measured per theme. A pin below AA is a placeholder for a fix; once
+ * the fix lands, keeping the pin would be the weaker of two tests for the same
+ * thing.
+ */

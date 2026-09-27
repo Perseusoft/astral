@@ -246,7 +246,12 @@ const CartPanel: Component = () => {
 
           <button title={t('cart.checkout_tip')} style={{
             width: '100%', padding: '12px', "border-radius": '10px',
-            background: 'var(--accent)', color: '#fff', border: 'none',
+            // #0a0a14, not white: white ink measures 4.31:1 on the light `--accent`
+            // and this is a 14px label at 4.5:1. Darkening `--accent` is not the
+            // fix — astral-ui's primary Button paints #0a0a14 on it and needs it
+            // light — so the ink moves. 4.57:1 light / 7.60:1 dark, measured in
+            // styles/theme-contrast.test.ts.
+            background: 'var(--accent)', color: '#0a0a14', border: 'none',
             cursor: 'pointer', "font-size": '14px', "font-weight": '600',
           }}>
             {t(cartStore.count === 1 ? 'cart.checkout_one' : 'cart.checkout', { count: String(cartStore.count) })}

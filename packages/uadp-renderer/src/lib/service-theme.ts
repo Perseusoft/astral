@@ -95,18 +95,67 @@ export const CLIENT_THEME_FLOOR = {
 const BASE_FONT_PX = 14;
 
 /**
- * Astral's own ink and surface, flattened to opaque hex per scheme.
+ * Astral's own ink, surface and accent, flattened to opaque hex per scheme.
  *
  * Only ever used as a *starting point* for derivation — when a service paints a
  * surface but declares no ink, the ink has to be measured against that surface,
  * and Astral's real tokens are `rgba()` values this maths cannot read. When no
  * surface is painted, the resolver emits `var(--text-primary)` and these are not
  * consulted at all.
+ *
+ * `accent` is here for one measurement only: `neutralAccentInk()` below, which has
+ * to know what `var(--accent)` actually is to pick an ink for it. These three are
+ * mirrors of `apps/desktop/src/index.css` and can drift from it, which is why
+ * `theme-contrast.test.ts` re-measures the result against that file rather than
+ * against this constant.
  */
 const ASTRAL_BASE = {
-  dark: { surface: '#0a0a14', ink: '#ffffff' },
-  light: { surface: '#f5f5f7', ink: '#202020' },
+  dark: { surface: '#0a0a14', ink: '#ffffff', accent: '#FF7A3D' },
+  light: { surface: '#f5f5f7', ink: '#202020', accent: '#C45B24' },
 } as const;
+
+/**
+ * The ink for `--uadp-t-accent-ink` in the neutral resolution — text painted on
+ * Astral's own `var(--accent)` fill.
+ *
+ * `var(--bg)` used to sit here, which is Astral's *page*, not an ink for anything
+ * painted on top of the accent. In dark mode that reads as a near-black on orange
+ * and looks deliberate; in light mode it is #f5f5f7 on #C45B24 — 3.96:1, under the
+ * 4.5:1 this variable exists to carry. The themed path never had the bug because
+ * it picks the ink from the fill's luminance; this is the neutral path doing the
+ * same thing.
+ *
+ * The one wrinkle is that the fill here is a *token*, not a colour: `var(--accent)`
+ * changes with the document theme, while this resolution is a single literal —
+ * `chrome-tokens.ts` embeds it in a static stylesheet, so there is no second
+ * answer to give per scheme. So the choice is measured against every accent Astral
+ * ships and the candidate that clears the floor on the worst of them wins.
+ *
+ * Candidates are Astral's two pages rather than pure black and white: the winner
+ * is then the same #0a0a14 that `astral-ui`'s primary Button paints on the same
+ * fill, so one ink sits on the accent across the whole app instead of two that
+ * both technically pass. `apps/desktop/src/styles/theme-contrast.test.ts` measures
+ * the value this returns against the real tokens in `index.css`, in both themes.
+ */
+function neutralAccentInk(): string {
+  const fills = [ASTRAL_BASE.dark.accent, ASTRAL_BASE.light.accent];
+  const worstCase = (ink: string) => Math.min(...fills.map((fill) => contrastRatioHex(ink, fill)));
+
+  const candidate =
+    worstCase(ASTRAL_BASE.dark.surface) >= worstCase(ASTRAL_BASE.light.surface)
+      ? ASTRAL_BASE.dark.surface
+      : ASTRAL_BASE.light.surface;
+
+  // Stepped against the accent it reads worst on, so clearing the floor there
+  // clears it everywhere. Today it already does — this is what keeps that true if
+  // Astral's palette moves, rather than leaving a literal that used to pass.
+  const hardest = fills.reduce((a, b) =>
+    contrastRatioHex(candidate, a) <= contrastRatioHex(candidate, b) ? a : b,
+  );
+  return ensureContrast(candidate, hardest, CLIENT_THEME_FLOOR.text).color;
+}
+
+const NEUTRAL_ACCENT_INK = neutralAccentInk();
 
 export type ColorScheme = 'light' | 'dark';
 
@@ -234,7 +283,7 @@ export function neutralServiceThemeVars(): Record<string, string> {
     '--uadp-t-ink-faint': 'var(--text-muted)',
     '--uadp-t-accent': 'var(--accent)',
     '--uadp-t-accent-text': 'var(--accent-text)',
-    '--uadp-t-accent-ink': 'var(--bg)',
+    '--uadp-t-accent-ink': NEUTRAL_ACCENT_INK,
     '--uadp-t-accent-soft': 'var(--accent-bg)',
     '--uadp-t-accent-secondary': 'var(--horizon)',
     '--uadp-t-accent-secondary-text': 'var(--horizon)',

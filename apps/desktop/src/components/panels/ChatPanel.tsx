@@ -218,7 +218,7 @@ const ChatPanel: Component<Props> = (props) => {
               hints,
               r.hints ?? undefined,
               asContentLanguageReport(r.language),
-              r.provider,
+              r.publisher,
             );
             services.push(svcId);
             const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? [r.data]);
