@@ -195,7 +195,43 @@ export { clearReleaseManifestStates, releaseManifestState } from './lib/release-
 export type { ReleaseManifestEntry, ReleaseManifestState } from './lib/release-manifest-store';
 export { parseSimpleMarkdown, parseMarkdownSpans } from './lib/simple-markdown';
 export type { MarkdownBlock, MarkdownSpan } from './lib/simple-markdown';
-export { contrastRatio, readableAccent, themeBackground } from './lib/astral-theme';
+export {
+  contrastRatio,
+  contrastRatioHex,
+  currentColorScheme,
+  ensureContrast,
+  fadeToward,
+  mixHex,
+  readableAccent,
+  relativeLuminance,
+  themeBackground,
+} from './lib/astral-theme';
+export type { ContrastResult } from './lib/astral-theme';
+
+// Service visual identity (§17) — a service's declared theme, scoped and floored
+export { ServiceThemedRegion } from './components/ServiceThemedRegion';
+export type { ServiceThemedRegionProps } from './components/ServiceThemedRegion';
+export {
+  CLIENT_THEME_FLOOR,
+  prefersReducedMotion,
+  resolveServiceTheme,
+  staggerIndexStyle,
+} from './lib/service-theme';
+export type {
+  ColorScheme,
+  ResolvedServiceTheme,
+  ServiceThemeLevel,
+  ServiceThemeOptions,
+  ServiceThemeReport,
+  SurfaceRefusal,
+} from './lib/service-theme';
+export { SERVICE_THEME_CSS, ensureServiceThemeStyles } from './lib/service-theme-styles';
+export { normalizeDomain, providerIdentity } from './lib/provider-identity';
+export type { ProviderIdentity } from './lib/provider-identity';
+export { attributedTo, attributionRendered } from './lib/service-attribution';
+export type { AttributionProof } from './lib/service-attribution';
+export { BUNDLED_STACKS, DEFAULT_BODY_STACK, bundledFamilies, resolveFontFace } from './lib/service-fonts';
+export type { ResolvedFontFace } from './lib/service-fonts';
 export { setRendererTranslator } from './lib/i18n';
 export type { Translate } from './lib/i18n';
 

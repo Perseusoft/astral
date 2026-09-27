@@ -93,13 +93,28 @@ export type Palette = z.infer<typeof PaletteSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * Where a family is resolved from. There is deliberately no `url` provider.
- *   - `google`: resolved by the client through Google Fonts, an origin the
- *     client already trusts (`font-src https://fonts.gstatic.com`). The request
- *     goes to Google, never to the service, so a service cannot observe a
- *     render by hosting its own font.
- *   - `system`: a font expected to be installed on the device; nothing is
- *     fetched. Falls back to `generic` when it is not.
+ * Where a family is *said* to come from. There is deliberately no `url` provider.
+ *   - `google`: the family is one of the Google Fonts catalogue. This names a
+ *     catalogue, not a fetch instruction.
+ *   - `system`: a font expected to be installed on the device.
+ *
+ * Note for implementers: `provider` is a hint about the family's provenance, not
+ * a licence for the client to go and get it. Astral's renderer resolves every
+ * declared family against the closed set of faces bundled with the app and falls
+ * back to a local stack for anything else — it never emits a remote `@font-face`,
+ * a Google Fonts URL, or any other network font reference derived from service
+ * data. Two reasons, and both are settled:
+ *
+ *   1. the request is a beacon. Even when it goes to Google rather than to the
+ *      service, it reports that this device, at this moment, rendered content
+ *      that only this service publishes — a read receipt the protocol exists to
+ *      avoid;
+ *   2. which faces resolve, in what order, at what latency, is a per-device
+ *      fingerprint a service should not get to sample.
+ *
+ * A packaged client's CSP blocks it regardless, which makes a remote face not
+ * "degraded typography" but a silent no-op that only ever misbehaves in release
+ * builds. See `packages/uadp-renderer/src/lib/service-fonts.ts`.
  */
 export const FontProviderSchema = z.enum(['google', 'system']);
 
