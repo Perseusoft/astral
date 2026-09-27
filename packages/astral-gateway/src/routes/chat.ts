@@ -20,10 +20,29 @@ import {
   translateFallbackLanguage,
   type LanguageCode,
 } from "../agent/language.js";
+import { parseLanguagePreference } from "../agent/content-language.js";
+import { serviceUrl } from "../agent/executor.js";
+import { serviceLanguageInfo } from "../agent/service-languages.js";
+import { translateFields, type UadpObjectLike } from "../agent/translate-fields.js";
+import { LANGUAGE_FLOOR, LangTagSchema, primarySubtag } from "@astral/uadp-core";
 
 const messageSchema = t.Object({
   role: t.Union([t.Literal("user"), t.Literal("assistant")]),
   content: t.String({ minLength: 1, maxLength: 16000 }),
+});
+
+/**
+ * The user's content-language preference (§19).
+ *
+ * Shape only is checked here; `parseLanguagePreference` is the gate that decides
+ * whether a value is a language tag, and it REFUSES rather than degrading — a
+ * display name or a wildcard is a 400, not a silent fall back to English.
+ * Omitting the block entirely is the honest "no preference" case: no
+ * `Accept-Language` goes out and every result reports `not_negotiated`.
+ */
+const contentLanguageBody = t.Object({
+  tags: t.Optional(t.Array(t.String({ maxLength: 16 }), { maxItems: 8 })),
+  translate: t.Optional(t.String({ maxLength: 8 })),
 });
 
 const chatBody = t.Object({
@@ -31,6 +50,7 @@ const chatBody = t.Object({
   mode: t.Optional(t.Union([t.Literal("uadp"), t.Literal("web")])),
   provider: t.Optional(t.String({ maxLength: 32 })),
   demoMode: t.Optional(t.Boolean()),
+  content_language: t.Optional(contentLanguageBody),
 });
 
 /** Agentic component action — summarize/compare/join/speech over items. */
@@ -227,7 +247,14 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/chat",
     async ({ body }) => {
-      const result = await agentChat(body.messages, body.mode ?? "uadp", body.provider, body.demoMode ?? false);
+      const language = parseLanguagePreference(body.content_language);
+      const result = await agentChat(
+        body.messages,
+        body.mode ?? "uadp",
+        body.provider,
+        body.demoMode ?? false,
+        { language }
+      );
       return result;
     },
     { body: chatBody }
@@ -512,6 +539,107 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           { maxItems: 8 }
         )),
         provider: t.Optional(t.String({ maxLength: 32 })),
+      }),
+    }
+  )
+
+  // ─── translate_fields — the consent half of the language fallback ─────
+  // §19.8's `translate_content: "ask"` is a question, and a gateway cannot ask
+  // it. So the inline path (the agent loop) translates only under "always";
+  // "ask" marks the content and the user clicks, which lands here with the
+  // objects already on their screen. One cheap call instead of replaying the
+  // whole turn.
+  //
+  // Cost-bearing, so it carries the same HMAC challenge as /v1/agent/action, and
+  // being a POST under /v1 it is metered by the quota plugin like every other
+  // paid route — this opens no unmetered path to a model.
+  .post(
+    "/uadp/translate",
+    async ({ body, headers, set }) => {
+      await validateSignature(headers);
+
+      const from = body.from.trim();
+      const to = body.to.trim();
+      if (!LangTagSchema.safeParse(from).success || !LangTagSchema.safeParse(to).success) {
+        set.status = 400;
+        return { error: "from and to must be BCP-47 language tags (es, es-419, pt-BR)" };
+      }
+      // Paying a model to turn Spanish into Spanish is a bug in the bill and in
+      // the label. The caller derives `from` from a report it may have had to
+      // presume, so the guard lives here too and not only on the client.
+      if (primarySubtag(from) === primarySubtag(to)) {
+        return {
+          objects: body.objects,
+          translation: { translated: 0, candidates: 0, cached: 0, skipped: "not_needed" },
+        };
+      }
+
+      const objects = (body.objects as unknown[]).filter(
+        (o): o is UadpObjectLike =>
+          o !== null && typeof o === "object" && typeof (o as { uadp_type?: unknown }).uadp_type === "string"
+      );
+      if (objects.length === 0) {
+        set.status = 400;
+        return { error: "objects must contain at least one UADP object (with a uadp_type)" };
+      }
+
+      const base = serviceUrl(body.service_id);
+      if (!base) {
+        set.status = 400;
+        return { error: `Unknown service: ${body.service_id}` };
+      }
+      const info = await serviceLanguageInfo(base);
+
+      // §19.8, privacy before cost: banking and government content does not
+      // reach a remote model on a preference someone set once, for everything.
+      // The authorisation is per service and per request, and it is the user's
+      // own click that carries it.
+      if (info.elevated && body.authorize_elevated !== true) {
+        set.status = 403;
+        return {
+          error: "elevated_service",
+          message:
+            "This service carries elevated-tier content. Translating it means sending it to a language model, which needs your explicit authorisation for this service.",
+        };
+      }
+
+      const result = await translateFields({
+        serviceId: body.service_id,
+        objects,
+        from,
+        to,
+        languages: info.languages,
+        ...(body.provider ? { provider: body.provider } : {}),
+      });
+
+      return {
+        // Mutated in place — the caller gets its own objects back with the prose
+        // replaced and each one stamped with `lang` and `translation`, or
+        // untouched when the translation did not land.
+        objects,
+        translation: {
+          translated: result.translated,
+          candidates: result.candidates,
+          cached: result.cached,
+          ...(result.engine ? { engine: result.engine } : {}),
+          ...(result.failed ? { failed: result.failed } : {}),
+        },
+      };
+    },
+    {
+      body: t.Object({
+        service_id: t.String({ minLength: 1, maxLength: 64 }),
+        /** Language the objects are in now, taken from the result's language report. */
+        from: t.String({ maxLength: 16 }),
+        /** Language to translate into: the user's own. */
+        to: t.String({ maxLength: 16 }),
+        objects: t.Array(t.Any(), {
+          minItems: 1,
+          maxItems: LANGUAGE_FLOOR.translation_batch_objects_max,
+        }),
+        provider: t.Optional(t.String({ maxLength: 32 })),
+        /** The user authorised sending this elevated-tier service's content to a model. */
+        authorize_elevated: t.Optional(t.Boolean()),
       }),
     }
   );

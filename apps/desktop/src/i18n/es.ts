@@ -863,4 +863,55 @@ export default {
   'render.unknown.show_json': 'Ver JSON',
   'render.unknown.hide_json': 'Ocultar JSON',
   'render.unknown.json_tip': 'Astral todavía no tiene un componente para este tipo UADP, así que muestra el objeto en crudo',
+  // ── Idioma del contenido (§19) ─────────────────────────────────────────
+  'language.content_in': 'En {language}',
+  'language.unstated': 'Idioma no indicado',
+  'language.unstated_tip':
+    'Este servicio no ha indicado en qué idioma ha respondido, así que Astral no da ninguno por supuesto.',
+  'language.service_lacks_tip':
+    'Este servicio no ofrece contenido en {your_language}, así que ha respondido en {service_language}.',
+  'language.fallback_tip':
+    'Para esta petición, el servicio ha respondido en {service_language} en lugar de {your_language}.',
+  'language.translated_from': 'Traducido del {language}',
+  'language.translated_by_astral_tip':
+    'Traducción automática del {language} hecha por Astral con {engine}. El texto original del servicio está a un clic.',
+  'language.translated_by_service_tip': 'El servicio ha facilitado esta traducción del {language}.',
+  'language.engine_unknown': 'un modelo sin nombre',
+  'language.show_original': 'Ver original',
+  'language.show_original_tip': 'Muestra el texto original del servicio, sin traducir',
+  'language.show_translation': 'Ver traducción',
+  'language.show_translation_tip': 'Vuelve a la traducción automática',
+  'language.showing_original': 'Texto original',
+  'language.translate': 'Traducir',
+  'language.translate_tip':
+    'Traduce automáticamente este contenido a tu idioma. Se envía a un modelo de lenguaje.',
+  'language.translating': 'Traduciendo…',
+  'language.skipped_never':
+    'La traducción está desactivada en Ajustes, así que se muestra tal como lo envió el servicio.',
+  'language.skipped_ask': 'Astral pregunta antes de traducir. No se ha enviado nada a ningún modelo.',
+  'language.skipped_elevated':
+    'Este servicio maneja datos sensibles, así que nunca se traduce sin tu permiso explícito.',
+  'language.skipped_unknown_source':
+    'Astral no puede saber en qué idioma está esto y no va a adivinarlo para traducirlo.',
+  'language.failed_error': 'La traducción ha fallado, así que se muestra el contenido original.',
+  'language.failed_timeout': 'La traducción ha tardado demasiado, así que se muestra el contenido original.',
+  'language.failed_quota':
+    'Se ha agotado la cuota gratuita de traducción, así que se muestra el contenido original.',
+  'language.failed_no_provider':
+    'No hay ningún modelo de traducción disponible, así que se muestra el contenido original.',
+  'settings.translate_content': 'Traducir contenido',
+  'settings.translate_content.hint':
+    'Qué hace Astral cuando un servicio no tiene contenido en tu idioma. Siempre indica cuándo algo es una traducción automática.',
+  'settings.translate_content.never': 'Nunca',
+  'settings.translate_content.never_tip':
+    'Muestra el contenido en el idioma en que lo envió el servicio, indicándolo',
+  'settings.translate_content.ask': 'Preguntar',
+  'settings.translate_content.ask_tip':
+    'Ofrece la traducción una vez por servicio y traduce solo cuando tú lo pidas',
+  'settings.translate_content.always': 'Siempre',
+  'settings.translate_content.always_tip':
+    'Traduce automáticamente. Los servicios sensibles siguen preguntando primero y toda traducción se etiqueta.',
+
+  // ── Exportar ───────────────────────────────────────────────────────────
+  'export.generated': 'Generado por Astral · {date}',
 } as Record<string, string>;

@@ -1,6 +1,7 @@
 import { createStore, produce } from 'solid-js/store';
 import { t } from '../i18n';
 import { SERVICE_BY_ID } from '@astral/uadp-core';
+import type { ContentLanguageReport } from '../lib/content-language';
 
 export interface DataItem {
   id: string;
@@ -54,6 +55,15 @@ export interface FloatingPanel {
   hints: RenderHints;
   /** Untouched `ai_hints` from the manifest — shown by the UADP inspector. */
   declaredHints?: DeclaredHints;
+  /**
+   * What language this service was asked for and what it answered in (§19).
+   *
+   * Stored per panel because it is a per-service fact: one panel can be showing
+   * English content from a service with no Spanish while the panel next to it is
+   * in Spanish. The panel header renders it (`ContentLanguageBadge`), and each
+   * object's own `lang` / `translation` still wins over it for that object.
+   */
+  language?: ContentLanguageReport;
   x: number;
   y: number;
   width: number;
@@ -98,8 +108,19 @@ function createDataStore() {
    * @param hints         flattened rendering hints used by the layout heuristics
    * @param declaredHints the raw `ai_hints` block from the manifest, kept verbatim
    *                      so the inspector can show what the service declared
+   * @param language      the content-language report for this fetch (§19). Optional
+   *                      so every existing caller is unaffected; a caller that has
+   *                      one and drops it leaves the panel unable to say what
+   *                      language its content is in, which is the failure §19
+   *                      exists to prevent — pass `result.language` through.
    */
-  function addRawData(serviceId: string, data: unknown, hints?: RenderHints, declaredHints?: DeclaredHints) {
+  function addRawData(
+    serviceId: string,
+    data: unknown,
+    hints?: RenderHints,
+    declaredHints?: DeclaredHints,
+    language?: ContentLanguageReport,
+  ) {
     const items = extractItems(serviceId, data);
     if (items.length === 0) return;
 
@@ -133,6 +154,9 @@ function createDataStore() {
       // Update hints if new ones provided
       if (hints) setState('panels', p => p.id === existing.id, 'hints', renderHints);
       if (declaredHints) setState('panels', p => p.id === existing.id, 'declaredHints', declaredHints);
+      // A refetch can change the answer (the service added Spanish, or the
+      // translation landed this time), so the newest report replaces the old one.
+      if (language) setState('panels', p => p.id === existing.id, 'language', language);
     } else {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -147,6 +171,7 @@ function createDataStore() {
         viewMode: hintsToViewMode(renderHints, items),
         hints: renderHints,
         declaredHints,
+        language,
         x: pos.x,
         y: pos.y,
         width: defaultW,
@@ -157,6 +182,33 @@ function createDataStore() {
       setState('panels', prev => [...prev, panel]);
       setState('nextZ', z => z + 1);
     }
+  }
+
+  /** Update a panel's language report — e.g. after an on-demand translation. */
+  function setPanelLanguage(panelId: string, language: ContentLanguageReport) {
+    setState('panels', p => p.id === panelId, 'language', language);
+  }
+
+  /**
+   * Write translated objects back onto a panel, matched by UADP `id`.
+   *
+   * Matching on `id` and not on position is deliberate: ids are stable across
+   * languages (§19.3), which is exactly what makes a translation replaceable in
+   * place. Anything that does not match is left alone rather than guessed at.
+   */
+  function applyTranslatedItems(panelId: string, objects: readonly unknown[]) {
+    const byId = new Map<string, unknown>();
+    for (const obj of objects) {
+      const id = (obj as { id?: unknown } | null)?.id;
+      if (typeof id === 'string' || typeof id === 'number') byId.set(String(id), obj);
+    }
+    if (byId.size === 0) return;
+    setState('panels', p => p.id === panelId, 'items', items =>
+      items.map(item => {
+        const replacement = byId.get(String((item.data as { id?: unknown }).id ?? item.id));
+        return replacement ? { ...item, data: replacement as Record<string, unknown> } : item;
+      }),
+    );
   }
 
   function bringToFront(panelId: string) {
@@ -231,6 +283,9 @@ function createDataStore() {
       // the service" section for data that plainly came with hints.
       hints: {},
       declaredHints: source?.declaredHints,
+      // Language travels with the drill-down: the same content in the same
+      // language deserves the same mark, wherever it is being read.
+      language: source?.language,
       x: pos.x, y: pos.y, width: w, height: h,
       minimized: false,
       zIndex: state.nextZ,
@@ -417,6 +472,8 @@ function createDataStore() {
     get panels() { return state.panels; },
     get nextZ() { return state.nextZ; },
     addRawData,
+    setPanelLanguage,
+    applyTranslatedItems,
     spawnNotePanel,
     spawnWebviewPanel,
     spawnBrowserPanel,

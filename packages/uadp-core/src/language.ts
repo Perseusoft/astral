@@ -276,19 +276,52 @@ export type Translation = z.infer<typeof TranslationSchema>;
  * Build the `Accept-Language` value a client sends. First tag is the user's
  * language at q=1; each further tag steps down by 0.1. Capped at the floor.
  * Never emits `*`. Duplicates (after case folding) are dropped.
+ *
+ * `declared` is the service's `languages.content`, when the client has the
+ * manifest. Passing it adds the declared VARIANTS of the user's own tags, right
+ * behind each tag, because matching does not widen on its own in either
+ * direction: a user asking for `es` against a service that only declares
+ * `es-ES` gets no match, and so does a user asking for `es-ES` against a
+ * service that declares `es`. One is closed by narrowing (`es` →
+ * `es, es-ES;q=0.9`), the other by truncating (`es-ES` →
+ * `es-ES, es;q=0.9`). Both are the same language and the user should get it.
+ *
+ * Only variants of tags the user actually sent are added — never another
+ * language the service happens to serve. `en;q=0.5` sent on behalf of a Spanish
+ * speaker who never said they read English biases the answer (§19.2).
+ *
+ * The q values are produced from integers (`10 - n` → `0.9`), not from
+ * `1 - n * 0.1`, so no float ever reaches the header.
  */
-export function buildAcceptLanguage(tags: readonly string[]): string {
+export function buildAcceptLanguage(tags: readonly string[], declared?: readonly string[]): string {
   const seen = new Set<string>();
   const out: string[] = [];
+
+  const push = (tag: string): boolean => {
+    const key = tag.toLowerCase();
+    if (seen.has(key)) return true;
+    seen.add(key);
+    out.push(out.length === 0 ? tag : `${tag};q=0.${10 - out.length}`);
+    return out.length < LANGUAGE_FLOOR.accept_language_entries_max;
+  };
+
+  /** Declared tags that are the same language as `tag`, one subtag apart either way. */
+  const variantsOf = (tag: string): string[] => {
+    const low = tag.toLowerCase();
+    return (declared ?? []).filter((d) => {
+      const dl = d.toLowerCase();
+      return dl !== low && (dl.startsWith(low + '-') || low.startsWith(dl + '-'));
+    });
+  };
+
   for (const raw of tags) {
     const tag = raw.trim();
     if (!tag || tag === '*' || !LangTagSchema.safeParse(tag).success) continue;
-    const key = tag.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const q = 1 - out.length * 0.1;
-    out.push(out.length === 0 ? tag : `${tag};q=${q.toFixed(1)}`);
-    if (out.length >= LANGUAGE_FLOOR.accept_language_entries_max) break;
+    if (!push(tag)) return out.join(', ');
+    for (const variant of variantsOf(tag)) {
+      if (!LangTagSchema.safeParse(variant).success) continue;
+      if (!push(variant)) return out.join(', ');
+    }
   }
   return out.join(', ');
 }
