@@ -1,5 +1,5 @@
 {
-  "$comment": "Astral's own landing page as a UADP service. The landing is a static Astro site served by nginx, so every endpoint below is a JSON file on disk (apps/landing/public/uadp/v1/*.json, plus /uadp/v1/page.json assembled at build time). There is no backend, no auth and no server-side filtering: /uadp/v1/search returns the full page for any q and the agent filters client-side. That is legitimate UADP — a manifest plus UADP+JSON responses — and it is stated here rather than pretended otherwise.",
+  "$comment": "Astral's own landing site as a UADP service. The landing is a static Astro site served by nginx, so every endpoint below is a JSON file on disk (apps/landing/public/uadp/v1/**/*.json, plus /uadp/v1/page.json and /uadp/v1/site.json assembled at build time). There is no backend, no auth and no server-side filtering: /uadp/v1/search returns the whole site for any q and the agent filters client-side. The site has eleven pages; `navigation` maps them, one endpoint each. Content exists in English only; `languages` says so, and nginx negotiates Accept-Language over files on disk (<path>.<lang>.json next to <path>.json) so that a translation, when one exists, is a file drop and nothing else. That is legitimate UADP — a manifest plus UADP+JSON responses — and it is stated here rather than pretended otherwise.",
 
   "service_id": "astral",
   "service_name": "Astral",
@@ -21,18 +21,284 @@
   ],
   "actions": ["feed.latest", "feed.category", "feed.search"],
 
+  "languages": {
+    "$comment": "UADP_Flexibility.md §19. English only today — the landing has no Spanish copy, and this block says so instead of pretending. Negotiation is HTTP's own: the client sends Accept-Language, nginx answers with Content-Language and Vary. `translatable` opts in the few ext / nested fields on this service that are prose; everything else in ext (install_hint, code, resolve, icon, accent) is literal by default and never reaches a translator. Nothing is listed under `literal` because no PROSE_FIELDS value on this service is a command or an identifier: the two literal strings this service carries live in ext, where the default already protects them.",
+    "default": "en",
+    "content": ["en"],
+    "negotiation": "accept_language",
+    "translatable": {
+      "uadp:knowledge_panel": ["$.facts[*].label", "$.facts[*].value", "$.ext.astral.tagline"],
+      "uadp:content_section": ["$.ext.astral.eyebrow"],
+      "uadp:feature": ["$.ext.astral.url_label"]
+    }
+  },
+
+  "navigation": {
+    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below.",
+    "home": "index",
+    "nodes": [
+      {
+        "id": "index",
+        "label": "Astral — The Agentic Browser",
+        "description": "The product overview: what Astral is, how it works, its features, protocol notes and downloads.",
+        "endpoint": "/uadp/v1/page",
+        "canonical": "/",
+        "returns": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"],
+        "sections": [
+          { "id": "overview", "label": "Overview" },
+          { "id": "how_it_works", "label": "How it works" },
+          { "id": "features", "label": "Features" },
+          { "id": "protocol", "label": "UADP" },
+          { "id": "downloads", "label": "Download" }
+        ],
+        "focus_when": "the user asks what Astral is, what it can do, or wants to download it; the default when no other node fits",
+        "tags": ["astral", "overview", "features", "download", "install", "qué es astral", "descargar"]
+      },
+      {
+        "id": "manifesto",
+        "label": "The Agentic Web Manifesto",
+        "description": "Nine theses on why the traditional browser is the wrong interface for an AI-first world, and what the agentic web should look like instead.",
+        "endpoint": "/uadp/v1/pages/manifesto",
+        "canonical": "/manifesto",
+        "parent": "index",
+        "returns": ["uadp:content_section"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "theses", "label": "Theses" },
+          { "id": "closing", "label": "Closing statement" }
+        ],
+        "focus_when": "the user asks about Astral's philosophy, principles, vision, or the manifesto",
+        "tags": ["manifesto", "theses", "philosophy", "vision", "principles", "manifiesto", "filosofía"]
+      },
+      {
+        "id": "uadp",
+        "label": "UADP — Universal Agentic Data Protocol",
+        "description": "What UADP is, the problem it solves, what the protocol defines (autodiscovery, schema registry, ai_hints, scraping adapters), and a FAQ.",
+        "endpoint": "/uadp/v1/pages/uadp",
+        "canonical": "/uadp",
+        "parent": "index",
+        "returns": ["uadp:content_section", "uadp:feature"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "problem", "label": "The problem with HTML for agents" },
+          { "id": "in_60_seconds", "label": "UADP in 60 seconds" },
+          { "id": "protocol_defines", "label": "What the protocol defines" },
+          { "id": "why_protocol", "label": "Why agents need a protocol" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user asks what UADP is, how autodiscovery, schema types, ai_hints or passkey tokens work, or whether UADP is open source",
+        "tags": ["uadp", "protocol", "manifest", "autodiscovery", "schema", "ai_hints", "well-known", "protocolo"]
+      },
+      {
+        "id": "agentic-browser",
+        "label": "What is an Agentic Browser?",
+        "description": "The pillar guide: why the traditional browser is dead weight for AI, how an agentic browser differs, Astral's four layers, agentic browser vs chatbot, and a FAQ.",
+        "endpoint": "/uadp/v1/pages/agentic-browser",
+        "canonical": "/agentic-browser",
+        "parent": "index",
+        "returns": ["uadp:content_section", "uadp:flow_step"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "dead_weight", "label": "The traditional browser is dead weight for AI" },
+          { "id": "different", "label": "How an agentic browser is different" },
+          { "id": "how_astral_works", "label": "How Astral works" },
+          { "id": "why_uadp", "label": "Why UADP matters" },
+          { "id": "vs_chatbot", "label": "Agentic browser vs AI chatbot" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user asks what an agentic browser is, how it differs from a normal browser or a chatbot, whether it is safe, or when Astral will be available",
+        "tags": ["agentic browser", "ai browser", "chatbot", "safe", "available", "navegador agéntico"]
+      },
+      {
+        "id": "playground",
+        "label": "Astral Live Playground",
+        "description": "Where Astral can be tried in a browser: a guided demo of the agentic loop and a live chat with the agent. Interactive; these objects describe it and link to it.",
+        "endpoint": "/uadp/v1/pages/playground",
+        "canonical": "/playground",
+        "parent": "index",
+        "returns": ["uadp:content_section"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "guided_demo", "label": "Interactive demo" },
+          { "id": "live_chat", "label": "Live chat" }
+        ],
+        "focus_when": "the user wants to try Astral without installing it, or asks about the playground or the demo",
+        "tags": ["playground", "demo", "try", "live", "probar"]
+      },
+      {
+        "id": "use-cases",
+        "label": "Use cases",
+        "description": "What the Astral agent does for a specific kind of service: banking, email, shopping.",
+        "parent": "index",
+        "focus_when": "the user asks what Astral can do for a particular kind of task; pick the child that matches",
+        "tags": ["use case", "use cases", "casos de uso"]
+      },
+      {
+        "id": "use-cases/banking",
+        "label": "Agentic Banking — Your Finances, One Conversation Away",
+        "description": "Balances, transfers, recurring charges, bill payment, the security model (passkey per transaction), example conversations and a FAQ.",
+        "endpoint": "/uadp/v1/pages/use-cases/banking",
+        "canonical": "/use-cases/banking",
+        "parent": "use-cases",
+        "returns": ["uadp:content_section", "uadp:feature"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "why", "label": "Why banking needs an agentic layer" },
+          { "id": "capabilities", "label": "What your agent can do" },
+          { "id": "security", "label": "Security model" },
+          { "id": "conversations", "label": "Example conversations" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user asks about banks, balances, transfers, bills, suspicious charges, or whether the agent can move money",
+        "tags": ["banking", "bank", "balance", "transfer", "bills", "finance", "banca", "banco", "saldo", "transferencia"]
+      },
+      {
+        "id": "use-cases/email",
+        "label": "AI Agent for Email — Stop Managing Your Inbox",
+        "description": "Triage, drafting, unsubscribing, scheduling from threads, how it works in three steps, privacy by design, example conversations and a FAQ.",
+        "endpoint": "/uadp/v1/pages/use-cases/email",
+        "canonical": "/use-cases/email",
+        "parent": "use-cases",
+        "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "why", "label": "The inbox is a broken interface" },
+          { "id": "capabilities", "label": "What your agent can do" },
+          { "id": "how_it_works", "label": "How it works" },
+          { "id": "conversations", "label": "Example conversations" },
+          { "id": "privacy", "label": "Privacy by design" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user asks about email, inbox, Gmail, Outlook, drafts, replies, unsubscribing, or whether the AI provider reads their mail",
+        "tags": ["email", "inbox", "gmail", "outlook", "fastmail", "unsubscribe", "correo", "bandeja de entrada"]
+      },
+      {
+        "id": "use-cases/shopping",
+        "label": "AI Shopping Agent — Describe It, Your Agent Buys It",
+        "description": "Cross-store search, price tracking, cart bundling, review verification, how purchases happen in four steps, example conversations and a FAQ.",
+        "endpoint": "/uadp/v1/pages/use-cases/shopping",
+        "canonical": "/use-cases/shopping",
+        "parent": "use-cases",
+        "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "why", "label": "The shopping tab hell" },
+          { "id": "capabilities", "label": "What your agent can do" },
+          { "id": "conversations", "label": "Example conversations" },
+          { "id": "how_purchases_happen", "label": "How purchases happen" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user asks about shopping, prices, Amazon, eBay, carts, returns, or whether the agent buys without asking",
+        "tags": ["shopping", "buy", "price", "amazon", "ebay", "cart", "returns", "compras", "comprar", "precio"]
+      },
+      {
+        "id": "vs",
+        "label": "Comparisons",
+        "description": "Astral side by side with other browsers: Chrome, Arc, Dia.",
+        "parent": "index",
+        "focus_when": "the user compares Astral with another browser; pick the child that names it",
+        "tags": ["vs", "versus", "compare", "comparison", "alternative", "comparar", "alternativa"]
+      },
+      {
+        "id": "vs/chrome",
+        "label": "Astral vs Chrome: Why an Agentic Browser Beats a Traditional One",
+        "description": "Side-by-side table, when Chrome still wins, when Astral wins, and a FAQ (extensions, platforms, using both).",
+        "endpoint": "/uadp/v1/pages/vs/chrome",
+        "canonical": "/vs/chrome",
+        "parent": "vs",
+        "returns": ["uadp:content_section"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "comparison", "label": "Side by side" },
+          { "id": "chrome_wins", "label": "When Chrome still wins" },
+          { "id": "astral_wins", "label": "When Astral wins" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user mentions Chrome, Google's browser, extensions, or asks whether Astral replaces their browser",
+        "tags": ["chrome", "google chrome", "extensions", "devtools"]
+      },
+      {
+        "id": "vs/arc",
+        "label": "Astral vs Arc: The Agentic Alternative to the Arc Browser",
+        "description": "Side-by-side table, why Arc users will like Astral, and a FAQ (Spaces, Easels, running both).",
+        "endpoint": "/uadp/v1/pages/vs/arc",
+        "canonical": "/vs/arc",
+        "parent": "vs",
+        "returns": ["uadp:content_section"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "comparison", "label": "Side by side" },
+          { "id": "if_you_loved_arc", "label": "If you loved Arc" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user mentions Arc, The Browser Company's Arc, Spaces, Easels or Arc Max",
+        "tags": ["arc", "arc browser", "the browser company", "spaces", "easels", "arc max"]
+      },
+      {
+        "id": "vs/dia",
+        "label": "Astral vs Dia: An Open Agentic Browser Alternative",
+        "description": "Side-by-side table, the three architectural decisions that set Astral apart, and a FAQ (open source, local-first, non-UADP services).",
+        "endpoint": "/uadp/v1/pages/vs/dia",
+        "canonical": "/vs/dia",
+        "parent": "vs",
+        "returns": ["uadp:content_section", "uadp:feature"],
+        "sections": [
+          { "id": "intro", "label": "Introduction" },
+          { "id": "comparison", "label": "Side by side" },
+          { "id": "what_makes_astral_different", "label": "What makes Astral different" },
+          { "id": "faq", "label": "FAQ" }
+        ],
+        "focus_when": "the user mentions Dia, The Browser Company's AI browser, or asks about open source and local-first",
+        "tags": ["dia", "dia browser", "the browser company", "open source", "local-first"]
+      }
+    ]
+  },
+
+  "i18n": {
+    "$comment": "UADP_Flexibility.md §19.4. Only strings a USER reads: navigation labels, the empty state, action labels, detail field labels. The content behind these labels is English (languages.content) and is served as such, marked; nothing here claims otherwise. Agent-facing prose (persona, key_concepts, safety_rules, focus_when) is deliberately not translated: a model reads English, and two copies of a rule are two chances for them to disagree.",
+    "es": {
+      "navigation": {
+        "index": { "label": "Astral — El navegador agéntico", "sections": { "overview": "Resumen", "how_it_works": "Cómo funciona", "features": "Características", "protocol": "UADP", "downloads": "Descargar" } },
+        "manifesto": { "label": "El manifiesto de la web agéntica" },
+        "uadp": { "label": "UADP — Universal Agentic Data Protocol" },
+        "agentic-browser": { "label": "¿Qué es un navegador agéntico?" },
+        "playground": { "label": "Playground de Astral" },
+        "use-cases": { "label": "Casos de uso" },
+        "use-cases/banking": { "label": "Banca agéntica" },
+        "use-cases/email": { "label": "Agente de correo" },
+        "use-cases/shopping": { "label": "Agente de compras" },
+        "vs": { "label": "Comparativas" },
+        "vs/chrome": { "label": "Astral frente a Chrome" },
+        "vs/arc": { "label": "Astral frente a Arc" },
+        "vs/dia": { "label": "Astral frente a Dia" }
+      },
+      "empty_state": {
+        "message": "Nada que mostrar: el feed de la landing está vacío.",
+        "action": "Abrir https://astral.perseusoft.tech"
+      },
+      "actions": {
+        "downloads.show": { "label": "Descargar Astral" }
+      },
+      "detail_fields": {
+        "Section": "Sección",
+        "Link": "Enlace",
+        "Updated": "Actualizado"
+      }
+    }
+  },
+
   "endpoints": [
     {
       "path": "/uadp/v1/page",
       "method": "GET",
-      "description": "The whole landing page as one UADP+JSON feed: product overview, how-it-works flow, features, protocol notes and downloads. Items carry ext.astral.section and ext.astral.order for grouping.",
+      "description": "The index page as one UADP+JSON feed (navigation node `index`): product overview, how-it-works flow, features, protocol notes and downloads. Items carry ext.astral.section and ext.astral.order for grouping.",
       "auth_required": false,
       "returns": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"]
     },
     {
       "path": "/uadp/v1/overview",
       "method": "GET",
-      "description": "What Astral is — one uadp:knowledge_panel with headline, value proposition and facts.",
+      "description": "What Astral is — one uadp:knowledge_panel with headline, value proposition and facts. Its links[rel=collection] point at every other page of the site.",
       "auth_required": false,
       "returns": ["uadp:knowledge_panel"]
     },
@@ -65,9 +331,86 @@
       "returns": ["uadp:download"]
     },
     {
+      "path": "/uadp/v1/pages/manifesto",
+      "method": "GET",
+      "description": "Navigation node `manifesto`: the nine theses of the Agentic Web Manifesto plus intro and closing, as uadp:content_section.",
+      "auth_required": false,
+      "returns": ["uadp:content_section"]
+    },
+    {
+      "path": "/uadp/v1/pages/uadp",
+      "method": "GET",
+      "description": "Navigation node `uadp`: the UADP explainer page — problem, 60-second summary, what the protocol defines (with code samples in body_md), why a protocol, FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section", "uadp:feature"]
+    },
+    {
+      "path": "/uadp/v1/pages/agentic-browser",
+      "method": "GET",
+      "description": "Navigation node `agentic-browser`: the pillar guide on agentic browsing, with Astral's four layers as uadp:flow_step and a FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section", "uadp:flow_step"]
+    },
+    {
+      "path": "/uadp/v1/pages/playground",
+      "method": "GET",
+      "description": "Navigation node `playground`: what the live playground is and where it runs. The playground itself is interactive and has no UADP form.",
+      "auth_required": false,
+      "returns": ["uadp:content_section"]
+    },
+    {
+      "path": "/uadp/v1/pages/use-cases/banking",
+      "method": "GET",
+      "description": "Navigation node `use-cases/banking`: agentic banking — capabilities as uadp:feature, security model, example conversations and FAQ as uadp:content_section.",
+      "auth_required": false,
+      "returns": ["uadp:content_section", "uadp:feature"]
+    },
+    {
+      "path": "/uadp/v1/pages/use-cases/email",
+      "method": "GET",
+      "description": "Navigation node `use-cases/email`: the email agent — capabilities, a three-step flow, example conversations, privacy, FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"]
+    },
+    {
+      "path": "/uadp/v1/pages/use-cases/shopping",
+      "method": "GET",
+      "description": "Navigation node `use-cases/shopping`: the shopping agent — capabilities, example conversations, a four-step purchase flow, FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section", "uadp:feature", "uadp:flow_step"]
+    },
+    {
+      "path": "/uadp/v1/pages/vs/chrome",
+      "method": "GET",
+      "description": "Navigation node `vs/chrome`: Astral vs Chrome — side-by-side table (Markdown in body_md), when each wins, FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section"]
+    },
+    {
+      "path": "/uadp/v1/pages/vs/arc",
+      "method": "GET",
+      "description": "Navigation node `vs/arc`: Astral vs Arc — side-by-side table, why Arc users will like Astral, FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section"]
+    },
+    {
+      "path": "/uadp/v1/pages/vs/dia",
+      "method": "GET",
+      "description": "Navigation node `vs/dia`: Astral vs Dia — side-by-side table, three architectural differences as uadp:feature, FAQ.",
+      "auth_required": false,
+      "returns": ["uadp:content_section", "uadp:feature"]
+    },
+    {
+      "path": "/uadp/v1/site",
+      "method": "GET",
+      "description": "Every page of the site in one feed (index first, then navigation order). Group by ext.astral.page, then ext.astral.section. Built at build time from the same files.",
+      "auth_required": false,
+      "returns": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"]
+    },
+    {
       "path": "/uadp/v1/search",
       "method": "GET",
-      "description": "Static search: returns the same feed as /uadp/v1/page for any value of q. Filter client-side.",
+      "description": "Static search: returns the same feed as /uadp/v1/site for any value of q. Filter client-side; each object's links[rel=up] names the page it came from.",
       "auth_required": false,
       "params": [{ "name": "q", "type": "string", "required": false }],
       "returns": ["uadp:knowledge_panel", "uadp:flow_step", "uadp:feature", "uadp:content_section", "uadp:download"]
@@ -80,15 +423,15 @@
   },
 
   "ai_hints": {
-    "hints_version": "1.1.0",
-    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, or how to download Astral — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
+    "hints_version": "1.2.0",
+    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what it does for banking, email or shopping, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eleven pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
     "language": "en",
-    "locale_notes": "All content is English copy from the landing page. Reply in the user's language, but quote labels, commands and paths verbatim.",
+    "locale_notes": "Deprecated field kept for v1 readers; `languages` at the top level is the source of truth. All content is English copy from the landing site and is served as English whatever the Accept-Language (there is no other language yet). Reply in the user's language; quote labels, commands, paths and code verbatim. The client, not this service, labels anything it machine-translates.",
 
     "versioning": {
-      "hints_version": "1.1.0",
-      "last_updated": 1790467200,
-      "changelog": "1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
+      "hints_version": "1.2.0",
+      "last_updated": 1790553600,
+      "changelog": "1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
     },
 
     "rendering": {
@@ -153,7 +496,7 @@
 
       "card": {
         "title": "$.title || $.entity || $.heading || $.name || $.label",
-        "subtitle": "$.stage || $.platform || $.type",
+        "subtitle": "$.stage || $.platform || $.type || $.ext.astral.eyebrow",
         "body": "$.body || $.description || $.body_md",
         "image": "$.image_url",
         "badge": "$.ext.astral.section",
@@ -161,6 +504,7 @@
         "meta": [
           { "field": "$.step", "show_when": "$.step != null" },
           { "field": "$.format", "show_when": "$.format != null", "badge": true },
+          { "field": "$.ext.astral.numeral", "show_when": "$.ext.astral.numeral != null", "badge": true },
           { "field": "$.ext.astral.unsigned", "show_when": "$.ext.astral.unsigned == true", "badge": true, "style": "warning" }
         ]
       },
@@ -179,7 +523,7 @@
       "fragments": {
         "header": {
           "type": "product_hero",
-          "card": { "title": "$.entity", "subtitle": "$.label", "body": "$.description", "image": "$.image_url" },
+          "card": { "title": "$.entity || $.heading", "subtitle": "$.label || $.ext.astral.eyebrow", "body": "$.description || $.body_md", "image": "$.image_url" },
           "collapsible": false
         },
         "main": {
@@ -206,9 +550,10 @@
       },
 
       "config": {
-        "$comment": "Layout-specific configuration (UADP_Flexibility §2.3.5). The four fragment slots above are the spec's fixed vocabulary; `sections` is the precise per-type contract for this service. Group the feed by ext.astral.section, render each section with the presentation named here, in this order, sorting items by ext.astral.order.",
+        "$comment": "Layout-specific configuration (UADP_Flexibility §2.3.5). The four fragment slots above are the spec's fixed vocabulary; `sections` is the precise per-type contract for the index page. Every page groups by ext.astral.section and sorts by ext.astral.order; the index's sections are enumerated here because each has its own presentation. On the other pages, a level-1 content_section with ext.astral.kind = intro is the header, kind = faq renders as an accordion, kind = comparison as a table (body_md is a Markdown table), kind = conversation as a chat transcript (blockquotes), kind = thesis as a numbered article; features as a grid and flow_steps as a stepper, exactly as on the index. When a feed mixes pages (/uadp/v1/site, /uadp/v1/search), group by ext.astral.page first, in navigation order.",
         "group_by": "$.ext.astral.section",
         "sort": "$.ext.astral.order asc",
+        "page_group_by": "$.ext.astral.page",
         "sections": [
           {
             "id": "overview",
@@ -268,6 +613,12 @@
           "layout": "card_single",
           "ai_generated": true,
           "activate_when": "user asks for Astral in one sentence or a short summary"
+        },
+        {
+          "id": "site_map",
+          "layout": "table",
+          "fields": ["label", "description"],
+          "activate_when": "user asks what pages or topics this site has; render navigation.nodes, not objects"
         }
       ],
 
@@ -277,11 +628,12 @@
 
       "ai_render_hints": {
         "context_rules": [
-          { "when": "user_query contains 'download'", "suggest": "downloads_table", "reason": "The user wants installers, not the pitch." }
+          { "when": "user_query contains 'download'", "suggest": "downloads_table", "reason": "The user wants installers, not the pitch." },
+          { "when": "user_query mentions Chrome, Arc or Dia", "suggest": "fetch the matching vs/* node and show its comparison section first", "reason": "The comparison table answers the question; the index does not." }
         ],
         "smart_grouping": {
           "enabled": true,
-          "group_by": ["$.ext.astral.section"],
+          "group_by": ["$.ext.astral.page", "$.ext.astral.section"],
           "sort_within_group": "$.ext.astral.order asc"
         },
         "ai_summary_position": "before_list",
@@ -297,28 +649,33 @@
     },
 
     "render_components": {
-      "uadp:knowledge_panel": "Hero. Headline from label, entity as the big title, description as the paragraph, facts as a compact label/value list, image_url as the logo, source_url as the link.",
-      "uadp:flow_step": "One stage in a five-step horizontal stepper (vertical on narrow viewports), ordered by step. Show stage as a small uppercase eyebrow tinted with ext.astral.accent, title in bold, body in monospace. Draw a connector to next_id.",
-      "uadp:feature": "One tile in a three-column grid: title, body, an icon named by ext.astral.icon tinted with ext.astral.accent. If url is present, render it as a small outbound link.",
-      "uadp:content_section": "Prose. heading as the section title (level 1 is larger than level 2), body_md rendered as Markdown; inline code stays monospace.",
+      "uadp:knowledge_panel": "Hero. Headline from label, entity as the big title, description as the paragraph, facts as a compact label/value list, image_url as the logo, source_url as the link. Its links[rel=collection] are the site's pages: offer them as a short menu beneath the hero.",
+      "uadp:flow_step": "One stage in a horizontal stepper (vertical on narrow viewports), ordered by step. Show stage (when present) as a small uppercase eyebrow tinted with ext.astral.accent, title in bold, body in monospace on the index and in body type elsewhere. Draw a connector to next_id (also links[rel=next]).",
+      "uadp:feature": "One tile in a three-column grid: title, body, an icon named by ext.astral.icon tinted with ext.astral.accent. If url is present, render it as a small outbound link labelled ext.astral.url_label when given.",
+      "uadp:content_section": "Prose. heading as the section title (level 1 is larger than level 2), body_md rendered as Markdown; inline code, fenced code and tables stay monospace/tabular. ext.astral.kind refines it: intro = page header with ext.astral.eyebrow above; faq = question/answer accordion; comparison = the Markdown table, full width; conversation = chat transcript from the blockquotes; thesis = numbered article with ext.astral.numeral as a large numeral.",
       "uadp:download": "One row per installer: name, platform/arch badge, format badge. Do NOT print a version or file URL from the object — resolve both from ext.astral.resolve (fetch manifest_url, read version, then base_url + '/' + assets[asset_key]). When ext.astral.unsigned is true, show the install_hint beneath the row."
     },
 
     "key_concepts": {
-      "ext.astral.section": "Which landing-page section the object belongs to: overview | how_it_works | features | protocol | downloads. Use it to group the mixed /uadp/v1/page feed.",
+      "ext.astral.page": "Which navigation node (page) the object belongs to — the same value as links[rel=up].node, repeated as a plain path so that group_by can use it. Group a mixed feed by it first, in navigation order.",
+      "ext.astral.section": "Which section of its page the object belongs to. The vocabulary per page is navigation.nodes[].sections. Use it to group a page feed.",
       "ext.astral.order": "Zero-based position inside its section. Sort ascending; never reorder flow steps.",
+      "ext.astral.kind": "On content sections: intro | thesis | faq | comparison | conversation | closing. Chooses the presentation (see render_components).",
+      "ext.astral.eyebrow": "On intro sections: the small badge text the page shows above its title (e.g. 'Use Case · Banking'). Prose; declared translatable.",
+      "ext.astral.numeral": "On manifesto theses: the Roman numeral the page prints beside the thesis (I…IX). Literal.",
       "ext.astral.accent": "Hex colour the landing page uses for this item. Use it as the tint for icons, eyebrows and connectors.",
-      "ext.astral.icon": "Name of the glyph the landing page shows for this item (speech, brain, globe, key, panels, sparkles, link, fingerprint, globe-alt, feather, devices).",
+      "ext.astral.icon": "Name of the glyph the landing page shows for this item (speech, brain, globe, key, panels, sparkles, link, fingerprint, globe-alt, feather, devices, download).",
+      "ext.astral.url_label": "On features with a url: the link text the page uses ('View on GitHub →'). Prose; declared translatable.",
       "ext.astral.services": "On the Mind flow step: ids of the UADP reference services matched in the example (orbit = bank, nova = social).",
       "ext.astral.subsystem": "On flow steps: the Astral crate or package that performs the stage (agent_runtime::mind, uadp-client, identity-broker, uadp-renderer).",
       "ext.astral.resolve": "On downloads: { manifest_url, asset_key, url }. Fetch manifest_url (a JSON release manifest with version, date, base_url, assets{}), then the installer URL is base_url + '/' + assets[asset_key]. The object deliberately carries no version so that it can never advertise a stale one.",
       "ext.astral.unsigned": "On downloads: true means the build ships without an Apple or Microsoft code-signing certificate; the OS will warn on first open.",
       "ext.astral.os_warning": "On downloads: which OS warning the user will see — gatekeeper (macOS), smartscreen (Windows) or none.",
-      "ext.astral.install_hint": "On downloads: the exact command or click path the landing page gives to get past the OS warning. Quote it verbatim.",
+      "ext.astral.install_hint": "On downloads: the exact command or click path the landing page gives to get past the OS warning. Quote it verbatim; it is literal and is never translated.",
       "ext.astral.status": "On the overview: release stage of the product as printed on the page (pre-alpha).",
-      "ext.astral.playground_url": "On the overview: the hosted playground where Astral can be tried in a browser.",
-      "ext.astral.protocol_repo": "On the overview: the public GitHub repository of the UADP protocol specification.",
-      "ext.astral.code": "On protocol sections: the literal identifiers the section mentions (paths, field names), for monospace rendering and exact quoting."
+      "ext.astral.playground_url": "On the overview and the playground intro: the hosted playground where Astral can be tried in a browser.",
+      "ext.astral.protocol_repo": "On the overview and the UADP intro: the public GitHub repository of the UADP protocol specification.",
+      "ext.astral.code": "On protocol sections: the literal identifiers the section mentions (paths, field names), for monospace rendering and exact quoting. Literal."
     },
 
     "user_goals": [
@@ -326,9 +683,14 @@
       "See how Astral works, step by step",
       "Learn what UADP is and how Astral uses it",
       "Find out what Astral can do",
+      "Read the Agentic Web Manifesto",
+      "See what the agent does for banking, email or shopping",
+      "Compare Astral with Chrome, Arc or Dia",
+      "Try Astral in the playground without installing it",
       "Download Astral for my operating system and get past the unsigned-build warning",
       "Saber qué es Astral",
       "Entender cómo funciona Astral y el protocolo UADP",
+      "Comparar Astral con Chrome, Arc o Dia",
       "Descargar Astral para mi sistema operativo"
     ],
 
@@ -336,13 +698,16 @@
       "Only state capabilities that appear in the objects. Do not extrapolate features, platforms or integrations.",
       "Never quote a version number or installer URL from memory; resolve them from ext.astral.resolve at render time.",
       "Always mention that downloads are unsigned pre-alpha builds (ext.astral.unsigned) before handing the user an installer link.",
+      "The example conversations and comparison tables are the site's own illustrative copy; do not present their figures (prices, balances, counts) as live data.",
       "This service is public and read-only; do not ask the user to authenticate for it."
     ],
 
     "proactive_suggestions": [
       "After explaining what Astral is, offer the downloads section if the user has not asked for it.",
       "When the user's platform is known, put the matching uadp:download first and mention its install_hint.",
-      "When the user asks about UADP, point out that this very answer was fetched from /.well-known/uadp.json on astral.perseusoft.tech."
+      "When the user asks about UADP, point out that this very answer was fetched from /.well-known/uadp.json on astral.perseusoft.tech.",
+      "When a question is about banking, email, shopping, or names Chrome, Arc or Dia, fetch that node instead of the index and offer the node's related links afterwards.",
+      "When the user asks what else the site covers, list navigation.nodes by label — do not fetch every page."
     ],
 
     "auth": {
@@ -352,7 +717,7 @@
   },
 
   "search": {
-    "$comment": "Static file behind nginx: any q returns the full /uadp/v1/page feed. Declared so that agents get keywords for routing, not because the server filters.",
+    "$comment": "Static file behind nginx: any q returns the whole site feed (/uadp/v1/site). Declared so that agents get keywords for routing, not because the server filters. Per-page keywords live in navigation.nodes[].tags.",
     "endpoint": "/uadp/v1/search",
     "param": "q",
     "filtering": "client_side",
@@ -365,23 +730,25 @@
     },
     "preview_fields": {
       "title": "$.label",
-      "snippet": "$.body",
+      "snippet": "$.body || $.body_md || $.description",
       "image": "$.image_url",
-      "meta": ["$.ext.astral.section"]
+      "meta": ["$.ext.astral.page", "$.ext.astral.section"]
     },
     "domain_tags": [
       "astral", "uadp", "agentic", "browser", "protocol", "manifest", "passkey",
       "download", "install", "installer",
-      "navegador", "protocolo", "descargar", "descarga", "instalar"
+      "manifesto", "banking", "email", "shopping", "chrome", "arc", "dia", "comparison", "playground",
+      "navegador", "protocolo", "descargar", "descarga", "instalar",
+      "manifiesto", "banca", "correo", "compras", "comparativa"
     ],
     "relevance_weight": 0.6
   },
 
   "pagination": {
-    "$comment": "Every endpoint fits in one page; responses carry no cursor.",
+    "$comment": "Every endpoint fits in one page; responses carry no cursor. Moving between pages of the SITE is navigation (links, navigation.nodes), not pagination — a different concept (UADP_Flexibility §18.6).",
     "strategy": "cursor",
-    "default_page_size": 50,
-    "max_page_size": 50
+    "default_page_size": 150,
+    "max_page_size": 150
   },
 
   "cache": {
@@ -391,58 +758,125 @@
     "/uadp/v1/features": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/protocol": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/downloads": { "max_age_seconds": 300, "offline_safe": false },
+    "/uadp/v1/pages/manifesto": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/uadp": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/agentic-browser": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/playground": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/use-cases/banking": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/use-cases/email": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/use-cases/shopping": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/vs/chrome": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/vs/arc": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/pages/vs/dia": { "max_age_seconds": 300, "offline_safe": true },
+    "/uadp/v1/site": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/search": { "max_age_seconds": 300, "offline_safe": true }
   },
 
   "security_tier": "standard",
 
   "versioning": {
-    "hints_version": "1.1.0",
-    "last_updated": 1790467200,
-    "changelog": "1.1.0: added ai_hints.rendering.theme."
+    "hints_version": "1.2.0",
+    "last_updated": 1790553600,
+    "changelog": "1.2.0: navigation (eleven pages), links, languages, i18n. 1.1.0: added ai_hints.rendering.theme."
   },
 
   "content_stats": {
-    "total_items": 20,
+    "total_items": 140,
     "types": {
       "uadp:knowledge_panel": 1,
-      "uadp:flow_step": 5,
-      "uadp:feature": 6,
-      "uadp:content_section": 3,
+      "uadp:flow_step": 16,
+      "uadp:feature": 30,
+      "uadp:content_section": 88,
       "uadp:download": 5
     },
     "update_frequency": "on release",
-    "last_content_update": "2026-09-26T00:00:00Z"
+    "last_content_update": "2026-09-27T00:00:00Z"
   },
 
-  "content_taxonomy": ["overview", "how_it_works", "features", "protocol", "downloads"],
+  "content_taxonomy": [
+    "overview", "how_it_works", "features", "protocol", "downloads",
+    "manifesto", "agentic_browser", "playground", "use_cases", "comparisons", "faq"
+  ],
 
   "intents": {
+    "$comment": "Question → where. `endpoints` is what v2.1 readers use; `nodes` names the same places on the navigation map (UADP_Flexibility §18.5). The two are the same routing surface seen from both sides: intents index questions, navigation.nodes[].focus_when index pages.",
     "about": {
       "description": "What is Astral? / ¿Qué es Astral? — the product overview",
-      "endpoints": ["/uadp/v1/overview", "/uadp/v1/page"]
+      "endpoints": ["/uadp/v1/overview", "/uadp/v1/page"],
+      "nodes": ["index"]
     },
     "how_it_works": {
       "description": "How does Astral work? / ¿Cómo funciona Astral? — the five-stage flow from question to rendered panels",
-      "endpoints": ["/uadp/v1/flow"]
+      "endpoints": ["/uadp/v1/flow"],
+      "nodes": ["index", "agentic-browser"]
     },
     "features": {
       "description": "What can Astral do? / ¿Qué puede hacer Astral? — the six features",
-      "endpoints": ["/uadp/v1/features"]
+      "endpoints": ["/uadp/v1/features"],
+      "nodes": ["index"]
     },
     "protocol": {
-      "description": "What is UADP and how does Astral use it? / ¿Qué es UADP? — protocol notes",
-      "endpoints": ["/uadp/v1/protocol"]
+      "description": "What is UADP and how does Astral use it? / ¿Qué es UADP? — protocol notes and the full UADP explainer",
+      "endpoints": ["/uadp/v1/protocol", "/uadp/v1/pages/uadp"],
+      "nodes": ["uadp", "index"]
+    },
+    "agentic_browser": {
+      "description": "What is an agentic browser, and how is it different from a browser or a chatbot? / ¿Qué es un navegador agéntico?",
+      "endpoints": ["/uadp/v1/pages/agentic-browser"],
+      "nodes": ["agentic-browser"]
+    },
+    "manifesto": {
+      "description": "What does Astral believe? The nine theses of the Agentic Web Manifesto / El manifiesto",
+      "endpoints": ["/uadp/v1/pages/manifesto"],
+      "nodes": ["manifesto"]
+    },
+    "use_case_banking": {
+      "description": "What does the agent do for banking — balances, transfers, bills, security? / Banca",
+      "endpoints": ["/uadp/v1/pages/use-cases/banking"],
+      "nodes": ["use-cases/banking"]
+    },
+    "use_case_email": {
+      "description": "What does the agent do for email — triage, drafts, unsubscribe, privacy? / Correo",
+      "endpoints": ["/uadp/v1/pages/use-cases/email"],
+      "nodes": ["use-cases/email"]
+    },
+    "use_case_shopping": {
+      "description": "What does the agent do for shopping — search, price tracking, purchases, returns? / Compras",
+      "endpoints": ["/uadp/v1/pages/use-cases/shopping"],
+      "nodes": ["use-cases/shopping"]
+    },
+    "compare_chrome": {
+      "description": "Astral vs Chrome — side by side, when each wins / Comparar con Chrome",
+      "endpoints": ["/uadp/v1/pages/vs/chrome"],
+      "nodes": ["vs/chrome"]
+    },
+    "compare_arc": {
+      "description": "Astral vs Arc — side by side, for Arc users / Comparar con Arc",
+      "endpoints": ["/uadp/v1/pages/vs/arc"],
+      "nodes": ["vs/arc"]
+    },
+    "compare_dia": {
+      "description": "Astral vs Dia — open protocol vs AI browser / Comparar con Dia",
+      "endpoints": ["/uadp/v1/pages/vs/dia"],
+      "nodes": ["vs/dia"]
+    },
+    "playground": {
+      "description": "Try Astral without installing it / Probar Astral — the live playground",
+      "endpoints": ["/uadp/v1/pages/playground"],
+      "nodes": ["playground"]
     },
     "download": {
       "description": "Download or install Astral / Descargar Astral — installers per platform, resolved from the live release manifest",
-      "endpoints": ["/uadp/v1/downloads"]
+      "endpoints": ["/uadp/v1/downloads"],
+      "nodes": ["index"]
     }
   },
 
   "featured": [
     { "uadp_type": "uadp:knowledge_panel", "label": "ASTRAL : The Agentic Browser", "section": "overview" },
     { "uadp_type": "uadp:feature", "label": "Passkey Security", "section": "features" },
+    { "uadp_type": "uadp:content_section", "label": "Browsing is a chore, not a goal.", "section": "theses", "page": "manifesto" },
+    { "uadp_type": "uadp:content_section", "label": "Side-by-side: Agentic browser vs Chrome", "section": "comparison", "page": "vs/chrome" },
     { "uadp_type": "uadp:download", "label": "Astral for macOS · Apple Silicon (.dmg)", "section": "downloads" }
   ],
 

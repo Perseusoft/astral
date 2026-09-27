@@ -1,0 +1,284 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/pages/vs/. Copy is the landing page's own (src/pages/vs/dia.astro). The side-by-side table is carried as a Markdown table in body_md.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "vs/dia",
+  "lang": "en",
+  "total": 9,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/vs/dia"
+    },
+    {
+      "rel": "up",
+      "node": "index",
+      "href": "/uadp/v1/page"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsd_intro",
+      "ts": 1790380800,
+      "label": "Astral vs Dia: An Open Agentic Browser Alternative",
+      "heading": "Astral vs Dia: An Open Agentic Browser Alternative",
+      "level": 1,
+      "body_md": "Dia is The Browser Company's answer to the AI browser moment — and it is an interesting one. Taking the heritage of Arc and layering an AI-native experience on top of a browser engine is a reasonable approach. We respect the ambition.\n\nAstral starts from a different premise: an open protocol called [UADP](/uadp) that gives AI agents structured access to your data — without rendering HTML, without a browser engine, and without your private keys ever touching a server. Local-first, passkey-signed, and built for the [agentic web](/agentic-browser).",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/vs/dia"
+        },
+        {
+          "rel": "related",
+          "node": "agentic-browser",
+          "href": "/uadp/v1/pages/agentic-browser",
+          "label": "What is an agentic browser?"
+        },
+        {
+          "rel": "related",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp",
+          "label": "About UADP"
+        },
+        {
+          "rel": "related",
+          "node": "vs/chrome",
+          "href": "/uadp/v1/pages/vs/chrome",
+          "label": "Astral vs Chrome"
+        },
+        {
+          "rel": "related",
+          "node": "vs/arc",
+          "href": "/uadp/v1/pages/vs/arc",
+          "label": "Astral vs Arc"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "intro",
+          "order": 0,
+          "kind": "intro",
+          "accent": "#00C9DB",
+          "eyebrow": "Comparison · Open Agentic Alternative to Dia"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsd_comparison",
+      "ts": 1790380800,
+      "label": "Astral vs Dia: open protocol meets AI browser",
+      "heading": "Astral vs Dia: open protocol meets AI browser",
+      "level": 2,
+      "body_md": "| Feature | Astral | Dia |\n| --- | --- | --- |\n| Model | Agent-native — no browser engine; AI is the full interface | AI-augmented browser — browser engine with an AI layer on top |\n| Protocol | Open UADP — structured JSON, autodiscovery via /.well-known/uadp.json | Proprietary AI layer over standard HTTP / HTML |\n| Privacy / local-first | Private keys never leave device; local SQLite store; encrypted sync | Cloud-backed AI features; data processed server-side |\n| Passkey auth | WebAuthn backed by Secure Enclave, TPM, or StrongBox — zero passwords | Standard browser credential handling |\n| Scraping fallback | YAML adapters normalise HTML into UADP schema for non-native services | Browser renders HTML natively; no normalisation layer |\n| Customizable UI | ComponentConfig — serializable JSON layout, editable by voice, synced | Standard browser chrome; AI sidebar |\n| Cross-device sync | Passkey-signed encrypted payload; no third-party cloud dependency | Cloud sync via The Browser Company infrastructure |\n| Open source ambitions | UADP spec open on GitHub; application open-source as project matures | Proprietary product; no published protocol spec |",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "comparison",
+          "order": 0,
+          "kind": "comparison",
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "vsd_diff_protocol",
+      "ts": 1790380800,
+      "label": "Open UADP protocol",
+      "title": "Open UADP protocol",
+      "body": "UADP is not a product — it is a specification. Services publish a /.well-known/uadp.json manifest, agents discover it automatically, and the data comes back as structured JSON schema types. No HTML parsing, no fragile scraping. Any developer can implement UADP.",
+      "url": "https://github.com/joseespana/uadp-protocol",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "what_makes_astral_different",
+          "order": 0,
+          "accent": "#FFB84D",
+          "icon": "globe",
+          "url_label": "Read the spec →"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "vsd_diff_passkeys",
+      "ts": 1790380800,
+      "label": "Passkey-signed tokens",
+      "title": "Passkey-signed tokens",
+      "body": "Every UADP request Astral makes is signed by a passkey backed by your device's secure hardware (Secure Enclave on Apple Silicon, TPM on Windows). The service verifies the signature without ever seeing your private key. Zero passwords. Zero phishing vectors.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "what_makes_astral_different",
+          "order": 1,
+          "accent": "#FF7A3D",
+          "icon": "fingerprint"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "vsd_diff_componentconfig",
+      "ts": 1790380800,
+      "label": "ComponentConfig-driven UI",
+      "title": "ComponentConfig-driven UI",
+      "body": "Your UI is serializable JSON — not hardcoded layouts. Tell your agent 'show my email in compact mode on the left, banking cards on the right' and ComponentConfig updates instantly. It persists to your local profile and syncs across devices via encrypted payload.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "what_makes_astral_different",
+          "order": 2,
+          "accent": "#00C9DB",
+          "icon": "feather"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsd_faq_1",
+      "ts": 1790380800,
+      "label": "How is Astral different from Dia?",
+      "heading": "How is Astral different from Dia?",
+      "level": 2,
+      "body_md": "Both Dia and Astral put AI at the centre of the browser experience. The key difference is protocol and privacy. Astral is built on UADP — an open, structured-data protocol where your agent accesses services via signed JSON instead of scraping HTML. Your private keys never leave your device (Secure Enclave / TPM). Dia wraps an AI layer around a conventional browser engine with a proprietary approach.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "faq",
+          "order": 0,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsd_faq_2",
+      "ts": 1790380800,
+      "label": "Is Astral open source?",
+      "heading": "Is Astral open source?",
+      "level": 2,
+      "body_md": "Astral is in pre-alpha. The UADP protocol specification is open and available on GitHub. The Astral application codebase is developed in the open with open-source ambitions as the project matures. We believe open protocols are essential for an agentic web.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "faq",
+          "order": 1,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsd_faq_3",
+      "ts": 1790380800,
+      "label": "What does local-first mean for Astral?",
+      "heading": "What does local-first mean for Astral?",
+      "level": 2,
+      "body_md": "Local-first means your private keys, your agent configuration, and your data cache all live on your device. Astral uses WebAuthn passkeys backed by Secure Enclave (macOS/iOS), TPM (Windows), or StrongBox (Android). No cloud service ever sees your private key. Sync across devices uses encrypted payloads signed by your passkey.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "faq",
+          "order": 2,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "vsd_faq_4",
+      "ts": 1790380800,
+      "label": "Can Astral access services that don't support UADP?",
+      "heading": "Can Astral access services that don't support UADP?",
+      "level": 2,
+      "body_md": "Yes. Astral includes a scraping adapter layer — YAML-defined adapters that normalise HTML responses into UADP schema types. So even services without a UADP manifest can be accessed through the same structured agent interface. UADP-native services just get richer, more reliable data.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "vs/dia",
+          "href": "/uadp/v1/pages/vs/dia"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "vs/dia",
+          "section": "faq",
+          "order": 3,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    }
+  ]
+}

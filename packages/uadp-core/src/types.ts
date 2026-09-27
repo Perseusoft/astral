@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { LangTagSchema, TranslationSchema } from './language';
+import { LinksSchema, NodeIdSchema } from './navigation';
 
 // ---------------------------------------------------------------------------
 // Base UADP Object — every UADP payload has these fields
@@ -11,6 +13,19 @@ export const UadpObjectSchema = z.object({
   ts: z.number(),
   label: z.string(),
   ext: z.record(z.unknown()).optional().default({}),
+  // Language of this object's prose. Optional: inherits the response `lang`,
+  // which inherits Content-Language, which defaults to languages.default.
+  // Present only when it differs — so it costs nothing in the common case
+  // (UADP_Flexibility.md §19.5).
+  lang: LangTagSchema.optional(),
+  // "There is more here": up / collection / item / next / prev / related /
+  // alternate / canonical / detail. Each followable with one same-origin GET
+  // (§18.4). Not pagination — that stays on the response envelope.
+  links: LinksSchema.optional(),
+  // Provenance when the prose was machine-translated. `by: "service"` may
+  // come from the wire; `by: "client"` is set by the client and stripped
+  // if a service sends it (§19.7).
+  translation: TranslationSchema.optional(),
 });
 
 export type UadpObject = z.infer<typeof UadpObjectSchema>;
@@ -21,9 +36,17 @@ export type UadpObject = z.infer<typeof UadpObjectSchema>;
 
 export const UadpResponseSchema = z.object({
   items: z.array(UadpObjectSchema),
+  // Pagination: movement WITHIN this collection. Opaque, short-lived.
   next_cursor: z.string().optional(),
   cursor: z.string().optional(),
   total: z.number().optional(),
+  // Navigation: which manifest node this response IS, and where it points
+  // (up, alternate per language, canonical). Stable, declared (§18.3).
+  node: NodeIdSchema.optional(),
+  links: LinksSchema.optional(),
+  // Language the response was served in — the in-body twin of
+  // Content-Language, because the JSON travels further than the headers.
+  lang: LangTagSchema.optional(),
 });
 
 export type UadpResponse = z.infer<typeof UadpResponseSchema>;

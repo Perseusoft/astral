@@ -3,7 +3,21 @@
   "type": "uadp:feed",
   "uadp_version": "1.0",
   "service_id": "astral",
+  "node": "index",
+  "lang": "en",
   "total": 5,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/"
+    },
+    {
+      "rel": "collection",
+      "node": "index",
+      "href": "/uadp/v1/page",
+      "label": "The whole index page as one feed"
+    }
+  ],
   "items": [
     {
       "uadp_type": "uadp:flow_step",
@@ -16,8 +30,21 @@
       "title": "User",
       "body": "\"Show me my bank balance and latest tweets\"",
       "next_id": "flow_mind",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        },
+        {
+          "rel": "next",
+          "href": "/uadp/v1/flow",
+          "id": "flow_mind"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "how_it_works",
           "order": 0,
           "accent": "#FFB84D",
@@ -36,13 +63,29 @@
       "title": "Intent",
       "body": "Matched 2 services: orbit, nova",
       "next_id": "flow_uadp",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        },
+        {
+          "rel": "next",
+          "href": "/uadp/v1/flow",
+          "id": "flow_uadp"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "how_it_works",
           "order": 1,
           "accent": "#FF7A3D",
           "icon": "brain",
-          "services": ["orbit", "nova"],
+          "services": [
+            "orbit",
+            "nova"
+          ],
           "subsystem": "agent_runtime::mind"
         }
       }
@@ -58,8 +101,21 @@
       "title": "Discover",
       "body": "/.well-known/uadp.json → manifests",
       "next_id": "flow_auth",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        },
+        {
+          "rel": "next",
+          "href": "/uadp/v1/flow",
+          "id": "flow_auth"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "how_it_works",
           "order": 2,
           "accent": "#C084FC",
@@ -79,8 +135,21 @@
       "title": "Passkey",
       "body": "Token valid for 3600s",
       "next_id": "flow_render",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        },
+        {
+          "rel": "next",
+          "href": "/uadp/v1/flow",
+          "id": "flow_render"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "how_it_works",
           "order": 3,
           "accent": "#34D399",
@@ -99,8 +168,16 @@
       "stage": "Render",
       "title": "UI",
       "body": "2 panels: BankAccountCard + SocialFeed",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "how_it_works",
           "order": 4,
           "accent": "#00C9DB",

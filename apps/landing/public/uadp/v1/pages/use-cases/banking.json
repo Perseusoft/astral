@@ -1,0 +1,476 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/pages/use-cases/. Copy is the landing page's own (src/pages/use-cases/banking.astro). Example conversations are carried as Markdown blockquotes; the figures inside them are the page's illustrative numbers, not live data.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "use-cases/banking",
+  "lang": "en",
+  "total": 17,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/use-cases/banking"
+    },
+    {
+      "rel": "up",
+      "node": "index",
+      "href": "/uadp/v1/page"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_intro",
+      "ts": 1790380800,
+      "label": "Agentic Banking — Your Finances, One Conversation Away",
+      "heading": "Agentic Banking — Your Finances, One Conversation Away",
+      "level": 1,
+      "body_md": "See balances, move money, categorize transactions, pay bills. All through your agent. Passkey-protected. Keys never leave your device.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/use-cases/banking"
+        },
+        {
+          "rel": "related",
+          "node": "agentic-browser",
+          "href": "/uadp/v1/pages/agentic-browser",
+          "label": "Why Astral"
+        },
+        {
+          "rel": "related",
+          "node": "uadp",
+          "href": "/uadp/v1/pages/uadp",
+          "label": "UADP Protocol"
+        },
+        {
+          "rel": "related",
+          "node": "use-cases/email",
+          "href": "/uadp/v1/pages/use-cases/email",
+          "label": "Email use case"
+        },
+        {
+          "rel": "related",
+          "node": "use-cases/shopping",
+          "href": "/uadp/v1/pages/use-cases/shopping",
+          "label": "Shopping use case"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "intro",
+          "order": 0,
+          "kind": "intro",
+          "accent": "#00C9DB",
+          "eyebrow": "Use Case · Banking"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_why",
+      "ts": 1790380800,
+      "label": "Why banking needs an agentic layer",
+      "heading": "Why banking needs an agentic layer",
+      "level": 2,
+      "body_md": "The average household has accounts at 3–5 financial institutions: a checking account at one bank, savings at another, a credit card from a third, an investment brokerage, and a pension provider. Checking your net worth means opening six different apps, logging in six times, and doing mental arithmetic across six different interfaces.\n\nThat's before you try to act on any of it. Moving money between accounts requires navigating routing numbers, confirmation codes, and 3-step wizards. Spotting a suspicious charge means scrolling through hundreds of transactions across every institution. An agent that speaks to all your banks through UADP eliminates all of that friction.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "why",
+          "order": 0,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "ucb_cap_unified_balance",
+      "ts": 1790380800,
+      "label": "Unified balance view",
+      "title": "Unified balance view",
+      "body": "Ask \"what's my net worth right now?\" and get a single answer aggregated across checking, savings, credit cards, and investments.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "capabilities",
+          "order": 0,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "ucb_cap_recurring",
+      "ts": 1790380800,
+      "label": "Detect recurring charges",
+      "title": "Detect recurring charges",
+      "body": "The agent identifies subscriptions you've forgotten about, duplicate charges, and price increases on recurring bills.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "capabilities",
+          "order": 1,
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "ucb_cap_savings_rules",
+      "ts": 1790380800,
+      "label": "Set savings rules",
+      "title": "Set savings rules",
+      "body": "\"Move 10% of every incoming paycheck to savings automatically.\" Rules are stored as UADP actions — auditable and revocable.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "capabilities",
+          "order": 2,
+          "accent": "#FF7A3D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "ucb_cap_compare_rates",
+      "ts": 1790380800,
+      "label": "Compare rates",
+      "title": "Compare rates",
+      "body": "\"Is my savings account rate competitive?\" The agent pulls current rates across institutions and tells you if switching makes sense.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "capabilities",
+          "order": 3,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "ucb_cap_pay_bills",
+      "ts": 1790380800,
+      "label": "Pay bills on instruction",
+      "title": "Pay bills on instruction",
+      "body": "\"Pay my electricity bill\" — the agent locates the correct payee, proposes the amount from the latest invoice, and waits for your passkey confirmation.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "capabilities",
+          "order": 4,
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "ucb_cap_passkey",
+      "ts": 1790380800,
+      "label": "Passkey per transaction",
+      "title": "Passkey per transaction",
+      "body": "Every outgoing payment requires an explicit biometric or hardware key gesture. There is no way to move money without your active approval.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "capabilities",
+          "order": 5,
+          "accent": "#FF7A3D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_sec_webauthn",
+      "ts": 1790380800,
+      "label": "WebAuthn passkey per transaction",
+      "heading": "WebAuthn passkey per transaction",
+      "level": 2,
+      "body_md": "Every action that moves money triggers a WebAuthn ceremony. Your biometric (Face ID, fingerprint) or hardware key produces a cryptographic signature that authorizes the specific transaction amount and recipient.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "security",
+          "order": 0,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_sec_confirmation",
+      "ts": 1790380800,
+      "label": "Cryptographic confirmation",
+      "heading": "Cryptographic confirmation",
+      "level": 2,
+      "body_md": "Transaction proposals are signed by the agent runtime before display. You are always approving a tamper-evident payload — what you see is exactly what gets executed.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "security",
+          "order": 1,
+          "accent": "#FFB84D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_sec_scoped_tokens",
+      "ts": 1790380800,
+      "label": "Tokens scoped per action",
+      "heading": "Tokens scoped per action",
+      "level": 2,
+      "body_md": "UADP authentication tokens are scoped to a single action and expire immediately after use. A compromised token cannot be replayed or used to authorize a different transaction.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "security",
+          "order": 2,
+          "accent": "#FF7A3D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_sec_no_seed",
+      "ts": 1790380800,
+      "label": "No seed phrases in prompts",
+      "heading": "No seed phrases in prompts",
+      "level": 2,
+      "body_md": "Private keys live exclusively in your device's Secure Enclave, TPM, or StrongBox. They are never extracted, never pasted into a chat, and never transmitted across any network.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "security",
+          "order": 3,
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_conversations",
+      "ts": 1790380800,
+      "label": "Example conversations",
+      "heading": "Example conversations",
+      "level": 2,
+      "body_md": "> **You:** \"What did I spend on food this month?\"\n>\n> **Astral:** You've spent $487 on food so far in April: $210 at restaurants, $195 at grocery stores, and $82 on delivery apps. That's 18% above your April average of $413. Want a breakdown by merchant?\n\n> **You:** \"Move $500 to my savings account.\"\n>\n> **Astral:** Transfer $500 from Chase Checking (...4821) to Marcus Savings (...7703). Your checking balance after transfer: $2,143. Confirm with your passkey to proceed.\n\n> **You:** \"Show me anything suspicious from last week.\"\n>\n> **Astral:** 2 items flagged: (1) $34.99 charge from \"CLDSTRG-PRO\" on Apr 14 — you have no matching subscription in your records. (2) A duplicate $12.00 charge from Spotify on Apr 15 — you were already billed on Apr 1. Want me to dispute both?",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "conversations",
+          "order": 0,
+          "kind": "conversation",
+          "accent": "#FF7A3D"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_faq_1",
+      "ts": 1790380800,
+      "label": "Is my bank supported?",
+      "heading": "Is my bank supported?",
+      "level": 2,
+      "body_md": "Astral supports any bank that exposes a UADP manifest. For banks that don't yet support UADP natively, Astral uses scraping adapters that normalize account data into the same structured JSON schema. Major US, EU, and UK retail banks are covered in the adapter library.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "faq",
+          "order": 0,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_faq_2",
+      "ts": 1790380800,
+      "label": "Does Astral store my banking credentials?",
+      "heading": "Does Astral store my banking credentials?",
+      "level": 2,
+      "body_md": "No. Astral uses WebAuthn passkeys per service — your banking credentials are never typed into Astral or stored on any server. Authentication tokens are scoped per action and expire after use. Your private key never leaves your device's Secure Enclave or TPM.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "faq",
+          "order": 1,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_faq_3",
+      "ts": 1790380800,
+      "label": "Can the agent move money without my approval?",
+      "heading": "Can the agent move money without my approval?",
+      "level": 2,
+      "body_md": "Never. Every outgoing transaction requires an explicit passkey confirmation from you. The agent proposes the transfer, shows you the exact amount, destination, and purpose — you approve with a biometric gesture or hardware key. There is no way to bypass this step.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "faq",
+          "order": 2,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "ucb_faq_4",
+      "ts": 1790380800,
+      "label": "What regulations apply to agentic banking?",
+      "heading": "What regulations apply to agentic banking?",
+      "level": 2,
+      "body_md": "Astral operates as a read-and-act client on top of your existing bank accounts — similar to how Open Banking PSD2 clients work in the EU. Astral does not hold funds, issue cards, or provide financial services. Regulatory compliance is the responsibility of the underlying bank. Astral adds a privacy-preserving agent layer on top.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "use-cases/banking",
+          "href": "/uadp/v1/pages/use-cases/banking"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "use-cases/banking",
+          "section": "faq",
+          "order": 3,
+          "kind": "faq",
+          "accent": "#00C9DB"
+        }
+      }
+    }
+  ]
+}

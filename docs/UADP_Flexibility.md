@@ -211,7 +211,7 @@ Full ai_hints example — PKO Bank Polski
 | Field | Required | Purpose |
 | --- | --- | --- |
 | persona | Required | 1-2 sentence description of the service. Agent uses this as context for all interactions. |
-| language | Required | Primary language of the service content (ISO 639-1). Agent responds in this language by default. |
+| language | Deprecated (v3.2) | Was: primary language of the service content, and the language the agent replied in. Replaced by the manifest-level `languages` block (§19): the reply language is the user's, never the service's. Still accepted; when both are present it MUST equal `languages.default`. |
 | rendering | **Required** | **Prescriptive rendering specification** (see §2.3). Tells the browser exactly how to display data — layout, card fields, detail view, actions. This is the primary signal for UI rendering. |
 | key_concepts | Recommended | Map of ext field paths to plain-language explanations. This is how the agent learns what ext.mybank.blik_reference means. |
 | user_goals | Recommended | Array of the most common things users want to do on this service. Agent uses for intent matching and proactive help. |
@@ -1433,5 +1433,440 @@ La identidad de un servicio se aplica **solo al área de contenido de su panel**
 | Tema por item | Ya existe: `card.color_field` y `ext.<slug>.accent` (medidos por `readableAccent()`). `theme` es la identidad del servicio, no del dato |
 | Iconografía propia, cursor, sonido | Fuera de alcance de v3.1; cada uno abriría su propia pregunta de origen y accesibilidad |
 | `chrome` / `hide_attribution` | §17.8 |
+
+## 18.  Navegación — `navigation` y `links` (v3.2)
+
+
+> Esta sección está en español, como §17, siguiendo la convención del repositorio (documentación en español, código en inglés). Los nombres de campo y los ejemplos JSON son en inglés. **Inconsistencia declarada:** las secciones §1–§16 de este archivo están en inglés; §17, §18 y §19 en español. No se ha traducido lo anterior en este cambio porque no es su objeto; queda señalado para que quien mantenga el documento decida en un solo sentido.
+
+Hasta v3.1 un servicio UADP era, en la práctica, **una** colección: un `feed`, un `search`, quizá unos endpoints por tipo. El manifest de Astral describía una sola página — el índice — como 20 objetos agrupados por `ext.astral.section`. Pero el sitio tiene once páginas, y un banco tiene cuentas, tarjetas, préstamos y extractos; una tienda tiene categorías; un medio tiene secciones. Un servicio con más de una parte necesita que el agente sepa **qué existe**, **cómo pedir la parte correcta** y **cómo saber que hay más** cuando tiene un objeto delante.
+
+§18 y §19 son **un solo diseño**. Páginas × idiomas es una matriz: un nodo de navegación declara en qué idiomas existe, una respuesta declara en cuál se sirvió, y un enlace `alternate` lleva de una celda de la matriz a otra. Pegar el idioma a un modelo de navegación pensado en monolingüe habría dado un parche; por eso los dos bloques comparten el vocabulario (`LangTagSchema`, `hreflang`, `languages` por nodo) y se validan juntos en `UadpManifestSchema`.
+
+
+### 18.1  Dos piezas: el mapa y el puntero
+
+| Pieza | Dónde vive | Qué es | Quién la define |
+| --- | --- | --- | --- |
+| **Mapa** — `navigation` | Manifest, nivel superior | Nodos con nombre, un árbol vía `parent`, un endpoint por nodo obtenible, idiomas por nodo, pistas de enrutado | El servicio, una vez |
+| **Puntero** — `links[]` | Cada objeto y cada envoltorio de respuesta (campo **base**, opcional) | "Hay más aquí": una relación cerrada y un `href` que se sigue con un `GET` | El servicio, en cada respuesta |
+
+¿Por qué `links` es **base** y no una convención `ext.*`? Porque "hay más aquí" es lo único que todo servicio necesita decir y que el agente debe entender **sin hints**. Un `ext.acme.more_url` funciona para Acme y para nadie más; un `links[rel=collection]` lo entiende cualquier cliente el primer día. Es la misma razón por la que `label` es base: el mínimo que permite hacer algo útil sin conocer el servicio. El coste es un campo opcional más en el contrato; los objetos existentes no cambian.
+
+¿Por qué `content_taxonomy` e `intents` **no** bastan? `content_taxonomy` es una lista plana de temas para el catálogo del *Mind* (`mind.rs` la vuelca como `topics:[…]`); `intents` es pregunta → endpoints. Ninguno expresa jerarquía, ni identidad por página (etiqueta, canónica, idiomas, qué tipos devuelve), ni permite que un **objeto** apunte a una colección. Se conservan los dos — el *Mind* de hoy los lee — y `intents` gana `nodes[]` para nombrar los mismos sitios sobre el mapa. `navigation` es lo nuevo: la estructura.
+
+
+### 18.2  El mapa — `navigation`
+
+```json
+"navigation": {
+  "home": "index",
+  "nodes": [
+    { "id": "index", "label": "Astral — The Agentic Browser", "endpoint": "/uadp/v1/page", "canonical": "/",
+      "sections": [ { "id": "overview", "label": "Overview" }, { "id": "downloads", "label": "Download" } ],
+      "focus_when": "the user asks what Astral is or wants to download it; the default when no other node fits",
+      "tags": ["astral", "overview", "download", "descargar"] },
+    { "id": "use-cases", "label": "Use cases", "parent": "index" },
+    { "id": "use-cases/banking", "label": "Agentic Banking — …", "endpoint": "/uadp/v1/pages/use-cases/banking",
+      "canonical": "/use-cases/banking", "parent": "use-cases", "returns": ["uadp:content_section", "uadp:feature"],
+      "focus_when": "the user asks about banks, balances, transfers, bills …", "tags": ["banking", "banca", "saldo"] },
+    { "id": "vs/chrome", "label": "Astral vs Chrome: …", "endpoint": "/uadp/v1/pages/vs/chrome", "parent": "vs",
+      "languages": ["en"] }
+  ]
+}
+```
+
+| Campo | Obligatorio | Significado | El cliente DEBE (MUST) | El cliente PUEDE (MAY) |
+| --- | --- | --- | --- | --- |
+| `home` | Sí | Nodo que se obtiene cuando el usuario pregunta por el servicio en general. Debe tener `endpoint` | Usarlo como destino por defecto | — |
+| `nodes[].id` | Sí | Slug con `/` entre niveles (`use-cases/banking`). Único. **Estable entre idiomas** | Tratarlo como identidad del nodo | — |
+| `label` | Sí | Título humano, en `languages.default`. Traducible vía `i18n` (§19.4) | Mostrarlo, o su traducción de `i18n`, nunca traducirlo por su cuenta sin marcarlo | — |
+| `description` | No | Una línea para listar y enrutar | — | Usarla en el catálogo del agente |
+| `endpoint` | No | Dónde se obtienen los objetos del nodo. Sin él, el nodo es **estructural** y debe tener hijos | Obtener solo nodos con endpoint | — |
+| `canonical` | No | Página humana equivalente (`/manifesto`) | — | Ofrecer "abrir en la web" |
+| `parent` | No | Id del padre. Ausente = nivel superior. El orden entre hermanos es el del array | Construir migas y menús a partir de él | — |
+| `languages` | No | Idiomas en los que **este nodo** existe. Ausente = hereda `languages.content` | Consultarlo **antes** de pedir (§19.5) | — |
+| `returns` | No | Tipos que devuelve el endpoint | — | Elegir layout antes de la respuesta |
+| `sections` | No | Grupos con nombre dentro de la colección, en orden (`{ id, label }`). Es el vocabulario de `ext.<slug>.section` | — | Renderizar un índice de la página |
+| `focus_when` | No | **Cara al agente**: cuándo este nodo responde a la pregunta. Mismo idioma que `rendering.config.sections[].focus_when` | — | Ponerlo en el prompt de enrutado |
+| `tags` | No | Palabras clave, en cualquier idioma. Mismo papel que `search.domain_tags`, por nodo | — | Usarlas para *matching* léxico |
+
+**Reglas del bloque** (todas en `NavigationSchema`, `packages/uadp-core/src/navigation.ts`): ids únicos; `parent` existente y distinto de sí mismo; sin ciclos; profundidad ≤ `NAVIGATION_FLOOR.depth_max`; `home` existe y tiene endpoint; un nodo sin endpoint tiene al menos un hijo (no hay hojas muertas). Objetos estrictos: una clave fuera del vocabulario invalida el bloque, con la misma lógica que §17.9 — una clave desconocida puede ser un sondeo, no un despiste.
+
+**Lo que un nodo no puede hacer:** declarar un `endpoint` con query o con origen (`EndpointPathSchema`: ruta absoluta en el servicio, sin `?` ni `#`); declarar un idioma que `languages.content` no declara (`checkNavigationLanguages`, refinamiento a nivel de manifest); llevar un icono por URL o cualquier cosa que sea una petición (§17.10 aplica).
+
+
+### 18.3  El envoltorio de respuesta
+
+Una respuesta que **es** un nodo lo dice:
+
+```json
+{
+  "type": "uadp:feed",
+  "node": "use-cases/email",
+  "lang": "en",
+  "total": 18,
+  "links": [
+    { "rel": "canonical", "href": "https://astral.perseusoft.tech/use-cases/email" },
+    { "rel": "up", "node": "index", "href": "/uadp/v1/page" }
+  ],
+  "items": [ … ]
+}
+```
+
+`node` ata la respuesta al mapa; `lang` es el gemelo de `Content-Language` dentro del cuerpo (§19.5); `links` a este nivel llevan `up`, `canonical` y — cuando hay más de un idioma — un `alternate` por idioma. La paginación (`cursor`, `next_cursor`) sigue exactamente donde estaba: en el envoltorio, nunca como enlace (§18.6).
+
+
+### 18.4  El puntero — `links[]`
+
+Vocabulario **cerrado** de relaciones, tomado de RFC 8288 donde la relación web encaja:
+
+| `rel` | Significado | `id` | `hreflang` |
+| --- | --- | --- | --- |
+| `up` | La colección a la que pertenece este objeto | — | — |
+| `collection` | Otra colección que merece obtenerse: "hay más aquí" | — | — |
+| `item` | Un objeto concreto | Nombra el objeto dentro de la respuesta de `href` | — |
+| `next` / `prev` | El hermano en una secuencia ordenada (un paso de flujo, un capítulo) | Nombra el hermano | — |
+| `related` | Contenido editorialmente relacionado, mismo servicio | — | — |
+| `alternate` | Lo mismo en otro idioma | — | **Obligatorio** |
+| `canonical` | La página humana de este objeto o colección | — | — |
+| `detail` | La forma completa de un objeto resumido | Opcional | — |
+
+Forma: `{ rel, href, node?, id?, label?, hreflang?, uadp_type? }`. **`href` es siempre obligatorio**: todo enlace se sigue con un `GET`, sin lógica de resolución. `node` añade la posición en el mapa cuando el destino es un nodo; `id` apunta a un objeto dentro de esa respuesta.
+
+Ejemplo real (`/uadp/v1/pages/use-cases/email`, primer objeto):
+
+```json
+"links": [
+  { "rel": "up", "node": "use-cases/email", "href": "/uadp/v1/pages/use-cases/email" },
+  { "rel": "canonical", "href": "https://astral.perseusoft.tech/use-cases/email" },
+  { "rel": "related", "node": "uadp", "href": "/uadp/v1/pages/uadp", "label": "UADP Protocol" },
+  { "rel": "related", "node": "use-cases/banking", "href": "/uadp/v1/pages/use-cases/banking", "label": "Banking use case" }
+]
+```
+
+Los `related` son, literalmente, los chips de "Explore Astral" que la página tiene al pie. No se ha inventado ningún enlace que la web no tenga.
+
+**Compatibilidad.** `uadp:flow_step.next_id` sigue siendo válido y significa lo mismo; los objetos de Astral llevan ahora ambos (`next_id` y `links[rel=next]`). `source_url` / `url` en los tipos siguen siendo el enlace humano del tipo; `canonical` es su generalización para cualquier objeto.
+
+
+### 18.5  Reglas del cliente — seguir enlaces
+
+| El cliente DEBE (MUST) | Por qué |
+| --- | --- |
+| Seguir automáticamente solo enlaces cuyo `href` sea una ruta relativa o cuyo origen sea el de `base_url` (`linkIsSameOrigin`) | Un enlace es una petición que el agente hace en nombre del usuario. Un servicio no puede usarlo para que el agente llame a otro origen (SSRF, exfiltración por *referer*, *fingerprinting*). Los enlaces entre servicios ya tienen su sitio: `relationships` y `cross_service_links` del manifest |
+| Mostrar un `href` de otro origen como URL saliente, nunca obtenerlo por iniciativa propia | Mismo motivo |
+| Limitar los saltos por iniciativa propia a `auto_follow_hops_max` (2) por petición del usuario | Un servicio no puede convertir una pregunta en un rastreo |
+| Aplicar `links_per_object_max` (16) | Acotar el tamaño de la respuesta y del prompt |
+| Rechazar el bloque `links` entero si falla `LinksSchema` (§17.9, misma política) | Una clave desconocida no se aplica parcialmente |
+| Tratar `alternate` sin `hreflang` como inválido | Sin idioma no es un alternate |
+
+| El cliente PUEDE (MAY) |
+| --- |
+| Precargar `links[rel=collection]` del nodo `home` para construir un menú |
+| Ofrecer `related` como sugerencias tras responder |
+| Ignorar `label` y mostrar el `label` del nodo destino (o su traducción `i18n`) |
+
+**Enrutado — qué hace que el agente elija `use-cases/banking` y no `vs/chrome`.** Es la superficie de `ai_hints` y se compone de tres capas, todas ya en el manifest de referencia:
+
+1. `intents` (pregunta → `endpoints` + `nodes`): índice invertido para el *Mind* de hoy.
+2. `navigation.nodes[].focus_when` + `tags`: el mismo índice visto desde cada página, en lenguaje natural más palabras clave. Un cliente PUEDE construir uno a partir del otro.
+3. `ai_hints.persona` y `proactive_suggestions`: la instrucción general ("fetch the node whose focus_when matches the question rather than the index").
+
+El agente no necesita descargar once páginas para elegir una: lee el mapa (≈ 4 KB) y pide un nodo. Ese es el objetivo del bloque.
+
+
+### 18.6  Navegación no es paginación
+
+| | Paginación (`pagination`, `cursor`) | Navegación (`navigation`, `links`) |
+| --- | --- | --- |
+| Movimiento | **Dentro** de una colección: "los siguientes 20 de lo mismo" | **Entre** colecciones: "otra cosa con nombre" |
+| Identidad | Opaca, efímera, de un solo uso (Architecture §7.1) | Estable, declarada, direccionable |
+| Quién la conoce | Solo la respuesta que la emitió | El manifest, antes de pedir nada |
+| Se traduce | No: un cursor es el mismo en cualquier idioma | Sí: `alternate` por idioma, `label` vía `i18n` |
+| Campo | `cursor` / `next_cursor` en el envoltorio | `links[]` en objeto y envoltorio, `node` en el envoltorio |
+
+Un cursor nunca se expresa como `links[rel=next]`; `next`/`prev` en un objeto son **hermanos** en una secuencia (paso 2 → paso 3), no páginas de resultados. La landing de Astral lo ilustra: ningún endpoint tiene cursor (todo cabe en una página) y sin embargo hay once nodos y ~500 enlaces. Son conceptos ortogonales, y el manifest de Astral lo dice en el `$comment` de `pagination`.
+
+
+### 18.7  Cómo lo sirve un sitio estático
+
+El servicio de referencia sigue siendo archivos en disco tras nginx, y el diseño lo respeta:
+
+- Un nodo = un archivo: `public/uadp/v1/pages/<id>.json` (`use-cases/banking` → `pages/use-cases/banking.json`). El `location ^~ /uadp/v1/` de nginx resuelve `$uri.json` en cualquier profundidad.
+- El nodo `index` sigue siendo `/uadp/v1/page` (ensamblado en build por `page.json.ts`), y el nuevo `/uadp/v1/site` (`site.json.ts`) concatena las once páginas; `/uadp/v1/search` apunta ahí.
+- `content_stats.total_items` y el censo por tipo se comprueban contra los archivos en `tests/navigation.test.ts`; un objeto de más o de menos rompe el test, no el manifest.
+
+
+### 18.8  El suelo — `NAVIGATION_FLOOR`
+
+| Constante | Valor | Aplica a |
+| --- | --- | --- |
+| `nodes_max` | 256 | Nodos por manifest |
+| `depth_max` | 4 | Profundidad del árbol (raíz = 1) |
+| `links_per_object_max` | 16 | Enlaces por objeto o respuesta |
+| `auto_follow_hops_max` | 2 | Saltos que el cliente da por iniciativa propia por petición |
+| `id_chars_max` / `label_chars_max` / `description_chars_max` | 64 / 120 / 300 | Longitudes |
+| `sections_max` / `tags_max` | 32 / 24 | Por nodo |
+| `href_chars_max` | 2048 | Por enlace |
+
+Un cliente PUEDE ser más estricto; NO PUEDE ser más laxo. Viven en `packages/uadp-core/src/navigation.ts`.
+
+
+### 18.9  Lo que queda fuera, y por qué
+
+| Ausente | Motivo |
+| --- | --- |
+| Nodos anidados como objetos (`children: [{…}]`) | La lista plana con `parent` mantiene cada id direccionable desde `links[].node` y valida en una pasada |
+| `hidden`, `weight`, `icon` por nodo | Sin caso de uso hoy; `icon` sería una URL (§17.10) |
+| Enlaces con `method` o `body` | Un enlace es un `GET`. Las acciones ya tienen `rendering.actions` con confirmación y alcance |
+| Enlaces a otros orígenes seguibles | §18.5 |
+| Un `rel` abierto (`x-*`) | El cliente no puede razonar sobre una relación que no conoce; `related` cubre lo editorial |
+| Membresía en colección como campo tipado (`page_id`) | `links[rel=up]` es la forma base; `ext.astral.page` la repite como ruta simple para `group_by`, y es una convención de este servicio, no del protocolo |
+
+
+## 19.  Idioma del contenido — `languages`, `lang`, `translation` (v3.2)
+
+
+> En español, como §17 y §18. Nombres de campo y JSON en inglés.
+
+El cliente ya sabe en qué idioma está el usuario (`apps/desktop/src/store/language.ts`: `'en' | 'es'`) y el agente ya responde en él. Lo que faltaba es que el **servicio** diga en qué idiomas existe su contenido, que el cliente pida uno, y que lo que vuelve no pueda hacerse pasar por lo que no es. Hoy `ai_hints.language` es un valor único que mezcla dos cosas — "en qué idioma está el contenido" y "en qué idioma responde el agente" — y la segunda ya no es del servicio.
+
+Principio: **una respuesta en inglés dentro de una interfaz en español no es un error; una respuesta en inglés que la interfaz presenta como si fuera español, sí.** Todo el diseño está orientado a que la segunda situación sea imposible por construcción.
+
+
+### 19.1  Negociar con HTTP, no con un parámetro
+
+El cliente pide el idioma con **`Accept-Language`**; el servicio responde con **`Content-Language`** y **`Vary: Accept-Language`**. Es el mecanismo del propio transporte: las cachés ya lo usan como clave, los proxies ya lo entienden, y un sitio estático lo implementa con un `map` de nginx y un archivo por idioma. Se evaluó un parámetro (`?lang=es`) y se descartó: crea una segunda URL para el mismo recurso, obliga a cada caché intermedia a aprender una regla, y no aporta nada que el header no dé. No hay razón real para disentir del prior; se sigue.
+
+Lo que HTTP **no** resuelve, y este bloque sí: qué idiomas existen antes de pedir; que la información sobreviva cuando el JSON ya no viaja con sus headers (el *gateway* pasa `data` al modelo, el escritorio lo recibe por IPC); quién tradujo qué; y qué campos puede tocar un traductor.
+
+
+### 19.2  Lo que envía el cliente
+
+| El cliente DEBE (MUST) | Detalle |
+| --- | --- |
+| Enviar `Accept-Language` en toda petición a un endpoint de contenido | El idioma del usuario **primero**, con `q=1` |
+| Poner el idioma del usuario en la primera posición | Es lo que un sitio estático puede leer (§19.10): nginx no pondera `q` |
+| No enviar `*` | Un comodín no expresa una preferencia; `languages.default` ya cubre "lo que haya" |
+| Limitar el header a `accept_language_entries_max` (4) etiquetas | `buildAcceptLanguage` lo garantiza |
+
+| El cliente PUEDE (MAY) |
+| --- |
+| Añadir, después del primero, otros idiomas que el usuario haya declarado entender. No inventarlos: enviar `en;q=0.5` a un hispanohablante que no lo pidió sesga el resultado |
+
+`buildAcceptLanguage(['es-ES', 'es', 'en'])` → `es-ES, es;q=0.9, en;q=0.8`.
+
+
+### 19.3  Lo que declara el servicio — `languages`
+
+```json
+"languages": {
+  "default": "en",
+  "content": ["en"],
+  "negotiation": "accept_language",
+  "translatable": {
+    "uadp:knowledge_panel": ["$.facts[*].label", "$.facts[*].value", "$.ext.astral.tagline"],
+    "uadp:content_section": ["$.ext.astral.eyebrow"]
+  }
+}
+```
+
+| Campo | Obligatorio | Significado |
+| --- | --- | --- |
+| `default` | Sí | Lo que se sirve sin `Accept-Language` o sin coincidencia. Debe estar en `content` |
+| `content` | Sí | Todos los idiomas en los que el servicio **puede** servir contenido. Una etiqueta aquí promete al menos un endpoint, no todos; el detalle por nodo va en `navigation.nodes[].languages` |
+| `negotiation` | Sí | `accept_language`, único valor en 1.0. Se declara para que un mecanismo futuro no pueda asumirse por omisión |
+| `translatable` | No | Rutas, por tipo (o `*`), que son prosa **además** de `PROSE_FIELDS` (§19.6). *Opt-in*, típicamente dentro de `ext` |
+| `literal` | No | Rutas que parecen prosa y no lo son (un `body` que es un comando). *Opt-out*; gana sobre todo lo demás |
+
+Etiquetas: subconjunto de BCP 47 — `language[-Script][-REGION]` (`es`, `es-419`, `pt-BR`, `zh-Hant-TW`), sin extensiones ni uso privado (`LangTagSchema`). Coincidencia: **RFC 4647, filtrado básico** — `es-MX` pedido y `es` disponible coinciden; `es` pedido y solo `es-ES` disponible, no (`negotiateLanguage`). La misma función sirve al cliente para **predecir** antes de pedir.
+
+**Qué sustituye a `ai_hints.language`.** Este bloque. `ai_hints.language` queda deprecado: se acepta, y si coexisten debe ser igual a `languages.default` (refinamiento en `UadpManifestSchema`). El idioma de **respuesta** del agente no lo decide ningún manifest: es el del usuario. `locale_notes` sigue siendo útil para lo que siempre fue (moneda, formatos), no para el idioma.
+
+**Ids estables entre idiomas.** El mismo objeto tiene el mismo `id` en `en` y en `es`. Es lo que permite `alternate`, la caché de traducciones y que una acción sobre un objeto no dependa del idioma en que se leyó. Un servicio que da ids distintos por idioma no cumple.
+
+
+### 19.4  Manifest traducido vs. contenido traducido — `i18n`
+
+Son dos preguntas distintas con dos mecanismos distintos, y es deliberado:
+
+| | Contenido | Manifest |
+| --- | --- | --- |
+| Naturaleza | **Datos**: muchos documentos, cambian a menudo | **Contrato**: un artefacto, una versión (`hints_version`), un hash |
+| Quién lo lee | El usuario (y el agente) | El agente, casi todo; el usuario, unas pocas cadenas |
+| Mecanismo | `Accept-Language` → un archivo por idioma | **Una** copia con un *overlay* `i18n` dentro |
+
+Negociar el manifest por header habría obligado al cliente a pedirlo dos veces (la copia del agente y la del usuario) y abriría la puerta a que dos manifests del mismo servicio discreparan en algo que no es prosa (un endpoint, una regla de seguridad). Con el *overlay*, el manifest es un solo documento sin `Vary`; el cliente lee el mapa en inglés para enrutar y las etiquetas en español para mostrar, de los mismos bytes.
+
+```json
+"i18n": {
+  "es": {
+    "navigation": {
+      "use-cases/banking": { "label": "Banca agéntica" },
+      "index": { "label": "Astral — El navegador agéntico", "sections": { "downloads": "Descargar" } }
+    },
+    "empty_state": { "message": "Nada que mostrar: el feed de la landing está vacío." },
+    "actions": { "downloads.show": { "label": "Descargar Astral" } },
+    "detail_fields": { "Section": "Sección", "Link": "Enlace", "Updated": "Actualizado" }
+  }
+}
+```
+
+**Solo cadenas que lee el usuario** (`I18nOverlayLangSchema`, estricto): `service_name`, etiquetas y descripciones de nodos, etiquetas de secciones, `empty_state`, etiquetas de `actions`, etiquetas de `detail.fields`. **Nunca** `persona`, `key_concepts`, `safety_rules`, `user_goals`, `focus_when`: los lee un modelo, que lee inglés, y dos copias de una regla de seguridad son dos oportunidades de que discrepen. Un *overlay* que nombre un nodo inexistente invalida el manifest.
+
+Así queda el caso que la pregunta planteaba: **manifest traducido, contenido no.** El menú dice "Banca agéntica"; dentro, el contenido llega en inglés, marcado como tal (§19.5, §19.8). Es coherente y es honesto. El manifest de Astral hace exactamente eso hoy: `i18n.es` tiene etiquetas; `languages.content` es `["en"]`.
+
+
+### 19.5  Lo que vuelve — `lang` en la respuesta y en el objeto
+
+`lang` pasa a ser **campo base, opcional**, con herencia:
+
+```
+objeto.lang  →  respuesta.lang  →  Content-Language  →  languages.default
+```
+
+Solo se escribe cuando difiere del nivel superior. En el caso común (toda la respuesta en un idioma) cuesta **cero bytes por objeto** — la economía de tokens de Architecture §6.1 se respeta — y el envoltorio lleva un `"lang": "en"`. El `lang` que ya existía en `uadp:post` es compatible: mismo nombre, mismo significado, ahora con esquema (`LangTagSchema`) en el base.
+
+¿Por qué en el cuerpo si ya está en el header? Porque el JSON viaja más lejos que la respuesta HTTP: al modelo, al historial del chat, a un layout guardado, a TTS. En cada uno de esos sitios el header ya no existe y la pregunta "¿esto en qué idioma está?" sigue teniendo que responderse.
+
+**La unidad de traducción es el objeto.** Cuando un servicio sirve el idioma L, cada objeto va **entero** en L (base + campos del tipo + `ext`) o **entero** en el de respaldo, con su `lang`. Un objeto no mezcla. La pregunta "existe en inglés y español pero su `ext` no": si los campos de `ext` son literales (el defecto, §19.6) no hay nada que traducir y el objeto es coherente; si el servicio los declaró `translatable` y no los tradujo, es un fallo del servicio, no un caso que el cliente deba detectar. **El cliente no detecta idioma por campo**: renderiza lo que recibe y confía en `lang`. Etiquetar idioma campo a campo se evaluó y se descartó — convertiría cada string en un objeto y rompería todos los renderers por el caso raro.
+
+
+### 19.6  Qué puede tocar un traductor — la regla estructural
+
+Este servicio ya tiene el caso que lo demuestra: `ext.astral.install_hint` es `sudo xattr -cr /Applications/Astral.app` y `ext.astral.code` contiene `/.well-known/uadp.json`. Traducirlos los rompe. Nombres propios, identificadores, URLs, código, importes y unidades son la misma familia.
+
+Dos capas, **protocolo primero**:
+
+1. **Por rol de campo (protocolo).** Solo las claves de nivel superior en `PROSE_FIELDS` son prosa: `label`, `title`, `subtitle`, `heading`, `body`, `body_md`, `description`, `summary`, `snippet`, `caption`. Todo lo demás — `name` (un producto o una descarga es un nombre propio), `id`, `ts`, números, URLs, objetos anidados y **todo `ext`** — es literal salvo declaración.
+2. **Por servicio (`languages.translatable` / `literal`).** El servicio abre campos concretos (`$.ext.astral.tagline`, `$.facts[*].label`) o cierra los que parecen prosa y no lo son. Una regla no puede abrir un namespace entero (`$.ext.astral` se rechaza) ni un campo base que nunca es prosa (`$.id`).
+
+¿Por qué las dos y no una? Solo por protocolo, `ext.astral.tagline` no se traduciría nunca; solo por servicio, un servicio sin hints (nivel 2–3 de §5) no tendría nada traducible o lo tendría todo corrupto. **El modo de fallo por defecto es no traducir**: un servicio desconocido nunca ve su `ext` tocado y sí su `label`.
+
+La regla en prosa que ya existe en el *gateway* (`outputLanguageDirective`: *"Do NOT translate proper nouns, quoted excerpts, code, identifiers or URLs; do NOT convert data values"*) y en `agent_runtime/language.rs` sigue vigente **dentro** de cada campo prosa: el campo `body_md` de `uadp_defines_autodiscovery` se traduce, y el bloque ```` ```json ```` que contiene no. Las dos reglas son la misma idea en dos niveles: la estructural elige **qué campos** van al modelo; la de prompt dice **qué conservar** dentro de ellos. `translatableFields(obj, languages)` es la forma ejecutable de la primera y está cubierta por tests con los objetos reales de este servicio (`install_hint` nunca sale seleccionado).
+
+El *pipe* `| ai:translate` de §14 sigue existiendo: aplicado a un campo en `card`, equivale a declararlo `translatable`. Es la forma puntual; §19.8 es la general.
+
+
+### 19.7  Provenance — `translation`
+
+Toda traducción automática **se marca**. El marcador va **en el objeto**, no en la respuesta ni solo en el cromo:
+
+- por respuesta se pierde cuando los objetos se mezclan (vistas entre servicios, §13) o se separan de su feed;
+- solo en el cromo se pierde en cuanto el objeto sale del panel: citado en el chat, leído por TTS, guardado en un layout.
+
+```json
+{
+  "uadp_type": "uadp:feature", "id": "feat_passkey_security", "ts": 1790380800,
+  "label": "Seguridad con passkeys",
+  "body": "Tus claves privadas nunca salen de tu dispositivo. …",
+  "lang": "es",
+  "translation": {
+    "from": "en", "by": "client", "engine": "groq:llama-3.3-70b", "ts": 1790553600,
+    "fields": ["$.label", "$.body"],
+    "original": { "$.label": "Passkey Security", "$.body": "Your private keys never leave your device. …" }
+  }
+}
+```
+
+| Campo | Significado | Regla |
+| --- | --- | --- |
+| `from` | Idioma de origen | — |
+| `by` | `service` \| `client` | Un servicio PUEDE emitir `service` (traduce contenido ajeno). Un servicio **NO PUEDE** emitir `client`: el cliente lo elimina al ingerir. Un cliente NO PUEDE re-traducir un objeto que ya trae `translation` (no se traduce una traducción) |
+| `engine` | Nombre llano del motor, para la etiqueta | Nunca una URL |
+| `fields` | Rutas traducidas | El resto del objeto es texto del servicio |
+| `original` | Ruta concreta → texto fuente | **Obligatorio** cuando `by: client`: "ver original" siempre es posible, y una acción, una cita o una cifra siempre pueden volver al texto del servicio |
+
+Consecuencia para el contrato base: un campo opcional más (`translation`), gemelo de `lang`: `lang` dice en qué idioma está la prosa; `translation`, quién la puso ahí. Nunca lo emite un servicio en el caso `client`, así que su coste en el cable es cero.
+
+**Etiqueta visible.** El cliente DEBE mostrar, junto a cada objeto traducido, una marca que el usuario reconozca ("Traducido del inglés", con acceso al original) **en cromo del cliente** (§17.8: fuera del área que el servicio pinta), y DEBE leerla en TTS al menos una vez por respuesta.
+
+
+### 19.8  Cuando el servicio no tiene el idioma — la rama de respaldo
+
+El cliente lo sabe **antes** de pedir: `nodeLanguages(node, languages.content)` no contiene el idioma del usuario. La secuencia:
+
+1. **Pedir igualmente**, con `Accept-Language` correcto. Lo que vuelve es `languages.default` con su `Content-Language` y su `lang`. Un servicio NO PUEDE responder `406`: el usuario quiere contenido, nunca un error (§5, nivel 5: "siempre algo útil").
+2. **Marcar**: la respuesta se renderiza **ya**, en su idioma, con una marca de idioma en el cromo del panel ("Contenido en inglés"). Nunca se retrasa el primer render por una traducción — la misma semántica que `font-display: swap` en §17.4.
+3. **Avisar una vez** por servicio y sesión: "Este servicio no ofrece contenido en español". El usuario se entera; no lo descubre por incoherencia.
+4. **Rama de traducción**, según `UserPreferences.translate_content`:
+   - `never` — se queda como está, marcado.
+   - `ask` (defecto) — se ofrece, una vez por servicio y sesión.
+   - `always` — se traduce automáticamente, dentro del presupuesto.
+
+   Al traducir, el cliente sustituye en sitio solo los campos de `translatableFields`, escribe `lang` y `translation` (§19.7) y re-renderiza. Si la traducción falla o se agota el presupuesto, el objeto queda en su idioma, marcado: la rama nunca produce un estado peor que el paso 2.
+
+**Privacidad, antes que coste.** Traducir es enviar el contenido a un modelo. El cliente NO PUEDE enviar objetos de un servicio `security_tier: elevated` (banca, gobierno) a un traductor remoto salvo que el usuario lo haya autorizado explícitamente para ese servicio; un modelo local (Ollama, BYOK a un endpoint del propio usuario) queda exento de esta regla, no de la etiqueta.
+
+**Coste y caché.** Traducir es gasto contra `GATEWAY_MONTHLY_BUDGET_USD` (40 USD hoy), medido por petición. Reglas:
+
+| El cliente DEBE (MUST) | |
+| --- | --- |
+| Cachear cada traducción, con clave `translationCacheKey` | (`service_id`, `id`, `from`, `to`, versión del prompt, **hash del texto de entrada**). Es la única clave correcta por construcción: mismo texto, misma clave; texto cambiado, clave nueva. **No** `ts` (es la hora del evento, no la versión del contenido: un tuit editado conserva su `ts`) y **no** `hints_version` (es la del manifest, no la del contenido) |
+| Enviar por llamada como máximo `translation_batch_objects_max` (20) objetos y `translation_batch_chars_max` (16 000) caracteres, **solo campos prosa** | Nunca el objeto entero; nunca `ext` literal |
+| No traducir campos que superen `translation_field_chars_max` (8 000) | Se muestran en origen, marcados |
+| Contar cada llamada contra la misma cuota que el resto y degradar a "marcado, sin traducir" cuando se agote | Nunca bloquear el render |
+| Invalidar por tamaño (`translation_cache_entries_max`, LRU), por cambio de `translate_content` y por cambio de versión del prompt | Una traducción del mismo texto no caduca por tiempo |
+
+| El cliente PUEDE (MAY) |
+| --- |
+| Traducir primero lo visible y el resto al hacer *scroll* |
+| Compartir caché entre servicios cuando el texto de entrada es idéntico (la clave lo permite; el `service_id` en la clave es una elección conservadora que se puede relajar) |
+
+**Quién traduce.** El *gateway* tiene `ACTION_PROMPTS.translate`, pero es prosa libre con salida Markdown y el idioma destino lo nombra el usuario en su propio mensaje — correcto para "traduce esto al alemán", incorrecto para una llamada mecánica de N campos → N campos con destino fijado por el cliente y sin resumir. La rama de respaldo necesita **su propio contrato estructurado** (JSON de entrada con rutas y textos, JSON de salida con las mismas rutas, destino fijado, regla de literales de §19.6 incrustada). Que ese contrato viva en una acción nueva del *gateway*, en BYOK o en Ollama es **detalle de implementación del cliente y no parte del protocolo**: el protocolo fija lo observable — qué se puede traducir, cómo se marca, qué ve el usuario, qué se cachea — y nada más. Recomendación para quien implemente: acción nueva (`translate_fields`), no reutilizar `translate`.
+
+
+### 19.9  El suelo — `LANGUAGE_FLOOR`
+
+| Constante | Valor | Aplica a |
+| --- | --- | --- |
+| `content_languages_max` | 32 | Idiomas en `languages.content` y por nodo |
+| `accept_language_entries_max` | 4 | Etiquetas en un `Accept-Language` |
+| `translatable_paths_max` | 64 | Rutas por entrada de `translatable` / `literal` / `translation.fields` |
+| `translation_batch_objects_max` | 20 | Objetos por llamada al traductor |
+| `translation_batch_chars_max` | 16 000 | Caracteres de entrada por llamada |
+| `translation_field_chars_max` | 8 000 | Por campo; más largo no se traduce |
+| `translation_cache_entries_max` | 2 000 | Entradas de caché por perfil |
+
+Un cliente PUEDE ser más estricto; NO PUEDE ser más laxo. Viven en `packages/uadp-core/src/language.ts` junto a `PROSE_FIELDS`.
+
+
+### 19.10  Cómo lo sirve un sitio estático
+
+`apps/landing/nginx.conf`:
+
+- Un `map $http_accept_language $uadp_lang_suffix` con una línea por idioma que el sitio **realmente** sirve. Lee la **primera** etiqueta del header (nginx no pondera `q`; por eso §19.2 obliga al cliente a poner el idioma del usuario primero). Etiquetas no listadas → `""` → archivo por defecto.
+- `try_files $uri$uadp_lang_suffix.json @uadp_default_language`: si existe `page.es.json` se sirve con `Content-Language: es`; si no, la *named location* sirve `page.json` con `Content-Language: en`. El header dice siempre lo que se sirvió de verdad.
+- `Vary: Accept-Language` en todas las respuestas de contenido. El manifest **no** lleva `Vary`: es un documento (§19.4).
+- Añadir español a una página será, literalmente, dejar `pages/manifesto.es.json` junto a `pages/manifesto.json` y poner `"languages": ["en", "es"]` en su nodo. Nada más cambia. Hoy no hay ningún `.es.json` porque no hay copia en español; el manifest dice `["en"]` y nginx lo sirve así.
+
+
+### 19.11  Degradación
+
+| Situación | Comportamiento |
+| --- | --- |
+| Servicio con el idioma del usuario | Contenido en su idioma; sin marca |
+| Servicio sin ese idioma (`languages.content` lo dice) | Contenido en `default`, **marcado**; aviso una vez; rama de traducción según preferencia (§19.8) |
+| Servicio v3.1 sin `languages` | Se asume `default = ai_hints.language ?? "en"`, `content = [default]`; mismo comportamiento que la fila anterior |
+| Respuesta sin `lang` ni `Content-Language` | Se asume `languages.default`; se marca si difiere del usuario |
+| Objeto con `lang` distinto de la respuesta | Se respeta el del objeto (herencia, §19.5) |
+| Servicio que emite `translation.by: client` | Se elimina el campo; el objeto se trata como texto del servicio en `lang` |
+| `languages` inválido (falla `LanguagesSchema`) | Bloque entero ignorado y registrado; se aplica la fila "sin `languages`" |
+| `i18n` inválido o que nombra un nodo inexistente | Manifest inválido (refinamiento); el cliente registra y usa las etiquetas en `default` |
+| Traductor no disponible / presupuesto agotado / servicio `elevated` sin autorización | Marcado, sin traducir. Nunca un error para el usuario |
+
+
+### 19.12  Lo que queda fuera, y por qué
+
+| Ausente | Motivo |
+| --- | --- |
+| Parámetro `?lang=` | §19.1: HTTP ya tiene el mecanismo |
+| Idioma por campo (`{ "en": …, "es": … }` en cada string) | Coste en tokens y en cada renderer, por el caso raro. El objeto es la unidad (§19.5) |
+| Manifest negociado por `Accept-Language` | Dos copias de un contrato; el agente y el usuario necesitan idiomas distintos del mismo documento (§19.4) |
+| Traducir `persona`, `safety_rules`, `key_concepts` | Los lee un modelo; dos copias de una regla discrepan |
+| `translation.confidence` | Un número sin definición operativa; la marca es binaria a propósito |
+| Detección automática de idioma del texto | El servicio lo declara; el cliente no adivina |
+| `ai_hints.language` como idioma de respuesta | La respuesta va en el idioma del usuario, siempre; no es negociable por el servicio |
 
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —

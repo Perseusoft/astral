@@ -3,12 +3,32 @@
   "type": "uadp:feed",
   "uadp_version": "1.0",
   "service_id": "astral",
+  "node": "index",
+  "lang": "en",
   "total": 5,
   "release_manifest": {
     "url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
-    "shape": { "version": "string", "date": "ISO-8601 string (optional)", "notes": "string (optional)", "base_url": "string", "assets": "{ asset_key: file_name }" },
+    "shape": {
+      "version": "string",
+      "date": "ISO-8601 string (optional)",
+      "notes": "string (optional)",
+      "base_url": "string",
+      "assets": "{ asset_key: file_name }"
+    },
     "installer_url": "{base_url}/{assets[ext.astral.resolve.asset_key]}"
   },
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/"
+    },
+    {
+      "rel": "collection",
+      "node": "index",
+      "href": "/uadp/v1/page",
+      "label": "The whole index page as one feed"
+    }
+  ],
   "items": [
     {
       "uadp_type": "uadp:download",
@@ -20,8 +40,16 @@
       "platform": "macos",
       "arch": "aarch64",
       "format": "dmg",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "downloads",
           "order": 0,
           "accent": "#FF7A3D",
@@ -47,8 +75,16 @@
       "platform": "macos",
       "arch": "x86_64",
       "format": "dmg",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "downloads",
           "order": 1,
           "accent": "#FF7A3D",
@@ -73,8 +109,16 @@
       "name": "Windows 10/11",
       "platform": "windows",
       "format": "msi",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "downloads",
           "order": 2,
           "accent": "#00C9DB",
@@ -99,8 +143,16 @@
       "name": "Linux · AppImage",
       "platform": "linux",
       "format": "AppImage",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "downloads",
           "order": 3,
           "accent": "#FFB84D",
@@ -125,8 +177,16 @@
       "name": "Linux · Debian/Ubuntu",
       "platform": "linux",
       "format": "deb",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
       "ext": {
         "astral": {
+          "page": "index",
           "section": "downloads",
           "order": 4,
           "accent": "#FFB84D",
