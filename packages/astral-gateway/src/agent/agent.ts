@@ -8,6 +8,7 @@ import { getSystemPrompt } from "../llm/system-prompt.js";
 import { callChatCompletion, expectedProviderId } from "../llm/providers.js";
 import { buildTools, hasDataIntent, hasChartIntent } from "./tools.js";
 import { executeToolCall, type ServiceResult } from "./executor.js";
+import type { LanguagePreference } from "./content-language.js";
 import { executeWebSearch } from "./web-executor.js";
 import { executeVisualize } from "./visualize.js";
 import { clampMaxTokens, isFreeTierRequest } from "../metering/meter.js";
@@ -32,6 +33,22 @@ export interface AgentResponse {
   response_time_ms: number;
 }
 
+export interface AgentOptions {
+  /**
+   * The user's content-language preference, forwarded to every UADP fetch as
+   * `Accept-Language` (§19). Absent means no preference travelled: the header is
+   * omitted and each result reports `not_negotiated`, rather than English being
+   * asked for on the user's behalf.
+   */
+  language?: LanguagePreference | null;
+  /**
+   * Services for which the user authorised sending `elevated` content to a
+   * remote translator. Reserved for the inline path; today the consent flow goes
+   * through POST /v1/uadp/translate, which carries the authorisation per call.
+   */
+  elevatedAuthorized?: ReadonlySet<string>;
+}
+
 /**
  * Run the agentic loop:
  * 1. Send messages + tools to LLM
@@ -43,7 +60,8 @@ export async function agentChat(
   messages: AgentMessage[],
   mode: "uadp" | "web" = "uadp",
   forceProvider?: string,
-  demoMode: boolean = false
+  demoMode: boolean = false,
+  agentOpts: AgentOptions = {}
 ): Promise<AgentResponse> {
   const startTime = Date.now();
 
@@ -177,7 +195,11 @@ Hard rules in REAL mode:
             ? await executeWebSearch(args.query as string)
             : tc.function.name === "visualize"
               ? await executeVisualize(args as any)
-              : await executeToolCall(tc.function.name, args);
+              : await executeToolCall(tc.function.name, args, {
+                  language: agentOpts.language ?? null,
+                  ...(forceProvider ? { provider: forceProvider } : {}),
+                  ...(agentOpts.elevatedAuthorized ? { elevatedAuthorized: agentOpts.elevatedAuthorized } : {}),
+                });
 
         return { tc, result };
       })

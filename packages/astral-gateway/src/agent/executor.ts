@@ -2,6 +2,13 @@
 
 import { config } from "../config.js";
 import { SERVICE_PORTS, SERVICE_BY_ID } from "@astral/uadp-core";
+import {
+  acceptLanguageHeader,
+  type ContentLanguageReport,
+  type LanguagePreference,
+} from "./content-language.js";
+import { negotiateResponse } from "./content-language-flow.js";
+import { serviceLanguageInfo, type ServiceLanguageInfo } from "./service-languages.js";
 
 /** Actual search/data endpoints per service (from UADP manifests). */
 const SEARCH_ENDPOINTS: Record<string, string[]> = {
@@ -21,7 +28,8 @@ const SEARCH_ENDPOINTS: Record<string, string[]> = {
   atlas:   ["/uadp/v1/events", "/uadp/v1/search"],
 };
 
-function serviceUrl(serviceId: string): string {
+/** Base URL of a UADP service: the configured Cosmos host, or a local dev port. */
+export function serviceUrl(serviceId: string): string {
   if (config.uadpBaseUrl) return `${config.uadpBaseUrl.replace(/\/$/, "")}/${serviceId}`;
   const port = SERVICE_PORTS[serviceId];
   return port ? `http://localhost:${port}` : "";
@@ -32,6 +40,17 @@ export interface ServiceResult {
   success: boolean;
   data: any;
   error?: string;
+  /**
+   * What language the user asked this service for, what it answered in, and
+   * whether anything was machine-translated (§19).
+   *
+   * Carried on the result and not only in the HTTP exchange, because the payload
+   * outlives the exchange: it goes to the model, into the chat history, into a
+   * saved layout and into TTS, and at every one of those places "what language
+   * is this in?" still has to be answerable. Absent on results that were never
+   * negotiated (action drafts, the web-search fallback).
+   */
+  language?: ContentLanguageReport;
 }
 
 /** Resolve the UADP bearer token. Fails closed in production when unset. */
@@ -48,10 +67,29 @@ function resolveUadpToken(): string {
 
 const MAX_UADP_RESPONSE_BYTES = parseInt(process.env.GATEWAY_MAX_UADP_BYTES ?? "10485760", 10); // 10 MB default
 
-async function tryFetch(url: string): Promise<any | null> {
+/** A response body plus the one header that says what language it is in. */
+interface FetchedPayload {
+  data: any;
+  /** `Content-Language`, or null when the service sent none. Never guessed here. */
+  contentLanguage: string | null;
+}
+
+/**
+ * Fetch one UADP endpoint.
+ *
+ * `acceptLanguage` is the user's language preference, built by
+ * `acceptLanguageHeader` — the user's own tag first at q=1, because a static
+ * service reads the first tag and never weighs `q` (§19.2, §19.10). An empty
+ * string means no preference travelled and the header is omitted, which is an
+ * honest `not_negotiated` rather than a request for English.
+ */
+async function tryFetch(url: string, acceptLanguage: string): Promise<FetchedPayload | null> {
   try {
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${resolveUadpToken()}` },
+      headers: {
+        Authorization: `Bearer ${resolveUadpToken()}`,
+        ...(acceptLanguage ? { "Accept-Language": acceptLanguage } : {}),
+      },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
@@ -71,7 +109,7 @@ async function tryFetch(url: string): Promise<any | null> {
       || data?.restaurants?.length > 0
       || data?.tracks?.length > 0;
     if (hasData) {
-      return data;
+      return { data, contentLanguage: res.headers.get("content-language") };
     }
     return null;
   } catch { return null; }
@@ -178,9 +216,23 @@ function handleAction(toolName: string, args: Record<string, any>): ServiceResul
   }
 }
 
+export interface ExecuteOptions {
+  /**
+   * The user's content-language preference. Null (or absent) sends no
+   * `Accept-Language` and reports `not_negotiated` — a caller that has no
+   * preference must not have English invented for it.
+   */
+  language?: LanguagePreference | null;
+  /** Provider pin for any translation call, mirroring the chat request's. */
+  provider?: string;
+  /** Services for which the user authorised sending `elevated` content to a remote model. */
+  elevatedAuthorized?: ReadonlySet<string>;
+}
+
 export async function executeToolCall(
   toolName: string,
-  args: Record<string, any>
+  args: Record<string, any>,
+  opts: ExecuteOptions = {}
 ): Promise<ServiceResult> {
   // Check if this is an action tool (not a search)
   const actionResult = handleAction(toolName, args);
@@ -214,17 +266,45 @@ export async function executeToolCall(
     }
   }
 
+  // ── Language, before the first request ───────────────────────────────────
+  // The manifest has to be read first: `languages.content` is what lets the
+  // header cover the service's declared variants (asking for `es` where only
+  // `es-ES` is declared matches nothing otherwise), and it is the only thing
+  // that can tell "this service has no Spanish" apart from "this endpoint
+  // answered in English". Cached per service, so this is one extra request per
+  // service every ten minutes, not one per tool call. A manifest we cannot read
+  // degrades to §19.11's assumption instead of blocking the fetch.
+  const pref = opts.language ?? null;
+  const info: ServiceLanguageInfo = pref
+    ? await serviceLanguageInfo(base)
+    : { languages: { default: "en", content: ["en"], negotiation: "accept_language" }, declared: false, elevated: false };
+  const acceptLanguage = pref ? acceptLanguageHeader(pref, info.languages.content) : "";
+
+  const negotiate = async (payload: FetchedPayload): Promise<ServiceResult> => {
+    const language = await negotiateResponse({
+      serviceId,
+      info,
+      pref,
+      data: payload.data,
+      contentLanguage: payload.contentLanguage,
+      acceptLanguage,
+      ...(opts.provider ? { provider: opts.provider } : {}),
+      elevatedAuthorized: opts.elevatedAuthorized?.has(serviceId) ?? false,
+    });
+    return { serviceId, success: true, data: payload.data, language };
+  };
+
   // Try each endpoint with each query variation
   for (const ep of endpoints) {
     if (variations.length > 0) {
       for (const q of variations) {
-        const data = await tryFetch(`${base}${ep}?q=${encodeURIComponent(q)}`);
-        if (data) return { serviceId, success: true, data };
+        const payload = await tryFetch(`${base}${ep}?q=${encodeURIComponent(q)}`, acceptLanguage);
+        if (payload) return negotiate(payload);
       }
     }
     // Also try without query (for feeds, accounts, etc.)
-    const data = await tryFetch(`${base}${ep}`);
-    if (data) return { serviceId, success: true, data };
+    const payload = await tryFetch(`${base}${ep}`, acceptLanguage);
+    if (payload) return negotiate(payload);
   }
 
   // ── UADP came back empty — auto-fallback to web search ───────────────────
