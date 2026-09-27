@@ -330,7 +330,8 @@ If `confirm: true`, the browser must ask the user for confirmation before execut
 
 | Field | Purpose |
 | --- | --- |
-| `accent` | Default hex color for this service's UI accent |
+| `accent` | Default hex color for this service's UI accent. v2 shorthand — since v3.1 the full visual identity lives in `theme` (§17); when both exist, `theme.palette.<scheme>.accent` wins for that scheme and `accent` covers the scheme `theme` does not declare |
+| `theme` | Visual identity: palette per colour scheme, typography, shape, motion. Closed vocabulary with a client-enforced floor (§17) |
 | `date_format` | `"relative"`, `"absolute"`, or `"smart"` (relative for recent, absolute for older) |
 | `number_format` | `"full"` (1,234,567) or `"compact"` (1.2M) |
 | `empty_state` | `{ icon, message }` — what to show when no items found |
@@ -1153,8 +1154,284 @@ The agent uses capabilities to select the right rendering path:
 | `touch: true` | Enable swipe gestures from interaction model |
 | `viewport_width < 768` | Use compact density, single column |
 | `supports_charts: false` | Skip chart composable views, use table fallback |
-| `animation_support: 'reduced'` | Disable all transition animations |
+| `animation_support: 'reduced'` | Disable all transition animations — including everything the service asked for in `theme.motion` (§17.6) |
 | `accessibility_level: 'wcag_aaa'` | Ensure contrast ratios, add ARIA labels |
 
+
+
+## 17.  Identidad visual — `rendering.theme` (v3.1)
+
+
+> Esta sección está en español, siguiendo la convención del repositorio (documentación en español, código en inglés). Los nombres de campo y los ejemplos JSON son, como siempre, en inglés.
+
+
+Hasta v3 un servicio podía expresar exactamente un color: `rendering.accent`. Todo lo demás — superficie, tipografía, radios, movimiento — lo ponía el cliente. El resultado es que cada servicio renderizado en Astral se ve igual, con un tinte distinto. Una web tiene millones de formas de verse; un panel UADP tenía una.
+
+`rendering.theme` es la respuesta. Un servicio declara su identidad — paleta por esquema de color, tipografía, forma y movimiento — en un **vocabulario cerrado**. El cliente la respeta donde puede y la corrige, con medida, donde no.
+
+Lo que **no** es: CSS libre. Si un servicio pudiera enviar estilos arbitrarios, UADP habría reinventado la página web — justo lo que Astral existe para sustituir — y heredaría sus modos de fallo. Tres son concretos y ya se han observado en este código:
+
+1. **Contraste.** La paleta de Astral está afinada para fondo oscuro; su ámbar mide ~1,9:1 como texto sobre el tema claro. El renderer tuvo que construir `readableAccent()` para acercar el tono al color de primer plano hasta medir ≥ 4,5:1. Cualquier paleta que un servicio declare choca con esto.
+2. **Suplantación.** Un panel con control total de superficie y tipografía puede parecer los ajustes de Astral o un diálogo del sistema. Dentro de la app no hay barra de direcciones contra la que comprobar. Es *UI redress* en la propia ventana del producto.
+3. **Peticiones remotas.** La URL de una fuente es una petición de red, un vector de *fingerprinting* y una pregunta de CSP.
+
+El objetivo de diseño es por tanto **rango expresivo con un suelo impuesto por el cliente**. La regla de contraste es el modelo para todo el bloque: el color del servicio manda en los rellenos; el cliente deriva una tinta medida para el texto.
+
+
+### 17.1  Ubicación y forma
+
+El bloque vive en `ai_hints.rendering.theme`, junto a `accent`, al que sustituye como fuente de verdad. Está cubierto por `hints_version`: cambiar la identidad es cambiar los hints, y el agente refresca la caché igual que con cualquier otro campo (§2.3, versionado).
+
+Cuatro sub-bloques, todos opcionales, todos objetos **estrictos**: cualquier clave fuera del vocabulario invalida el bloque (ver §17.9). `$comment` es la única clave extra tolerada, porque los manifests de este repositorio se anotan con ella.
+
+```json
+{
+  "ai_hints": {
+    "rendering": {
+      "layout": "article_reader",
+      "accent": "#FF7A3D",
+
+      "theme": {
+        "palette": {
+          "dark": {
+            "surface": "#0a0a14",
+            "surface_raised": "#0f0f19",
+            "ink": "#ffffff",
+            "ink_muted": "#9ca3af",
+            "accent": "#FF7A3D",
+            "accent_ink": "#0a0a14",
+            "accent_secondary": "#00C9DB",
+            "border": "#191922"
+          },
+          "light": {
+            "surface": "#f5f5f7",
+            "surface_raised": "#eeeef0",
+            "ink": "#202020",
+            "ink_muted": "#6e6e6f",
+            "accent": "#D96A2F",
+            "accent_ink": "#0a0a14",
+            "accent_secondary": "#0098A8",
+            "border": "#d8d8d9"
+          }
+        },
+        "typography": {
+          "body":    { "provider": "google", "family": "Space Grotesk",  "weights": [300, 700], "generic": "sans-serif" },
+          "display": { "provider": "google", "family": "Space Grotesk",  "weights": [500, 700], "generic": "sans-serif" },
+          "mono":    { "provider": "google", "family": "JetBrains Mono", "weights": [400, 500], "generic": "monospace" },
+          "scale": "default",
+          "body_weight": 300,
+          "display_weight": 700,
+          "display_tracking": "normal",
+          "label_case": "uppercase",
+          "figures": "tabular"
+        },
+        "shape": {
+          "radius": "large",
+          "border": "hairline",
+          "spacing": "regular",
+          "elevation": "glass"
+        },
+        "motion": {
+          "easing": "decelerate",
+          "duration": "long",
+          "entrance": "rise",
+          "stagger": "cascade",
+          "hover": "lift"
+        }
+      }
+    }
+  }
+}
+```
+
+Este es el manifest real de `astral.perseusoft.tech` (`apps/landing/public/.well-known/uadp.json`). Los valores salen del CSS de la landing y de los tokens de tema de la app de escritorio, no de la imaginación. El esquema Zod está en `packages/uadp-core/src/theme.ts` (`ServiceThemeSchema`), junto a las constantes normativas `THEME_FLOOR` de §17.7.
+
+**Compatibilidad con `accent` (v2).** `accent` sigue siendo válido y sigue significando lo mismo. Si `theme.palette` existe, `theme.palette.<esquema>.accent` manda para ese esquema; `accent` cubre el esquema que `theme` no declara. Un servicio que solo publica `accent` se renderiza exactamente como hoy.
+
+
+### 17.2  Dos autoridades: el servicio declara, el cliente garantiza
+
+Cada campo del bloque pertenece a una de tres familias. La familia decide quién tiene la última palabra, y esa decisión es parte del protocolo, no de un cliente concreto:
+
+| Familia | Campos | El servicio | El cliente DEBE (MUST) | El cliente PUEDE (MAY) |
+| --- | --- | --- | --- | --- |
+| **Relleno** | `palette.*.surface`, `surface_raised`, `accent`, `accent_secondary`, `border`; `shape.*` | Es autoritativo | Contenerlo dentro del panel del servicio (§17.8) | Degradar `elevation: glass` a `soft` por rendimiento |
+| **Tinta** | `palette.*.ink`, `ink_muted`, `accent_ink` | Propone | Medir el contraste contra el relleno real y acercar la tinta a su propio primer plano hasta cumplir el suelo (§17.7) | Sustituir por su derivación cuando el servicio no la declara |
+| **Carácter** | `typography.*`, `motion.*` | Propone | Aplicar los topes de `THEME_FLOOR`; colapsar `motion` con *reduced motion*; cargar fuentes solo de proveedores que el cliente ya confía | Elevar `body_weight`, acortar duraciones, reducir el escalonado |
+
+**Orden de resolución** — de mayor a menor prioridad:
+
+1. Preferencias del usuario: `UserPreferences.service_theme` (`full` | `palette_only` | `off`) y `ComponentConfig.theme` sobre el tipo concreto. Gusto, no seguridad — el usuario puede pedir menos identidad, nunca menos suelo.
+2. Suelo del cliente (`THEME_FLOOR`, *reduced motion*, límite del panel). No negociable.
+3. `rendering.theme` del servicio.
+4. `rendering.accent` (v2) para lo que `theme` no cubre.
+5. Tema base del cliente.
+
+Esto extiende el principio de §3 (Step 4): *"User's personal preferences (ComponentConfig) override service defaults where applicable"*. La identidad es un *default* del servicio más rico; la jerarquía no cambia.
+
+
+### 17.3  Paleta — `theme.palette`
+
+La paleta se declara **por esquema de color**: `light` y `dark`, cada uno con sus propios valores. No existe la forma de un solo esquema aplicada a ambos, porque una marca afinada para oscuro es ilegible en claro — ese 1,9:1 es la lección directa. Se exige al menos un esquema.
+
+Roles, deliberadamente pocos. Un servicio debe poder rellenar el conjunto con honestidad, no inventar valores para satisfacer el esquema:
+
+| Rol | Obligatorio | Uso | Autoridad |
+| --- | --- | --- | --- |
+| `surface` | Sí | Fondo del panel | Relleno — el servicio manda |
+| `surface_raised` | No | Tarjetas y filas sobre `surface` | Relleno; derivado de `surface` si falta |
+| `ink` | No | Texto principal sobre `surface` | Tinta — medida; derivada si falta |
+| `ink_muted` | No | Texto secundario | Tinta — medida; derivada si falta |
+| `accent` | Sí | Marca: rellenos, raíles, anillos, tintes | Relleno — el servicio manda |
+| `accent_ink` | No | Texto e iconos sobre un relleno `accent` (etiquetas de botón) | Tinta — medida; derivada si falta |
+| `accent_secondary` | No | Segundo color de marca, para la segunda de dos cosas que hay que distinguir | Relleno |
+| `border` | No | Líneas finas entre filas y alrededor de tarjetas | Relleno; derivado de `surface` si falta |
+
+**Formato.** Solo `#RRGGBB`. Sin alfa (el cliente compone sus propios tintes translúcidos a partir del color opaco), sin nombres, sin `rgb()`/`oklch()`, sin `var()`. La función que mide el contraste analiza esta forma y solo esta. Un servicio cuya web usa capas translúcidas las aplana sobre su fondo antes de publicarlas — es lo que hace el manifest de Astral con `bg-white/[0.02]` → `#0f0f19`.
+
+**Reglas del cliente:**
+
+- **Tinta medida.** Para cada rol de tinta, el cliente mide el contraste WCAG 2.1 contra el relleno sobre el que va a pintarla (`ink` sobre `surface` y `surface_raised`; `accent_ink` sobre `accent`) y, si no llega al suelo, la acerca a su propio primer plano paso a paso hasta que llega. Es exactamente lo que `readableAccent()` hace hoy con `accent`, generalizado. El valor del servicio se devuelve intacto cuando ya cumple.
+- **Esquema ausente.** Si el usuario está en un esquema que el servicio no declaró, el cliente NO pinta el otro esquema. Usa su paleta base y conserva solo `accent` (de `rendering.accent` o del esquema disponible), medido como tinta. Es el comportamiento actual, y es correcto.
+- **Colores semánticos.** Éxito, aviso, error, dirección de una transacción (verde/rojo) son del cliente. Un servicio no puede volver verde un error. No hay rol para ello a propósito.
+- **Foco.** El anillo de foco (`:focus-visible`) es del cliente: accesibilidad, no marca.
+- **Contención.** Ningún color de la paleta sale del área de contenido del panel (§17.8).
+
+
+### 17.4  Tipografía — `theme.typography`
+
+El usuario pidió fuentes reales. La pregunta no era *si*, sino *desde dónde*. Tres opciones evaluadas:
+
+| Opción | Rango | Riesgo | Veredicto |
+| --- | --- | --- | --- |
+| URL arbitraria (`src: url(...)`) | Total | Petición a un origen del servicio en cada render (fingerprinting), ampliación de CSP a `*`, superficie de ataque del parser de fuentes | Rechazada |
+| Lista curada por el cliente (N familias empaquetadas) | Mínimo | Ninguno técnico; pero aplana justo lo que se quiere expresar, y mantener la lista es un trabajo sin fin | Rechazada como único camino |
+| **Nombre de familia resuelto por un proveedor que el cliente ya confía** | ~1.700 familias (Google Fonts) + fuentes del sistema | La petición va a Google, nunca al servicio; el cliente elige el origen | **Elegida** |
+
+El campo `family` es un nombre y solo un nombre: letras, dígitos, espacios, puntos, apóstrofes y guiones. Todo lo que pudiera ser una ruta, una URL, una función CSS o un rompedor de comillas se rechaza en el esquema. No existe `url` ni como proveedor ni como clave: la cadena no puede ser el vehículo de una petición que el cliente no eligió.
+
+| Campo | Valores | Significado |
+| --- | --- | --- |
+| `body`, `display`, `mono` | `{ provider, family, weights, generic }` | Hasta tres caras. `display` cae en `body` si falta. `mono` para código, identificadores y numerales tabulares |
+| `provider` | `google` \| `system` | `google`: el cliente la resuelve vía Google Fonts (`font-src https://fonts.gstatic.com` ya está autorizado en `tauri.conf.json`). `system`: fuente instalada; no se descarga nada |
+| `weights` | `[min, max]`, en la rejilla 100..900 | Rango que el cliente puede pedir. Nunca se descargan pesos fuera de él |
+| `generic` | `sans-serif` \| `serif` \| `monospace` \| `system-ui` | Con qué se pinta hasta que llega la cara real — o para siempre si no llega |
+| `scale` | `compact` \| `default` \| `generous` | Ratio de la escala modular (§17.7). **El tamaño base es siempre del cliente** — la preferencia `font_size` del usuario |
+| `body_weight` | 100..900 | Peso en reposo del texto. Debe caer dentro de `body.weights` |
+| `display_weight` | 100..900 | Peso de títulos. Debe caer dentro de `display.weights` (o `body.weights`) |
+| `display_tracking` | `tight` \| `normal` \| `wide` | Interletrado de títulos |
+| `label_case` | `normal` \| `uppercase` | Mayúsculas en cejas, insignias y etiquetas pequeñas |
+| `figures` | `proportional` \| `tabular` | Si los numerales alinean en columnas |
+
+No hay tamaño en píxeles en ningún sitio. La voz de un servicio es su familia, su peso y su ritmo; el cuerpo es una decisión de legibilidad del usuario.
+
+**Reglas del cliente:**
+
+- **Carga sin bloqueo.** Semántica `font-display: swap`: se pinta con `generic` y se sustituye al llegar la cara. Nunca se retrasa el primer render por una fuente.
+- **Origen.** El cliente resuelve `provider: google` contra sus propios orígenes autorizados. Nunca sigue una URL nombrada por el servicio — no hay campo para ello.
+- **Presupuesto.** Como máximo tres caras por servicio y solo el rango de pesos declarado. Puede cachear por nombre de familia entre servicios: dos servicios que piden *Inter* comparten el archivo.
+- **Legibilidad del trazo.** Puede elevar `body_weight` hasta `THEME_FLOOR.body_weight_min_preferred` (400) cuando el cuerpo medido es pequeño o el esquema es claro: un 300 sobre `#f5f5f7` a 12 px no es voz, es ruido.
+- **`system` desconocida.** Si la familia no está instalada, `generic`, en silencio.
+
+> **Duda declarada para quien implemente.** La premisa "cargable hoy sin tocar la CSP" vale para los **binarios** de fuente (`fonts.gstatic.com` está en `font-src`). Las reglas `@font-face` las sirve `fonts.googleapis.com`, que **no** está en `style-src` ni en `connect-src` de `apps/desktop/src-tauri/tauri.conf.json` — de hecho el `@import` de `index.css` del escritorio ya cae bajo esa misma restricción en el build empaquetado. Dos salidas, ambas pequeñas: (a) obtener el CSS de Google desde Rust (el comando `fetch_url` ya existe), verificar que solo contiene bloques `@font-face` con `src: url(https://fonts.gstatic.com/...)` e inyectarlo como estilo inline (permitido por `'unsafe-inline'`); o (b) añadir `https://fonts.googleapis.com` a `style-src`. Recomiendo (a): mantiene la lista de familias y el origen bajo control del cliente. No he verificado cuál de las dos está en producción hoy.
+
+
+### 17.5  Forma y densidad — `theme.shape`
+
+| Campo | Valores | Significado |
+| --- | --- | --- |
+| `radius` | `none` \| `small` \| `medium` \| `large` \| `pill` | Escala de radios. Mismo vocabulario que `ComponentConfig.theme.border_radius` |
+| `border` | `none` \| `hairline` \| `regular` \| `heavy` | Peso de borde en tarjetas y filas |
+| `spacing` | `compact` \| `regular` \| `airy` | Ritmo de espaciado |
+| `elevation` | `flat` \| `soft` \| `glass` | Cómo se separan las superficies elevadas: nada, sombra, o desenfoque y translucidez |
+
+La correspondencia nombre → píxel es del cliente y de su escala. `spacing` es un multiplicador sobre esa escala y queda por debajo de `ComponentConfig.density` y de `adaptive_density` (§12): el usuario que pidió compacto lo tiene. `glass` puede degradarse a `soft` en plataformas donde el desenfoque cuesta (WebKitGTK).
+
+
+### 17.6  Movimiento — `theme.motion`
+
+El usuario pidió animaciones y transiciones. Lo que se entrega es un **vocabulario**, no una vía de escape: cada valor nombra un efecto **finito**, **disparado por un evento** y aplicado a **contenido dentro del panel**. En el objeto no hay bucle, ni retardo, ni distancia, ni milisegundo. El cliente traduce nombres a números acotados (§17.7).
+
+| Campo | Valores | Qué puede expresar |
+| --- | --- | --- |
+| `easing` | `linear` \| `standard` \| `decelerate` \| `accelerate` \| `spring` | Carácter de la curva. `decelerate` es el *expo-out* de la landing de Astral; `spring` tiene un sobreimpulso acotado |
+| `duration` | `short` \| `medium` \| `long` | Carácter temporal — el tope en ms lo pone el suelo |
+| `entrance` | `none` \| `fade` \| `rise` \| `scale` \| `slide` | Cómo aparecen los items cuando el panel se llena o llega una página de resultados |
+| `stagger` | `none` \| `subtle` \| `cascade` | Retardo por item en una entrada de lista. Acotado en items y en ms |
+| `hover` | `none` \| `tint` \| `lift` \| `glow` | Respuesta al puntero en tarjetas y filas |
+| `press` | `none` \| `dim` \| `scale` | Respuesta al pulsar |
+| `state_change` | `none` \| `crossfade` \| `morph` | Cómo transiciona un valor que cambia en su sitio (saldo, contador, estado) |
+
+**Lo que el movimiento no puede hacer, por construcción:**
+
+- **Durar para siempre.** No hay `infinite`, ni `ambient`, ni latido decorativo. El movimiento continuo queda reservado a los estados de carga del propio cliente. La landing de Astral tiene un logo flotante y haces que recorren conectores en bucle; su manifest no los declara, y eso es lo correcto: un panel dentro de una app no es un *hero*.
+- **Mover el panel.** El vocabulario actúa sobre items y valores. Abrir, cerrar, redimensionar o reordenar paneles son transiciones del cliente.
+- **Salir del contenedor.** Ninguna traslación supera `translate_px_max`; ninguna escala baja de `scale_min` ni sube de `scale_max`.
+- **Ignorar al usuario.** Con `prefers-reduced-motion`, `UserPreferences.reduce_motion` o `render_capabilities.animation_support != 'full'`, el cliente colapsa el bloque entero: `entrance`, `stagger`, `hover: lift`, `press: scale` → `none`; `state_change` → `crossfade` en el tope de `short` o `none`. Lo pida el servicio como lo pida.
+- **Correr sin ser visto.** Un panel fuera de la vista no anima; una entrada pendiente se descarta, no se acumula.
+
+
+### 17.7  El suelo — `THEME_FLOOR`
+
+Números normativos. Un cliente PUEDE ser más estricto (más corto, más quieto, más contraste); NO PUEDE ser más laxo. Viven en `packages/uadp-core/src/theme.ts` junto al esquema, para que renderer y especificación no puedan divergir.
+
+| Constante | Valor | Aplica a |
+| --- | --- | --- |
+| `text_contrast_min` | 4,5 : 1 | Tinta de cuerpo sobre su relleno (WCAG 2.1 AA) |
+| `large_text_contrast_min` | 3 : 1 | Texto grande (≥ 24 px, o ≥ 19 px en negrita) y UI no textual |
+| `type_scale_ratio` | compact 1,125 · default 1,2 · generous 1,25 | Ratio entre pasos de la escala; base del cliente |
+| `body_weight_min_preferred` | 400 | Peso al que el cliente puede elevar un cuerpo fino |
+| `font_faces_max` | 3 | Caras cargadas por servicio |
+| `duration_ms_max` | short 150 · medium 300 · long 500 | Tope por paso de movimiento |
+| `stagger_ms_max` | subtle 20 · cascade 40 | Retardo máximo por item |
+| `stagger_items_max` | 8 | A partir de aquí los items entran juntos |
+| `translate_px_max` | 16 px | Traslación máxima de `entrance`, `hover`, `press` |
+| `scale_min` / `scale_max` | 0,96 / 1,03 | Escala mínima de partida y máxima de crecimiento |
+| `easing_curve` | `cubic-bezier` por nombre | `decelerate` = (0.16, 1, 0.3, 1); `spring` = (0.34, 1.56, 0.64, 1) |
+
+La peor cascada posible — 8 items × 40 ms — cabe dentro de la duración `long`. Nada de lo que un servicio puede pedir tarda más de medio segundo en asentarse.
+
+
+### 17.8  Límite del tema — contra la suplantación
+
+La identidad de un servicio se aplica **solo al área de contenido de su panel**. Es la respuesta al problema de la barra de direcciones ausente, y es un requisito del protocolo, no una elección del cliente:
+
+- **Cromo del cliente, siempre del cliente.** La cabecera del panel (nombre del proveedor, dominio y logo de `provider`), el chat, los ajustes, los diálogos de confirmación, los avisos de acción con `confirm: true`, las peticiones biométricas y cualquier control que conceda permisos o alcance se renderizan con el tema del cliente. Un servicio no puede colorear el botón que autoriza una transferencia.
+- **Atribución visible fuera del área temada.** El cliente DEBE mantener un identificador del servicio — como mínimo `provider.name` y `provider.domain` — fuera de la región que recibe la paleta, en tokens del cliente. Un panel con `surface` blanco y tipografía de sistema sigue llevando el nombre de quien lo firma, en un lugar que el servicio no puede pintar.
+- **Borde de contención.** El límite del panel (borde o separación) se dibuja con tokens del cliente, de modo que un `surface` idéntico al fondo de la app no funde el panel con el cromo.
+- **Sin campo para pedir menos cromo.** No existe `chrome: minimal` ni equivalente. Sería exactamente la vía de escape que este bloque evita.
+
+> Estado actual: el renderer de Astral aún no dibuja esa cabecera de atribución por servicio. Es una obligación del cliente que la implementación de §17 debe cumplir antes de honrar `palette.*.surface`.
+
+
+### 17.9  Degradación
+
+| Situación | Comportamiento |
+| --- | --- |
+| `theme` completo y válido | Identidad plena bajo el suelo |
+| Sub-bloque ausente (`typography`, `shape`, `motion`) | Ese aspecto usa el tema base del cliente; el resto se honra |
+| Rol de paleta ausente | Derivado del rol obligatorio más cercano (`surface` → `surface_raised`, `border`; `surface` → `ink`, `ink_muted`; `accent` → `accent_ink`) |
+| Esquema ausente | Paleta base del cliente + `accent` medido como tinta |
+| Fuente no disponible (red, familia desconocida) | `generic`, sin bloquear |
+| `theme` inválido (falla `ServiceThemeSchema`) | El bloque **entero** se ignora y se registra; `accent` v2 sigue aplicando. No se aplica parcialmente un bloque que falló validación — una clave desconocida puede ser un sondeo, no un despiste |
+| `UserPreferences.service_theme: palette_only` | Solo `palette`; tipografía, forma y movimiento del cliente |
+| `UserPreferences.service_theme: off` | Tema del cliente; solo `accent` como tinta medida (comportamiento v2) |
+| Sin `theme` (servicio v2) | Exactamente como hoy |
+
+
+### 17.10  Lo que queda fuera del vocabulario, y por qué
+
+| Ausente | Motivo |
+| --- | --- |
+| CSS libre, `style`, `class`, selectores | Es la página web. Todo el bloque existe para no tenerla |
+| URLs de cualquier tipo (fuentes, fondos, iconos) | Petición a un origen del servicio = *fingerprinting* + CSP. Las fuentes se piden por nombre a un origen que el cliente eligió |
+| Canal alfa, degradados, imágenes de fondo, texturas | Rompen la medición de contraste (no hay un solo relleno contra el que medir) y son el primer paso hacia la suplantación de superficies |
+| Colores semánticos (éxito/aviso/error), color de foco | Accesibilidad y consistencia son del cliente |
+| Tamaños en píxeles, `line-height` absoluto | El cuerpo lo decide el usuario (`font_size`); el servicio elige el ratio |
+| Movimiento infinito, `ambient`, `delay` libre, `ms` libres | Nada puede durar para siempre ni escapar del suelo |
+| Transiciones de panel (abrir/cerrar/reordenar) | El panel es del cliente; el servicio anima su contenido |
+| Tema por item | Ya existe: `card.color_field` y `ext.<slug>.accent` (medidos por `readableAccent()`). `theme` es la identidad del servicio, no del dato |
+| Iconografía propia, cursor, sonido | Fuera de alcance de v3.1; cada uno abriría su propia pregunta de origen y accesibilidad |
+| `chrome` / `hide_attribution` | §17.8 |
 
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —

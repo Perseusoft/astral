@@ -124,6 +124,12 @@ export const UserPreferencesSchema = z.object({
   theme: z.enum(['light', 'dark', 'auto']),
   font_size: z.enum(['small', 'normal', 'large']).optional(),
   reduce_motion: z.boolean().optional(),
+  // How much of a service's declared identity (rendering.theme) to honour.
+  // Taste, not safety: the client floor applies at every level.
+  //   full         — palette, typography, shape and motion (default)
+  //   palette_only — colours only; the client's own type, shape and motion
+  //   off          — the client's theme, with the service accent measured as ink
+  service_theme: z.enum(['full', 'palette_only', 'off']).optional(),
   audio_enabled: z.boolean(),
   audio_voice: z.string().optional(),
 });

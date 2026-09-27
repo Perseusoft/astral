@@ -109,6 +109,40 @@ export type {
   PrescriptiveRendering,
 } from './rendering';
 
+// Service theme — visual identity (palette, typography, shape, motion)
+export {
+  HexColorSchema,
+  PaletteSchemeSchema,
+  PaletteSchema,
+  FontProviderSchema,
+  FontGenericSchema,
+  FontWeightSchema,
+  FontFamilyNameSchema,
+  FontFaceSchema,
+  TypeScaleSchema,
+  TypographySchema,
+  ShapeSchema,
+  MotionSchema,
+  ServiceThemeSchema,
+  THEME_FLOOR,
+} from './theme';
+
+export type {
+  HexColor,
+  PaletteScheme,
+  Palette,
+  FontProvider,
+  FontGeneric,
+  FontWeight,
+  FontFace,
+  TypeScale,
+  Typography,
+  Shape,
+  Motion,
+  ServiceTheme,
+  ThemeFloor,
+} from './theme';
+
 // Manifest types
 export {
   AiHintsSchema,

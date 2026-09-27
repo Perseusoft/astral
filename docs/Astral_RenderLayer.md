@@ -225,6 +225,9 @@ export interface ThemeConfig {
   dark_mode: 'auto' | 'always' | 'never';
 }
 ```
+
+`ThemeConfig` es la capa del **usuario**: su acento, su radio, su tamaño de letra. La identidad del **servicio** — paleta por esquema, tipografía, forma y movimiento — se declara en `ai_hints.rendering.theme` (UADP_Flexibility.md §17) en un vocabulario cerrado. El orden de resolución es: preferencias del usuario (`UserPreferences.service_theme`, `ComponentConfig.theme`) → suelo del cliente (`THEME_FLOOR`, *reduced motion*, límite del panel) → `rendering.theme` → `rendering.accent` → tema base. El suelo no es negociable en ningún nivel: el usuario puede pedir menos identidad, nunca menos contraste.
+
 ```
 export interface ExtFieldDisplay {
   visible: boolean;
