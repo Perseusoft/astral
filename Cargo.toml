@@ -23,5 +23,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 thiserror = "2"
-reqwest = { version = "0.12", features = ["json"] }
+# `gzip`/`brotli`/`deflate` let reqwest both advertise `Accept-Encoding` itself
+# and transparently decode the response. Never hand-write that header: doing so
+# claims a capability the build may not have, and the body comes back as
+# undecodable compressed bytes (see `commands/fetch_url.rs`).
+# `zstd` is deliberately omitted — it pulls the C `zstd-sys` build dependency,
+# and servers simply negotiate down to brotli when we do not advertise it.
+reqwest = { version = "0.12", features = ["json", "gzip", "brotli", "deflate"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
