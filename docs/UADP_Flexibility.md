@@ -1208,9 +1208,9 @@ Cuatro sub-bloques, todos opcionales, todos objetos **estrictos**: cualquier cla
             "surface_raised": "#eeeef0",
             "ink": "#202020",
             "ink_muted": "#6e6e6f",
-            "accent": "#D96A2F",
-            "accent_ink": "#0a0a14",
-            "accent_secondary": "#0098A8",
+            "accent": "#B05220",
+            "accent_ink": "#ffffff",
+            "accent_secondary": "#007884",
             "border": "#d8d8d9"
           }
         },
