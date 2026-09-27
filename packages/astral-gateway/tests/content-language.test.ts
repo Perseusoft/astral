@@ -913,8 +913,15 @@ describe("executeToolCall sends the header", () => {
       const result = await executeToolCall("search_herald", { query: "uadp" });
       expect(result.language?.state).toBe("not_negotiated");
       for (const call of seen) expect(call.acceptLanguage).toBeNull();
-      // No manifest read either: nothing to negotiate.
-      expect(seen.some((s) => s.url.endsWith("/.well-known/uadp.json"))).toBe(false);
+      // The manifest IS read, even with nothing to negotiate — attribution needs
+      // its `provider` block on every fetch, and who published a panel cannot be
+      // allowed to depend on whether the user ever set a language. Once, though:
+      // the same cached document serves both readers.
+      expect(seen.filter((s) => s.url.endsWith("/.well-known/uadp.json")).length).toBe(1);
+      expect(result.publisher).toEqual({
+        name: (landingManifest.provider as any).name,
+        domain: (landingManifest.provider as any).domain,
+      });
     } finally {
       globalThis.fetch = realFetch;
     }

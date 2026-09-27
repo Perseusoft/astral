@@ -219,8 +219,13 @@ function cubic(curve: readonly number[]): string {
  * variable names so a themed component never has to branch on "is there a
  * theme". This is what an absent theme, a malformed theme and `level: 'off'`
  * all collapse to.
+ *
+ * Exported because it is also the definition of "this subtree is Astral's":
+ * `chrome-tokens.ts` emits exactly these declarations on `.astral-chrome`, so a
+ * variable added here is restored for Astral's own chrome in the same commit
+ * rather than in whichever later one notices it was not.
  */
-function neutralVars(): Record<string, string> {
+export function neutralServiceThemeVars(): Record<string, string> {
   return {
     '--uadp-t-surface': 'var(--bg)',
     '--uadp-t-surface-raised': 'var(--surface-1)',
@@ -268,7 +273,7 @@ function neutral(
   measuredAgainst: string,
 ): ResolvedServiceTheme {
   return {
-    vars: neutralVars(),
+    vars: neutralServiceThemeVars(),
     attrs: { 'data-uadp-themed': 'astral' },
     report: {
       valid: false,
@@ -307,7 +312,7 @@ export function resolveServiceTheme(
   }
   const theme: ServiceTheme = parsed.data;
 
-  const vars = neutralVars();
+  const vars = neutralServiceThemeVars();
   const attrs: Record<string, string> = { 'data-uadp-themed': 'service' };
   const contrastOverrides: string[] = [];
   const substitutedFonts: string[] = [];

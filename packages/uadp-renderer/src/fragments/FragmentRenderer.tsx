@@ -1,6 +1,7 @@
 import { Component, Show, For, createSignal } from 'solid-js';
 import type { LayoutFragment, LayoutFragments, UadpObject, ComponentConfig } from '@astral/uadp-core';
 import { resolveJsonPath } from '../lib/expression';
+import { rlocale } from '../lib/i18n';
 
 interface FragmentProps {
   fragment: LayoutFragment;
@@ -86,7 +87,7 @@ const Fragment: Component<FragmentProps> = (props) => {
                     if (typeof resolved === 'object' && resolved !== null && 'value' in (resolved as any)) {
                       const money = resolved as { value: number; currency: string };
                       try {
-                        return new Intl.NumberFormat(undefined, { style: 'currency', currency: money.currency }).format(money.value);
+                        return new Intl.NumberFormat(rlocale(), { style: 'currency', currency: money.currency }).format(money.value);
                       } catch { return `${money.value} ${money.currency}`; }
                     }
                     return String(resolved ?? '');

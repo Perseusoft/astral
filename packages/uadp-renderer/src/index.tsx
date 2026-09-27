@@ -213,6 +213,7 @@ export { ServiceThemedRegion } from './components/ServiceThemedRegion';
 export type { ServiceThemedRegionProps } from './components/ServiceThemedRegion';
 export {
   CLIENT_THEME_FLOOR,
+  neutralServiceThemeVars,
   prefersReducedMotion,
   resolveServiceTheme,
   staggerIndexStyle,
@@ -226,13 +227,23 @@ export type {
   SurfaceRefusal,
 } from './lib/service-theme';
 export { SERVICE_THEME_CSS, ensureServiceThemeStyles } from './lib/service-theme-styles';
+// The chrome escape hatch: the class Astral's own statements wear inside a
+// themed region, and the token list it restores. It lives here, next to the
+// rebinding it defends against, so the two lists cannot drift apart.
+export {
+  ASTRAL_CHROME_CLASS,
+  ASTRAL_CHROME_CSS,
+  ASTRAL_OWN_TOKENS,
+  astralOwnAlias,
+  ensureAstralChromeStyles,
+} from './lib/chrome-tokens';
 export { normalizeDomain, providerIdentity } from './lib/provider-identity';
 export type { ProviderIdentity } from './lib/provider-identity';
 export { attributedTo, attributionRendered, isAttributionProof } from './lib/service-attribution';
 export type { AttributionProof } from './lib/service-attribution';
 export { BUNDLED_STACKS, DEFAULT_BODY_STACK, bundledFamilies, resolveFontFace } from './lib/service-fonts';
 export type { ResolvedFontFace } from './lib/service-fonts';
-export { setRendererTranslator } from './lib/i18n';
+export { setRendererLocale, setRendererTranslator } from './lib/i18n';
 export type { Translate } from './lib/i18n';
 
 // Defaults

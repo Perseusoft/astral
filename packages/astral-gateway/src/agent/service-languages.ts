@@ -7,7 +7,9 @@
  * declared variants (`es` → `es, es-ES;q=0.9`), and it is the only thing that
  * can say "this service has no Spanish at all" rather than "this endpoint
  * answered in English". So this is a pre-flight fetch, and it is cached hard: a
- * manifest is a contract with a version, not a feed.
+ * manifest is a contract with a version, not a feed. The fetch and the cache now
+ * live in `service-manifest.ts`, because attribution needs the same document and
+ * two reads of one manifest is one read too many.
  *
  * Failure is never fatal. An unreachable manifest, a 404, a body that is not
  * JSON, or a `languages` block that fails `LanguagesSchema` all land on the
@@ -19,6 +21,7 @@
 
 import { LanguagesSchema, type Languages } from "@astral/uadp-core";
 import { assumedLanguages } from "./content-language.js";
+import { clearServiceManifestCache, serviceManifest } from "./service-manifest.js";
 
 export interface ServiceLanguageInfo {
   languages: Languages;
@@ -28,61 +31,30 @@ export interface ServiceLanguageInfo {
   elevated: boolean;
 }
 
-interface CacheEntry {
-  value: ServiceLanguageInfo;
-  expires: number;
-}
-
 /**
- * Ten minutes. Long because a manifest is versioned and changes rarely; not
- * forever because a service adding Spanish should not need a gateway restart to
- * be noticed. Failures are cached too, for a tenth of the time — a service that
- * is down must not be re-probed on every tool call, and must not be written off
- * for ten minutes either.
+ * Clear the cached manifests.
+ *
+ * Kept under this name because it is what the tests call, but the cache itself
+ * now belongs to `service-manifest.ts`: the manifest is read once and both
+ * language negotiation and attribution read the same bytes.
  */
-const TTL_MS = 10 * 60_000;
-const FAILURE_TTL_MS = 60_000;
-const FETCH_TIMEOUT_MS = 3000;
-/** A manifest is a page of JSON. Anything larger is not one. */
-const MAX_MANIFEST_BYTES = 512 * 1024;
-
-const cache = new Map<string, CacheEntry>();
-
 export function clearServiceLanguageCache(): void {
-  cache.clear();
+  clearServiceManifestCache();
 }
 
 /**
  * `languages` + `security_tier` for a service base URL.
  *
  * `baseUrl` is the service root; the manifest is at
- * `/.well-known/uadp.json` beneath it (UADP autodiscovery).
+ * `/.well-known/uadp.json` beneath it (UADP autodiscovery). A manifest we cannot
+ * read lands on §19.11's assumption, which is the conservative direction: the
+ * user gets a mark and an offer to translate, never a silent claim that they got
+ * what they asked for.
  */
 export async function serviceLanguageInfo(baseUrl: string): Promise<ServiceLanguageInfo> {
-  const root = baseUrl.replace(/\/$/, "");
-  const cached = cache.get(root);
-  if (cached && cached.expires > Date.now()) return cached.value;
-
-  let value: ServiceLanguageInfo;
-  let ok = false;
-  try {
-    const res = await fetch(`${root}/.well-known/uadp.json`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > MAX_MANIFEST_BYTES) throw new Error("manifest too large");
-    const manifest = JSON.parse(new TextDecoder().decode(buf)) as Record<string, unknown>;
-    value = readLanguages(manifest);
-    ok = true;
-  } catch (e) {
-    value = { languages: assumedLanguages(), declared: false, elevated: false };
-    console.warn(`[content-language] no manifest languages for ${root}: ${(e as Error)?.message}`);
-  }
-
-  cache.set(root, { value, expires: Date.now() + (ok ? TTL_MS : FAILURE_TTL_MS) });
-  return value;
+  const manifest = await serviceManifest(baseUrl);
+  if (!manifest) return { languages: assumedLanguages(), declared: false, elevated: false };
+  return readLanguages(manifest);
 }
 
 /**
