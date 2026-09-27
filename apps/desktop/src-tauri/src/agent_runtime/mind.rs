@@ -117,9 +117,12 @@ struct UadpServiceEntry {
     /// surface (§17.8): a service that can both colour a surface and pick its
     /// type could otherwise make its panel indistinguishable from Astral's UI.
     ///
-    /// Deliberately **not** called `provider`: in this file that word already
-    /// means the LLM backend that answered a completion (`llm_client::Provider`).
-    /// The two are unrelated — this one is a UADP publisher.
+    /// Deliberately **not** called `provider`, in the struct or on the wire: in
+    /// this file that word already means the LLM backend that answered a
+    /// completion (`llm_client::Provider`), and in a gateway response body it
+    /// names the model that served the turn. The two are unrelated — this one is
+    /// a UADP publisher, and it crosses IPC as `publisher`, the key the gateway
+    /// sends for the same thing.
     ///
     /// `None` means the manifest published nothing, and stays `None`: the panel
     /// then reads "unidentified source" and the surface is refused. That refusal
@@ -1168,9 +1171,9 @@ impl AstralMind {
     /// One entry of the `agent:action_result` event: what the frontend reads to
     /// open a panel for a service.
     ///
-    /// `provider` is present only when the manifest published one. Emitting it
+    /// `publisher` is present only when the manifest published one. Emitting it
     /// as `null`, `{}` or a stand-in would let the renderer believe it has an
-    /// attribution to show, so an unpublished provider means no key at all.
+    /// attribution to show, so an unpublished publisher means no key at all.
     fn action_result_payload(
         svc: &UadpServiceEntry,
         data: &serde_json::Value,
@@ -1190,9 +1193,15 @@ impl AstralMind {
             "language": Self::language_payload(outcome)
         });
         if let Some(publisher) = svc.publisher.as_ref() {
-            // Named `provider` on the wire because that is what the manifest and
-            // the render layer call it — the publisher, never the LLM backend.
-            payload["provider"] = publisher.clone();
+            // `publisher` on the wire, the same key the gateway sends. Both
+            // transports feed one frontend, and a key that disagrees between
+            // them reads as "no publisher" on whichever half guesses wrong: the
+            // attribution disappears with no error to notice, and §17.8 then
+            // refuses the service its surface. `provider` could not be the
+            // shared name — in a response body it already means the LLM that
+            // served the turn, and one word for both senses is how a panel ends
+            // up captioned with a model where a bank belongs.
+            payload["publisher"] = publisher.clone();
         }
         payload
     }
@@ -2617,9 +2626,12 @@ mod discovery_tests {
     /// name who publishes it, so the manifest's `provider` has to survive the
     /// trip out of Rust. It does so unflattened — the renderer accepts both an
     /// object and a bare hostname, and rewriting either here would be us
-    /// deciding for it.
+    /// deciding for it — and under the key `publisher`, which is what the gateway
+    /// calls the same block. That `provider` is absent is asserted too, and is
+    /// not redundant: two transports naming one thing differently is exactly how
+    /// the attribution goes missing with nothing raising an error.
     #[test]
-    fn the_manifests_provider_reaches_the_emitted_payload() {
+    fn the_manifests_provider_reaches_the_emitted_payload_as_publisher() {
         let block = serde_json::json!({
             "name": "PKO Bank Polski",
             "domain": "pkobp.pl",
@@ -2627,14 +2639,19 @@ mod discovery_tests {
         });
         let entry = entry_with_provider(Some(block.clone()));
         assert_eq!(entry.publisher.as_ref(), Some(&block));
-        assert_eq!(emitted(&entry)["provider"], block);
+        let payload = emitted(&entry);
+        assert_eq!(payload["publisher"], block);
+        assert!(
+            payload.get("provider").is_none(),
+            "`provider` means the LLM backend; the publisher must not also claim it"
+        );
 
         // A bare hostname is a legal provider block and stays a string.
         let entry = entry_with_provider(Some(serde_json::json!("pkobp.pl")));
-        assert_eq!(emitted(&entry)["provider"], serde_json::json!("pkobp.pl"));
+        assert_eq!(emitted(&entry)["publisher"], serde_json::json!("pkobp.pl"));
     }
 
-    /// A service that publishes nothing usable must arrive with no provider at
+    /// A service that publishes nothing usable must arrive with no publisher at
     /// all — not `null`, not `{}`, and above all not a name we made up. The
     /// frontend then shows "unidentified source" and refuses the surface, which
     /// is the incentive working, so there is nothing here to paper over.
@@ -2651,9 +2668,9 @@ mod discovery_tests {
             assert!(entry.publisher.is_none(), "should have published nothing: {nothing:?}");
             let payload = emitted(&entry);
             assert!(
-                payload.get("provider").is_none(),
+                payload.get("publisher").is_none(),
                 "the key itself must be absent, got {:?}",
-                payload.get("provider")
+                payload.get("publisher")
             );
         }
     }
@@ -2666,8 +2683,8 @@ mod discovery_tests {
     fn an_incomplete_provider_block_is_forwarded_verbatim() {
         let block = serde_json::json!({ "name": "Someone" });
         let entry = entry_with_provider(Some(block.clone()));
-        assert_eq!(emitted(&entry)["provider"], block);
-        assert!(emitted(&entry)["provider"].get("domain").is_none());
+        assert_eq!(emitted(&entry)["publisher"], block);
+        assert!(emitted(&entry)["publisher"].get("domain").is_none());
     }
 
     /// Same reasoning as the languages field: a registry written before the
