@@ -1,4 +1,4 @@
-import { type Component, Show, For, createSignal, createMemo, createEffect, onCleanup, onMount } from 'solid-js';
+import { type Component, type JSX, Show, For, createSignal, createMemo, createEffect, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
@@ -16,9 +16,21 @@ import {
   AstralSectionsView,
   defaultConfigs,
   hasAstralSections,
+  providerIdentity,
   resolveComponent,
+  ServiceThemedRegion,
   UnknownComponent,
 } from '@astral/uadp-renderer';
+import { ContentLanguageBadge } from '../../lib/ContentLanguageBadge';
+import {
+  reportNotice,
+  requestTranslation,
+  translationStamp,
+  withOriginalText,
+  type ContentLanguageReport,
+} from '../../lib/content-language';
+import { elevatedAuthorized } from '../../store/content-language';
+import { serviceTheme } from '../../store/render-prefs';
 import { SourceBadge } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
@@ -27,6 +39,7 @@ import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { language } from '../../store/language';
+import { formatDate, formatDateTime, formatNumber } from '../../lib/format-locale';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
 /** Compute transition/transform/opacity for panel enter/exit animations. */
@@ -88,6 +101,13 @@ function toUadpObject(item: DataItem): UadpObject {
   };
 }
 
+/**
+ * Two decimals on a money amount, as every money call site in this file already
+ * asked for. Deliberately NOT `maximumFractionDigits`: rounding an amount is a
+ * decision about the value, and this sweep only changes how it is written.
+ */
+const MONEY_DIGITS: Intl.NumberFormatOptions = { minimumFractionDigits: 2 };
+
 interface Props { panel: PanelType }
 
 const FloatingPanel: Component<Props> = (props) => {
@@ -110,6 +130,106 @@ const FloatingPanel: Component<Props> = (props) => {
   const [hasMounted, setHasMounted] = createSignal(false);
   /** Motion: error shake on this specific panel. */
   const [isShakingPanel, setIsShakingPanel] = createSignal(false);
+
+  /* ── Content language (§19) ─────────────────────────────────────────
+     A translation is in flight, and which items are currently showing the
+     service's own words instead of the translation. Both are per panel and per
+     session: neither is a fact about the data, only about what is on screen. */
+  const [translating, setTranslating] = createSignal(false);
+  const [showingOriginal, setShowingOriginal] = createSignal<readonly string[]>([]);
+
+  const toggleOriginal = (itemId: string, show: boolean) =>
+    setShowingOriginal((prev) =>
+      show ? (prev.includes(itemId) ? prev : [...prev, itemId]) : prev.filter((id) => id !== itemId),
+    );
+
+  /**
+   * The language the panel's content is in, per §19.5 — and null when nothing
+   * said so. Null is a refusal, not a gap to fill: translating FROM a guessed
+   * source is how a Portuguese feed gets labelled "translated from Spanish".
+   */
+  /**
+   * The service's declared theme block, verbatim and unvalidated.
+   *
+   * `ai_hints.rendering.theme` as the manifest published it — the resolver is the
+   * trust boundary and validates it itself, so nothing is checked on the way in.
+   */
+  const declaredTheme = createMemo<unknown>(
+    () => (props.panel.declaredHints?.rendering as Record<string, unknown> | undefined)?.theme,
+  );
+
+  /**
+   * Whether the attribution header belongs on screen.
+   *
+   * Shown when there is a publisher to name, and whenever the service declared a
+   * theme — in that second case the header is what unlocks the surface, so it
+   * must be present even if the manifest's `provider` is too vague to identify
+   * (the reader then sees "Unidentified source" and the service gets no surface,
+   * which is the incentive working as designed).
+   *
+   * Suppressed only when the region is a pure pass-through: no identity to state
+   * and nothing declared that could be painted. A header saying nothing above
+   * content styled by nobody is noise, and noise is what teaches people to skip
+   * the header that matters.
+   */
+  const attributable = createMemo(
+    () => providerIdentity(props.panel.provider) !== null || declaredTheme() !== undefined,
+  );
+
+  /** Is there anything to say about this panel's content language at all? */
+  const hasLanguageNotice = createMemo(
+    () => reportNotice(props.panel.language).kind !== 'none',
+  );
+
+  const contentLang = (): string | null => {
+    const report = props.panel.language;
+    return report?.served ?? report?.content_language ?? report?.body_lang ?? null;
+  };
+
+  /**
+   * The user asked for a translation of what is on screen.
+   *
+   * One cheap call over the objects already fetched — not a replay of the turn —
+   * and the panel keeps showing the untranslated content whatever happens. A
+   * failure is written back into the report so the badge can say WHY rather than
+   * leaving the click looking ignored.
+   */
+  async function translatePanel(): Promise<void> {
+    const from = contentLang();
+    if (!from || translating()) return;
+    const report: ContentLanguageReport = props.panel.language ?? { state: 'unknown' };
+    setTranslating(true);
+    try {
+      const result = await requestTranslation({
+        serviceId: props.panel.serviceId,
+        objects: props.panel.items.map((i) => i.data),
+        from,
+        ...(elevatedAuthorized(props.panel.serviceId) ? { authorizeElevated: true } : {}),
+      });
+      if (!result.error) {
+        dataStore.applyTranslatedItems(props.panel.id, result.objects);
+        // The objects now carry their own stamp, so the per-item badge takes
+        // over; the panel report keeps the counters for the tooltip.
+        dataStore.setPanelLanguage(props.panel.id, { ...report, translation: result.translation });
+        return;
+      }
+      // An elevated service is a consent problem, not a failure: §19.8 puts
+      // privacy before cost, and the user has to authorise that service by name.
+      // Astral does not authorise it on their behalf from a generic click.
+      dataStore.setPanelLanguage(props.panel.id, {
+        ...report,
+        translation:
+          result.error === 'elevated_service'
+            ? { ...result.translation, skipped: 'elevated_service' }
+            : {
+                ...result.translation,
+                failed: result.error === 'quota_exhausted' ? 'quota' : 'error',
+              },
+      });
+    } finally {
+      setTranslating(false);
+    }
+  }
   // Entrance animation via signal instead of CSS class (avoids animation-fill-mode conflicts)
   setTimeout(() => setEntered(true), 20);
   let dragStart = { x: 0, y: 0, px: 0, py: 0 };
@@ -474,6 +594,28 @@ const FloatingPanel: Component<Props> = (props) => {
         </div>
       </div>
 
+      {/* Content language (§19) — Astral's chrome, deliberately above the body and
+          outside every themed region: a statement about whose words these are,
+          and in which language, must not be paintable by the service making the
+          claim. Absent entirely when the service answered in the user's language,
+          because there is then nothing to tell them. */}
+      <Show when={!props.panel.minimized && hasLanguageNotice()}>
+        <div
+          class="astral-chrome"
+          style={{
+            padding: '5px 10px', "border-bottom": '1px solid var(--border-subtle)',
+            background: 'var(--surface-1)',
+          }}
+        >
+          <ContentLanguageBadge
+            report={props.panel.language}
+            serviceId={props.panel.serviceId}
+            translating={translating()}
+            onTranslate={contentLang() ? translatePanel : undefined}
+          />
+        </div>
+      </Show>
+
       {/* Search bar */}
       <Show when={searchOpen() && !props.panel.minimized}>
         <div style={{
@@ -634,20 +776,67 @@ const FloatingPanel: Component<Props> = (props) => {
                 // grid, prose, download list) instead of one card per object.
                 // Honouring that is the whole point of publishing render hints.
                 const uadpObjects = items.map(toUadpObject);
+                const baseConfig = defaultConfigs[items[0]?.uadpType ?? ''] ?? defaultConfigs['uadp:unknown'];
+
+                // §17: the service's declared identity becomes paint here and
+                // nowhere else. ONE region for the whole group, never one per
+                // card — the attribution header is a security control, and a
+                // twenty-post feed with twenty copies of it teaches the reader to
+                // stop seeing it, which is the opposite of what it is for.
+                const themed = (children: JSX.Element) => (
+                  <ServiceThemedRegion
+                    provider={props.panel.provider}
+                    theme={declaredTheme()}
+                    level={serviceTheme()}
+                    density={baseConfig.density}
+                    showAttribution={attributable()}
+                  >
+                    {children}
+                  </ServiceThemedRegion>
+                );
+
                 if (hasAstralSections(uadpObjects)) {
-                  return <AstralSectionsView items={uadpObjects} />;
+                  return themed(<AstralSectionsView items={uadpObjects} />);
                 }
-                return (
+                return themed(
                   <div style={{ display: 'flex', "flex-direction": 'column', gap: '8px', padding: '8px' }}>
                     <For each={items}>
                       {(item) => {
-                        const uadpObj = toUadpObject(item);
+                        const stamped = () => translationStamp(item.data) !== null;
+                        const original = () => showingOriginal().includes(item.id);
+                        // Reading the service's own words back is a copy, never a
+                        // mutation, so toggling costs nothing and loses nothing.
+                        const uadpObj = () => {
+                          const obj = toUadpObject(item);
+                          return original() ? withOriginalText(obj) : obj;
+                        };
                         const itemConfig = defaultConfigs[item.uadpType] ?? defaultConfigs['uadp:unknown'];
                         const themedConfig = { ...itemConfig, theme: { ...itemConfig.theme, accent: color() } };
-                        return <AstralComponent data={uadpObj} config={themedConfig} />;
+                        return (
+                          <div style={{ display: 'flex', "flex-direction": 'column', gap: '4px', "min-width": '0' }}>
+                            {/* An object that carries its own translation stamp
+                                says so next to itself — the stamp outlives the
+                                panel report (§19.7). `.astral-chrome` puts
+                                Astral's tokens back for this badge alone, because
+                                a provenance mark inside a themed region would
+                                otherwise be painted by the very service whose
+                                wording it is qualifying. */}
+                            <Show when={stamped()}>
+                              <div class="astral-chrome">
+                                <ContentLanguageBadge
+                                  item={item.data}
+                                  report={props.panel.language}
+                                  showingOriginal={original()}
+                                  onToggleOriginal={(show) => toggleOriginal(item.id, show)}
+                                />
+                              </div>
+                            </Show>
+                            <AstralComponent data={uadpObj()} config={themedConfig} />
+                          </div>
+                        );
                       }}
                     </For>
-                  </div>
+                  </div>,
                 );
               }
 
@@ -1297,7 +1486,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
             <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "line-height": '1.3' }}>{s(activeVideo().data.title) || s(activeVideo().data.label)}</div>
             <div style={{ display: 'flex', gap: '8px', "margin-top": '3px', "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>
               <Show when={chName(activeVideo().data)}><span>{chName(activeVideo().data)}</span></Show>
-              <Show when={activeVideo().data.views}><span>{t('video.views', { count: Number(activeVideo().data.views).toLocaleString() })}</span></Show>
+              <Show when={activeVideo().data.views}><span>{t('video.views', { count: formatNumber(Number(activeVideo().data.views)) })}</span></Show>
             </div>
           </div>
         </div>
@@ -1356,7 +1545,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
                 }}>{s(item.data.title) || s(item.data.label)}</div>
                 <div style={{ "font-size": '10px', color: 'var(--text-ghost)' }}>{chName(item.data)}</div>
                 <Show when={item.data.views}>
-                  <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{t('video.views', { count: Number(item.data.views).toLocaleString() })}</div>
+                  <div style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{t('video.views', { count: formatNumber(Number(item.data.views)) })}</div>
                 </Show>
               </div>
             </div>
@@ -1428,9 +1617,12 @@ const FinanceLayout: Component<{ items: DataItem[]; color: string }> = (props) =
   });
   const total = createMemo(() => accounts().reduce((s, a) => s + numVal(a.data.balance), 0));
 
-  // Format money — respects hide toggle
+  // Format money — respects hide toggle.
+  // The `$` prefix is the caller's, not the data's: none of these objects declare
+  // a currency, so the separators follow the user's locale and the symbol stays
+  // exactly the assumption it already was. Nothing here re-denominates a value.
   const fmtMoney = (amount: number, prefix = '$') =>
-    hideAmounts() ? `${prefix}••••••` : `${prefix}${amount.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`;
+    hideAmounts() ? `${prefix}••••••` : `${prefix}${formatNumber(amount, MONEY_DIGITS)}`;
 
   // Analytics computations
   const spending = createMemo(() => transactions().filter(tx => {
@@ -2149,7 +2341,7 @@ const EngBtn: Component<{ icon: string | Component<{ size?: number }>; count: nu
   const fmt = () => {
     if (props.count >= 1000000) return `${(props.count / 1000000).toFixed(1)}M`;
     if (props.count >= 1000) return `${(props.count / 1000).toFixed(1)}K`;
-    return props.count.toLocaleString();
+    return formatNumber(props.count);
   };
   return (
     <div
@@ -2248,10 +2440,10 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
 
             {/* Stats row */}
             <div style={{ display: 'flex', gap: '16px', "margin-top": '10px', "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>
-              <Show when={selected()!.data.likes !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><HeartIcon size={15} /> {Number(selected()!.data.likes).toLocaleString()}</span></Show>
-              <Show when={selected()!.data.comments_count || selected()!.data.comments}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><MessageCircleIcon size={15} /> {Number(selected()!.data.comments_count || (selected()!.data.comments as any[])?.length || 0).toLocaleString()}</span></Show>
-              <Show when={selected()!.data.saves !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><BookmarkIcon size={15} /> {Number(selected()!.data.saves).toLocaleString()}</span></Show>
-              <Show when={selected()!.data.views !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><EyeIcon size={15} /> {Number(selected()!.data.views).toLocaleString()}</span></Show>
+              <Show when={selected()!.data.likes !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><HeartIcon size={15} /> {formatNumber(Number(selected()!.data.likes))}</span></Show>
+              <Show when={selected()!.data.comments_count || selected()!.data.comments}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><MessageCircleIcon size={15} /> {formatNumber(Number(selected()!.data.comments_count || (selected()!.data.comments as any[])?.length || 0))}</span></Show>
+              <Show when={selected()!.data.saves !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><BookmarkIcon size={15} /> {formatNumber(Number(selected()!.data.saves))}</span></Show>
+              <Show when={selected()!.data.views !== undefined}><span style={{ display: 'inline-flex', "align-items": 'center', gap: '4px' }}><EyeIcon size={15} /> {formatNumber(Number(selected()!.data.views))}</span></Show>
             </div>
 
             {/* Comments */}
@@ -2475,7 +2667,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
             </div>
             <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)' }}>{rating.toFixed(1)}</span>
             <Show when={reviews > 0}>
-              <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{t('product.reviews', { count: reviews.toLocaleString() })}</span>
+              <span style={{ "font-size": '10px', color: 'var(--text-muted)' }}>{t('product.reviews', { count: formatNumber(reviews) })}</span>
             </Show>
           </div>
         </Show>
@@ -2483,11 +2675,11 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         {/* Price */}
         <div style={{ display: 'flex', "align-items": 'baseline', gap: '8px', "margin-bottom": '12px' }}>
           <span class="mono" style={{ "font-size": '22px', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            ${price.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+            ${formatNumber(price, MONEY_DIGITS)}
           </span>
           <Show when={d.original_price || d.compare_at_price}>
             <span class="mono" style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "text-decoration": 'line-through' }}>
-              ${numVal(d.original_price || d.compare_at_price).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+              ${formatNumber(numVal(d.original_price || d.compare_at_price), MONEY_DIGITS)}
             </span>
           </Show>
         </div>
@@ -2603,11 +2795,11 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                   {/* Price */}
                   <div style={{ display: 'flex', "align-items": 'baseline', gap: '4px', "margin-top": '4px' }}>
                     <span class="mono" style={{ "font-size": 'var(--font-body)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-                      ${price.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                      ${formatNumber(price, MONEY_DIGITS)}
                     </span>
                     <Show when={d.original_price || d.compare_at_price}>
                       <span class="mono" style={{ "font-size": '10px', color: 'var(--text-muted)', "text-decoration": 'line-through' }}>
-                        ${numVal(d.original_price || d.compare_at_price).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                        ${formatNumber(numVal(d.original_price || d.compare_at_price), MONEY_DIGITS)}
                       </span>
                     </Show>
                   </div>
@@ -3341,9 +3533,7 @@ const RidesLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
     if (diff < 3600) return t('time.ago_m', { n: String(Math.max(1, Math.floor(diff / 60))) });
     if (diff < 86400) return t('time.ago_h', { n: String(Math.floor(diff / 3600)) });
     if (diff < 604800) return t('time.ago_d', { n: String(Math.floor(diff / 86400)) });
-    // NOTE: date formatting is locale-aware separately — see the `toLocaleString`
-    // audit; this still hardcodes 'en'.
-    return new Date(Number(ts || 0) * 1000).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+    return formatDate(new Date(Number(ts || 0) * 1000), { month: 'short', day: 'numeric' });
   };
 
   return (
@@ -3826,10 +4016,11 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
 
   const fmtTime = (ts: unknown) => {
     const d = new Date(Number(ts || 0) * 1000);
-    return d.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit', hour12: true });
+    // No `hour12`: whether a clock carries an AM/PM is the locale's answer.
+    return formatDateTime(d, { hour: 'numeric', minute: '2-digit' });
   };
 
-  const fmtDate = (d: Date) => d.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
+  const fmtDate = (d: Date) => formatDate(d, { weekday: 'short', month: 'short', day: 'numeric' });
 
   const isToday = (d: Date) => {
     const now = new Date();
@@ -3918,7 +4109,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
             </button>
             <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-              {selectedDate().toLocaleDateString('en', { month: 'long', year: 'numeric' })}
+              {formatDate(selectedDate(), { month: 'long', year: 'numeric' })}
             </span>
             <button onClick={nextMonth} title={t('calendar.next_month')} aria-label={t('calendar.next_month')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px' }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
@@ -3985,7 +4176,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
           </button>
           <span style={{ flex: '1', "text-align": 'center', "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
-            {selectedDate().toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })}
+            {formatDate(selectedDate(), { weekday: 'long', month: 'long', day: 'numeric' })}
             {isToday(selectedDate()) ? ' (Today)' : ''}
           </span>
           <button onClick={() => setSelectedDate(d => new Date(d.getTime() + 86400000))} title={t('calendar.next_day')} aria-label={t('calendar.next_day')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
@@ -4022,7 +4213,7 @@ const CalendarLayout: Component<{ items: DataItem[]; filterQuery?: string; color
                   background: today() ? `${props.color}10` : 'transparent',
                   "border-radius": '4px',
                 }}>
-                  {dayDate().toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })}
+                  {formatDate(dayDate(), { weekday: 'short', month: 'short', day: 'numeric' })}
                   {today() ? ' (Today)' : ''}
                 </div>
                 <Show when={dayEvts().length === 0}>
@@ -4104,7 +4295,7 @@ const EventRow: Component<{
         </Show>
         <Show when={props.showDate}>
           <div style={{ "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '2px' }}>
-            {new Date(Number(d.start_ts || d.ts || 0) * 1000).toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })}
+            {formatDate(new Date(Number(d.start_ts || d.ts || 0) * 1000), { weekday: 'short', month: 'short', day: 'numeric' })}
           </div>
         </Show>
       </div>
@@ -4132,7 +4323,7 @@ const EmailLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
     if (diff < 3600) return `${Math.floor(diff / 60)}m`;
     if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
     if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
-    return new Date(Number(ts || 0) * 1000).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+    return formatDate(new Date(Number(ts || 0) * 1000), { month: 'short', day: 'numeric' });
   };
 
   const senderName = (d: Record<string, unknown>) => {

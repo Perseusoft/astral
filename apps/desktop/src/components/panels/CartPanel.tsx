@@ -1,8 +1,23 @@
 import { type Component, For, Show } from 'solid-js';
-import { cartStore } from '../../store/cart';
+import { cartStore, type CartItem } from '../../store/cart';
+import { formatMoney } from '../../lib/format-locale';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { PackageIcon } from '../../lib/icons';
 import { t } from '../../i18n';
+
+/**
+ * The one currency every line agrees on, or null when they do not.
+ *
+ * A subtotal over items in different currencies is not an amount in any of them,
+ * so it gets no symbol rather than a borrowed one — `formatMoney` falls back to a
+ * plain formatted number. Adding the numbers up at all is a pre-existing
+ * question; what this refuses to do is put a currency on the answer.
+ */
+function sharedCurrency(items: readonly CartItem[]): string | null {
+  const first = items[0]?.currency;
+  if (!first) return null;
+  return items.every((i) => i.currency === first) ? first : null;
+}
 
 const CartPanel: Component = () => {
   const shops = () => cartStore.byShop;
@@ -142,7 +157,7 @@ const CartPanel: Component = () => {
                             {item.name}
                           </div>
                           <div class="mono" style={{ "font-size": '13px', "font-weight": '700', color: 'var(--text-primary)', "margin-top": '2px' }}>
-                            ${(item.price * item.quantity).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                            {formatMoney(item.price * item.quantity, item.currency)}
                           </div>
 
                           {/* Quantity controls */}
@@ -205,7 +220,7 @@ const CartPanel: Component = () => {
                   }}>
                     <span style={{ "font-size": '11px', color: 'var(--text-secondary)' }}>{t('cart.subtotal')}</span>
                     <span class="mono" style={{ "font-size": '14px', "font-weight": '700', color: shopColor() }}>
-                      ${shop.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                      {formatMoney(shop.total, sharedCurrency(shop.items))}
                     </span>
                   </div>
                 </div>
@@ -225,7 +240,7 @@ const CartPanel: Component = () => {
           <div style={{ display: 'flex', "justify-content": 'space-between', "align-items": 'center', "margin-bottom": '10px' }}>
             <span style={{ "font-size": '13px', "font-weight": '500', color: 'var(--text-secondary)' }}>{t('cart.total')}</span>
             <span class="mono" style={{ "font-size": '18px', "font-weight": '700', color: 'var(--text-primary)' }}>
-              ${cartStore.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+              {formatMoney(cartStore.total, sharedCurrency(cartStore.items))}
             </span>
           </div>
 

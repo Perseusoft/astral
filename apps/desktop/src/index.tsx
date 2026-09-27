@@ -6,6 +6,9 @@ import { t } from './i18n';
 import { isTauri } from './lib/platform';
 import './index.css';
 import './store/theme'; // Initialize theme on startup
+// Injects the reduced-motion / chrome-token stylesheet and starts tracking
+// `prefers-reduced-motion`, so the preference holds from the first frame.
+import './store/render-prefs';
 
 // The renderer package is built standalone and cannot import this app's
 // dictionary, so it is handed the translator once, here. `t` reads the language
@@ -21,8 +24,8 @@ setRendererTranslator(t);
 // nothing is registered and the renderer uses plain fetch.
 if (isTauri()) {
   setReleaseManifestFetcher(async (url: string) => {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return JSON.parse(await invoke<string>('fetch_url', { url })) as unknown;
+    const { fetchUrlInUserLanguage } = await import('./lib/content-language');
+    return JSON.parse(await fetchUrlInUserLanguage(url)) as unknown;
   });
 }
 

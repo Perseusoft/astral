@@ -912,6 +912,23 @@ export default {
   'settings.translate_content.always_tip':
     'Traduce automáticamente. Los servicios sensibles siguen preguntando primero y toda traducción se etiqueta.',
 
+  // ── Preferencias de render (§17) ───────────────────────────────────────
+  'settings.service_theme': 'Apariencia del servicio',
+  'settings.service_theme.hint':
+    'Cuánto de la apariencia propia de un servicio muestra Astral. El contraste legible, el límite de movimiento y las tipografías de Astral se aplican en todos los niveles, y el panel siempre dice de quién son los datos.',
+  'settings.service_theme.full': 'Completa',
+  'settings.service_theme.full_tip': 'Colores, tipografía, formas y movimiento, tal como los declaró el servicio',
+  'settings.service_theme.palette_only': 'Colores',
+  'settings.service_theme.palette_only_tip': 'Los colores del servicio, con la tipografía, las formas y el movimiento de Astral',
+  'settings.service_theme.off': 'Ninguna',
+  'settings.service_theme.off_tip': 'La apariencia de Astral en todo, sea lo que declare un servicio',
+  'settings.reduce_motion': 'Reducir el movimiento',
+  'settings.reduce_motion.hint':
+    'Detiene el movimiento de los paneles, las tarjetas y las animaciones de los servicios. Se suma a la preferencia de tu sistema: nunca puede volver a activar el movimiento si tu sistema pidió quietud.',
+  'settings.reduce_motion.on_hint': 'Dejar de animar los paneles y el contenido',
+  'settings.reduce_motion.off_hint': 'Permitir de nuevo las animaciones de Astral',
+  'settings.reduce_motion.os_note': 'Tu sistema pide movimiento reducido, así que el movimiento queda desactivado igualmente.',
+
   // ── Exportar ───────────────────────────────────────────────────────────
   'export.generated': 'Generado por Astral · {date}',
 } as Record<string, string>;

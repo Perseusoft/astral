@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { t } from '../../i18n';
+import { asContentLanguageReport } from '../../lib/content-language';
 
 interface AgentPanelProps { onClose: () => void }
 
@@ -52,7 +53,14 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
         let count = 0;
         for (const r of e.payload.results) {
           if (r.success && r.data) {
-            dataStore.addRawData(r.action?.service_id || r.action?.serviceId || 'unknown', r.data);
+            dataStore.addRawData(
+              r.action?.service_id || r.action?.serviceId || 'unknown',
+              r.data,
+              undefined,
+              undefined,
+              asContentLanguageReport(r.language),
+              r.provider,
+            );
             count++;
           }
         }

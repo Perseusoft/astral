@@ -64,6 +64,15 @@ export interface FloatingPanel {
    * object's own `lang` / `translation` still wins over it for that object.
    */
   language?: ContentLanguageReport;
+  /**
+   * The manifest's `provider` block, exactly as the service published it.
+   *
+   * Typed `unknown` on purpose: this is service-controlled data and the only
+   * thing allowed to interpret it is `providerIdentity()`, which refuses
+   * anything that is not a name plus a checkable domain. Kept per panel because
+   * attribution is a per-service fact, like the language report above it.
+   */
+  provider?: unknown;
   x: number;
   y: number;
   width: number;
@@ -113,13 +122,21 @@ function createDataStore() {
    *                      one and drops it leaves the panel unable to say what
    *                      language its content is in, which is the failure §19
    *                      exists to prevent — pass `result.language` through.
+   *                      `null` is accepted (and means the same as absent) so a
+   *                      call site can hand the result of `asContentLanguageReport`
+   *                      over directly instead of laundering it first.
+   * @param provider      the manifest's `provider` block, verbatim. It is what
+   *                      lets the panel name the publisher in Astral's own chrome,
+   *                      which in turn is what allows that service to paint its
+   *                      declared surface (§17.8).
    */
   function addRawData(
     serviceId: string,
     data: unknown,
     hints?: RenderHints,
     declaredHints?: DeclaredHints,
-    language?: ContentLanguageReport,
+    language?: ContentLanguageReport | null,
+    provider?: unknown,
   ) {
     const items = extractItems(serviceId, data);
     if (items.length === 0) return;
@@ -157,6 +174,7 @@ function createDataStore() {
       // A refetch can change the answer (the service added Spanish, or the
       // translation landed this time), so the newest report replaces the old one.
       if (language) setState('panels', p => p.id === existing.id, 'language', language);
+      if (provider !== undefined) setState('panels', p => p.id === existing.id, 'provider', provider);
     } else {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -171,7 +189,8 @@ function createDataStore() {
         viewMode: hintsToViewMode(renderHints, items),
         hints: renderHints,
         declaredHints,
-        language,
+        language: language ?? undefined,
+        provider,
         x: pos.x,
         y: pos.y,
         width: defaultW,
@@ -284,8 +303,11 @@ function createDataStore() {
       hints: {},
       declaredHints: source?.declaredHints,
       // Language travels with the drill-down: the same content in the same
-      // language deserves the same mark, wherever it is being read.
+      // language deserves the same mark, wherever it is being read. So does the
+      // publisher — a drill-down that loses the attribution header would also
+      // lose the service's right to paint itself, for no reason the reader can see.
       language: source?.language,
+      provider: source?.provider,
       x: pos.x, y: pos.y, width: w, height: h,
       minimized: false,
       zIndex: state.nextZ,

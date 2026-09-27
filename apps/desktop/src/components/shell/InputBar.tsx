@@ -19,6 +19,8 @@ import { labelForProvider } from '../../lib/model-labels';
 import { providerBadge } from '../../lib/provider-icon';
 import { logoForVendor } from '../../lib/provider-logos';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
+import { asContentLanguageReport, contentLanguageRequest } from '../../lib/content-language';
+import { translateContent } from '../../store/content-language';
 
 interface GatewayProvider {
   id: string;
@@ -270,6 +272,9 @@ const InputBar: Component = () => {
         body: JSON.stringify({
           messages: [{ role: 'user', content: 'greet me, introduce yourself briefly' }],
           demoMode: demoMode(),
+          // Even the greeting says which language we want back, so a service
+          // reached on this turn is asked in the user's language too.
+          content_language: contentLanguageRequest(translateContent()),
         }),
       })
         .then(res => res.json())
@@ -341,6 +346,9 @@ const InputBar: Component = () => {
           mode,
           demoMode: demoMode(),
           ...(choice ? { provider: choice } : {}),
+          // §19: the gateway negotiates Accept-Language with every service it
+          // calls on our behalf, and reports back what each one answered in.
+          content_language: contentLanguageRequest(translateContent()),
         }),
         signal: controller.signal,
       });
@@ -410,7 +418,13 @@ const InputBar: Component = () => {
         };
         for (const svcResult of result.data) {
           if (svcResult.success && svcResult.data) {
-            dataStore.addRawData(svcResult.serviceId, svcResult.data, { category: categoryMap[svcResult.serviceId] || '' });
+            dataStore.addRawData(
+              svcResult.serviceId,
+              svcResult.data,
+              { category: categoryMap[svcResult.serviceId] || '' },
+              undefined,
+              asContentLanguageReport(svcResult.language),
+            );
           } else {
             console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);
           }
