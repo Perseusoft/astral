@@ -6,6 +6,20 @@
 // so that Solid/React components can reference tokens without duplicating
 // hard-coded values. Every `var(--...)` here resolves to the value declared
 // in :root (dark, default) or [data-theme="light"] at runtime.
+//
+// One thing to know before reaching for these: inside a themed service region
+// (`ServiceThemedRegion` in @astral/uadp-renderer) a subset of these names is
+// deliberately re-bound to the service's own palette — `--bg`, `--surface-1/2`,
+// `--text-primary/secondary/muted`, `--accent*`, `--border-*`, and the `--font-*`
+// sizes. Custom properties inherit, so a component that reads them through this
+// layer picks up the service's identity for free and keeps working when there is
+// no service. That is the intended behaviour, not a leak: the rebinding happens
+// on one element's style attribute and stops at that subtree's edge, which is
+// what lets two services render side by side without bleeding into each other.
+//
+// The corollary: if a component must stay Astral's whatever it is nested in —
+// the attribution header, a security prompt, a confirmation dialog — it must
+// NOT read these tokens from inside a themed region. Render it outside one.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------

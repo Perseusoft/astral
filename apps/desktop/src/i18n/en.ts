@@ -857,4 +857,18 @@ export default {
   'astral.download.warning.gatekeeper': 'macOS will block it on first open — run:',
   'astral.download.warning.smartscreen': 'Windows SmartScreen will warn you:',
   'astral.download.warning.none': 'To run it:',
+
+  // Render layer — service attribution and visual identity.
+  // The header these strings live in is a security control, not a credit line:
+  // a service may only paint its own panel background once the reader can see
+  // whose panel it is. Keep them short enough to survive a 320px panel.
+  'render.attribution.from': 'Data from',
+  'render.attribution.tooltip': '{name} published this data at {domain}. Astral renders it — the content is not Astral’s.',
+  'render.attribution.unknown': 'Unidentified source',
+  'render.attribution.unknown_tooltip': 'This service does not publish a name and domain, so Astral renders it in Astral’s own appearance and will not let it paint its own background.',
+  'render.attribution.themed': 'Styled by {name}',
+  'render.attribution.themed_tooltip': '{name} declared this panel’s colours, type and motion in its UADP manifest. Astral enforces readable contrast, caps motion and uses only fonts bundled with the app.',
+  'render.unknown.show_json': 'Show JSON',
+  'render.unknown.hide_json': 'Hide JSON',
+  'render.unknown.json_tip': 'Astral has no component for this UADP type yet, so it shows the raw object',
 } as Record<string, string>;

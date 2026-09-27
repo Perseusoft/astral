@@ -1,5 +1,25 @@
 @import "tailwindcss";
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+/* Self-hosted type. The Google Fonts @import that used to live here never
+   loaded in a packaged build: the CSP in tauri.conf.json allows
+   `style-src 'self' 'unsafe-inline'` and nothing else, so the remote stylesheet
+   that declares the @font-face rules was blocked before the fonts it points at
+   ever came up. Space Grotesk silently fell back to system-ui in every release
+   while looking perfect in dev, which is the worst shape a bug can have. These
+   come from node_modules and Vite fingerprints them into the bundle, so the app
+   has its typeface offline, on first paint, with no request leaving the machine
+   — the same rule the render layer applies to a service's declared fonts
+   (packages/uadp-renderer/src/lib/service-fonts.ts).
+   Weights are listed explicitly because they are exactly the ones this app uses:
+   300 body, 500/600 emphasis, 700 headings, 400 as the browser default. */
+@import "@fontsource/space-grotesk/300.css";
+@import "@fontsource/space-grotesk/400.css";
+@import "@fontsource/space-grotesk/500.css";
+@import "@fontsource/space-grotesk/600.css";
+@import "@fontsource/space-grotesk/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
 
 :root {
   /* Exact tokens from design.pen — using rgba() for WebKitGTK compatibility */
