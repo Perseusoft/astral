@@ -110,6 +110,27 @@ struct UadpServiceEntry {
     endpoints: Vec<UadpEndpoint>,
     /// ai_hints + rendering hints (cached)
     hints: serde_json::Value,
+    /// The manifest's `provider` block — the organisation that publishes the
+    /// service — kept exactly as published: either `{ name, domain }` or a bare
+    /// hostname string. The renderer needs it to name the publisher in Astral's
+    /// own chrome, and only then will it let the service paint its panel
+    /// surface (§17.8): a service that can both colour a surface and pick its
+    /// type could otherwise make its panel indistinguishable from Astral's UI.
+    ///
+    /// Deliberately **not** called `provider`: in this file that word already
+    /// means the LLM backend that answered a completion (`llm_client::Provider`).
+    /// The two are unrelated — this one is a UADP publisher.
+    ///
+    /// `None` means the manifest published nothing, and stays `None`: the panel
+    /// then reads "unidentified source" and the surface is refused. That refusal
+    /// is the incentive doing its job, so nothing here defaults or invents a
+    /// publisher.
+    ///
+    /// `serde(default)` because a registry persisted before this field existed
+    /// must still load — a stale cache is a reason to re-probe, never a reason
+    /// to lose every discovered service.
+    #[serde(default)]
+    publisher: Option<serde_json::Value>,
     /// Keywords for intent matching — derived from manifest category + key_concepts + name
     keywords: Vec<String>,
     /// Whether this is a local Cosmos service or an external domain
@@ -607,6 +628,9 @@ impl AstralMind {
             }
         }
 
+        // Who signs this service. Taken verbatim (§17.8) — see `manifest_publisher`.
+        let publisher = Self::manifest_publisher(manifest);
+
         // Build hints
         let ai_hints = manifest.get("ai_hints").cloned().unwrap_or_default();
         let hints = serde_json::json!({
@@ -745,6 +769,7 @@ impl AstralMind {
             category,
             endpoints,
             hints,
+            publisher,
             keywords,
             source,
             search,
@@ -1114,6 +1139,62 @@ impl AstralMind {
     /// worth taking the agent loop down for.
     fn language_payload(outcome: &LanguageOutcome) -> serde_json::Value {
         serde_json::to_value(outcome).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// The manifest's `provider` block — its publishing organisation — as the
+    /// frontend should receive it, or `None`.
+    ///
+    /// Forwarded byte for byte: an object stays an object, a bare hostname stays
+    /// a string. The renderer accepts both shapes and is the only thing allowed
+    /// to decide whether a block actually identifies anyone; re-deciding that
+    /// here would be a second, drifting copy of the same rule.
+    ///
+    /// The only thing dropped is a block that carries no bytes at all — absent,
+    /// `null`, an empty string, an empty object — because those are
+    /// indistinguishable from publishing nothing, and the frontend must see them
+    /// as *absent* so it says "unidentified source" and refuses the service its
+    /// surface. Nothing is normalised, and no placeholder is ever substituted:
+    /// a manufactured publisher would hand a service the attribution it did not
+    /// earn, which is precisely the control §17.8 exists to keep.
+    fn manifest_publisher(manifest: &serde_json::Value) -> Option<serde_json::Value> {
+        match manifest.get("provider") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(host)) if host.trim().is_empty() => None,
+            Some(serde_json::Value::Object(block)) if block.is_empty() => None,
+            Some(block) => Some(block.clone()),
+        }
+    }
+
+    /// One entry of the `agent:action_result` event: what the frontend reads to
+    /// open a panel for a service.
+    ///
+    /// `provider` is present only when the manifest published one. Emitting it
+    /// as `null`, `{}` or a stand-in would let the renderer believe it has an
+    /// attribution to show, so an unpublished provider means no key at all.
+    fn action_result_payload(
+        svc: &UadpServiceEntry,
+        data: &serde_json::Value,
+        success: bool,
+        outcome: &LanguageOutcome,
+    ) -> serde_json::Value {
+        let mut payload = serde_json::json!({
+            "action": svc.id,
+            "service": svc.id,
+            "success": success,
+            "data": data,
+            "error": null,
+            "hints": svc.hints,
+            // Always present, `state` discriminated: the frontend labels
+            // fallback content from this and must never have to infer
+            // the language from the data.
+            "language": Self::language_payload(outcome)
+        });
+        if let Some(publisher) = svc.publisher.as_ref() {
+            // Named `provider` on the wire because that is what the manifest and
+            // the render layer call it — the publisher, never the LLM backend.
+            payload["provider"] = publisher.clone();
+        }
+        payload
     }
 
     /// Count data items in a UADP response.
@@ -1525,18 +1606,7 @@ impl AstralMind {
             tracing::debug!("[mind] emitting {} → {} items", svc.id, item_count);
 
             let _ = app.emit("agent:action_result", serde_json::json!({
-                "results": [{
-                    "action": svc.id,
-                    "service": svc.id,
-                    "success": !has_error,
-                    "data": data,
-                    "error": null,
-                    "hints": svc.hints,
-                    // Always present, `state` discriminated: the frontend labels
-                    // fallback content from this and must never have to infer
-                    // the language from the data.
-                    "language": Self::language_payload(outcome)
-                }]
+                "results": [Self::action_result_payload(svc, data, !has_error, outcome)]
             }));
         }
 
@@ -2522,6 +2592,97 @@ mod discovery_tests {
         let restored: UadpServiceEntry =
             serde_json::from_value(json).expect("an older entry still loads");
         assert!(restored.languages.is_empty());
+    }
+
+    fn entry_with_provider(provider: Option<serde_json::Value>) -> UadpServiceEntry {
+        let mut manifest = manifest_with_id("svc");
+        if let Some(block) = provider {
+            manifest["provider"] = block;
+        }
+        AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External)
+    }
+
+    /// The result object the frontend actually reads off `agent:action_result`.
+    fn emitted(entry: &UadpServiceEntry) -> serde_json::Value {
+        let outcome = uadp_client::classify(None, None, None);
+        AstralMind::action_result_payload(
+            entry,
+            &serde_json::json!({ "items": [{ "id": "1" }] }),
+            true,
+            &outcome,
+        )
+    }
+
+    /// §17.8: the panel may only paint its surface once Astral's own chrome can
+    /// name who publishes it, so the manifest's `provider` has to survive the
+    /// trip out of Rust. It does so unflattened — the renderer accepts both an
+    /// object and a bare hostname, and rewriting either here would be us
+    /// deciding for it.
+    #[test]
+    fn the_manifests_provider_reaches_the_emitted_payload() {
+        let block = serde_json::json!({
+            "name": "PKO Bank Polski",
+            "domain": "pkobp.pl",
+            "logo": "https://pkobp.pl/logo.svg",
+        });
+        let entry = entry_with_provider(Some(block.clone()));
+        assert_eq!(entry.publisher.as_ref(), Some(&block));
+        assert_eq!(emitted(&entry)["provider"], block);
+
+        // A bare hostname is a legal provider block and stays a string.
+        let entry = entry_with_provider(Some(serde_json::json!("pkobp.pl")));
+        assert_eq!(emitted(&entry)["provider"], serde_json::json!("pkobp.pl"));
+    }
+
+    /// A service that publishes nothing usable must arrive with no provider at
+    /// all — not `null`, not `{}`, and above all not a name we made up. The
+    /// frontend then shows "unidentified source" and refuses the surface, which
+    /// is the incentive working, so there is nothing here to paper over.
+    #[test]
+    fn a_manifest_without_a_usable_provider_emits_none() {
+        for nothing in [
+            None,
+            Some(serde_json::Value::Null),
+            Some(serde_json::json!("")),
+            Some(serde_json::json!("   ")),
+            Some(serde_json::json!({})),
+        ] {
+            let entry = entry_with_provider(nothing.clone());
+            assert!(entry.publisher.is_none(), "should have published nothing: {nothing:?}");
+            let payload = emitted(&entry);
+            assert!(
+                payload.get("provider").is_none(),
+                "the key itself must be absent, got {:?}",
+                payload.get("provider")
+            );
+        }
+    }
+
+    /// A block that names a publisher but not its domain is forwarded as it came.
+    /// Whether that identifies anyone is the renderer's single call (it refuses
+    /// it); guessing a domain from the base URL here would forge the attribution
+    /// the service declined to give.
+    #[test]
+    fn an_incomplete_provider_block_is_forwarded_verbatim() {
+        let block = serde_json::json!({ "name": "Someone" });
+        let entry = entry_with_provider(Some(block.clone()));
+        assert_eq!(emitted(&entry)["provider"], block);
+        assert!(emitted(&entry)["provider"].get("domain").is_none());
+    }
+
+    /// Same reasoning as the languages field: a registry written before the
+    /// publisher existed still loads, it just re-probes for one.
+    #[test]
+    fn a_registry_persisted_without_a_publisher_still_loads() {
+        let entry = entry_with_provider(Some(serde_json::json!({
+            "name": "Nova", "domain": "nova.example",
+        })));
+        let mut json = serde_json::to_value(&entry).expect("entry serializes");
+        json.as_object_mut().expect("object").remove("publisher");
+        let restored: UadpServiceEntry =
+            serde_json::from_value(json).expect("an older entry still loads");
+        assert!(restored.publisher.is_none());
+        assert_eq!(restored.id, "svc");
     }
 
     /// The IPC shape the frontend reads: `state` plus snake_case variants, so a
