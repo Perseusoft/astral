@@ -1055,6 +1055,57 @@ impl AstralMind {
         "conversations", "notifications", "playlists", "artists",
     ];
 
+    /// The key that marks a language fact in the data summary. Shared by the
+    /// fact and the instruction that explains it, so the two cannot drift into
+    /// describing different things.
+    const LANGUAGE_FACT_KEY: &'static str = "content_language";
+
+    /// What the model is told about a language fact, when one is present.
+    ///
+    /// States what the fields mean and requires disclosure; it deliberately
+    /// does not supply a sentence. The model is already writing in the user's
+    /// language (see `ReplyLanguage::reply_instruction`) and a canned phrase
+    /// would fight that — it would arrive in the wrong language, or in the
+    /// wrong voice, exactly where the user is being told something delicate.
+    const LANGUAGE_NOTICE_INSTRUCTION: &'static str = "\
+        One or more service blocks carry a (content_language=…) fact. It means that \
+        service's items are NOT in the user's language: `content_language` is the \
+        language those items are actually written in, `requested` is the language the \
+        user asked for, and `service_declares_requested` says whether that service can \
+        serve the requested language at all (no = it has no content in that language; \
+        yes = it has some, but not here). Where you cite items from such a service, say \
+        in your own words which language that content is in, as part of your answer. \
+        Never present those items as if they were in the user's language. Quote their \
+        titles exactly as they are — do not translate them. ";
+
+    /// The language fact for one service's block, or `None` when there is
+    /// nothing factual to state.
+    ///
+    /// Only the two outcomes where the served language is known to differ from
+    /// the requested one produce a fact. `Unknown` produces none on purpose: we
+    /// do not know what language arrived, and inventing a caveat for every
+    /// service that omits `Content-Language` — most of them today — would teach
+    /// the model to hedge about content that is very probably fine.
+    fn language_fact(outcome: &LanguageOutcome) -> Option<String> {
+        let (requested, declares) = match outcome {
+            LanguageOutcome::Fallback { requested, .. } => (requested, "yes"),
+            LanguageOutcome::Unsupported { requested, .. } => (requested, "no"),
+            LanguageOutcome::NotNegotiated
+            | LanguageOutcome::AsRequested { .. }
+            | LanguageOutcome::Unknown { .. } => return None,
+        };
+        let served = outcome
+            .served()
+            .map_or("unknown", |language| language.as_str());
+        Some(format!(
+            " ({}={}, requested={}, service_declares_requested={})",
+            Self::LANGUAGE_FACT_KEY,
+            served,
+            requested.as_str(),
+            declares
+        ))
+    }
+
     /// The `LanguageOutcome` as it crosses IPC: an object tagged with `state`,
     /// snake_case variant names, matching the TypeScript union.
     ///
@@ -1437,34 +1488,39 @@ impl AstralMind {
 
         let results = futures::future::join_all(futs).await;
 
+        // Classify what each service did with the language we asked for, once.
+        // The panel label and the model's prose both read this, and they must
+        // not be able to disagree about which language the user is looking at.
+        //
+        // The header wins over the body's `lang`: it is written by whatever
+        // actually served the bytes, while a body field survives being copied
+        // from a translated file to an untranslated one (§19.5).
+        let results: Vec<(UadpServiceEntry, serde_json::Value, LanguageOutcome)> = results
+            .into_iter()
+            .map(|(svc, data, content_language)| {
+                let served = content_language.or_else(|| {
+                    data.get("lang")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                });
+                let outcome = uadp_client::classify(
+                    preference.as_ref(),
+                    served.as_deref(),
+                    svc.declared_languages().as_deref(),
+                );
+                if outcome.needs_language_notice() {
+                    tracing::debug!("[mind] {} answered in another language: {:?}", svc.id, outcome);
+                }
+                (svc, data, outcome)
+            })
+            .collect();
+
         // Only emit results for services that actually found data
-        for (svc, data, content_language) in &results {
+        for (svc, data, outcome) in &results {
             let item_count = Self::count_data_items(data);
             if item_count == 0 { continue; } // Skip empty results — don't open empty panels
 
             let has_error = data.get("error").and_then(|v| v.as_str()).is_some();
-
-            // What the service did with the language we asked for. The header
-            // wins over the body's `lang`: it is written by whatever actually
-            // served the bytes, while a body field survives being copied from a
-            // translated file to an untranslated one (§19.5).
-            let served = content_language.clone().or_else(|| {
-                data.get("lang")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_owned)
-            });
-            let outcome = uadp_client::classify(
-                preference.as_ref(),
-                served.as_deref(),
-                svc.declared_languages().as_deref(),
-            );
-            if outcome.needs_language_notice() {
-                tracing::debug!(
-                    "[mind] {} answered in another language: {:?}",
-                    svc.id,
-                    outcome
-                );
-            }
 
             tracing::debug!("[mind] emitting {} → {} items", svc.id, item_count);
 
@@ -1479,14 +1535,14 @@ impl AstralMind {
                     // Always present, `state` discriminated: the frontend labels
                     // fallback content from this and must never have to infer
                     // the language from the data.
-                    "language": Self::language_payload(&outcome)
+                    "language": Self::language_payload(outcome)
                 }]
             }));
         }
 
         // Build data-aware summary for LLM
         let mut data_summary = String::new();
-        for (svc, data, _) in &results {
+        for (svc, data, outcome) in &results {
             let items_arr = Self::extract_data_array(data);
             let count = items_arr.map(|a| a.len()).unwrap_or(0);
 
@@ -1499,6 +1555,15 @@ impl AstralMind {
                         " no exact matches for '{}' — showing their latest items instead:", query));
                 } else {
                     data_summary.push_str(&format!(" {} items found.", count));
+                }
+
+                // The one thing the model cannot see in the data: which language
+                // it is in. Without this it writes fluent Spanish prose about
+                // English content and the user gets a confident answer with no
+                // hint that the source was another language — the labelled panel
+                // does not help, because the prose is what they read.
+                if let Some(fact) = Self::language_fact(outcome) {
+                    data_summary.push_str(&fact);
                 }
                 if let Some(items) = items_arr {
                     for item in items.iter().take(3) {
@@ -1578,8 +1643,20 @@ impl AstralMind {
             format!("\n\nConversation context (previous messages):\n{}", history_ctx)
         };
 
+        // Only carried when a fact is actually in the summary. Describing a
+        // marker that is not there would prime the model to caveat content that
+        // arrived in exactly the language the user asked for.
+        let language_notice = if results.iter().any(|(_, data, outcome)| {
+            Self::count_data_items(data) > 0 && outcome.needs_language_notice()
+        }) {
+            Self::LANGUAGE_NOTICE_INSTRUCTION
+        } else {
+            ""
+        };
+
         let summary_prompt = format!(
             "The user asked: '{}'{}\n\nHere's what I found from their connected services:\n{}\n\n\
+             {}\
              Respond as Astral — friendly, warm, enthusiastic. Talk about the specific items found \
              (mention titles, channel names, amounts, etc.). The data is already shown in visual panels, \
              so don't list everything — highlight 2-3 interesting finds and suggest what else you could search. \
@@ -1589,7 +1666,7 @@ impl AstralMind {
              pivot in the SAME sentence to what that service covers or its featured items, and offer ONE concrete \
              alternative search. Never say 'I don't have access' or blame the data. \
              Keep it to 2-3 sentences.\n\n{}",
-            user_input, history_block, data_summary, language.reply_instruction()
+            user_input, history_block, data_summary, language_notice, language.reply_instruction()
         );
 
         // Call LLM with usage tracking
@@ -2476,6 +2553,96 @@ mod discovery_tests {
             AstralMind::language_payload(&unknown),
             serde_json::json!({ "state": "unknown", "requested": "es" })
         );
+    }
+
+    fn spanish() -> uadp_client::LanguagePreference {
+        ReplyLanguage::Spanish
+            .content_preference()
+            .expect("a supported language has a tag")
+    }
+
+    /// The model cannot see the language of the data it is summarising. When the
+    /// service answered in another language it is told, as a fact — otherwise it
+    /// writes fluent Spanish prose about English content and the user has no
+    /// signal at all.
+    #[test]
+    fn the_model_is_told_when_the_data_is_in_another_language() {
+        let declared = vec![
+            LangTag::parse("en").expect("valid tag"),
+            LangTag::parse("es").expect("valid tag"),
+        ];
+
+        // Has Spanish, served English: a declared fallback.
+        let fallback = uadp_client::classify(Some(&spanish()), Some("en"), Some(&declared));
+        let fact = AstralMind::language_fact(&fallback).expect("a fallback states the language");
+        assert_eq!(
+            fact,
+            " (content_language=en, requested=es, service_declares_requested=yes)"
+        );
+
+        // Never had Spanish: a different sentence for the user, so a different fact.
+        let unsupported = uadp_client::classify(
+            Some(&spanish()),
+            Some("en"),
+            Some(&[LangTag::parse("en").expect("valid tag")]),
+        );
+        assert_eq!(
+            AstralMind::language_fact(&unsupported).expect("unsupported states the language"),
+            " (content_language=en, requested=es, service_declares_requested=no)"
+        );
+
+        // Never had Spanish and did not label what it sent.
+        let unlabelled = uadp_client::classify(
+            Some(&spanish()),
+            None,
+            Some(&[LangTag::parse("en").expect("valid tag")]),
+        );
+        assert_eq!(
+            AstralMind::language_fact(&unlabelled).expect("unsupported states the language"),
+            " (content_language=unknown, requested=es, service_declares_requested=no)"
+        );
+    }
+
+    /// No fact when there is nothing factual to say. `Unknown` in particular:
+    /// most services send no `Content-Language`, and a caveat on every one of
+    /// them would teach the model to hedge about content that is probably fine.
+    #[test]
+    fn the_model_is_not_given_a_caveat_it_cannot_justify() {
+        let as_requested = uadp_client::classify(Some(&spanish()), Some("es"), None);
+        assert!(AstralMind::language_fact(&as_requested).is_none());
+
+        let unknown = uadp_client::classify(Some(&spanish()), None, None);
+        assert!(AstralMind::language_fact(&unknown).is_none());
+
+        let not_negotiated = uadp_client::classify(None, Some("en"), None);
+        assert!(AstralMind::language_fact(&not_negotiated).is_none());
+    }
+
+    /// The fact and the instruction that explains it must describe the same
+    /// thing: the instruction is useless if the marker is spelled differently.
+    #[test]
+    fn the_instruction_explains_the_fact_that_is_actually_emitted() {
+        let fact = AstralMind::language_fact(&uadp_client::classify(
+            Some(&spanish()),
+            Some("en"),
+            Some(&[LangTag::parse("en").expect("valid tag")]),
+        ))
+        .expect("a fact is emitted");
+
+        for field in [
+            AstralMind::LANGUAGE_FACT_KEY,
+            "requested",
+            "service_declares_requested",
+        ] {
+            assert!(fact.contains(field), "fact is missing {field}");
+            assert!(
+                AstralMind::LANGUAGE_NOTICE_INSTRUCTION.contains(field),
+                "instruction never mentions {field}"
+            );
+        }
+        // It asks for the model's own words rather than handing it a sentence:
+        // the reply is already being written in the user's language.
+        assert!(AstralMind::LANGUAGE_NOTICE_INSTRUCTION.contains("your own words"));
     }
 
     /// The header only goes on content requests. This asserts the shared helper
