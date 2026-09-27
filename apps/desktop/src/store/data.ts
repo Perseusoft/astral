@@ -129,6 +129,14 @@ function createDataStore() {
    *                      lets the panel name the publisher in Astral's own chrome,
    *                      which in turn is what allows that service to paint its
    *                      declared surface (§17.8).
+   *                      Both transports spell the wire key `publisher`, never
+   *                      `provider`: the same gateway body already carries
+   *                      `provider` for the LLM that served the turn, and one word
+   *                      for both senses ends with a model's name printed where a
+   *                      bank's belongs. Read `publisher` and pass it here — a key
+   *                      that does not arrive reads as "no publisher", which
+   *                      refuses the service's surface with nothing on screen to
+   *                      say why.
    */
   function addRawData(
     serviceId: string,

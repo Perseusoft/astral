@@ -59,7 +59,7 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
               undefined,
               undefined,
               asContentLanguageReport(r.language),
-              r.provider,
+              r.publisher,
             );
             count++;
           }

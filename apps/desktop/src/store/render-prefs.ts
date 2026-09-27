@@ -19,11 +19,13 @@ import { language } from './language';
  * `service_theme` is taste and travels as a prop — `ServiceThemedRegion` takes
  * the level and the client floor still applies at every one of them. So does
  * `reduce_motion` now, but it ALSO stays enforced here as a stylesheet with
- * `!important`, because the prop only reaches regions whose call site passes it
- * and `!important` is the only thing that outranks a custom property a service
- * set inline. The two compose in one direction only — the app setting can ADD
- * stillness, never take the OS's away — because a user who told their system to
- * stop animating things has said something stronger than a checkbox in one app.
+ * `!important`, because the prop only changes what the resolver emits on the
+ * paths that read it — and its neutral early return does not — while `!important`
+ * is the only thing that outranks a custom property set inline. See the CSS below
+ * for exactly which region that leaves. The two compose in one direction only —
+ * the app setting can ADD stillness, never take the OS's away — because a user who
+ * told their system to stop animating things has said something stronger than a
+ * checkbox in one app.
  *
  * The locale is the third: `Intl` inside `@astral/uadp-renderer` formatted for
  * the *machine's* locale, so a user reading Astral in Spanish still got
@@ -160,12 +162,22 @@ const CSS = `
 .${ROOT_CLASS} { scroll-behavior: auto !important; }
 
 /* The themed-region half is now ALSO handled properly: \`ServiceThemedRegion\`
-   takes a \`reducedMotion\` prop that ORs into the resolver, so a region told about
-   the setting emits zeroed motion variables inline and never animates in the
-   first place. This block stays because that depends on the call site passing the
-   prop, and a region that forgot to must still be still. It is the same
-   belt-and-braces the renderer's own sheet applies to \`prefers-reduced-motion\`,
-   for the same reason: the user's setting is a veto, not an input. */
+   takes a \`reducedMotion\` prop that ORs into the resolver, and the one call site
+   (\`FloatingPanel\`) passes it, so a themed region emits zeroed motion variables
+   inline and never animates in the first place.
+
+   This block is not therefore redundant, and the reason is worth writing down so
+   nobody deletes it twice. \`resolveServiceTheme\` returns its neutral resolution
+   from an early \`return\` — for an absent theme and for one that fails validation
+   — and that return never reads \`reducedMotion\`. The neutral vars carry Astral's
+   own 160ms/150ms, and \`.uadp-theme-region .uadp-t-interactive\` declares a
+   transition on \`--uadp-t-duration-fast\` for EVERY region, themed or not. So the
+   most common region there is — an un-themed service, which is most of them —
+   still has live 150ms paint inline that only \`!important\` can outrank.
+
+   It is the same belt-and-braces the renderer's own sheet applies to
+   \`prefers-reduced-motion\`, for the same reason: the user's setting is a veto,
+   not an input. */
 .${ROOT_CLASS} .uadp-theme-region,
 .${ROOT_CLASS} .uadp-theme-region * {
   --uadp-t-duration: 0ms !important;

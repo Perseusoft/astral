@@ -424,6 +424,7 @@ const InputBar: Component = () => {
               { category: categoryMap[svcResult.serviceId] || '' },
               undefined,
               asContentLanguageReport(svcResult.language),
+              svcResult.publisher,
             );
           } else {
             console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);
@@ -881,7 +882,16 @@ const InputBar: Component = () => {
                           style={{
                             display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',
                             padding: '12px 14px', 'border-radius': '11px', cursor: 'pointer',
-                            background: 'var(--accent)', color: '#fff', border: 'none',
+                            // Ink on an accent fill is #0a0a14, never white and
+                            // never `var(--bg)`: white measures 4.31:1 on the
+                            // light accent and the page token flips to #f5f5f7
+                            // there. #0a0a14 is 4.57:1 light / 7.60:1 dark, and is
+                            // the same ink astral-ui's primary Button paints on
+                            // the same fill. `--accent` cannot absorb this by
+                            // darkening — that Button needs it light enough to
+                            // carry #0a0a14 — so the ink moves, not the fill.
+                            // Measured in styles/theme-contrast.test.ts.
+                            background: 'var(--accent)', color: '#0a0a14', border: 'none',
                           }}
                         >
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
@@ -1297,7 +1307,8 @@ const InputBar: Component = () => {
               width: '40px', height: '40px', 'border-radius': '50%',
               display: 'flex', 'align-items': 'center', 'justify-content': 'center',
               background: talkMode() ? 'var(--accent)' : 'transparent',
-              color: talkMode() ? '#fff' : (speech.error() ? '#ef4444' : 'var(--text-secondary)'),
+              // Same ink on the same fill as the send button and the dialog above.
+              color: talkMode() ? '#0a0a14' : (speech.error() ? '#ef4444' : 'var(--text-secondary)'),
               border: talkMode() ? '1px solid var(--accent)' : '1px solid transparent',
               cursor: 'pointer',
               opacity: speech.isSupported ? '1' : '0.45',
@@ -1333,7 +1344,11 @@ const InputBar: Component = () => {
               background: hasText()
                 ? (searchMode() === 'uadp' ? 'var(--accent)' : '#00C9DB')
                 : 'transparent',
-              color: hasText() ? '#fff' : 'var(--text-ghost)',
+              // The arrow carries the mode, so it sits on both fills: #0a0a14 is
+              // 4.57:1 on the light accent and 9.73:1 on the web-mode cyan, where
+              // white was 4.31:1 and 2.02:1 — the cyan one failed even the 3:1
+              // floor a glyph gets.
+              color: hasText() ? '#0a0a14' : 'var(--text-ghost)',
               cursor: hasText() ? 'pointer' : 'default',
               border: hasText() ? 'none' : '1px solid var(--border-subtle)',
               transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',

@@ -57,7 +57,7 @@ const ChatContainer: Component = () => {
               undefined,
               undefined,
               asContentLanguageReport(result.language),
-              result.provider,
+              result.publisher,
             );
           }
         }
