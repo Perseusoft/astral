@@ -10,6 +10,7 @@ use tokio::sync::RwLock;
 use tauri::Emitter;
 use crate::sentinel::SentinelClient;
 use llm_client::{LlmClient, LlmError, Provider};
+use uadp_client::{LangTag, LanguageOutcome, Languages};
 use super::language::ReplyLanguage;
 use super::MindError;
 
@@ -115,6 +116,15 @@ struct UadpServiceEntry {
     source: ServiceSource,
     /// Search config from manifest — endpoint + param + domain_tags + weight
     search: Option<UadpSearch>,
+    /// Content languages the service declares it can serve (§19.3), already
+    /// validated. Empty means the manifest declares none — which is
+    /// "unanswerable", not "English only".
+    ///
+    /// `serde(default)` because a registry persisted before this field existed
+    /// must still load; a stale cache is a reason to re-probe, never a reason to
+    /// lose every discovered service.
+    #[serde(default)]
+    languages: Vec<String>,
     // ── UADP v2.1 autodiscovery fields ──
     /// Content categories available (e.g. ["tech", "sports", "science"])
     content_taxonomy: Vec<String>,
@@ -128,6 +138,22 @@ struct UadpServiceEntry {
     relationships: Vec<serde_json::Value>,
     /// Content stats (total_items, update_frequency)
     content_stats: Option<serde_json::Value>,
+}
+
+impl UadpServiceEntry {
+    /// The declared content languages as validated tags, or `None` when the
+    /// service declares none.
+    ///
+    /// `None` feeds straight into `uadp_client::classify`, which then never
+    /// claims a language is unsupported on a manifest's silence.
+    fn declared_languages(&self) -> Option<Vec<LangTag>> {
+        let tags: Vec<LangTag> = self
+            .languages
+            .iter()
+            .filter_map(|tag| LangTag::parse(tag).ok())
+            .collect();
+        (!tags.is_empty()).then_some(tags)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -669,6 +695,25 @@ impl AstralMind {
         //   id, name, category, domain_tags, key_concepts
         // user_goals and persona are used for LLM context (build_persona), not routing.
 
+        // Declared content languages (§19.3), judged by the protocol's own
+        // rules rather than a second copy of them: `Languages::is_well_formed`
+        // is what `uadp-client` applies to a manifest it fetches itself. A
+        // malformed block is ignored whole (§19.11) — a service must not become
+        // unreachable, nor half-trusted, for mistyping a language tag.
+        let languages: Vec<String> = manifest
+            .get("languages")
+            .cloned()
+            .and_then(|block| serde_json::from_value::<Languages>(block).ok())
+            .filter(Languages::is_well_formed)
+            .map(|declared| {
+                declared
+                    .content
+                    .iter()
+                    .map(|tag| tag.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+
         // Parse UADP v2.1 autodiscovery fields
         let content_taxonomy: Vec<String> = manifest.get("content_taxonomy")
             .and_then(|v| v.as_array())
@@ -703,6 +748,7 @@ impl AstralMind {
             keywords,
             source,
             search,
+            languages,
             content_taxonomy,
             intents,
             featured,
@@ -1009,6 +1055,67 @@ impl AstralMind {
         "conversations", "notifications", "playlists", "artists",
     ];
 
+    /// The key that marks a language fact in the data summary. Shared by the
+    /// fact and the instruction that explains it, so the two cannot drift into
+    /// describing different things.
+    const LANGUAGE_FACT_KEY: &'static str = "content_language";
+
+    /// What the model is told about a language fact, when one is present.
+    ///
+    /// States what the fields mean and requires disclosure; it deliberately
+    /// does not supply a sentence. The model is already writing in the user's
+    /// language (see `ReplyLanguage::reply_instruction`) and a canned phrase
+    /// would fight that — it would arrive in the wrong language, or in the
+    /// wrong voice, exactly where the user is being told something delicate.
+    const LANGUAGE_NOTICE_INSTRUCTION: &'static str = "\
+        One or more service blocks carry a (content_language=…) fact. It means that \
+        service's items are NOT in the user's language: `content_language` is the \
+        language those items are actually written in, `requested` is the language the \
+        user asked for, and `service_declares_requested` says whether that service can \
+        serve the requested language at all (no = it has no content in that language; \
+        yes = it has some, but not here). Where you cite items from such a service, say \
+        in your own words which language that content is in, as part of your answer. \
+        Never present those items as if they were in the user's language. Quote their \
+        titles exactly as they are — do not translate them. ";
+
+    /// The language fact for one service's block, or `None` when there is
+    /// nothing factual to state.
+    ///
+    /// Only the two outcomes where the served language is known to differ from
+    /// the requested one produce a fact. `Unknown` produces none on purpose: we
+    /// do not know what language arrived, and inventing a caveat for every
+    /// service that omits `Content-Language` — most of them today — would teach
+    /// the model to hedge about content that is very probably fine.
+    fn language_fact(outcome: &LanguageOutcome) -> Option<String> {
+        let (requested, declares) = match outcome {
+            LanguageOutcome::Fallback { requested, .. } => (requested, "yes"),
+            LanguageOutcome::Unsupported { requested, .. } => (requested, "no"),
+            LanguageOutcome::NotNegotiated
+            | LanguageOutcome::AsRequested { .. }
+            | LanguageOutcome::Unknown { .. } => return None,
+        };
+        let served = outcome
+            .served()
+            .map_or("unknown", |language| language.as_str());
+        Some(format!(
+            " ({}={}, requested={}, service_declares_requested={})",
+            Self::LANGUAGE_FACT_KEY,
+            served,
+            requested.as_str(),
+            declares
+        ))
+    }
+
+    /// The `LanguageOutcome` as it crosses IPC: an object tagged with `state`,
+    /// snake_case variant names, matching the TypeScript union.
+    ///
+    /// Serializing a closed enum of owned strings cannot fail; this returns
+    /// `null` instead of unwrapping anyway, because a language label is not
+    /// worth taking the agent loop down for.
+    fn language_payload(outcome: &LanguageOutcome) -> serde_json::Value {
+        serde_json::to_value(outcome).unwrap_or(serde_json::Value::Null)
+    }
+
     /// Count data items in a UADP response.
     /// Uses response_schema.result_keys if available, otherwise scans fallback keys.
     fn count_data_items(data: &serde_json::Value) -> usize {
@@ -1278,25 +1385,53 @@ impl AstralMind {
         // Get auth token for requests
         let token = self.get_token().await;
 
+        // The user's language, asked for on every content request (§19.2). The
+        // reply language and the content language are deliberately the same
+        // value: the user set one preference, not two.
+        let preference = language.content_preference();
+
         // Execute all service calls in parallel — use manifest search config
         let futs: Vec<_> = services.iter().map(|svc| {
             let svc = svc.clone();
             let q = query.to_string();
             let http = self.http.clone();
             let auth_token = token.clone();
+            let preference = preference.clone();
             async move {
                 let base = &svc.base_url;
+                let declared = svc.declared_languages();
 
-                // Helper to make an authed GET request and parse JSON
+                // Helper to make an authed GET request and parse JSON.
+                //
+                // Content requests carry `Accept-Language` and report back the
+                // `Content-Language` they got, so the caller can tell which
+                // language it is holding. The manifest probes (`probe_uadp`,
+                // `ensure_discovered`, `discover_domain`) deliberately do NOT
+                // negotiate: a manifest is a contract, not content (§19.4).
                 let fetch = |url: String| {
                     let http = http.clone();
                     let token = auth_token.clone();
+                    let preference = preference.clone();
+                    let declared = declared.clone();
                     async move {
-                        http.get(&url)
+                        let request = http.get(&url)
                             .header("Authorization", format!("Bearer {}", token))
-                            .timeout(std::time::Duration::from_secs(5))
-                            .send().await.ok()?
-                            .json::<serde_json::Value>().await.ok()
+                            .timeout(std::time::Duration::from_secs(5));
+                        let response = uadp_client::with_accept_language(
+                            request,
+                            preference.as_ref(),
+                            declared.as_deref(),
+                        ).send().await.ok()?;
+
+                        // Read the header before the body — `json()` consumes
+                        // the response.
+                        let content_language = response
+                            .headers()
+                            .get(reqwest::header::CONTENT_LANGUAGE)
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned);
+                        let data = response.json::<serde_json::Value>().await.ok()?;
+                        Some((data, content_language))
                     }
                 };
 
@@ -1310,11 +1445,11 @@ impl AstralMind {
                             urlencoding::encode(&q));
                         tracing::debug!("[mind] → {} search: {}", svc.id, url);
 
-                        if let Some(d) = fetch(url).await {
+                        if let Some((d, content_language)) = fetch(url).await {
                             let count = Self::count_data_items(&d);
                             if count > 0 {
                                 tracing::debug!("[mind] → {} ✓ {} items via manifest search", svc.id, count);
-                                return (svc, d);
+                                return (svc, d, content_language);
                             }
                             tracing::debug!("[mind] → {} 0 results for '{}'", svc.id, q);
                         }
@@ -1332,7 +1467,7 @@ impl AstralMind {
                     let url = format!("{}{}", base, ep.path);
                     tracing::debug!("[mind] → {} feed: {}", svc.id, url);
 
-                    if let Some(mut d) = fetch(url).await {
+                    if let Some((mut d, content_language)) = fetch(url).await {
                         let count = Self::count_data_items(&d);
                         if count > 0 {
                             tracing::debug!("[mind] → {} ✓ {} items via feed endpoint", svc.id, count);
@@ -1341,24 +1476,52 @@ impl AstralMind {
                                 // LLM can say "no exact matches — showing latest".
                                 d["_fallback_latest"] = serde_json::json!(true);
                             }
-                            return (svc, d);
+                            return (svc, d, content_language);
                         }
                     }
                 }
 
                 tracing::debug!("[mind] → {} no data found", svc.id);
-                (svc, serde_json::json!({}))
+                (svc, serde_json::json!({}), None)
             }
         }).collect();
 
         let results = futures::future::join_all(futs).await;
 
+        // Classify what each service did with the language we asked for, once.
+        // The panel label and the model's prose both read this, and they must
+        // not be able to disagree about which language the user is looking at.
+        //
+        // The header wins over the body's `lang`: it is written by whatever
+        // actually served the bytes, while a body field survives being copied
+        // from a translated file to an untranslated one (§19.5).
+        let results: Vec<(UadpServiceEntry, serde_json::Value, LanguageOutcome)> = results
+            .into_iter()
+            .map(|(svc, data, content_language)| {
+                let served = content_language.or_else(|| {
+                    data.get("lang")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                });
+                let outcome = uadp_client::classify(
+                    preference.as_ref(),
+                    served.as_deref(),
+                    svc.declared_languages().as_deref(),
+                );
+                if outcome.needs_language_notice() {
+                    tracing::debug!("[mind] {} answered in another language: {:?}", svc.id, outcome);
+                }
+                (svc, data, outcome)
+            })
+            .collect();
+
         // Only emit results for services that actually found data
-        for (svc, data) in &results {
+        for (svc, data, outcome) in &results {
             let item_count = Self::count_data_items(data);
             if item_count == 0 { continue; } // Skip empty results — don't open empty panels
 
             let has_error = data.get("error").and_then(|v| v.as_str()).is_some();
+
             tracing::debug!("[mind] emitting {} → {} items", svc.id, item_count);
 
             let _ = app.emit("agent:action_result", serde_json::json!({
@@ -1368,14 +1531,18 @@ impl AstralMind {
                     "success": !has_error,
                     "data": data,
                     "error": null,
-                    "hints": svc.hints
+                    "hints": svc.hints,
+                    // Always present, `state` discriminated: the frontend labels
+                    // fallback content from this and must never have to infer
+                    // the language from the data.
+                    "language": Self::language_payload(outcome)
                 }]
             }));
         }
 
         // Build data-aware summary for LLM
         let mut data_summary = String::new();
-        for (svc, data) in &results {
+        for (svc, data, outcome) in &results {
             let items_arr = Self::extract_data_array(data);
             let count = items_arr.map(|a| a.len()).unwrap_or(0);
 
@@ -1388,6 +1555,15 @@ impl AstralMind {
                         " no exact matches for '{}' — showing their latest items instead:", query));
                 } else {
                     data_summary.push_str(&format!(" {} items found.", count));
+                }
+
+                // The one thing the model cannot see in the data: which language
+                // it is in. Without this it writes fluent Spanish prose about
+                // English content and the user gets a confident answer with no
+                // hint that the source was another language — the labelled panel
+                // does not help, because the prose is what they read.
+                if let Some(fact) = Self::language_fact(outcome) {
+                    data_summary.push_str(&fact);
                 }
                 if let Some(items) = items_arr {
                     for item in items.iter().take(3) {
@@ -1452,8 +1628,8 @@ impl AstralMind {
 
         // Add source info for external services
         let external_svc: Vec<&UadpServiceEntry> = results.iter()
-            .filter(|(svc, _)| svc.source == ServiceSource::External)
-            .map(|(svc, _)| svc)
+            .filter(|(svc, _, _)| svc.source == ServiceSource::External)
+            .map(|(svc, _, _)| svc)
             .collect();
         if !external_svc.is_empty() {
             data_summary.push_str(&format!("\n\n(Data from external UADP services: {})",
@@ -1467,8 +1643,20 @@ impl AstralMind {
             format!("\n\nConversation context (previous messages):\n{}", history_ctx)
         };
 
+        // Only carried when a fact is actually in the summary. Describing a
+        // marker that is not there would prime the model to caveat content that
+        // arrived in exactly the language the user asked for.
+        let language_notice = if results.iter().any(|(_, data, outcome)| {
+            Self::count_data_items(data) > 0 && outcome.needs_language_notice()
+        }) {
+            Self::LANGUAGE_NOTICE_INSTRUCTION
+        } else {
+            ""
+        };
+
         let summary_prompt = format!(
             "The user asked: '{}'{}\n\nHere's what I found from their connected services:\n{}\n\n\
+             {}\
              Respond as Astral — friendly, warm, enthusiastic. Talk about the specific items found \
              (mention titles, channel names, amounts, etc.). The data is already shown in visual panels, \
              so don't list everything — highlight 2-3 interesting finds and suggest what else you could search. \
@@ -1478,7 +1666,7 @@ impl AstralMind {
              pivot in the SAME sentence to what that service covers or its featured items, and offer ONE concrete \
              alternative search. Never say 'I don't have access' or blame the data. \
              Keep it to 2-3 sentences.\n\n{}",
-            user_input, history_block, data_summary, language.reply_instruction()
+            user_input, history_block, data_summary, language_notice, language.reply_instruction()
         );
 
         // Call LLM with usage tracking
@@ -1488,7 +1676,7 @@ impl AstralMind {
         let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
         let services_called: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
         let total_items: usize = results.iter()
-            .map(|(_, data)| Self::count_data_items(data))
+            .map(|(_, data, _)| Self::count_data_items(data))
             .sum();
 
         // Accumulate tokens from ALL LLM calls in this pipeline (plan + summary)
@@ -2265,6 +2453,239 @@ mod discovery_tests {
 
     fn manifest_with_id(service_id: &str) -> serde_json::Value {
         serde_json::json!({ "service_id": service_id, "category": "uadp:informational" })
+    }
+
+    fn entry_with_languages(languages: serde_json::Value) -> UadpServiceEntry {
+        let mut manifest = manifest_with_id("svc");
+        manifest["languages"] = languages;
+        AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External)
+    }
+
+    /// §19.3: the declared languages come off the manifest and are validated
+    /// with `uadp-client`'s own rules, not a second copy of them.
+    #[test]
+    fn a_declared_languages_block_reaches_the_service_entry() {
+        let entry = entry_with_languages(serde_json::json!({
+            "default": "en",
+            "content": ["en", "es-ES"],
+            "negotiation": "accept_language",
+        }));
+        assert_eq!(entry.languages, vec!["en".to_string(), "es-ES".to_string()]);
+        let declared = entry.declared_languages().expect("tags are declared");
+        assert_eq!(declared.len(), 2);
+        assert_eq!(declared[1].as_str(), "es-ES");
+    }
+
+    /// §19.11: a broken block is ignored whole. The service stays reachable and
+    /// is simply treated as declaring nothing — which is not the same as
+    /// declaring English.
+    #[test]
+    fn a_broken_languages_block_leaves_the_service_declaring_nothing() {
+        for broken in [
+            serde_json::json!({ "default": "english", "content": ["english"], "negotiation": "accept_language" }),
+            serde_json::json!({ "default": "es", "content": ["en"], "negotiation": "accept_language" }),
+            serde_json::json!({ "default": "en", "content": ["en"], "negotiation": "query_param" }),
+            serde_json::json!("en"),
+        ] {
+            let entry = entry_with_languages(broken.clone());
+            assert!(entry.languages.is_empty(), "should have ignored {broken}");
+            assert!(entry.declared_languages().is_none());
+            // Still a usable service entry.
+            assert_eq!(entry.id, "svc");
+        }
+    }
+
+    #[test]
+    fn a_manifest_without_a_languages_block_declares_nothing() {
+        let entry = AstralMind::parse_manifest(
+            "svc",
+            "https://svc.example",
+            &manifest_with_id("svc"),
+            ServiceSource::External,
+        );
+        assert!(entry.declared_languages().is_none());
+    }
+
+    /// A registry file written before this field existed must still load — a
+    /// stale cache is a reason to re-probe, never a reason to lose every
+    /// discovered service.
+    #[test]
+    fn a_registry_persisted_without_languages_still_loads() {
+        let entry = AstralMind::parse_manifest(
+            "svc",
+            "https://svc.example",
+            &manifest_with_id("svc"),
+            ServiceSource::External,
+        );
+        let mut json = serde_json::to_value(&entry).expect("entry serializes");
+        json.as_object_mut().expect("object").remove("languages");
+        let restored: UadpServiceEntry =
+            serde_json::from_value(json).expect("an older entry still loads");
+        assert!(restored.languages.is_empty());
+    }
+
+    /// The IPC shape the frontend reads: `state` plus snake_case variants, so a
+    /// fallback can be labelled without the renderer guessing at the language.
+    #[test]
+    fn the_language_outcome_crosses_ipc_tagged_by_state() {
+        let spanish = ReplyLanguage::Spanish
+            .content_preference()
+            .expect("a supported language has a tag");
+        let declared = vec![LangTag::parse("en").expect("valid tag")];
+
+        // Asked for Spanish, the service only ever declared English.
+        let unsupported = uadp_client::classify(Some(&spanish), Some("en"), Some(&declared));
+        assert_eq!(
+            AstralMind::language_payload(&unsupported),
+            serde_json::json!({ "state": "unsupported", "requested": "es", "served": "en" })
+        );
+
+        // Asked for Spanish, got Spanish.
+        let served = uadp_client::classify(Some(&spanish), Some("es"), None);
+        assert_eq!(
+            AstralMind::language_payload(&served),
+            serde_json::json!({ "state": "as_requested", "served": "es" })
+        );
+
+        // Asked, and the service labelled nothing at all.
+        let unknown = uadp_client::classify(Some(&spanish), None, None);
+        assert_eq!(
+            AstralMind::language_payload(&unknown),
+            serde_json::json!({ "state": "unknown", "requested": "es" })
+        );
+    }
+
+    fn spanish() -> uadp_client::LanguagePreference {
+        ReplyLanguage::Spanish
+            .content_preference()
+            .expect("a supported language has a tag")
+    }
+
+    /// The model cannot see the language of the data it is summarising. When the
+    /// service answered in another language it is told, as a fact — otherwise it
+    /// writes fluent Spanish prose about English content and the user has no
+    /// signal at all.
+    #[test]
+    fn the_model_is_told_when_the_data_is_in_another_language() {
+        let declared = vec![
+            LangTag::parse("en").expect("valid tag"),
+            LangTag::parse("es").expect("valid tag"),
+        ];
+
+        // Has Spanish, served English: a declared fallback.
+        let fallback = uadp_client::classify(Some(&spanish()), Some("en"), Some(&declared));
+        let fact = AstralMind::language_fact(&fallback).expect("a fallback states the language");
+        assert_eq!(
+            fact,
+            " (content_language=en, requested=es, service_declares_requested=yes)"
+        );
+
+        // Never had Spanish: a different sentence for the user, so a different fact.
+        let unsupported = uadp_client::classify(
+            Some(&spanish()),
+            Some("en"),
+            Some(&[LangTag::parse("en").expect("valid tag")]),
+        );
+        assert_eq!(
+            AstralMind::language_fact(&unsupported).expect("unsupported states the language"),
+            " (content_language=en, requested=es, service_declares_requested=no)"
+        );
+
+        // Never had Spanish and did not label what it sent.
+        let unlabelled = uadp_client::classify(
+            Some(&spanish()),
+            None,
+            Some(&[LangTag::parse("en").expect("valid tag")]),
+        );
+        assert_eq!(
+            AstralMind::language_fact(&unlabelled).expect("unsupported states the language"),
+            " (content_language=unknown, requested=es, service_declares_requested=no)"
+        );
+    }
+
+    /// No fact when there is nothing factual to say. `Unknown` in particular:
+    /// most services send no `Content-Language`, and a caveat on every one of
+    /// them would teach the model to hedge about content that is probably fine.
+    #[test]
+    fn the_model_is_not_given_a_caveat_it_cannot_justify() {
+        let as_requested = uadp_client::classify(Some(&spanish()), Some("es"), None);
+        assert!(AstralMind::language_fact(&as_requested).is_none());
+
+        let unknown = uadp_client::classify(Some(&spanish()), None, None);
+        assert!(AstralMind::language_fact(&unknown).is_none());
+
+        let not_negotiated = uadp_client::classify(None, Some("en"), None);
+        assert!(AstralMind::language_fact(&not_negotiated).is_none());
+    }
+
+    /// The fact and the instruction that explains it must describe the same
+    /// thing: the instruction is useless if the marker is spelled differently.
+    #[test]
+    fn the_instruction_explains_the_fact_that_is_actually_emitted() {
+        let fact = AstralMind::language_fact(&uadp_client::classify(
+            Some(&spanish()),
+            Some("en"),
+            Some(&[LangTag::parse("en").expect("valid tag")]),
+        ))
+        .expect("a fact is emitted");
+
+        for field in [
+            AstralMind::LANGUAGE_FACT_KEY,
+            "requested",
+            "service_declares_requested",
+        ] {
+            assert!(fact.contains(field), "fact is missing {field}");
+            assert!(
+                AstralMind::LANGUAGE_NOTICE_INSTRUCTION.contains(field),
+                "instruction never mentions {field}"
+            );
+        }
+        // It asks for the model's own words rather than handing it a sentence:
+        // the reply is already being written in the user's language.
+        assert!(AstralMind::LANGUAGE_NOTICE_INSTRUCTION.contains("your own words"));
+    }
+
+    /// The header only goes on content requests. This asserts the shared helper
+    /// is what writes it, and that a manifest probe built the way `probe_uadp`
+    /// builds one carries no `Accept-Language` (§19.4).
+    #[test]
+    fn content_requests_negotiate_and_manifest_probes_do_not() {
+        let http = reqwest::Client::new();
+        let preference = ReplyLanguage::Spanish
+            .content_preference()
+            .expect("a supported language has a tag");
+        let declared = vec![
+            LangTag::parse("en").expect("valid tag"),
+            LangTag::parse("es-ES").expect("valid tag"),
+        ];
+
+        let content = uadp_client::with_accept_language(
+            http.get("https://svc.example/uadp/v1/feed"),
+            Some(&preference),
+            Some(&declared),
+        )
+        .build()
+        .expect("request builds");
+        assert_eq!(
+            content
+                .headers()
+                .get(reqwest::header::ACCEPT_LANGUAGE)
+                .expect("content requests negotiate")
+                .to_str()
+                .expect("ascii header"),
+            // The declared regional variant is named explicitly: basic filtering
+            // does not match `es` requested against `es-ES` available.
+            "es, es-ES;q=0.9"
+        );
+
+        let probe = http
+            .get("https://svc.example/.well-known/uadp.json")
+            .build()
+            .expect("request builds");
+        assert!(probe
+            .headers()
+            .get(reqwest::header::ACCEPT_LANGUAGE)
+            .is_none());
     }
 
     #[test]

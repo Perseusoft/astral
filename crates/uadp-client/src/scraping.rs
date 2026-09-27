@@ -66,6 +66,10 @@ impl ScrapingAdapter {
             uadp_type,
             items: Vec::new(),
             next_cursor: None,
+            // A scraped page states no language of its own: the adapter reads
+            // HTML rather than a UADP endpoint. `UadpClient` records that as
+            // unknown when a preference was in force.
+            ..UadpResponse::default()
         })
     }
 
@@ -73,9 +77,7 @@ impl ScrapingAdapter {
     fn infer_uadp_type(&self, service: &str, action: &str) -> String {
         match (service, action) {
             (s, _) if s.contains("twitter") || s.contains("x.com") => "uadp:post".to_string(),
-            (s, _) if s.contains("amazon") || s.contains("allegro") => {
-                "uadp:product".to_string()
-            }
+            (s, _) if s.contains("amazon") || s.contains("allegro") => "uadp:product".to_string(),
             (_, a) if a.contains("transaction") || a.contains("balance") => {
                 "uadp:transaction".to_string()
             }

@@ -20,6 +20,8 @@
 //! Adding a third language is a data change: add a variant and fill in the
 //! three `match` arms below. Nothing else branches on the language.
 
+use uadp_client::LanguagePreference;
+
 /// A language Astral can write replies in.
 ///
 /// `English` is the default and the fallback for anything unrecognised, which
@@ -73,6 +75,25 @@ impl ReplyLanguage {
             Self::English => "en",
             Self::Spanish => "es",
         }
+    }
+
+    /// The preference to negotiate content language with over HTTP
+    /// `Accept-Language` (`UADP_Flexibility.md` §19.2).
+    ///
+    /// The same language the user chose for Astral's prose. That is the honest
+    /// default: someone who set Astral to Spanish is asking to be spoken to in
+    /// Spanish, and a service that has Spanish content should hand it over
+    /// rather than make the agent narrate English data in Spanish.
+    ///
+    /// Returns `Option` rather than panicking on an impossible parse. [`code`]
+    /// only ever yields tags from a closed set, so this is always `Some` — a
+    /// test asserts it for every variant — but library code does not get to
+    /// `unwrap` on a promise the type system is not making.
+    ///
+    /// [`code`]: ReplyLanguage::code
+    #[must_use]
+    pub fn content_preference(self) -> Option<LanguagePreference> {
+        LanguagePreference::new(self.code()).ok()
     }
 
     /// The language's English name, for interpolation into prompts.
@@ -177,6 +198,21 @@ mod tests {
     fn oversized_input_is_rejected_before_parsing() {
         let long = "es".repeat(MAX_LANGUAGE_LEN);
         assert_eq!(ReplyLanguage::from_code(&long), ReplyLanguage::English);
+    }
+
+    /// The bridge to UADP content negotiation cannot fail for a supported
+    /// language — `content_preference` returns `Option` only so that nothing
+    /// unwraps, not because a variant might have no tag.
+    #[test]
+    fn every_language_yields_a_content_preference() {
+        for lang in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let preference = lang
+                .content_preference()
+                .expect("a supported language always has a valid tag");
+            assert_eq!(preference.primary().as_str(), lang.code());
+            // First position, q=1 implicit: what a static site reads (§19.2).
+            assert_eq!(preference.header_value(None), lang.code());
+        }
     }
 
     #[test]
