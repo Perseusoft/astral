@@ -5,6 +5,7 @@ import MessageList from './MessageList';
 import ChatInput from './ChatInput';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
+import { asContentLanguageReport } from '../../lib/content-language';
 
 const ChatContainer: Component = () => {
   const [streaming, setStreaming] = createSignal(false);
@@ -50,7 +51,14 @@ const ChatContainer: Component = () => {
         for (const result of e.payload.results) {
           if (result.success && result.data) {
             const serviceId = result.action?.service_id || result.action?.serviceId || 'unknown';
-            dataStore.addRawData(serviceId, result.data);
+            dataStore.addRawData(
+              serviceId,
+              result.data,
+              undefined,
+              undefined,
+              asContentLanguageReport(result.language),
+              result.provider,
+            );
           }
         }
         chatStore.addMessage('assistant', `Data loaded — check the playground panel.`);

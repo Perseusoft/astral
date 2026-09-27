@@ -1,7 +1,115 @@
-import { type Component, For } from 'solid-js';
+import { type Component, For, Show } from 'solid-js';
 import { demoMode, setDemoMode } from '../../store/demoMode';
 import { LANGUAGES, language, setLanguage } from '../../store/language';
+import {
+  TRANSLATE_CONTENT_MODES,
+  setTranslateContent,
+  translateContent,
+} from '../../store/content-language';
+import {
+  SERVICE_THEME_LEVELS,
+  motionReduced,
+  osReducedMotion,
+  reduceMotionPref,
+  serviceTheme,
+  setReduceMotion,
+  setServiceTheme,
+} from '../../store/render-prefs';
 import { t } from '../../i18n';
+
+/** The card every row in this pane is built out of. */
+const ROW_STYLE = {
+  background: 'var(--surface-1)',
+  border: '1px solid var(--border-subtle)',
+  'border-radius': '12px',
+  padding: '14px 16px',
+  display: 'flex',
+  'align-items': 'center',
+  gap: '12px',
+} as const;
+
+interface SegmentedRowProps<T extends string> {
+  title: string;
+  hint: string;
+  options: readonly T[];
+  value: () => T;
+  onSelect: (value: T) => void;
+  /** i18n key prefix: `${prefix}.${option}` labels, `${prefix}.${option}_tip` tooltips. */
+  keyPrefix: string;
+  /** An extra line under the hint, e.g. "your system already asks for this". */
+  note?: () => string | null;
+}
+
+/**
+ * One preference, three named choices.
+ *
+ * Every option carries its own tooltip because "Colours" and "Ask" are shorter
+ * than what they mean, and a setting the user cannot predict the effect of is a
+ * setting they will not touch.
+ */
+function SegmentedRow<T extends string>(props: SegmentedRowProps<T>) {
+  return (
+    <div style={ROW_STYLE}>
+      <div style={{ flex: '1', 'min-width': '0' }}>
+        <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
+          {props.title}
+        </div>
+        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+          {props.hint}
+        </div>
+        <Show when={props.note?.()}>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5', 'margin-top': '4px' }}>
+            {props.note!()}
+          </div>
+        </Show>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label={props.title}
+        style={{
+          'flex-shrink': '0',
+          display: 'flex',
+          gap: '2px',
+          padding: '2px',
+          'border-radius': '9px',
+          background: 'rgba(255,255,255,0.06)',
+        }}
+      >
+        <For each={props.options}>
+          {(option) => {
+            const active = () => props.value() === option;
+            const tip = t(`${props.keyPrefix}.${option}_tip`);
+            return (
+              <button
+                role="radio"
+                aria-checked={active()}
+                title={tip}
+                aria-label={tip}
+                onClick={() => props.onSelect(option)}
+                style={{
+                  padding: '6px 12px',
+                  'border-radius': '7px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  'font-size': 'var(--font-caption)',
+                  'font-weight': 'var(--font-weight-bold)',
+                  'font-family': 'inherit',
+                  color: active() ? '#fff' : 'var(--text-secondary)',
+                  background: active() ? 'var(--accent)' : 'transparent',
+                  transition: 'background 200ms ease, color 200ms ease',
+                  'white-space': 'nowrap',
+                }}
+              >
+                {t(`${props.keyPrefix}.${option}`)}
+              </button>
+            );
+          }}
+        </For>
+      </div>
+    </div>
+  );
+}
 
 const GeneralSettings: Component = () => {
   return (
@@ -141,6 +249,84 @@ const GeneralSettings: Component = () => {
             position: 'absolute',
             top: '3px',
             left: demoMode() ? '21px' : '3px',
+            width: '16px',
+            height: '16px',
+            'border-radius': '50%',
+            background: '#fff',
+            transition: 'left 200ms ease',
+            'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
+          }} />
+        </button>
+      </div>
+
+      {/* Translate content (§19.8) — what Astral does when a service has no
+          content in the user's language. `ask` is the protocol default: sending
+          someone's content to a language model is not something to discover
+          after the fact. */}
+      <SegmentedRow
+        title={t('settings.translate_content')}
+        hint={t('settings.translate_content.hint')}
+        options={TRANSLATE_CONTENT_MODES}
+        value={translateContent}
+        onSelect={setTranslateContent}
+        keyPrefix="settings.translate_content"
+      />
+
+      {/* Service appearance (§17) — how much of a service's declared identity
+          becomes paint. Taste, not safety: the contrast, motion and font floors
+          apply at every level, and attribution is never optional. */}
+      <SegmentedRow
+        title={t('settings.service_theme')}
+        hint={t('settings.service_theme.hint')}
+        options={SERVICE_THEME_LEVELS}
+        value={serviceTheme}
+        onSelect={setServiceTheme}
+        keyPrefix="settings.service_theme"
+      />
+
+      {/* Reduce motion. The switch reflects the user's own setting, but the row
+          shows the effective answer and says why when the system overrules it:
+          the two compose upward only. */}
+      <div style={{ ...ROW_STYLE, 'border-color': motionReduced() ? 'rgba(0, 201, 219, 0.2)' : undefined }}>
+        <div style={{ flex: '1', 'min-width': '0' }}>
+          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
+            {t('settings.reduce_motion')}
+          </div>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+            {t('settings.reduce_motion.hint')}
+          </div>
+          <Show when={osReducedMotion()}>
+            <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5', 'margin-top': '4px' }}>
+              {t('settings.reduce_motion.os_note')}
+            </div>
+          </Show>
+        </div>
+
+        <button
+          role="switch"
+          aria-checked={reduceMotionPref()}
+          disabled={osReducedMotion()}
+          title={t(reduceMotionPref() ? 'settings.reduce_motion.off_hint' : 'settings.reduce_motion.on_hint')}
+          aria-label={t(reduceMotionPref() ? 'settings.reduce_motion.off_hint' : 'settings.reduce_motion.on_hint')}
+          onClick={() => setReduceMotion(!reduceMotionPref())}
+          style={{
+            'flex-shrink': '0',
+            width: '40px',
+            height: '22px',
+            'border-radius': '11px',
+            border: 'none',
+            cursor: osReducedMotion() ? 'not-allowed' : 'pointer',
+            opacity: osReducedMotion() ? '0.6' : '1',
+            background: motionReduced() ? 'var(--accent)' : 'rgba(255,255,255,0.12)',
+            position: 'relative',
+            transition: 'background 200ms ease',
+            padding: '0',
+          }}
+        >
+          <div style={{
+            position: 'absolute',
+            top: '3px',
+            left: motionReduced() ? '21px' : '3px',
             width: '16px',
             height: '16px',
             'border-radius': '50%',

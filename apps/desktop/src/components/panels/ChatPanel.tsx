@@ -7,6 +7,8 @@ import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
 import { exampleQueries } from '../../lib/example-queries';
 import ThoughtTrace from '../chat/ThoughtTrace';
+import { asContentLanguageReport } from '../../lib/content-language';
+import { formatNumber } from '../../lib/format-locale';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -210,7 +212,14 @@ const ChatPanel: Component<Props> = (props) => {
             // so the UADP inspector can show what the service actually declared
             // (the flattening drops `description` and `key_concepts`).
             const hints = { category: r.hints?.category, ...(r.hints?.rendering || {}) };
-            dataStore.addRawData(svcId, r.data, hints, r.hints ?? undefined);
+            dataStore.addRawData(
+              svcId,
+              r.data,
+              hints,
+              r.hints ?? undefined,
+              asContentLanguageReport(r.language),
+              r.provider,
+            );
             services.push(svcId);
             const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? [r.data]);
             totalItems += Array.isArray(items) ? items.length : 1;
@@ -478,7 +487,7 @@ const ChatPanel: Component<Props> = (props) => {
               "font-size": '9px', color: 'var(--text-muted)',
               "margin-left": '6px', "font-family": 'ui-monospace, monospace',
             }}>
-              {t('chat.usage.tok', { count: chatStore.totalTokens.toLocaleString() })}
+              {t('chat.usage.tok', { count: formatNumber(chatStore.totalTokens) })}
               <Show when={chatStore.totalCost > 0}>
                 {` · $${chatStore.totalCost.toFixed(4)}`}
               </Show>
@@ -722,7 +731,7 @@ const ChatPanel: Component<Props> = (props) => {
                             );
                           })()}
                         </Show>
-                        {t('chat.usage.tokens', { count: msg.usage!.total_tokens.toLocaleString() })}
+                        {t('chat.usage.tokens', { count: formatNumber(msg.usage!.total_tokens) })}
                         <Show when={msg.usage!.cost_usd !== undefined && msg.usage!.cost_usd! > 0}>
                           {` \u00B7 $${msg.usage!.cost_usd!.toFixed(6)}`}
                         </Show>

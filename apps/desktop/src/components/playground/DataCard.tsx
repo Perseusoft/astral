@@ -1,5 +1,6 @@
 import { type Component, Show, For, createMemo } from 'solid-js';
 import type { DataItem } from '../../store/data';
+import { formatDate, formatMoney, formatNumber } from '../../lib/format-locale';
 
 interface Props { item: DataItem }
 
@@ -58,7 +59,7 @@ const FinancialContent: Component<{ data: Record<string, unknown> }> = (props) =
     <div>
       <span class="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{title()}</span>
       <div class="mono text-[13px] font-medium mt-0.5" style={{ color: isCredit() ? 'var(--green)' : 'var(--accent-text)' }}>
-        ${amount().value.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {amount().currency}
+        {formatMoney(amount().value, amount().currency)}
       </div>
     </div>
   );
@@ -81,8 +82,8 @@ const PostContent: Component<{ data: Record<string, unknown> }> = (props) => {
       <p class="text-[11px] leading-[1.55] line-clamp-3" style={{ color: 'var(--text-secondary)' }}>{body()}</p>
       <Show when={props.data.likes}>
         <div class="flex gap-3 mt-1.5 text-[10px]" style={{ color: 'var(--text-ghost)' }}>
-          <span>♡ {Number(props.data.likes).toLocaleString()}</span>
-          <Show when={props.data.replies_count}><span>↩ {Number(props.data.replies_count).toLocaleString()}</span></Show>
+          <span>♡ {formatNumber(Number(props.data.likes))}</span>
+          <Show when={props.data.replies_count}><span>↩ {formatNumber(Number(props.data.replies_count))}</span></Show>
         </div>
       </Show>
     </div>
@@ -130,7 +131,7 @@ function relTime(ts: number): string {
   if (diff < 60000) return 'ahora';
   if (diff < 3600000) return `${Math.floor(diff / 60000)}m`;
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}h`;
-  return new Date(ts).toLocaleDateString('es-MX', { month: 'short', day: 'numeric' });
+  return formatDate(new Date(ts), { month: 'short', day: 'numeric' });
 }
 
 export default DataCard;

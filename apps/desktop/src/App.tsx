@@ -96,8 +96,8 @@ const App: Component = () => {
         // Step 1: try local fetch via Tauri (bypasses bot detection)
         let html: string | null = null;
         try {
-          const { invoke } = await import('@tauri-apps/api/core');
-          html = await invoke<string>('fetch_url', { url });
+          const { fetchUrlInUserLanguage } = await import('./lib/content-language');
+          html = await fetchUrlInUserLanguage(url);
           if (import.meta.env.DEV) console.log(`[agentic] Local fetch OK (${(html.length / 1024).toFixed(0)} KB)`);
         } catch (localErr) {
           if (import.meta.env.DEV) console.log(`[agentic] Local fetch unavailable, using gateway:`, (localErr as any)?.message);

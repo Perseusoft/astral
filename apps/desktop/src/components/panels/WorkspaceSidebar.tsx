@@ -3,6 +3,7 @@ import { dataStore, type FloatingPanel } from '../../store/data';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { t } from '../../i18n';
+import { formatDate } from '../../lib/format-locale';
 
 interface Props {
   open: boolean;
@@ -29,7 +30,7 @@ function formatTimeAgo(ts: number): string {
   if (hrs < 24) return t('time.ago_h', { n: String(hrs) });
   const days = Math.floor(hrs / 24);
   if (days < 7) return t('time.ago_d', { n: String(days) });
-  return new Date(ts).toLocaleDateString();
+  return formatDate(ts, { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
 /** Group label key + icon per panel kind / content type. `label` is an i18n key. */
