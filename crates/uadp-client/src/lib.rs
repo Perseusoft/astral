@@ -4,9 +4,11 @@
 //! and a scraping adapter fallback for non-UADP services.
 
 pub mod client;
+pub mod language;
 pub mod manifest;
 pub mod scraping;
 
-pub use client::UadpClient;
-pub use manifest::{Manifest, ManifestCache};
+pub use client::{UadpClient, UadpResponse};
+pub use language::{LangTag, LanguageError, LanguageOutcome, LanguagePreference};
+pub use manifest::{Languages, Manifest, ManifestCache};
 pub use scraping::ScrapingAdapter;
