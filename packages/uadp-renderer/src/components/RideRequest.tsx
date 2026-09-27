@@ -1,6 +1,7 @@
 import { Component, Show, For, createSignal } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { formatMoney } from './FieldRenderer';
+import { rlocale } from '../lib/i18n';
 
 /**
  * Renderer for uadp:transport — ride requests (Uber, Bolt, Lyft, etc.)
@@ -131,7 +132,7 @@ export const RideRequestComponent: Component<AstralComponentProps> = (props) => 
       {/* Departure time */}
       <Show when={d().departs_ts}>
         <div style={{ "font-size": '10px', color: 'var(--text-muted)' }}>
-          Departs: {new Date(((d().departs_ts as number) < 1e12 ? (d().departs_ts as number) * 1000 : (d().departs_ts as number))).toLocaleString()}
+          Departs: {new Date(((d().departs_ts as number) < 1e12 ? (d().departs_ts as number) * 1000 : (d().departs_ts as number))).toLocaleString(rlocale())}
         </div>
       </Show>
     </div>

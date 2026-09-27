@@ -1,6 +1,7 @@
 import { Component, For, createMemo } from 'solid-js';
 import type { UadpObject } from '@astral/uadp-core';
 import { resolveField } from '../components/FieldRenderer';
+import { rlocale } from '../lib/i18n';
 
 interface Props {
   items: UadpObject[];
@@ -80,7 +81,7 @@ export const ChartView: Component<Props> = (props) => {
                 />
               </div>
               <span class="text-xs text-gray-500 w-16 text-right font-mono">
-                {point.value.toLocaleString()}
+                {point.value.toLocaleString(rlocale())}
               </span>
             </div>
           );

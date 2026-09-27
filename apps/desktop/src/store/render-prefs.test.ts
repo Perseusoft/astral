@@ -74,13 +74,13 @@ describe('the enforcement stylesheet', () => {
     expect(block).not.toMatch(/transition-duration: (?!1ms)/);
   });
 
-  it('gives Astral chrome a way back to Astral tokens inside a themed region', () => {
-    // The region rebinds Astral's own token names, so chrome rendered inside one
-    // would be painted by the service unless it can read the originals. The
-    // aliases are declared on :root, where a region cannot reach them.
-    for (const token of ['--bg', '--surface-1', '--surface-2', '--text-primary', '--text-muted', '--accent', '--border-subtle']) {
-      expect(RENDER_PREFS_CSS).toContain(`--astral-own${token.slice(1)}: var(${token});`);
-      expect(RENDER_PREFS_CSS).toContain(`${token}: var(--astral-own${token.slice(1)});`);
-    }
+  it('leaves the chrome escape hatch to the package that owns the rebinding', () => {
+    // The `--astral-own-*` aliases and `.astral-chrome` moved to
+    // `@astral/uadp-renderer`, next to the resolver whose token list they have to
+    // match. Asserted here as an absence so this sheet cannot quietly grow a
+    // second, stale copy — see `packages/uadp-renderer/src/lib/chrome-tokens.test.ts`
+    // for the assertions that now cover it.
+    expect(RENDER_PREFS_CSS).not.toContain('--astral-own');
+    expect(RENDER_PREFS_CSS).not.toContain('.astral-chrome');
   });
 });

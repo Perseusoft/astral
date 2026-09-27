@@ -1,25 +1,36 @@
 import { createEffect, createRoot, createSignal } from 'solid-js';
-import type { ServiceThemeLevel } from '@astral/uadp-renderer';
+import {
+  ensureAstralChromeStyles,
+  setRendererLocale,
+  type ServiceThemeLevel,
+} from '@astral/uadp-renderer';
+import { language } from './language';
 
 /**
- * The two render preferences the protocol already defines and the app was
- * ignoring: `UserPreferences.service_theme` and `UserPreferences.reduce_motion`.
+ * The render preferences the protocol already defines and the app was ignoring:
+ * `UserPreferences.service_theme` and `UserPreferences.reduce_motion`, plus the
+ * one piece of language the renderer cannot reach on its own.
  *
- * Both existed in `@astral/uadp-core` and were read by nobody, which meant every
- * themed region silently ran at `full` and the only thing that could quieten an
- * animation was the OS. A preference nothing reads is worse than a missing one:
- * it looks like a promise.
+ * The first two existed in `@astral/uadp-core` and were read by nobody, which
+ * meant every themed region silently ran at `full` and the only thing that could
+ * quieten an animation was the OS. A preference nothing reads is worse than a
+ * missing one: it looks like a promise.
  *
  * `service_theme` is taste and travels as a prop — `ServiceThemedRegion` takes
- * the level and the client floor still applies at every one of them.
+ * the level and the client floor still applies at every one of them. So does
+ * `reduce_motion` now, but it ALSO stays enforced here as a stylesheet with
+ * `!important`, because the prop only reaches regions whose call site passes it
+ * and `!important` is the only thing that outranks a custom property a service
+ * set inline. The two compose in one direction only — the app setting can ADD
+ * stillness, never take the OS's away — because a user who told their system to
+ * stop animating things has said something stronger than a checkbox in one app.
  *
- * `reduce_motion` is not taste and cannot travel as a prop, because it must also
- * hold over CSS that a service set inline. So it is enforced the same way the
- * renderer enforces `prefers-reduced-motion`: a stylesheet, with `!important`,
- * which is the only thing that outranks an inline custom property. The two
- * compose in one direction only — the app setting can ADD stillness, never take
- * the OS's away — because a user who told their system to stop animating things
- * has said something stronger than a checkbox in one app.
+ * The locale is the third: `Intl` inside `@astral/uadp-renderer` formatted for
+ * the *machine's* locale, so a user reading Astral in Spanish still got
+ * `3/12/2026` and `1,234.56`. The package cannot import this store, so the tag
+ * is injected, the same way its translator is. Which locale to write a number in
+ * is a render preference, which is why it is set from here rather than from a
+ * fourth bridge nobody would remember to keep in step.
  */
 
 /* ────────────────────────────────────────────────────────────────────
@@ -116,64 +127,18 @@ const STYLE_ID = '__astral-render-prefs';
 const ROOT_CLASS = 'astral-reduce-motion';
 
 /**
- * Astral's own tokens, captured under names no service can rebind.
+ * The chrome escape hatch used to live here — the `--astral-own-*` aliases and
+ * `.astral-chrome`. It now lives in `@astral/uadp-renderer`
+ * (`lib/chrome-tokens.ts`) and is injected by `ensureAstralChromeStyles`.
  *
- * `resolveServiceTheme` themes a region by re-declaring Astral's token names
- * (`--text-primary`, `--surface-1`, …) on the region root, which is what lets 28
- * existing components pick a service's identity up for free. The cost is that
- * anything rendered inside a region is themed, including chrome that must stay
- * unmistakably Astral's — a translation provenance badge, a permission prompt.
- *
- * These aliases are declared on `:root`, where they resolve against Astral's own
- * values once and are then inherited as resolved values. A region that rebinds
- * `--text-muted` therefore cannot touch `--astral-own-text-muted`, and
- * `.astral-chrome` uses the aliases to put Astral's identity back for its own
- * subtree.
+ * It moved because the renderer owns the list of Astral token names a themed
+ * region rebinds, and a guard whose token list sits in a different package from
+ * the rebinding it defends against drifts the first time someone adds a token —
+ * leaving an escape hatch that restores most of what it claims to, which is worse
+ * than none because it still looks safe. It now also restores things this copy
+ * never did; see that file.
  */
 const CSS = `
-:root {
-  --astral-own-bg: var(--bg);
-  --astral-own-surface-1: var(--surface-1);
-  --astral-own-surface-2: var(--surface-2);
-  --astral-own-text-primary: var(--text-primary);
-  --astral-own-text-secondary: var(--text-secondary);
-  --astral-own-text-muted: var(--text-muted);
-  --astral-own-accent: var(--accent);
-  --astral-own-accent-bg: var(--accent-bg);
-  --astral-own-accent-text: var(--accent-text);
-  --astral-own-border-subtle: var(--border-subtle);
-  --astral-own-border-default: var(--border-default);
-  --astral-own-font-caption: var(--font-caption);
-  --astral-own-font-small: var(--font-small);
-  --astral-own-font-body: var(--font-body);
-}
-
-/* Astral speaking as Astral, wherever it is rendered — including inside a
-   themed region. Never put service content in here: the point of the class is
-   that what it wraps is the client's own statement. */
-.astral-chrome {
-  --bg: var(--astral-own-bg);
-  --surface-1: var(--astral-own-surface-1);
-  --surface-2: var(--astral-own-surface-2);
-  --text-primary: var(--astral-own-text-primary);
-  --text-secondary: var(--astral-own-text-secondary);
-  --text-muted: var(--astral-own-text-muted);
-  --accent: var(--astral-own-accent);
-  --accent-bg: var(--astral-own-accent-bg);
-  --accent-text: var(--astral-own-accent-text);
-  --border-subtle: var(--astral-own-border-subtle);
-  --border-default: var(--astral-own-border-default);
-  --font-caption: var(--astral-own-font-caption);
-  --font-small: var(--astral-own-font-small);
-  --font-body: var(--astral-own-font-body);
-  /* Mirrors index.css \`body\`. A service's display face must not end up on
-     Astral's own sentences. */
-  font-family: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  /* \`.uadp-theme-region\` sets \`color: var(--uadp-t-ink)\`, which would otherwise
-     inherit the service's ink into Astral's own sentences. */
-  color: var(--astral-own-text-primary);
-}
-
 /* --- Reduced motion, by app setting --------------------------------------
    The renderer's own sheet does this under \`prefers-reduced-motion\`. This block
    is the app switch, and it is deliberately the same shape: \`!important\` so it
@@ -193,6 +158,14 @@ const CSS = `
   transition-delay: 0ms !important;
 }
 .${ROOT_CLASS} { scroll-behavior: auto !important; }
+
+/* The themed-region half is now ALSO handled properly: \`ServiceThemedRegion\`
+   takes a \`reducedMotion\` prop that ORs into the resolver, so a region told about
+   the setting emits zeroed motion variables inline and never animates in the
+   first place. This block stays because that depends on the call site passing the
+   prop, and a region that forgot to must still be still. It is the same
+   belt-and-braces the renderer's own sheet applies to \`prefers-reduced-motion\`,
+   for the same reason: the user's setting is a veto, not an input. */
 .${ROOT_CLASS} .uadp-theme-region,
 .${ROOT_CLASS} .uadp-theme-region * {
   --uadp-t-duration: 0ms !important;
@@ -223,17 +196,33 @@ export function ensureRenderPrefStyles(): void {
 /** The stylesheet text, so a test can assert on it without a DOM. */
 export const RENDER_PREFS_CSS = CSS;
 
+/* ────────────────────────────────────────────────────────────────────
+ * Boot
+ * ──────────────────────────────────────────────────────────────────── */
+
 /**
- * Keep `<html>`'s class in step with the effective answer.
+ * Keep `<html>`'s class and the renderer's locale in step with what the user set.
  *
- * `createRoot` because this is module scope, not a component: the effect must
- * own itself and live as long as the document does.
+ * `createRoot` because this is module scope, not a component: the effects must own
+ * themselves and live as long as the document does.
+ *
+ * The locale effect re-injects on every language change rather than once at boot,
+ * because `rlocale()` is read inside JSX: a panel that is already on screen
+ * re-renders its dates and amounts in the new language instead of keeping the old
+ * ones until it is re-fetched.
  */
 if (typeof document !== 'undefined') {
   ensureRenderPrefStyles();
+  // `.astral-chrome` is used by app chrome that can render before any themed
+  // region mounts, so the escape hatch is injected at boot rather than waiting
+  // for the first region to bring it in.
+  ensureAstralChromeStyles();
   createRoot(() => {
     createEffect(() => {
       document.documentElement.classList.toggle(ROOT_CLASS, motionReduced());
+    });
+    createEffect(() => {
+      setRendererLocale(language());
     });
   });
 }

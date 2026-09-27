@@ -1,6 +1,7 @@
 import { Component, Show } from 'solid-js';
 import type { FieldConfig, UadpObject } from '@astral/uadp-core';
 import { evaluateExpression, resolveJsonPath } from '../lib/expression';
+import { rlocale } from '../lib/i18n';
 
 interface Props {
   field: FieldConfig;
@@ -28,7 +29,7 @@ function formatRelativeTime(ts: number): string {
 
 function formatAbsoluteDate(ts: number): string {
   const d = new Date(ts < 1e12 ? ts * 1000 : ts);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return d.toLocaleDateString(rlocale(), { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function formatDuration(seconds: number): string {
@@ -43,7 +44,7 @@ function formatDuration(seconds: number): string {
 function formatNumber(value: number): string {
   if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
-  return value.toLocaleString();
+  return value.toLocaleString(rlocale());
 }
 
 function formatMoney(value: unknown): string {
@@ -53,13 +54,15 @@ function formatMoney(value: unknown): string {
     const currency = money.currency as string;
     if (typeof amount === 'number' && currency) {
       try {
-        return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+        return new Intl.NumberFormat(rlocale(), { style: 'currency', currency }).format(amount);
       } catch {
         return `${amount} ${currency}`;
       }
     }
   }
-  if (typeof value === 'number') return value.toLocaleString();
+  // No declared currency: localise the number and stop there. Adding a symbol
+  // here would be Astral inventing a denomination the service never stated.
+  if (typeof value === 'number') return value.toLocaleString(rlocale());
   return String(value ?? '');
 }
 
@@ -95,7 +98,7 @@ function formatCurrency(value: unknown, format: string): string {
   if (typeof value === 'number') {
     const currencyCode = format.replace('currency_', '').toUpperCase();
     try {
-      return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(value);
+      return new Intl.NumberFormat(rlocale(), { style: 'currency', currency: currencyCode }).format(value);
     } catch {
       return `${value} ${currencyCode}`;
     }

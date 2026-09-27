@@ -23,6 +23,8 @@
  *     on a phone is not.
  */
 
+import { ensureAstralChromeStyles } from './chrome-tokens';
+
 const STYLE_ID = '__astral-service-theme';
 
 const CSS = `
@@ -271,6 +273,10 @@ const CSS = `
 /** Inject the themed-region stylesheet once per document. */
 export function ensureServiceThemeStyles(): void {
   if (typeof document === 'undefined') return;
+  // The escape hatch ships with the thing it defends against, so there is no
+  // load order in which a region exists and `.astral-chrome` is inert. Both are
+  // idempotent, so the second caller pays nothing.
+  ensureAstralChromeStyles();
   if (document.getElementById(STYLE_ID)) return;
   const el = document.createElement('style');
   el.id = STYLE_ID;

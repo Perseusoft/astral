@@ -55,6 +55,20 @@ export interface ServiceThemedRegionProps {
   density?: 'comfortable' | 'compact' | 'spacious';
   /** Force a colour scheme. Defaults to the host document's. */
   scheme?: 'light' | 'dark';
+  /**
+   * The app's own `reduce_motion` preference (`UserPreferences.reduce_motion`).
+   *
+   * ORed with `prefers-reduced-motion`, never ANDed: the OS asking for stillness
+   * is a stronger statement than a checkbox in one app, so this prop can only
+   * ever add reduction. Passing `false` — or nothing — does not re-animate a
+   * machine whose owner told it to stop.
+   *
+   * Without it the resolver only hears the media query, which meant Astral's own
+   * setting had to be imposed from outside with `!important` CSS while the
+   * resolver went on emitting motion it had been told not to. A resolver that
+   * disagrees with the rendered result is a resolver whose report is a lie.
+   */
+  reducedMotion?: boolean;
   /** The user's base type size in px. The service only picks the ratio. */
   baseFontPx?: number;
   /**
@@ -104,11 +118,13 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
 
   const [width, attachWidth] = createContainerWidth();
 
-  const [reduced, setReduced] = createSignal(prefersReducedMotion());
+  const [osReduced, setOsReduced] = createSignal(prefersReducedMotion());
+  /** OR, in one direction only: the OS wins, the app setting can only add. */
+  const reduced = () => osReduced() || props.reducedMotion === true;
   onMount(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(query.matches);
+    const update = () => setOsReduced(query.matches);
     query.addEventListener('change', update);
     update();
     onCleanup(() => query.removeEventListener('change', update));

@@ -1,5 +1,6 @@
 import { Component, Show, For } from 'solid-js';
 import type { AstralComponentProps } from '../index';
+import { rlocale } from '../lib/i18n';
 
 /**
  * Renderer for uadp:calendar_event — calendar events.
@@ -12,12 +13,12 @@ export const CalendarEventComponent: Component<AstralComponentProps> = (props) =
 
   const formatEventTime = (ts: number) => {
     const date = new Date(ts < 1e12 ? ts * 1000 : ts);
-    return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(rlocale(), { hour: '2-digit', minute: '2-digit' });
   };
 
   const formatEventDate = (ts: number) => {
     const date = new Date(ts < 1e12 ? ts * 1000 : ts);
-    return date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    return date.toLocaleDateString(rlocale(), { weekday: 'short', month: 'short', day: 'numeric' });
   };
 
   const isAllDay = () => !d().start_ts || !d().end_ts || ((d().end_ts as number) - (d().start_ts as number)) >= 86400;

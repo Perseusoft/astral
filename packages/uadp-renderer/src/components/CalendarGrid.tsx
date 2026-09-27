@@ -1,5 +1,6 @@
 import { Component, For, Show, createSignal, createMemo } from 'solid-js';
 import type { UadpObject } from '@astral/uadp-core';
+import { rlocale } from '../lib/i18n';
 
 interface Props {
   events: UadpObject[];
@@ -93,7 +94,7 @@ export const CalendarGrid: Component<Props> = (props) => {
 
   const formatEventTime = (ts: number) => {
     const d = new Date(ts < 1e12 ? ts * 1000 : ts);
-    return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString(rlocale(), { hour: '2-digit', minute: '2-digit' });
   };
 
   // Event colors for variety

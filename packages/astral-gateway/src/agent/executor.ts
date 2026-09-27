@@ -9,6 +9,7 @@ import {
 } from "./content-language.js";
 import { negotiateResponse } from "./content-language-flow.js";
 import { serviceLanguageInfo, type ServiceLanguageInfo } from "./service-languages.js";
+import { servicePublisher } from "./service-manifest.js";
 
 /** Actual search/data endpoints per service (from UADP manifests). */
 const SEARCH_ENDPOINTS: Record<string, string[]> = {
@@ -51,6 +52,25 @@ export interface ServiceResult {
    * negotiated (action drafts, the web-search fallback).
    */
   language?: ContentLanguageReport;
+  /**
+   * Who published this data: the UADP manifest's `provider` block, forwarded in
+   * whatever shape it was published in — a bare hostname string or
+   * `{ name, domain }`.
+   *
+   * Named `publisher` and not `provider` on purpose. The same JSON body carries
+   * `AgentResponse.provider`, which is the *LLM* that served the turn, and
+   * `ExecuteOptions.provider`, which pins the model for a translation call. Those
+   * are Astral's infrastructure; this is the organisation whose name the client
+   * prints in its own chrome, above their content. Collapsing the two names would
+   * eventually put "from Groq" over a bank statement.
+   *
+   * Absent when the service publishes nothing usable, with no placeholder
+   * substituted. The client then renders "Unidentified source" and refuses to
+   * paint that service's declared surface — which is the control working, not a
+   * gap to paper over. It is also absent on results that never came from a UADP
+   * manifest at all: action drafts and the web-search fallback.
+   */
+  publisher?: unknown;
 }
 
 /** Resolve the UADP bearer token. Fails closed in production when unset. */
@@ -280,6 +300,13 @@ export async function executeToolCall(
     : { languages: { default: "en", content: ["en"], negotiation: "accept_language" }, declared: false, elevated: false };
   const acceptLanguage = pref ? acceptLanguageHeader(pref, info.languages.content) : "";
 
+  // Who published this, from the same cached manifest. Read unconditionally —
+  // unlike the languages block, which is only needed when a preference travelled,
+  // attribution is needed on every fetch: a user with no language preference must
+  // not end up unable to see who a panel came from, and the service must not lose
+  // its right to paint over a setting that has nothing to do with it.
+  const publisher = await servicePublisher(base);
+
   const negotiate = async (payload: FetchedPayload): Promise<ServiceResult> => {
     const language = await negotiateResponse({
       serviceId,
@@ -291,7 +318,16 @@ export async function executeToolCall(
       ...(opts.provider ? { provider: opts.provider } : {}),
       elevatedAuthorized: opts.elevatedAuthorized?.has(serviceId) ?? false,
     });
-    return { serviceId, success: true, data: payload.data, language };
+    return {
+      serviceId,
+      success: true,
+      data: payload.data,
+      language,
+      // Spread so an unusable `provider` stays absent from the JSON rather than
+      // arriving as `publisher: null`, which a client would have to special-case
+      // and which reads like a value the service published.
+      ...(publisher !== undefined ? { publisher } : {}),
+    };
   };
 
   // Try each endpoint with each query variation
@@ -317,6 +353,11 @@ export async function executeToolCall(
       const contextualQuery = `${query} ${service.label ?? serviceId}`;
       const webRes = await executeWebSearch(contextualQuery);
       if (webRes.success && (webRes.data as any)?.items?.length > 0) {
+        // No `publisher`, deliberately, even though `serviceId` is a UADP
+        // service's: these items came off the open web, not out of that service's
+        // manifest, and attributing them to it would be a false claim about
+        // provenance — the precise claim the attribution header exists to make
+        // trustworthy.
         return {
           serviceId,
           success: true,

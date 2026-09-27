@@ -1,6 +1,6 @@
 import { Component, Show, createSignal } from 'solid-js';
 import type { UadpObject, ComponentConfig } from '@astral/uadp-core';
-import { rt } from '../lib/i18n';
+import { rlocale, rt } from '../lib/i18n';
 
 interface Props {
   data: UadpObject;
@@ -54,7 +54,7 @@ export const UnknownComponent: Component<Props> = (props) => {
       <div class="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
         <span class="break-all">ID: {props.data.id}</span>
         <span>
-          {new Date(props.data.ts).toLocaleString()}
+          {new Date(props.data.ts).toLocaleString(rlocale())}
         </span>
       </div>
 
