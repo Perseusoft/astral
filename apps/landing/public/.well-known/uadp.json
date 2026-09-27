@@ -80,20 +80,74 @@
   },
 
   "ai_hints": {
-    "hints_version": "1.0.0",
+    "hints_version": "1.1.0",
     "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, or how to download Astral — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
     "language": "en",
     "locale_notes": "All content is English copy from the landing page. Reply in the user's language, but quote labels, commands and paths verbatim.",
 
     "versioning": {
-      "hints_version": "1.0.0",
-      "last_updated": 1790380800,
-      "changelog": "Initial manifest: landing page content as five UADP types with ext.astral extensions."
+      "hints_version": "1.1.0",
+      "last_updated": 1790467200,
+      "changelog": "1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
     },
 
     "rendering": {
       "layout": "article_reader",
       "accent": "#FF7A3D",
+
+      "theme": {
+        "$comment": "Astral's visual identity in the closed vocabulary of UADP_Flexibility.md §17. Dark values are the landing's own: apps/landing/src/styles/global.css (--color-bg, --color-tangerine, --color-horizon) and its components (text-white body, text-gray-400 secondary, CTA text #0a0a14 on the tangerine gradient). The vocabulary carries no alpha, so the landing's translucent layers are flattened over #0a0a14 into opaque hex: bg-white/[0.02] cards -> #0f0f19, border-white/[0.06] hairlines -> #191922. The landing has no light scheme; light values are Astral's own light tokens from apps/desktop/src/index.css ([data-theme=light]), flattened the same way. accent_ink is #0a0a14 in both schemes because white on #D96A2F measures 3.47:1 and fails the text floor; and #D96A2F itself used AS TEXT on #f5f5f7 measures 3.19:1, which is exactly why ink roles are measured by the client and fills are not.",
+        "palette": {
+          "dark": {
+            "surface": "#0a0a14",
+            "surface_raised": "#0f0f19",
+            "ink": "#ffffff",
+            "ink_muted": "#9ca3af",
+            "accent": "#FF7A3D",
+            "accent_ink": "#0a0a14",
+            "accent_secondary": "#00C9DB",
+            "border": "#191922"
+          },
+          "light": {
+            "surface": "#f5f5f7",
+            "surface_raised": "#eeeef0",
+            "ink": "#202020",
+            "ink_muted": "#6e6e6f",
+            "accent": "#D96A2F",
+            "accent_ink": "#0a0a14",
+            "accent_secondary": "#0098A8",
+            "border": "#d8d8d9"
+          }
+        },
+        "typography": {
+          "$comment": "BaseLayout.astro loads Space Grotesk 300-700 and JetBrains Mono 400-500 from Google Fonts; global.css sets body weight 300, headings 700, code/pre in the mono face. Eyebrows are uppercase and numerals tabular per render_components.",
+          "body": { "provider": "google", "family": "Space Grotesk", "weights": [300, 700], "generic": "sans-serif" },
+          "display": { "provider": "google", "family": "Space Grotesk", "weights": [500, 700], "generic": "sans-serif" },
+          "mono": { "provider": "google", "family": "JetBrains Mono", "weights": [400, 500], "generic": "monospace" },
+          "scale": "default",
+          "body_weight": 300,
+          "display_weight": 700,
+          "display_tracking": "normal",
+          "label_case": "uppercase",
+          "figures": "tabular"
+        },
+        "shape": {
+          "$comment": "rounded-2xl cards and rounded-xl buttons; 1px white/6% hairlines; p-6 cards; stages use backdrop-blur with a translucent fill.",
+          "radius": "large",
+          "border": "hairline",
+          "spacing": "regular",
+          "elevation": "glass"
+        },
+        "motion": {
+          "$comment": "global.css .reveal: opacity + translateY with cubic-bezier(0.16, 1, 0.3, 1) over 0.8s, staggered 0.1s per sibling; cards lift on hover (-translate-y-1). The landing's infinite loops (logo float, glow pulse, connector beams) have no counterpart here on purpose: the vocabulary has no loop.",
+          "easing": "decelerate",
+          "duration": "long",
+          "entrance": "rise",
+          "stagger": "cascade",
+          "hover": "lift"
+        }
+      },
+
       "date_format": "absolute",
       "number_format": "full",
 
@@ -343,9 +397,9 @@
   "security_tier": "standard",
 
   "versioning": {
-    "hints_version": "1.0.0",
-    "last_updated": 1790380800,
-    "changelog": "Initial manifest."
+    "hints_version": "1.1.0",
+    "last_updated": 1790467200,
+    "changelog": "1.1.0: added ai_hints.rendering.theme."
   },
 
   "content_stats": {

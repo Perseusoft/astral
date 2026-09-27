@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ServiceThemeSchema } from './theme';
 
 // ---------------------------------------------------------------------------
 // Layout Types — canonical layout enum for UADP rendering
@@ -360,7 +361,12 @@ export type EmptyState = z.infer<typeof EmptyStateSchema>;
 export const PrescriptiveRenderingSchema = z.object({
   // Core layout (required)
   layout: LayoutTypeSchema,
+  // v2 shorthand: the accent for whichever scheme `theme.palette` does not
+  // declare. When both exist, `theme.palette.<scheme>.accent` wins.
   accent: z.string().optional(),
+  // Visual identity (#11) — palette per scheme, typography, shape, motion.
+  // Closed vocabulary; the client enforces THEME_FLOOR (see theme.ts, §17).
+  theme: ServiceThemeSchema.optional(),
   date_format: z.enum(['relative', 'absolute', 'smart']).optional(),
   number_format: z.enum(['full', 'compact']).optional(),
 
