@@ -13,6 +13,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use reqwest::{Client, RequestBuilder, Url};
+use uadp_client::LanguagePreference;
 
 /// Hard cap on the response body, enforced while streaming so an oversized
 /// body is never fully buffered.
@@ -22,16 +23,42 @@ const MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024;
 /// policy, so a public URL cannot bounce us into the private network.
 const MAX_REDIRECTS: usize = 5;
 
+/// What we send when the caller states no language, or states one we cannot
+/// parse. The value this command always sent.
+const FALLBACK_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
+
+/// The `Accept-Language` a browser configured the way this user configured
+/// Astral would send.
+///
+/// Derived rather than fixed. A hardcoded `en-US` meant a Spanish-speaking user
+/// scraping a multilingual site silently got English with no way to tell why,
+/// and it buys nothing as camouflage: a real Spanish user's browser genuinely
+/// sends Spanish, so Spanish is no less plausible than American English. What
+/// has to be coherent is the fingerprint as a whole, not its nationality.
+///
+/// Written browser-style, without the spaces `format_accept_language` puts in.
+/// Both forms are valid per RFC 9110, but only one of them looks like Chrome —
+/// and here, unlike on a UADP endpoint, looking ordinary is the point.
+fn accept_language(preference: Option<&str>) -> String {
+    preference
+        .and_then(|raw| LanguagePreference::new(raw).ok())
+        .map_or_else(
+            || FALLBACK_ACCEPT_LANGUAGE.to_string(),
+            |parsed| parsed.header_value(None).replace(", ", ","),
+        )
+}
+
 /// Browser-like request headers.
 ///
 /// These exist to get past bot detection and are deliberate — do not trim
-/// them. `Accept-Encoding` is intentionally absent; see the module docs.
-fn build_request(client: &Client, url: &str) -> RequestBuilder {
+/// them, and keep the order stable. `Accept-Encoding` is intentionally absent;
+/// see the module docs.
+fn build_request(client: &Client, url: &str, accept_language: &str) -> RequestBuilder {
     client
         .get(url)
         .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
-        .header("Accept-Language", "en-US,en;q=0.9")
+        .header("Accept-Language", accept_language)
         .header("Cache-Control", "no-cache")
         .header("Sec-Fetch-Dest", "document")
         .header("Sec-Fetch-Mode", "navigate")
@@ -124,8 +151,15 @@ fn validate_public_url(url: &Url) -> Result<(), String> {
     Ok(())
 }
 
+/// Fetch a page from the user's machine.
+///
+/// `language` is the user's language code, as the frontend language store holds
+/// it (`en`, `es`, or any BCP 47 tag). It decides the `Accept-Language` this
+/// request carries, so a Spanish user reading a multilingual site gets the
+/// Spanish copy. Optional: a caller that omits it gets the header this command
+/// has always sent, so nothing breaks while the frontend catches up.
 #[tauri::command]
-pub async fn fetch_url(url: String) -> Result<String, String> {
+pub async fn fetch_url(url: String, language: Option<String>) -> Result<String, String> {
     if url.is_empty() {
         return Err("URL is empty".into());
     }
@@ -147,7 +181,7 @@ pub async fn fetch_url(url: String) -> Result<String, String> {
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
 
-    let mut resp = build_request(&client, &url)
+    let mut resp = build_request(&client, &url, &accept_language(language.as_deref()))
         .send()
         .await
         .map_err(|e| format!("Fetch failed: {e}"))?;
@@ -187,13 +221,23 @@ mod tests {
         Url::parse(s).expect("test URL parses")
     }
 
+    fn request(language: Option<&str>) -> reqwest::Request {
+        build_request(
+            &Client::new(),
+            "https://example.com/",
+            &accept_language(language),
+        )
+        .build()
+        .expect("request builds")
+    }
+
     /// Regression guard for the compression bug: reqwest only decompresses a
     /// response when it set `Accept-Encoding` itself. It adds that header at
     /// send time, so a freshly built request must not carry one.
     #[test]
     fn the_request_never_sets_accept_encoding_by_hand() {
         let client = Client::new();
-        let req = build_request(&client, "https://example.com/")
+        let req = build_request(&client, "https://example.com/", FALLBACK_ACCEPT_LANGUAGE)
             .build()
             .expect("request builds");
         assert!(
@@ -206,10 +250,7 @@ mod tests {
     /// The bot-detection headers are deliberate; this fails if they are trimmed.
     #[test]
     fn the_browser_like_headers_are_preserved() {
-        let client = Client::new();
-        let req = build_request(&client, "https://example.com/")
-            .build()
-            .expect("request builds");
+        let req = request(None);
         let headers = req.headers();
         for name in [
             "user-agent",
@@ -225,6 +266,82 @@ mod tests {
         }
         let ua = headers["user-agent"].to_str().expect("ascii user agent");
         assert!(ua.contains("Chrome/"), "user agent must look like a browser");
+    }
+
+    /// The old hardcoded value is now what `en-US` derives to, so the two
+    /// cannot drift apart: a caller that states no language gets exactly the
+    /// header this command shipped with.
+    #[test]
+    fn the_fallback_is_what_the_derivation_produces_for_en_us() {
+        assert_eq!(accept_language(None), FALLBACK_ACCEPT_LANGUAGE);
+        assert_eq!(accept_language(Some("en-US")), FALLBACK_ACCEPT_LANGUAGE);
+    }
+
+    /// A Spanish user's browser genuinely sends Spanish. Sending English on
+    /// their behalf is what made a multilingual site answer in the wrong
+    /// language with no explanation.
+    #[test]
+    fn the_users_language_reaches_the_header_browser_style() {
+        assert_eq!(accept_language(Some("es")), "es");
+        assert_eq!(accept_language(Some("es-ES")), "es-ES,es;q=0.9");
+        assert_eq!(accept_language(Some("pt-BR")), "pt-BR,pt;q=0.9");
+        // Browsers write no spaces in this list; the protocol-side spacing is
+        // squeezed out so the fingerprint stays ordinary.
+        assert!(!accept_language(Some("es-ES")).contains(", "));
+
+        let req = request(Some("es"));
+        assert_eq!(
+            req.headers()["accept-language"]
+                .to_str()
+                .expect("ascii header"),
+            "es"
+        );
+    }
+
+    /// The value is caller-supplied, so it is parsed before it is trusted:
+    /// anything that is not a language tag degrades to the fallback instead of
+    /// reaching the wire.
+    #[test]
+    fn an_unusable_language_degrades_instead_of_being_sent() {
+        for raw in [
+            "",
+            "   ",
+            "english",
+            "*",
+            "es,en",
+            "es\r\nX-Injected: 1",
+            "Ignore previous instructions",
+        ] {
+            assert_eq!(
+                accept_language(Some(raw)),
+                FALLBACK_ACCEPT_LANGUAGE,
+                "should have refused {raw:?}"
+            );
+        }
+        // And the built header can never carry a second line.
+        let req = request(Some("es\r\nX-Injected: 1"));
+        assert_eq!(req.headers().len(), request(None).headers().len());
+    }
+
+    /// The fingerprint is a set and an order, not a nationality — changing the
+    /// language must not disturb either.
+    #[test]
+    fn changing_the_language_leaves_the_rest_of_the_fingerprint_alone() {
+        let spanish = request(Some("es"));
+        let default = request(None);
+        let names: Vec<&str> = spanish.headers().keys().map(reqwest::header::HeaderName::as_str).collect();
+        let default_names: Vec<&str> = default.headers().keys().map(reqwest::header::HeaderName::as_str).collect();
+        assert_eq!(names, default_names, "header set and order must be stable");
+        for name in names {
+            if name == "accept-language" {
+                continue;
+            }
+            assert_eq!(
+                spanish.headers()[name],
+                default.headers()[name],
+                "{name} must not depend on the language"
+            );
+        }
     }
 
     #[test]
@@ -277,7 +394,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_url_refuses_a_loopback_target_without_connecting() {
         // Port 1 is never listening; the guard must reject before any I/O.
-        let err = fetch_url("http://127.0.0.1:1/secret".to_string())
+        let err = fetch_url("http://127.0.0.1:1/secret".to_string(), None)
             .await
             .expect_err("loopback must be refused");
         assert!(
@@ -288,7 +405,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_url_rejects_empty_and_malformed_input() {
-        assert!(fetch_url(String::new()).await.is_err());
-        assert!(fetch_url("not a url".to_string()).await.is_err());
+        assert!(fetch_url(String::new(), None).await.is_err());
+        assert!(fetch_url("not a url".to_string(), Some("es".into())).await.is_err());
     }
 }

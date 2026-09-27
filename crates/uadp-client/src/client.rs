@@ -87,10 +87,17 @@ impl UadpResponse {
 
 /// Attach the user's content-language preference to a content request.
 ///
-/// Separate function so a test can inspect the built request, and so the one
-/// place that writes this header is obvious. With no preference the request is
-/// returned untouched — the pre-negotiation behaviour, byte for byte.
-fn with_accept_language(
+/// Public because this crate is not the only Rust caller that talks to UADP
+/// endpoints: `apps/desktop/src-tauri`'s agent loop hand-rolls its own reqwest
+/// calls, and both paths must write this header the same way. One definition,
+/// every caller.
+///
+/// Only for **content** requests. A manifest is a contract, not content, and is
+/// never negotiated (§19.4) — see `ManifestCache::manifest_request`.
+///
+/// With no preference the request is returned untouched: the pre-negotiation
+/// behaviour, byte for byte.
+pub fn with_accept_language(
     request: reqwest::RequestBuilder,
     preference: Option<&LanguagePreference>,
     declared: Option<&[LangTag]>,
