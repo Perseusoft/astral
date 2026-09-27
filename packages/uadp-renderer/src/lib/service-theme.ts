@@ -54,7 +54,7 @@ import {
 } from './astral-theme';
 import { MONO_STACK } from './astral-styles';
 import { resolveFontFace } from './service-fonts';
-import type { AttributionProof } from './service-attribution';
+import { isAttributionProof, type AttributionProof } from './service-attribution';
 
 // ---------------------------------------------------------------------------
 // Client floor — where Astral is stricter than THEME_FLOOR allows it to be
@@ -120,6 +120,10 @@ export interface ServiceThemeOptions {
    * Proof that the provider's name and domain are on screen in Astral's chrome,
    * outside this region. Without it no surface is painted — see
    * `service-attribution.ts` for why that is a hard precondition.
+   *
+   * Typed as a proof, but not trusted for being typed as one: the resolver runs
+   * `isAttributionProof` on whatever arrives. A value that only looks like a
+   * proof refuses the surface exactly as `null` does.
    */
   attribution?: AttributionProof | null;
   /** The user's taste setting. Defaults to `full`; the floor applies at every level. */
@@ -323,8 +327,11 @@ export function resolveServiceTheme(
     surfaceRefusedBecause = 'level_off';
   } else if (!declared?.surface) {
     surfaceRefusedBecause = 'not_declared';
-  } else if (!options.attribution) {
-    // The whole point. No name and domain in Astral's chrome, no surface.
+  } else if (!isAttributionProof(options.attribution)) {
+    // The whole point. No name and domain in Astral's chrome, no surface — and
+    // the check is by minted identity, not by type, so a look-alike that the
+    // compiler never saw (an `as` cast, a cached object revived from JSON) lands
+    // here too instead of quietly earning a surface.
     surfaceRefusedBecause = 'no_attribution';
   } else {
     surfacePainted = true;

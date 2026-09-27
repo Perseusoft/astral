@@ -228,7 +228,7 @@ export type {
 export { SERVICE_THEME_CSS, ensureServiceThemeStyles } from './lib/service-theme-styles';
 export { normalizeDomain, providerIdentity } from './lib/provider-identity';
 export type { ProviderIdentity } from './lib/provider-identity';
-export { attributedTo, attributionRendered } from './lib/service-attribution';
+export { attributedTo, attributionRendered, isAttributionProof } from './lib/service-attribution';
 export type { AttributionProof } from './lib/service-attribution';
 export { BUNDLED_STACKS, DEFAULT_BODY_STACK, bundledFamilies, resolveFontFace } from './lib/service-fonts';
 export type { ResolvedFontFace } from './lib/service-fonts';

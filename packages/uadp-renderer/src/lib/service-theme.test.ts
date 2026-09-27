@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { THEME_FLOOR } from '@astral/uadp-core';
 import { contrastRatioHex, ensureContrast, fadeToward } from './astral-theme';
 import { normalizeDomain, providerIdentity } from './provider-identity';
-import { attributionRendered, type AttributionProof } from './service-attribution';
+import {
+  attributedTo,
+  attributionRendered,
+  isAttributionProof,
+  type AttributionProof,
+} from './service-attribution';
 import { bundledFamilies, resolveFontFace } from './service-fonts';
 import { SERVICE_THEME_CSS } from './service-theme-styles';
 import { CLIENT_THEME_FLOOR, resolveServiceTheme, staggerIndexStyle } from './service-theme';
@@ -106,6 +111,69 @@ describe('attribution proof', () => {
   it('refuses when there is no identity to attribute to', () => {
     expect(attributionRendered(null, 'anything at all')).toBeNull();
   });
+
+  /**
+   * The compile-time brand is a symbol, so `tsc` refuses a hand-made proof — but
+   * types are erased, and these are the four ways a plain object reaches the
+   * resolver anyway: an `as` cast written under deadline, a spread that copies
+   * the symbol key along with everything else, a panel cached through JSON, and
+   * a reactive wrapper that hands back a proxy instead of the object. All four
+   * must be refusals at *runtime*, or the guarantee is only ever as good as the
+   * next refactor's visibility.
+   */
+  describe('cannot be forged at runtime, not merely at compile time', () => {
+    const identity = { name: 'PerseuSoft', domain: 'astral.perseusoft.tech' };
+    const real = attributionRendered(identity, 'PerseuSoft astral.perseusoft.tech')!;
+
+    /** Every shape that is not a minted proof, however convincing. */
+    const impostors: Array<[string, unknown]> = [
+      ['a structurally identical literal', { name: 'PerseuSoft', domain: 'astral.perseusoft.tech' }],
+      ['a spread copy of a real proof', { ...real }],
+      ['a spread copy with the identity swapped', { ...real, domain: 'evil.example' }],
+      ['a JSON round trip of a real proof', JSON.parse(JSON.stringify(real))],
+      ['a Proxy wrapping a real proof', new Proxy(real, {})],
+      ['an object with a same-described symbol key', {
+        [Symbol('uadp.attribution.rendered')]: true,
+        name: 'PerseuSoft',
+        domain: 'astral.perseusoft.tech',
+      }],
+      ['true', true],
+      ['a string', 'PerseuSoft astral.perseusoft.tech'],
+      ['null', null],
+      ['undefined', undefined],
+    ];
+
+    it('accepts the proof it minted', () => {
+      expect(isAttributionProof(real)).toBe(true);
+      expect(attributedTo(real)).toEqual(identity);
+    });
+
+    it.each(impostors)('refuses %s', (_label, impostor) => {
+      expect(isAttributionProof(impostor)).toBe(false);
+      expect(attributedTo(impostor)).toBeNull();
+    });
+
+    it.each(impostors)('paints no surface for %s', (_label, impostor) => {
+      const resolved = resolveServiceTheme(ASTRAL_THEME, {
+        ...DARK,
+        // The cast is the point: this is exactly what a careless caller writes,
+        // and the resolver has to survive it without the type checker's help.
+        attribution: impostor as AttributionProof | null,
+      });
+      expect(resolved.report.surfacePainted).toBe(false);
+      expect(resolved.report.surfaceRefusedBecause).toBe('no_attribution');
+      expect(resolved.vars['--bg']).toBeUndefined();
+      expect(resolved.vars['--uadp-t-surface']).toBe('var(--bg)');
+    });
+
+    it('cannot have its identity swapped after it was minted', () => {
+      // Frozen, so the set never vouches for a name other than the one shown.
+      expect(() => {
+        (real as { domain: string }).domain = 'evil.example';
+      }).toThrow();
+      expect(attributedTo(real)).toEqual(identity);
+    });
+  });
 });
 
 describe('surface painting is conditional on attribution', () => {
@@ -204,11 +272,47 @@ describe('colour safety', () => {
   });
 
   it('leaves an accent alone as a fill while stepping it as text', () => {
-    const resolved = resolveServiceTheme(ASTRAL_THEME, { ...LIGHT, attribution: provenProof() });
+    // #D96A2F on #f5f5f7 measures 3.19:1 — it is what this very manifest
+    // declared for `light` until the palette was corrected, kept here as the
+    // fixture precisely because a real service shipped it.
+    const theme = { palette: { light: { surface: '#f5f5f7', ink: '#202020', accent: '#D96A2F' } } };
+    const resolved = resolveServiceTheme(theme, { ...LIGHT, attribution: provenProof() });
     expect(resolved.vars['--uadp-t-accent']).toBe('#D96A2F');
-    // #D96A2F as text on #f5f5f7 measures 3.19:1, so it must have moved.
     expect(resolved.vars['--uadp-t-accent-text']).not.toBe('#D96A2F');
     expect(resolved.report.contrastOverrides).toContain('accent_as_text');
+    expect(
+      contrastRatioHex(resolved.vars['--uadp-t-accent-text'], '#f5f5f7'),
+    ).toBeGreaterThanOrEqual(CLIENT_THEME_FLOOR.text);
+  });
+
+  it('needs no override for the reference manifest, in either scheme', () => {
+    // The regression guard for Astral's own palette. A declared value that only
+    // passes because the client steps it is a value the reference service is
+    // teaching every other service to ship, and a service the client cannot
+    // correct — a website, a print stylesheet, a screenshot — ships it broken.
+    // Dark passed from the start; light did not, and nothing failed when it did.
+    for (const scheme of [DARK, LIGHT] as const) {
+      const resolved = resolveServiceTheme(ASTRAL_THEME, {
+        ...scheme,
+        attribution: provenProof(),
+      });
+      expect(resolved.report.valid).toBe(true);
+      expect(resolved.report.surfacePainted).toBe(true);
+      expect(resolved.report.contrastOverrides, `${scheme.scheme} overrides`).toEqual([]);
+      // Nothing was stepped, so every ink role is still exactly as declared.
+      const surface = resolved.vars['--uadp-t-surface'];
+      expect(resolved.vars['--uadp-t-accent-text']).toBe(resolved.vars['--uadp-t-accent']);
+      for (const role of ['--uadp-t-ink', '--uadp-t-ink-muted', '--uadp-t-accent-text']) {
+        expect(
+          contrastRatioHex(resolved.vars[role], surface),
+          `${role} on ${surface}`,
+        ).toBeGreaterThanOrEqual(CLIENT_THEME_FLOOR.text);
+      }
+      expect(
+        contrastRatioHex(resolved.vars['--uadp-t-accent-ink'], resolved.vars['--uadp-t-accent']),
+        `accent_ink on accent (${scheme.scheme})`,
+      ).toBeGreaterThanOrEqual(CLIENT_THEME_FLOOR.text);
+    }
   });
 
   it('replaces a border the service made invisible against its own surface', () => {
