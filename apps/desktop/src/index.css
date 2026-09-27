@@ -103,20 +103,55 @@
   --text-secondary: rgba(0,0,0,0.55);
   --text-muted: rgba(0,0,0,0.35);
   --text-ghost: rgba(0,0,0,0.18);
-  --accent: #D96A2F;
-  --accent-bg: rgba(255,122,61,0.10);
-  --accent-text: #C05820;
-  --amber: #D9952E;
-  --tangerine: #D96A2F;
-  --horizon: #0098A8;
-  --green: #0D8A5E;
-  --red: #D43030;
+  /* Light-mode chroma, measured rather than eyeballed.
+     ------------------------------------------------------------------
+     Every value below was derived by holding the original hue and
+     saturation and moving lightness only until the pairing it actually
+     appears in clears its WCAG 2.1 floor against this theme's own
+     backgrounds. The previous set was picked by eye from the dark
+     palette and measured 2.33:1–4.14:1 — below AA nearly everywhere,
+     including `--accent-text`, a token that exists only to be text.
+     `styles/theme-contrast.test.ts` re-measures all of it from this
+     file, so the next drift fails a test instead of shipping.
+
+     Two roles, two floors, and they are not interchangeable:
+
+     TEXT (4.5:1) — solved against the theme's most demanding surface,
+     `--surface-2` over `--bg` (#e6e6e8), rather than against `--bg`
+     alone, so every raised surface has margin to spare. Measuring the
+     raised surfaces is the part that mattered: `--red` cleared 4.52:1
+     on `--bg`, which is why it looked fine, while failing at 4.24:1 on
+     `--surface-1` — the cart row and panel bodies where both of its
+     consumers actually live.
+
+     FILL/GRAPHIC (3:1) — `--accent`, `--amber` and `--tangerine` are
+     fills, focus rings, orbs and waveform bars. They cannot also be
+     text: `astral-ui`'s primary Button paints `#0a0a14` ink on a
+     `linear-gradient(--accent, --amber)`, which requires these to stay
+     light (luminance >= 0.19), while reading as text on #f5f5f7
+     requires luminance <= 0.14. No single value satisfies both, so
+     these stop just short of where that ink would break and text uses
+     belong on `--accent-text`. See the test for the full pairing table. */
+  --accent: #C45B24;
+  --accent-bg: rgba(196,91,36,0.10);
+  --accent-text: #A54C1C;
+  --amber: #A46F1E;
+  --tangerine: #C45B24;
+  --horizon: #00707C;
+  --green: #0B744F;
+  --red: #C32828;
   --shadow-panel: 0 8px 32px rgba(0,0,0,0.12);
   --shadow-cart: -8px 0 32px rgba(0,0,0,0.1);
   --input-bg-focused: rgba(0,0,0,0.06);
   --input-bg-hover: rgba(0,0,0,0.04);
   --input-bg-rest: rgba(0,0,0,0.02);
-  --input-border-focused: rgba(217,106,47,0.4);
+  /* Tracks --accent's rgb so the focus tint stays the same hue as the
+     ring. At 0.4 alpha it composites to 1.71:1 against --bg and cannot
+     reach the 3:1 that WCAG 1.4.11 wants of a focus indicator at any
+     hue — raising the alpha is a design decision, and the primary focus
+     affordance on buttons is `outline: 2px solid var(--accent)` (3.96:1),
+     which does pass. Left as a known gap rather than silently redesigned. */
+  --input-border-focused: rgba(196,91,36,0.4);
   --input-border-default: rgba(0,0,0,0.12);
   --input-border-rest: rgba(0,0,0,0.08);
   --c-edge-hover: rgba(0,0,0,0.18);
@@ -238,8 +273,10 @@ code, pre, kbd, samp {
 }
 .agentic-article-body h2 { font-size: 16px; }
 .agentic-article-body h3 { font-size: 14px; }
+/* Body-copy links are text, so they take the text token. --accent is the
+   fill/ring orange and only clears 3:1 in light mode by design. */
 .agentic-article-body a {
-  color: var(--accent, #FFB84D);
+  color: var(--accent-text, #FFB84D);
   text-decoration: none;
 }
 .agentic-article-body a:hover {
@@ -603,8 +640,11 @@ button:focus-visible {
 button:not(.icon-btn) {
   transition: color 150ms ease, background 150ms ease;
 }
+/* A hovered button's label is text at body size, so it needs the 4.5:1
+   token, not the 3:1 fill orange. (.icon-btn above is exempt: its
+   --accent is painting a glyph, which is a graphic at 3:1.) */
 button:not(.icon-btn):hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Scrollbar */
