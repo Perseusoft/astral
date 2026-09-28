@@ -187,18 +187,6 @@ struct UadpServiceEntry {
     /// Crosses IPC as `i18n`, absent when the manifest carries no overlay.
     #[serde(default)]
     i18n: Option<serde_json::Value>,
-    /// `languages.content` (§19.3) as the manifest published it, forwarded
-    /// untouched for the renderer to mark which pages exist in which language.
-    ///
-    /// Deliberately **not** the same value as [`Self::languages`] above, which
-    /// is the same list after `uadp-client` has validated it and after §19.11
-    /// has thrown away a block that does not hold together. That filtering
-    /// exists to decide what *this* client will ask a service for, and it is
-    /// fail-closed on purpose. This field answers a different question — what
-    /// the service says about itself — and the answer belongs to the service.
-    /// `LangTagSchema` in `uadp-core` is what judges the tags on arrival.
-    #[serde(default)]
-    content_languages: Option<serde_json::Value>,
     // ── UADP v2.1 autodiscovery fields ──
     /// Content categories available (e.g. ["tech", "sports", "science"])
     content_taxonomy: Vec<String>,
@@ -700,7 +688,6 @@ impl AstralMind {
         // absent when the manifest said nothing — the menu is built from them.
         let navigation = Self::manifest_block(manifest, "navigation");
         let i18n = Self::manifest_block(manifest, "i18n");
-        let content_languages = Self::manifest_content_languages(manifest);
 
         // Build hints
         let ai_hints = manifest.get("ai_hints").cloned().unwrap_or_default();
@@ -852,7 +839,6 @@ impl AstralMind {
             publisher,
             navigation,
             i18n,
-            content_languages,
             keywords,
             source,
             search,
@@ -1338,33 +1324,23 @@ impl AstralMind {
     ///
     /// An absent key and an explicit `null` both give `None`, which the payload
     /// builder turns into no key at all. An empty object the service actually
-    /// published is forwarded as it came: "declares a map with nothing on it"
-    /// and "says nothing about a map" are different statements, the client
-    /// reads both, and substituting either for the other is exactly the
-    /// invention this function exists not to make.
+    /// published is forwarded as it came.
+    ///
+    /// That last rule differs from [`Self::manifest_publisher`], which drops an
+    /// empty `provider`, and the difference is not an oversight — do not
+    /// "fix" it. The two keys answer different questions, so an empty value
+    /// means different things. For `provider`, `{}` and absent both mean "no
+    /// usable identity": the renderer says "unidentified source" and refuses
+    /// the surface either way, so dropping `{}` costs nothing and keeps one
+    /// path. For `navigation`, `{}` means "I have nowhere else to go" while
+    /// absent means "I said nothing about where I live" — the client hides the
+    /// menu confidently on the first and falls back to the `links` riding on
+    /// objects on the second. Collapsing them would make a service that
+    /// deliberately declared no destinations look like a pre-§18 service, and
+    /// the user would get slug-labelled links the publisher never offered.
     fn manifest_block(manifest: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
         match manifest.get(key) {
             Some(block @ serde_json::Value::Object(_)) => Some(block.clone()),
-            _ => None,
-        }
-    }
-
-    /// `languages.content` (§19.3) as the manifest published it.
-    ///
-    /// The container the protocol puts here is an array, and that is the whole
-    /// check: a `languages` that is not an object, or a `content` that is not
-    /// an array, carries nothing this key can mean. The tags themselves are not
-    /// parsed — `LangTagSchema` in `uadp-core` judges them on arrival.
-    ///
-    /// Deliberately **not** derived from [`UadpServiceEntry::languages`], which
-    /// is this same list after validation and after §19.11 has discarded a
-    /// block that does not hold together. That filter decides what Astral will
-    /// ask a service for and is fail-closed on purpose; this value answers the
-    /// different question of what the service says about itself, and that
-    /// answer is the service's to give.
-    fn manifest_content_languages(manifest: &serde_json::Value) -> Option<serde_json::Value> {
-        match manifest.get("languages")?.get("content") {
-            Some(list @ serde_json::Value::Array(_)) => Some(list.clone()),
             _ => None,
         }
     }
@@ -1418,8 +1394,25 @@ impl AstralMind {
         if let Some(i18n) = svc.i18n.as_ref() {
             payload["i18n"] = i18n.clone();
         }
-        if let Some(content_languages) = svc.content_languages.as_ref() {
-            payload["content_languages"] = content_languages.clone();
+        // `content_languages` is the **validated** list — `languages.content`
+        // after `uadp-client` has parsed the tags and after §19.11 has thrown
+        // out a block that does not hold together — and not the raw array the
+        // manifest carried.
+        //
+        // It has to be, because of what the client does with it: the menu marks
+        // a node "only available in English" from this list. Forwarding a block
+        // Astral itself judged incoherent would have the menu make a promise
+        // out of data Astral refuses to act on — it could mark a page available
+        // in Spanish while the fetch layer, reading the same block through
+        // §19.11, never puts Spanish in `Accept-Language`. The user presses it,
+        // gets English, and nothing explains why. One field, one meaning: what
+        // reaches the renderer is what Astral will ask for.
+        //
+        // Empty means the manifest declared nothing usable, and that is an
+        // absent key — the client then falls back to the negotiation report,
+        // which is the only other honest source (see `contentLanguagesFromReport`).
+        if !svc.languages.is_empty() {
+            payload["content_languages"] = serde_json::json!(svc.languages);
         }
         payload
     }
@@ -3023,8 +3016,10 @@ mod discovery_tests {
             "Banca agéntica"
         );
 
-        // `languages.content`, under the name both transports send.
+        // `languages.content` after validation, under the name both
+        // transports send — and equal to what the fetch layer will ask for.
         assert_eq!(payload["content_languages"], serde_json::json!(["en", "es-ES"]));
+        assert_eq!(payload["content_languages"], serde_json::json!(entry.languages));
         assert!(
             payload.get("languages").is_none(),
             "`content_languages` is the agreed name; a second one is a second thing to disagree about"
@@ -3049,7 +3044,7 @@ mod discovery_tests {
             let entry = entry_with_blocks(&blocks);
             assert!(entry.navigation.is_none(), "should hold nothing: {blocks}");
             assert!(entry.i18n.is_none(), "should hold nothing: {blocks}");
-            assert!(entry.content_languages.is_none(), "should hold nothing: {blocks}");
+            assert!(entry.languages.is_empty(), "should hold nothing: {blocks}");
 
             let payload = emitted(&entry);
             for key in ["navigation", "i18n", "content_languages"] {
@@ -3110,12 +3105,14 @@ mod discovery_tests {
             }
         }
 
-        // `languages.content` is a list — and the refusal is about the
-        // container, never about the tags inside it.
+        // `languages` is judged by `uadp-client`'s own rules, and anything it
+        // refuses leaves no key behind (§19.11).
         for wrong in [
             serde_json::json!("en"),
             serde_json::json!({ "0": "en" }),
             serde_json::json!(7),
+            serde_json::json!([]),
+            serde_json::json!(["not a language tag"]),
         ] {
             let entry = entry_with_blocks(&serde_json::json!({
                 "languages": { "default": "en", "content": wrong, "negotiation": "accept_language" },
@@ -3140,27 +3137,63 @@ mod discovery_tests {
         let entry = entry_with_blocks(&serde_json::json!({
             "navigation": {},
             "i18n": {},
-            "languages": { "default": "en", "content": [], "negotiation": "accept_language" },
         }));
         let payload = emitted(&entry);
         assert_eq!(payload["navigation"], serde_json::json!({}));
         assert_eq!(payload["i18n"], serde_json::json!({}));
-        assert_eq!(payload["content_languages"], serde_json::json!([]));
+    }
+
+    /// The empty case for `publisher` goes the other way, and that asymmetry is
+    /// the semantics showing through rather than an inconsistency to iron out:
+    /// an empty `provider` identifies nobody, which is what an absent one
+    /// already means, while an empty `navigation` is a service saying it has
+    /// nowhere else to go — a different answer from saying nothing.
+    #[test]
+    fn an_empty_publisher_still_drops_because_it_answers_a_different_question() {
+        let entry = entry_with_blocks(&serde_json::json!({ "provider": {}, "navigation": {} }));
+        let payload = emitted(&entry);
+        assert!(payload.get("publisher").is_none());
+        assert_eq!(payload["navigation"], serde_json::json!({}));
     }
 
     /// §19.11 makes Astral refuse to *ask* out of a `languages` block that does
-    /// not hold together — `entry.languages` stays empty and the service is
-    /// treated as declaring nothing. That is a fail-closed rule about this
-    /// client's own requests. It is not permission to edit the service's words
-    /// on their way to a renderer that validates them itself.
+    /// not hold together, and the wire must agree with that refusal. The menu
+    /// marks nodes "only in English" from `content_languages`; if Astral
+    /// forwarded a block it will not act on, the menu could mark a page
+    /// available in Spanish that the fetch layer will never request in Spanish,
+    /// and the user would press it and get English with no explanation.
     #[test]
-    fn a_languages_block_this_client_refuses_still_forwards_what_the_service_said() {
+    fn a_languages_block_this_client_refuses_reaches_the_wire_as_nothing() {
         let entry = entry_with_blocks(&serde_json::json!({
+            // `default` is not in `content` — the block contradicts itself.
             "languages": { "default": "es", "content": ["en"], "negotiation": "accept_language" },
         }));
-        assert!(entry.languages.is_empty(), "the fail-closed half still refuses it");
+        assert!(entry.languages.is_empty(), "the fail-closed half refuses it");
         assert!(entry.declared_languages().is_none());
-        assert_eq!(emitted(&entry)["content_languages"], serde_json::json!(["en"]));
+        assert!(
+            emitted(&entry).get("content_languages").is_none(),
+            "the wire must not promise what the fetch layer will not ask for"
+        );
+    }
+
+    /// The positive half of the same rule: what the renderer is told is exactly
+    /// the list `declared_languages` hands the fetch layer. One fact, one
+    /// value, no way for the menu and the request to disagree.
+    #[test]
+    fn what_the_wire_promises_is_what_the_fetch_layer_will_ask_for() {
+        let entry = entry_with_blocks(&serde_json::json!({
+            "languages": { "default": "en", "content": ["en", "es-ES"], "negotiation": "accept_language" },
+        }));
+        let asked_for: Vec<String> = entry
+            .declared_languages()
+            .expect("tags are declared")
+            .iter()
+            .map(|tag| tag.as_str().to_string())
+            .collect();
+        assert_eq!(
+            emitted(&entry)["content_languages"],
+            serde_json::json!(asked_for)
+        );
     }
 
     /// Same reasoning as `languages` and `publisher`: a registry file written
@@ -3175,14 +3208,13 @@ mod discovery_tests {
         }));
         let mut json = serde_json::to_value(&entry).expect("entry serializes");
         let object = json.as_object_mut().expect("object");
-        for key in ["navigation", "i18n", "content_languages"] {
+        for key in ["navigation", "i18n"] {
             object.remove(key);
         }
         let restored: UadpServiceEntry =
             serde_json::from_value(json).expect("an older entry still loads");
         assert!(restored.navigation.is_none());
         assert!(restored.i18n.is_none());
-        assert!(restored.content_languages.is_none());
         assert_eq!(restored.id, "svc");
     }
 
