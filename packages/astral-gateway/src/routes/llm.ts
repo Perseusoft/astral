@@ -18,6 +18,7 @@
 
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
+import { providerCatalog } from "../llm/model-catalog.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
 import { quotaGuard } from "../middleware/quota.js";
 import { clampMaxTokens } from "../metering/meter.js";
@@ -121,4 +122,26 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
     enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
     await validateSignature(h);
     return getProviders();
-  });
+  })
+
+  // ─── Model catalogue for the BYOK picker ──────────────────────────────
+  // The settings panel used to fetch openrouter.ai directly from the webview,
+  // which told OpenRouter that this user opened this menu — from their own IP,
+  // whether or not they have an account there — and depended on someone else's
+  // CORS policy staying permissive. The gateway asks once per half hour and
+  // every client shares the answer.
+  //
+  // `provider` selects from a closed map of public catalogues; it never becomes
+  // part of a URL. Anything else returns an empty list rather than an error,
+  // because a provider with no public catalogue is the normal case, not a
+  // fault: the client shows its curated list and its free-text field for those.
+  .get(
+    "/llm/models",
+    async ({ query, headers, request }) => {
+      const h = headers as Record<string, string | undefined>;
+      enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
+      await validateSignature(h);
+      return providerCatalog(query.provider);
+    },
+    { query: t.Object({ provider: t.String({ minLength: 1, maxLength: 32 }) }) }
+  );
