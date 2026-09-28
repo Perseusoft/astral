@@ -57,25 +57,41 @@ export const NodeIdSchema = z
 
 export type NodeId = z.infer<typeof NodeIdSchema>;
 
-/** An absolute path on the service (`/uadp/v1/pages/manifesto`). No query, no fragment, no origin. */
+/**
+ * An absolute path on the service (`/uadp/v1/pages/manifesto`): no query, no
+ * fragment, no origin — and, which a leading slash does NOT give you for free,
+ * no way to name a different origin. `//evil.example/x` begins with a slash and
+ * is another origin; `/\evil.example/x` is too, because the URL parser treats
+ * the backslash as a separator. `(?!\/)` and the excluded `\` refuse both, the
+ * same spelling `MarkPathSchema` uses for the same reason (§20.3).
+ *
+ * A path has no origin, so the schema cannot make one same-origin; what it can
+ * do — and what a schema whose whole job is "this is on the service" must do —
+ * is refuse every form that names another.
+ */
 export const EndpointPathSchema = z
   .string()
   .min(1)
   .max(NAVIGATION_FLOOR.href_chars_max)
-  .regex(/^\/[^\s?#]*$/, 'endpoint must be an absolute path without query or fragment');
+  .regex(/^\/(?!\/)[^\s?#\\]*$/, 'endpoint must be an absolute path on the service, without query, fragment or origin');
 
 export type EndpointPath = z.infer<typeof EndpointPathSchema>;
 
 /**
  * Where a link points: a path on the service, or an absolute http(s) URL.
- * The schema cannot know the service's origin; `linkIsSameOrigin` does, and
- * the client MUST apply it before following anything automatically (§18.5).
+ *
+ * The path branch carries the same guard as `EndpointPathSchema`: a
+ * protocol-relative `//host/x` is not a path, it is another origin wearing a
+ * leading slash, and a link to another origin has to be written as one with its
+ * scheme visible. The schema still cannot know the service's origin;
+ * `linkIsSameOrigin` does, and the client MUST apply it before following
+ * anything automatically (§18.5).
  */
 export const LinkHrefSchema = z
   .string()
   .min(1)
   .max(NAVIGATION_FLOOR.href_chars_max)
-  .regex(/^(\/[^\s]*|https?:\/\/[^\s]+)$/, 'href must be an absolute path or an http(s) URL');
+  .regex(/^(\/(?!\/)[^\s\\]*|https?:\/\/[^\s\\]+)$/, 'href must be an absolute path on the service or an http(s) URL');
 
 export type LinkHref = z.infer<typeof LinkHrefSchema>;
 
@@ -127,17 +143,32 @@ export const LinksSchema = z.array(LinkSchema).max(NAVIGATION_FLOOR.links_per_ob
 export type Links = z.infer<typeof LinksSchema>;
 
 /**
- * Whether a link may be followed automatically: relative paths always resolve
- * on the service; absolute URLs only when their origin is the manifest's
- * `base_url` origin. Anything else is shown as an outbound URL, never fetched
- * on the agent's own initiative.
+ * Whether a link may be followed automatically: only when it lands on the
+ * manifest's `base_url` origin. Anything else is shown as an outbound URL,
+ * never fetched on the agent's own initiative (§18.5).
+ *
+ * The answer comes from resolving the href against the base with the URL
+ * parser, never from its first character. "Starts with `/`, therefore local"
+ * is precisely how this goes wrong: `//evil.example/x` and `/\evil.example/x`
+ * both start with a slash and both resolve to another host — which is what the
+ * client's own fetch would do with them, so it is what the predicate has to
+ * reason about.
+ *
+ * The one string test left is a shape gate, not an origin decision. Resolution
+ * is generous: it would read `not a url` as a relative path on the service and
+ * call it same-origin. `LinkHrefSchema` admits only an absolute path or an
+ * absolute http(s) URL, and this agrees with it rather than quietly widening
+ * what counts as followable.
  */
 export function linkIsSameOrigin(href: string, baseUrl: string): boolean {
-  if (href.startsWith('/')) return true;
+  const isPathShaped = href.startsWith('/');
+  const isUrlShaped = /^https?:\/\//i.test(href);
+  if (!isPathShaped && !isUrlShaped) return false;
   try {
-    const a = new URL(href);
-    const b = new URL(baseUrl);
-    return a.protocol === b.protocol && a.host === b.host;
+    const base = new URL(baseUrl);
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') return false;
+    const target = new URL(href, base);
+    return target.protocol === base.protocol && target.host === base.host;
   } catch {
     return false;
   }

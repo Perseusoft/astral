@@ -29,8 +29,24 @@ const SEARCH_ENDPOINTS: Record<string, string[]> = {
   atlas:   ["/uadp/v1/events", "/uadp/v1/search"],
 };
 
-/** Base URL of a UADP service: the configured Cosmos host, or a local dev port. */
+/**
+ * A service id is a slug, and only a slug.
+ *
+ * It is pasted onto a base URL below, and `/v1/uadp/translate` takes it from a
+ * request body, so the one thing it must not be able to do is change which URL
+ * that is. A `?` would turn the rest of the path into a query, a `..` would
+ * walk out of the service, and a `@` on a base with no path of its own would
+ * hand the host to whatever followed it. None of those are service ids.
+ */
+const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * Base URL of a UADP service: the configured Cosmos host, or a local dev port.
+ * `""` for anything that is not a service id — every caller already treats an
+ * empty base as "unknown service" and refuses.
+ */
 export function serviceUrl(serviceId: string): string {
+  if (!SERVICE_ID_RE.test(serviceId)) return "";
   if (config.uadpBaseUrl) return `${config.uadpBaseUrl.replace(/\/$/, "")}/${serviceId}`;
   const port = SERVICE_PORTS[serviceId];
   return port ? `http://localhost:${port}` : "";

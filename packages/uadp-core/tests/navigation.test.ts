@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  EndpointPathSchema,
+  LinkHrefSchema,
   LinkSchema,
   LinksSchema,
   NAVIGATION_FLOOR,
@@ -157,6 +159,81 @@ describe('linkIsSameOrigin — what the client may follow on its own', () => {
     expect(linkIsSameOrigin('http://astral.perseusoft.tech/x', base)).toBe(false);
     expect(linkIsSameOrigin('https://astral.perseusoft.tech:8443/x', base)).toBe(false);
     expect(linkIsSameOrigin('not a url', base)).toBe(false);
+  });
+});
+
+describe('a leading slash is not an origin', () => {
+  // Every string below begins with `/` and resolves to another host. The URL
+  // parser is the authority on that — it is the resolution the client's own
+  // fetch performs — so the table is checked against it first, and then against
+  // every gate that is supposed to refuse it. A fix to the schema that left the
+  // predicate believing `//evil.example/x` was local would pass half of this
+  // and fail the other half, which is the point of asserting on both.
+  const base = 'https://astral.perseusoft.tech';
+  const escapes = [
+    '//evil.example/uadp/v1/feed',
+    '///evil.example/x',
+    '/\\evil.example/x',
+    '/\\/evil.example/x',
+    '//evil.example',
+  ];
+
+  it.each(escapes)('%j really does resolve off-origin', (href) => {
+    expect(new URL(href, base).host).toBe('evil.example');
+  });
+
+  it.each(escapes)('EndpointPathSchema refuses %j', (href) => {
+    expect(EndpointPathSchema.safeParse(href).success).toBe(false);
+  });
+
+  it.each(escapes)('LinkHrefSchema refuses %j', (href) => {
+    expect(LinkHrefSchema.safeParse(href).success).toBe(false);
+    expect(LinkSchema.safeParse({ rel: 'collection', href }).success).toBe(false);
+  });
+
+  it.each(escapes)('linkIsSameOrigin refuses %j', (href) => {
+    expect(linkIsSameOrigin(href, base)).toBe(false);
+  });
+
+  it.each(escapes)('a navigation node cannot declare %j as its endpoint', (href) => {
+    const nodes = [{ id: 'index', label: 'Index', endpoint: href }];
+    expect(NavigationSchema.safeParse({ home: 'index', nodes }).success).toBe(false);
+  });
+
+  // A backslash never belongs in a path, and it is how `/\host` gets read as
+  // `//host`; refusing it wherever it appears is cheaper than reasoning about
+  // which position is harmless today.
+  it.each(['/uadp\\v1/feed', '/uadp/v1/feed\\', 'https://astral.perseusoft.tech\\@evil.example/x'])(
+    'refuses the backslash in %j',
+    (href) => {
+      expect(EndpointPathSchema.safeParse(href).success).toBe(false);
+      expect(LinkHrefSchema.safeParse(href).success).toBe(false);
+    },
+  );
+
+  // Whitespace was already refused by both schemas, and it matters here for a
+  // second reason: the URL parser strips tab, CR and LF before resolving, so
+  // `/<CR>/host` becomes `//host` and lands on another origin.
+  it.each(['/\tevil', '/\n/evil.example/x', '/\r/evil.example/x'])('refuses the stripped whitespace in %j', (href) => {
+    expect(EndpointPathSchema.safeParse(href).success).toBe(false);
+    expect(LinkHrefSchema.safeParse(href).success).toBe(false);
+  });
+
+  it.each(['/\n/evil.example/x', '/\r/evil.example/x'])('linkIsSameOrigin refuses %j, which the parser turns into an authority', (href) => {
+    expect(new URL(href, base).host).toBe('evil.example');
+    expect(linkIsSameOrigin(href, base)).toBe(false);
+  });
+
+  it('still admits the paths a service legitimately declares', () => {
+    for (const ok of ['/uadp/v1/feed', '/uadp/v1/pages/use-cases/banking', '/', '/%2F%2Fnot-a-host/x']) {
+      expect(EndpointPathSchema.safeParse(ok).success, ok).toBe(true);
+      expect(LinkHrefSchema.safeParse(ok).success, ok).toBe(true);
+      expect(linkIsSameOrigin(ok, base), ok).toBe(true);
+    }
+    // A link href may carry a query and a fragment; an endpoint may not.
+    expect(LinkHrefSchema.safeParse('/uadp/v1/search?q=uadp').success).toBe(true);
+    expect(EndpointPathSchema.safeParse('/uadp/v1/search?q=uadp').success).toBe(false);
+    expect(linkIsSameOrigin('/uadp/v1/search?q=uadp', base)).toBe(true);
   });
 });
 
