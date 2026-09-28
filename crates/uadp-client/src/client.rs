@@ -24,6 +24,12 @@ pub enum UadpClientError {
     #[error("scraping error: {0}")]
     Scraping(String),
 
+    /// The service declared an endpoint that does not resolve onto its own
+    /// origin. Its own variant so that a caller — and a log — can tell a
+    /// manifest that points somewhere else from a service that is merely down.
+    #[error("endpoint refused: {0}")]
+    Endpoint(#[from] crate::endpoint::EndpointError),
+
     #[error("serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
 }
@@ -182,9 +188,19 @@ impl UadpClient {
         params: Value,
         manifest: &Manifest,
     ) -> Result<UadpResponse, UadpClientError> {
-        let endpoint = manifest
-            .endpoint_for_action(action)
-            .ok_or_else(|| UadpClientError::ActionNotFound(action.to_string()))?;
+        let endpoint = match manifest.endpoint_for_action(action) {
+            Ok(url) => url,
+            Err(crate::manifest::ManifestError::UnknownAction(name)) => {
+                return Err(UadpClientError::ActionNotFound(name))
+            }
+            Err(crate::manifest::ManifestError::Endpoint(e)) => {
+                // Not a fallback to the base URL: a manifest that names another
+                // origin is broken or hostile, and either way the request that
+                // would carry the user's token is not made.
+                return Err(UadpClientError::Endpoint(e));
+            }
+            Err(e) => return Err(UadpClientError::Manifest(e.to_string())),
+        };
 
         let _scopes = manifest.scopes_for_action(action);
 
@@ -195,7 +211,7 @@ impl UadpClient {
         // For M1, we make a direct request.
         let declared = manifest.declared_languages();
         let http_response = with_accept_language(
-            self.http.post(&endpoint).json(&params),
+            self.http.post(endpoint).json(&params),
             self.language.as_ref(),
             declared,
         )
@@ -423,7 +439,8 @@ mod tests {
             base_url,
             actions: vec![ActionDef {
                 name: "get_feed".to_string(),
-                endpoint: "/feed".to_string(),
+                endpoint: crate::endpoint::EndpointPath::parse("/feed")
+                    .expect("a path on the service"),
                 method: "POST".to_string(),
                 scopes: Vec::new(),
                 description: None,

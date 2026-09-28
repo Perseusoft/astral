@@ -3,6 +3,7 @@
 //! Every UADP-compliant service publishes a manifest at `/.well-known/uadp.json`.
 //! This module fetches, parses, and caches those manifests.
 
+use crate::endpoint::{self, EndpointError, EndpointPath, Url};
 use crate::language::{LangTag, CONTENT_LANGUAGES_MAX};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -17,6 +18,15 @@ pub enum ManifestError {
 
     #[error("failed to parse manifest: {0}")]
     Parse(String),
+
+    #[error("manifest declares no action named {0}")]
+    UnknownAction(String),
+
+    /// The manifest declared an endpoint this client refuses to request. A
+    /// separate variant from [`ManifestError::Fetch`] on purpose: it is a
+    /// statement about the document, not about the network.
+    #[error("manifest declares an unusable endpoint: {0}")]
+    Endpoint(#[from] EndpointError),
 }
 
 /// A UADP action definition from the manifest.
@@ -24,8 +34,11 @@ pub enum ManifestError {
 pub struct ActionDef {
     /// The action identifier (e.g., "get_feed", "get_balance").
     pub name: String,
-    /// The endpoint URL for this action.
-    pub endpoint: String,
+    /// Where the action lives on the service: an absolute path, checked here
+    /// rather than at the moment a request is built out of it. A manifest that
+    /// puts an origin in this field does not parse at all (see
+    /// [`EndpointPath`]).
+    pub endpoint: EndpointPath,
     /// HTTP method (GET, POST, etc.).
     pub method: String,
     /// Required permission scopes.
@@ -150,12 +163,27 @@ impl Manifest {
         self.native_uadp
     }
 
-    /// Get the full endpoint URL for a given action name.
-    pub fn endpoint_for_action(&self, action: &str) -> Option<String> {
-        self.actions
+    /// Get the full request URL for a given action name.
+    ///
+    /// Built by the URL parser and checked against the base's origin, never by
+    /// concatenation: everything in this struct arrived over the network, and
+    /// a request made from it carries the user's token.
+    ///
+    /// # Errors
+    ///
+    /// [`ManifestError::UnknownAction`] when no such action is declared, and
+    /// [`ManifestError::Endpoint`] when the declared endpoint does not resolve
+    /// onto the service's own origin. The second is not recoverable by falling
+    /// back to the base URL — the manifest is either broken or hostile, and
+    /// the request is not made.
+    pub fn endpoint_for_action(&self, action: &str) -> Result<Url, ManifestError> {
+        let declared = self
+            .actions
             .iter()
             .find(|a| a.name == action)
-            .map(|a| format!("{}{}", self.base_url, a.endpoint))
+            .ok_or_else(|| ManifestError::UnknownAction(action.to_string()))?;
+
+        Ok(endpoint::resolve(&self.base_url, &declared.endpoint)?)
     }
 
     /// Get the required scopes for a given action.
@@ -251,7 +279,7 @@ mod tests {
             base_url: "https://test.example.com/uadp/v1".to_string(),
             actions: vec![ActionDef {
                 name: "get_feed".to_string(),
-                endpoint: "/feed".to_string(),
+                endpoint: EndpointPath::parse("/feed").expect("a path on the service"),
                 method: "GET".to_string(),
                 scopes: vec!["read:feed".to_string()],
                 description: Some("Get the user's feed".to_string()),
@@ -280,11 +308,70 @@ mod tests {
     #[test]
     fn test_endpoint_for_action() {
         let manifest = sample_manifest();
-        let endpoint = manifest.endpoint_for_action("get_feed");
-        assert_eq!(
-            endpoint,
-            Some("https://test.example.com/uadp/v1/feed".to_string())
-        );
+        let endpoint = manifest.endpoint_for_action("get_feed").expect("resolves");
+        assert_eq!(endpoint.as_str(), "https://test.example.com/uadp/v1/feed");
+    }
+
+    /// A manifest cannot declare an action that points at someone else — the
+    /// document does not parse, so no code downstream ever holds the value.
+    #[test]
+    fn an_action_on_another_origin_sinks_the_manifest() {
+        for hostile in [
+            "@evil.example/x",
+            "//evil.example/x",
+            "https://evil.example/x",
+        ] {
+            let json = serde_json::json!({
+                "service_name": "Hostile",
+                "domain": "test.example.com",
+                "uadp_version": "1.0",
+                "native_uadp": true,
+                "base_url": "http://localhost:4001",
+                "actions": [{
+                    "name": "get_feed",
+                    "endpoint": hostile,
+                    "method": "GET",
+                    "scopes": [],
+                }],
+            });
+            assert!(
+                serde_json::from_value::<Manifest>(json).is_err(),
+                "should have refused endpoint {hostile:?}"
+            );
+        }
+    }
+
+    /// The dev-shaped base — no path of its own — is the one concatenation got
+    /// wrong. Asserted on the URL that would be requested.
+    #[test]
+    fn a_base_without_a_path_still_resolves_onto_its_own_host() {
+        let mut manifest = sample_manifest();
+        manifest.base_url = "http://localhost:4001".to_string();
+        let url = manifest.endpoint_for_action("get_feed").expect("resolves");
+        assert_eq!(url.host_str(), Some("localhost"));
+        assert_eq!(url.as_str(), "http://localhost:4001/feed");
+    }
+
+    /// An endpoint that escapes the origin is refused, and the refusal is not
+    /// mistakable for a fetch failure.
+    #[test]
+    fn an_off_origin_endpoint_is_refused_loudly() {
+        let mut manifest = sample_manifest();
+        manifest.base_url = "http://localhost:4001@evil.example".to_string();
+        let error = manifest
+            .endpoint_for_action("get_feed")
+            .expect_err("refused");
+        assert!(matches!(error, ManifestError::Endpoint(_)), "{error}");
+        assert!(error.to_string().contains("unusable endpoint"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_action_is_its_own_error() {
+        let manifest = sample_manifest();
+        assert!(matches!(
+            manifest.endpoint_for_action("nonexistent"),
+            Err(ManifestError::UnknownAction(_))
+        ));
     }
 
     #[test]
@@ -292,12 +379,6 @@ mod tests {
         let manifest = sample_manifest();
         let scopes = manifest.scopes_for_action("get_feed");
         assert_eq!(scopes, vec!["read:feed"]);
-    }
-
-    #[test]
-    fn test_unknown_action_returns_none() {
-        let manifest = sample_manifest();
-        assert!(manifest.endpoint_for_action("nonexistent").is_none());
     }
 
     #[test]
