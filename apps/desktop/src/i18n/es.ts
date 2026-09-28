@@ -431,11 +431,16 @@ export default {
   'panel.clear_filter': 'Borrar el texto del filtro',
   'panel.ask_astral_tip': 'Haz una búsqueda nueva en vez de filtrar',
 
-  // ── Webview / lector ──────────────────────────────────────────────────
-  'webview.read_agentic': 'Leer agéntico',
-  'webview.read_agentic_tip': 'Deja la página en texto legible',
-  'webview.converting': 'Convirtiendo...',
-  'webview.open_in_browser': 'Abrir en el navegador',
+  // ── Panel web restaurado de una sesión anterior ───────────────────────
+  // El iframe que los dibujaba ya no existe y nada crea uno nuevo, así que
+  // estas cuatro líneas son para un panel guardado por una versión anterior.
+  // Un marco vacío sería un informe de error; esto cuenta qué pasó y cómo
+  // recuperar la página.
+  'panel.legacy_webview.title': 'Este panel web ya no se dibuja aquí',
+  'panel.legacy_webview.body':
+    'Astral mostraba páginas web dentro de un marco en el panel. Ahora se abren en una pestaña de navegador de verdad, que las representa bien y las mantiene fuera de la ventana de Astral.',
+  'panel.legacy_webview.open': 'Abrirla en una pestaña',
+  'panel.legacy_webview.open_hint': 'Abre esta página en una pestaña y cierra este panel',
 
   // ── Panel de síntesis ─────────────────────────────────────────────────
   'synthesis.summary': 'Resumen',
@@ -734,7 +739,6 @@ export default {
   'source.native': 'UADP nativo — este servicio implementa el protocolo directamente',
   'source.adapter': 'Adaptador — se accede a este servicio mediante scraping',
   'panel.detail': 'Detalle',
-  'panel.web_page': 'Página web',
   'panel.browser': 'Navegador',
   'panel.resize': 'Redimensionar el panel',
   'panel.drag_resize': 'Arrastra para redimensionar',

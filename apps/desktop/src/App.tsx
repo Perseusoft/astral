@@ -1,5 +1,6 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import { createStore } from 'solid-js/store';
+import { TooltipLayer } from '@astral/astral-ui';
 import Topbar from './components/shell/Topbar';
 import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
@@ -104,9 +105,14 @@ const App: Component = () => {
         }
 
         // Step 2: send to gateway for Readability parsing
+        // Signed like every other gateway route that costs the server
+        // something. Here the cost is its network position: `{ url }` with no
+        // `html` makes the GATEWAY fetch, and a server that fetches what it is
+        // told is a capability worth keeping strangers away from.
+        const { gatewaySigHeaders } = await import('./lib/commands');
         const res = await fetch(`${gw}/v1/agent/readability`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
           body: JSON.stringify(html ? { url, html } : { url }),
         });
         const json = await res.json();
@@ -187,6 +193,14 @@ const App: Component = () => {
       height: '100vh', width: '100vw', overflow: 'hidden',
       background: 'var(--bg)', color: 'var(--text-primary)',
     }}>
+      {/* Every `title` in the app, drawn. WebKit hands tooltip text to the
+          embedding app through a delegate Tauri does not implement, so on the
+          desktop build the attribute reached the platform and stopped — which
+          is why an icon-only top bar explained nothing. Mounted at the root
+          because it adopts by hover, not by call site: one listener covers the
+          shell, the panels and `packages/uadp-renderer` alike. */}
+      <TooltipLayer />
+
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 

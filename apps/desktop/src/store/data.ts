@@ -152,8 +152,14 @@ export interface FloatingPanel {
    *  - 'detail': single-item drill-down (opened from another panel)
    *  - 'synthesis': agent-generated output (summary, comparison, etc.)
    */
+  /**
+   * `'webview'` is read-only history: nothing creates one, and the iframe that
+   * rendered it is gone. It stays in the union because a session saved by an
+   * older build can still restore one, and `FloatingPanel` shows it a notice
+   * rather than an empty frame.
+   */
   kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser';
-  /** For 'webview' panels: the URL being displayed live. */
+  /** For a restored legacy 'webview' panel: the URL it was showing. */
   webviewUrl?: string;
   /** For 'browser' panels: the initial URL to load. */
   browserUrl?: string;
@@ -572,32 +578,6 @@ function createDataStore() {
     return panel.id;
   }
 
-  // TODO: remove — replaced by browser tabs (browser_open_tab)
-  function spawnWebviewPanel(url: string): string {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const w = Math.max(500, Math.min(720, Math.round(vw * 0.48)));
-    const h = Math.max(500, Math.min(850, Math.round(vh * 0.85)));
-    const pos = findEmptySlot(state.panels, w, h);
-    let domain = '';
-    try { domain = new URL(url).hostname.replace('www.', ''); } catch {}
-    const panel: FloatingPanel = {
-      id: `panel-web-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      serviceId: 'webview',
-      title: domain || t('panel.web_page'),
-      items: [],
-      viewMode: 'list', hints: {},
-      x: pos.x, y: pos.y, width: w, height: h,
-      minimized: false,
-      zIndex: state.nextZ,
-      kind: 'webview',
-      webviewUrl: url,
-    };
-    setState('panels', prev => [...prev, panel]);
-    setState('nextZ', z => z + 1);
-    return panel.id;
-  }
-
   /**
    * Spawn a new browser FloatingPanel. Each panel is its own browser tab —
    * the webview is positioned by Rust at the placeholder div bounds inside
@@ -647,7 +627,6 @@ function createDataStore() {
     setPanelLanguage,
     applyTranslatedItems,
     spawnNotePanel,
-    spawnWebviewPanel,
     spawnBrowserPanel,
     restorePanels,
     bringToFront,

@@ -21,3 +21,6 @@ export type { InputProps } from './primitives/Input';
 
 export { Card } from './primitives/Card';
 export type { CardProps, CardElevation, CardRadius } from './primitives/Card';
+
+export { TooltipLayer, placeTooltip, tipTextFor, TIP_ATTR } from './primitives/Tooltip';
+export type { TooltipLayerProps, TipBox, TipPlacement } from './primitives/Tooltip';

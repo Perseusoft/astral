@@ -88,11 +88,11 @@ function itemLinks(panel: FloatingPanel): unknown[] {
 /**
  * The panel's menu, built from whatever the service published.
  *
- * `navigation` and `manifestI18n` are `undefined` on every panel today: neither
- * the gateway nor the Rust agent forwards those manifest blocks yet (both read
- * the manifest already — see the report). Until one of them does, the menu is
- * built from the `links` that DO arrive on every response, which is why this
- * reads both sources instead of waiting for the better one.
+ * `navigation` and `manifestI18n` arrive on the gateway path now, from the same
+ * manifest read that produces `publisher`. They can still be `undefined` — a
+ * service that published no map, or a transport that does not forward one — and
+ * that is why this reads both sources: the `links` on a response are always
+ * there, and a partial menu built from them beats no menu at all.
  */
 export function panelMenu(panel: FloatingPanel, userLanguage: string): ServiceMenu {
   return buildServiceMenu({
@@ -160,14 +160,19 @@ export const REFRESH_TIMEOUT_MS = 45_000;
  * the user's language will be asked for it and the report will say so), and the
  * publisher and render hints are re-read from the response.
  *
- * Two honest limits. The agent may decide the question is answered better
- * somewhere else, in which case this panel is not refreshed and the watchdog
- * marks the attempt failed rather than pretending. And the MANIFEST behind the
- * answer is cached by the transport — ten minutes in the gateway, and the Rust
- * agent keeps its own — so a theme, a new navigation node or a newly added
- * language may lag a press of this button. Nothing on the wire can ask either
- * transport to re-read it; that seam is named in the report rather than faked
- * here with a cache-busting query string the gateway would ignore.
+ * The manifest behind the answer is re-read too, not just the content. It is
+ * cached for ten minutes, which is right for a document with a version number
+ * and wrong for the one moment a human asks for this page again: a publisher
+ * who has just changed a theme, added a node or added a language would press
+ * this and see none of it, and conclude the button does nothing. `refreshManifest`
+ * rides on the event for exactly that turn.
+ *
+ * One honest limit remains. The agent may decide the question is answered
+ * better somewhere else, in which case this panel is not refreshed and the
+ * watchdog marks the attempt failed rather than pretending. And on the Tauri
+ * path the force flag has no transport yet — `agent_send_text` takes no such
+ * parameter — so a reload there still refetches content against a manifest the
+ * Rust agent may have cached.
  */
 export function reloadPanelIntent(serviceName: string, place: string, language?: string): void {
   const text = language
@@ -177,7 +182,14 @@ export function reloadPanelIntent(serviceName: string, place: string, language?:
   // `Accept-Language` for this ONE turn. The gateway negotiates with it and
   // reports what came back, so a service that does not have it answers in what
   // it does have and says so — the honest path, not a promise made in a menu.
+  //
+  // `refreshManifest` is scoped the same way and for the same reason: it is an
+  // explicit gesture by this user about this panel, not a setting, and a flag
+  // that outlived its turn would quietly turn a cached contract into a fetch
+  // per question.
   window.dispatchEvent(
-    new CustomEvent('astral:submit-query', { detail: { text, ...(language ? { language } : {}) } }),
+    new CustomEvent('astral:submit-query', {
+      detail: { text, refreshManifest: true, ...(language ? { language } : {}) },
+    }),
   );
 }

@@ -439,11 +439,15 @@ export default {
   'panel.clear_filter': 'Clear the filter text',
   'panel.ask_astral_tip': 'Run a fresh search instead of filtering',
 
-  // ── Webview / reader ──────────────────────────────────────────────────
-  'webview.read_agentic': 'Read Agentic',
-  'webview.read_agentic_tip': 'Strip the page down to readable text',
-  'webview.converting': 'Converting...',
-  'webview.open_in_browser': 'Open in browser',
+  // ── A web panel restored from an older session ────────────────────────
+  // The iframe that drew these is gone and nothing creates one any more, so
+  // these four lines exist for a panel a previous build saved. An empty frame
+  // would be a bug report; this is what happened and how to get the page back.
+  'panel.legacy_webview.title': 'This web panel is no longer drawn here',
+  'panel.legacy_webview.body':
+    'Astral used to show web pages in a frame inside the panel. Web pages now open in a real browser tab, which renders them properly and keeps them out of Astral’s own window.',
+  'panel.legacy_webview.open': 'Open it in a browser tab',
+  'panel.legacy_webview.open_hint': 'Open this page in a browser tab and close this panel',
 
   // ── Synthesis panel ───────────────────────────────────────────────────
   'synthesis.summary': 'Summary',
@@ -742,7 +746,6 @@ export default {
   'source.native': 'Native UADP — this service implements the protocol directly',
   'source.adapter': 'Adapter — this service is accessed via a scraping adapter',
   'panel.detail': 'Detail',
-  'panel.web_page': 'Web Page',
   'panel.browser': 'Browser',
   'panel.resize': 'Resize panel',
   'panel.drag_resize': 'Drag to resize',
