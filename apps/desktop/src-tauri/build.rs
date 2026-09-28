@@ -1,4 +1,6 @@
 fn main() {
+    warn_if_macos_release_is_ad_hoc_signed();
+
     // In `tauri dev` on macOS the app runs as a bare binary (no .app bundle),
     // so the custom Info.plist — and its NSMicrophoneUsageDescription /
     // NSSpeechRecognitionUsageDescription keys — is never applied, which makes
@@ -28,9 +30,7 @@ fn main() {
                 "browser_tab_toggle_devtools",
                 "gateway_sign",
                 "secret_set",
-                "secret_get",
                 "secret_delete",
-                "secret_list",
                 "byok_llm_complete",
                 "byok_llm_has_key",
                 "agent_send_text",
@@ -43,4 +43,43 @@ fn main() {
         ),
     )
     .expect("failed to run tauri-build");
+}
+
+/// Say out loud, at every macOS release build, that the app is being ad-hoc
+/// signed — because `tauri.conf.json` cannot say it.
+///
+/// `bundle.macOS.signingIdentity` is `"-"`, which is ad-hoc: a signature with
+/// no identity behind it. That value is a placeholder, not a decision, and JSON
+/// has nowhere to write that down. It matters more here than it would in most
+/// apps, because Astral keeps the user's provider keys in the OS keychain and
+/// macOS binds keychain item ACLs to the code signature. With no stable
+/// identity there is nothing for the OS to bind to: every build looks like a
+/// different application, the user is re-prompted for access each time, and the
+/// thing they learn is to click "Always Allow" — which is exactly the
+/// protection the keychain was providing. An ad-hoc-signed bundle can also be
+/// modified on disk without detection, and a modified Astral reads the keychain
+/// *as* Astral.
+///
+/// Set `APPLE_SIGNING_IDENTITY` (and the notarization variables — see
+/// `apps/desktop/src-tauri/SIGNING.md`) and this goes quiet. Only a warning:
+/// failing the build would leave contributors without an Apple Developer
+/// account unable to produce a release binary at all, and the local build is
+/// not the one that ships.
+fn warn_if_macos_release_is_ad_hoc_signed() {
+    println!("cargo:rerun-if-env-changed=APPLE_SIGNING_IDENTITY");
+
+    let targeting_macos = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+    let release = std::env::var("PROFILE").as_deref() == Ok("release");
+    let signed = std::env::var("APPLE_SIGNING_IDENTITY")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+
+    if targeting_macos && release && !signed {
+        println!(
+            "cargo:warning=macOS release build is AD-HOC SIGNED (signingIdentity \"-\"). \
+             Keychain ACLs cannot bind to it, so users get re-prompted for their BYOK keys \
+             and the bundle can be modified undetected. Set APPLE_SIGNING_IDENTITY and \
+             notarize before distributing — see apps/desktop/src-tauri/SIGNING.md."
+        );
+    }
 }

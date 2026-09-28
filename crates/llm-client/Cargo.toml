@@ -15,4 +15,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 futures-util = "0.3"
+# The API key is a `String` this crate owns for the length of one request.
+# `Zeroizing` wipes the heap buffer on drop instead of leaving it in freed
+# memory for a core dump, a swapped page or the next allocation to pick up.
+zeroize = "1"
 identity-broker = { path = "../identity-broker" }

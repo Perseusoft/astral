@@ -1,9 +1,13 @@
 {
   "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema.json",
   "identifier": "default",
-  "description": "Default capabilities for the Astral desktop app",
-  "windows": ["main"],
-  "webviews": ["main"],
+  "description": "Default capabilities for the Astral desktop app. Deliberately does not grant keychain read-back (`secret_get`, `secret_list`): those commands no longer exist on the IPC surface, and this list must stay in step with the command allowlist in build.rs, which is what generates the permissions.",
+  "windows": [
+    "main"
+  ],
+  "webviews": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "opener:default",
@@ -24,9 +28,7 @@
     "allow-browser-tab-toggle-devtools",
     "allow-gateway-sign",
     "allow-secret-set",
-    "allow-secret-get",
     "allow-secret-delete",
-    "allow-secret-list",
     "allow-byok-llm-complete",
     "allow-byok-llm-has-key",
     "allow-agent-send-text",
