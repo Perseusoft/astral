@@ -1,5 +1,6 @@
 import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
 import { createStore } from 'solid-js/store';
+import { TooltipLayer } from '@astral/astral-ui';
 import Topbar from './components/shell/Topbar';
 import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
@@ -192,6 +193,14 @@ const App: Component = () => {
       height: '100vh', width: '100vw', overflow: 'hidden',
       background: 'var(--bg)', color: 'var(--text-primary)',
     }}>
+      {/* Every `title` in the app, drawn. WebKit hands tooltip text to the
+          embedding app through a delegate Tauri does not implement, so on the
+          desktop build the attribute reached the platform and stopped — which
+          is why an icon-only top bar explained nothing. Mounted at the root
+          because it adopts by hover, not by call site: one listener covers the
+          shell, the panels and `packages/uadp-renderer` alike. */}
+      <TooltipLayer />
+
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
 
