@@ -168,6 +168,18 @@ const InputBar: Component = () => {
    */
   const [turnLanguage, setTurnLanguage] = createSignal<string | null>(null);
 
+  /**
+   * Whether THIS turn should make the transport re-read the service manifest.
+   *
+   * Set by the panel reload button and by nothing else, and cleared the moment
+   * the turn is sent. A reload already refetches the content; the manifest
+   * behind it is cached for ten minutes, so a publisher who has just changed a
+   * theme, added a page or added a language would press reload and see none of
+   * it. Every other turn keeps the cache, because a manifest is a contract with
+   * a version and re-reading it per question is a request per question.
+   */
+  const [turnRefreshManifest, setTurnRefreshManifest] = createSignal(false);
+
   // Language switched mid-conversation: re-open the session so the new BCP-47
   // tag applies to the very next utterance, no restart required.
   let appliedLang = language();
@@ -200,8 +212,12 @@ const InputBar: Component = () => {
   const HINT_STORAGE_KEY = 'astral:examples-hint-dismissed';
 
   onMount(() => {
-    const handleExternalQuery = (e: CustomEvent<{ text: string; language?: string }>) => {
+    const handleExternalQuery = (
+      e: CustomEvent<{ text: string; language?: string; refreshManifest?: boolean }>,
+    ) => {
       setValue(e.detail.text);
+      // Only a reload sets this. See `turnRefreshManifest`.
+      setTurnRefreshManifest(e.detail.refreshManifest === true);
       // A caller can ask for THIS turn in another language — "ask the publisher
       // for it in Spanish" from the content-language badge. It is deliberately
       // not written to the language store: one panel in another language is not
@@ -368,6 +384,9 @@ const InputBar: Component = () => {
           // `turnLanguage()` is the per-turn override — normally null, set only
           // when the user asked a publisher for another language by name.
           content_language: contentLanguageRequest(translateContent(), turnLanguage()),
+          // §18: only a reload asks the gateway to re-read the manifest behind
+          // the answer. Absent on every other turn, which is the cached default.
+          ...(turnRefreshManifest() ? { refresh_manifest: true } : {}),
         }),
         signal: controller.signal,
       });
@@ -444,14 +463,15 @@ const InputBar: Component = () => {
               undefined,
               asContentLanguageReport(svcResult.language),
               svcResult.publisher,
-              // The service's map of itself (§18). These three keys are NOT on
-              // the wire yet — the gateway reads and caches the manifest for
-              // `publisher` and languages already, and does not forward
-              // `navigation` / `i18n` / `languages.content`. Read here so the
-              // client half is done and the menu upgrades from "the links the
-              // response carried" to "every page the service has" as soon as
-              // one line of the gateway passes them on. Absent keys are
-              // `undefined`, which the store treats as "not told".
+              // The service's map of itself (§18): the manifest's `navigation`
+              // block, its `i18n` overlay and `languages.content`, forwarded by
+              // the gateway from the same manifest read that produces
+              // `publisher`. With them the menu lists every page the service
+              // has, grouped under the publisher's own headings and labelled in
+              // the reader's language; without them it falls back to whatever
+              // `links` the response happened to carry. An absent key is
+              // `undefined`, which the store reads as "not told" — different
+              // from a service that declares it has no navigation.
               {
                 navigation: svcResult.navigation,
                 i18n: svcResult.i18n,
@@ -537,6 +557,7 @@ const InputBar: Component = () => {
       agentStatus.setIdle();
       // The override belonged to this turn and nothing after it.
       setTurnLanguage(null);
+      setTurnRefreshManifest(false);
     }
   }
 

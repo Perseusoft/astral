@@ -899,10 +899,10 @@ const FloatingPanel: Component<Props> = (props) => {
         <SynthesisBody panel={props.panel} color={color()} />
       </Show>
 
-      {/* DEPRECATED: webview panels via iframe — use browser_open_tab instead */}
-      {/* Kept for backwards-compat with any persisted 'webview' panels in the session store */}
+      {/* A 'webview' panel restored from an older build's session store. Nothing
+          creates one any more — see LegacyWebviewNotice. */}
       <Show when={props.panel.kind === 'webview' && !props.panel.minimized}>
-        <WebviewBody url={props.panel.webviewUrl ?? ''} color={color()} panelId={props.panel.id} />
+        <LegacyWebviewNotice url={props.panel.webviewUrl ?? ''} panelId={props.panel.id} />
       </Show>
 
       {/* Browser panel — each FloatingPanel is its own browser tab.
@@ -1221,100 +1221,53 @@ function listVoices(): SpeechSynthesisVoice[] {
   return (en.length > 0 ? en : all).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// ============ WEBVIEW BODY — Live URL rendering via iframe ============
-const WebviewBody: Component<{ url: string; color: string; panelId: string }> = (props) => {
-  const [loading, setLoading] = createSignal(true);
-  const [converting, setConverting] = createSignal(false);
-
-  let domain = '';
-  try { domain = new URL(props.url).hostname.replace('www.', ''); } catch {}
-
-  const readAgentic = async () => {
-    if (converting()) return;
-    setConverting(true);
-    window.dispatchEvent(
-      new CustomEvent('astral:read-agentic', {
-        detail: { url: props.url, title: domain, domain, favicon: `https://www.google.com/s2/favicons?domain=${domain}&sz=32` },
-      })
-    );
-    setTimeout(() => setConverting(false), 4000);
-  };
-
-  return (
-    <div style={{ display: 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
-      {/* Toolbar */}
-      <div style={{
-        display: 'flex', "align-items": 'center', gap: '8px',
-        padding: '6px 12px', background: 'var(--surface-1)',
-        "border-bottom": '1px solid var(--border-subtle)',
-        "font-size": 'var(--font-caption)', "flex-shrink": '0',
-      }}>
-        <img src={`https://www.google.com/s2/favicons?domain=${domain}&sz=16`} style={{ width: '14px', height: '14px', "border-radius": '3px' }} />
-        <span style={{ flex: '1', color: 'var(--text-muted)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
-          {props.url}
-        </span>
-
-        <button
-          onClick={readAgentic}
-          disabled={converting()}
-          title={t('webview.read_agentic_tip')}
-          style={{
-            display: 'flex', "align-items": 'center', gap: '4px',
-            padding: '3px 10px', "border-radius": '6px', border: 'none',
-            background: `${props.color}20`, color: props.color,
-            cursor: converting() ? 'wait' : 'pointer',
-            "font-size": '10px', "font-weight": 'var(--font-weight-semibold)',
-            transition: 'all 150ms',
-          }}
-          onMouseEnter={(e) => { if (!converting()) e.currentTarget.style.background = `${props.color}35`; }}
-          onMouseLeave={(e) => { if (!converting()) e.currentTarget.style.background = `${props.color}20`; }}
-        >
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/>
-          </svg>
-          {converting() ? t('webview.converting') : t('webview.read_agentic')}
-        </button>
-
-        <button
-          onClick={async () => {
-            try { const { openUrl } = await import('@tauri-apps/plugin-opener'); await openUrl(props.url); }
-            catch { window.open(props.url, '_blank'); }
-          }}
-          title={t('webview.open_in_browser')}
-          aria-label={t('webview.open_in_browser')}
-          style={{
-            padding: '3px 6px', "border-radius": '4px', border: 'none',
-            background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer',
-          }}
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
-          </svg>
-        </button>
-      </div>
-
-      {/* Loading indicator */}
-      <Show when={loading()}>
-        <div style={{
-          height: '2px', background: `linear-gradient(90deg, transparent, ${props.color}, transparent)`,
-          animation: 'shimmer 1.5s ease-in-out infinite',
-        }} />
-      </Show>
-
-      {/* Iframe */}
-      <iframe
-        src={props.url}
-        onLoad={() => setLoading(false)}
-        style={{
-          flex: '1', border: 'none', width: '100%',
-          background: '#fff', "border-radius": '0 0 12px 12px',
-        }}
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-        referrerpolicy="no-referrer"
-      />
+// ============ LEGACY WEBVIEW PANEL — restored from an old session ============
+/**
+ * What is left of the iframe web panel: an explanation.
+ *
+ * `spawnWebviewPanel` and `WebviewBody` had no callers. Cmd+T and the address
+ * bar go through `spawnBrowserPanel`, which asks Rust for a real child webview
+ * — no iframe, and none of our CSP applies to it. The deleted component was the
+ * only thing in the app that needed `frame-src` widened to arbitrary origins,
+ * and code that only works once a security policy is loosened is exactly how
+ * that policy gets loosened: someone finds a broken panel and fixes it the
+ * quick way.
+ *
+ * A session saved by an older build can still restore a `kind: 'webview'`
+ * panel, and an empty frame would be that same bug report. So it says what
+ * happened and offers the supported path in one press.
+ */
+const LegacyWebviewNotice: Component<{ url: string; panelId: string }> = (props) => (
+  <div style={{
+    flex: '1', display: 'flex', "flex-direction": 'column', gap: '10px',
+    "align-items": 'center', "justify-content": 'center', padding: '24px', "text-align": 'center',
+  }}>
+    <div style={{ "font-size": 'var(--font-small)', color: 'var(--text-primary)', "font-weight": 'var(--font-weight-semibold)' }}>
+      {t('panel.legacy_webview.title')}
     </div>
-  );
-};
+    <div style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', "line-height": '1.5', "max-width": '320px' }}>
+      {t('panel.legacy_webview.body')}
+    </div>
+    <Show when={props.url}>
+      <button
+        type="button"
+        onClick={() => {
+          dataStore.spawnBrowserPanel(props.url);
+          dataStore.closePanel(props.panelId);
+        }}
+        title={t('panel.legacy_webview.open_hint')}
+        style={{
+          padding: '6px 12px', "border-radius": '8px', cursor: 'pointer',
+          "font-family": 'inherit', "font-size": 'var(--font-caption)',
+          background: 'var(--surface-2)', color: 'var(--text-primary)',
+          border: '1px solid var(--border-default)',
+        }}
+      >
+        {t('panel.legacy_webview.open')}
+      </button>
+    </Show>
+  </div>
+);
 
 // ============ SYNTHESIS BODY — AI-generated markdown streaming ============
 const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) => {

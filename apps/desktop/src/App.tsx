@@ -104,9 +104,14 @@ const App: Component = () => {
         }
 
         // Step 2: send to gateway for Readability parsing
+        // Signed like every other gateway route that costs the server
+        // something. Here the cost is its network position: `{ url }` with no
+        // `html` makes the GATEWAY fetch, and a server that fetches what it is
+        // told is a capability worth keeping strangers away from.
+        const { gatewaySigHeaders } = await import('./lib/commands');
         const res = await fetch(`${gw}/v1/agent/readability`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
           body: JSON.stringify(html ? { url, html } : { url }),
         });
         const json = await res.json();
