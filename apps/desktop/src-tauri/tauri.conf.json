@@ -24,7 +24,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://localhost:* https://*.perseusoft.tech ws://localhost:* https://api.groq.com https://api.cerebras.ai https://generativelanguage.googleapis.com https://api.anthropic.com https://api.openai.com https://api.mistral.ai https://api.deepseek.com https://api.x.ai https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https:; font-src 'self' data:; frame-src https: http:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+      "csp": "default-src 'self'; connect-src 'self' https://*.perseusoft.tech https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https:; font-src 'self' data:; frame-src https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
+      "devCsp": "default-src 'self'; connect-src 'self' http://localhost:* ws://localhost:* https://*.perseusoft.tech https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https: http://localhost:*; font-src 'self' data:; frame-src https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
@@ -53,13 +54,17 @@
       "signingIdentity": "-"
     },
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
       "digestAlgorithm": "sha256",
       "timestampUrl": "",
       "certificateThumbprint": null,
       "tsp": false,
       "wix": {
-        "language": ["en-US"]
+        "language": [
+          "en-US"
+        ]
       }
     },
     "linux": {

@@ -9,6 +9,7 @@ use reqwest::Client;
 use serde_json::Value;
 use std::pin::Pin;
 use std::str::FromStr;
+use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LlmError {
@@ -132,13 +133,27 @@ impl LlmClient {
     ///
     /// The API key is read from the OS keychain immediately before the request
     /// and is never stored in memory beyond this call frame.
+    ///
+    /// "Never stored beyond this frame" now means it too. The key is held in a
+    /// [`Zeroizing`] buffer, so the heap allocation is overwritten when this
+    /// function returns rather than being handed back to the allocator with the
+    /// user's credential still in it — where a core dump, a page written to
+    /// swap, or simply the next allocation to land there could read it. This is
+    /// not a defence against a debugger attached to a running process; it
+    /// shortens the window in which a copy exists at all, which is the part
+    /// that is ours to control.
+    ///
+    /// The copy `bearer_auth` builds into the request headers is reqwest's and
+    /// is not reachable from here. That is a real limit, and it is why this is
+    /// worth doing but not worth claiming more for.
     pub async fn complete(
         &self,
         provider: Provider,
         body: Value,
     ) -> Result<Value, LlmError> {
         let key = SecretStore::get("byok", provider.as_str())
-            .map_err(|e| LlmError::Keychain(e.to_string()))?;
+            .map_err(|e| LlmError::Keychain(e.to_string()))?
+            .map(Zeroizing::new);
 
         if provider.requires_auth() && key.is_none() {
             return Err(LlmError::MissingKey(provider.as_str().to_owned()));
@@ -148,9 +163,10 @@ impl LlmClient {
 
         let mut req = self.http.post(&url).json(&body);
 
-        if let Some(api_key) = key {
+        if let Some(api_key) = key.as_deref() {
             req = req.bearer_auth(api_key);
         }
+        drop(key);
 
         let response = req.send().await?;
         let status = response.status();

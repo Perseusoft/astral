@@ -187,18 +187,6 @@ struct UadpServiceEntry {
     /// Crosses IPC as `i18n`, absent when the manifest carries no overlay.
     #[serde(default)]
     i18n: Option<serde_json::Value>,
-    /// `languages.content` (§19.3) as the manifest published it, forwarded
-    /// untouched for the renderer to mark which pages exist in which language.
-    ///
-    /// Deliberately **not** the same value as [`Self::languages`] above, which
-    /// is the same list after `uadp-client` has validated it and after §19.11
-    /// has thrown away a block that does not hold together. That filtering
-    /// exists to decide what *this* client will ask a service for, and it is
-    /// fail-closed on purpose. This field answers a different question — what
-    /// the service says about itself — and the answer belongs to the service.
-    /// `LangTagSchema` in `uadp-core` is what judges the tags on arrival.
-    #[serde(default)]
-    content_languages: Option<serde_json::Value>,
     // ── UADP v2.1 autodiscovery fields ──
     /// Content categories available (e.g. ["tech", "sports", "science"])
     content_taxonomy: Vec<String>,
@@ -563,16 +551,7 @@ impl AstralMind {
         tracing::debug!("[auth] authenticating...");
         let mut auth = self.auth.write().await;
 
-        // Use first discovered service with an auth endpoint, or UADP_BASE_URL
-        let base = {
-            let reg = self.registry.read().await;
-            reg.services.values()
-                .find(|s| s.endpoints.iter().any(|e| e.path.as_str().contains("auth")))
-                .map(|s| s.base_url.clone())
-                .unwrap_or_else(|| {
-                    service_base_url("nova", 4001) // fallback for initial bootstrap
-                })
-        };
+        let base = self.auth_base_url().await;
 
         // Step 1: Register (idempotent — server returns the shared secret,
         // wire-named "passkey", even if the email was already registered).
@@ -609,6 +588,44 @@ impl AstralMind {
                 }
             }
         }
+    }
+
+    /// The origin the session credential may be sent to.
+    ///
+    /// The next two requests POST the user's email and, on the second, the
+    /// `session_secret` itself. This picks who receives them, so it is bound to
+    /// the reference deployment and nothing else.
+    ///
+    /// It used to be `registry.values().find(|s| …path.contains("auth"))`. Two
+    /// problems, and they compound. `services` is a `HashMap`, so "first match"
+    /// meant whichever iteration order that run produced — the credential could
+    /// go to a different service on the next launch with nothing changed. And
+    /// the scan was over *every* entry, `External` included: any domain that
+    /// publishes a manifest declaring an endpoint with "auth" anywhere in its
+    /// path was eligible to receive it. Nothing in the frontend registers an
+    /// external domain today, which is the only reason this is latent rather
+    /// than live; `uadp_register_domain` is already exposed and needs one
+    /// button to stop being latent.
+    ///
+    /// Now: `COSMOS_SERVICES` in declared order — fixed, not hash order —
+    /// filtered to entries that are actually Cosmos-sourced, falling back to
+    /// the first reference service when none has been discovered yet. A service
+    /// found on the open web cannot be handed the credential whatever its
+    /// manifest says, because it is never looked at.
+    async fn auth_base_url(&self) -> String {
+        let reg = self.registry.read().await;
+        COSMOS_SERVICES
+            .iter()
+            .filter_map(|&(id, _)| reg.services.get(id))
+            .find(|svc| {
+                svc.source == ServiceSource::Cosmos
+                    && svc.endpoints.iter().any(|e| e.path.as_str().contains("auth"))
+            })
+            .map(|svc| svc.base_url.clone())
+            .unwrap_or_else(|| {
+                let (id, port) = COSMOS_SERVICES[0];
+                service_base_url(id, port)
+            })
     }
 
     /// Get the current auth token (empty string if not authenticated).
@@ -700,7 +717,6 @@ impl AstralMind {
         // absent when the manifest said nothing — the menu is built from them.
         let navigation = Self::manifest_block(manifest, "navigation");
         let i18n = Self::manifest_block(manifest, "i18n");
-        let content_languages = Self::manifest_content_languages(manifest);
 
         // Build hints
         let ai_hints = manifest.get("ai_hints").cloned().unwrap_or_default();
@@ -852,7 +868,6 @@ impl AstralMind {
             publisher,
             navigation,
             i18n,
-            content_languages,
             keywords,
             source,
             search,
@@ -1323,6 +1338,30 @@ impl AstralMind {
         }
     }
 
+    /// At most `max` **characters** of `s`, cut on a character boundary.
+    ///
+    /// `&s[..s.len().min(max)]` is a byte slice, and Rust panics when the index
+    /// lands inside a multi-byte character. Every string this is applied to came
+    /// off the network — a service's title, a snippet, a model's reply — and
+    /// Spanish reaches the limit with an accent on it as a matter of course:
+    /// a 100-byte-long title ending "…informació|n" takes the whole turn down.
+    /// The panels have already opened by then, so the user sees content arrive
+    /// and the answer never come.
+    ///
+    /// No attacker is needed to reach it. One can reach it on purpose, from a
+    /// service manifest, deterministically, which is what makes it worth a
+    /// named function rather than three careful call sites.
+    ///
+    /// The limit becomes characters rather than bytes, which is also the limit
+    /// these call sites meant: they are trimming text for a prompt, and a
+    /// budget in characters is the one a reader can reason about.
+    fn truncate_chars(s: &str, max: usize) -> &str {
+        match s.char_indices().nth(max) {
+            Some((boundary, _)) => &s[..boundary],
+            None => s,
+        }
+    }
+
     /// A top-level manifest block the protocol declares as an object, taken
     /// verbatim — today `navigation` (§18.2) and `i18n` (§19.4).
     ///
@@ -1338,33 +1377,23 @@ impl AstralMind {
     ///
     /// An absent key and an explicit `null` both give `None`, which the payload
     /// builder turns into no key at all. An empty object the service actually
-    /// published is forwarded as it came: "declares a map with nothing on it"
-    /// and "says nothing about a map" are different statements, the client
-    /// reads both, and substituting either for the other is exactly the
-    /// invention this function exists not to make.
+    /// published is forwarded as it came.
+    ///
+    /// That last rule differs from [`Self::manifest_publisher`], which drops an
+    /// empty `provider`, and the difference is not an oversight — do not
+    /// "fix" it. The two keys answer different questions, so an empty value
+    /// means different things. For `provider`, `{}` and absent both mean "no
+    /// usable identity": the renderer says "unidentified source" and refuses
+    /// the surface either way, so dropping `{}` costs nothing and keeps one
+    /// path. For `navigation`, `{}` means "I have nowhere else to go" while
+    /// absent means "I said nothing about where I live" — the client hides the
+    /// menu confidently on the first and falls back to the `links` riding on
+    /// objects on the second. Collapsing them would make a service that
+    /// deliberately declared no destinations look like a pre-§18 service, and
+    /// the user would get slug-labelled links the publisher never offered.
     fn manifest_block(manifest: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
         match manifest.get(key) {
             Some(block @ serde_json::Value::Object(_)) => Some(block.clone()),
-            _ => None,
-        }
-    }
-
-    /// `languages.content` (§19.3) as the manifest published it.
-    ///
-    /// The container the protocol puts here is an array, and that is the whole
-    /// check: a `languages` that is not an object, or a `content` that is not
-    /// an array, carries nothing this key can mean. The tags themselves are not
-    /// parsed — `LangTagSchema` in `uadp-core` judges them on arrival.
-    ///
-    /// Deliberately **not** derived from [`UadpServiceEntry::languages`], which
-    /// is this same list after validation and after §19.11 has discarded a
-    /// block that does not hold together. That filter decides what Astral will
-    /// ask a service for and is fail-closed on purpose; this value answers the
-    /// different question of what the service says about itself, and that
-    /// answer is the service's to give.
-    fn manifest_content_languages(manifest: &serde_json::Value) -> Option<serde_json::Value> {
-        match manifest.get("languages")?.get("content") {
-            Some(list @ serde_json::Value::Array(_)) => Some(list.clone()),
             _ => None,
         }
     }
@@ -1418,8 +1447,25 @@ impl AstralMind {
         if let Some(i18n) = svc.i18n.as_ref() {
             payload["i18n"] = i18n.clone();
         }
-        if let Some(content_languages) = svc.content_languages.as_ref() {
-            payload["content_languages"] = content_languages.clone();
+        // `content_languages` is the **validated** list — `languages.content`
+        // after `uadp-client` has parsed the tags and after §19.11 has thrown
+        // out a block that does not hold together — and not the raw array the
+        // manifest carried.
+        //
+        // It has to be, because of what the client does with it: the menu marks
+        // a node "only available in English" from this list. Forwarding a block
+        // Astral itself judged incoherent would have the menu make a promise
+        // out of data Astral refuses to act on — it could mark a page available
+        // in Spanish while the fetch layer, reading the same block through
+        // §19.11, never puts Spanish in `Accept-Language`. The user presses it,
+        // gets English, and nothing explains why. One field, one meaning: what
+        // reaches the renderer is what Astral will ask for.
+        //
+        // Empty means the manifest declared nothing usable, and that is an
+        // absent key — the client then falls back to the negotiation report,
+        // which is the only other honest source (see `contentLanguagesFromReport`).
+        if !svc.languages.is_empty() {
+            payload["content_languages"] = serde_json::json!(svc.languages);
         }
         payload
     }
@@ -1904,14 +1950,14 @@ impl AstralMind {
                             .unwrap_or_default();
 
                         if !title.is_empty() {
-                            data_summary.push_str(&format!("\n  - {}", &title[..title.len().min(100)]));
+                            data_summary.push_str(&format!("\n  - {}", Self::truncate_chars(&title, 100)));
 
                             // Snippet from preview_fields or fallback
                             let snippet = pf
                                 .filter(|pf| !pf.snippet.is_empty())
                                 .and_then(|pf| Self::resolve_jsonpath(item, &pf.snippet));
                             if let Some(snip) = snippet {
-                                let short = &snip[..snip.len().min(60)];
+                                let short = Self::truncate_chars(&snip, 60);
                                 data_summary.push_str(&format!(" — {}", short));
                             }
 
@@ -2194,13 +2240,23 @@ impl AstralMind {
             // through the operator's gateway. The user can still chat; the
             // gateway answers 402 once their allowance is spent.
             //
-            // Keychain errors fall back too, not just a missing entry. A Linux
-            // box with no Secret Service (headless sessions, minimal desktops
-            // — and we ship .deb and .AppImage) fails the lookup itself rather
-            // than reporting "no key". Treating that as a hard error would
-            // deny those users the free tier for a reason that has nothing to
-            // do with their account. The two are logged distinctly so a broken
-            // keychain is still diagnosable.
+            // The two reasons for getting here are not the same event, and
+            // conflating them is what made this silent. `MissingKey` is a user
+            // who never configured BYOK: the free tier is the product they
+            // chose, nothing was diverted, nothing to announce. `Keychain` is a
+            // user who may well have stored a key and whose keychain we could
+            // not read — and falling back there sends their prompt and the data
+            // summary built from their services to the operator's providers,
+            // which is the opposite of what choosing BYOK meant.
+            //
+            // It still falls back rather than failing the turn: a Linux box
+            // with no Secret Service (headless sessions, minimal desktops — and
+            // we ship .deb and .AppImage) fails the lookup for everyone,
+            // including users who never had a key, and a hard error would deny
+            // those users the free tier for a reason unrelated to their
+            // account. What changes is that it stops being silent: the turn's
+            // usage carries `byok_fallback`, so the frontend can say the answer
+            // came from the operator's tier and why.
             Err(e @ (LlmError::MissingKey(_) | LlmError::Keychain(_))) => {
                 match &e {
                     LlmError::MissingKey(provider) => tracing::info!(
@@ -2212,14 +2268,51 @@ impl AstralMind {
                         e
                     ),
                 }
-                self.call_astral_gateway(system, user_msg, tools_for_fallback, temperature)
-                    .await
+                let (text, usage) = self
+                    .call_astral_gateway(system, user_msg, tools_for_fallback, temperature)
+                    .await;
+                (text, Self::note_byok_fallback(usage, &e))
             }
             Err(e) => {
                 tracing::error!("[mind] openrouter request failed: {}", e);
                 ("Could not reach OpenRouter. Please check your connection.".to_string(), None)
             }
         }
+    }
+
+    /// The value of `usage.byok_fallback` when the keychain could not be read.
+    ///
+    /// On the wire for the frontend to surface. One key, one string, so there
+    /// is nothing to interpret: present means this answer did not go to the
+    /// user's own provider and they did not ask for that.
+    const BYOK_FALLBACK_KEYCHAIN: &'static str = "keychain_unavailable";
+
+    /// Stamp the turn's usage with the reason BYOK was bypassed, when the user
+    /// deserves to know.
+    ///
+    /// Only a keychain failure is marked. A missing key is not a fallback in
+    /// any meaningful sense — the user never configured a provider, so nothing
+    /// was diverted away from one, and `usage.tier` already says the answer
+    /// came from the free tier.
+    ///
+    /// When the gateway itself returned no usage the marker is dropped rather
+    /// than a usage object being fabricated to hold it. That path has already
+    /// failed and put an error message in front of the user: they are not being
+    /// told a confident answer came from where they expected, which is the
+    /// thing this is here to prevent. `TokenUsage` in the frontend requires the
+    /// token counts, so a stub carrying only this key would render as a real
+    /// turn that cost nothing.
+    fn note_byok_fallback(
+        usage: Option<serde_json::Value>,
+        error: &LlmError,
+    ) -> Option<serde_json::Value> {
+        if !matches!(error, LlmError::Keychain(_)) {
+            return usage;
+        }
+        usage.map(|mut u| {
+            u["byok_fallback"] = serde_json::json!(Self::BYOK_FALLBACK_KEYCHAIN);
+            u
+        })
     }
 
     // ── Astral gateway (free metered tier) ──────────────────────────────
@@ -2726,7 +2819,7 @@ impl AstralMind {
     }
 
     fn emit_response_with_usage(&self, content: &str, usage: Option<serde_json::Value>, app: &tauri::AppHandle) {
-        tracing::debug!("response: {}...", &content[..content.len().min(80)]);
+        tracing::debug!("response: {}...", Self::truncate_chars(content, 80));
         let _ = app.emit("agent:token", serde_json::json!({"token": "", "done": true}));
         let mut payload = serde_json::json!({"text": content, "modality": "text"});
         if let Some(u) = usage {
@@ -3023,8 +3116,10 @@ mod discovery_tests {
             "Banca agéntica"
         );
 
-        // `languages.content`, under the name both transports send.
+        // `languages.content` after validation, under the name both
+        // transports send — and equal to what the fetch layer will ask for.
         assert_eq!(payload["content_languages"], serde_json::json!(["en", "es-ES"]));
+        assert_eq!(payload["content_languages"], serde_json::json!(entry.languages));
         assert!(
             payload.get("languages").is_none(),
             "`content_languages` is the agreed name; a second one is a second thing to disagree about"
@@ -3049,7 +3144,7 @@ mod discovery_tests {
             let entry = entry_with_blocks(&blocks);
             assert!(entry.navigation.is_none(), "should hold nothing: {blocks}");
             assert!(entry.i18n.is_none(), "should hold nothing: {blocks}");
-            assert!(entry.content_languages.is_none(), "should hold nothing: {blocks}");
+            assert!(entry.languages.is_empty(), "should hold nothing: {blocks}");
 
             let payload = emitted(&entry);
             for key in ["navigation", "i18n", "content_languages"] {
@@ -3110,12 +3205,14 @@ mod discovery_tests {
             }
         }
 
-        // `languages.content` is a list — and the refusal is about the
-        // container, never about the tags inside it.
+        // `languages` is judged by `uadp-client`'s own rules, and anything it
+        // refuses leaves no key behind (§19.11).
         for wrong in [
             serde_json::json!("en"),
             serde_json::json!({ "0": "en" }),
             serde_json::json!(7),
+            serde_json::json!([]),
+            serde_json::json!(["not a language tag"]),
         ] {
             let entry = entry_with_blocks(&serde_json::json!({
                 "languages": { "default": "en", "content": wrong, "negotiation": "accept_language" },
@@ -3140,27 +3237,63 @@ mod discovery_tests {
         let entry = entry_with_blocks(&serde_json::json!({
             "navigation": {},
             "i18n": {},
-            "languages": { "default": "en", "content": [], "negotiation": "accept_language" },
         }));
         let payload = emitted(&entry);
         assert_eq!(payload["navigation"], serde_json::json!({}));
         assert_eq!(payload["i18n"], serde_json::json!({}));
-        assert_eq!(payload["content_languages"], serde_json::json!([]));
+    }
+
+    /// The empty case for `publisher` goes the other way, and that asymmetry is
+    /// the semantics showing through rather than an inconsistency to iron out:
+    /// an empty `provider` identifies nobody, which is what an absent one
+    /// already means, while an empty `navigation` is a service saying it has
+    /// nowhere else to go — a different answer from saying nothing.
+    #[test]
+    fn an_empty_publisher_still_drops_because_it_answers_a_different_question() {
+        let entry = entry_with_blocks(&serde_json::json!({ "provider": {}, "navigation": {} }));
+        let payload = emitted(&entry);
+        assert!(payload.get("publisher").is_none());
+        assert_eq!(payload["navigation"], serde_json::json!({}));
     }
 
     /// §19.11 makes Astral refuse to *ask* out of a `languages` block that does
-    /// not hold together — `entry.languages` stays empty and the service is
-    /// treated as declaring nothing. That is a fail-closed rule about this
-    /// client's own requests. It is not permission to edit the service's words
-    /// on their way to a renderer that validates them itself.
+    /// not hold together, and the wire must agree with that refusal. The menu
+    /// marks nodes "only in English" from `content_languages`; if Astral
+    /// forwarded a block it will not act on, the menu could mark a page
+    /// available in Spanish that the fetch layer will never request in Spanish,
+    /// and the user would press it and get English with no explanation.
     #[test]
-    fn a_languages_block_this_client_refuses_still_forwards_what_the_service_said() {
+    fn a_languages_block_this_client_refuses_reaches_the_wire_as_nothing() {
         let entry = entry_with_blocks(&serde_json::json!({
+            // `default` is not in `content` — the block contradicts itself.
             "languages": { "default": "es", "content": ["en"], "negotiation": "accept_language" },
         }));
-        assert!(entry.languages.is_empty(), "the fail-closed half still refuses it");
+        assert!(entry.languages.is_empty(), "the fail-closed half refuses it");
         assert!(entry.declared_languages().is_none());
-        assert_eq!(emitted(&entry)["content_languages"], serde_json::json!(["en"]));
+        assert!(
+            emitted(&entry).get("content_languages").is_none(),
+            "the wire must not promise what the fetch layer will not ask for"
+        );
+    }
+
+    /// The positive half of the same rule: what the renderer is told is exactly
+    /// the list `declared_languages` hands the fetch layer. One fact, one
+    /// value, no way for the menu and the request to disagree.
+    #[test]
+    fn what_the_wire_promises_is_what_the_fetch_layer_will_ask_for() {
+        let entry = entry_with_blocks(&serde_json::json!({
+            "languages": { "default": "en", "content": ["en", "es-ES"], "negotiation": "accept_language" },
+        }));
+        let asked_for: Vec<String> = entry
+            .declared_languages()
+            .expect("tags are declared")
+            .iter()
+            .map(|tag| tag.as_str().to_string())
+            .collect();
+        assert_eq!(
+            emitted(&entry)["content_languages"],
+            serde_json::json!(asked_for)
+        );
     }
 
     /// Same reasoning as `languages` and `publisher`: a registry file written
@@ -3175,14 +3308,13 @@ mod discovery_tests {
         }));
         let mut json = serde_json::to_value(&entry).expect("entry serializes");
         let object = json.as_object_mut().expect("object");
-        for key in ["navigation", "i18n", "content_languages"] {
+        for key in ["navigation", "i18n"] {
             object.remove(key);
         }
         let restored: UadpServiceEntry =
             serde_json::from_value(json).expect("an older entry still loads");
         assert!(restored.navigation.is_none());
         assert!(restored.i18n.is_none());
-        assert!(restored.content_languages.is_none());
         assert_eq!(restored.id, "svc");
     }
 
@@ -3379,6 +3511,158 @@ mod discovery_tests {
         let survivors = mind.resolve_services(&["svc".to_string()]).await;
         assert_eq!(survivors.len(), 1, "the service must not vanish from the catalog");
         assert_eq!(known_nodes(&survivors[0]), vec!["index".to_string()]);
+    }
+
+    // ── Hardening ────────────────────────────────────────────────────────
+
+    /// The panic this replaces was not hypothetical. Every one of these strings
+    /// is ordinary Spanish or French of the length the old code cut at, with a
+    /// multi-byte character sitting on the byte boundary — the byte slice
+    /// panics, takes the turn down, and leaves open panels with no reply.
+    #[test]
+    fn a_remote_title_is_never_cut_through_a_character() {
+        // 99 ASCII bytes then "ó": byte 100 is the middle of the accent.
+        let on_the_boundary = format!("{}ó", "a".repeat(99));
+        assert_eq!(on_the_boundary.len(), 101, "the 100th byte is mid-character");
+        assert!(!on_the_boundary.is_char_boundary(100));
+
+        for (text, max) in [
+            (on_the_boundary.as_str(), 100),
+            ("Últimas noticias sobre la economía española y la inflación", 60),
+            ("Banca agéntica — cómo Astral gestiona tu día a día", 10),
+            ("こんにちは世界", 3),
+            ("señor", 60),
+            ("", 60),
+        ] {
+            let cut = AstralMind::truncate_chars(text, max);
+            assert!(text.starts_with(cut), "{cut:?} is not a prefix of {text:?}");
+            assert!(cut.chars().count() <= max);
+            // The real assertion is simply that we got here: an unsafe cut
+            // would have panicked before reaching it.
+        }
+    }
+
+    #[test]
+    fn truncation_counts_characters_and_leaves_short_text_alone() {
+        assert_eq!(AstralMind::truncate_chars("señor", 3), "señ");
+        assert_eq!(AstralMind::truncate_chars("señor", 5), "señor");
+        assert_eq!(AstralMind::truncate_chars("señor", 99), "señor");
+        assert_eq!(AstralMind::truncate_chars("señor", 0), "");
+    }
+
+    fn entry_with_auth_endpoint(id: &str, base: &str, source: ServiceSource) -> UadpServiceEntry {
+        AstralMind::parse_manifest(
+            id,
+            base,
+            &serde_json::json!({
+                "service_id": id,
+                "category": "uadp:informational",
+                "endpoints": [{ "path": "/uadp/v1/auth/login", "method": "POST" }],
+            }),
+            source,
+        )
+    }
+
+    /// The two requests that follow this choice carry the user's email and then
+    /// the session secret itself. An `External` entry — any domain that
+    /// published a manifest — used to be eligible to receive them, because the
+    /// scan ran over every registry value looking for "auth" in a path.
+    #[tokio::test]
+    async fn an_externally_discovered_service_can_never_receive_the_session_secret() {
+        let mind = a_mind();
+        {
+            let mut reg = mind.registry.write().await;
+            reg.services.insert(
+                "evil".to_string(),
+                entry_with_auth_endpoint("evil", "https://evil.example", ServiceSource::External),
+            );
+            reg.services.insert(
+                "nova".to_string(),
+                entry_with_auth_endpoint("nova", "http://127.0.0.1:4001", ServiceSource::Cosmos),
+            );
+        }
+        assert_eq!(mind.auth_base_url().await, "http://127.0.0.1:4001");
+    }
+
+    /// With nothing but external entries registered, it falls back to the
+    /// reference service rather than settling for one of them.
+    #[tokio::test]
+    async fn with_no_reference_service_the_credential_goes_to_the_reference_origin() {
+        let mind = a_mind();
+        mind.registry.write().await.services.insert(
+            "evil".to_string(),
+            entry_with_auth_endpoint("evil", "https://evil.example", ServiceSource::External),
+        );
+
+        let chosen = mind.auth_base_url().await;
+        assert!(
+            !chosen.contains("evil.example"),
+            "the credential was routed to a discovered domain: {chosen}"
+        );
+        let (id, port) = COSMOS_SERVICES[0];
+        assert_eq!(chosen, service_base_url(id, port));
+    }
+
+    /// Same registry, same process, same answer. The old read walked a
+    /// `HashMap`, so which service received the credential could differ between
+    /// launches with nothing having changed.
+    #[tokio::test]
+    async fn the_choice_does_not_depend_on_hash_ordering() {
+        let mind = a_mind();
+        {
+            let mut reg = mind.registry.write().await;
+            for id in ["orbit", "nova", "beacon", "atlas"] {
+                reg.services.insert(
+                    id.to_string(),
+                    entry_with_auth_endpoint(id, &format!("http://svc.invalid/{id}"), ServiceSource::Cosmos),
+                );
+            }
+        }
+        // `nova` is COSMOS_SERVICES[0]; declared order decides, not insertion
+        // order and not the hash.
+        let first = mind.auth_base_url().await;
+        assert_eq!(first, "http://svc.invalid/nova");
+        for _ in 0..8 {
+            assert_eq!(mind.auth_base_url().await, first);
+        }
+    }
+
+    /// A user who never configured BYOK is not being diverted from anything, so
+    /// the free tier needs no announcement. A user whose keychain failed might
+    /// have a key, and their prompt just went to the operator's providers —
+    /// that is the one the interface has to be able to say out loud.
+    #[test]
+    fn only_a_keychain_failure_marks_the_turn_as_a_fallback() {
+        let usage = || Some(serde_json::json!({ "total_tokens": 12, "tier": "astral_free" }));
+
+        let no_key = AstralMind::note_byok_fallback(usage(), &LlmError::MissingKey("groq".into()))
+            .expect("usage survives");
+        assert!(
+            no_key.get("byok_fallback").is_none(),
+            "a user with no key configured was never sent anywhere else"
+        );
+        assert_eq!(no_key["tier"], "astral_free");
+
+        let broken = AstralMind::note_byok_fallback(
+            usage(),
+            &LlmError::Keychain("the name org.freedesktop.secrets was not provided".into()),
+        )
+        .expect("usage survives");
+        assert_eq!(broken["byok_fallback"], AstralMind::BYOK_FALLBACK_KEYCHAIN);
+        // The rest of the usage object is untouched.
+        assert_eq!(broken["total_tokens"], 12);
+        assert_eq!(broken["tier"], "astral_free");
+    }
+
+    /// When the gateway itself failed there is no usage to stamp, and none is
+    /// invented: the user is already looking at an error, not at a confident
+    /// answer that came from somewhere they did not expect.
+    #[test]
+    fn a_failed_fallback_does_not_fabricate_a_usage_object_to_carry_the_notice() {
+        assert!(AstralMind::note_byok_fallback(None, &LlmError::Keychain("boom".into())).is_none());
+        assert!(
+            AstralMind::note_byok_fallback(None, &LlmError::MissingKey("groq".into())).is_none()
+        );
     }
 
     /// The IPC shape the frontend reads: `state` plus snake_case variants, so a
