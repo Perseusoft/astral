@@ -156,6 +156,49 @@ struct UadpServiceEntry {
     /// lose every discovered service.
     #[serde(default)]
     languages: Vec<String>,
+    /// The manifest's `navigation` block (§18.2) — the service's own map of
+    /// itself — kept exactly as published, and the reason the menu in a panel
+    /// can be the publisher's eleven named pages under two headings instead of
+    /// ten slugs guessed from the `links` that ride on individual objects.
+    ///
+    /// Nothing here reads inside it. `packages/uadp-core` owns
+    /// `NavigationSchema` and validates the block when it lands; a second copy
+    /// of those rules in Rust would be free to drift from the first, and the
+    /// half that drifts silently drops nodes a service legitimately declared.
+    ///
+    /// `None` means the manifest said nothing about navigation, and it crosses
+    /// IPC as an *absent* key. The client distinguishes that from a service
+    /// that declares an empty map, and a fabricated `{}` would destroy the
+    /// distinction — so nothing is ever substituted.
+    ///
+    /// `serde(default)` for the same reason as `publisher`: a registry
+    /// persisted before this field existed must still load.
+    #[serde(default)]
+    navigation: Option<serde_json::Value>,
+    /// The manifest's `i18n` overlay (§19.4) — the publisher's own translations
+    /// of the strings a *user* reads, node labels among them — verbatim.
+    ///
+    /// Not negotiated and not translated here: the manifest is one document
+    /// (`ManifestCache::manifest_request` deliberately sends no
+    /// `Accept-Language`), so the translated labels travel inside it. Astral
+    /// translating a label itself would be the one thing §18.2 forbids doing
+    /// unmarked.
+    ///
+    /// Crosses IPC as `i18n`, absent when the manifest carries no overlay.
+    #[serde(default)]
+    i18n: Option<serde_json::Value>,
+    /// `languages.content` (§19.3) as the manifest published it, forwarded
+    /// untouched for the renderer to mark which pages exist in which language.
+    ///
+    /// Deliberately **not** the same value as [`Self::languages`] above, which
+    /// is the same list after `uadp-client` has validated it and after §19.11
+    /// has thrown away a block that does not hold together. That filtering
+    /// exists to decide what *this* client will ask a service for, and it is
+    /// fail-closed on purpose. This field answers a different question — what
+    /// the service says about itself — and the answer belongs to the service.
+    /// `LangTagSchema` in `uadp-core` is what judges the tags on arrival.
+    #[serde(default)]
+    content_languages: Option<serde_json::Value>,
     // ── UADP v2.1 autodiscovery fields ──
     /// Content categories available (e.g. ["tech", "sports", "science"])
     content_taxonomy: Vec<String>,
@@ -651,6 +694,14 @@ impl AstralMind {
         // Who signs this service. Taken verbatim (§17.8) — see `manifest_publisher`.
         let publisher = Self::manifest_publisher(manifest);
 
+        // The service's own map of itself (§18.2), the publisher's translations
+        // of the strings a user reads off that map (§19.4), and the languages it
+        // says its content exists in (§19.3). All three verbatim, all three
+        // absent when the manifest said nothing — the menu is built from them.
+        let navigation = Self::manifest_block(manifest, "navigation");
+        let i18n = Self::manifest_block(manifest, "i18n");
+        let content_languages = Self::manifest_content_languages(manifest);
+
         // Build hints
         let ai_hints = manifest.get("ai_hints").cloned().unwrap_or_default();
         let hints = serde_json::json!({
@@ -799,6 +850,9 @@ impl AstralMind {
             endpoints,
             hints,
             publisher,
+            navigation,
+            i18n,
+            content_languages,
             keywords,
             source,
             search,
@@ -950,6 +1004,81 @@ impl AstralMind {
         self.save_registry().await;
 
         true
+    }
+
+    /// The registry entries behind a plan's service ids — the cached read that
+    /// every ordinary turn makes, and the half a forced refresh is defined
+    /// against. Ids with no entry are dropped: the LLM names services from the
+    /// catalog, but nothing guarantees it names only those.
+    async fn resolve_services(&self, ids: &[String]) -> Vec<UadpServiceEntry> {
+        let reg = self.registry.read().await;
+        ids.iter()
+            .filter_map(|id| reg.services.get(id).cloned())
+            .collect()
+    }
+
+    /// Re-read the manifests of the named services, replacing whatever the
+    /// registry is holding for them.
+    ///
+    /// Within one run the registry is a cache with no expiry: `ensure_discovered`
+    /// probes once at launch and every turn afterwards is answered out of it.
+    /// That is the right default — a manifest is a contract, not content, and
+    /// re-fetching every service's on every turn would multiply manifest
+    /// traffic for a document that almost never changes. The cost is that
+    /// nothing could previously notice when one *did*: a reload picked up new
+    /// content, while a changed theme, a new navigation node or a newly added
+    /// language kept whatever the launch had cached.
+    ///
+    /// So this is the explicit gesture, and it stays explicit. It is also
+    /// scoped: only the services this turn is about to query, not the whole
+    /// registry. The user is reloading one panel, and one to three manifests is
+    /// a cost a button press can carry where fourteen is not.
+    ///
+    /// Failure is silence, deliberately. A probe that does not come back leaves
+    /// the cached entry exactly where it was — a service that is briefly
+    /// unreachable must not empty its own catalog entry and cost the user the
+    /// navigation they already had on screen.
+    async fn refresh_manifests(&self, ids: &[String]) {
+        let targets: Vec<(String, String, ServiceSource)> = {
+            let reg = self.registry.read().await;
+            ids.iter()
+                .filter_map(|id| reg.services.get(id))
+                .map(|svc| (svc.id.clone(), svc.base_url.clone(), svc.source.clone()))
+                .collect()
+        };
+        if targets.is_empty() {
+            return;
+        }
+
+        let probes = targets.into_iter().map(|(id, base_url, source)| async move {
+            let manifest = self.probe_uadp(&base_url).await?;
+            Some(Self::parse_manifest(&id, &base_url, &manifest, source))
+        });
+        let entries: Vec<UadpServiceEntry> = futures::future::join_all(probes)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+
+        let mut refreshed_external = false;
+        {
+            let mut reg = self.registry.write().await;
+            for entry in entries {
+                tracing::debug!(
+                    "[registry] refreshed {} — manifest re-read on request ({} endpoints)",
+                    entry.id,
+                    entry.endpoints.len()
+                );
+                refreshed_external |= entry.source == ServiceSource::External;
+                reg.services.insert(entry.id.clone(), entry);
+            }
+        }
+
+        // Keep the on-disk copy in step — it is what the next launch reads, and
+        // leaving it stale would make the refresh last exactly one session.
+        if refreshed_external {
+            self.save_registry().await;
+        }
     }
 
     // ── LLM-driven routing plan ──────────────────────────────────────────
@@ -1194,12 +1323,60 @@ impl AstralMind {
         }
     }
 
+    /// A top-level manifest block the protocol declares as an object, taken
+    /// verbatim — today `navigation` (§18.2) and `i18n` (§19.4).
+    ///
+    /// The only judgement made here is structural: both of those keys are JSON
+    /// objects, so a manifest that puts a string or an array there has
+    /// published something the key cannot mean, and it is dropped rather than
+    /// forwarded for the client to trip over. Everything *inside* the object is
+    /// left exactly as it came. `packages/uadp-core` owns `NavigationSchema`
+    /// and the i18n overlay schema and validates them on arrival; a second copy
+    /// of those rules here would be free to drift from the first, and the half
+    /// that drifts starts silently dropping nodes a service legitimately
+    /// declared.
+    ///
+    /// An absent key and an explicit `null` both give `None`, which the payload
+    /// builder turns into no key at all. An empty object the service actually
+    /// published is forwarded as it came: "declares a map with nothing on it"
+    /// and "says nothing about a map" are different statements, the client
+    /// reads both, and substituting either for the other is exactly the
+    /// invention this function exists not to make.
+    fn manifest_block(manifest: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+        match manifest.get(key) {
+            Some(block @ serde_json::Value::Object(_)) => Some(block.clone()),
+            _ => None,
+        }
+    }
+
+    /// `languages.content` (§19.3) as the manifest published it.
+    ///
+    /// The container the protocol puts here is an array, and that is the whole
+    /// check: a `languages` that is not an object, or a `content` that is not
+    /// an array, carries nothing this key can mean. The tags themselves are not
+    /// parsed — `LangTagSchema` in `uadp-core` judges them on arrival.
+    ///
+    /// Deliberately **not** derived from [`UadpServiceEntry::languages`], which
+    /// is this same list after validation and after §19.11 has discarded a
+    /// block that does not hold together. That filter decides what Astral will
+    /// ask a service for and is fail-closed on purpose; this value answers the
+    /// different question of what the service says about itself, and that
+    /// answer is the service's to give.
+    fn manifest_content_languages(manifest: &serde_json::Value) -> Option<serde_json::Value> {
+        match manifest.get("languages")?.get("content") {
+            Some(list @ serde_json::Value::Array(_)) => Some(list.clone()),
+            _ => None,
+        }
+    }
+
     /// One entry of the `agent:action_result` event: what the frontend reads to
     /// open a panel for a service.
     ///
-    /// `publisher` is present only when the manifest published one. Emitting it
-    /// as `null`, `{}` or a stand-in would let the renderer believe it has an
-    /// attribution to show, so an unpublished publisher means no key at all.
+    /// `publisher`, `navigation`, `i18n` and `content_languages` are present
+    /// only when the manifest published them. Emitting any of them as `null`,
+    /// `{}` or a stand-in would let the renderer believe it has something to
+    /// show — an attribution, a map, a translation — so what was never
+    /// published means no key at all rather than an empty one.
     fn action_result_payload(
         svc: &UadpServiceEntry,
         data: &serde_json::Value,
@@ -1228,6 +1405,21 @@ impl AstralMind {
             // served the turn, and one word for both senses is how a panel ends
             // up captioned with a model where a bank belongs.
             payload["publisher"] = publisher.clone();
+        }
+        // The service's map of itself, and the two things needed to show it in
+        // the user's own language. The same three names the gateway sends for
+        // the same three blocks: one frontend reads both transports, and a key
+        // that disagrees between them reads as `undefined` on whichever half
+        // guessed wrong — the menu then quietly falls back to slugs derived
+        // from `links`, with nothing raising an error to notice.
+        if let Some(navigation) = svc.navigation.as_ref() {
+            payload["navigation"] = navigation.clone();
+        }
+        if let Some(i18n) = svc.i18n.as_ref() {
+            payload["i18n"] = i18n.clone();
+        }
+        if let Some(content_languages) = svc.content_languages.as_ref() {
+            payload["content_languages"] = content_languages.clone();
         }
         payload
     }
@@ -1395,12 +1587,18 @@ impl AstralMind {
     /// prompt whose output the user reads and none of the prompts that are
     /// machine contracts (`ask_llm_for_plan`, `extract_query_with_context`,
     /// `suggest_domains`).
+    ///
+    /// `refresh_manifests` says this turn came from a user asking for the page
+    /// again, so the manifests behind it should be re-read rather than served
+    /// from the registry. It is `false` for every ordinary turn — see
+    /// [`Self::refresh_manifests`] for why the default must stay cached.
     pub async fn process(
         &self,
         input: super::input::UnifiedInput,
         mode: String,
         _agent_id: String,
         language: ReplyLanguage,
+        refresh_manifests: bool,
         app: tauri::AppHandle,
     ) -> Result<(), MindError> {
         tracing::debug!(
@@ -1451,13 +1649,15 @@ impl AstralMind {
             return self.process_conversation(&input.content, language, &app).await;
         }
 
+        // A reload asked for the contract again, not just the content. Done
+        // here rather than before the routing call so it costs the manifests of
+        // the services this turn actually needs, and no others.
+        if refresh_manifests {
+            self.refresh_manifests(&plan.services).await;
+        }
+
         // Resolve service IDs to entries
-        let services: Vec<UadpServiceEntry> = {
-            let reg = self.registry.read().await;
-            plan.services.iter()
-                .filter_map(|id| reg.services.get(id).cloned())
-                .collect()
-        };
+        let services = self.resolve_services(&plan.services).await;
 
         if services.is_empty() {
             return self.process_conversation(&input.content, language, &app).await;
@@ -2745,6 +2945,440 @@ mod discovery_tests {
             serde_json::from_value(json).expect("an older entry still loads");
         assert!(restored.publisher.is_none());
         assert_eq!(restored.id, "svc");
+    }
+
+    // ── §18/§19: the service's map of itself ────────────────────────────
+
+    /// A manifest carrying whichever of the three blocks a test names.
+    fn entry_with_blocks(blocks: &serde_json::Value) -> UadpServiceEntry {
+        let mut manifest = manifest_with_id("svc");
+        for (key, value) in blocks.as_object().expect("an object of blocks") {
+            manifest[key.as_str()] = value.clone();
+        }
+        AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External)
+    }
+
+    /// The navigation block from §18.2, shaped like a real one: a tree, a
+    /// structural node with no endpoint of its own, and a node that exists in
+    /// fewer languages than the service as a whole.
+    fn a_navigation_block() -> serde_json::Value {
+        serde_json::json!({
+            "home": "index",
+            "nodes": [
+                { "id": "index", "label": "Astral — The Agentic Browser",
+                  "endpoint": "/uadp/v1/page", "canonical": "/",
+                  "sections": [{ "id": "downloads", "label": "Download" }] },
+                { "id": "use-cases", "label": "Use cases", "parent": "index" },
+                { "id": "use-cases/banking", "label": "Agentic Banking",
+                  "endpoint": "/uadp/v1/pages/use-cases/banking", "parent": "use-cases",
+                  "languages": ["en"] },
+            ],
+        })
+    }
+
+    /// The overlay from §19.4 — the publisher's own words for the labels above.
+    fn an_i18n_overlay() -> serde_json::Value {
+        serde_json::json!({
+            "es": {
+                "navigation": {
+                    "use-cases/banking": { "label": "Banca agéntica" },
+                    "index": { "sections": { "downloads": "Descargar" } },
+                },
+                "empty_state": { "message": "Nada que mostrar." },
+            },
+        })
+    }
+
+    /// Without these three the panel menu falls back to the `links` riding on
+    /// individual objects: flat destinations labelled from URL slugs, in
+    /// whatever language the slug happens to be. With them it is the
+    /// publisher's own pages, grouped by the publisher's own tree, under the
+    /// publisher's own labels in the user's language. The manifest is fetched
+    /// and parsed either way — the only question was whether the parse threw
+    /// the answer away.
+    #[test]
+    fn a_services_map_of_itself_reaches_the_emitted_payload() {
+        let navigation = a_navigation_block();
+        let i18n = an_i18n_overlay();
+        let entry = entry_with_blocks(&serde_json::json!({
+            "navigation": navigation,
+            "i18n": i18n,
+            "languages": {
+                "default": "en",
+                "content": ["en", "es-ES"],
+                "negotiation": "accept_language",
+            },
+        }));
+        let payload = emitted(&entry);
+
+        // Verbatim: whole blocks, not a normalised or flattened rendering of
+        // them. Depth matters — a flattened tree is a list of eleven siblings,
+        // which is the degraded menu this change exists to replace.
+        assert_eq!(payload["navigation"], navigation);
+        assert_eq!(payload["i18n"], i18n);
+        assert_eq!(payload["navigation"]["nodes"][1]["parent"], "index");
+        assert_eq!(payload["navigation"]["nodes"][2]["languages"], serde_json::json!(["en"]));
+        assert_eq!(
+            payload["i18n"]["es"]["navigation"]["use-cases/banking"]["label"],
+            "Banca agéntica"
+        );
+
+        // `languages.content`, under the name both transports send.
+        assert_eq!(payload["content_languages"], serde_json::json!(["en", "es-ES"]));
+        assert!(
+            payload.get("languages").is_none(),
+            "`content_languages` is the agreed name; a second one is a second thing to disagree about"
+        );
+    }
+
+    /// A service that published none of it must arrive with none of it — not
+    /// `null`, not `{}`, not an empty list. The client reads "declares no
+    /// navigation" and "says nothing about navigation" as different facts, and
+    /// a manufactured empty block collapses them into one.
+    #[test]
+    fn a_manifest_that_says_nothing_emits_no_key_at_all() {
+        let silent = [
+            serde_json::json!({}),
+            serde_json::json!({
+                "navigation": serde_json::Value::Null,
+                "i18n": serde_json::Value::Null,
+                "languages": serde_json::Value::Null,
+            }),
+        ];
+        for blocks in silent {
+            let entry = entry_with_blocks(&blocks);
+            assert!(entry.navigation.is_none(), "should hold nothing: {blocks}");
+            assert!(entry.i18n.is_none(), "should hold nothing: {blocks}");
+            assert!(entry.content_languages.is_none(), "should hold nothing: {blocks}");
+
+            let payload = emitted(&entry);
+            for key in ["navigation", "i18n", "content_languages"] {
+                assert!(
+                    payload.get(key).is_none(),
+                    "`{key}` must be an absent key, not {:?}",
+                    payload.get(key)
+                );
+            }
+            // Still a usable result — the panel opens, it just has no menu.
+            assert_eq!(payload["service"], "svc");
+        }
+    }
+
+    /// Astral's own manifest is the partial case: translated labels, content in
+    /// English only. A service that has published one block and not another
+    /// must not have the missing one invented for it.
+    #[test]
+    fn a_partial_manifest_forwards_only_what_it_has() {
+        let navigation = a_navigation_block();
+        let payload = emitted(&entry_with_blocks(&serde_json::json!({
+            "navigation": navigation,
+        })));
+        assert_eq!(payload["navigation"], navigation);
+        assert!(payload.get("i18n").is_none());
+        assert!(payload.get("content_languages").is_none());
+
+        let i18n = an_i18n_overlay();
+        let payload = emitted(&entry_with_blocks(&serde_json::json!({
+            "i18n": i18n,
+            "languages": { "default": "en", "content": ["en"], "negotiation": "accept_language" },
+        })));
+        assert_eq!(payload["i18n"], i18n);
+        assert_eq!(payload["content_languages"], serde_json::json!(["en"]));
+        assert!(payload.get("navigation").is_none());
+    }
+
+    /// The one judgement Rust makes is structural: the key must hold the
+    /// container the protocol puts there. Everything inside it is
+    /// `packages/uadp-core`'s to accept or refuse, and a second copy of those
+    /// rules here could only drift from the first.
+    #[test]
+    fn a_block_that_is_not_the_container_the_key_means_is_dropped() {
+        // `navigation` and `i18n` are objects.
+        for wrong in [
+            serde_json::json!("index"),
+            serde_json::json!(["index"]),
+            serde_json::json!(7),
+            serde_json::json!(false),
+        ] {
+            let entry = entry_with_blocks(&serde_json::json!({
+                "navigation": wrong,
+                "i18n": wrong,
+            }));
+            let payload = emitted(&entry);
+            for key in ["navigation", "i18n"] {
+                assert!(payload.get(key).is_none(), "`{key}` accepted {wrong}");
+            }
+        }
+
+        // `languages.content` is a list — and the refusal is about the
+        // container, never about the tags inside it.
+        for wrong in [
+            serde_json::json!("en"),
+            serde_json::json!({ "0": "en" }),
+            serde_json::json!(7),
+        ] {
+            let entry = entry_with_blocks(&serde_json::json!({
+                "languages": { "default": "en", "content": wrong, "negotiation": "accept_language" },
+            }));
+            assert!(
+                emitted(&entry).get("content_languages").is_none(),
+                "`content_languages` accepted {wrong}"
+            );
+        }
+
+        // `languages` itself not being an object is the same refusal.
+        let entry = entry_with_blocks(&serde_json::json!({ "languages": "en" }));
+        assert!(emitted(&entry).get("content_languages").is_none());
+    }
+
+    /// A block a service really did publish is forwarded as published, even
+    /// when it is empty. `uadp-core` is what decides an empty map is not a
+    /// valid one; suppressing it here would turn the service's statement into
+    /// silence, which is the other half of the fact the client reads.
+    #[test]
+    fn an_empty_block_a_service_published_is_not_turned_into_silence() {
+        let entry = entry_with_blocks(&serde_json::json!({
+            "navigation": {},
+            "i18n": {},
+            "languages": { "default": "en", "content": [], "negotiation": "accept_language" },
+        }));
+        let payload = emitted(&entry);
+        assert_eq!(payload["navigation"], serde_json::json!({}));
+        assert_eq!(payload["i18n"], serde_json::json!({}));
+        assert_eq!(payload["content_languages"], serde_json::json!([]));
+    }
+
+    /// §19.11 makes Astral refuse to *ask* out of a `languages` block that does
+    /// not hold together — `entry.languages` stays empty and the service is
+    /// treated as declaring nothing. That is a fail-closed rule about this
+    /// client's own requests. It is not permission to edit the service's words
+    /// on their way to a renderer that validates them itself.
+    #[test]
+    fn a_languages_block_this_client_refuses_still_forwards_what_the_service_said() {
+        let entry = entry_with_blocks(&serde_json::json!({
+            "languages": { "default": "es", "content": ["en"], "negotiation": "accept_language" },
+        }));
+        assert!(entry.languages.is_empty(), "the fail-closed half still refuses it");
+        assert!(entry.declared_languages().is_none());
+        assert_eq!(emitted(&entry)["content_languages"], serde_json::json!(["en"]));
+    }
+
+    /// Same reasoning as `languages` and `publisher`: a registry file written
+    /// before these fields existed still loads. A stale cache is a reason to
+    /// re-probe, never a reason to lose every discovered service.
+    #[test]
+    fn a_registry_persisted_without_the_navigation_fields_still_loads() {
+        let entry = entry_with_blocks(&serde_json::json!({
+            "navigation": a_navigation_block(),
+            "i18n": an_i18n_overlay(),
+            "languages": { "default": "en", "content": ["en"], "negotiation": "accept_language" },
+        }));
+        let mut json = serde_json::to_value(&entry).expect("entry serializes");
+        let object = json.as_object_mut().expect("object");
+        for key in ["navigation", "i18n", "content_languages"] {
+            object.remove(key);
+        }
+        let restored: UadpServiceEntry =
+            serde_json::from_value(json).expect("an older entry still loads");
+        assert!(restored.navigation.is_none());
+        assert!(restored.i18n.is_none());
+        assert!(restored.content_languages.is_none());
+        assert_eq!(restored.id, "svc");
+    }
+
+    // ── The forced manifest re-read ──────────────────────────────────────
+
+    /// A service that answers `/.well-known/uadp.json` with a fixed document
+    /// and counts how many times it was asked. The count is the whole point:
+    /// "the default does not refetch" is a statement about requests that were
+    /// never made, and only the service can testify to that.
+    async fn counting_manifest_service(
+        document: serde_json::Value,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds a loopback port");
+        let addr = listener.local_addr().expect("has a local address");
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let served = Arc::clone(&hits);
+        let body = document.to_string();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                served.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+        });
+
+        (format!("http://{addr}"), hits)
+    }
+
+    fn a_mind() -> AstralMind {
+        AstralMind::new(
+            MindConfig::from_env(),
+            SentinelClient::new("http://127.0.0.1:1", "test-device"),
+        )
+    }
+
+    /// The node ids a registry entry currently knows about.
+    fn known_nodes(entry: &UadpServiceEntry) -> Vec<String> {
+        entry
+            .navigation
+            .as_ref()
+            .and_then(|block| block.get("nodes"))
+            .and_then(|nodes| nodes.as_array())
+            .map(|nodes| {
+                nodes
+                    .iter()
+                    .filter_map(|node| node.get("id")?.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The registry is probed once at launch and read from every turn after —
+    /// right for a contract, wrong for the moment a user presses reload because
+    /// the service changed. Both halves are asserted against a service that
+    /// counts its callers: the default costs no request and returns what the
+    /// launch cached, the gesture costs exactly one and returns what the
+    /// service publishes now.
+    #[tokio::test]
+    async fn a_forced_refresh_re_reads_the_manifest_and_the_default_does_not() {
+        let published_now = serde_json::json!({
+            "service_id": "svc",
+            "category": "uadp:informational",
+            "navigation": {
+                "home": "index",
+                "nodes": [
+                    { "id": "index", "label": "Home", "endpoint": "/uadp/v1/page" },
+                    { "id": "use-cases/banking", "label": "Agentic Banking",
+                      "endpoint": "/uadp/v1/pages/use-cases/banking" },
+                ],
+            },
+        });
+        let (base_url, hits) = counting_manifest_service(published_now).await;
+        let asked = || hits.load(std::sync::atomic::Ordering::SeqCst);
+
+        // What the launch-time probe cached: the same service, one node ago.
+        let cached_at_launch = AstralMind::parse_manifest(
+            "svc",
+            &base_url,
+            &serde_json::json!({
+                "service_id": "svc",
+                "category": "uadp:informational",
+                "navigation": {
+                    "home": "index",
+                    "nodes": [{ "id": "index", "label": "Home", "endpoint": "/uadp/v1/page" }],
+                },
+            }),
+            // Cosmos on purpose: `save_registry` only persists external
+            // services, so this test never touches the user's data directory.
+            ServiceSource::Cosmos,
+        );
+        let mind = a_mind();
+        mind.registry
+            .write()
+            .await
+            .services
+            .insert("svc".to_string(), cached_at_launch);
+
+        let ids = vec!["svc".to_string()];
+
+        // The default — what every ordinary turn does. No request leaves the
+        // process, and making this the common path is the point: a manifest
+        // fetch per service per turn is traffic for a document that rarely moves.
+        let cached = mind.resolve_services(&ids).await;
+        assert_eq!(asked(), 0, "an ordinary turn must not re-read the manifest");
+        assert_eq!(known_nodes(&cached[0]), vec!["index".to_string()]);
+
+        // The gesture. One request, and the new node is in the registry — so
+        // the payload the panel is rebuilt from carries it too.
+        mind.refresh_manifests(&ids).await;
+        assert_eq!(asked(), 1, "the forced path must actually re-read it");
+        let fresh = mind.resolve_services(&ids).await;
+        assert_eq!(
+            known_nodes(&fresh[0]),
+            vec!["index".to_string(), "use-cases/banking".to_string()]
+        );
+        assert_eq!(
+            emitted(&fresh[0])["navigation"]["nodes"][1]["id"],
+            "use-cases/banking"
+        );
+
+        // And reading again is still free: the refresh replaced the cache, it
+        // did not disable it.
+        let _ = mind.resolve_services(&ids).await;
+        assert_eq!(asked(), 1);
+    }
+
+    /// The refresh is scoped to the services the turn is about to query. An id
+    /// the registry never had is not a reason to go to the network — nothing is
+    /// known about where it lives, and a reload must cost the manifests of the
+    /// panel in front of the user and no others.
+    #[tokio::test]
+    async fn a_refresh_asks_only_for_services_the_registry_already_knows() {
+        let (base_url, hits) = counting_manifest_service(serde_json::json!({
+            "service_id": "svc",
+            "category": "uadp:informational",
+        }))
+        .await;
+        let mind = a_mind();
+        mind.registry.write().await.services.insert(
+            "svc".to_string(),
+            AstralMind::parse_manifest(
+                "svc",
+                &base_url,
+                &manifest_with_id("svc"),
+                ServiceSource::Cosmos,
+            ),
+        );
+
+        mind.refresh_manifests(&[]).await;
+        mind.refresh_manifests(&["never-discovered".to_string()]).await;
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// A service that is briefly unreachable must not cost the user the map
+    /// they already have on screen. The probe fails, the cached entry stays.
+    #[tokio::test]
+    async fn a_refresh_that_cannot_reach_the_service_keeps_what_was_cached() {
+        let mind = a_mind();
+        let cached = AstralMind::parse_manifest(
+            "svc",
+            // Port 1 on loopback: nothing listens, so the probe fails fast.
+            "http://127.0.0.1:1",
+            &serde_json::json!({
+                "service_id": "svc",
+                "category": "uadp:informational",
+                "navigation": {
+                    "home": "index",
+                    "nodes": [{ "id": "index", "label": "Home", "endpoint": "/uadp/v1/page" }],
+                },
+            }),
+            ServiceSource::Cosmos,
+        );
+        mind.registry
+            .write()
+            .await
+            .services
+            .insert("svc".to_string(), cached);
+
+        mind.refresh_manifests(&["svc".to_string()]).await;
+
+        let survivors = mind.resolve_services(&["svc".to_string()]).await;
+        assert_eq!(survivors.len(), 1, "the service must not vanish from the catalog");
+        assert_eq!(known_nodes(&survivors[0]), vec!["index".to_string()]);
     }
 
     /// The IPC shape the frontend reads: `state` plus snake_case variants, so a

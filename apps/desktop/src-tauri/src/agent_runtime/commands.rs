@@ -111,12 +111,24 @@ fn validate_public_domain(domain: &str) -> Result<(), String> {
 /// is optional so the command's ACL entry — declared in `build.rs` and granted
 /// in `capabilities/default.json` — does not change: callers that omit it get
 /// English, exactly as before.
+///
+/// `refresh_manifests` is the panel reload button reaching the transport.
+/// Invoked from TypeScript as `refreshManifests: true` — Tauri maps the
+/// camelCase argument onto this snake_case parameter, the same way `agentId`
+/// already reaches `agent_id`. Optional for the same reason `language` is: a
+/// caller that omits it gets today's behaviour, and the ACL entry is unchanged.
+///
+/// `None` and `Some(false)` both mean the cached manifests, which is what every
+/// ordinary turn wants; only an explicit `Some(true)` pays for a re-read.
+/// Making it the default would turn one manifest fetch per launch into one per
+/// service per turn, for a document that is a contract and rarely moves.
 #[tauri::command]
 pub async fn agent_send_text(
     content: String,
     mode: String,
     agent_id: String,
     language: Option<String>,
+    refresh_manifests: Option<bool>,
     state: State<'_, AgentState>,
     app: AppHandle,
 ) -> Result<(), String> {
@@ -127,7 +139,14 @@ pub async fn agent_send_text(
     let input = InputNormalizer::normalize_text(content);
     state
         .mind
-        .process(input, mode, agent_id, language, app)
+        .process(
+            input,
+            mode,
+            agent_id,
+            language,
+            refresh_manifests.unwrap_or(false),
+            app,
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -135,7 +154,9 @@ pub async fn agent_send_text(
 /// Send a design delta to the agent for processing.
 ///
 /// Takes the same optional `language` as `agent_send_text`, and for the same
-/// reason: this path also ends in a reply the user reads.
+/// reason: this path also ends in a reply the user reads. It does not take the
+/// manifest refresh — a design delta restyles what is already on screen and has
+/// no page behind it to ask for again.
 #[tauri::command]
 pub async fn agent_send_design_delta(
     component_type: String,
@@ -149,7 +170,7 @@ pub async fn agent_send_design_delta(
     let input = InputNormalizer::normalize_design(component_type, delta);
     state
         .mind
-        .process(input, "uadp".into(), "default".into(), language, app)
+        .process(input, "uadp".into(), "default".into(), language, false, app)
         .await
         .map_err(|e| e.to_string())
 }
