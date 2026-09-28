@@ -47,6 +47,17 @@ export interface AgentOptions {
    * through POST /v1/uadp/translate, which carries the authorisation per call.
    */
   elevatedAuthorized?: ReadonlySet<string>;
+  /**
+   * Re-read every service manifest this turn touches, instead of trusting the
+   * ten-minute cache.
+   *
+   * Set by the client only when the user pressed reload on a panel. A reload
+   * already refetches the CONTENT; without this the manifest behind it — the
+   * theme, the navigation nodes, the declared languages — could lag that press
+   * by up to ten minutes and the button would look broken to anyone who had
+   * just changed one.
+   */
+  refreshManifest?: boolean;
 }
 
 /**
@@ -199,6 +210,7 @@ Hard rules in REAL mode:
                   language: agentOpts.language ?? null,
                   ...(forceProvider ? { provider: forceProvider } : {}),
                   ...(agentOpts.elevatedAuthorized ? { elevatedAuthorized: agentOpts.elevatedAuthorized } : {}),
+                  ...(agentOpts.refreshManifest ? { refreshManifest: true } : {}),
                 });
 
         return { tc, result };

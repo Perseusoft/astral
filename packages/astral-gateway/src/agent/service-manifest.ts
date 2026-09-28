@@ -23,6 +23,8 @@
  * tenth of that: a service that is down must not be re-probed on every tool
  * call, and must not be written off for ten minutes either.
  */
+import { LanguagesSchema } from "@astral/uadp-core";
+
 const TTL_MS = 10 * 60_000;
 const FAILURE_TTL_MS = 60_000;
 const FETCH_TIMEOUT_MS = 3000;
@@ -40,16 +42,35 @@ export function clearServiceManifestCache(): void {
   cache.clear();
 }
 
+export interface ManifestReadOptions {
+  /**
+   * Re-read the manifest even when a cached copy is still fresh.
+   *
+   * For the one case the TTL is wrong about: the user pressed reload. A reload
+   * picks up new CONTENT immediately — that request goes out every time — while
+   * the manifest behind it could be up to ten minutes stale, so a service that
+   * has since changed its theme, added a navigation node or gained a language
+   * would keep showing the old one and the button would look broken. This is an
+   * explicit human gesture, so it costs one extra request and is never the
+   * default: making every turn re-read would trade a contract-with-a-version
+   * for a fetch per tool call.
+   */
+  force?: boolean;
+}
+
 /**
  * The parsed manifest for a service base URL, or `null` when it cannot be read.
  *
  * `baseUrl` is the service root; the manifest is at `/.well-known/uadp.json`
  * beneath it (UADP autodiscovery).
  */
-export async function serviceManifest(baseUrl: string): Promise<Record<string, unknown> | null> {
+export async function serviceManifest(
+  baseUrl: string,
+  opts: ManifestReadOptions = {}
+): Promise<Record<string, unknown> | null> {
   const root = baseUrl.replace(/\/$/, "");
   const cached = cache.get(root);
-  if (cached && cached.expires > Date.now()) return cached.manifest;
+  if (!opts.force && cached && cached.expires > Date.now()) return cached.manifest;
 
   let manifest: Record<string, unknown> | null = null;
   try {
@@ -67,6 +88,12 @@ export async function serviceManifest(baseUrl: string): Promise<Record<string, u
     manifest = parsed as Record<string, unknown>;
   } catch (e) {
     console.warn(`[manifest] cannot read ${root}/.well-known/uadp.json: ${(e as Error)?.message}`);
+    // A forced re-read that fails must not DESTROY what we already had. The
+    // user pressed reload during a blip; answering it by forgetting the
+    // publisher would strip the service of its identity and its right to paint
+    // its own surface, which is a worse outcome than a manifest a few minutes
+    // old. The old entry keeps its old expiry, because nothing about it changed.
+    if (opts.force && cached?.manifest) return cached.manifest;
   }
 
   cache.set(root, { manifest, expires: Date.now() + (manifest ? TTL_MS : FAILURE_TTL_MS) });
@@ -124,6 +151,113 @@ export function manifestPublisher(manifest: Record<string, unknown> | null): unk
 }
 
 /** The publisher for a service base URL, read from its cached manifest. */
-export async function servicePublisher(baseUrl: string): Promise<unknown> {
-  return manifestPublisher(await serviceManifest(baseUrl));
+export async function servicePublisher(
+  baseUrl: string,
+  opts: ManifestReadOptions = {}
+): Promise<unknown> {
+  return manifestPublisher(await serviceManifest(baseUrl, opts));
+}
+
+// ---------------------------------------------------------------------------
+// §18 — the service's map of itself
+// ---------------------------------------------------------------------------
+
+/** A non-empty plain object, or undefined. The only shape test applied here. */
+function usableBlock(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).length > 0 ? record : undefined;
+}
+
+/**
+ * The manifest's `navigation` block, forwarded verbatim.
+ *
+ * Deliberately unvalidated. `NavigationSchema` in the renderer is the authority
+ * on whether a tree is a tree — it refuses cycles, unknown parents and orphan
+ * nodes, all or nothing — and a gateway that pre-filtered would either duplicate
+ * that judgement or, worse, disagree with it. The one thing checked is that
+ * there is something here at all: an empty object must not travel, because the
+ * client reads "declares no navigation" and "says nothing about navigation" as
+ * two different facts and only one of them is true when a service published a
+ * `{}`.
+ *
+ * `undefined` when the service published nothing, never `null` — an absent key
+ * is the honest spelling of "not told", and a `null` is a value that a client
+ * then has to special-case.
+ */
+export function manifestNavigation(manifest: Record<string, unknown> | null): unknown {
+  return usableBlock(manifest?.navigation);
+}
+
+/**
+ * The manifest's `i18n` overlay, forwarded verbatim.
+ *
+ * This is what lets the menu read in the user's language using the PUBLISHER's
+ * own words — "Casos de uso", not a machine translation of "Use cases" and not
+ * a slug turned into title case. Same rule as navigation: unvalidated,
+ * non-empty, absent rather than null. `I18nOverlaySchema` on the client decides
+ * what is usable.
+ */
+export function manifestI18n(manifest: Record<string, unknown> | null): unknown {
+  return usableBlock(manifest?.i18n);
+}
+
+/**
+ * `languages.content` — the languages this service's content EXISTS in.
+ *
+ * Two ways to get this wrong, pulling in opposite directions, and the rule here
+ * is the only point that satisfies both.
+ *
+ * Not through `readLanguages`: that applies §19.11's assumption and hands back
+ * `["en"]` for a service that declared nothing. Right where it lives —
+ * negotiation must send something — and wrong here, because this value arrives
+ * at the client as a DECLARATION and would put a "this page is only in English"
+ * mark on every page of a service that never said so.
+ *
+ * But not a raw echo of the block either, which is the subtler one. The value
+ * has to be what the client will ACT ON. `LanguagesSchema` is all-or-nothing:
+ * a block missing `default`, naming a `default` that is not in `content`, or
+ * repeating a tag is refused whole, and negotiation then falls back to the
+ * assumption and asks for `en` and nothing else. Forwarding `content` off a
+ * block we just refused would publish a promise the rest of the gateway has
+ * already decided not to keep — the menu would mark a node available in Spanish
+ * while every request for it goes out asking for English. So the same test
+ * gates both: accepted by the schema, or absent.
+ *
+ * Absent, never `null` and never `[]` — "declares no content languages" is not
+ * a thing a service can say, so the only honest spelling of "we were not told"
+ * is a missing key.
+ */
+export function manifestContentLanguages(
+  manifest: Record<string, unknown> | null
+): string[] | undefined {
+  const parsed = LanguagesSchema.safeParse(manifest?.languages);
+  return parsed.success ? [...parsed.data.content] : undefined;
+}
+
+/**
+ * Everything about a service's surface that travels on a result, from one read
+ * of one manifest.
+ *
+ * The keys are the wire names, and they are not this module's to choose: the
+ * client already reads `navigation`, `i18n` and `content_languages`, and the
+ * Rust agent sends the same three. Two transports naming one fact differently
+ * is how the client half of this feature sat finished and inert.
+ */
+export interface ServiceSurface {
+  navigation?: unknown;
+  i18n?: unknown;
+  content_languages?: string[];
+}
+
+/** Build the surface from an already-read manifest, omitting what is absent. */
+export function manifestSurface(manifest: Record<string, unknown> | null): ServiceSurface {
+  const navigation = manifestNavigation(manifest);
+  const i18n = manifestI18n(manifest);
+  const contentLanguages = manifestContentLanguages(manifest);
+  return {
+    ...(navigation !== undefined ? { navigation } : {}),
+    ...(i18n !== undefined ? { i18n } : {}),
+    ...(contentLanguages !== undefined ? { content_languages: contentLanguages } : {}),
+  };
 }
