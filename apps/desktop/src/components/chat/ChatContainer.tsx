@@ -58,6 +58,8 @@ const ChatContainer: Component = () => {
               undefined,
               asContentLanguageReport(result.language),
               result.publisher,
+              // §18 — see the note at the same call in ChatPanel.
+              { navigation: result.navigation, i18n: result.i18n, contentLanguages: result.content_languages },
             );
           }
         }

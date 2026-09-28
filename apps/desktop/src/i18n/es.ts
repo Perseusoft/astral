@@ -738,6 +738,50 @@ export default {
   'panel.browser': 'Navegador',
   'panel.resize': 'Redimensionar el panel',
   'panel.drag_resize': 'Arrastra para redimensionar',
+
+  // ── Volver a preguntar al servicio (recargar el panel) ────────────────
+  'panel.reload': 'Volver a preguntar',
+  'panel.reload_tip': 'Pídele esto a {service} otra vez',
+  'panel.reload_busy': 'Preguntando otra vez…',
+  'panel.reload_intent': 'Muéstrame «{place}» de {service} otra vez',
+  'panel.reload_language_intent': 'Muéstrame «{place}» de {service} en {language}',
+  'panel.reload_failed': 'No llegó nada de {service}. Sigues leyendo lo que envió a las {when}.',
+  'panel.reload_failed_detail': '{service} no pudo responder: {detail}. Sigues leyendo lo que envió a las {when}.',
+  'panel.reload_failed_dismiss': 'Descartar este aviso',
+
+  // ── Navegación (§18) ──────────────────────────────────────────────────
+  'nav.intent': 'Muéstrame «{place}» de {service}',
+  'render.nav.button': 'Más de este servicio',
+  'render.nav.close': 'Ocultar las páginas de este servicio',
+  'render.nav.button_tip': '{service} publica {count} sitios más que puedes pedir',
+  'render.nav.button_tip_one': '{service} publica un sitio más que puedes pedir',
+  'render.nav.aria': 'Páginas publicadas por {service}',
+  'render.nav.title': 'Más en {service}',
+  'render.nav.here': 'Estás aquí',
+  'render.nav.here_tip': 'Este panel muestra «{place}» de {service}',
+  'render.nav.item_tip': 'Pídele a Astral «{place}» de {service}',
+  'render.nav.only_in': 'Solo en {language}',
+  'render.nav.only_in_tip':
+    '{service} publica esta página solo en {language}. Astral la pedirá igualmente y puede traducirla cuando llegue.',
+  'render.nav.asks_agent': 'Elegir una página se lo pide a Astral, como si escribieras tú la pregunta.',
+  'render.nav.partial': '{service} no publica un mapa de sí mismo, así que esto es solo a donde apuntan los datos que envió.',
+  'render.links.title': 'Más sobre esto',
+  'render.links.aria': 'Enlaces que {service} publicó con este elemento',
+  'render.links.rel.detail': 'La versión completa',
+  'render.links.rel.next': 'El siguiente',
+  'render.links.rel.prev': 'El anterior',
+  'render.links.rel.related': 'Relacionado',
+  'render.links.rel.item': 'Un elemento de aquí',
+  'render.links.rel.alternate': 'En {language}',
+  'render.links.rel.canonical': 'Abrir la página web',
+  'render.links.ask_tip': 'Pídele a Astral «{place}» de {service}',
+  'render.links.external_tip': 'Abre {url} en tu navegador, fuera de Astral',
+
+  'render.link.refused': 'no se abre',
+  'render.link.refused_scheme_tip':
+    'Astral solo abre enlaces http y https. Este es «{url}», que tu ordenador entregaría a otra aplicación, así que Astral no lo sigue.',
+  'render.link.refused_tip':
+    'Astral no puede saber a dónde apunta «{url}», así que no lo abrirá. Un enlace tiene que ser una dirección web completa.',
   'synthesis.translation': 'Traducción',
   'synthesis.answer': 'Respuesta',
   'browser.new_tab': 'Pestaña nueva',
@@ -884,8 +928,17 @@ export default {
   'language.showing_original': 'Texto original',
   'language.translate': 'Traducir',
   'language.translate_tip':
-    'Traduce automáticamente este contenido a tu idioma. Se envía a un modelo de lenguaje.',
+    'Traduce automáticamente este contenido al {language}. Se envía a un modelo de lenguaje.',
   'language.translating': 'Traduciendo…',
+
+  'language.target': 'Elige un idioma',
+  'language.target_tip': 'Elige en qué idioma quieres leer esto',
+  'language.target_service': 'del editor',
+  'language.target_machine': 'traducido',
+  'language.target_service_tip':
+    'Pídeselo a {service} en {language}: sus propias palabras, no una traducción. No se envía nada a ningún modelo.',
+  'language.target_machine_tip':
+    'Que Astral traduzca esto automáticamente al {language}. Se envía a un modelo de lenguaje y se marca como traducción.',
   'language.skipped_never':
     'La traducción está desactivada en Ajustes, así que se muestra tal como lo envió el servicio.',
   'language.skipped_ask': 'Astral pregunta antes de traducir. No se ha enviado nada a ningún modelo.',

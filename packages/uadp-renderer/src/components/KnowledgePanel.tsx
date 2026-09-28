@@ -2,9 +2,10 @@ import { Component, For, Show, createMemo, createSignal } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
-import { createContainerWidth, openExternal } from '../lib/astral-chrome';
+import { createContainerWidth, externalRefusal, openExternal } from '../lib/astral-chrome';
 import { rt } from '../lib/i18n';
 import { ExternalLinkIcon, SparklesIcon, astralIcon } from './AstralIcons';
+import { RefusedLink } from './RefusedLink';
 
 ensureAstralStyles();
 
@@ -268,7 +269,15 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
       {/* Links out */}
       <Show when={sourceUrl() || ext().playground_url}>
         <div style={{ display: 'flex', 'align-items': 'center', gap: '16px', 'flex-wrap': 'wrap', 'margin-top': '2px' }}>
-          <Show when={sourceUrl()}>
+          {/* Both hrefs below arrived in service JSON and both end up at the OS
+              opener, so both are judged before they are drawn. See RefusedLink. */}
+          <Show when={sourceUrl() && !externalRefusal(sourceUrl())}
+            fallback={
+              <Show when={sourceUrl()}>
+                <RefusedLink url={sourceUrl()} refusal={externalRefusal(sourceUrl())!} label={hostOf(sourceUrl())} />
+              </Show>
+            }
+          >
             <a
               class="uadp-astral-link uadp-astral-link-accent"
               href={sourceUrl()}
@@ -290,7 +299,17 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
               {hostOf(sourceUrl())}
             </a>
           </Show>
-          <Show when={ext().playground_url}>
+          <Show when={ext().playground_url && !externalRefusal(ext().playground_url ?? '')}
+            fallback={
+              <Show when={ext().playground_url}>
+                <RefusedLink
+                  url={ext().playground_url ?? ''}
+                  refusal={externalRefusal(ext().playground_url ?? '')!}
+                  label={rt('astral.hero.open_playground')}
+                />
+              </Show>
+            }
+          >
             <a
               class="uadp-astral-link uadp-astral-link-quiet"
               href={ext().playground_url}

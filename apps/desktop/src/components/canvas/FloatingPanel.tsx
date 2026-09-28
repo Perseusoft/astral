@@ -16,11 +16,22 @@ import {
   AstralSectionsView,
   defaultConfigs,
   hasAstralSections,
+  ObjectLinks,
   providerIdentity,
   resolveComponent,
+  ServiceNavigation,
   ServiceThemedRegion,
   UnknownComponent,
+  type NavDestination,
+  type ObjectLink,
 } from '@astral/uadp-renderer';
+import {
+  askForDestination,
+  contentLanguagesFromReport,
+  panelMenu,
+  reloadPanelIntent,
+  REFRESH_TIMEOUT_MS,
+} from '../../lib/service-navigation';
 import { ContentLanguageBadge } from '../../lib/ContentLanguageBadge';
 import {
   reportNotice,
@@ -31,6 +42,10 @@ import {
 } from '../../lib/content-language';
 import { elevatedAuthorized } from '../../store/content-language';
 import { motionReduced, serviceTheme } from '../../store/render-prefs';
+// Speech has exactly one owner. A panel that imports `lib/tts` directly is a
+// panel `stopSpeaking()` cannot reach — which is how two languages ended up
+// talking over each other.
+import { speak as speakAloud, stopSpeaking } from '../../store/voice';
 import { SourceBadge } from './SourceBadge';
 import { UadpInspector, InspectorDemoBar } from './UadpInspector';
 import { demoMode } from '../../store/demoMode';
@@ -181,6 +196,119 @@ const FloatingPanel: Component<Props> = (props) => {
     () => reportNotice(props.panel.language).kind !== 'none',
   );
 
+  /* ── Navigation (§18) ───────────────────────────────────────────────── */
+
+  /**
+   * Who to name in the navigation tooltips.
+   *
+   * The identified publisher when the manifest says who it is, the panel's own
+   * title otherwise. Never the raw `serviceId`: "ask orbit for this" is not a
+   * sentence, and the identity shown in the attribution header is the one the
+   * reader has already been given.
+   */
+  const serviceName = createMemo(
+    () => providerIdentity(props.panel.provider)?.name ?? props.panel.title,
+  );
+
+  /**
+   * The service's map of itself, as far as it published one.
+   *
+   * Built from the manifest's `navigation` when a transport forwards it, and
+   * from the `links` every response already carries when none does.
+   */
+  const menu = createMemo(() => panelMenu(props.panel, language()));
+
+  /** The menu is a panel-level statement, so it stays out of detail spawns. */
+  const [navOpen, setNavOpen] = createSignal(false);
+
+  const activateDestination = (destination: NavDestination): void => {
+    setNavOpen(false);
+    askForDestination(serviceName(), destination);
+  };
+
+  /**
+   * A single object's own links, shown only when the panel IS one object.
+   *
+   * In a feed the same `related` pair repeats under every card; the
+   * destinations that matter service-wide are in the menu instead.
+   */
+  const soleItem = createMemo(() => (props.panel.items.length === 1 ? props.panel.items[0] : null));
+
+  const activateObjectLink = (link: ObjectLink): void => {
+    askForDestination(serviceName(), link);
+  };
+
+  /* ── Reload ─────────────────────────────────────────────────────────── */
+
+  /**
+   * Whether asking again is a meaningful thing to do for this panel.
+   *
+   * Only where a service answered: a note, a synthesis, a browser tab and a
+   * webview are not things a publisher can be asked for again.
+   */
+  const reloadable = createMemo(() => {
+    const kind = props.panel.kind;
+    if (kind && kind !== 'data' && kind !== 'detail') return false;
+    return props.panel.items.length > 0;
+  });
+
+  const refreshing = createMemo(() => props.panel.refresh?.status === 'pending');
+
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Ask the service for this panel again.
+   *
+   * What it does NOT do is as deliberate as what it does: it does not clear the
+   * items, the language report or the publisher. Everything on screen stays
+   * readable until a better answer arrives, and if none ever does the only
+   * change is a line in the margin saying so.
+   *
+   * It does drop `showingOriginal`. That flag points at a translation stamp on
+   * objects that are about to be replaced; carrying it across would leave the
+   * panel claiming to show "the service's own words instead of the translation"
+   * over text that was never translated. A false provenance claim is exactly
+   * what §19.7 exists to prevent, so the honest move is to forget it and let
+   * the fresh objects speak for themselves.
+   */
+  function reloadPanel(): void {
+    if (refreshing()) return;
+    setShowingOriginal([]);
+    dataStore.beginRefresh(props.panel.id);
+    reloadPanelIntent(serviceName(), menu().current?.label ?? props.panel.title);
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      // The client cannot see inside the turn: the agent may have answered in
+      // chat without calling this service at all. Rather than spin forever, say
+      // plainly that nothing came back — the content is untouched either way.
+      dataStore.failRefresh(props.panel.id, 'timeout');
+    }, REFRESH_TIMEOUT_MS);
+  }
+
+  onCleanup(() => {
+    if (refreshTimer) clearTimeout(refreshTimer);
+  });
+
+  /**
+   * Ask the publisher for this in another language, instead of asking a model.
+   *
+   * Only ever offered for a language the service DECLARED it publishes, so this
+   * is a request for the author's own words — no token spend, no translation
+   * stamp, nothing approximated. Mechanically it is a reload carrying a
+   * one-turn `Accept-Language`: the app's own language is untouched, because
+   * wanting one panel in French is not a decision to read Astral in French.
+   */
+  function askServiceInLanguage(tag: string): void {
+    if (refreshing()) return;
+    setShowingOriginal([]);
+    dataStore.beginRefresh(props.panel.id);
+    reloadPanelIntent(serviceName(), menu().current?.label ?? props.panel.title, tag);
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      dataStore.failRefresh(props.panel.id, 'timeout');
+    }, REFRESH_TIMEOUT_MS);
+  }
+
   const contentLang = (): string | null => {
     const report = props.panel.language;
     return report?.served ?? report?.content_language ?? report?.body_lang ?? null;
@@ -193,8 +321,12 @@ const FloatingPanel: Component<Props> = (props) => {
    * and the panel keeps showing the untranslated content whatever happens. A
    * failure is written back into the report so the badge can say WHY rather than
    * leaving the click looking ignored.
+   *
+   * `to` is the user's choice of target, and absent means the language Astral
+   * itself is in — which is what the single Translate button has always meant
+   * and still does.
    */
-  async function translatePanel(): Promise<void> {
+  async function translatePanel(to?: string): Promise<void> {
     const from = contentLang();
     if (!from || translating()) return;
     const report: ContentLanguageReport = props.panel.language ?? { state: 'unknown' };
@@ -204,6 +336,7 @@ const FloatingPanel: Component<Props> = (props) => {
         serviceId: props.panel.serviceId,
         objects: props.panel.items.map((i) => i.data),
         from,
+        ...(to ? { to } : {}),
         ...(elevatedAuthorized(props.panel.serviceId) ? { authorizeElevated: true } : {}),
       });
       if (!result.error) {
@@ -253,6 +386,11 @@ const FloatingPanel: Component<Props> = (props) => {
         if (targetId && (targetId === props.panel.id || targetId === props.panel.serviceId)) {
           setIsShakingPanel(true);
           setTimeout(() => setIsShakingPanel(false), 320);
+          // A reload waiting on this service just got its answer, and the
+          // answer is "no". Say so now instead of making the user wait out the
+          // watchdog — with the agent's own words, which are more use than
+          // anything this component could compose.
+          dataStore.failRefresh(props.panel.id, 'agent', payload?.message);
         }
       }).then((u) => { panelUnlisteners.push(u); });
     }
@@ -517,6 +655,58 @@ const FloatingPanel: Component<Props> = (props) => {
               <path d="M8 7h6" /><path d="M8 11h4" />
             </svg>
           </div>
+          {/* The service's own map (§18). One button, hidden entirely when the
+              service published nowhere to go, so a twenty-item feed pays 22px
+              of chrome and nothing more until it is pressed. The count is the
+              "there is more here" signal — an icon alone says nothing. */}
+          <Show when={menu().count > 0 && !props.panel.minimized}>
+            <HdrBtn
+              aria-label={t(navOpen() ? 'render.nav.close' : 'render.nav.button')}
+              title={t(
+                navOpen()
+                  ? 'render.nav.close'
+                  : menu().count === 1
+                    ? 'render.nav.button_tip_one'
+                    : 'render.nav.button_tip',
+                { service: serviceName(), count: String(menu().count) },
+              )}
+              active={navOpen()}
+              onClick={() => setNavOpen(o => !o)}
+            >
+              <span style={{ display: 'inline-flex', "align-items": 'center', gap: '3px' }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="m15.5 8.5-2 5-5 2 2-5z" />
+                </svg>
+                <span class="mono" style={{ "font-size": '9px' }}>{menu().count}</span>
+              </span>
+            </HdrBtn>
+          </Show>
+          {/* Ask the service again. Chrome, never inside the themed region: a
+              reload button a service can restyle is one it can hide. */}
+          <Show when={reloadable()}>
+            <HdrBtn
+              aria-label={t(refreshing() ? 'panel.reload_busy' : 'panel.reload')}
+              title={t(refreshing() ? 'panel.reload_busy' : 'panel.reload_tip', { service: serviceName() })}
+              active={refreshing()}
+              onClick={reloadPanel}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                style={refreshing() && !motionReduced() ? { animation: 'spin 900ms linear infinite' } : {}}
+              >
+                <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+                <path d="M21 3v6h-6" />
+              </svg>
+            </HdrBtn>
+          </Show>
           {/* UADP inspector — always available on data panels, not just in Demo Mode */}
           <Show when={inspectable()}>
             <HdrBtn
@@ -601,26 +791,81 @@ const FloatingPanel: Component<Props> = (props) => {
           because there is then nothing to tell them. */}
       <Show when={!props.panel.minimized && hasLanguageNotice()}>
         <div
-          class="astral-chrome"
+          class="astral-chrome astral-chrome-strip"
           style={{
-            padding: '5px 10px', "border-bottom": '1px solid var(--border-subtle)',
+            "padding-block": '5px', "border-bottom": '1px solid var(--border-subtle)',
             background: 'var(--surface-1)',
           }}
         >
           <ContentLanguageBadge
             report={props.panel.language}
             serviceId={props.panel.serviceId}
+            serviceName={serviceName()}
+            contentLanguages={
+              props.panel.contentLanguages ?? contentLanguagesFromReport(props.panel.language)
+            }
             translating={translating()}
             onTranslate={contentLang() ? translatePanel : undefined}
+            onAskService={askServiceInLanguage}
           />
         </div>
       </Show>
 
+      {/* A reload that came back with nothing. Astral's chrome, above the body,
+          and additive: the panel below is exactly what it was, which is the
+          point — a failed refresh must never cost the reader content they could
+          still read. It says when what they ARE reading arrived, so "is this
+          old?" has an answer even when the new answer never came. */}
+      <Show when={!props.panel.minimized && props.panel.refresh?.status === 'failed'}>
+        <div
+          class="astral-chrome astral-chrome-strip"
+          style={{
+            display: 'flex', "align-items": 'center', gap: '8px',
+            "padding-block": '5px', "border-bottom": '1px solid var(--border-subtle)',
+            background: 'var(--surface-1)',
+          }}
+        >
+          <AlertTriangleIcon size={12} style={{ color: 'var(--text-muted)' }} />
+          <span style={{ "font-size": '10px', color: 'var(--text-muted)', flex: '1', "min-width": '0' }}>
+            {t(
+              props.panel.refresh?.reason === 'agent' && props.panel.refresh?.detail
+                ? 'panel.reload_failed_detail'
+                : 'panel.reload_failed',
+              {
+                service: serviceName(),
+                detail: props.panel.refresh?.detail ?? '',
+                when: props.panel.refreshedAt ? formatDateTime(props.panel.refreshedAt) : '',
+              },
+            )}
+          </span>
+          <button
+            class="icon-btn"
+            title={t('panel.reload_failed_dismiss')}
+            aria-label={t('panel.reload_failed_dismiss')}
+            onClick={() => dataStore.clearRefresh(props.panel.id)}
+            style={{ width: '20px', height: '20px', "flex-shrink": '0' }}
+          >
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </Show>
+
+      {/* The service's map of itself (§18) — Astral's chrome, outside every
+          themed region. A menu is a control surface: a publisher that could
+          paint it could shape which destination looks like the way out. */}
+      <Show when={navOpen() && !props.panel.minimized && menu().count > 0}>
+        <ServiceNavigation
+          menu={menu()}
+          serviceName={serviceName()}
+          onActivate={activateDestination}
+        />
+      </Show>
+
       {/* Search bar */}
       <Show when={searchOpen() && !props.panel.minimized}>
-        <div style={{
+        <div class="astral-chrome-strip" style={{
           display: 'flex', "align-items": 'center', gap: '6px',
-          padding: '4px 10px', "border-bottom": '1px solid var(--border-subtle)',
+          "padding-block": '4px', "border-bottom": '1px solid var(--border-subtle)',
           background: 'var(--surface-1)',
         }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -859,6 +1104,28 @@ const FloatingPanel: Component<Props> = (props) => {
         </div>
         </Show>
 
+        {/* One object's own `links[]` (§18). Mounted here — below every layout
+            rather than inside one — so it works the same whether the body came
+            from the sections view, a card renderer or a legacy layout, and it
+            is Astral's chrome for the same reason the menu is: half these chips
+            leave the app for a web page and the other half spend a turn of the
+            agent, and a service must not be able to make the second look like
+            the first. Only ever on a panel that IS one object; under twenty
+            cards it would be the same two links twenty times. */}
+        <Show when={soleItem()}>
+          {(item) => (
+            <ObjectLinks
+              links={(item().data as { links?: unknown }).links}
+              serviceName={serviceName()}
+              userLanguage={language()}
+              contentLanguages={
+                props.panel.contentLanguages ?? contentLanguagesFromReport(props.panel.language)
+              }
+              onActivate={activateObjectLink}
+            />
+          )}
+        </Show>
+
         <Show when={!maximized()}>
           {/* Bottom edge grip — hint for vertical resize */}
           <div
@@ -940,32 +1207,13 @@ const HdrBtn: Component<{
  *  4. Google US English (Chrome default)
  *  5. Whatever the platform default is
  */
-let voicesCache: SpeechSynthesisVoice[] | null = null;
-function getPreferredVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  if (!voicesCache || voicesCache.length === 0) voicesCache = window.speechSynthesis.getVoices();
-  const voices = voicesCache;
-  if (!voices || voices.length === 0) return null;
-  const en = voices.filter(v => /^en(-|_|$)/i.test(v.lang));
-  const pool = en.length > 0 ? en : voices;
-  const patterns: RegExp[] = [
-    /natural/i,           // Microsoft Neural "Natural"
-    /neural/i,
-    /premium|enhanced/i,  // macOS Premium/Enhanced
-    /online/i,            // Online-network voices are usually neural
-    /siri|ava|zoe|nora|evan/i,   // iOS/macOS high-quality
-    /samantha|allison|karen|moira|tessa|serena|veena/i, // macOS classics (still better than default)
-    /aria|jenny|guy|davis|sonia/i, // Microsoft Neural names
-  ];
-  for (const pat of patterns) {
-    const hit = pool.find(v => pat.test(v.name));
-    if (hit) return hit;
-  }
-  // Prefer non-"Google US English" robotic default
-  const nonGoogle = pool.find(v => !/google/i.test(v.name));
-  return nonGoogle ?? pool[0];
-}
-
+/**
+ * `getPreferredVoice()` used to live here: an English-biased heuristic over the
+ * platform's voice list, used by two panels that each drove their own speech.
+ * Both now go through `store/voice`, which sets the utterance's `lang` from the
+ * active language and lets the platform pick a voice for it — the right answer
+ * for a Spanish reader, which a list of English voice names never was.
+ */
 function listVoices(): SpeechSynthesisVoice[] {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const all = window.speechSynthesis.getVoices();
@@ -1079,10 +1327,9 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
   const [edgeVoices, setEdgeVoices] = createSignal<{ id: string; lang: string; label: string }[]>([]);
   // Voices load async on Chromium — listen once.
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.onvoiceschanged = () => {
-      voicesCache = window.speechSynthesis.getVoices();
-      setVoicesReady(n => n + 1);
-    };
+    // The tick is enough: `listVoices()` reads the live list, so nothing needs
+    // to be cached here any more.
+    window.speechSynthesis.onvoiceschanged = () => setVoicesReady(n => n + 1);
   }
   // Fetch Edge neural voice list once.
   (async () => {
@@ -1102,7 +1349,14 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
     speech:    { label: 'synthesis.voice', icon: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5 6 9H2v6h4l5 4zM15 9a3 3 0 010 6M19 5a8 8 0 010 14"/></svg> },
   };
 
-  let edgeHandle: any = null;
+  /**
+   * Read the synthesis aloud.
+   *
+   * Through `store/voice`, never through `lib/tts` directly. This function used
+   * to hold its own `edgeHandle`, which meant `stopSpeaking()` could not reach
+   * it, the talk-mode reply could speak over it, and a second open panel could
+   * speak over both. One owner, one handle, one thing audible.
+   */
   async function speak() {
     // Strip markdown so the reader doesn't verbalize punctuation
     const text = synth().markdown
@@ -1116,50 +1370,32 @@ const SynthesisBody: Component<{ panel: PanelType; color: string }> = (props) =>
     if (!text) return;
     setSpeaking(true); setSpeechProgress(0);
 
-    // Prefer Edge TTS (neural, free). Fall back to Web Speech on failure.
-    try {
-      const { createEdgeTTS } = await import('../../lib/tts');
-      const voiceId = selectedVoice() ?? undefined;
-      const handle = await createEdgeTTS(text, voiceId && /^[a-z]{2}-[A-Z]{2}-/.test(voiceId) ? voiceId : undefined);
-      if (handle) {
-        edgeHandle = handle;
-        handle.onProgress(r => setSpeechProgress(r));
-        handle.onEnd(() => { setSpeaking(false); setSpeechProgress(1); edgeHandle = null; });
-        handle.play();
-        return;
-      }
-    } catch (e) { console.warn('[synth] Edge TTS failed, web speech fallback:', (e as Error).message); }
-
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) { setSpeaking(false); return; }
-    window.speechSynthesis.cancel();
-    const total = text.length;
-    const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
-    let charOffset = 0;
-    const voices = listVoices();
-    const picked = selectedVoice()
-      ? voices.find(v => v.voiceURI === selectedVoice() || v.name === selectedVoice()) ?? getPreferredVoice()
-      : getPreferredVoice();
-
-    sentences.forEach((sent, i) => {
-      const base = charOffset;
-      const utter = new SpeechSynthesisUtterance(sent);
-      if (picked) utter.voice = picked;
-      utter.rate = 0.98; utter.pitch = 1.0;
-      utter.onboundary = (e) => { if (total > 0) setSpeechProgress(Math.min(1, (base + e.charIndex) / total)); };
-      if (i === sentences.length - 1) {
-        utter.onend = () => { setSpeaking(false); setSpeechProgress(1); };
-        utter.onerror = () => setSpeaking(false);
-      }
-      charOffset += sent.length;
-      window.speechSynthesis.speak(utter);
+    // The panel's own voice picker wins for this utterance; anything else —
+    // including an id that is not an Edge voice — falls through to the store's
+    // resolution (the user's override, else the active language's default),
+    // which is the one place that decision is made.
+    const picked = selectedVoice();
+    const isEdgeVoice = !!picked && /^[a-z]{2}-[A-Z]{2}-/.test(picked);
+    await speakAloud(text, {
+      ...(isEdgeVoice ? { voice: picked! } : {}),
+      // The picker also lists the platform's own voices. Those only ever speak
+      // on the offline fallback, and the store is what reaches them now.
+      ...(picked && !isEdgeVoice ? { systemVoiceUri: picked } : {}),
+      onProgress: (r) => setSpeechProgress(r),
+      // Fires on a natural end AND on an interruption, so this panel's button
+      // goes back to "play" when something else starts speaking.
+      onEnd: () => { setSpeaking(false); setSpeechProgress(1); },
     });
   }
   function stop() {
-    if (edgeHandle) { edgeHandle.stop(); edgeHandle = null; }
-    window.speechSynthesis?.cancel();
+    stopSpeaking();
     setSpeaking(false);
   }
-  onCleanup(() => { try { edgeHandle?.stop(); window.speechSynthesis?.cancel(); } catch {} });
+  onCleanup(() => {
+    // Only if this panel is the one speaking: a panel closing must not silence
+    // someone else's utterance.
+    if (speaking()) stopSpeaking();
+  });
 
   // When streaming ends on a speech action, auto-play.
   createEffect(() => {
@@ -5169,7 +5405,6 @@ const ReaderToolbar: Component<{
   const [speaking, setSpeaking] = createSignal(false);
   const [loadingAudio, setLoadingAudio] = createSignal(false);
   const [progress, setProgress] = createSignal(0);
-  let edgeHandle: any = null; // TTSHandle from lib/tts
   const selected = () => selectionStore.isSelected(props.item.id);
 
   function getReadableText(): string {
@@ -5188,55 +5423,33 @@ const ReaderToolbar: Component<{
       .trim();
   }
 
+  /**
+   * Read the article aloud.
+   *
+   * No voice argument, deliberately: this reader used to call
+   * `createEdgeTTS(text)` with none, which meant it always used the gateway's
+   * default voice — English — however the user had set Astral up. Omitting it
+   * now means "resolve it the way the store does": the user's chosen voice,
+   * else the default for the language they are reading in.
+   */
   async function speakInline() {
     const text = getReadableText();
     if (!text) return;
     setLoadingAudio(true); setProgress(0);
-
-    // Try Edge TTS first (neural quality). Fall back to Web Speech on failure.
-    try {
-      const { createEdgeTTS } = await import('../../lib/tts');
-      const handle = await createEdgeTTS(text);
-      if (handle) {
-        edgeHandle = handle;
-        setLoadingAudio(false); setSpeaking(true);
-        handle.onProgress(r => setProgress(r));
-        handle.onEnd(() => { setSpeaking(false); setProgress(1); edgeHandle = null; });
-        handle.play();
-        return;
-      }
-    } catch (e) {
-      console.warn('[reader] Edge TTS error, falling back to Web Speech:', (e as Error).message);
-    }
-    setLoadingAudio(false);
-    // Fallback — Web Speech API
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) { setSpeaking(false); return; }
     setSpeaking(true);
-    window.speechSynthesis.cancel();
-    const total = text.length;
-    const sentences = text.match(/[^.!?\n]+[.!?]?[\n\s]*/g) ?? [text];
-    const picked = getPreferredVoice();
-    let charOffset = 0;
-    sentences.forEach((sent, i) => {
-      const base = charOffset;
-      const utter = new SpeechSynthesisUtterance(sent);
-      if (picked) utter.voice = picked;
-      utter.rate = 0.98; utter.pitch = 1.0;
-      utter.onboundary = (e) => { if (total > 0) setProgress(Math.min(1, (base + e.charIndex) / total)); };
-      if (i === sentences.length - 1) {
-        utter.onend = () => { setSpeaking(false); setProgress(1); };
-        utter.onerror = () => setSpeaking(false);
-      }
-      charOffset += sent.length;
-      window.speechSynthesis.speak(utter);
+    await speakAloud(text, {
+      onProgress: (r) => { setLoadingAudio(false); setProgress(r); },
+      onEnd: () => { setSpeaking(false); setLoadingAudio(false); setProgress(1); },
     });
+    setLoadingAudio(false);
   }
   function stopInline() {
-    if (edgeHandle) { edgeHandle.stop(); edgeHandle = null; }
-    window.speechSynthesis?.cancel();
+    stopSpeaking();
     setSpeaking(false); setLoadingAudio(false);
   }
-  onCleanup(() => { try { edgeHandle?.stop(); window.speechSynthesis?.cancel(); } catch {} });
+  onCleanup(() => {
+    if (speaking()) stopSpeaking();
+  });
 
   async function summarize() {
     if (running()) return;

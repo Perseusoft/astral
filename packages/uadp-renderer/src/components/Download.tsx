@@ -2,7 +2,13 @@ import { Component, Show, createMemo, createSignal } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { MONO_STACK, astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
-import { copyText, detectDevicePlatform, openExternal } from '../lib/astral-chrome';
+import {
+  copyText,
+  detectDevicePlatform,
+  externalRefusal,
+  externalRefusalTip,
+  openExternal,
+} from '../lib/astral-chrome';
 import {
   displayVersion,
   installerUrl,
@@ -88,10 +94,20 @@ export const DownloadComponent: Component<AstralComponentProps> = (props) => {
     const match = /^(\d{4}-\d{2}-\d{2})/.exec(s.manifest.date);
     return match ? match[1] : null;
   };
-  const downloadUrl = () => {
+  const downloadUrl = (): string => {
     const s = state();
-    return s.status === 'ready' ? s.url : null;
+    return s.status === 'ready' ? (s.url ?? '') : '';
   };
+
+  /**
+   * An installer URL is a URL from a remote release manifest, and it ends up at
+   * the OS opener. `file://` or a custom scheme there would hand a publisher's
+   * string to whatever application claimed that scheme, so the button treats a
+   * refused URL exactly as it treats a missing one — disabled, with the reason
+   * in its tooltip.
+   */
+  const refusal = () => (downloadUrl() ? externalRefusal(downloadUrl()) : null);
+  const openableUrl = () => (downloadUrl() && !refusal() ? downloadUrl() : '');
 
   const errorMessage = () => {
     const s = state();
@@ -268,21 +284,25 @@ export const DownloadComponent: Component<AstralComponentProps> = (props) => {
         <button
           type="button"
           class="uadp-astral-btn uadp-astral-btn-primary"
-          disabled={!downloadUrl()}
-          // A disabled control has to say why it is disabled, and the three
+          disabled={!openableUrl()}
+          // A disabled control has to say why it is disabled, and the four
           // reasons are different: still resolving, the manifest never answered,
-          // or the release has no file for this platform.
+          // the release has no file for this platform — or the URL it named is
+          // not a web address at all, which is a thing to SAY rather than a
+          // button that quietly does nothing when pressed.
           title={
-            downloadUrl()
+            openableUrl()
               ? rt('astral.download.get_tip', { name: name() })
-              : state().status === 'loading'
-                ? rt('astral.download.resolving')
-                : state().status === 'error'
-                  ? errorMessage()
-                  : rt('astral.download.unavailable_tip')
+              : refusal()
+                ? externalRefusalTip(refusal()!, downloadUrl())
+                : state().status === 'loading'
+                  ? rt('astral.download.resolving')
+                  : state().status === 'error'
+                    ? errorMessage()
+                    : rt('astral.download.unavailable_tip')
           }
           onClick={() => {
-            const url = downloadUrl();
+            const url = openableUrl();
             if (url) void openExternal(url);
           }}
         >

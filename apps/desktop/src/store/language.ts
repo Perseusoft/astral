@@ -91,10 +91,35 @@ function writeLocalStorage(code: LanguageCode): void {
 
 const [language, setLanguageSignal] = createSignal<LanguageCode>(readLocalStorage());
 
+/**
+ * Things that must stop the moment the language changes.
+ *
+ * A sentence being read aloud in a language the user just switched away from
+ * has no reason to finish. The obvious way to arrange that — import the voice
+ * store here and call `stopSpeaking()` — would be a cycle, since the voice
+ * store reads this module for the default voice. So the owner registers
+ * itself: this module depends on nothing, and anything that can make noise
+ * takes responsibility for its own silence.
+ */
+const onLanguageChanged = new Set<() => void>();
+
+/** Register a stopper. Returns its unsubscribe, for tests and hot reload. */
+export function stopOnLanguageChange(stop: () => void): () => void {
+  onLanguageChanged.add(stop);
+  return () => onLanguageChanged.delete(stop);
+}
+
 export function setLanguage(code: string): void {
   const next = resolveLanguage(code);
+  const changed = next !== language();
   setLanguageSignal(next);
   writeLocalStorage(next);
+  // Only on a real change: re-selecting the language you are already in is not
+  // a reason to cut off what is being read.
+  if (!changed) return;
+  for (const stop of onLanguageChanged) {
+    try { stop(); } catch { /* one bad listener must not block the others */ }
+  }
 }
 
 /** Reactive: the full definition for the active language. */

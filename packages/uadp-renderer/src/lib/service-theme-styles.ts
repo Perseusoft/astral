@@ -23,7 +23,7 @@
  *     on a phone is not.
  */
 
-import { ensureAstralChromeStyles } from './chrome-tokens';
+import { CHROME_GUTTER_VAR, ensureAstralChromeStyles } from './chrome-tokens';
 
 const STYLE_ID = '__astral-service-theme';
 
@@ -244,7 +244,13 @@ const CSS = `
   align-items: baseline;
   gap: 4px 8px;
   min-width: 0;
-  padding: 2px 0 6px;
+  box-sizing: border-box;
+  max-width: 100%;
+  /* The gutter is the strip's, never the container's. This rule used to read
+     \`2px 0 6px\` — zero horizontal — which put "Data from …" hard against the
+     left edge of every floating panel, because the one container it was first
+     written for happened to supply the inset. See chrome-tokens.ts. */
+  padding: 2px var(${CHROME_GUTTER_VAR}, 10px) 6px;
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--text-muted);

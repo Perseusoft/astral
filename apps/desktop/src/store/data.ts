@@ -2,6 +2,23 @@ import { createStore, produce } from 'solid-js/store';
 import { t } from '../i18n';
 import { SERVICE_BY_ID } from '@astral/uadp-core';
 import type { ContentLanguageReport } from '../lib/content-language';
+import { readEnvelope } from '../lib/service-navigation';
+
+/**
+ * The manifest blocks a panel needs to draw a service's navigation (§18).
+ *
+ * One bag rather than three parameters because they travel together — they are
+ * all read from the same manifest, by whichever transport read it — and because
+ * `addRawData` already takes six positional arguments.
+ */
+export interface ServiceMapBlocks {
+  /** The manifest's `navigation` block, verbatim. */
+  navigation?: unknown;
+  /** The manifest's `i18n` block, verbatim. */
+  i18n?: unknown;
+  /** The manifest's `languages.content`. */
+  contentLanguages?: readonly string[];
+}
 
 export interface DataItem {
   id: string;
@@ -73,6 +90,54 @@ export interface FloatingPanel {
    * attribution is a per-service fact, like the language report above it.
    */
   provider?: unknown;
+  /* ── Navigation (§18) ──────────────────────────────────────────────────
+     A service says "there is more of me" in two places, and the panel keeps
+     both because they arrive from different halves of the protocol and at
+     different times. All four are `unknown`/optional and all four are
+     service-controlled: `buildServiceMenu` is the only thing allowed to
+     interpret them, and it validates before it reads. */
+  /**
+   * The manifest's `navigation` block, verbatim — the service's own map.
+   *
+   * Not on the wire yet: both transports already fetch and cache the manifest
+   * (the gateway for `publisher` and languages, Rust for the same), and neither
+   * forwards this block. Kept here so the client half is finished and the menu
+   * upgrades from "the links that happened to arrive" to "every page the
+   * service has" the moment one of them passes it through.
+   */
+  navigation?: unknown;
+  /** The manifest's `i18n` block, verbatim — translated node labels. */
+  manifestI18n?: unknown;
+  /** `languages.content` from the manifest, when the client was told. */
+  contentLanguages?: readonly string[];
+  /**
+   * The response envelope's `links` and `node`.
+   *
+   * These DO arrive today, on every fetch, and used to be discarded: the store
+   * only ever kept `items`. `node` is which page of the service this is (so the
+   * menu can say "you are here" and not offer it again) and `links` are the
+   * response's own pointers at the rest of the service.
+   */
+  links?: unknown;
+  node?: string;
+  /* ── Reload ────────────────────────────────────────────────────────────
+     A panel is a photograph of what a service said once. These two say when
+     the photograph was taken and what happened the last time the user asked
+     for a new one. Neither ever replaces the content: a reload that fails
+     leaves every item exactly where it was and adds a line saying so, because
+     losing readable content to a failed refresh is worse than not offering
+     one. */
+  /** ms epoch of the last time this service's answer landed in this panel. */
+  refreshedAt?: number;
+  /** An in-flight or failed reload. Absent = nothing to say. */
+  refresh?: {
+    status: 'pending' | 'failed';
+    startedAt: number;
+    /** Why it failed. `timeout` = the turn ended without this service answering. */
+    reason?: 'timeout' | 'agent';
+    /** The agent's own error text, when there was one. */
+    detail?: string;
+  };
   x: number;
   y: number;
   width: number;
@@ -137,6 +202,10 @@ function createDataStore() {
    *                      that does not arrive reads as "no publisher", which
    *                      refuses the service's surface with nothing on screen to
    *                      say why.
+   * @param map           the manifest's navigation-related blocks (§18/§19), verbatim.
+   *                      Optional, and absent from every call site until a transport
+   *                      forwards them; the response envelope's own `links` are read
+   *                      from `data` below and need no caller at all.
    */
   function addRawData(
     serviceId: string,
@@ -145,9 +214,15 @@ function createDataStore() {
     declaredHints?: DeclaredHints,
     language?: ContentLanguageReport | null,
     provider?: unknown,
+    map?: ServiceMapBlocks,
   ) {
     const items = extractItems(serviceId, data);
     if (items.length === 0) return;
+
+    // The envelope, before it is thrown away. `extractItems` reaches past it for
+    // `items`, which is how "here is everything else I have" has been arriving
+    // on every single fetch and reaching nothing.
+    const envelope = readEnvelope(data);
 
     // Special case: chart items from the agent's visualize tool — spawn a
     // synthesis chart panel directly so the ChartView renders them with
@@ -183,10 +258,29 @@ function createDataStore() {
       // translation landed this time), so the newest report replaces the old one.
       if (language) setState('panels', p => p.id === existing.id, 'language', language);
       if (provider !== undefined) setState('panels', p => p.id === existing.id, 'provider', provider);
+      // The map and the envelope belong to the fetch that just landed, not to
+      // the one before it: a reload that moved the panel to another node must
+      // not keep the old node's `links`, or the menu would offer the page the
+      // user is currently reading and hide the one they came from.
+      setState('panels', p => p.id === existing.id, 'links', envelope.links);
+      setState('panels', p => p.id === existing.id, 'node', envelope.node);
+      if (map?.navigation !== undefined) setState('panels', p => p.id === existing.id, 'navigation', map.navigation);
+      if (map?.i18n !== undefined) setState('panels', p => p.id === existing.id, 'manifestI18n', map.i18n);
+      if (map?.contentLanguages !== undefined) setState('panels', p => p.id === existing.id, 'contentLanguages', map.contentLanguages);
+      // The service answered, so whatever the user was told about a pending or
+      // failed reload is now history. Note what this does NOT do: it never
+      // removes an item. The merge above keeps everything the new answer did
+      // not mention, so a reload that comes back short adds rather than
+      // subtracts — the panel cannot be emptied by a bad refresh.
+      setState('panels', p => p.id === existing.id, 'refresh', undefined);
+      setState('panels', p => p.id === existing.id, 'refreshedAt', Date.now());
     } else {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-      const defaultW = Math.max(360, Math.min(480, Math.round(vw * 0.32)));
+      // Never wider than the window it has to live in. The old floor of 360px
+      // put a panel's right edge off-screen on a 320px viewport, taking the
+      // resize grip and the right end of every chrome strip with it.
+      const defaultW = Math.min(vw - 20, Math.max(360, Math.min(480, Math.round(vw * 0.32))));
       const defaultH = Math.max(320, Math.min(720, Math.round(vh * 0.72)));
       const pos = findEmptySlot(state.panels, defaultW, defaultH);
       const panel: FloatingPanel = {
@@ -199,6 +293,12 @@ function createDataStore() {
         declaredHints,
         language: language ?? undefined,
         provider,
+        navigation: map?.navigation,
+        manifestI18n: map?.i18n,
+        contentLanguages: map?.contentLanguages,
+        links: envelope.links,
+        node: envelope.node,
+        refreshedAt: Date.now(),
         x: pos.x,
         y: pos.y,
         width: defaultW,
@@ -209,6 +309,37 @@ function createDataStore() {
       setState('panels', prev => [...prev, panel]);
       setState('nextZ', z => z + 1);
     }
+  }
+
+  /**
+   * The user asked this panel for a fresh answer.
+   *
+   * Nothing is cleared here. The panel keeps every item, its language report
+   * and its layout while the request is out, because the request may never come
+   * back and what is on screen is still the last true thing the service said.
+   */
+  function beginRefresh(panelId: string) {
+    setState('panels', p => p.id === panelId, 'refresh', { status: 'pending', startedAt: Date.now() });
+  }
+
+  /**
+   * The reload did not produce an answer for this panel.
+   *
+   * Still nothing cleared — `refresh` is a note in the margin, and the margin
+   * is the only place a failed refresh is allowed to write.
+   */
+  function failRefresh(panelId: string, reason: 'timeout' | 'agent', detail?: string) {
+    setState('panels', p => p.id === panelId && p.refresh?.status === 'pending', 'refresh', prev => ({
+      status: 'failed' as const,
+      startedAt: prev?.startedAt ?? Date.now(),
+      reason,
+      ...(detail ? { detail } : {}),
+    }));
+  }
+
+  /** The user read the failure notice and dismissed it. */
+  function clearRefresh(panelId: string) {
+    setState('panels', p => p.id === panelId, 'refresh', undefined);
   }
 
   /** Update a panel's language report — e.g. after an on-demand translation. */
@@ -316,6 +447,14 @@ function createDataStore() {
       // lose the service's right to paint itself, for no reason the reader can see.
       language: source?.language,
       provider: source?.provider,
+      // The map travels too: a drill-down is still inside the same service, and
+      // "there is more here" does not stop being true one click deeper. The
+      // envelope does NOT travel — `links` and `node` describe the response the
+      // source panel received, not this one object, and the object's own
+      // `links` are rendered beside it by `ObjectLinks`.
+      navigation: source?.navigation,
+      manifestI18n: source?.manifestI18n,
+      contentLanguages: source?.contentLanguages,
       x: pos.x, y: pos.y, width: w, height: h,
       minimized: false,
       zIndex: state.nextZ,
@@ -502,6 +641,9 @@ function createDataStore() {
     get panels() { return state.panels; },
     get nextZ() { return state.nextZ; },
     addRawData,
+    beginRefresh,
+    failRefresh,
+    clearRefresh,
     setPanelLanguage,
     applyTranslatedItems,
     spawnNotePanel,

@@ -219,6 +219,11 @@ const ChatPanel: Component<Props> = (props) => {
               r.hints ?? undefined,
               asContentLanguageReport(r.language),
               r.publisher,
+              // §18, same seam as `publisher`: the Rust agent reads the manifest
+              // and emits `publisher` from it, but not `navigation` / `i18n` /
+              // `languages.content`. Read optimistically — an absent key is
+              // "not told", and the menu falls back to the response's `links`.
+              { navigation: r.navigation, i18n: r.i18n, contentLanguages: r.content_languages },
             );
             services.push(svcId);
             const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? [r.data]);

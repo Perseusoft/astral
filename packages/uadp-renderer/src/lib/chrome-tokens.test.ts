@@ -6,7 +6,11 @@ import { SERVICE_THEME_CSS } from './service-theme-styles';
 import {
   ASTRAL_CHROME_CLASS,
   ASTRAL_CHROME_CSS,
+  ASTRAL_CHROME_STRIP_CLASS,
   ASTRAL_OWN_TOKENS,
+  CHROME_GUTTER_PX,
+  CHROME_GUTTER_VAR,
+  CHROME_STRIP_SELECTORS,
   astralOwnAlias,
 } from './chrome-tokens';
 
@@ -215,5 +219,69 @@ describe('the background under restored ink', () => {
   it('is not painted unconditionally', () => {
     expect(chromeDecls.has('background')).toBe(false);
     expect(chromeDecls.has('background-color')).toBe(false);
+  });
+});
+
+/**
+ * The gutter, and why it is a test rather than a number.
+ *
+ * Every full-width strip of Astral chrome used to assume its container supplied
+ * a horizontal inset. `.uadp-attribution` declared `padding: 2px 0 6px` —
+ * literally zero — and inside a floating panel, which supplies nothing, "Data
+ * from PerseuSoft astral.perseusoft.tech" rendered hard against x=0 with the
+ * "Styled by" mark pressed into the opposite edge. The fix that holds is not a
+ * better number on that one rule: it is that a strip owns its own gutter, and
+ * that forgetting becomes something a test can see rather than something a
+ * reviewer has to notice.
+ */
+
+/** The body of the first rule whose selector list mentions `selector`. */
+function ruleBodyFor(css: string, selector: string): string {
+  const index = css.indexOf(selector);
+  expect(index, `${selector} is in no stylesheet`).toBeGreaterThanOrEqual(0);
+  const open = css.indexOf('{', index);
+  const close = css.indexOf('}', open);
+  return css.slice(open + 1, close);
+}
+
+/** Registered strips live in two stylesheets; the registry does not care which. */
+function styleSheetFor(selector: string): string {
+  return ASTRAL_CHROME_CSS.includes(selector) ? ASTRAL_CHROME_CSS : SERVICE_THEME_CSS;
+}
+
+describe('every chrome strip owns its horizontal gutter', () => {
+  it('defines the gutter once, at the root', () => {
+    expect(rootDecls.get(CHROME_GUTTER_VAR)).toBe(`${CHROME_GUTTER_PX}px`);
+  });
+
+  it('applies it to every registered strip', () => {
+    for (const selector of CHROME_STRIP_SELECTORS) {
+      const rule = ruleBodyFor(styleSheetFor(selector), selector);
+      // It must read the TOKEN. A literal `10px` would pass a "has padding"
+      // check and still drift away from every other strip the first time the
+      // number changes.
+      expect(rule, `${selector} declares no horizontal padding from the gutter`).toMatch(
+        /padding(-inline)?:[^;]*var\(--astral-chrome-gutter/,
+      );
+      // Without this the inset is added to a 100%-wide strip and pushes its
+      // right edge past the panel instead of insetting its content.
+      expect(rule, `${selector} can overflow its container`).toContain('box-sizing: border-box');
+    }
+  });
+
+  it('out-specifies the themed-region chrome padding', () => {
+    // `.uadp-theme-region .astral-chrome` sets a padding shorthand at two
+    // classes of specificity. A strip inside a region would lose its gutter to
+    // it unless the strip rule matches at the same weight — which is the only
+    // reason that second selector exists.
+    expect(ASTRAL_CHROME_CSS).toContain(`.uadp-theme-region .${ASTRAL_CHROME_STRIP_CLASS}`);
+  });
+
+  it('leaves no registered strip with a zero horizontal inset', () => {
+    for (const selector of CHROME_STRIP_SELECTORS) {
+      expect(ruleBodyFor(styleSheetFor(selector), selector)).not.toMatch(
+        /padding:\s*[^;]*\s0(px)?\s/,
+      );
+    }
   });
 });

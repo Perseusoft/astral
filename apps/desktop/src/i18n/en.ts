@@ -746,6 +746,61 @@ export default {
   'panel.browser': 'Browser',
   'panel.resize': 'Resize panel',
   'panel.drag_resize': 'Drag to resize',
+
+  // ── Asking a service again (panel reload) ─────────────────────────────
+  // A panel is what a service said once. These say when it said it, and what
+  // happened the last time the user asked for a fresher answer. The failure
+  // line deliberately names the time of the content still on screen: "is this
+  // old?" needs an answer even when the new answer never arrived.
+  'panel.reload': 'Ask again',
+  'panel.reload_tip': 'Ask {service} for this again',
+  'panel.reload_busy': 'Asking again…',
+  'panel.reload_intent': 'Show me “{place}” from {service} again',
+  'panel.reload_language_intent': 'Show me “{place}” from {service} in {language}',
+  'panel.reload_failed': 'Nothing came back from {service}. You are still reading what it sent at {when}.',
+  'panel.reload_failed_detail': '{service} could not answer: {detail}. You are still reading what it sent at {when}.',
+  'panel.reload_failed_dismiss': 'Dismiss this notice',
+
+  // ── Navigation (§18) ──────────────────────────────────────────────────
+  // A service's own map of itself. Every sentence here is Astral's, around
+  // labels that are the service's: the menu is a control surface, so the words
+  // that explain what a press does must not be paintable by whoever benefits
+  // from the press.
+  'nav.intent': 'Show me “{place}” from {service}',
+  'render.nav.button': 'More from this service',
+  'render.nav.close': 'Hide the pages of this service',
+  'render.nav.button_tip': '{service} publishes {count} more places you can ask for',
+  'render.nav.button_tip_one': '{service} publishes one more place you can ask for',
+  'render.nav.aria': 'Pages published by {service}',
+  'render.nav.title': 'Elsewhere in {service}',
+  'render.nav.here': 'You are here',
+  'render.nav.here_tip': 'This panel is showing “{place}” from {service}',
+  'render.nav.item_tip': 'Ask Astral for “{place}” from {service}',
+  'render.nav.only_in': 'Only in {language}',
+  'render.nav.only_in_tip':
+    '{service} publishes this page in {language} only. Astral will still ask for it, and can translate it once it arrives.',
+  'render.nav.asks_agent': 'Choosing a page asks Astral for it, as if you had typed the question yourself.',
+  'render.nav.partial': '{service} publishes no map of itself, so this is only what the data it sent points at.',
+  'render.links.title': 'More about this',
+  'render.links.aria': 'Links {service} published with this item',
+  'render.links.rel.detail': 'The full version',
+  'render.links.rel.next': 'The next one',
+  'render.links.rel.prev': 'The previous one',
+  'render.links.rel.related': 'Related',
+  'render.links.rel.item': 'One item from here',
+  'render.links.rel.alternate': 'In {language}',
+  'render.links.rel.canonical': 'Open the web page',
+  'render.links.ask_tip': 'Ask Astral for “{place}” from {service}',
+  'render.links.external_tip': 'Opens {url} in your browser, outside Astral',
+
+  // A URL out of service data reaches the operating system, not a browser tab.
+  // Anything that is not http(s) is refused, and the refusal is shown before
+  // the press: a dead control is a bug report, a refused one is a signal.
+  'render.link.refused': 'not opened',
+  'render.link.refused_scheme_tip':
+    'Astral only opens http and https links. This one is “{url}”, which your computer would hand to another application, so Astral does not follow it.',
+  'render.link.refused_tip':
+    'Astral cannot tell where “{url}” points, so it will not open it. A link has to be a complete web address.',
   'synthesis.translation': 'Translation',
   'synthesis.answer': 'Answer',
   'browser.new_tab': 'New Tab',
@@ -895,8 +950,20 @@ export default {
   'language.show_translation_tip': 'Go back to the machine translation',
   'language.showing_original': 'Original wording',
   'language.translate': 'Translate',
-  'language.translate_tip': 'Machine-translate this content into your language. It is sent to a language model.',
+  'language.translate_tip': 'Machine-translate this content into {language}. It is sent to a language model.',
   'language.translating': 'Translating…',
+
+  // Which language to put it into. `service` first and never as a machine
+  // translation: a language the publisher already has is the author's own
+  // words, costs no model call and carries no translation stamp.
+  'language.target': 'Choose a language',
+  'language.target_tip': 'Choose which language to read this in',
+  'language.target_service': 'from the publisher',
+  'language.target_machine': 'translated',
+  'language.target_service_tip':
+    'Ask {service} for this in {language} — their own words, not a translation. Nothing is sent to a model.',
+  'language.target_machine_tip':
+    'Have Astral machine-translate this into {language}. It is sent to a language model and labelled as a translation.',
   'language.skipped_never': 'Translation is off in Settings, so this is shown as the service sent it.',
   'language.skipped_ask': 'Astral asks before translating. Nothing has been sent to a model.',
   'language.skipped_elevated':

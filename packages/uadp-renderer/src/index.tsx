@@ -233,17 +233,41 @@ export { SERVICE_THEME_CSS, ensureServiceThemeStyles } from './lib/service-theme
 export {
   ASTRAL_CHROME_CLASS,
   ASTRAL_CHROME_CSS,
+  ASTRAL_CHROME_STRIP_CLASS,
   ASTRAL_OWN_TOKENS,
+  CHROME_GUTTER_PX,
+  CHROME_GUTTER_VAR,
+  CHROME_STRIP_SELECTORS,
   astralOwnAlias,
   ensureAstralChromeStyles,
 } from './lib/chrome-tokens';
+// Navigation (§18) — the service's map of itself, and one object's pointers.
+// Both render in Astral's chrome: a menu is a control surface, and a control
+// surface a publisher can paint is a decision a publisher can shape.
+export { ServiceNavigation } from './components/ServiceNavigation';
+export type { ServiceNavigationProps } from './components/ServiceNavigation';
+export { ObjectLinks } from './components/ObjectLinks';
+export { RefusedLink } from './components/RefusedLink';
+export type { RefusedLinkProps } from './components/RefusedLink';
+// The one gate between a service-supplied URL and the OS handler.
+export { externalRefusal, externalRefusalTip, openExternal } from './lib/astral-chrome';
+export type { ExternalRefusal } from './lib/astral-chrome';
+export type { ObjectLinksProps } from './components/ObjectLinks';
+export { buildServiceMenu, objectLinks } from './lib/navigation-model';
+export type {
+  NavDestination,
+  NavGroup,
+  ObjectLink,
+  ServiceMenu,
+  ServiceMenuInput,
+} from './lib/navigation-model';
 export { normalizeDomain, providerIdentity } from './lib/provider-identity';
 export type { ProviderIdentity } from './lib/provider-identity';
 export { attributedTo, attributionRendered, isAttributionProof } from './lib/service-attribution';
 export type { AttributionProof } from './lib/service-attribution';
 export { BUNDLED_STACKS, DEFAULT_BODY_STACK, bundledFamilies, resolveFontFace } from './lib/service-fonts';
 export type { ResolvedFontFace } from './lib/service-fonts';
-export { setRendererLocale, setRendererTranslator } from './lib/i18n';
+export { rLanguageName, setRendererLocale, setRendererTranslator } from './lib/i18n';
 export type { Translate } from './lib/i18n';
 
 // Defaults

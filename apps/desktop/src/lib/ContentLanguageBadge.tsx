@@ -1,10 +1,14 @@
-import { Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createMemo, createSignal } from 'solid-js';
 import { t } from '../i18n';
+import { language, resolveLanguage } from '../store/language';
 import { shouldNoticeService, translateContent } from '../store/content-language';
 import {
+  languageName,
+  objectLang,
   objectNotice,
   reportNotice,
   translationStatusText,
+  translationTargets,
   type ContentLanguageReport,
 } from './content-language';
 
@@ -35,8 +39,21 @@ export interface ContentLanguageBadgeProps {
   /** The service's negotiation report, for the panel-level case. */
   report?: ContentLanguageReport | null;
   serviceId?: string;
-  /** The user asked for a translation. Absent hides the offer. */
-  onTranslate?: () => void;
+  /**
+   * The user asked for a translation, optionally into a language other than
+   * the one Astral's UI is in. No argument means "the UI language", which is
+   * what the plain Translate button has always meant.
+   */
+  onTranslate?: (to?: string) => void;
+  /**
+   * The user asked the PUBLISHER for this in another language, rather than a
+   * model. Offered only for languages the service declares it has.
+   */
+  onAskService?: (tag: string) => void;
+  /** `languages.content` from the manifest, when the client knows it. */
+  contentLanguages?: readonly string[];
+  /** The publisher's name, for the "ask them instead" tooltip. */
+  serviceName?: string;
   /** True while the original text is being shown instead of the translation. */
   showingOriginal?: boolean;
   /** Toggle between the translation and the service's own words. */
@@ -59,6 +76,39 @@ export function ContentLanguageBadge(props: ContentLanguageBadgeProps) {
   );
   const status = createMemo(() => translationStatusText(props.report));
   const tip = createMemo(() => [notice().tip, status()].filter(Boolean).join(' · '));
+
+  const [pickerOpen, setPickerOpen] = createSignal(false);
+
+  /** What the plain Translate button means: the language Astral is in. */
+  const defaultTarget = (): string => resolveLanguage(language());
+
+  /**
+   * The language this content is in now — the one target that must never be
+   * offered, because `/v1/uadp/translate` refuses to translate a language into
+   * itself and an option that always errors is worse than no option.
+   */
+  const source = (): string | null =>
+    props.item !== undefined
+      ? objectLang(props.item, props.report)
+      : (props.report?.served ?? props.report?.content_language ?? props.report?.body_lang ?? null);
+
+  const targets = createMemo(() =>
+    translationTargets({
+      served: source(),
+      ...(props.contentLanguages ? { contentLanguages: props.contentLanguages } : {}),
+    }).filter((target) => {
+      // A target with no handler is not a target. `onAskService` is optional,
+      // so a host that only wired translation still gets a clean menu instead
+      // of chips that do nothing.
+      if (target.kind === 'service') return props.onAskService !== undefined;
+      if (props.onTranslate === undefined) return false;
+      // The plain Translate button already IS "into the language Astral is in".
+      // Listing it again is a second way to press the same thing, and the caret
+      // then disappears when there is genuinely no choice left to make — which
+      // is the correct behaviour, not a missing feature.
+      return target.tag !== defaultTarget();
+    }),
+  );
 
   const dot = (): string =>
     notice().kind === 'translated' ? 'var(--accent-cyan, #00C9DB)' : 'var(--text-ghost)';
@@ -124,7 +174,7 @@ export function ContentLanguageBadge(props: ContentLanguageBadgeProps) {
             type="button"
             disabled={props.translating}
             onClick={() => props.onTranslate?.()}
-            title={t('language.translate_tip')}
+            title={t('language.translate_tip', { language: languageName(defaultTarget()) })}
             aria-label={t('language.translate')}
             style={{
               background: 'none',
@@ -138,8 +188,100 @@ export function ContentLanguageBadge(props: ContentLanguageBadgeProps) {
           >
             {props.translating ? t('language.translating') : t('language.translate')}
           </button>
+
+          {/* Into WHICH language. The moment someone wants a different target
+              is the moment they are looking at foreign content, so the choice
+              lives on the control rather than in a settings screen they would
+              have to go and find. */}
+          <Show when={targets().length > 0}>
+            <button
+              type="button"
+              onClick={() => setPickerOpen((open) => !open)}
+              title={t('language.target_tip')}
+              aria-label={t('language.target')}
+              aria-expanded={pickerOpen()}
+              style={{
+                display: 'inline-flex',
+                'align-items': 'center',
+                'justify-content': 'center',
+                'min-width': '20px',
+                'min-height': '20px',
+                background: 'none',
+                border: 'none',
+                padding: '0',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+              }}
+            >
+              <svg aria-hidden="true" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+          </Show>
         </Show>
       </div>
+
+      {/* The target list. `service` first and never as a translation: a
+          language the publisher already has is the author's own words, costs no
+          model call, and arrives with no translation stamp because nothing was
+          translated. Offering a machine version of a language the service
+          publishes would be offering the worse of two things it already has. */}
+      <Show when={pickerOpen() && targets().length > 0}>
+        <ul
+          aria-label={t('language.target')}
+          style={{
+            display: 'flex',
+            'flex-wrap': 'wrap',
+            gap: '4px',
+            margin: '4px 0 0',
+            padding: '0',
+            'list-style': 'none',
+          }}
+        >
+          <For each={targets()}>
+            {(target) => (
+              <li>
+                <button
+                  type="button"
+                  disabled={props.translating}
+                  onClick={() => {
+                    setPickerOpen(false);
+                    if (target.kind === 'service') props.onAskService?.(target.tag);
+                    else props.onTranslate?.(target.tag);
+                  }}
+                  title={t(
+                    target.kind === 'service' ? 'language.target_service_tip' : 'language.target_machine_tip',
+                    { language: languageName(target.tag), service: props.serviceName ?? t('common.unknown') },
+                  )}
+                  aria-label={t(
+                    target.kind === 'service' ? 'language.target_service_tip' : 'language.target_machine_tip',
+                    { language: languageName(target.tag), service: props.serviceName ?? t('common.unknown') },
+                  )}
+                  style={{
+                    display: 'inline-flex',
+                    'align-items': 'center',
+                    gap: '4px',
+                    'min-height': '28px',
+                    padding: '4px 10px',
+                    'border-radius': '999px',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--surface-2)',
+                    color: 'var(--text-secondary)',
+                    font: 'inherit',
+                    'font-size': '10px',
+                    cursor: props.translating ? 'progress' : 'pointer',
+                  }}
+                >
+                  <span>{languageName(target.tag)}</span>
+                  <span style={{ color: 'var(--text-ghost)' }}>
+                    {t(target.kind === 'service' ? 'language.target_service' : 'language.target_machine')}
+                  </span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
 
       {/* Once per service per session: the user is told, rather than left to
           work it out from a Spanish menu over English content. */}
