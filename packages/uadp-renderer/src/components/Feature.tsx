@@ -2,9 +2,10 @@ import { Component, Show, createMemo } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
-import { openExternal } from '../lib/astral-chrome';
+import { externalRefusal, openExternal } from '../lib/astral-chrome';
 import { rt } from '../lib/i18n';
 import { ExternalLinkIcon, astralIcon } from './AstralIcons';
+import { RefusedLink } from './RefusedLink';
 
 ensureAstralStyles();
 
@@ -100,6 +101,13 @@ export const FeatureComponent: Component<FeatureProps> = (props) => {
       </Show>
 
       <Show when={url()}>
+        {/* A `url` a publisher typed is a string, not a promise that it points
+            at a web page. Refused schemes are shown refused rather than
+            silently dropped — see RefusedLink. */}
+        <Show
+          when={!externalRefusal(url())}
+          fallback={<RefusedLink url={url()} refusal={externalRefusal(url())!} label={urlLabel()} />}
+        >
         <a
           class="uadp-astral-link uadp-astral-link-accent"
           href={url()}
@@ -122,6 +130,7 @@ export const FeatureComponent: Component<FeatureProps> = (props) => {
           <ExternalLinkIcon size={11} />
           {urlLabel()}
         </a>
+        </Show>
       </Show>
     </article>
   );

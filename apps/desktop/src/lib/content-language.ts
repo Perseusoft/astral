@@ -19,7 +19,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { t } from '../i18n';
-import { language, resolveLanguage } from '../store/language';
+import { LANGUAGES, language, resolveLanguage } from '../store/language';
 import { gatewaySigHeaders } from './commands';
 
 /* ────────────────────────────────────────────────────────────────────
@@ -136,6 +136,70 @@ export function languageName(tag: string | null | undefined, locale: string = la
   } catch {
     return tag;
   }
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * Which language to put this into
+ * ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * One language the user could read this in, and how they would get it.
+ *
+ *   - `service` — the publisher says it has this language. Asking THEM for it
+ *     beats asking a model to approximate it: it is the author's own words, it
+ *     costs no tokens, and it carries no translation stamp because nothing was
+ *     translated.
+ *   - `machine` — nobody has it but a model can produce it, marked as a
+ *     translation, with the original one click away.
+ *
+ * That ordering is the whole reason this returns a list of kinds rather than a
+ * list of tags. Offering "translate to Spanish" for a service that publishes
+ * Spanish is offering the worse of two things it already has.
+ */
+export interface TranslationTarget {
+  tag: string;
+  kind: 'service' | 'machine';
+}
+
+/**
+ * The languages worth offering for content currently in `served`.
+ *
+ * Two rules the gateway enforces anyway, applied here so no impossible option
+ * is ever drawn: the source language is never a target (`/v1/uadp/translate`
+ * refuses same-to-same), and nothing is offered twice.
+ *
+ * Machine targets are Astral's own UI languages and nothing else. A longer
+ * menu would be easy and dishonest: those are the languages this app can label,
+ * explain and read aloud, and a target Astral cannot name in its own chrome is
+ * a target it cannot be accountable for.
+ */
+export function translationTargets(input: {
+  /** The language the content is in now. Excluded from the result. */
+  served?: string | null;
+  /** `languages.content` from the manifest, when the client knows it. */
+  contentLanguages?: readonly string[];
+}): TranslationTarget[] {
+  const out: TranslationTarget[] = [];
+  const seen = new Set<string>();
+  const same = (tag: string): boolean =>
+    !!input.served && primary(tag) === primary(input.served);
+
+  for (const tag of input.contentLanguages ?? []) {
+    if (same(tag) || seen.has(primary(tag))) continue;
+    seen.add(primary(tag));
+    out.push({ tag, kind: 'service' });
+  }
+  for (const def of LANGUAGES) {
+    if (same(def.code) || seen.has(primary(def.code))) continue;
+    seen.add(primary(def.code));
+    out.push({ tag: def.code, kind: 'machine' });
+  }
+  return out;
+}
+
+/** `es-MX` and `es` are the same language for the purpose of offering it. */
+function primary(tag: string): string {
+  return tag.toLowerCase().split('-')[0];
 }
 
 /* ────────────────────────────────────────────────────────────────────
@@ -419,11 +483,25 @@ export async function requestTranslation(input: {
  * and never weighs `q`. Tauri's IPC path takes the same value under the same
  * name, so the two clients ask for the same thing.
  */
-export function contentLanguageRequest(translate: 'never' | 'ask' | 'always'): {
+export function contentLanguageRequest(
+  translate: 'never' | 'ask' | 'always',
+  /**
+   * One turn's override, for "ask this service for it in Spanish".
+   *
+   * Deliberately per-turn and never written back to the language store: asking
+   * a publisher for a different language is a question about one panel, not a
+   * decision to read the whole app in that language. It is passed straight
+   * through as the `Accept-Language` the gateway negotiates with, so a service
+   * that does not have it answers in whatever it does have and says so — the
+   * same honest path as any other fetch.
+   */
+  override?: string | null,
+): {
   tags: string[];
   translate: 'never' | 'ask' | 'always';
 } {
-  return { tags: [resolveLanguage(language())], translate };
+  const tag = typeof override === 'string' && override.trim() ? override.trim() : null;
+  return { tags: [tag ?? resolveLanguage(language())], translate };
 }
 
 /**

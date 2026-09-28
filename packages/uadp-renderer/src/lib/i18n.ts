@@ -83,3 +83,28 @@ export function setRendererLocale(tag: string | null | undefined): void {
 export function rlocale(): string | undefined {
   return locale();
 }
+
+// ---------------------------------------------------------------------------
+// Language names
+// ---------------------------------------------------------------------------
+
+/**
+ * A language tag as a person reads it, in the language they are reading in:
+ * `en` → "English" in an English UI, "inglés" in a Spanish one.
+ *
+ * `Intl.DisplayNames` already knows every tag in every locale, so this is not a
+ * table anyone has to maintain or translate — and a hand-written one would be
+ * wrong the moment a service declares a language neither dictionary
+ * anticipated. When the platform cannot name a tag (or lacks the API) the tag
+ * itself comes back: `es-419` is a poor label, but it is the truth, and a
+ * sentence that needs a language reads better with an odd one than with a gap.
+ */
+export function rLanguageName(tag: string): string {
+  if (!tag) return '';
+  try {
+    const names = new Intl.DisplayNames([rlocale() ?? 'en'], { type: 'language' });
+    return names.of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}

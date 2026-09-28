@@ -463,13 +463,17 @@ export const InspectorDemoBar: Component<{ uadpType: string; color: string; onOp
     onClick={() => props.onOpen()}
     title={t('inspector.open')}
     aria-label={t('inspector.open')}
+    // The gutter comes from the shared strip class, not from a number typed
+    // here: every full-width row of Astral chrome lines up with every other,
+    // and none of them can quietly lose its inset when it moves.
+    class="astral-chrome-strip"
     style={{
       'flex-shrink': '0',
       display: 'flex',
       'align-items': 'center',
       gap: '6px',
       width: '100%',
-      padding: '4px 10px',
+      'padding-block': '4px',
       background: 'var(--surface-1)',
       border: 'none',
       'border-bottom': '1px solid var(--border-subtle)',

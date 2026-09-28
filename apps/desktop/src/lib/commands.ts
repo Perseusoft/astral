@@ -16,8 +16,24 @@ export const ping = (value: string): Promise<string> =>
  * reply read aloud by a Spanish voice), which is exactly the kind of bug that
  * survives review. Rust re-validates it and falls back to English.
  */
-export const agentSendText = (content: string, mode: string = 'uadp', agentId: string = 'default'): Promise<void> =>
-  invoke('agent_send_text', { content, mode, agentId, language: language() });
+export const agentSendText = (
+  content: string,
+  mode: string = 'uadp',
+  agentId: string = 'default',
+  /**
+   * A one-turn override of the language above, for "ask this publisher for it
+   * in Spanish". Null or omitted keeps the user's setting, which is what every
+   * caller but the content-language badge wants. Rust re-validates the tag and
+   * falls back to English, so a bad value costs a language and not a turn.
+   */
+  turnLanguage?: string | null,
+): Promise<void> =>
+  invoke('agent_send_text', {
+    content,
+    mode,
+    agentId,
+    language: turnLanguage && turnLanguage.trim() ? turnLanguage.trim() : language(),
+  });
 
 export interface ModelInfo {
   id: string;

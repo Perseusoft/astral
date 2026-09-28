@@ -57,6 +57,55 @@ import { DEFAULT_BODY_STACK } from './service-fonts';
  */
 export const ASTRAL_CHROME_CLASS = 'astral-chrome';
 
+// ---------------------------------------------------------------------------
+// The gutter every chrome strip owns
+// ---------------------------------------------------------------------------
+
+/**
+ * Astral's chrome stacks in full-width strips: the attribution header, the
+ * content-language notice, the navigation menu, the reload notice, the demo
+ * bar. Each of them used to assume the thing it was dropped into supplied a
+ * horizontal gutter — and `.uadp-attribution` carried `padding: 2px 0 6px`,
+ * literally zero, because its first home happened to have one.
+ *
+ * Inside `FloatingPanel` nothing does, so "Data from PerseuSoft
+ * astral.perseusoft.tech" rendered hard against x=0 with the "Styled by" mark
+ * jammed into the right edge. The bug is not the number; it is the assumption.
+ * A component that depends on an ambient gutter it does not own will do this
+ * again the first time it is placed somewhere new, and every fix is a fix for
+ * one caller.
+ *
+ * So the gutter belongs to the strip. One token, one class, one place to change
+ * it, and `chrome-tokens.test.ts` fails if a registered strip stops declaring
+ * it. At 320px this is the difference between a readable line and a line whose
+ * first glyph is clipped by the panel border.
+ */
+export const CHROME_GUTTER_VAR = '--astral-chrome-gutter';
+
+/** 10px: the same inset the panel header and body strips already used. */
+export const CHROME_GUTTER_PX = 10;
+
+/**
+ * The class a full-width Astral strip wears to get its own gutter.
+ *
+ * Wear it INSTEAD of writing horizontal padding inline — an inline style beats
+ * the stylesheet, so a strip that sets `padding: '5px 10px'` itself is a strip
+ * that has quietly opted out of the token and will not follow it when it moves.
+ */
+export const ASTRAL_CHROME_STRIP_CLASS = 'astral-chrome-strip';
+
+/**
+ * Every selector that must carry the gutter, as the test reads it.
+ *
+ * Adding a strip means adding its selector here. That is the whole guard: the
+ * registry is what makes "did anyone forget?" a question a test can answer
+ * instead of a thing a reviewer has to notice.
+ */
+export const CHROME_STRIP_SELECTORS: readonly string[] = [
+  `.${ASTRAL_CHROME_STRIP_CLASS}`,
+  '.uadp-attribution',
+];
+
 /**
  * Every Astral token name a themed region may rebind.
  *
@@ -114,6 +163,21 @@ function buildCss(): string {
   return `
 :root {
 ${capture}
+  ${CHROME_GUTTER_VAR}: ${CHROME_GUTTER_PX}px;
+}
+
+/* A full-width Astral strip owns its own horizontal inset. \`padding-inline\`
+   rather than the shorthand so a strip can still set its own vertical rhythm
+   without silently dropping the gutter, and \`box-sizing\` so the inset comes
+   out of the strip instead of pushing it past the panel edge.
+   The second selector is not redundant: \`.uadp-theme-region .astral-chrome\`
+   sets a padding shorthand and would out-specify a single class, which would
+   put a strip inside a themed region back against the wall. */
+.${ASTRAL_CHROME_STRIP_CLASS},
+.uadp-theme-region .${ASTRAL_CHROME_STRIP_CLASS} {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding-inline: var(${CHROME_GUTTER_VAR});
 }
 
 /* Astral speaking as Astral, wherever it is rendered — including inside a

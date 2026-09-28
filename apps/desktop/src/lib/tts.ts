@@ -124,7 +124,21 @@ export async function createEdgeTTS(text: string, voice?: string): Promise<TTSHa
       });
     },
     pause() { audio.pause(); },
-    stop() { audio.pause(); audio.currentTime = 0; },
+    /**
+     * Stop for good.
+     *
+     * Routed through `fireEnd` for two reasons. It revokes the blob URL —
+     * `pause(); currentTime = 0;` left one alive for the whole session, one per
+     * utterance, and a reading session is hundreds. And it tells the listeners
+     * that this utterance is over: an interruption IS an ending as far as
+     * anyone waiting on it is concerned, and a handle that stays silent when
+     * stopped leaves every caller's "is speaking" flag stuck on.
+     */
+    stop() {
+      audio.pause();
+      audio.currentTime = 0;
+      fireEnd();
+    },
     get duration() { return isFinite(audio.duration) ? audio.duration : 0; },
     get currentTime() { return audio.currentTime; },
     get paused() { return audio.paused; },

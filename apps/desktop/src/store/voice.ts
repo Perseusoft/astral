@@ -1,7 +1,7 @@
 import { createSignal } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import { createEdgeTTS, type TTSHandle } from '../lib/tts';
-import { defaultTtsVoice, languageDef } from './language';
+import { defaultTtsVoice, languageDef, stopOnLanguageChange } from './language';
 import { t } from '../i18n';
 
 /**
@@ -85,27 +85,99 @@ export function setVoiceProvider(p: VoiceProvider) {
 
 // ── Speaking ────────────────────────────────────────────────────────────────
 
+/**
+ * This module is the ONLY thing in the app that may start speech.
+ *
+ * It used not to be. Two panels imported `lib/tts` directly and each kept its
+ * own `edgeHandle` in a local variable, so `stopSpeaking()` could not see them
+ * and neither could each other: change the language mid-sentence and the old
+ * utterance carried on underneath the new one, with no way to stop it. Two open
+ * panels could talk over each other for the same reason.
+ *
+ * The fix is ownership, not discipline. `createEdgeTTS` hands out a fresh
+ * `Audio` element every call and enforces no singleton — it cannot, it does not
+ * know about the others — so exactly one module holds the handle and every
+ * caller comes through `speak()`, which stops whatever was speaking before it
+ * starts. Progress and end callbacks are parameters here precisely so that a
+ * panel that needs them does not have to keep a private handle to get them.
+ */
 let current: TTSHandle | null = null;
+/**
+ * The current utterance's own end callback, so an interruption still reports
+ * an ending to whoever asked for it. Without this a panel that gets stopped by
+ * someone else's `speak()` keeps its "speaking" flag on forever.
+ */
+let currentOnEnd: (() => void) | null = null;
 /** Bumped on every speak()/stopSpeaking() so stale callbacks and watchdogs
  *  from a previous utterance can't clobber the current one. */
 let speechGen = 0;
 
 export function stopSpeaking() {
   speechGen++;
+  const notify = currentOnEnd;
+  currentOnEnd = null;
   if (current) {
     try { current.stop(); } catch { /* noop */ }
     current = null;
   }
+  if (typeof window !== 'undefined') {
+    // The Web Speech fallback is a second way to make sound and has to be
+    // silenced by the same call, or "stop" means "stop one of the two".
+    try { window.speechSynthesis?.cancel(); } catch { /* noop */ }
+  }
   setIsSpeaking(false);
+  if (notify) {
+    try { notify(); } catch { /* a caller's cleanup must not break the stop */ }
+  }
+}
+
+/**
+ * Switching language stops whatever is being read.
+ *
+ * Registered at module load, so it holds for every path that changes the
+ * language — the settings row, the voice picker, a future deep link — and not
+ * just the one call site anybody remembered to patch.
+ */
+stopOnLanguageChange(() => stopSpeaking());
+
+/** What a caller can ask of one utterance beyond the words. */
+export interface SpeakOptions {
+  /** 0..1 as the utterance plays, for a progress bar. */
+  onProgress?: (ratio: number) => void;
+  /** Fired exactly once: finished, interrupted by another speaker, or failed. */
+  onEnd?: () => void;
+  /**
+   * A voice for this utterance only — the synthesis panel's picker.
+   *
+   * Omit it and the store resolves the voice the same way it always does:
+   * `voiceId()`, which is the user's explicit choice, else the active
+   * language's default. That default is the whole reason this is optional. The
+   * inline reader used to call `createEdgeTTS(text)` with no voice at all and
+   * therefore read Spanish content in the gateway's default English voice,
+   * whatever the user had chosen.
+   */
+  voice?: string;
+  /**
+   * A platform voice (`SpeechSynthesisVoice.voiceURI`) for the offline
+   * fallback, when the caller offers a system-voice picker.
+   *
+   * Only consulted if Edge TTS could not be reached, which is the only time a
+   * system voice speaks at all. Unmatched values are ignored rather than
+   * guessed at: `u.lang` already tells the platform which language to pick a
+   * voice for, and that is a better default than an English-biased heuristic.
+   */
+  systemVoiceUri?: string;
 }
 
 /**
  * Speak `text` via the selected provider. Interrupts any in-flight speech.
  * Falls back to the browser's speechSynthesis if the network TTS fails.
  */
-export async function speak(text: string) {
+export async function speak(text: string, opts?: SpeakOptions) {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return;
+  // Unconditional, and first: it is not possible to start speech here without
+  // the previous speech having been stopped.
   stopSpeaking();
 
   // Failsafe: `isSpeaking` gates the mic (see InputBar's echo guard). If a
@@ -124,21 +196,32 @@ export async function speak(text: string) {
     if (gen !== speechGen) return; // a newer utterance owns the state now
     setIsSpeaking(false);
     current = null;
+    const notify = currentOnEnd;
+    currentOnEnd = null;
+    if (notify) {
+      try { notify(); } catch { /* a caller's cleanup must not break the end */ }
+    }
   };
   // Generous upper bound on how long any utterance can take: ~90ms/char,
   // floor 8s, cap 3 minutes.
   const maxSpeechMs = Math.min(180_000, Math.max(8_000, clean.length * 90));
 
-  const handle = await createEdgeTTS(clean, voiceId());
+  // One resolution point for "which voice": the caller's explicit choice, else
+  // the user's override, else the active language's default.
+  const handle = await createEdgeTTS(clean, opts?.voice ?? voiceId());
   if (gen !== speechGen) {
     // Superseded while the audio was being synthesized (user interrupted,
-    // or a newer reply arrived). Drop it silently.
+    // or a newer reply arrived). Drop it silently — and tell the caller, whose
+    // UI is sitting there showing "speaking".
     try { handle?.stop(); } catch { /* noop */ }
+    try { opts?.onEnd?.(); } catch { /* noop */ }
     return;
   }
   if (handle) {
     current = handle;
+    currentOnEnd = opts?.onEnd ?? null;
     beginSpeaking(maxSpeechMs);
+    if (opts?.onProgress) handle.onProgress(opts.onProgress);
     handle.onEnd(endSpeaking);
     handle.play();
     return;
@@ -149,7 +232,25 @@ export async function speak(text: string) {
     const u = new SpeechSynthesisUtterance(clean);
     // Synth voices are selected by language tag, not by Edge voice id.
     u.lang = languageDef().speechLang;
+    if (opts?.systemVoiceUri) {
+      const match = window.speechSynthesis
+        .getVoices()
+        .find((v) => v.voiceURI === opts.systemVoiceUri || v.name === opts.systemVoiceUri);
+      if (match) u.voice = match;
+    }
+    currentOnEnd = opts?.onEnd ?? null;
     beginSpeaking(maxSpeechMs);
+    if (opts?.onProgress) {
+      // `onboundary` gives a character index into the utterance, which is the
+      // only progress signal the synthesis API offers. One utterance rather
+      // than a sentence-by-sentence queue: a queue is a second way to have
+      // several things speaking, which is the bug this file now exists to
+      // prevent.
+      const total = clean.length;
+      u.onboundary = (e) => {
+        if (total > 0) opts.onProgress?.(Math.min(1, e.charIndex / total));
+      };
+    }
     u.onend = endSpeaking;
     u.onerror = endSpeaking;
     window.speechSynthesis.cancel();
@@ -158,6 +259,7 @@ export async function speak(text: string) {
   }
 
   // No TTS at all — make sure we never leave the mic gated.
+  currentOnEnd = opts?.onEnd ?? null;
   endSpeaking();
 }
 

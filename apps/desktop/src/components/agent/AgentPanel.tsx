@@ -60,6 +60,8 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
               undefined,
               asContentLanguageReport(r.language),
               r.publisher,
+              // §18 — see the note at the same call in ChatPanel.
+              { navigation: r.navigation, i18n: r.i18n, contentLanguages: r.content_languages },
             );
             count++;
           }

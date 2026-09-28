@@ -157,6 +157,17 @@ const InputBar: Component = () => {
     }
   });
 
+  /**
+   * A one-turn `Accept-Language` override, set by whoever dispatched the query.
+   *
+   * Null for every turn the user typed themselves. The only caller that sets it
+   * is "ask the publisher for this in {language}" on a content-language badge,
+   * and it is consumed by the send below and cleared immediately — an override
+   * that outlived its turn would quietly change the language of everything
+   * after it, which is the bug this is shaped to avoid.
+   */
+  const [turnLanguage, setTurnLanguage] = createSignal<string | null>(null);
+
   // Language switched mid-conversation: re-open the session so the new BCP-47
   // tag applies to the very next utterance, no restart required.
   let appliedLang = language();
@@ -189,8 +200,14 @@ const InputBar: Component = () => {
   const HINT_STORAGE_KEY = 'astral:examples-hint-dismissed';
 
   onMount(() => {
-    const handleExternalQuery = (e: CustomEvent<{ text: string }>) => {
+    const handleExternalQuery = (e: CustomEvent<{ text: string; language?: string }>) => {
       setValue(e.detail.text);
+      // A caller can ask for THIS turn in another language — "ask the publisher
+      // for it in Spanish" from the content-language badge. It is deliberately
+      // not written to the language store: one panel in another language is not
+      // a decision to read the whole app in it. Cleared after the turn is sent
+      // so the next question goes out in the user's own language again.
+      setTurnLanguage(e.detail.language ?? null);
       // Submit after Solid picks up the new value
       setTimeout(() => handleSubmit(), 0);
     };
@@ -348,7 +365,9 @@ const InputBar: Component = () => {
           ...(choice ? { provider: choice } : {}),
           // §19: the gateway negotiates Accept-Language with every service it
           // calls on our behalf, and reports back what each one answered in.
-          content_language: contentLanguageRequest(translateContent()),
+          // `turnLanguage()` is the per-turn override — normally null, set only
+          // when the user asked a publisher for another language by name.
+          content_language: contentLanguageRequest(translateContent(), turnLanguage()),
         }),
         signal: controller.signal,
       });
@@ -425,6 +444,19 @@ const InputBar: Component = () => {
               undefined,
               asContentLanguageReport(svcResult.language),
               svcResult.publisher,
+              // The service's map of itself (§18). These three keys are NOT on
+              // the wire yet — the gateway reads and caches the manifest for
+              // `publisher` and languages already, and does not forward
+              // `navigation` / `i18n` / `languages.content`. Read here so the
+              // client half is done and the menu upgrades from "the links the
+              // response carried" to "every page the service has" as soon as
+              // one line of the gateway passes them on. Absent keys are
+              // `undefined`, which the store treats as "not told".
+              {
+                navigation: svcResult.navigation,
+                i18n: svcResult.i18n,
+                contentLanguages: svcResult.content_languages,
+              },
             );
           } else {
             console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);
@@ -489,7 +521,10 @@ const InputBar: Component = () => {
 
     try {
       if (isTauri()) {
-        await agentSendText(content, mode);
+        // The same one-turn override the gateway path uses: Rust re-validates
+        // it and falls back to the app language, so a junk tag cannot break a
+        // turn.
+        await agentSendText(content, mode, 'default', turnLanguage());
       } else {
         await webProcess(content, mode);
         return;
@@ -500,6 +535,8 @@ const InputBar: Component = () => {
     } finally {
       setProcessing(false);
       agentStatus.setIdle();
+      // The override belonged to this turn and nothing after it.
+      setTurnLanguage(null);
     }
   }
 
