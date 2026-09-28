@@ -389,9 +389,19 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   // Accepts either `url` (gateway fetches) or `html` + `url` (client pre-fetched).
   // The client pre-fetch path is preferred: Tauri fetches from the user's machine
   // with real Chrome headers/IP, bypassing bot detection that blocks server fetches.
+  //
+  // Signed like the other cost-bearing routes, and for a reason of a different
+  // kind: this one does not spend tokens, it spends the gateway's NETWORK
+  // POSITION. Handing a URL to a server and having it fetched is a capability,
+  // not a read, and the desktop is its only caller — so it carries the same
+  // challenge the desktop already computes for /v1/agent/action. That is
+  // friction rather than authentication (the secret ships in the binary, see
+  // middleware/gateway-sig.ts), which is why the destination policy in
+  // `url-guard` does the actual work and this only keeps casual traffic off.
   .post(
     "/agent/readability",
-    async ({ body }) => {
+    async ({ body, headers }) => {
+      await validateSignature(headers);
       try {
         const article = body.html
           ? parseArticleFromHtml(body.html, body.url)
