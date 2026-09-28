@@ -1364,7 +1364,7 @@ El usuario pidió animaciones y transiciones. Lo que se entrega es un **vocabula
 
 **Lo que el movimiento no puede hacer, por construcción:**
 
-- **Durar para siempre.** No hay `infinite`, ni `ambient`, ni latido decorativo. El movimiento continuo queda reservado a los estados de carga del propio cliente. La landing de Astral tiene un logo flotante y haces que recorren conectores en bucle; su manifest no los declara, y eso es lo correcto: un panel dentro de una app no es un *hero*.
+- **Durar para siempre.** No hay `infinite`, ni latido decorativo, en **este** bloque: `motion` nombra respuestas a eventos y nada más. El movimiento continuo existe desde v3.3 como bloque aparte, `theme.ambient` (§20.4), con cuatro roles cerrados, su propio suelo y su propio interruptor; la landing de Astral lo usa para su logo flotante y sus haces en los conectores. Separarlo es deliberado: un cliente puede apagar lo ambiental sin tocar las transiciones, y "movimiento" sigue significando "una respuesta".
 - **Mover el panel.** El vocabulario actúa sobre items y valores. Abrir, cerrar, redimensionar o reordenar paneles son transiciones del cliente.
 - **Salir del contenedor.** Ninguna traslación supera `translate_px_max`; ninguna escala baja de `scale_min` ni sube de `scale_max`.
 - **Ignorar al usuario.** Con `prefers-reduced-motion`, `UserPreferences.reduce_motion` o `render_capabilities.animation_support != 'full'`, el cliente colapsa el bloque entero: `entrance`, `stagger`, `hover: lift`, `press: scale` → `none`; `state_change` → `crossfade` en el tope de `short` o `none`. Lo pida el servicio como lo pida.
@@ -1424,11 +1424,11 @@ La identidad de un servicio se aplica **solo al área de contenido de su panel**
 | Ausente | Motivo |
 | --- | --- |
 | CSS libre, `style`, `class`, selectores | Es la página web. Todo el bloque existe para no tenerla |
-| URLs de cualquier tipo (fuentes, fondos, iconos) | Petición a un origen del servicio = *fingerprinting* + CSP. Las fuentes se piden por nombre a un origen que el cliente eligió |
-| Canal alfa, degradados, imágenes de fondo, texturas | Rompen la medición de contraste (no hay un solo relleno contra el que medir) y son el primer paso hacia la suplantación de superficies |
+| URLs de cualquier tipo (fuentes, fondos, iconos) | Petición a un origen del servicio = *fingerprinting* + CSP. Las fuentes se piden por nombre a un origen que el cliente eligió. **v3.3:** el logo de marca se declara como ruta en el mismo origen y lo resuelve un *proxy*, nunca el cliente (§20.3) |
+| Canal alfa, degradados **de superficie**, imágenes de fondo, texturas | Rompen la medición de contraste (no hay un solo relleno contra el que medir) y son el primer paso hacia la suplantación de superficies. **v3.3:** un degradado existe solo como *tinta* de titulares (`palette.*.ramp` + `theme.ink`), medido en toda su longitud (§20.2); nunca como relleno |
 | Colores semánticos (éxito/aviso/error), color de foco | Accesibilidad y consistencia son del cliente |
 | Tamaños en píxeles, `line-height` absoluto | El cuerpo lo decide el usuario (`font_size`); el servicio elige el ratio |
-| Movimiento infinito, `ambient`, `delay` libre, `ms` libres | Nada puede durar para siempre ni escapar del suelo |
+| `delay` libre, `ms` libres, `keyframes` | Nada escapa del suelo. **v3.3:** el movimiento continuo tiene bloque propio, `theme.ambient`, con roles cerrados y un tope de tiempo de ejecución (§20.4) |
 | Transiciones de panel (abrir/cerrar/reordenar) | El panel es del cliente; el servicio anima su contenido |
 | Tema por item | Ya existe: `card.color_field` y `ext.<slug>.accent` (medidos por `readableAccent()`). `theme` es la identidad del servicio, no del dato |
 | Iconografía propia, cursor, sonido | Fuera de alcance de v3.1; cada uno abriría su propia pregunta de origen y accesibilidad |
@@ -1437,7 +1437,7 @@ La identidad de un servicio se aplica **solo al área de contenido de su panel**
 ## 18.  Navegación — `navigation` y `links` (v3.2)
 
 
-> Esta sección está en español, como §17, siguiendo la convención del repositorio (documentación en español, código en inglés). Los nombres de campo y los ejemplos JSON son en inglés. **Inconsistencia declarada:** las secciones §1–§16 de este archivo están en inglés; §17, §18 y §19 en español. No se ha traducido lo anterior en este cambio porque no es su objeto; queda señalado para que quien mantenga el documento decida en un solo sentido.
+> Esta sección está en español, como §17, siguiendo la convención del repositorio (documentación en español, código en inglés). Los nombres de campo y los ejemplos JSON son en inglés. **Inconsistencia declarada:** las secciones §1–§16 y §20 de este archivo están en inglés; §17, §18 y §19 en español. No se ha traducido nada en estos cambios porque no es su objeto; queda señalado para que quien mantenga el documento decida en un solo sentido.
 
 Hasta v3.1 un servicio UADP era, en la práctica, **una** colección: un `feed`, un `search`, quizá unos endpoints por tipo. El manifest de Astral describía una sola página — el índice — como 20 objetos agrupados por `ext.astral.section`. Pero el sitio tiene once páginas, y un banco tiene cuentas, tarjetas, préstamos y extractos; una tienda tiene categorías; un medio tiene secciones. Un servicio con más de una parte necesita que el agente sepa **qué existe**, **cómo pedir la parte correcta** y **cómo saber que hay más** cuando tiene un objeto delante.
 
@@ -1868,5 +1868,235 @@ Un cliente PUEDE ser más estricto; NO PUEDE ser más laxo. Viven en `packages/u
 | `translation.confidence` | Un número sin definición operativa; la marca es binaria a propósito |
 | Detección automática de idioma del texto | El servicio lo declara; el cliente no adivina |
 | `ai_hints.language` como idioma de respuesta | La respuesta va en el idioma del usuario, siempre; no es negociable por el servicio |
+
+## 20.  Essence, not HTML — `theme.ink`, `theme.brand`, `theme.ambient` and `palette.*.ramp` (v3.3)
+
+
+> This section is in English, matching §1–§16 and the other protocol specs in `docs/`. §17–§19 are in Spanish. The split predates this section and is left for the document's owner to settle in one direction.
+
+A reader looked at Astral rendering its own landing page through UADP and said the render was missing the page's essence, naming the animations and the menus, the hero's gradient wordmark, its logo and glow rings, and the flow strip whose cards are joined by animated beams. The manifest agreed with half of that already: `theme.motion.$comment` said the landing's loops "have no counterpart here on purpose: the vocabulary has no loop". Nine keyframe animations on the page, zero in the protocol.
+
+§17 gave a service a palette, a typographic voice, a shape and a set of *responses* — how things enter, lift, press. It could not say three things the landing is made of:
+
+1. **that something moves while nothing happens** — a mark that floats, a glow that pulses, a beam that travels a connector;
+2. **that the service has marks** — a wordmark and a logo, and how each is bounded and treated;
+3. **that a headline is painted with a gradient** rather than a colour.
+
+This section adds three blocks and one palette role for exactly those three things, and spends most of its length on where the additions stop. The constraints it works inside are settled and are not reopened here: nothing a service declares causes a fetch attributable to a user; `prefers-reduced-motion` wins and an app setting can only add reduction; contrast floors hold; a service cannot make its panel look like Astral's own UI.
+
+
+### 20.1  Where the line is
+
+If UADP can express arbitrary animation and arbitrary decoration, it has rebuilt the web page, and with it the thing Astral exists to replace: content whose presentation is fixed by its author, which an agent can only reproduce, never *re-present* in the reader's context — beside a bank statement, in a 320-pixel sidebar, read aloud, on a device that asked for stillness. `entrance: rise` is the pattern that avoids that. The service says what kind of thing happens; the client decides how far, how fast, and whether at all.
+
+The additions in this section are admitted by four tests, and a value that fails any one of them is not in the vocabulary:
+
+| Test | What it asks | What it excludes |
+| --- | --- | --- |
+| **Nameable from the reader's chair** | Can it be said without seeing the CSS? "The mark breathes." "The steps are joined by a flowing line." | `translateY(-8px)`, `2.4s linear infinite`, `cubic-bezier(...)`, a keyframe list |
+| **Attached to a role the client already draws** | Does it modify a thing that exists in the rendered output because of the *schema* — the mark, the headline, the connector between `uadp:flow_step` items? | Animating "the third card", a background layer, an arbitrary node; anything addressed by position or selector |
+| **Executable with the client's numbers** | Can the client render it with every number drawn from `THEME_FLOOR` and its own scale? | Any field whose value is a number the client would apply, a URL it would follow, or a string that reaches a stylesheet |
+| **Losable without loss** | If the client renders none of it, is any information gone? | Anything that carries meaning — status, direction, emphasis of *content* — which belongs to the schema, not the theme |
+
+The fourth test is what makes ambient motion admissible at all: it is *decoration by definition*, and a client that collapses it to a rest frame has lost nothing the reader needed. It is also why `theme.ink` covers headlines and not body text: a gradient on a headline is a treatment; a gradient across reading-size glyphs is a legibility cost with a brand attached.
+
+**Why closed, and why this small.** Each role in `ambient` has exactly two values: `still` and the one continuous gesture that role naturally makes. That is not a failure of imagination. A mark that *spins* is a loading indicator, which is the client's; a connector that *blinks* is an alert, which is the schema's; a halo that *rotates* is a texture. Every second gesture we considered was either meaning in disguise or an execution detail. A vocabulary that lists what a role *is for* stays a vocabulary; one that lists what a role *could do* is a stylesheet with a schema wrapped around it.
+
+**What a service outside the vocabulary does.** In this order:
+
+1. **Name the nearest intent.** Most bespoke animation is one of four things once the numbers are removed. A logo that bobs, drifts, or hovers is `breathe`. A glow that throbs, fades in and out, or swells is `pulse`.
+2. **Say the rest in `$comment`**, as the landing does for its dot grid, its pointer-following card glow and its second, purple-led ramp. A manifest that states what it cannot express is a better document than one that approximates it, and it is the record from which the next name is drawn.
+3. **Propose the name**, through the versioning path (§6), with the role it attaches to and the floor it needs. That is how the vocabulary grows: one intent at a time, each with its own bound, never by opening a field.
+4. **Never through `ext.*`.** Extensions carry *data*. A client MUST NOT read presentation from `ext.*`; a value there that looks like a style is data the agent may describe and nothing more.
+
+The rest of this section is the three blocks, each with its floor, then the impersonation calculus they change, then degradation.
+
+
+### 20.2  Ink treatments — `theme.ink` and `palette.<scheme>.ramp`
+
+**The ramp.** A colour scheme may carry one gradient, `ramp`: two or three opaque `#RRGGBB` stops, evenly spaced, and nothing else — no positions, no angle, no colour space. It is declared *per scheme* like every other palette role, because a ramp tuned for a dark page is invisible on a light one. It is **ink**, never fill: the only thing the client ever paints with it is text. A service with several gradients declares the one that is its brand; the landing's section headings use a two-stop subset of its wordmark ramp, and the manifest declares the wordmark's three stops and says so.
+
+The client interpolates the ramp channel-wise in gamma-encoded sRGB — what a CSS `linear-gradient` paints by default and therefore what the reader sees — and lays it along the reading direction of the text it paints, which is what makes it correct in RTL without a field. `rampSamples()` in `packages/uadp-core/src/theme.ts` is that interpolation, written once so the spec, the renderer and the tests measure the same colours.
+
+**The treatments.** `theme.ink` names, for two headline-tier roles, how the text is coloured:
+
+| Field | Role | Values |
+| --- | --- | --- |
+| `title` | The panel's or page's headline: the hero title, a `kind: intro` heading | `solid` \| `accent` \| `gradient` |
+| `section` | Section headings inside the panel | `solid` \| `accent` \| `gradient` |
+
+`solid` is the scheme's `ink`, measured as ink always is. `accent` is the scheme's `accent` measured as text — what `readableAccent()` does today. `gradient` is the scheme's `ramp`, measured as below; in a scheme with no ramp it falls to `accent`. A gradient treatment declared with no ramp in *any* declared scheme fails `ServiceThemeSchema`, in the same class as a weight outside its face range: it is not an omission the client can fill, because it has no colours to fill it with.
+
+There is no `body`, `label`, `link` or `eyebrow` role, and no field to add one. A treatment is applied **only where the rendered size qualifies as large text** (≥ 24 px, or ≥ 19 px bold — the WCAG threshold behind `THEME_FLOOR.large_text_contrast_min`). Where a `title` or `section` renders smaller than that — a compact density, a narrow panel, a small `font_size` preference — the client paints `accent` instead. The role is the service's; the size is the reader's; the treatment follows the size.
+
+**Measuring a ramp.** A gradient has a *range* of luminance, so a floor met at one sampled point is not met. Worse, it is not met at the stops either: relative luminance is a convex function of the gamma-encoded channels, so along a straight segment between two stops it can dip *below both ends*. Astral's own dark ramp does this — its stops measure 11.45, 7.60 and 9.73 : 1 on `#0a0a14`, and the ramp bottoms at 6.77 : 1 between the last two. A ramp whose stops both clear 3 : 1 can fall under 2 : 1 in the middle (`#004bf0` → `#c30000` on the same surface does: 3.06 and 3.11 at the ends, 1.94 at its lowest). The rule is therefore:
+
+- The client MUST measure the ramp at `THEME_FLOOR.ramp_samples_per_segment` (16) evenly spaced points per segment, including both stops, against **every fill the treated text may sit on** — `surface` and `surface_raised` — and take the minimum.
+- The floor is `large_text_contrast_min` (3 : 1), because a treatment is only ever applied to large text (above).
+- A client MAY sample more densely or solve the minimum exactly; it MUST NOT sample less densely than the floor says.
+
+**When part of the ramp fails.** The remedy is the ink rule generalised: mix *every stop* the same amount toward the client's foreground pole for that scheme, in `THEME_FLOOR.ramp_step` (5 %) increments, re-sample, repeat until every sample clears. Moving all stops together keeps the ramp's hue ordering, so the result is still recognisably the brand's ramp, lightened or darkened; at 100 % the ramp is the pole, which is solid ink and clears by construction, so the loop always terminates. `stepRamp()` in `theme.ts` is that operation. The client MUST report the correction (`ramp` in the same `contrastOverrides` list where `ink` and `accent_ink` are reported) so a service can see it happened. It MUST NOT drop the treatment over a failed sample: a corrected gradient teaches the service where its floor is; a silently solid headline teaches it nothing.
+
+**Shimmer.** `ambient.wordmark: shimmer` (§20.4) slides the ramp along the glyphs. Every phase of that motion is a sub-range of the same measured ramp, so a shimmer over a ramp that clears the floor clears it in every frame, with no extra measurement.
+
+
+### 20.3  Brand marks — `theme.brand`
+
+Three optional fields: a wordmark, a mark, and what sits behind them.
+
+**`wordmark`** — `{ text, ink? }`. A wordmark is rendered **text**, in the display face at the client's headline size, with an ink treatment (`solid` by default, same values as §20.2). It is not the provider name — that is chrome and stays chrome — and it is not an image. `text` is a word: letters, digits, spaces and the few marks brands actually use (`.&'+-`), at most `THEME_FLOOR.wordmark_chars_max` (24) characters. Markup, URLs, control characters and CSS are refused at the schema.
+
+**`mark`** — `{ path, shape }`. The logo, and the hard case.
+
+*Why a path and not a URL.* A per-service image URL fetched by the client at render time is a beacon: the request itself reports that this user viewed this content, on every render, and the response timing and caching fingerprint the device. `provider.logo_url` is dropped by the gateway for exactly this reason and stays dropped. The design must give the reader their logo back without reintroducing that request, and the only route that does is to have the mark fetched **by whichever party fetched the manifest, at the moment it fetched the manifest**, so the mark discloses nothing the manifest fetch had not already disclosed. In Astral that party is the gateway; a client that resolves manifests itself would apply the same rule to itself.
+
+`path` is therefore an absolute path on the service's own origin — no scheme, no host (and no `//host`, which starts with a slash and is nonetheless another origin), no query (a query is a tracking channel), no fragment, no `..` segment, and one of `.svg`, `.png`, `.webp`. The schema cannot make a path same-origin; it refuses every form that names a different one.
+
+*What the proxy MUST do.* The party that resolves the mark:
+
+1. resolves `path` against the manifest's `base_url` only, over https, and refuses redirects to any other origin;
+2. fetches it **with the manifest fetch** — same cache key, same moment — and never in response to a render, a panel opening or a user action;
+3. sends no cookies, no credentials, no user-derived header, and a fixed user agent;
+4. refuses a response larger than `THEME_FLOOR.mark_bytes_max` (64 KiB), with a `Content-Type` outside `THEME_FLOOR.mark_content_types`, or with a raster edge larger than `THEME_FLOOR.mark_source_px_max` (1024 px). Refuses, not downscales: a service that ships a 4 MB logo has been told the floor;
+5. **decodes and re-encodes** every accepted image as a static raster at the sizes the client renders, and serves only what it encoded. SVG is rasterised. Animated PNG and animated WebP are flattened to their first frame. Service bytes never reach a client verbatim;
+6. caches the result for at least `THEME_FLOOR.mark_cache_s_min` (one day) keyed by service and `hints_version`, so a service sees at most one fetch per version per day from one origin that is not the reader's;
+7. on any refusal or error, serves nothing and records why.
+
+*SVG.* Delivered as SVG, a logo is a script vector (`<script>`, event attributes, `<foreignObject>`), a fetch vector (`<image href>`, `<use href>`, `url()` in a `<style>`) and an **animation vector** — SMIL `<animate>` and CSS keyframes inside an `<img>`-loaded SVG both run, which would hand a service the unbounded loop this whole section refuses to add. Sanitising to a static subset is possible but is an allowlist that has to be right forever. Rasterising is right once. The verdict: **SVG is safe only as a raster**. A proxy that cannot rasterise MUST refuse SVG, and the client falls back as below. The landing's mark is an SVG with gradients and blur filters; rasterised at 2× the render size it is a 224-pixel PNG and looks like the page.
+
+*What the client MUST do.*
+
+- Never fetch `path`. The client obtains the mark from its proxy or not at all. A client with no proxy renders the fallback.
+- Treat what it receives as an opaque bitmap: an `<img>` or equivalent, never inline SVG, never an `<object>` or a frame.
+- Render it no larger than `THEME_FLOOR.mark_render_px_max` (112 CSS px, the landing's `h-28`), inside the themed content area, as part of the brand lockup (mark beside or above wordmark, halo behind). Never in the attribution chrome, which is text and stays text (§17.8).
+- Frame it by `shape`: `square` artwork carries its own background and MAY be clipped to the client's radius scale; `round` is clipped to a circle; `free` is a transparent glyph placed as-is and never clipped.
+- Reserve the mark's box before the bytes arrive, so a late mark never shifts layout.
+
+*Fallback: the monogram.* When the mark is absent, refused, unavailable or not yet loaded, the client draws a **monogram** — the first letter of `brand.wordmark.text`, or of `provider.name`, in the display face, `accent` on `surface_raised`, in the same box and clipped by the same `shape`. It is client-drawn from text the manifest already committed to, it costs no fetch, and it is what the ambient `mark` role animates when there is no bitmap to animate. A lockup that is monogram-plus-wordmark is a legitimate, complete rendering, not an error state.
+
+**`halo`** — `none` | `glow` | `rings` | `glow_rings`. Decoration behind the lockup (behind the mark, or behind the wordmark when there is no mark), composed by the client from `accent` and `accent_secondary` at the client's own opacity, extending no further than `THEME_FLOOR.halo_extent_max` (3×) the mark's rendered edge. `glow` is a soft radial tint; `rings` are concentric hairlines. There is no colour, radius, blur or image field: the landing's 900-pixel rings and 180-pixel blurs are the page's numbers, and a client sizes the halo to the mark it drew.
+
+
+### 20.4  Ambient motion — `theme.ambient`
+
+Continuous, non-interactive motion, in a block of its own so that `motion` keeps meaning "a response to an event" (§17.6) and a client can switch ambience off without touching transitions. Four roles, one gesture each, `still` by default:
+
+| Field | Role (a thing the client draws) | Gesture | What the client renders, within the floor |
+| --- | --- | --- | --- |
+| `mark` | The brand mark or its monogram | `breathe` | Vertical translation up and back, ≤ `ambient_translate_px_max` (8 px), eased, period ≥ 4 s |
+| `halo` | The halo behind the lockup | `pulse` | Opacity between rest and `ambient_opacity_min` (60 %) of rest and back, period ≥ 3 s. Never to zero: a halo that goes out is a blink |
+| `wordmark` | A `gradient`-inked wordmark | `shimmer` | The ramp's phase travels along the glyphs and returns, period ≥ 3 s. No-op on `solid` or `accent` ink |
+| `connector` | The line between `uadp:flow_step` items, drawn toward `next_id` | `flow` | A highlight in `accent` travels from a step to the next, period ≥ 2 s, in whichever direction the stepper is laid |
+
+A role that is not rendered — no lockup in this layout, no stepper on this page — makes its ambient value a **no-op, not an error**. Ambient is decoration; the absence of the thing it decorates is not a fault.
+
+**Rules the client MUST keep.** Ambient motion never stops on its own, which makes it the most hostile case for a reader who asked for stillness, and the rules are correspondingly stricter than `motion`'s:
+
+- **Reduced motion is a veto.** With `prefers-reduced-motion: reduce`, `UserPreferences.reduce_motion`, or `render_capabilities.animation_support` other than `full`, every ambient role renders its **rest frame** — frame 0 of its cycle, not a slower cycle, not a smaller one. The OS signal and the app setting are ORed: the app can add reduction and can never remove it.
+- **Only in view, only when visible.** A role animates only while its panel intersects the viewport and the document is visible. Off-screen or hidden, it rests; nothing accumulates to be replayed.
+- **A loop with an end.** After `THEME_FLOOR.ambient_run_ms_max` (60 s) in view without any user interaction with the panel, each loop completes its current cycle and rests at frame 0. Interaction with the panel, or the panel leaving and re-entering view, restarts it. WCAG 2.2.2 requires a way to pause, stop or hide moving content that runs longer than five seconds; the reduce-motion setting is that mechanism, and the run cap is the defence in depth for a reader who has not found it.
+- **One panel at a time.** At most `THEME_FLOOR.ambient_panels_max` (1) panel animates ambiently in a viewport — the one most recently interacted with, else the one nearest the viewport's centre. A chat with three branded services in it is not a chat with three breathing logos.
+- **After entrance, never during.** Ambient starts when the panel's `entrance` and `stagger` have settled, so the reader sees one thing arrive and then rest, not two motions at once.
+- **Transform and opacity only.** No ambient gesture changes layout, size, colour or text. A client implements every gesture as a transform or an opacity change, so ambience never reflows content and never costs a paint of anything but the animated element.
+- **Not on interactive elements.** Ambient roles are the mark, the halo, the wordmark and the connector. None of them is a control, and a client MUST NOT let a service's ambience reach one.
+- **Under the flash threshold.** Every period floor is ≥ 2 s (0.5 Hz), six times under WCAG 2.3.1's three flashes per second; `ambient_opacity_min` keeps `pulse` from reading as a flash at any period.
+
+There is no `period`, `distance`, `delay`, `easing` or `phase` in the block, and no `iteration_count` because there is exactly one and it is the floor's.
+
+
+### 20.5  The identity class — what changes about impersonation
+
+§17.8 gates the painting of a service's `surface` on the attribution header being on screen: a panel that owns its background and its type can pass for Astral's own UI, and the header is the one thing the service cannot paint. The three blocks in this section make that calculus stronger, not different. A painted surface *plus* a logo *plus* a wordmark *plus* a gradient headline *plus* a mark that breathes is not "a themed reply"; it is an app inside the app, and the reader's only anchor is the line of client chrome that names who it is.
+
+So the rule extends without exception. **`brand`, `ambient` and `ink` are identity-class, gated exactly as `surface` is**: without an attribution proof the client renders none of them — no mark, no monogram, no wordmark, no halo, no ambient gesture, headline text in measured `accent`. `ATTRIBUTION_GATED_BLOCKS` in `theme.ts` names the three so the gate is machine-visible. Turning the header off costs a service its brand as well as its background, which is the incentive we want: a service that will not publish a name and a checkable domain gets a reply, not a panel.
+
+Three further rules, specific to marks:
+
+- **The mark never enters chrome.** The attribution header shows `provider.name` and `provider.domain` as text, in client tokens, exactly as today. A logo beside the domain would be the service painting the one region it must not.
+- **A wordmark that names the client is text.** If `brand.wordmark.text` case-insensitively equals the client's own product name and the manifest's domain is not one of the client's own publisher domains, the client renders it as plain text in `solid` ink, with no treatment, no halo and no ambient. The landing's `ASTRAL` from `astral.perseusoft.tech` is the legitimate case this rule is shaped around; the same word from anywhere else is the attack.
+- **The containment border holds.** The lockup, like every painted pixel, sits inside the panel's client-drawn boundary (§17.8). A halo does not bleed past it; a breathing mark does not translate across it.
+
+
+### 20.6  The floor — additions to `THEME_FLOOR`
+
+Normative. A client MAY be stricter (smaller, slower, stiller, higher contrast); it MUST NOT be looser. They live in `packages/uadp-core/src/theme.ts` next to the schema.
+
+| Constant | Value | Applies to |
+| --- | --- | --- |
+| `ramp_stops_max` | 3 | Stops in `palette.<scheme>.ramp` |
+| `ramp_samples_per_segment` | 16 | Points measured per ramp segment, both ends included |
+| `ramp_step` | 0.05 | Mix increment toward the pole when any sample fails |
+| `wordmark_chars_max` | 24 | `brand.wordmark.text` |
+| `mark_bytes_max` | 65 536 | Bytes the proxy accepts for a mark |
+| `mark_source_px_max` | 1024 | Largest raster edge the proxy accepts (refused, not downscaled) |
+| `mark_render_px_max` | 112 | Largest edge, in CSS px, at which a client renders a mark |
+| `mark_content_types` | `image/svg+xml`, `image/png`, `image/webp` | Proxy **input**. Output is always a static raster the proxy encoded. No GIF |
+| `mark_cache_s_min` | 86 400 | Least time the proxy caches a mark |
+| `halo_extent_max` | 3 | Halo extent as a multiple of the mark's rendered edge |
+| `ambient_period_ms_min` | breathe 4000 · pulse 3000 · shimmer 3000 · flow 2000 | Shortest full cycle per gesture |
+| `ambient_translate_px_max` | 8 | `breathe` travel |
+| `ambient_opacity_min` | 0.6 | Lowest `pulse` opacity, as a fraction of rest |
+| `ambient_run_ms_max` | 60 000 | Longest a loop runs in view without interaction before resting |
+| `ambient_panels_max` | 1 | Panels animating ambiently per viewport |
+| `ATTRIBUTION_GATED_BLOCKS` | `brand`, `ambient`, `ink` | Withheld without an attribution proof, as `surface` is |
+
+The landing's own loops — 6 s float, 4 s pulse, 4 s shimmer, 2.4 s beam — sit inside the period floor; the reference manifest's tests check that they do.
+
+
+### 20.7  Resolution and preferences
+
+The resolution order of §17.2 is unchanged; the new blocks slot in as *character* (the service proposes, the client bounds) with `brand` and `ink` additionally identity-class (§20.5).
+
+| `UserPreferences.service_theme` | Palette + ramp | `ink` treatments | `brand` | `ambient` |
+| --- | --- | --- | --- | --- |
+| `full` (default) | Yes | Yes | Yes | Yes, under `reduce_motion` |
+| `palette_only` | Yes | Yes — a treatment is colour | No | No |
+| `off` | Accent only, as today | No | No | No |
+
+`reduce_motion` and `render_capabilities.animation_support` act on `ambient` as §20.4 says, at every `service_theme` level.
+
+
+### 20.8  Degradation
+
+| Situation | Behaviour |
+| --- | --- |
+| `ink`, `brand` or `ambient` absent | That aspect uses the client's defaults; the rest of the theme is honoured |
+| `gradient` treatment in a scheme with no `ramp` | `accent` for that scheme; the other scheme keeps its ramp |
+| `gradient` treatment with no `ramp` in any scheme | `ServiceThemeSchema` fails; the whole `theme` is ignored and logged; v2 `accent` applies (§17.9) |
+| Treated text renders below the large-text size | `accent`, measured |
+| A ramp sample fails its floor | All stops stepped toward the pole until every sample clears; `ramp` reported in `contrastOverrides` |
+| Mark refused by the proxy (size, type, origin, cannot rasterise) | Monogram, and the refusal is logged with its reason |
+| Mark not yet loaded | Monogram in the reserved box; no layout shift when the bitmap lands |
+| No proxy available to the client | Monogram; the client never fetches `path` itself |
+| Ambient role not rendered in this layout | No-op |
+| `shimmer` on a non-gradient wordmark | No-op |
+| Reduced motion (OS or app) or `animation_support != full` | Every ambient role at its rest frame |
+| No attribution proof | No `brand`, no `ambient`, no `ink` treatment — as no `surface` |
+| Wordmark equals the client's product name from a foreign domain | Plain text, `solid` ink, no treatment, no halo, no ambient |
+| Any unknown key in `ink`, `brand`, `ambient`, `mark`, `wordmark` | Schema failure; whole `theme` ignored (an unknown key may be a probe) |
+
+
+### 20.9  Outside the vocabulary, and why
+
+| Absent | Why |
+| --- | --- |
+| Periods, distances, delays, easings, phases for ambient | The gesture is the service's; every number is the floor's and the client's |
+| More than one gesture per role (`spin`, `drift`, `rotate`, `bounce`) | Each was meaning in disguise (loading, alert) or an execution detail. One role, one intent |
+| Ambient on cards, backgrounds, lists, controls | Not a role the schema draws; would animate content the reader is trying to read |
+| Ramp angle, stop positions, colour space, more than three stops | Direction follows reading direction; positions are even; four stops is a rainbow, not a brand |
+| Gradient as a **fill** (surface, card, button) | Breaks the single-fill contrast model of §17.3 and is the first step to surface impersonation. A ramp is ink |
+| Treatments on body, label, link, eyebrow | A ramp across reading-size glyphs is a legibility cost, not a treatment |
+| `logo_url`, any URL, `data:` URIs, inline SVG | A URL is a beacon; an inline image is a script and animation vector and would bloat the manifest every agent reads |
+| Halo colour, radius, blur, image | The halo is composed from the palette at the client's opacity and sized to the mark |
+| Mark in the attribution chrome | The one region the service must not paint (§17.8, §20.5) |
+| Second mark (the landing's flat nav variant), favicon | One mark per service; the client draws it at the sizes it needs |
+| Textures: dot grids, particle fields, noise | §17.10, unchanged; the landing's are named in its `$comment` and left out |
+| Pointer-following effects (`--mouse-x` glows) | Interaction, not ambience; `motion.hover` is the response vocabulary |
+| Status-indicator pulses (a "live" dot) | Meaning; the client's semantic vocabulary, not the theme's |
+
+
+### 20.10  The reference manifest
+
+`apps/landing/public/.well-known/uadp.json` at `hints_version` 1.3.0 declares what the page has always had: the three-stop ramp per scheme; `title` and `section` in `gradient`; the `ASTRAL` wordmark in `gradient`; `/logo-icon.svg` as a `square` mark; a `glow_rings` halo; and `breathe`, `pulse`, `shimmer` and `flow` for the four loops in `global.css` and `HowItWorks.astro`. Its `$comment`s name, in the same breath, what the page does that the vocabulary cannot say: the dot grid and particle textures, the pointer-following card glow, the blinking terminal cursor, the badge's status dot, the second purple-led ramp in `UadpDetail.astro`, the flat nav variant of the logo. Nothing on the page changed. The manifest caught up with it, and where it could not, it said so.
 
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —

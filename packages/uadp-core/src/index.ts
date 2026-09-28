@@ -109,9 +109,11 @@ export type {
   PrescriptiveRendering,
 } from './rendering';
 
-// Service theme — visual identity (palette, typography, shape, motion)
+// Service theme — visual identity (palette, typography, shape, motion,
+// and since v3.3: ink treatments, brand marks, ambient motion — §17, §20)
 export {
   HexColorSchema,
+  RampSchema,
   PaletteSchemeSchema,
   PaletteSchema,
   FontProviderSchema,
@@ -123,12 +125,26 @@ export {
   TypographySchema,
   ShapeSchema,
   MotionSchema,
+  InkTreatmentSchema,
+  InkSchema,
+  WordmarkTextSchema,
+  WordmarkSchema,
+  MarkPathSchema,
+  MarkShapeSchema,
+  MarkSchema,
+  HaloSchema,
+  BrandSchema,
+  AmbientSchema,
   ServiceThemeSchema,
   THEME_FLOOR,
+  ATTRIBUTION_GATED_BLOCKS,
+  rampSamples,
+  stepRamp,
 } from './theme';
 
 export type {
   HexColor,
+  Ramp,
   PaletteScheme,
   Palette,
   FontProvider,
@@ -139,8 +155,19 @@ export type {
   Typography,
   Shape,
   Motion,
+  InkTreatment,
+  Ink,
+  WordmarkText,
+  Wordmark,
+  MarkPath,
+  MarkShape,
+  Mark,
+  Halo,
+  Brand,
+  Ambient,
   ServiceTheme,
   ThemeFloor,
+  AttributionGatedBlock,
 } from './theme';
 
 // Navigation — multi-collection map and object links (§18)
