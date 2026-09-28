@@ -51,6 +51,16 @@ const chatBody = t.Object({
   provider: t.Optional(t.String({ maxLength: 32 })),
   demoMode: t.Optional(t.Boolean()),
   content_language: t.Optional(contentLanguageBody),
+  /**
+   * Re-read the manifest of every service this turn touches (§18).
+   *
+   * The client sets it for one kind of turn only: the one a reload button
+   * started. Everything else keeps the ten-minute cache, because a manifest is
+   * a contract with a version and re-reading it per turn would be a fetch per
+   * tool call for a document that rarely changes. Omitted is the default and
+   * means cached.
+   */
+  refresh_manifest: t.Optional(t.Boolean()),
 });
 
 /** Agentic component action — summarize/compare/join/speech over items. */
@@ -253,7 +263,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         body.mode ?? "uadp",
         body.provider,
         body.demoMode ?? false,
-        { language }
+        { language, ...(body.refresh_manifest ? { refreshManifest: true } : {}) }
       );
       return result;
     },

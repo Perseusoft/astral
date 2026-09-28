@@ -21,7 +21,11 @@
 
 import { LanguagesSchema, type Languages } from "@astral/uadp-core";
 import { assumedLanguages } from "./content-language.js";
-import { clearServiceManifestCache, serviceManifest } from "./service-manifest.js";
+import {
+  clearServiceManifestCache,
+  serviceManifest,
+  type ManifestReadOptions,
+} from "./service-manifest.js";
 
 export interface ServiceLanguageInfo {
   languages: Languages;
@@ -51,8 +55,24 @@ export function clearServiceLanguageCache(): void {
  * user gets a mark and an offer to translate, never a silent claim that they got
  * what they asked for.
  */
-export async function serviceLanguageInfo(baseUrl: string): Promise<ServiceLanguageInfo> {
-  const manifest = await serviceManifest(baseUrl);
+export async function serviceLanguageInfo(
+  baseUrl: string,
+  opts: ManifestReadOptions = {}
+): Promise<ServiceLanguageInfo> {
+  return languageInfoFromManifest(await serviceManifest(baseUrl, opts));
+}
+
+/**
+ * The same answer from a manifest already in hand.
+ *
+ * Exists so a caller that needs the languages AND the publisher AND the
+ * navigation block reads the document once instead of three times — which
+ * matters now that a forced re-read exists: three calls with `force` would be
+ * three network round trips for one press of a reload button.
+ */
+export function languageInfoFromManifest(
+  manifest: Record<string, unknown> | null
+): ServiceLanguageInfo {
   if (!manifest) return { languages: assumedLanguages(), declared: false, elevated: false };
   return readLanguages(manifest);
 }

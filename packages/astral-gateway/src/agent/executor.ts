@@ -8,8 +8,13 @@ import {
   type LanguagePreference,
 } from "./content-language.js";
 import { negotiateResponse } from "./content-language-flow.js";
-import { serviceLanguageInfo, type ServiceLanguageInfo } from "./service-languages.js";
-import { servicePublisher } from "./service-manifest.js";
+import { languageInfoFromManifest, type ServiceLanguageInfo } from "./service-languages.js";
+import {
+  manifestPublisher,
+  manifestSurface,
+  serviceManifest,
+  type ServiceSurface,
+} from "./service-manifest.js";
 
 /** Actual search/data endpoints per service (from UADP manifests). */
 const SEARCH_ENDPOINTS: Record<string, string[]> = {
@@ -87,6 +92,28 @@ export interface ServiceResult {
    * manifest at all: action drafts and the web-search fallback.
    */
   publisher?: unknown;
+  /**
+   * The service's map of itself: the manifest's `navigation` block, its `i18n`
+   * overlay, and `languages.content` (§18).
+   *
+   * Without these the client can still build a menu, but only out of the
+   * `links[]` that happen to be on a response — ten flat destinations with
+   * labels derived from slugs, instead of eleven grouped under the publisher's
+   * own headings, in the publisher's own words, in the reader's language, with
+   * "this page exists only in English" known BEFORE anything is fetched.
+   *
+   * The three names are fixed, not chosen here: the client already reads
+   * `navigation`, `i18n` and `content_languages`, and the Rust agent sends the
+   * same three. A fourth spelling on a third transport is how a finished
+   * feature goes quietly inert.
+   *
+   * Each is absent — never null, never an empty object — when the service
+   * published nothing, because "declares no navigation" and "says nothing about
+   * navigation" are different facts and the client tells them apart.
+   */
+  navigation?: unknown;
+  i18n?: unknown;
+  content_languages?: string[];
 }
 
 /** Resolve the UADP bearer token. Fails closed in production when unset. */
@@ -263,6 +290,13 @@ export interface ExecuteOptions {
   provider?: string;
   /** Services for which the user authorised sending `elevated` content to a remote model. */
   elevatedAuthorized?: ReadonlySet<string>;
+  /**
+   * Re-read each service's manifest instead of trusting the ten-minute cache.
+   *
+   * Set only when the user asked for this turn — the reload button on a panel.
+   * See `ManifestReadOptions.force`.
+   */
+  refreshManifest?: boolean;
 }
 
 export async function executeToolCall(
@@ -310,18 +344,29 @@ export async function executeToolCall(
   // answered in English". Cached per service, so this is one extra request per
   // service every ten minutes, not one per tool call. A manifest we cannot read
   // degrades to §19.11's assumption instead of blocking the fetch.
+  //
+  // One read, three readers. The manifest is fetched here and everything the
+  // result carries about the service is derived from those same bytes:
+  // languages for negotiation, `provider` for attribution, and the §18 map for
+  // the navigation menu. Three separate helper calls would have been three
+  // cache lookups — and, the moment `force` exists, three network round trips
+  // for one press of a reload button.
   const pref = opts.language ?? null;
+  const manifest = await serviceManifest(base, { force: opts.refreshManifest ?? false });
   const info: ServiceLanguageInfo = pref
-    ? await serviceLanguageInfo(base)
+    ? languageInfoFromManifest(manifest)
     : { languages: { default: "en", content: ["en"], negotiation: "accept_language" }, declared: false, elevated: false };
   const acceptLanguage = pref ? acceptLanguageHeader(pref, info.languages.content) : "";
 
-  // Who published this, from the same cached manifest. Read unconditionally —
-  // unlike the languages block, which is only needed when a preference travelled,
-  // attribution is needed on every fetch: a user with no language preference must
-  // not end up unable to see who a panel came from, and the service must not lose
-  // its right to paint over a setting that has nothing to do with it.
-  const publisher = await servicePublisher(base);
+  // Who published this, and the map of where else it lives. Read
+  // unconditionally — unlike the languages block, which is only needed when a
+  // preference travelled, attribution is needed on every fetch: a user with no
+  // language preference must not end up unable to see who a panel came from,
+  // and the service must not lose its right to paint over a setting that has
+  // nothing to do with it. The menu is the same argument: which pages a service
+  // has does not depend on what language the reader asked for.
+  const publisher = manifestPublisher(manifest);
+  const surface: ServiceSurface = manifestSurface(manifest);
 
   const negotiate = async (payload: FetchedPayload): Promise<ServiceResult> => {
     const language = await negotiateResponse({
@@ -343,6 +388,9 @@ export async function executeToolCall(
       // arriving as `publisher: null`, which a client would have to special-case
       // and which reads like a value the service published.
       ...(publisher !== undefined ? { publisher } : {}),
+      // Same rule, same reason: `manifestSurface` only puts a key here when the
+      // service actually published that block.
+      ...surface,
     };
   };
 
