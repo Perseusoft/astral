@@ -52,6 +52,11 @@ fn service_base_url(id: &str, port: u16) -> String {
 }
 
 /// Executes actions from an [`IntentPlan`] against UADP/Cosmos services.
+///
+/// **Currently dead code**: nothing in this crate constructs an `ActionExecutor`
+/// — the live agent loop is `agent_runtime::mind`. It is kept, and kept
+/// correct, because a dormant path that gets revived with a hole in it is
+/// exactly how a fixed bug comes back.
 pub struct ActionExecutor {
     http: reqwest::Client,
 }
@@ -97,10 +102,29 @@ impl ActionExecutor {
                     }
                 };
 
-                // Build URL from service base + endpoint path
-                let endpoint = action.action_name.clone();
+                // Build the request URL with the URL parser, not a format
+                // string. `action_name` is a path the *model* chose, so it is
+                // reachable by prompt injection from anything the model read;
+                // concatenating it onto a base with no path of its own
+                // (`http://localhost:4001`, the dev shape) let a value starting
+                // with `@` move the host and take the Authorization header with
+                // it. Refused here, and the call is not made.
                 let base = service_base_url(&service_id, port);
-                let url = format!("{}{}", base, endpoint);
+                let url = match uadp_client::resolve_raw(&base, &action.action_name) {
+                    Ok(url) => url,
+                    Err(e) => {
+                        tracing::warn!(
+                            "[executor] refusing action {:?} on {}: {}",
+                            action.action_name, service_id, e
+                        );
+                        return ActionResult {
+                            action,
+                            success: false,
+                            data: None,
+                            error: Some(format!("Endpoint refused: {}", e)),
+                        };
+                    }
+                };
 
                 // Get method from params or default to GET
                 let method = action.params.get("method")
@@ -134,7 +158,7 @@ impl ActionExecutor {
 
                 let result = match method.as_str() {
                     "POST" => {
-                        self.http.post(&url)
+                        self.http.post(url)
                             .header("Content-Type", "application/json")
                             .header("Authorization", &auth_header)
                             .json(&params)
@@ -143,7 +167,7 @@ impl ActionExecutor {
                     }
                     _ => {
                         // For GET, convert params to query string
-                        let mut req = self.http.get(&url)
+                        let mut req = self.http.get(url)
                             .header("Authorization", &auth_header);
                         if let Some(obj) = params.as_object() {
                             for (k, v) in obj {
@@ -194,6 +218,63 @@ impl ActionExecutor {
                 data: None,
                 error: None,
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uadp_call(action_name: &str) -> Action {
+        Action {
+            action_type: ActionType::UadpCall,
+            service_id: Some("nova".to_string()),
+            action_name: action_name.to_string(),
+            params: serde_json::json!({}),
+        }
+    }
+
+    /// `action_name` is a path the model chose, so it is reachable by prompt
+    /// injection from any content the model read. Every spelling that could
+    /// move the host — or walk out of the service's prefix on the shared
+    /// production host — has to fail before a request carrying the bearer is
+    /// built, and has to fail as a refusal rather than as a transport error.
+    #[tokio::test]
+    async fn a_plan_path_that_leaves_the_service_is_refused_before_the_request() {
+        for hostile in [
+            "@evil.example/uadp/v1/feed",
+            "//evil.example/uadp/v1/feed",
+            "/\\evil.example/uadp/v1/feed",
+            "https://evil.example/uadp/v1/feed",
+            "/../../pulse/uadp/v1/feed",
+            "/%2e%2e/pulse/uadp/v1/feed",
+            "uadp/v1/feed",
+            "",
+        ] {
+            let result = ActionExecutor::new().execute_single(uadp_call(hostile)).await;
+            assert!(!result.success, "should have refused {hostile:?}");
+            let error = result.error.unwrap_or_default();
+            assert!(
+                error.starts_with("Endpoint refused"),
+                "{hostile:?} failed as {error:?}, which does not read as a refusal"
+            );
+        }
+    }
+
+    /// The dev base has no path of its own — the shape where concatenating an
+    /// `@` moved the host. A legitimate path still resolves onto it.
+    #[test]
+    fn a_legitimate_path_resolves_onto_the_service_for_both_base_shapes() {
+        for (base, expected) in [
+            ("http://localhost:4001", "http://localhost:4001/uadp/v1/feed"),
+            (
+                "https://uadp.perseusoft.tech/nova",
+                "https://uadp.perseusoft.tech/nova/uadp/v1/feed",
+            ),
+        ] {
+            let url = uadp_client::resolve_raw(base, "/uadp/v1/feed").expect("resolves");
+            assert_eq!(url.as_str(), expected);
         }
     }
 }

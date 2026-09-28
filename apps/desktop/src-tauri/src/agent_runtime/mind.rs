@@ -10,7 +10,7 @@ use tokio::sync::RwLock;
 use tauri::Emitter;
 use crate::sentinel::SentinelClient;
 use llm_client::{LlmClient, LlmError, Provider};
-use uadp_client::{LangTag, LanguageOutcome, Languages};
+use uadp_client::{EndpointPath, LangTag, LanguageOutcome, Languages};
 use super::language::ReplyLanguage;
 use super::MindError;
 
@@ -54,7 +54,13 @@ impl MindConfig {
 /// A UADP endpoint discovered from a service manifest.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct UadpEndpoint {
-    path: String,
+    /// Where on the service the endpoint lives. An [`EndpointPath`], not a
+    /// `String`: this value came out of a document a remote host served, and it
+    /// is about to become a URL requested with the user's bearer attached. A
+    /// persisted registry entry whose path no longer passes is dropped with the
+    /// rest of the file and the services are re-probed — cheaper than reviving
+    /// a value that would not be accepted today.
+    path: EndpointPath,
     method: String,
     description: String,
     supports_search: bool,
@@ -79,10 +85,11 @@ struct UadpResponseSchema {
 }
 
 /// Search configuration from the manifest's `search` block.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct UadpSearch {
-    /// Search endpoint path, e.g. "/uadp/v1/search"
-    endpoint: String,
+    /// Search endpoint path, e.g. "/uadp/v1/search". Same reasoning as
+    /// [`UadpEndpoint::path`] — and this one is requested on every query.
+    endpoint: EndpointPath,
     /// Query parameter name, e.g. "q"
     param: String,
     /// Semantic tags for cross-service relevance, e.g. ["video", "streaming", "tutorials"]
@@ -233,7 +240,7 @@ impl ServiceRegistry {
     /// Get the best feed/list endpoint for a service.
     fn feed_endpoint(svc: &UadpServiceEntry) -> Option<&UadpEndpoint> {
         svc.endpoints.iter().find(|e| {
-            let p = e.path.to_lowercase();
+            let p = e.path.as_str().to_lowercase();
             p.contains("feed") || p.contains("recent") || p.contains("trending")
                 || p.contains("account") || p.contains("inbox")
         })
@@ -517,7 +524,7 @@ impl AstralMind {
         let base = {
             let reg = self.registry.read().await;
             reg.services.values()
-                .find(|s| s.endpoints.iter().any(|e| e.path.contains("auth")))
+                .find(|s| s.endpoints.iter().any(|e| e.path.as_str().contains("auth")))
                 .map(|s| s.base_url.clone())
                 .unwrap_or_else(|| {
                     service_base_url("nova", 4001) // fallback for initial bootstrap
@@ -617,17 +624,27 @@ impl AstralMind {
         let mut endpoints = Vec::new();
         if let Some(eps) = manifest.get("endpoints").and_then(|v| v.as_array()) {
             for ep in eps {
-                let path = ep.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let raw = ep.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                // A non-empty check was never the question being asked here.
+                // The question is whether the declared path lands on this
+                // service, and only the parser can answer it — so the endpoint
+                // is dropped here, loudly, rather than refused later at the
+                // moment of a request that would already carry the token.
+                let path = match EndpointPath::parse(raw) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        tracing::warn!("[discovery] {} declared an endpoint we refuse: {}", id, e);
+                        continue;
+                    }
+                };
                 let method = ep.get("method").and_then(|v| v.as_str()).unwrap_or("GET").to_string();
                 let desc = ep.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let supports_search = path.contains("search")
+                let supports_search = path.as_str().contains("search")
                     || ep.get("params").and_then(|v| v.as_array())
                         .map(|params| params.iter().any(|p| p.get("name").and_then(|n| n.as_str()) == Some("q")))
                         .unwrap_or(false);
 
-                if !path.is_empty() {
-                    endpoints.push(UadpEndpoint { path, method, description: desc, supports_search });
-                }
+                endpoints.push(UadpEndpoint { path, method, description: desc, supports_search });
             }
         }
 
@@ -647,7 +664,16 @@ impl AstralMind {
 
         // Parse search config from manifest FIRST (needed for keyword extraction below)
         let search = manifest.get("search").and_then(|s| {
-            let endpoint = s.get("endpoint").and_then(|v| v.as_str())?.to_string();
+            // Same rule as the endpoint list, and the same refusal: a search
+            // block whose endpoint is not on this service disables search for
+            // the service rather than being quietly repaired.
+            let endpoint = match EndpointPath::parse(s.get("endpoint").and_then(|v| v.as_str())?) {
+                Ok(endpoint) => endpoint,
+                Err(e) => {
+                    tracing::warn!("[discovery] {} declared a search endpoint we refuse: {}", id, e);
+                    return None;
+                }
+            };
             let param = s.get("param").and_then(|v| v.as_str()).unwrap_or("q").to_string();
 
             // New fields: domain_tags, relevance_weight, response_schema, preview_fields
@@ -1498,13 +1524,17 @@ impl AstralMind {
                 // language it is holding. The manifest probes (`probe_uadp`,
                 // `ensure_discovered`, `discover_domain`) deliberately do NOT
                 // negotiate: a manifest is a contract, not content (§19.4).
-                let fetch = |url: String| {
+                // Takes a `Url` and not a `String`: by the time a request is
+                // built the origin question must already be settled, and a
+                // resolved `Url` is the only value in this function that has
+                // settled it.
+                let fetch = |url: uadp_client::Url| {
                     let http = http.clone();
                     let token = auth_token.clone();
                     let preference = preference.clone();
                     let declared = declared.clone();
                     async move {
-                        let request = http.get(&url)
+                        let request = http.get(url)
                             .header("Authorization", format!("Bearer {}", token))
                             .timeout(std::time::Duration::from_secs(5));
                         let response = uadp_client::with_accept_language(
@@ -1529,19 +1559,27 @@ impl AstralMind {
                 let mut searched_specific = false;
                 if q != "latest" {
                     if let Some(ref search) = svc.search {
-                        searched_specific = true;
-                        let url = format!("{}{}?{}={}",
-                            base, search.endpoint, search.param,
-                            urlencoding::encode(&q));
-                        tracing::debug!("[mind] → {} search: {}", svc.id, url);
+                        // The URL is resolved against the service's own base and
+                        // the query is appended by the URL parser, so neither the
+                        // declared path nor the parameter name can rewrite the
+                        // rest of the request.
+                        match uadp_client::resolve(base, &search.endpoint) {
+                            Ok(mut url) => {
+                                searched_specific = true;
+                                url.query_pairs_mut().append_pair(&search.param, &q);
+                                tracing::debug!("[mind] → {} search: {}", svc.id, url);
 
-                        if let Some((d, content_language)) = fetch(url).await {
-                            let count = Self::count_data_items(&d);
-                            if count > 0 {
-                                tracing::debug!("[mind] → {} ✓ {} items via manifest search", svc.id, count);
-                                return (svc, d, content_language);
+                                if let Some((d, content_language)) = fetch(url).await {
+                                    let count = Self::count_data_items(&d);
+                                    if count > 0 {
+                                        tracing::debug!("[mind] → {} ✓ {} items via manifest search", svc.id, count);
+                                        return (svc, d, content_language);
+                                    }
+                                    tracing::debug!("[mind] → {} 0 results for '{}'", svc.id, q);
+                                }
                             }
-                            tracing::debug!("[mind] → {} 0 results for '{}'", svc.id, q);
+                            Err(e) => tracing::warn!(
+                                "[mind] {} search endpoint refused, not requested: {}", svc.id, e),
                         }
                     }
                 }
@@ -1550,11 +1588,18 @@ impl AstralMind {
                 //    graceful fallback when a specific search found nothing, so the
                 //    user always sees real content instead of an empty answer.
                 for ep in &svc.endpoints {
+                    let path = ep.path.as_str();
                     if ep.method != "GET" { continue; }
-                    if ep.path.contains("auth") || ep.path.contains(":id") || ep.path.contains(":cat") { continue; }
-                    if ep.path.contains("search") || ep.path.contains("stream") { continue; }
+                    if path.contains("auth") || path.contains(":id") || path.contains(":cat") { continue; }
+                    if path.contains("search") || path.contains("stream") { continue; }
 
-                    let url = format!("{}{}", base, ep.path);
+                    let url = match uadp_client::resolve(base, &ep.path) {
+                        Ok(url) => url,
+                        Err(e) => {
+                            tracing::warn!("[mind] {} feed endpoint refused, not requested: {}", svc.id, e);
+                            continue;
+                        }
+                    };
                     tracing::debug!("[mind] → {} feed: {}", svc.id, url);
 
                     if let Some((mut d, content_language)) = fetch(url).await {
@@ -2949,6 +2994,149 @@ mod discovery_tests {
         assert_eq!(bootstrap_origins(), vec![ASTRAL_LANDING_URL.to_string()]);
 
         std::env::remove_var("ASTRAL_LANDING_URL");
+    }
+}
+
+/// A discovered manifest declares where its data lives, and this client then
+/// requests those paths with the user's bearer attached. So the assertions
+/// here are about the URL that would actually be requested, for both base
+/// shapes in this product — the production one that carries a path (`/nova`)
+/// and the dev one that does not (`http://localhost:4001`), which is the shape
+/// string concatenation got wrong.
+#[cfg(test)]
+mod endpoint_origin_tests {
+    use super::*;
+
+    const DEV_BASE: &str = "http://localhost:4001";
+    const PROD_BASE: &str = "https://uadp.perseusoft.tech/nova";
+
+    /// Every spelling that resolves to another host, plus the traversal that
+    /// walks out of a service's own prefix on the shared production host.
+    const HOSTILE: &[&str] = &[
+        "@evil.example/uadp/v1/feed",
+        "//evil.example/uadp/v1/feed",
+        "/\\evil.example/uadp/v1/feed",
+        "https://evil.example/uadp/v1/feed",
+        "/../../pulse/uadp/v1/feed",
+        "/%2e%2e/%2e%2e/pulse/uadp/v1/feed",
+    ];
+
+    fn manifest_with_paths(paths: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "service_id": "nova",
+            "category": "uadp:social",
+            "endpoints": paths.iter()
+                .map(|p| serde_json::json!({ "path": p, "method": "GET" }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    fn entry(base: &str, paths: &[&str]) -> UadpServiceEntry {
+        AstralMind::parse_manifest(
+            "nova",
+            base,
+            &manifest_with_paths(paths),
+            ServiceSource::External,
+        )
+    }
+
+    /// The refusal happens when the manifest is read, so nothing downstream
+    /// ever holds the value — and a service that declares one bad endpoint
+    /// among good ones keeps the good ones.
+    #[test]
+    fn an_endpoint_naming_another_origin_never_enters_the_registry() {
+        let mut declared = vec!["/uadp/v1/feed"];
+        declared.extend_from_slice(HOSTILE);
+        let entry = entry(DEV_BASE, &declared);
+
+        let kept: Vec<&str> = entry.endpoints.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(kept, vec!["/uadp/v1/feed"]);
+    }
+
+    /// The invariant, stated as the constructed URL: the host and scheme are
+    /// the base's, or there is no URL.
+    #[test]
+    fn a_surviving_endpoint_resolves_onto_the_service_for_both_base_shapes() {
+        for (base, expected) in [
+            (DEV_BASE, "http://localhost:4001/uadp/v1/feed"),
+            (PROD_BASE, "https://uadp.perseusoft.tech/nova/uadp/v1/feed"),
+        ] {
+            let entry = entry(base, &["/uadp/v1/feed"]);
+            let endpoint = entry.endpoints.first().expect("the good path survives");
+            let url = uadp_client::resolve(&entry.base_url, &endpoint.path).expect("resolves");
+            let base_url = uadp_client::Url::parse(base).expect("the base parses");
+            assert_eq!(url.host_str(), base_url.host_str());
+            assert_eq!(url.scheme(), base_url.scheme());
+            assert_eq!(url.as_str(), expected);
+        }
+    }
+
+    /// And if one ever got as far as a request being built, it is still
+    /// refused there — the guard at the boundary is not the only one.
+    #[test]
+    fn no_hostile_path_can_be_resolved_against_either_base() {
+        for base in [DEV_BASE, PROD_BASE] {
+            for hostile in HOSTILE {
+                match uadp_client::resolve_raw(base, hostile) {
+                    Err(_) => {}
+                    Ok(url) => panic!(
+                        "{base} + {hostile:?} produced {url}, host {:?}",
+                        url.host_str()
+                    ),
+                }
+            }
+        }
+    }
+
+    /// The search block is read on every query, so it gets the same treatment:
+    /// a search endpoint off the service disables search rather than being
+    /// requested or quietly rewritten.
+    #[test]
+    fn a_search_block_pointing_elsewhere_disables_search() {
+        let mut manifest = manifest_with_paths(&["/uadp/v1/feed"]);
+        manifest["search"] = serde_json::json!({ "endpoint": "/uadp/v1/search", "param": "q" });
+        let ok = AstralMind::parse_manifest("nova", DEV_BASE, &manifest, ServiceSource::External);
+        let search = ok.search.as_ref().expect("a path on the service is kept");
+        assert_eq!(search.endpoint.as_str(), "/uadp/v1/search");
+
+        for hostile in HOSTILE {
+            manifest["search"] = serde_json::json!({ "endpoint": hostile, "param": "q" });
+            let entry =
+                AstralMind::parse_manifest("nova", DEV_BASE, &manifest, ServiceSource::External);
+            assert!(
+                entry.search.is_none(),
+                "should have dropped search endpoint {hostile:?}"
+            );
+        }
+    }
+
+    /// The query goes on with the URL parser, so a service cannot use the
+    /// parameter name, or a user's words, to rewrite the rest of the request.
+    #[test]
+    fn a_search_query_cannot_escape_into_the_rest_of_the_url() {
+        let mut manifest = manifest_with_paths(&["/uadp/v1/feed"]);
+        manifest["search"] = serde_json::json!({ "endpoint": "/uadp/v1/search", "param": "q" });
+        let entry =
+            AstralMind::parse_manifest("nova", PROD_BASE, &manifest, ServiceSource::External);
+        let search = entry.search.as_ref().expect("search is declared");
+
+        let mut url = uadp_client::resolve(&entry.base_url, &search.endpoint).expect("resolves");
+        url.query_pairs_mut()
+            .append_pair(&search.param, "beer&admin=true#x");
+
+        assert_eq!(url.host_str(), Some("uadp.perseusoft.tech"));
+        assert_eq!(url.path(), "/nova/uadp/v1/search");
+        assert_eq!(url.query(), Some("q=beer%26admin%3Dtrue%23x"));
+    }
+
+    /// A registry file written before the path was validated must not be able
+    /// to reintroduce one.
+    #[test]
+    fn a_persisted_entry_with_a_hostile_path_does_not_load() {
+        let entry = entry(DEV_BASE, &["/uadp/v1/feed"]);
+        let mut json = serde_json::to_value(&entry).expect("entry serializes");
+        json["endpoints"][0]["path"] = serde_json::json!("@evil.example/x");
+        assert!(serde_json::from_value::<UadpServiceEntry>(json).is_err());
     }
 }
 
