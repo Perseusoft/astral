@@ -212,7 +212,10 @@ export type { ContrastResult } from './lib/astral-theme';
 export { ServiceThemedRegion } from './components/ServiceThemedRegion';
 export type { ServiceThemedRegionProps } from './components/ServiceThemedRegion';
 export {
+  CLIENT_PRODUCT_NAME,
+  CLIENT_PUBLISHER_DOMAINS,
   CLIENT_THEME_FLOOR,
+  STILL_AMBIENT,
   neutralServiceThemeVars,
   prefersReducedMotion,
   resolveServiceTheme,
@@ -220,12 +223,26 @@ export {
 } from './lib/service-theme';
 export type {
   ColorScheme,
+  IdentityRefusal,
+  ResolvedAmbient,
+  ResolvedBrand,
+  ResolvedIdentity,
+  ResolvedInk,
   ResolvedServiceTheme,
   ServiceThemeLevel,
   ServiceThemeOptions,
   ServiceThemeReport,
   SurfaceRefusal,
 } from './lib/service-theme';
+// §20 — the three identity blocks becoming paint: the lockup, the run
+// controller behind every ambient loop, and the size rule an ink treatment
+// has to clear before it is applied at all.
+export { ServiceBrandLockup } from './components/ServiceBrandLockup';
+export type { ServiceBrandLockupProps } from './components/ServiceBrandLockup';
+export { ambientRunnerCount, attachAmbientRunner } from './lib/ambient';
+export type { AmbientRunner } from './lib/ambient';
+export { LARGE_TEXT_FLOOR, attachInkTreatment, isLargeText, treatmentFor } from './lib/ink-treatment';
+export type { InkRole, InkSource } from './lib/ink-treatment';
 export { SERVICE_THEME_CSS, ensureServiceThemeStyles } from './lib/service-theme-styles';
 // The chrome escape hatch: the class Astral's own statements wear inside a
 // themed region, and the token list it restores. It lives here, next to the
@@ -246,6 +263,10 @@ export {
 // surface a publisher can paint is a decision a publisher can shape.
 export { ServiceNavigation } from './components/ServiceNavigation';
 export type { ServiceNavigationProps } from './components/ServiceNavigation';
+// The same map, drawn as the page's own bar: themed, inside the region, inset
+// from every edge Astral's chrome occupies. One model, two registers.
+export { ServiceNavBar } from './components/ServiceNavBar';
+export type { ServiceNavBarProps } from './components/ServiceNavBar';
 export { ObjectLinks } from './components/ObjectLinks';
 export { RefusedLink } from './components/RefusedLink';
 export type { RefusedLinkProps } from './components/RefusedLink';

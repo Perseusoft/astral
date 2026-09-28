@@ -460,6 +460,26 @@ const FloatingPanel: Component<Props> = (props) => {
     if (uType === 'uadp:title') return 'vod';
     if (uType === 'uadp:product') return 'product';
     if (uType === 'uadp:article' || uType === 'uadp:news' || uType === 'uadp:blog_post') return 'article';
+    // Informational types — the five Astral's own service publishes, and any
+    // other service that uses them. Each has a real renderer in
+    // `uadp-renderer`, and none of them is an article.
+    //
+    // This line is the fix for eleven paragraphs of the manifesto rendering as
+    // eleven rows reading "Read →". `uadp:content_section` carries `heading`
+    // and `body_md`, never `title` or `summary`; it fell through to rule 3
+    // below, where `d.body_md` means "article", and the article list then drew
+    // the two fields it does not have. Naming the type here, before any
+    // shape-sniffing, is the difference between dispatching on what a thing IS
+    // and guessing from which keys it happens to carry.
+    if (
+      uType === 'uadp:content_section' ||
+      uType === 'uadp:feature' ||
+      uType === 'uadp:flow_step' ||
+      uType === 'uadp:knowledge_panel' ||
+      uType === 'uadp:download'
+    ) {
+      return 'generic';
+    }
     if (uType === 'uadp:media_post' || uType === 'uadp:reel' || uType === 'uadp:story') return 'pulse';
     if (uType === 'uadp:conversation' || uType === 'uadp:message' || uType === 'uadp:inbox_summary') return 'chat';
     if (uType === 'uadp:email' || uType === 'uadp:email_thread') return 'email';
@@ -1028,6 +1048,14 @@ const FloatingPanel: Component<Props> = (props) => {
                 // card — the attribution header is a security control, and a
                 // twenty-post feed with twenty copies of it teaches the reader to
                 // stop seeing it, which is the opposite of what it is for.
+                // The page's own menu bar rides along with the region (§18 as
+                // content). Only on a panel that IS a page: a single-object
+                // drill-down is not a page showing you its shape, and a bar of
+                // site-wide destinations under one transaction would be the
+                // service advertising rather than presenting itself. Astral's
+                // own affordance for the same map — the header button and its
+                // strip — is unchanged and stays outside this region.
+                const pageMenu = () => (soleItem() ? undefined : menu());
                 const themed = (children: JSX.Element) => (
                   <ServiceThemedRegion
                     provider={props.panel.provider}
@@ -1036,6 +1064,8 @@ const FloatingPanel: Component<Props> = (props) => {
                     density={baseConfig.density}
                     reducedMotion={motionReduced()}
                     showAttribution={attributable()}
+                    menu={pageMenu()}
+                    onNavigate={activateDestination}
                   >
                     {children}
                   </ServiceThemedRegion>

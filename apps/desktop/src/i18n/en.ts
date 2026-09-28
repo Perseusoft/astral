@@ -784,6 +784,13 @@ export default {
     '{service} publishes this page in {language} only. Astral will still ask for it, and can translate it once it arrives.',
   'render.nav.asks_agent': 'Choosing a page asks Astral for it, as if you had typed the question yourself.',
   'render.nav.partial': '{service} publishes no map of itself, so this is only what the data it sent points at.',
+  // The lockup a service's `theme.brand` asks for. Astral draws the letter
+  // itself: the manifest names a logo file, and fetching it would tell the
+  // publisher that this device rendered this page, every time it did.
+  'render.brand.monogram_tip':
+    'Astral draws this initial from {service}’s own name. It does not fetch the publisher’s logo, because that request would report your reading back to them.',
+  'render.brand.neutralised_tip':
+    'This service calls itself Astral but does not publish from Astral’s domain, so its name is shown as plain text with no logo treatment.',
   'render.links.title': 'More about this',
   'render.links.aria': 'Links {service} published with this item',
   'render.links.rel.detail': 'The full version',

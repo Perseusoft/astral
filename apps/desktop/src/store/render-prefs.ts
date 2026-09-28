@@ -193,6 +193,26 @@ const CSS = `
 .${ROOT_CLASS} .uadp-theme-region .uadp-t-interactive:active {
   transform: none !important;
 }
+
+/* Ambient motion (§20.4) is the one continuous thing in the vocabulary, and the
+   sweeping rule above is not enough for it: \`animation-iteration-count: 1\` ends
+   a loop, but it still runs one cycle of it, and "the logo breathed once when I
+   opened the panel" is not what someone who asked for stillness asked for.
+
+   The resolver already collapses every ambient role when this setting is on,
+   and the run controller never turns on, so in practice nothing here has
+   anything to switch off. It is the belt to those braces, for the same reason
+   the block above it exists: the user's setting is a veto, and a veto that
+   depends on one code path being correct is a preference, not a veto. */
+.${ROOT_CLASS} .uadp-theme-region .uadp-t-mark,
+.${ROOT_CLASS} .uadp-theme-region .uadp-t-lockup-halo,
+.${ROOT_CLASS} .uadp-theme-region .uadp-t-wordmark,
+.${ROOT_CLASS} .uadp-theme-region .uadp-t-connector::after {
+  animation: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+  background-position: 0% 50% !important;
+}
 `;
 
 /** Inject the render-preference stylesheet once per document. */

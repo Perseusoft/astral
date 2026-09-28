@@ -70,6 +70,19 @@ describe('groupAstralSections', () => {
     expect(groups.at(-1)?.known).toBe(false);
   });
 
+  it('keeps undeclared sections in the order the feed introduces them', () => {
+    // Every page of the landing except the index groups under ids of its own.
+    // The manifesto's are `intro`, `theses`, `closing`, and sorting those
+    // alphabetically opened the document with its closing statement. Feed order
+    // is the author's order, which is the same rule `navigation` follows.
+    const groups = groupAstralSections([
+      obj('uadp:content_section', 'intro', { section: 'intro', order: 0 }),
+      obj('uadp:content_section', 'thesis_1', { section: 'theses', order: 0 }),
+      obj('uadp:content_section', 'closing', { section: 'closing', order: 0 }),
+    ]);
+    expect(groups.map((g) => g.id)).toEqual(['intro', 'theses', 'closing']);
+  });
+
   it('collects sectionless items into a trailing group', () => {
     const groups = groupAstralSections([obj('uadp:post', 'loose'), ...feed]);
     expect(groups.at(-1)?.id).toBe('');

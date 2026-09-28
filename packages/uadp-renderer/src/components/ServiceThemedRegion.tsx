@@ -1,4 +1,5 @@
 import {
+  Show,
   createEffect,
   createMemo,
   createSignal,
@@ -19,6 +20,10 @@ import {
 import { currentColorScheme, themeBackground } from '../lib/astral-theme';
 import { createContainerWidth } from '../lib/astral-chrome';
 import { rt } from '../lib/i18n';
+import { attachAmbientRunner } from '../lib/ambient';
+import { ServiceBrandLockup } from './ServiceBrandLockup';
+import { ServiceNavBar } from './ServiceNavBar';
+import type { NavDestination, ServiceMenu } from '../lib/navigation-model';
 
 /**
  * The one place a service's declared identity is allowed to become paint.
@@ -78,6 +83,19 @@ export interface ServiceThemedRegionProps {
    * its surface, which is the incentive we want.
    */
   showAttribution?: boolean;
+  /**
+   * The service's map of itself, so the region can draw the page's own menu bar
+   * (§18 as page content, §20 for its treatment).
+   *
+   * This is the SAME `ServiceMenu` the chrome affordance renders — one model,
+   * two registers. The bar is drawn inside the region, in the service's
+   * palette, inset from every edge; Astral's own controls stay outside. Omit it
+   * (or omit `onNavigate`) and the region simply has no bar, which is what
+   * happens for a panel that is one object rather than a page.
+   */
+  menu?: ServiceMenu;
+  /** What a destination in the themed bar does. Must compose a question, never fetch. */
+  onNavigate?: (destination: NavDestination) => void;
   class?: string;
   children?: JSX.Element;
 }
@@ -144,6 +162,46 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
 
   const themedBy = () => identity()?.name ?? '';
 
+  /**
+   * How long to wait before the first ambient frame.
+   *
+   * "After entrance, never during" (§20.4): the reader should see one thing
+   * arrive and then rest, not two motions at once. The wait is read back from
+   * the resolution itself — the entrance duration plus the last staggered
+   * item's delay — so a service that asked for a long, cascading entrance gets
+   * its ambience correspondingly later instead of on a guessed timer.
+   */
+  const settleMs = (): number => {
+    const vars = resolved().vars;
+    const ms = (name: string): number => Number.parseFloat(vars[name] ?? '0') || 0;
+    return ms('--uadp-t-duration') + ms('--uadp-t-stagger') * 8;
+  };
+
+  const ambientActive = () =>
+    Object.values(resolved().identity.ambient).some((role) => role !== 'still');
+
+  /**
+   * The page's own menu bar — drawn only when there is a map AND the service's
+   * theme actually applies.
+   *
+   * The second condition is the important one, and it is the *surface* rather
+   * than merely a valid theme. A bar painted on the page's own background reads
+   * as part of the page; the same bar on Astral's background, inside the panel
+   * body, reads as a control Astral is offering — and a reader would have no
+   * way to tell it from the chrome strip a few pixels above it. So wherever the
+   * surface is refused (no attribution proof, nothing declared,
+   * `service_theme: off`) there is no themed bar, and the map is offered
+   * exactly as it was before: through Astral's own affordance, outside the
+   * region, in Astral's own tokens.
+   */
+  const navBar = () => {
+    const menu = props.menu;
+    const onNavigate = props.onNavigate;
+    if (!menu || !onNavigate || menu.count === 0) return null;
+    if (!resolved().report.surfacePainted) return null;
+    return { menu, onNavigate };
+  };
+
   return (
     <div class="uadp-theme-wrap" style={{ 'min-width': '0', 'max-width': '100%' }}>
       {/* Astral's chrome. Painted in Astral's tokens, outside the themed
@@ -191,12 +249,42 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
       {/* The service's region. Everything it declared lives in this element's
           style attribute and inherits no further than its own subtree. */}
       <div
-        ref={attachWidth}
+        ref={(el) => {
+          attachWidth(el);
+          // The run controller: in view, document visible, one panel at a time,
+          // and a loop that ends after a minute without interaction. The
+          // stylesheet paints nothing ambient unless this says so, so removing
+          // it is a full stop at the rest frame rather than a slower cycle.
+          const runner = attachAmbientRunner(el, {
+            enabled: ambientActive(),
+            settleMs: settleMs(),
+          });
+          createEffect(() => runner.setEnabled(ambientActive()));
+          onCleanup(() => runner.dispose());
+        }}
         class={`uadp-theme-region${props.class ? ` ${props.class}` : ''}`}
         style={resolved().vars}
         data-uadp-width={width() > 0 && width() < NARROW_PX ? 'narrow' : 'regular'}
         {...resolved().attrs}
       >
+        {/* The service's identity as the page draws it: lockup first, then the
+            page's own menu bar, then its content. Both are inside the region's
+            boundary and neither can reach the panel edge, which is where
+            Astral's chrome lives. */}
+        <Show when={resolved().identity.brand}>
+          {(brand) => <ServiceBrandLockup brand={brand()} serviceName={themedBy()} />}
+        </Show>
+
+        <Show when={navBar()}>
+          {(nav) => (
+            <ServiceNavBar
+              menu={nav().menu}
+              serviceName={themedBy() || rt('render.attribution.unknown')}
+              onActivate={nav().onNavigate}
+            />
+          )}
+        </Show>
+
         {props.children}
       </div>
     </div>

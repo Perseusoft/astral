@@ -1,7 +1,8 @@
-import { Component, For, Show, createMemo } from 'solid-js';
+import { Component, For, Show, createMemo, onCleanup } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { MONO_STACK, astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
+import { attachInkTreatment } from '../lib/ink-treatment';
 import { parseSimpleMarkdown, type MarkdownSpan } from '../lib/simple-markdown';
 
 ensureAstralStyles();
@@ -68,12 +69,19 @@ export const ContentSectionComponent: Component<AstralComponentProps> = (props) 
           when={level() === 1}
           fallback={
             <h4
+              // A section heading. Its treatment comes from `theme.ink.section`
+              // and is applied only if it renders at large-text size — at 13px
+              // it will not, so the measured accent is what it gets. That is
+              // the rule working, not a fallback: the role is the service's,
+              // the size is the reader's, and the treatment follows the size.
+              ref={(el) => onCleanup(attachInkTreatment(el, 'section'))}
               style={{
                 margin: '0',
-                'font-size': '13px',
+                // 13px put a section heading half a point above its own body
+                // text. A section of prose needs a step the eye can find.
+                'font-size': '16px',
                 'font-weight': 'var(--font-weight-semibold)',
-                'line-height': '1.35',
-                color: 'var(--text-primary)',
+                'line-height': '1.3',
                 'overflow-wrap': 'anywhere',
               }}
             >
@@ -82,13 +90,23 @@ export const ContentSectionComponent: Component<AstralComponentProps> = (props) 
           }
         >
           <h3
+            ref={(el) => onCleanup(attachInkTreatment(el, 'title'))}
             style={{
               margin: '0',
-              'font-size': '16px',
+              // A level-1 content_section is the page's headline — on the
+              // landing it is the title of the manifesto, not a card's caption
+              // — and 16px was neither. 24px is the size the page sets it at in
+              // spirit and, not coincidentally, the size at which a service's
+              // declared `title` treatment becomes admissible at all.
+              'font-size': '24px',
               'font-weight': 'var(--font-weight-semibold)',
               'letter-spacing': '-0.015em',
-              'line-height': '1.25',
-              color: 'var(--text-primary)',
+              'line-height': '1.2',
+              // No inline `color`. An inline declaration beats the stylesheet,
+              // and the stylesheet is where the ink treatment lands — a
+              // hard-coded `--text-primary` here is how a service's `accent`
+              // heading silently rendered as plain white ink. Unthemed, this
+              // inherits Astral's own primary ink exactly as before.
               'overflow-wrap': 'anywhere',
             }}
           >
