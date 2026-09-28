@@ -124,9 +124,17 @@ export function hasAstralSections(items: readonly UadpObject[]): boolean {
  * Group a mixed feed by `ext.astral.section`.
  *
  * - Known sections come first, in the manifest's order.
- * - Unknown sections follow, alphabetically, still rendered rather than
- *   dropped: a service that adds a sixth section should degrade to a readable
- *   list, not disappear.
+ * - Unknown sections follow, in the order the feed introduces them, still
+ *   rendered rather than dropped: a service that adds a sixth section should
+ *   degrade to a readable list, not disappear.
+ *
+ *   Feed order and not alphabetical, which is what this did until the landing
+ *   published a second page. The index groups into the five declared sections;
+ *   every other page — the manifesto, the protocol spec — groups under ids of
+ *   its own (`intro`, `theses`, `closing`), and sorting those by name opened a
+ *   manifesto with its closing statement. Declaration order is the author's
+ *   ordering of their own document, exactly as it is in `navigation`, and
+ *   alphabetising it is the client overruling them about their own page.
  * - Items with no section land in a trailing group with an empty id.
  * - Within a group, `ext.astral.order` ascending. A missing order sinks to the
  *   bottom, and ties keep feed order — never reshuffle equal items.
@@ -140,6 +148,10 @@ export function groupAstralSections(items: readonly UadpObject[]): AstralSection
     if (bucket) bucket.push({ item, index });
     else buckets.set(section, [{ item, index }]);
   });
+
+  /** Where each section first appears in the feed — the author's own sequence. */
+  const introduced = new Map<string, number>();
+  [...buckets.keys()].forEach((id, index) => introduced.set(id, index));
 
   const groups: AstralSectionGroup[] = [];
   for (const [id, entries] of buckets) {
@@ -164,10 +176,10 @@ export function groupAstralSections(items: readonly UadpObject[]): AstralSection
     if (ai !== -1 && bi !== -1) return ai - bi;
     if (ai !== -1) return -1;
     if (bi !== -1) return 1;
-    // Both unknown: sectionless last, otherwise alphabetical.
+    // Both unknown: sectionless last, otherwise the order the feed introduced them.
     if (a.id === '') return 1;
     if (b.id === '') return -1;
-    return a.id.localeCompare(b.id);
+    return (introduced.get(a.id) ?? 0) - (introduced.get(b.id) ?? 0);
   });
 
   return groups;

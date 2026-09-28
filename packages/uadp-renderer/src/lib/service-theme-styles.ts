@@ -23,9 +23,30 @@
  *     on a phone is not.
  */
 
+import { THEME_FLOOR } from '@astral/uadp-core';
 import { CHROME_GUTTER_VAR, ensureAstralChromeStyles } from './chrome-tokens';
 
 const STYLE_ID = '__astral-service-theme';
+
+/**
+ * Ambient periods, travel and opacity, read straight from the normative floor.
+ *
+ * Written into the sheet as literals rather than as custom properties on
+ * purpose: they are the SPEC's numbers, not the service's, and a service that
+ * could reach the variable could speed its own loop up. A client may be
+ * stricter; these are the slowest-permitted values, which is the same thing as
+ * the calmest.
+ */
+const AMBIENT = {
+  breathe: `${THEME_FLOOR.ambient_period_ms_min.breathe}ms`,
+  pulse: `${THEME_FLOOR.ambient_period_ms_min.pulse}ms`,
+  shimmer: `${THEME_FLOOR.ambient_period_ms_min.shimmer}ms`,
+  flow: `${THEME_FLOOR.ambient_period_ms_min.flow}ms`,
+  travel: `${THEME_FLOOR.ambient_translate_px_max}px`,
+  opacity: String(THEME_FLOOR.ambient_opacity_min),
+  markPx: `${THEME_FLOOR.mark_render_px_max}px`,
+  haloExtent: String(THEME_FLOOR.halo_extent_max),
+} as const;
 
 const CSS = `
 /* The region root. "isolation" keeps a service's shadows and blurs from
@@ -189,6 +210,282 @@ const CSS = `
   transition: opacity var(--uadp-t-duration) var(--uadp-t-easing);
 }
 
+/* --- Ink treatments (§20.2) ----------------------------------------------
+   A treatment is applied to ONE element at a time, by \`ink-treatment.ts\`, and
+   only after it has measured that element's rendered size against the WCAG
+   large-text threshold. That measurement cannot be a media query — the size
+   depends on the panel's width, the user's font_size and the service's scale —
+   so the attribute below is written by script and these rules only paint it.
+
+   \`gradient\` clips the ramp to the glyphs, which means the text is literally
+   transparent: it is painted by \`--uadp-t-ramp\`, and the resolver only ever
+   sets \`data-uadp-ink-*: gradient\` on the region when it has a measured ramp to
+   put there. Both conditions are required here so that a treated element in a
+   region without one can never end up invisible. */
+.uadp-theme-region[data-uadp-themed='service'] [data-uadp-treated='accent'] {
+  color: var(--uadp-t-accent-text);
+}
+.uadp-theme-region[data-uadp-themed='service'][data-uadp-ink-title='gradient'] [data-uadp-treated='gradient'],
+.uadp-theme-region[data-uadp-themed='service'][data-uadp-ink-section='gradient'] [data-uadp-treated='gradient'],
+.uadp-theme-region[data-uadp-themed='service'] .uadp-t-wordmark[data-uadp-treated='gradient'] {
+  background-image: var(--uadp-t-ramp);
+  /* The whole ramp across the whole word: at rest the reader sees every stop,
+     which is the picture the service declared. \`shimmer\` widens this to 200%
+     and slides it, so each frame is a sub-range of the same measured ramp. */
+  background-size: 100% 100%;
+  background-position: 0% 50%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+/* --- The brand lockup (§20.3) --------------------------------------------
+   Mark (or monogram) above the wordmark, halo behind, all of it inside the
+   panel's client-drawn boundary. Nothing here follows a URL: \`--uadp-t-mark\`
+   is only ever set from bytes a mark proxy encoded, and with no proxy the
+   monogram is what gets drawn — a complete lockup, not a placeholder. */
+.uadp-theme-region .uadp-t-lockup {
+  --uadp-t-mark-size: min(56px, ${AMBIENT.markPx});
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 0 14px;
+  min-width: 0;
+  /* The halo extends up to ${AMBIENT.haloExtent}x the mark and must not bleed past
+     the region's edge: containment is the same rule for decoration as for paint. */
+  overflow: hidden;
+}
+.uadp-theme-region .uadp-t-lockup-halo {
+  position: absolute;
+  top: calc(var(--uadp-t-mark-size) * -0.35);
+  left: 50%;
+  width: calc(var(--uadp-t-mark-size) * ${AMBIENT.haloExtent});
+  height: calc(var(--uadp-t-mark-size) * ${AMBIENT.haloExtent});
+  /* Centred with a margin rather than a transform: the reduced-motion block
+     zeroes transforms, and a halo that was POSITIONED by one would jump across
+     the panel the moment the user asked for stillness. */
+  margin-left: calc(var(--uadp-t-mark-size) * ${AMBIENT.haloExtent} / -2);
+  pointer-events: none;
+  border-radius: 50%;
+}
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='glow'],
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings'] {
+  background: radial-gradient(circle at 50% 40%, var(--uadp-t-halo-core), var(--uadp-t-halo-edge) 45%, transparent 70%);
+}
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='rings']::before,
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings']::before,
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='rings']::after,
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings']::after {
+  content: '';
+  position: absolute;
+  border: 1px solid var(--uadp-t-halo-ring);
+  border-radius: 50%;
+}
+/* Inset rather than translated, for the same reason the halo is: these rings
+   must sit where they sit whether or not transforms are allowed. */
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='rings']::before,
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings']::before { inset: 22.5%; }
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='rings']::after,
+.uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings']::after { inset: 9%; }
+
+.uadp-theme-region .uadp-t-mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--uadp-t-mark-size);
+  height: var(--uadp-t-mark-size);
+  flex-shrink: 0;
+  /* The box is reserved before any bytes arrive, so a mark that lands late
+     never shifts what the reader is already reading. */
+  background: var(--uadp-t-surface-raised);
+  border: var(--uadp-t-border-width) solid var(--uadp-t-border);
+}
+.uadp-theme-region .uadp-t-mark[data-shape='square'] { border-radius: var(--uadp-t-radius); overflow: hidden; }
+.uadp-theme-region .uadp-t-mark[data-shape='round'] { border-radius: 50%; overflow: hidden; }
+.uadp-theme-region .uadp-t-mark[data-shape='free'] { background: transparent; border-color: transparent; }
+.uadp-theme-region .uadp-t-mark img { width: 100%; height: 100%; object-fit: contain; }
+.uadp-theme-region .uadp-t-monogram {
+  font-family: var(--uadp-t-font-display);
+  font-weight: var(--uadp-t-weight-display);
+  font-size: calc(var(--uadp-t-mark-size) * 0.5);
+  line-height: 1;
+  color: var(--uadp-t-accent-text);
+  user-select: none;
+}
+.uadp-theme-region .uadp-t-wordmark {
+  position: relative;
+  margin: 0;
+  font-family: var(--uadp-t-font-display);
+  font-weight: var(--uadp-t-weight-display);
+  /* 26px clears the WCAG large-text threshold at every density, which is what
+     makes a 3:1 ramp the right floor for it. */
+  font-size: 26px;
+  line-height: 1.1;
+  letter-spacing: var(--uadp-t-tracking-display);
+  color: var(--uadp-t-ink);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* --- The service's own menu bar (§18, rendered as page content) -----------
+   A site's navigation is part of how the page presents itself, so it is drawn
+   here in the service's palette and type. It is deliberately NOT full-bleed:
+   Astral's own strips run edge to edge, this one is inset inside the page's
+   box with its own border, so the reader can see at a glance which surface a
+   control belongs to. Astral's controls — reload, translate, attribution, the
+   language badge, the "more from this service" affordance — stay outside the
+   region entirely. */
+.uadp-theme-region .uadp-t-navbar {
+  display: flex;
+  align-items: center;
+  gap: var(--uadp-t-gap);
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  /* Inset on all four sides: a themed bar must never reach the panel edge,
+     which is where Astral's chrome lives. */
+  margin: var(--uadp-t-pad);
+  padding: calc(var(--uadp-t-pad) * 0.6) var(--uadp-t-pad);
+  background: var(--uadp-t-surface-raised);
+  border: var(--uadp-t-border-width) solid var(--uadp-t-border);
+  border-radius: var(--uadp-t-radius);
+  min-width: 0;
+}
+.uadp-theme-region .uadp-t-navbar-brand {
+  font-family: var(--uadp-t-font-display);
+  font-weight: var(--uadp-t-weight-display);
+  font-size: var(--font-small);
+  letter-spacing: var(--uadp-t-tracking-display);
+  color: var(--uadp-t-ink);
+  white-space: nowrap;
+}
+/* One row, scrolled sideways — a bar, not a table of contents.
+   Wrapping is the obvious choice and it is the wrong one: eleven destinations
+   with the service's own (long) titles wrap into nine rows, which is a page of
+   menu above the first sentence of the page. A site's nav bar is one row and
+   behaves like one here too. Nothing is dropped, and the complete list is
+   always one press away in Astral's own menu, where it is a vertical list and
+   a screen reader gets all of it at once. */
+.uadp-theme-region .uadp-t-navbar-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  gap: 2px var(--uadp-t-gap);
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Each destination keeps its own width. Without this the flex default shrinks
+   every item equally when the row cannot fit, and eleven menu entries become
+   eleven single letters — a bar that is unreadable rather than one that
+   scrolls. */
+.uadp-theme-region .uadp-t-navbar-list > li {
+  flex: 0 0 auto;
+  list-style: none;
+  min-width: 0;
+}
+.uadp-theme-region .uadp-t-navlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  background: transparent;
+  border: none;
+  border-radius: var(--uadp-t-radius-sm);
+  font: inherit;
+  font-size: var(--font-small);
+  font-weight: var(--uadp-t-weight-body-small);
+  color: var(--uadp-t-ink-muted);
+  cursor: pointer;
+  /* A bar, not a list. Node labels are the service's own words and some of
+     them are a full sentence ("Astral vs Chrome: Why an Agentic Browser Beats
+     a Traditional One"); at full length eleven of those stack into a column
+     that is no longer recognisable as a menu bar. The label is clipped, never
+     rewritten, and the whole of it is in the tooltip and the accessible name. */
+  max-width: min(100%, 24ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uadp-theme-region .uadp-t-navlink:hover { color: var(--uadp-t-ink); background: var(--uadp-t-accent-soft); }
+.uadp-theme-region .uadp-t-navlink[aria-current='page'] {
+  color: var(--uadp-t-accent-text);
+  font-weight: var(--uadp-t-weight-display);
+  box-shadow: inset 0 -2px 0 var(--uadp-t-accent);
+}
+.uadp-theme-region .uadp-t-navlink-mark {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--uadp-t-border);
+  color: var(--uadp-t-ink-faint);
+  white-space: nowrap;
+}
+
+/* --- Ambient motion (§20.4) ----------------------------------------------
+   Continuous motion, which makes it the most hostile case for a reader who
+   asked for stillness — so every rule below is conditioned on
+   \`data-uadp-ambient-run='on'\`, an attribute \`ambient.ts\` only sets while the
+   panel is in view, the document is visible, fewer than
+   ${THEME_FLOOR.ambient_run_ms_max}ms have passed since the last interaction, and this is
+   the one panel in the viewport allowed to animate. Take the attribute away and
+   every role is at frame 0 — not slower, not smaller: stopped.
+
+   Transform and opacity only, so ambience never reflows content and never costs
+   a paint of anything but the element that moved. */
+@keyframes uadp-t-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-${AMBIENT.travel}); }
+}
+@keyframes uadp-t-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: ${AMBIENT.opacity}; }
+}
+@keyframes uadp-t-shimmer {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+@keyframes uadp-t-flow-x {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@keyframes uadp-t-flow-y {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(100%); }
+}
+
+.uadp-theme-region[data-uadp-ambient-run='on'][data-uadp-ambient-mark='breathe'] .uadp-t-mark {
+  animation: uadp-t-breathe ${AMBIENT.breathe} ease-in-out infinite;
+}
+.uadp-theme-region[data-uadp-ambient-run='on'][data-uadp-ambient-halo='pulse'] .uadp-t-lockup-halo {
+  animation: uadp-t-pulse ${AMBIENT.pulse} ease-in-out infinite;
+}
+.uadp-theme-region[data-uadp-ambient-run='on'][data-uadp-ambient-wordmark='shimmer'] .uadp-t-wordmark[data-uadp-treated='gradient'] {
+  background-size: 200% 100%;
+  animation: uadp-t-shimmer ${AMBIENT.shimmer} linear infinite alternate;
+}
+/* The connector between flow steps. The highlight is an overlay on a 1px rail,
+   travelling toward next_id in whichever direction the stepper is laid. */
+.uadp-theme-region[data-uadp-ambient-connector='flow'] .uadp-t-connector { position: relative; overflow: hidden; }
+.uadp-theme-region[data-uadp-ambient-run='on'][data-uadp-ambient-connector='flow'] .uadp-t-connector::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, transparent, var(--uadp-t-accent), transparent);
+  animation: uadp-t-flow-x ${AMBIENT.flow} linear infinite;
+}
+.uadp-theme-region[data-uadp-ambient-run='on'][data-uadp-ambient-connector='flow'] .uadp-t-connector-y::after {
+  background: linear-gradient(to bottom, transparent, var(--uadp-t-accent), transparent);
+  animation-name: uadp-t-flow-y;
+}
+
 /* Focus must survive any theme: the ring is measured ink, not a service colour
    used raw, so it is visible on whatever surface ended up behind it. */
 .uadp-theme-region :focus-visible {
@@ -231,6 +528,26 @@ const CSS = `
   .uadp-theme-region .uadp-t-interactive:hover,
   .uadp-theme-region .uadp-t-interactive:active {
     transform: none !important;
+  }
+  /* Ambient motion is continuous, so "reduce" has to mean STOPPED — the rest
+     frame, not a slower cycle. \`*\` does not match pseudo-elements and the
+     connector's highlight is one, which is exactly the kind of gap that leaves
+     one thing still moving on a machine whose owner asked for stillness. */
+  .uadp-theme-region::before,
+  .uadp-theme-region::after,
+  .uadp-theme-region *::before,
+  .uadp-theme-region *::after {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+  .uadp-theme-region .uadp-t-mark,
+  .uadp-theme-region .uadp-t-lockup-halo,
+  .uadp-theme-region .uadp-t-wordmark {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    background-position: 0% 50% !important;
   }
 }
 

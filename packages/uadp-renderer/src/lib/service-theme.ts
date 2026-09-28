@@ -39,6 +39,14 @@
 import {
   ServiceThemeSchema,
   THEME_FLOOR,
+  rampSamples,
+  stepRamp,
+  type Ambient,
+  type Brand,
+  type Halo,
+  type Ink,
+  type InkTreatment,
+  type MarkShape,
   type Motion,
   type PaletteScheme,
   type ServiceTheme,
@@ -54,7 +62,7 @@ import {
 } from './astral-theme';
 import { MONO_STACK } from './astral-styles';
 import { resolveFontFace } from './service-fonts';
-import { isAttributionProof, type AttributionProof } from './service-attribution';
+import { attributedTo, isAttributionProof, type AttributionProof } from './service-attribution';
 
 // ---------------------------------------------------------------------------
 // Client floor — where Astral is stricter than THEME_FLOOR allows it to be
@@ -157,6 +165,97 @@ function neutralAccentInk(): string {
 
 const NEUTRAL_ACCENT_INK = neutralAccentInk();
 
+// ---------------------------------------------------------------------------
+// Who Astral is — the one name a service may not wear (§20.5)
+// ---------------------------------------------------------------------------
+
+/**
+ * The client's own product name, and the domains its publisher owns.
+ *
+ * A service whose `brand.wordmark.text` is our product name, published from a
+ * domain that is not ours, is not expressing an identity — it is borrowing
+ * ours, on a painted surface, beside a logo. The rule (§20.5) is not to refuse
+ * the wordmark (a company may legitimately be called the same word) but to
+ * strip it of everything that makes it a lockup: plain text, `solid` ink, no
+ * halo, no ambient.
+ *
+ * Astral's own landing page is the legitimate case this is shaped around, which
+ * is why the check is on the domain and never on the word.
+ */
+export const CLIENT_PRODUCT_NAME = 'astral';
+
+/** Registrable domains Astral's publisher owns. Subdomains count. */
+export const CLIENT_PUBLISHER_DOMAINS: readonly string[] = ['perseusoft.tech'];
+
+function isClientPublisherDomain(domain: string): boolean {
+  const host = domain.trim().toLowerCase().replace(/\.$/, '');
+  return CLIENT_PUBLISHER_DOMAINS.some((own) => host === own || host.endsWith(`.${own}`));
+}
+
+// ---------------------------------------------------------------------------
+// Identity — ink treatments, brand lockup, ambient motion (§20)
+// ---------------------------------------------------------------------------
+
+/** What the client paints a headline with, after gating and measurement. */
+export interface ResolvedInk {
+  title: InkTreatment;
+  section: InkTreatment;
+}
+
+/**
+ * The brand lockup the client will actually draw.
+ *
+ * Note what is NOT here: the service's `mark.path`. The client never resolves
+ * it (§20.3) — a per-render image URL the service controls is a beacon that
+ * reports the reader to the publisher on every paint. `markSrc` is whatever a
+ * mark PROXY handed over, and is null whenever there is no proxy, which is
+ * every build today. The monogram is not an error state: it is a complete
+ * rendering, drawn from text the manifest already committed to.
+ */
+export interface ResolvedBrand {
+  /** Rendered text in the display face. Null when the service declared none. */
+  wordmark: { text: string; treatment: InkTreatment } | null;
+  /** First letter of the wordmark, else of the provider's name. Always drawable. */
+  monogram: string;
+  /** How the mark's box is framed and clipped. */
+  markShape: MarkShape;
+  /** A static raster from a mark proxy, or null. Never a service URL. */
+  markSrc: string | null;
+  /** Why there is no bitmap: no proxy in this build, or nothing declared. */
+  markRefusedBecause: 'no_proxy' | 'not_declared' | null;
+  halo: Halo;
+  /** True when the wordmark named this client from a domain that is not ours. */
+  neutralised: boolean;
+}
+
+/** The four ambient roles, after every veto has been applied. */
+export interface ResolvedAmbient {
+  mark: 'still' | 'breathe';
+  halo: 'still' | 'pulse';
+  wordmark: 'still' | 'shimmer';
+  connector: 'still' | 'flow';
+}
+
+/** Every role at its rest frame — the resolution under any veto. */
+export const STILL_AMBIENT: ResolvedAmbient = {
+  mark: 'still',
+  halo: 'still',
+  wordmark: 'still',
+  connector: 'still',
+};
+
+export interface ResolvedIdentity {
+  ink: ResolvedInk;
+  brand: ResolvedBrand | null;
+  ambient: ResolvedAmbient;
+}
+
+const NEUTRAL_IDENTITY: ResolvedIdentity = {
+  ink: { title: 'solid', section: 'solid' },
+  brand: null,
+  ambient: STILL_AMBIENT,
+};
+
 export type ColorScheme = 'light' | 'dark';
 
 /** How much of a service's identity the user allows (`UserPreferences.service_theme`). */
@@ -205,15 +304,38 @@ export interface ServiceThemeReport {
   motionSuppressed: boolean;
   /** The background inks were measured against. */
   measuredAgainst: string;
+  /**
+   * Why `brand`, `ambient` and `ink` were withheld, when they were.
+   *
+   * They are identity-class (`ATTRIBUTION_GATED_BLOCKS`) and gated exactly as
+   * `surface` is: a painted background plus a logo plus a wordmark plus a
+   * gradient headline is an app inside the app, and the attribution line is the
+   * reader's only anchor.
+   */
+  identityRefusedBecause: IdentityRefusal | null;
+  /** Where the mark came from. `monogram` is a complete rendering, not a failure. */
+  markSource: 'proxy' | 'monogram' | null;
+  /** True when every ambient role was pinned to its rest frame. */
+  ambientSuppressed: boolean;
 }
 
 export type SurfaceRefusal = 'no_theme' | 'no_attribution' | 'not_declared' | 'level_off';
 
+/** Why the identity-class blocks were not painted. */
+export type IdentityRefusal = 'no_theme' | 'no_attribution' | 'not_declared' | 'level';
+
 export interface ResolvedServiceTheme {
   /** Custom properties for the region root's `style` attribute. */
   vars: Record<string, string>;
-  /** Data attributes the injected stylesheet keys off (motion, elevation). */
+  /** Data attributes the injected stylesheet keys off (motion, elevation, ink, ambient). */
   attrs: Record<string, string>;
+  /**
+   * What the region should draw of the service's identity: which treatment each
+   * headline tier gets, the brand lockup (or null), and the ambient gestures
+   * that survived the vetoes. Separate from `vars` because a lockup is markup —
+   * an element with a monogram, a wordmark and a halo — and not a colour.
+   */
+  identity: ResolvedIdentity;
   report: ServiceThemeReport;
 }
 
@@ -314,6 +436,14 @@ export function neutralServiceThemeVars(): Record<string, string> {
     '--uadp-t-entrance-scale': '1',
     '--uadp-t-press-scale': '1',
     '--uadp-t-hover-scale': '1',
+    // The brand gradient, as a paintable image, and the three tints a halo is
+    // composed from. `none`/`transparent` is the honest neutral: Astral does not
+    // have a service's ramp and must not invent one out of its own accent —
+    // a gradient headline in Astral's chrome would be Astral imitating a brand.
+    '--uadp-t-ramp': 'none',
+    '--uadp-t-halo-core': 'transparent',
+    '--uadp-t-halo-edge': 'transparent',
+    '--uadp-t-halo-ring': 'transparent',
   };
 }
 
@@ -323,7 +453,8 @@ function neutral(
 ): ResolvedServiceTheme {
   return {
     vars: neutralServiceThemeVars(),
-    attrs: { 'data-uadp-themed': 'astral' },
+    attrs: { 'data-uadp-themed': 'astral', ...neutralIdentityAttrs() },
+    identity: NEUTRAL_IDENTITY,
     report: {
       valid: false,
       surfacePainted: false,
@@ -332,8 +463,30 @@ function neutral(
       substitutedFonts: [],
       motionSuppressed: false,
       measuredAgainst,
+      identityRefusedBecause: 'no_theme',
+      markSource: null,
+      ambientSuppressed: false,
       ...report,
     },
+  };
+}
+
+/**
+ * The identity attributes in their off position.
+ *
+ * Emitted even when there is nothing to paint, so that every themed region
+ * carries the full set and a stylesheet rule can key off `='gradient'` rather
+ * than off the absence of an attribute. Absence is how a selector silently
+ * matches a region whose resolution never ran.
+ */
+function neutralIdentityAttrs(): Record<string, string> {
+  return {
+    'data-uadp-ink-title': 'solid',
+    'data-uadp-ink-section': 'solid',
+    'data-uadp-ambient-mark': 'still',
+    'data-uadp-ambient-halo': 'still',
+    'data-uadp-ambient-wordmark': 'still',
+    'data-uadp-ambient-connector': 'still',
   };
 }
 
@@ -362,7 +515,7 @@ export function resolveServiceTheme(
   const theme: ServiceTheme = parsed.data;
 
   const vars = neutralServiceThemeVars();
-  const attrs: Record<string, string> = { 'data-uadp-themed': 'service' };
+  const attrs: Record<string, string> = { 'data-uadp-themed': 'service', ...neutralIdentityAttrs() };
   const contrastOverrides: string[] = [];
   const substitutedFonts: string[] = [];
 
@@ -497,9 +650,27 @@ export function resolveServiceTheme(
     suppressMotion(vars, attrs);
   }
 
+  // --- identity: ink, brand, ambient (§20) --------------------------------
+  // Last, because it reads what everything above decided: which fills treated
+  // text can land on, which accent survived measurement, whether motion is
+  // allowed at all.
+  const identity = applyIdentity(theme, vars, attrs, contrastOverrides, {
+    scheme,
+    level,
+    proof: isAttributionProof(options.attribution) ? options.attribution : null,
+    reducedMotion: motionSuppressed,
+    fills: surfacePainted && declared
+      ? [declared.surface, vars['--uadp-t-surface-raised']]
+      : [background],
+    pole: ASTRAL_BASE[scheme].ink,
+    ramp: declared?.ramp,
+    accent: accentSource,
+  });
+
   return {
     vars,
     attrs,
+    identity: identity.identity,
     report: {
       valid: true,
       surfacePainted,
@@ -508,7 +679,250 @@ export function resolveServiceTheme(
       substitutedFonts,
       motionSuppressed,
       measuredAgainst: background,
+      identityRefusedBecause: identity.refusedBecause,
+      markSource: identity.markSource,
+      ambientSuppressed: identity.ambientSuppressed,
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Identity — the three blocks attribution buys (§20)
+// ---------------------------------------------------------------------------
+
+interface IdentityContext {
+  scheme: ColorScheme;
+  level: ServiceThemeLevel;
+  /** A minted proof, or null. Null means none of this is painted. */
+  proof: AttributionProof | null;
+  /** True when motion is already collapsed. Ambient can only be stiller. */
+  reducedMotion: boolean;
+  /** Every fill treated text may sit on. A ramp is measured against all of them. */
+  fills: readonly string[];
+  /** The client's foreground for this scheme: where a failing ramp is stepped. */
+  pole: string;
+  ramp?: readonly string[];
+  accent: string | null;
+}
+
+interface IdentityOutcome {
+  identity: ResolvedIdentity;
+  refusedBecause: IdentityRefusal | null;
+  markSource: 'proxy' | 'monogram' | null;
+  ambientSuppressed: boolean;
+}
+
+/**
+ * Measure a ramp, and lighten or darken it until every sample clears.
+ *
+ * A gradient has a *range* of luminance, and relative luminance is convex in
+ * the gamma-encoded channels, so its minimum can sit between two stops that
+ * both pass — Astral's own dark ramp does exactly that. Endpoints are not a
+ * measurement; `rampSamples()` is, and it is shared with the spec and the tests
+ * so the three cannot measure different colours.
+ *
+ * The remedy is the ink rule generalised: mix every stop the same amount toward
+ * the client's foreground, in `THEME_FLOOR.ramp_step` increments, and re-sample.
+ * Moving all stops together keeps the ramp's hue ordering, so what comes out is
+ * still recognisably the brand's gradient. At 100% the ramp IS the pole, which
+ * is solid ink and clears by construction, so the loop terminates. The treatment
+ * is never dropped over a failed sample: a corrected gradient tells a service
+ * where its floor is, a silently solid headline tells it nothing.
+ */
+function correctRamp(
+  stops: readonly string[],
+  fills: readonly string[],
+  pole: string,
+): { stops: string[]; stepped: boolean } | null {
+  if (stops.length < 2 || fills.length === 0) return null;
+  const steps = Math.ceil(1 / THEME_FLOOR.ramp_step);
+  for (let step = 0; step <= steps; step++) {
+    const candidate =
+      step === 0 ? [...stops] : stepRamp(stops, pole, step * THEME_FLOOR.ramp_step);
+    if (candidate.length === 0) return null;
+    const samples = rampSamples(candidate);
+    if (samples.length === 0) return null;
+    let min = Number.POSITIVE_INFINITY;
+    for (const sample of samples) {
+      for (const fill of fills) {
+        const ratio = contrastRatioHex(sample, fill);
+        if (ratio < min) min = ratio;
+      }
+    }
+    if (min >= THEME_FLOOR.large_text_contrast_min) {
+      return { stops: candidate, stepped: step > 0 };
+    }
+  }
+  return null;
+}
+
+/** The first character of a name, as a brand would set it. */
+function monogramOf(text: string): string {
+  const first = Array.from(text.trim())[0] ?? '';
+  return first.toLocaleUpperCase();
+}
+
+/**
+ * Resolve `ink`, `brand` and `ambient`, and write what the stylesheet needs.
+ *
+ * Everything here is gated twice over. `ATTRIBUTION_GATED_BLOCKS` says these
+ * three are withheld without a proof, exactly as `surface` is — and the proof is
+ * checked by identity, not by type, so a look-alike object refuses the brand the
+ * same way `null` does. The user's `service_theme` level gates again: `off`
+ * withholds all three, `palette_only` keeps ink (a treatment is colour) and
+ * drops brand and ambient.
+ */
+function applyIdentity(
+  theme: ServiceTheme,
+  vars: Record<string, string>,
+  attrs: Record<string, string>,
+  contrastOverrides: string[],
+  ctx: IdentityContext,
+): IdentityOutcome {
+  const declaredInk: Ink | undefined = theme.ink;
+  const declaredBrand: Brand | undefined = theme.brand;
+  const declaredAmbient: Ambient | undefined = theme.ambient;
+
+  const declaredAnything =
+    declaredInk !== undefined || declaredBrand !== undefined || declaredAmbient !== undefined;
+
+  if (ctx.level === 'off') {
+    return {
+      identity: NEUTRAL_IDENTITY,
+      refusedBecause: declaredAnything ? 'level' : 'not_declared',
+      markSource: null,
+      ambientSuppressed: declaredAmbient !== undefined,
+    };
+  }
+
+  if (!ctx.proof) {
+    // No name and domain in Astral's chrome: no mark, no monogram, no wordmark,
+    // no halo, no ambient gesture — and headlines in the measured accent rather
+    // than in a treatment the service chose (§20.5).
+    const fallback: InkTreatment = declaredInk && ctx.accent ? 'accent' : 'solid';
+    attrs['data-uadp-ink-title'] = fallback;
+    attrs['data-uadp-ink-section'] = fallback;
+    return {
+      identity: { ink: { title: fallback, section: fallback }, brand: null, ambient: STILL_AMBIENT },
+      refusedBecause: declaredAnything ? 'no_attribution' : 'not_declared',
+      markSource: null,
+      ambientSuppressed: declaredAmbient !== undefined,
+    };
+  }
+
+  // --- the ramp, measured once for every treatment that wants it ----------
+  let ramp: string[] | null = null;
+  if (ctx.ramp && ctx.ramp.length >= 2) {
+    const corrected = correctRamp(ctx.ramp, ctx.fills, ctx.pole);
+    if (corrected) {
+      ramp = corrected.stops;
+      if (corrected.stepped) contrastOverrides.push('ramp');
+      // Laid along the reading direction rather than at a declared angle, which
+      // is what makes it correct in RTL without a field for it.
+      vars['--uadp-t-ramp'] = `linear-gradient(to right, ${ramp.join(', ')})`;
+    }
+  }
+
+  /** A treatment the client can actually paint, in this scheme, right now. */
+  const paintable = (treatment: InkTreatment | undefined): InkTreatment => {
+    if (!treatment) return 'solid';
+    // A gradient in a scheme with no ramp falls to accent; the other scheme
+    // keeps its ramp. A service with no accent at all falls further, to ink.
+    if (treatment === 'gradient') return ramp ? 'gradient' : ctx.accent ? 'accent' : 'solid';
+    if (treatment === 'accent') return ctx.accent ? 'accent' : 'solid';
+    return 'solid';
+  };
+
+  const ink: ResolvedInk = {
+    title: paintable(declaredInk?.title),
+    section: paintable(declaredInk?.section),
+  };
+  attrs['data-uadp-ink-title'] = ink.title;
+  attrs['data-uadp-ink-section'] = ink.section;
+
+  // --- brand --------------------------------------------------------------
+  let brand: ResolvedBrand | null = null;
+  let markSource: IdentityOutcome['markSource'] = null;
+
+  if (ctx.level === 'full' && declaredBrand) {
+    const identified = attributedTo(ctx.proof);
+    const wordmarkText = declaredBrand.wordmark?.text ?? '';
+    // §20.5: our own product name from a foreign domain is plain text — no
+    // treatment, no halo, no ambient. The word is not refused; the lockup is.
+    const neutralised =
+      wordmarkText.toLowerCase() === CLIENT_PRODUCT_NAME &&
+      !isClientPublisherDomain(identified?.domain ?? '');
+
+    const monogram = monogramOf(wordmarkText || identified?.name || '');
+    if (monogram || wordmarkText) {
+      brand = {
+        wordmark: wordmarkText
+          ? {
+              text: wordmarkText,
+              treatment: neutralised ? 'solid' : paintable(declaredBrand.wordmark?.ink),
+            }
+          : null,
+        monogram,
+        markShape: declaredBrand.mark?.shape ?? 'free',
+        // The client never fetches `mark.path`. There is no mark proxy in this
+        // build, so the monogram is what gets drawn — a complete lockup, not a
+        // placeholder for a bitmap that is coming.
+        markSrc: null,
+        markRefusedBecause: declaredBrand.mark ? 'no_proxy' : 'not_declared',
+        halo: neutralised ? 'none' : (declaredBrand.halo ?? 'none'),
+        neutralised,
+      };
+      markSource = 'monogram';
+    }
+  }
+
+  if (brand && brand.halo !== 'none' && ctx.accent) {
+    // Composed by the client from the palette at the client's own opacity.
+    // There is no colour, radius or blur field in the vocabulary, and this is
+    // why: the halo is sized to the mark the client drew, in colours it measured.
+    const edge = theme.palette?.[ctx.scheme]?.accent_secondary ?? ctx.accent;
+    vars['--uadp-t-halo-core'] = withAlpha(ctx.accent, '3d');
+    vars['--uadp-t-halo-edge'] = withAlpha(edge, '1f');
+    vars['--uadp-t-halo-ring'] = withAlpha(ctx.accent, '2e');
+  }
+
+  // --- ambient ------------------------------------------------------------
+  // Reduced motion is a veto, not an input: the OS signal and the app setting
+  // are ORed upstream, and either one pins every role to frame 0. The run cap,
+  // the in-view rule and "one panel at a time" are the runner's (ambient.ts);
+  // what is decided here is only which gestures are permitted at all.
+  const ambientAllowed = ctx.level === 'full' && !ctx.reducedMotion;
+  const ambient: ResolvedAmbient = ambientAllowed
+    ? {
+        mark: declaredAmbient?.mark === 'breathe' && brand ? 'breathe' : 'still',
+        // A halo that is not drawn has nothing to pulse.
+        halo: declaredAmbient?.halo === 'pulse' && brand && brand.halo !== 'none' ? 'pulse' : 'still',
+        // Shimmer slides the ramp along the glyphs: a no-op on solid or accent ink.
+        wordmark:
+          declaredAmbient?.wordmark === 'shimmer' && brand?.wordmark?.treatment === 'gradient'
+            ? 'shimmer'
+            : 'still',
+        connector: declaredAmbient?.connector === 'flow' ? 'flow' : 'still',
+      }
+    : STILL_AMBIENT;
+
+  attrs['data-uadp-ambient-mark'] = ambient.mark;
+  attrs['data-uadp-ambient-halo'] = ambient.halo;
+  attrs['data-uadp-ambient-wordmark'] = ambient.wordmark;
+  attrs['data-uadp-ambient-connector'] = ambient.connector;
+
+  return {
+    identity: { ink, brand, ambient },
+    refusedBecause:
+      !declaredAnything
+        ? 'not_declared'
+        : ctx.level === 'palette_only' && (declaredBrand || declaredAmbient)
+          ? 'level'
+          : null,
+    markSource,
+    ambientSuppressed:
+      declaredAmbient !== undefined &&
+      Object.values(ambient).every((role) => role === 'still'),
   };
 }
 

@@ -124,7 +124,21 @@ export const FlowStepComponent: Component<FlowStepProps> = (props) => {
   const Connector = () => (
     <div
       aria-hidden="true"
-      class={props.animate === false ? undefined : horizontal() ? 'uadp-astral-anim-rail-x' : 'uadp-astral-anim-rail-y'}
+      // `uadp-t-connector` is the role `ambient.connector: flow` attaches to
+      // (§20.4): the line between flow steps, drawn toward `next_id`. It is a
+      // class and not a behaviour — whether anything travels along it is
+      // decided by the region's ambient attributes and its run controller.
+      class={[
+        props.animate === false
+          ? ''
+          : horizontal()
+            ? 'uadp-astral-anim-rail-x'
+            : 'uadp-astral-anim-rail-y',
+        'uadp-t-connector',
+        horizontal() ? '' : 'uadp-t-connector-y',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       style={
         horizontal()
           ? {

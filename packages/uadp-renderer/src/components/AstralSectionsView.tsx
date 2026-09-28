@@ -339,10 +339,48 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
     </div>
   );
 
+  /**
+   * One item, drawn by whichever component owns its type.
+   *
+   * This is the difference between "a section the manifest did not declare" and
+   * "a section that renders as nothing". The landing's index page uses the five
+   * declared sections; every other page — the manifesto, the protocol spec, the
+   * comparisons — groups its prose under section ids of its own (`intro`,
+   * `theses`, `closing`), and those fell through to a fallback that printed the
+   * object's label and its type. Eleven paragraphs of a manifesto rendered as
+   * eleven type names. A section id the client does not recognise says nothing
+   * about the ITEMS in it: their `uadp_type` is still a type this package has a
+   * renderer for, and using it is the whole point of having one.
+   */
+  const SectionItem: Component<{ item: UadpObject }> = (p) => (
+    <Switch fallback={<FallbackItem item={p.item} />}>
+      <Match when={p.item.uadp_type === 'uadp:content_section'}>
+        <ContentSectionComponent data={p.item} config={configFor(p.item, props.config)} />
+      </Match>
+      <Match when={p.item.uadp_type === 'uadp:knowledge_panel'}>
+        <KnowledgePanelComponent data={p.item} config={configFor(p.item, props.config)} />
+      </Match>
+      <Match when={p.item.uadp_type === 'uadp:feature'}>
+        <FeatureComponent data={p.item} config={configFor(p.item, props.config)} />
+      </Match>
+      <Match when={p.item.uadp_type === 'uadp:download'}>
+        <DownloadComponent data={p.item} config={configFor(p.item, props.config)} />
+      </Match>
+      <Match when={p.item.uadp_type === 'uadp:flow_step'}>
+        <FlowStepComponent
+          data={p.item}
+          config={configFor(p.item, props.config)}
+          orientation="vertical"
+          isLast
+        />
+      </Match>
+    </Switch>
+  );
+
   /** Anything the manifest did not declare still renders, as a plain stack. */
   const Loose: Component<{ group: AstralSectionGroup }> = (p) => (
-    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
-      <For each={p.group.items}>{(item) => <FallbackItem item={item} />}</For>
+    <div style={{ display: 'flex', 'flex-direction': 'column', gap: '16px' }}>
+      <For each={p.group.items}>{(item) => <SectionItem item={item} />}</For>
     </div>
   );
 

@@ -769,6 +769,10 @@ export default {
     '{service} publica esta página solo en {language}. Astral la pedirá igualmente y puede traducirla cuando llegue.',
   'render.nav.asks_agent': 'Elegir una página se lo pide a Astral, como si escribieras tú la pregunta.',
   'render.nav.partial': '{service} no publica un mapa de sí mismo, así que esto es solo a donde apuntan los datos que envió.',
+  'render.brand.monogram_tip':
+    'Astral dibuja esta inicial a partir del propio nombre de {service}. No descarga el logotipo del editor, porque esa petición le contaría que has leído esto.',
+  'render.brand.neutralised_tip':
+    'Este servicio se llama Astral pero no publica desde el dominio de Astral, así que su nombre aparece como texto plano, sin tratamiento de logotipo.',
   'render.links.title': 'Más sobre esto',
   'render.links.aria': 'Enlaces que {service} publicó con este elemento',
   'render.links.rel.detail': 'La versión completa',
