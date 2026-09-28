@@ -89,7 +89,14 @@ function parseResults(html: string): Record<string, unknown>[] {
         url: resolvedUrl,
         snippet,
         source_domain: domain,
-        favicon_url: `https://www.google.com/s2/favicons?domain=${domain}&sz=32`,
+        // No `favicon_url`. It used to be
+        // `https://www.google.com/s2/favicons?domain=…`, which meant a single
+        // search told Google all ten domains the user was about to consider —
+        // from a result list the user had not clicked on and might never click
+        // on. The site's own `/favicon.ico` is a much smaller claim, but here
+        // it is still ten requests to ten third parties the user never chose to
+        // contact, announcing a search they only ran. `source_domain` is on the
+        // object and a letter mark drawn from it costs no request at all.
       });
     }
   }

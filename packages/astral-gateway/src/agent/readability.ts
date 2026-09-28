@@ -34,7 +34,28 @@ export interface AgenticArticle {
   source_url: string;
   source_domain: string;
   read_time_min: number;
-  favicon_url: string;
+  /**
+   * Deliberately absent.
+   *
+   * This used to be `https://www.google.com/s2/favicons?domain=…`, which made
+   * every render of every article a request to Google carrying the domain the
+   * user is reading. That is the same beacon class we removed for remote fonts
+   * and refused for a service's `logo_url` — except this one was live, and it
+   * originated HERE: the client only drew what the gateway told it to.
+   *
+   * Not replaced with the site's own `/favicon.ico` either, though that is a
+   * far smaller claim. On this path the gateway fetched the page precisely so
+   * the user's machine would not have to, and having the client then load an
+   * icon from that origin hands the site the user's IP anyway — undoing the
+   * one property the server-side fetch was for. The guess is also wrong often
+   * enough to matter: sites that declare an icon via `<link rel="icon">` serve
+   * a 404 at `/favicon.ico`, so the honest-looking option renders as broken
+   * images.
+   *
+   * `source_domain` travels, and a letter mark drawn from it needs no network
+   * at all. The field is left off the object entirely rather than sent empty,
+   * so a client can tell "no icon" from "an icon that failed to load".
+   */
   image?: string;
   fetched_via: "direct" | "browser";
 }
@@ -111,8 +132,8 @@ async function directFetch(url: string): Promise<string> {
  * machine, whose residential IP gets past bot detection the gateway cannot).
  *
  * Nothing is fetched here, so there is no destination to police — but the URL
- * is still stamped into `source_url` and the favicon URL, so it is held to the
- * same scheme and host-shape rules. Resolution deliberately is NOT checked:
+ * is still stamped into `source_url`, which the client will turn into a link,
+ * so it is held to the same scheme and host-shape rules. Resolution deliberately is NOT checked:
  * this path reaches nothing, and a name that will not resolve from the gateway
  * is no reason to refuse a page the user already has in hand.
  */
@@ -160,7 +181,6 @@ function parseArticle(
     source_url: url,
     source_domain: domain,
     read_time_min: readTime,
-    favicon_url: `https://www.google.com/s2/favicons?domain=${domain}&sz=32`,
     image: ogImage ?? undefined,
     fetched_via: fetchedVia,
   };
