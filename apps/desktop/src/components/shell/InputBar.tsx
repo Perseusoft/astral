@@ -31,6 +31,7 @@ interface GatewayProvider {
 
 import { selectionStore, setActionBarHidden } from '../../store/selection';
 import { runAgentAction } from '../../lib/agent-action';
+import { declaredHintsFrom } from '../../lib/declared-hints';
 
 const InputBar: Component = () => {
   const [value, setValue] = createSignal('');
@@ -460,7 +461,12 @@ const InputBar: Component = () => {
               svcResult.serviceId,
               svcResult.data,
               { category: categoryMap[svcResult.serviceId] || '' },
-              undefined,
+              // §17/§20 — the service's own `ai_hints.rendering`, which is what
+              // the themed region is built from. It used to be dropped here,
+              // and the whole browser path was therefore unthemed: every
+              // publisher rendered in Astral's tokens and nothing on screen
+              // said which one you were reading beyond the attribution line.
+              declaredHintsFrom(svcResult.rendering),
               asContentLanguageReport(svcResult.language),
               svcResult.publisher,
               // The service's map of itself (§18): the manifest's `navigation`

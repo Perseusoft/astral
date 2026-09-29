@@ -256,6 +256,45 @@ export function manifestI18n(manifest: Record<string, unknown> | null): unknown 
 }
 
 /**
+ * The manifest's `ai_hints.rendering` block, forwarded verbatim.
+ *
+ * This is the block that carries `theme`, and without it a service has no
+ * visual identity on this transport at all. Not a downgrade — an absence: with
+ * no declared theme the panel draws no nav bar, no lockup and no surface, so
+ * every service the browser path renders looks like every other one, and the
+ * publisher's name in the attribution header is the only thing distinguishing
+ * a bank from a social feed.
+ *
+ * ## Why `rendering` and not `ai_hints`
+ *
+ * `ai_hints` also carries `description` and `key_concepts`: prose the publisher
+ * wrote FOR A MODEL, to be read as part of a prompt. Nothing downstream of this
+ * point renders them — `FloatingPanel` reads `declaredHints.rendering.theme`
+ * and the layout heuristics read the same subtree — so forwarding the rest
+ * would put untrimmed, service-controlled text in the client's store and in the
+ * inspector's "what the service declared" panel purely because it happened to
+ * share a parent key. The narrowest thing that makes the feature work is the
+ * thing that travels, and the wire name says exactly which block it is.
+ *
+ * The cost, stated rather than hidden: the Rust transport sends the whole
+ * `ai_hints` and its panels therefore show `description` in the inspector where
+ * a gateway-served panel will not. That is a difference in what the inspector
+ * displays, not in what gets painted — and the direction of the difference is
+ * "the browser path discloses less", which is the right way round to be wrong.
+ *
+ * Same rule as navigation and i18n: unvalidated, non-empty, absent rather than
+ * null. `ThemeSchema` in the renderer is the authority on whether a theme is
+ * usable, and it refuses the block whole on one bad value; a gateway that
+ * pre-digested it here would either restate that judgement or silently disagree
+ * with it, and the disagreement would be invisible from both ends.
+ */
+export function manifestRendering(manifest: Record<string, unknown> | null): unknown {
+  const hints = manifest?.ai_hints;
+  if (!hints || typeof hints !== "object" || Array.isArray(hints)) return undefined;
+  return usableBlock((hints as Record<string, unknown>).rendering);
+}
+
+/**
  * `languages.content` — the languages this service's content EXISTS in.
  *
  * Two ways to get this wrong, pulling in opposite directions, and the rule here
@@ -302,6 +341,15 @@ export interface ServiceSurface {
   i18n?: unknown;
   content_languages?: string[];
   /**
+   * `ai_hints.rendering` — the block the service's theme lives in (§17, §20).
+   *
+   * The client reads it as `declaredHints.rendering`, which is where
+   * `FloatingPanel` looks for `theme`. Absent when the service declared no
+   * rendering hints, in which case the panel is drawn in Astral's own tokens:
+   * a correct rendering of a service that asked for nothing, not a fallback.
+   */
+  rendering?: unknown;
+  /**
    * Where the client may load this service's brand mark from (§20.3).
    *
    * A path on the GATEWAY — `/v1/mark/<key>` — and never the publisher's own
@@ -332,11 +380,13 @@ export function manifestSurface(
   const navigation = manifestNavigation(manifest);
   const i18n = manifestI18n(manifest);
   const contentLanguages = manifestContentLanguages(manifest);
+  const rendering = manifestRendering(manifest);
   const markUrl = baseUrl ? manifestMarkUrl(baseUrl, manifest) : undefined;
   return {
     ...(navigation !== undefined ? { navigation } : {}),
     ...(i18n !== undefined ? { i18n } : {}),
     ...(contentLanguages !== undefined ? { content_languages: contentLanguages } : {}),
+    ...(rendering !== undefined ? { rendering } : {}),
     ...(markUrl !== undefined ? { mark_url: markUrl } : {}),
   };
 }

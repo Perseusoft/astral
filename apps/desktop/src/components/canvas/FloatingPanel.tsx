@@ -1080,9 +1080,10 @@ const FloatingPanel: Component<Props> = (props) => {
                     onNavigate={activateDestination}
                     onShowAllNavigation={showAllDestinations}
                     // §20.3: the mark as the GATEWAY fetched it, never as the
-                    // service serves it. Absent on the Tauri path, where there
-                    // is no proxy — the lockup is then the monogram, which is a
-                    // complete rendering of a brand block and not a failure.
+                    // service serves it. Absent whenever the transport did not
+                    // get a proxy URL or the proxy refused the declared mark —
+                    // the lockup is then the monogram, which is a complete
+                    // rendering of a brand block and not a failure.
                     markSrc={props.panel.markUrl ?? null}
                   >
                     {children}

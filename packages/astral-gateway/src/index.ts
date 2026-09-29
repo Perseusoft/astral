@@ -63,7 +63,7 @@ const app = new Elysia()
   // ─── Spend/quota visibility (no auth, no quota guard — see routes/quota) ─
   .use(quotaRoutes)
 
-  // ─── Brand marks the gateway already fetched (no auth — see routes/mark) ─
+  // ─── Brand marks: resolve one (signed), then serve it (open) — see routes/mark ─
   .use(markRoutes)
 
   // ─── Health check ─────────────────────────────────────────────────────
@@ -94,7 +94,8 @@ console.log(`
   ║  Stream:  POST /v1/chat/stream               ║
   ║  LLM:     POST /v1/llm                       ║
   ║  Quota:   GET  /v1/quota                     ║
-  ║  Mark:    GET  /v1/mark/:key                 ║
+  ║  Mark:    POST /v1/mark/resolve              ║
+  ║           GET  /v1/mark/:key                 ║
   ║  Health:  GET  /health                       ║
   ║                                              ║
   ║  Deploy:  astral-gateway.perseusoft.tech      ║

@@ -102,6 +102,12 @@ function settleMeter(meter: RequestMeter): void {
  *                                        HTML; no LLM provider is involved, and
  *                                        it fires alongside an already-metered
  *                                        call whenever an article is opened.
+ *   - /v1/mark/resolve                — a POST that fetches one small image and
+ *                                        reaches no provider. Metering it would
+ *                                        answer "a logo" with 402 and tell the
+ *                                        user their free allowance is gone; it
+ *                                        is bounded by the per-IP rate limit,
+ *                                        which is the control that fits.
  */
 const EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/health",
@@ -110,6 +116,7 @@ const EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/llm/providers",
   "/v1/tts/voices",
   "/v1/agent/readability",
+  "/v1/mark/resolve",
 ]);
 
 function isMeteredRequest(request: Request): boolean {
