@@ -303,12 +303,30 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * `302 Location: http://169.254.169.254/` is the whole attack, and it costs one
  * header to write.
  */
+export interface SafeFetchOptions {
+  /**
+   * Refuse any hop that leaves this origin.
+   *
+   * For the callers whose whole premise is "this resource belongs to that
+   * service": a brand mark is declared as a path on the publisher's own origin
+   * (§20.3), so a `302` pointing anywhere else is not a redirect to follow, it
+   * is a different publisher's bytes arriving under this one's name. The
+   * address policy above still applies to every hop; this narrows it further
+   * for callers that can say where they expect to land.
+   */
+  pinOrigin?: string;
+}
+
 export async function safeFetch(
   rawUrl: string,
   init: RequestInit = {},
-  maxRedirects = MAX_REDIRECTS
+  maxRedirects = MAX_REDIRECTS,
+  opts: SafeFetchOptions = {}
 ): Promise<Response> {
   let current = await assertPublicHttpUrl(rawUrl);
+  if (opts.pinOrigin && current.origin !== opts.pinOrigin) {
+    throw new BlockedUrlError(`Refusing cross-origin URL: ${current.origin}`);
+  }
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const res = await fetch(current, { ...init, redirect: "manual" });
@@ -327,6 +345,9 @@ export async function safeFetch(
       throw new BlockedUrlError("Redirect to an unparseable location");
     }
     current = await assertPublicHttpUrl(next);
+    if (opts.pinOrigin && current.origin !== opts.pinOrigin) {
+      throw new BlockedUrlError(`Refusing redirect to another origin: ${current.origin}`);
+    }
   }
 
   throw new BlockedUrlError(`Too many redirects (> ${maxRedirects})`);
@@ -341,13 +362,25 @@ export async function safeFetch(
  * caller never agreed to.
  */
 export async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readCappedBytes(res, maxBytes));
+}
+
+/**
+ * The same running cap, for a body that is not text.
+ *
+ * An image is bytes, and decoding one as UTF-8 to measure it would both corrupt
+ * it and multiply its size. Same contract as `readCapped`: the declared length
+ * is refused up front when it is already over, the stream is cut the moment the
+ * running total passes, and the connection is dropped rather than drained.
+ */
+export async function readCappedBytes(res: Response, maxBytes: number): Promise<Uint8Array> {
   const declared = parseInt(res.headers.get("content-length") ?? "0", 10);
   if (Number.isFinite(declared) && declared > maxBytes) {
-    throw new Error(`Too large: ${(declared / 1024 / 1024).toFixed(1)} MB`);
+    throw new Error(`Too large: ${declared} bytes`);
   }
 
   const reader = res.body?.getReader();
-  if (!reader) return "";
+  if (!reader) return new Uint8Array(0);
 
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -357,7 +390,7 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        throw new Error(`Too large: over ${(maxBytes / 1024 / 1024).toFixed(0)} MB`);
+        throw new Error(`Too large: over ${maxBytes} bytes`);
       }
       chunks.push(value);
     }
@@ -372,5 +405,5 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
     joined.set(c, offset);
     offset += c.byteLength;
   }
-  return new TextDecoder().decode(joined);
+  return joined;
 }

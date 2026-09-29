@@ -77,6 +77,16 @@ export interface ServiceThemedRegionProps {
   /** The user's base type size in px. The service only picks the ratio. */
   baseFontPx?: number;
   /**
+   * A brand mark a mark proxy has already fetched (§20.3) — a URL belonging to
+   * whoever read the manifest, never one belonging to the service.
+   *
+   * The region hands it to the resolver, which refuses anything that is not
+   * http(s) and withholds it entirely without an attribution proof, exactly as
+   * it withholds the wordmark and the halo. Omit it and the lockup is the
+   * monogram, which is a complete rendering.
+   */
+  markSrc?: string | null;
+  /**
    * Set false to suppress the header. This is not an override: with no header
    * there is no proof, so the region renders the service's colours, type and
    * motion on *Astral's* background. Turning attribution off costs the service
@@ -96,6 +106,15 @@ export interface ServiceThemedRegionProps {
   menu?: ServiceMenu;
   /** What a destination in the themed bar does. Must compose a question, never fetch. */
   onNavigate?: (destination: NavDestination) => void;
+  /**
+   * Open Astral's own list of every destination, from the end of the themed bar.
+   *
+   * A bar is one row and a service can publish more places than fit in one; the
+   * button that admits it is Astral's, in Astral's tokens, because the way out
+   * of a publisher's menu must not be paintable by that publisher. Without this
+   * the bar simply scrolls and says nothing about the rest.
+   */
+  onShowAllNavigation?: () => void;
   class?: string;
   children?: JSX.Element;
 }
@@ -157,6 +176,7 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
       chromeBackground: themeBackground(),
       density: props.density,
       baseFontPx: props.baseFontPx,
+      markSrc: props.markSrc ?? null,
     }),
   );
 
@@ -281,6 +301,7 @@ export const ServiceThemedRegion: Component<ServiceThemedRegionProps> = (props) 
               menu={nav().menu}
               serviceName={themedBy() || rt('render.attribution.unknown')}
               onActivate={nav().onNavigate}
+              {...(props.onShowAllNavigation ? { onShowAll: props.onShowAllNavigation } : {})}
             />
           )}
         </Show>

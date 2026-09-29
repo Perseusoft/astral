@@ -114,6 +114,16 @@ export interface ServiceResult {
   navigation?: unknown;
   i18n?: unknown;
   content_languages?: string[];
+  /**
+   * Where the client may load this service's brand mark from (§20.3).
+   *
+   * A path on the gateway, never the publisher's own URL: the bytes were
+   * fetched once, by us, alongside the manifest, so a reader who loads it tells
+   * the publisher nothing. Absent when nothing was declared or the proxy
+   * refused what was — including every SVG until a rasteriser lands — and the
+   * client then draws the monogram, which is a complete lockup.
+   */
+  mark_url?: string;
 }
 
 /** Resolve the UADP bearer token. Fails closed in production when unset. */
@@ -366,7 +376,7 @@ export async function executeToolCall(
   // nothing to do with it. The menu is the same argument: which pages a service
   // has does not depend on what language the reader asked for.
   const publisher = manifestPublisher(manifest);
-  const surface: ServiceSurface = manifestSurface(manifest);
+  const surface: ServiceSurface = manifestSurface(manifest, base);
 
   const negotiate = async (payload: FetchedPayload): Promise<ServiceResult> => {
     const language = await negotiateResponse({

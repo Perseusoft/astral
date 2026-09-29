@@ -332,6 +332,25 @@ const CSS = `
   text-align: center;
 }
 
+/* Narrow: the lockup is an identity, not a splash screen.
+   At 56px of mark plus a 26px wordmark plus its padding the block is ~127px
+   tall, and it is drawn once per panel — on a 320px phone panel that is most
+   of what the reader can see before a single sentence of content. Everything
+   scales down together; the halo follows, because it is sized from
+   \`--uadp-t-mark-size\` and never from a number of its own.
+
+   20px at the display weight is still large text by WCAG's bold threshold
+   (19px), so a declared gradient survives the shrink. \`ink-treatment.ts\`
+   measures each element rather than trusting that sentence, which is what
+   keeps this comment from being the only thing standing between a 3:1 ramp and
+   a caption. */
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-lockup {
+  --uadp-t-mark-size: 40px;
+  gap: 6px;
+  padding: 12px 0 10px;
+}
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-wordmark { font-size: 20px; }
+
 /* --- The service's own menu bar (§18, rendered as page content) -----------
    A site's navigation is part of how the page presents itself, so it is drawn
    here in the service's palette and type. It is deliberately NOT full-bleed:
@@ -343,42 +362,67 @@ const CSS = `
 .uadp-theme-region .uadp-t-navbar {
   display: flex;
   align-items: center;
-  gap: var(--uadp-t-gap);
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
   box-sizing: border-box;
   /* Inset on all four sides: a themed bar must never reach the panel edge,
      which is where Astral's chrome lives. */
   margin: var(--uadp-t-pad);
-  padding: calc(var(--uadp-t-pad) * 0.6) var(--uadp-t-pad);
+  /* The bar's own rhythm, not the service's. \`--uadp-t-gap\` is the spacing a
+     service asked for between CONTENT, and at \`airy\` it put 13px between chips
+     that were already too wide — a menu so sparse it read as four unrelated
+     words. The inset stays the service's; the packing inside a control strip
+     is the client's. The vertical inset is small because the scroller inside
+     carries its own — see the padding on the list. */
+  padding: 2px 8px;
   background: var(--uadp-t-surface-raised);
   border: var(--uadp-t-border-width) solid var(--uadp-t-border);
   border-radius: var(--uadp-t-radius);
   min-width: 0;
 }
-.uadp-theme-region .uadp-t-navbar-brand {
-  font-family: var(--uadp-t-font-display);
-  font-weight: var(--uadp-t-weight-display);
-  font-size: var(--font-small);
-  letter-spacing: var(--uadp-t-tracking-display);
-  color: var(--uadp-t-ink);
-  white-space: nowrap;
+/* The scroller, and the one thing that says it scrolls.
+   A row that runs past the edge of its bar with no sign of it is a menu that
+   hides most of itself; the fade is the sign, and it is painted in the bar's
+   own fill so it reads as the row continuing rather than as a border. */
+.uadp-theme-region .uadp-t-navbar-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.uadp-theme-region .uadp-t-navbar[data-uadp-scrollable='true'] .uadp-t-navbar-scroll::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 32px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--uadp-t-surface-raised));
 }
 /* One row, scrolled sideways — a bar, not a table of contents.
    Wrapping is the obvious choice and it is the wrong one: eleven destinations
    with the service's own (long) titles wrap into nine rows, which is a page of
    menu above the first sentence of the page. A site's nav bar is one row and
-   behaves like one here too. Nothing is dropped, and the complete list is
-   always one press away in Astral's own menu, where it is a vertical list and
-   a screen reader gets all of it at once. */
+   behaves like one here too. Nothing is dropped: the fade says the row goes
+   on, and the button at the end of the bar opens Astral's own vertical list of
+   all of them, where a screen reader gets the whole map at once. */
 .uadp-theme-region .uadp-t-navbar-list {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
-  gap: 2px var(--uadp-t-gap);
+  scroll-snap-type: x proximity;
+  gap: 6px;
   margin: 0;
-  padding: 0;
+  /* Room for a focus ring. A scroller clips at its own box, and with the chips
+     flush against it the 2px outline at 2px offset was sliced top and bottom —
+     a keyboard user could see the sides of the ring and nothing else. The bar's
+     own vertical padding was reduced by the same amount, so the strip is the
+     height it always was. */
+  padding: 4px 0;
   min-width: 0;
   max-width: 100%;
 }
@@ -390,44 +434,119 @@ const CSS = `
   flex: 0 0 auto;
   list-style: none;
   min-width: 0;
+  max-width: 100%;
+  scroll-snap-align: start;
 }
+/* A destination is a control, so it is shaped like one: a hit area, a fill, a
+   hairline, a radius, and states for hover, focus and press. All of it from
+   the service's own measured tokens — a chip that only existed as a tint would
+   disappear on the first palette that put its accent near its surface. */
 .uadp-theme-region .uadp-t-navlink {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
-  background: transparent;
-  border: none;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 5px 12px;
+  background: var(--uadp-t-surface);
+  border: var(--uadp-t-border-width) solid var(--uadp-t-border);
   border-radius: var(--uadp-t-radius-sm);
   font: inherit;
   font-size: var(--font-small);
   font-weight: var(--uadp-t-weight-body-small);
-  color: var(--uadp-t-ink-muted);
-  cursor: pointer;
-  /* A bar, not a list. Node labels are the service's own words and some of
-     them are a full sentence ("Astral vs Chrome: Why an Agentic Browser Beats
-     a Traditional One"); at full length eleven of those stack into a column
-     that is no longer recognisable as a menu bar. The label is clipped, never
-     rewritten, and the whole of it is in the tooltip and the accessible name. */
-  max-width: min(100%, 24ch);
+  color: var(--uadp-t-ink);
+  /* As wide as its own words, and never wider than the bar it lives in. The
+     cap used to be 24ch, which clipped "El manifiesto de la web agéntica"
+     mid-word while three quarters of a 1250px bar sat empty. A label is cut
+     only when it genuinely does not fit; the whole of it is always in the
+     tooltip and in the accessible name. */
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.uadp-theme-region .uadp-t-navlink-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.uadp-theme-region .uadp-t-navlink:hover { color: var(--uadp-t-ink); background: var(--uadp-t-accent-soft); }
+.uadp-theme-region button.uadp-t-navlink { cursor: pointer; }
+.uadp-theme-region button.uadp-t-navlink:hover {
+  color: var(--uadp-t-ink);
+  background: var(--uadp-t-accent-soft);
+  border-color: var(--uadp-t-accent-text);
+}
 .uadp-theme-region .uadp-t-navlink[aria-current='page'] {
   color: var(--uadp-t-accent-text);
+  background: var(--uadp-t-accent-soft);
+  border-color: var(--uadp-t-accent);
   font-weight: var(--uadp-t-weight-display);
-  box-shadow: inset 0 -2px 0 var(--uadp-t-accent);
+  cursor: default;
 }
-.uadp-theme-region .uadp-t-navlink-mark {
-  font-size: 9px;
-  padding: 1px 5px;
+/* Astral's end of the bar: the language claim the publisher must not be able
+   to restate, and the way into Astral's own list of everything. Both wear
+   \`.astral-chrome\`, so they carry Astral's tokens and Astral's surface inside
+   the service's strip. */
+.uadp-theme-region .uadp-t-navbar-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  /* A hairline between the publisher's row and Astral's two controls. Small,
+     but it is the line the whole bar depends on: everything left of it is the
+     service's words, everything right of it is the client's claim. */
+  padding-left: 8px;
+  border-left: var(--uadp-t-border-width) solid var(--uadp-t-border-strong);
+}
+.uadp-theme-region .uadp-t-navbar-mark {
+  font-size: 9.5px;
+  line-height: 1.5;
+  padding: 2px 6px;
   border-radius: 999px;
-  border: 1px solid var(--uadp-t-border);
-  color: var(--uadp-t-ink-faint);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
+.uadp-theme-region .uadp-t-navbar .uadp-t-navbar-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.uadp-theme-region .uadp-t-navbar .uadp-t-navbar-all:hover { color: var(--text-primary); }
+
+/* Narrow: the end block is not worth a third of a 300px row, so the bar
+   becomes two rows — the service's destinations, then Astral's two controls.
+   And a panel this size is a panel being read on a phone, where 32px is a
+   target you miss. */
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar { flex-wrap: wrap; }
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar-scroll { flex: 1 1 100%; }
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar-end {
+  flex: 1 1 100%;
+  justify-content: space-between;
+  padding-left: 0;
+  border-left: none;
+}
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navlink {
+  min-height: 44px;
+  /* Never the whole row. A single chip that fills a 300px bar leaves nothing
+     to suggest the row continues; at 78% the next destination always peeks out
+     from under the fade, which is the cheapest honest scroll affordance there
+     is. */
+  max-width: 78%;
+}
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar .uadp-t-navbar-all { min-height: 36px; }
 
 /* --- Ambient motion (§20.4) ----------------------------------------------
    Continuous motion, which makes it the most hostile case for a reader who

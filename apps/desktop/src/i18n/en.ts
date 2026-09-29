@@ -782,6 +782,13 @@ export default {
   'render.nav.only_in': 'Only in {language}',
   'render.nav.only_in_tip':
     '{service} publishes this page in {language} only. Astral will still ask for it, and can translate it once it arrives.',
+  // Said once for the whole bar when every destination is in the same language
+  // the reader does not read. Thirteen copies of the same mark is not thirteen
+  // warnings, it is a pattern the eye stops resolving.
+  'render.nav.only_in_all_tip':
+    '{service} publishes every page in this bar in {language} only. Astral will still ask for them, and can translate a page once it arrives.',
+  'render.nav.all': 'All {count}',
+  'render.nav.all_tip': 'Open Astral’s list of all {count} places {service} publishes',
   'render.nav.asks_agent': 'Choosing a page asks Astral for it, as if you had typed the question yourself.',
   'render.nav.partial': '{service} publishes no map of itself, so this is only what the data it sent points at.',
   // The lockup a service's `theme.brand` asks for. Astral draws the letter

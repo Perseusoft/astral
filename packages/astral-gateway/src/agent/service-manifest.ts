@@ -24,6 +24,7 @@
  * call, and must not be written off for ten minutes either.
  */
 import { LanguagesSchema } from "@astral/uadp-core";
+import { cachedMarkResolution, resolveServiceMark } from "./mark-proxy.js";
 
 const TTL_MS = 10 * 60_000;
 const FAILURE_TTL_MS = 60_000;
@@ -97,7 +98,41 @@ export async function serviceManifest(
   }
 
   cache.set(root, { manifest, expires: Date.now() + (manifest ? TTL_MS : FAILURE_TTL_MS) });
+
+  // The brand mark rides on THIS fetch, and only on this one (§20.3).
+  //
+  // Not a detail of scheduling: the whole reason a client may not resolve
+  // `brand.mark.path` itself is that the request would be attributable to the
+  // reader, on every render. Fetching it here — on the same cache miss, from
+  // the same party, at the same moment as the manifest — means the mark
+  // discloses nothing the manifest fetch had not already disclosed. It has its
+  // own day-long cache inside, so a ten-minute manifest TTL does not turn into
+  // 144 logo fetches a day, and it never throws: a logo is decoration and no
+  // panel should fail over one.
+  if (manifest) await resolveServiceMark(root, manifest);
+
   return manifest;
+}
+
+/**
+ * Where a client may load this service's mark from, if anywhere.
+ *
+ * A path on Astral's own gateway, not on the publisher's origin — that is the
+ * point. It is the same for every reader, it carries nothing about the device
+ * that asks, and the bytes behind it were fetched once, by us, when we read the
+ * manifest. `undefined` when the service declared no mark or the proxy refused
+ * it, in which case the client draws its monogram, which §20.3 calls a complete
+ * lockup rather than an error state.
+ *
+ * Pure: it reads the proxy's cache, it never fetches. A caller that has not
+ * read the manifest yet gets `undefined`, which is correct — a mark for a
+ * service nobody asked about has no business existing.
+ */
+export function manifestMarkUrl(
+  baseUrl: string,
+  manifest: Record<string, unknown> | null
+): string | undefined {
+  return cachedMarkResolution(baseUrl, manifest).url;
 }
 
 /**
@@ -124,10 +159,28 @@ export async function serviceManifest(
  * id, the hostname we happened to fetch from — would hand every anonymous
  * service the attribution it did not publish, and with it the right to paint.
  *
- * `logo_url` is dropped rather than forwarded. The client never renders it (a
- * service-controlled URL fetched on every panel is the same beacon the font
- * policy exists to prevent), so passing it on would only put a live URL from
- * untrusted data into a response body that has no use for it.
+ * `logo_url` is dropped rather than forwarded, and stays dropped now that a
+ * mark proxy exists. The proxy is not a general image fetcher that `logo_url`
+ * could ride on; it is the enforcement of one narrow declaration, and three
+ * things separate them:
+ *
+ *   - **`mark.path` names an origin; `logo_url` does not.** A path is resolved
+ *     against the manifest's own `base_url` and pinned to it. `logo_url` is a
+ *     free URL, so proxying it would mean the gateway fetching arbitrary remote
+ *     origins on a publisher's say-so — a capability with the gateway's network
+ *     position behind it, which is exactly what `url-guard` exists to refuse.
+ *   - **`mark` has a floor and `logo_url` has none.** Shape, size, pixel edge,
+ *     content type, one mark per service: all of it schema. There is nothing to
+ *     validate a `logo_url` against, so anything forwarded through it would
+ *     arrive at the client unmeasured.
+ *   - **The client has one mark slot and `brand.mark` fills it.** A second
+ *     source would be a second door into it, and the one that mattered would be
+ *     the unvalidated one. §20.9 lists `logo_url` among the things deliberately
+ *     outside the vocabulary; a gateway that quietly re-admitted it would be
+ *     overruling the spec in the layer furthest from anyone reading it.
+ *
+ * Where a logo belongs in the chrome is also settled and it is nowhere: the
+ * attribution header is text and stays text (§20.5).
  */
 export function manifestPublisher(manifest: Record<string, unknown> | null): unknown {
   const provider = manifest?.provider;
@@ -248,16 +301,42 @@ export interface ServiceSurface {
   navigation?: unknown;
   i18n?: unknown;
   content_languages?: string[];
+  /**
+   * Where the client may load this service's brand mark from (§20.3).
+   *
+   * A path on the GATEWAY — `/v1/mark/<key>` — and never the publisher's own
+   * URL. That distinction is the whole feature: `logo_url` was dropped because
+   * a service-controlled image URL fetched at render time reports the reader to
+   * the publisher every time a panel paints. This one points at bytes we
+   * already hold, it is identical for every reader, and loading it tells the
+   * publisher nothing because the publisher is not involved.
+   *
+   * Absent when the service declared no mark or the proxy refused it — today
+   * that includes every SVG, which is every mark the reference service
+   * publishes. The client then draws the monogram.
+   */
+  mark_url?: string;
 }
 
-/** Build the surface from an already-read manifest, omitting what is absent. */
-export function manifestSurface(manifest: Record<string, unknown> | null): ServiceSurface {
+/**
+ * Build the surface from an already-read manifest, omitting what is absent.
+ *
+ * `baseUrl` is only used to find the mark the proxy stored for this service. It
+ * is optional so the existing callers and tests that have no base URL keep
+ * working and simply get no mark.
+ */
+export function manifestSurface(
+  manifest: Record<string, unknown> | null,
+  baseUrl?: string
+): ServiceSurface {
   const navigation = manifestNavigation(manifest);
   const i18n = manifestI18n(manifest);
   const contentLanguages = manifestContentLanguages(manifest);
+  const markUrl = baseUrl ? manifestMarkUrl(baseUrl, manifest) : undefined;
   return {
     ...(navigation !== undefined ? { navigation } : {}),
     ...(i18n !== undefined ? { i18n } : {}),
     ...(contentLanguages !== undefined ? { content_languages: contentLanguages } : {}),
+    ...(markUrl !== undefined ? { mark_url: markUrl } : {}),
   };
 }

@@ -227,6 +227,18 @@ const FloatingPanel: Component<Props> = (props) => {
   };
 
   /**
+   * The way out of the page's own bar and into Astral's list of everything.
+   *
+   * The themed bar is one scrolling row and a service can publish more places
+   * than fit in one; this is what the button at the end of it does. It opens
+   * the strip that is already here — the same `ServiceMenu`, drawn vertically
+   * in Astral's tokens — rather than a second list that could drift from it.
+   */
+  const showAllDestinations = (): void => {
+    setNavOpen(true);
+  };
+
+  /**
    * A single object's own links, shown only when the panel IS one object.
    *
    * In a feed the same `related` pair repeats under every card; the
@@ -1066,6 +1078,12 @@ const FloatingPanel: Component<Props> = (props) => {
                     showAttribution={attributable()}
                     menu={pageMenu()}
                     onNavigate={activateDestination}
+                    onShowAllNavigation={showAllDestinations}
+                    // §20.3: the mark as the GATEWAY fetched it, never as the
+                    // service serves it. Absent on the Tauri path, where there
+                    // is no proxy — the lockup is then the monogram, which is a
+                    // complete rendering of a brand block and not a failure.
+                    markSrc={props.panel.markUrl ?? null}
                   >
                     {children}
                   </ServiceThemedRegion>

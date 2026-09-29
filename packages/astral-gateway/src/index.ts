@@ -5,6 +5,7 @@ import { chatRoutes } from "./routes/chat.js";
 import { llmRoutes } from "./routes/llm.js";
 import { ttsRoutes } from "./routes/tts.js";
 import { quotaRoutes } from "./routes/quota.js";
+import { markRoutes } from "./routes/mark.js";
 import { getMeteringStore } from "./metering/meter.js";
 
 const app = new Elysia()
@@ -62,6 +63,9 @@ const app = new Elysia()
   // ─── Spend/quota visibility (no auth, no quota guard — see routes/quota) ─
   .use(quotaRoutes)
 
+  // ─── Brand marks the gateway already fetched (no auth — see routes/mark) ─
+  .use(markRoutes)
+
   // ─── Health check ─────────────────────────────────────────────────────
   .get("/health", () => ({
     status: "ok",
@@ -90,6 +94,7 @@ console.log(`
   ║  Stream:  POST /v1/chat/stream               ║
   ║  LLM:     POST /v1/llm                       ║
   ║  Quota:   GET  /v1/quota                     ║
+  ║  Mark:    GET  /v1/mark/:key                 ║
   ║  Health:  GET  /health                       ║
   ║                                              ║
   ║  Deploy:  astral-gateway.perseusoft.tech      ║

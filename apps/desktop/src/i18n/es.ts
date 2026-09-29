@@ -767,6 +767,10 @@ export default {
   'render.nav.only_in': 'Solo en {language}',
   'render.nav.only_in_tip':
     '{service} publica esta página solo en {language}. Astral la pedirá igualmente y puede traducirla cuando llegue.',
+  'render.nav.only_in_all_tip':
+    '{service} publica todas las páginas de esta barra solo en {language}. Astral las pedirá igualmente y puede traducir una página cuando llegue.',
+  'render.nav.all': 'Las {count}',
+  'render.nav.all_tip': 'Abrir la lista de Astral con los {count} sitios que publica {service}',
   'render.nav.asks_agent': 'Elegir una página se lo pide a Astral, como si escribieras tú la pregunta.',
   'render.nav.partial': '{service} no publica un mapa de sí mismo, así que esto es solo a donde apuntan los datos que envió.',
   'render.brand.monogram_tip':
