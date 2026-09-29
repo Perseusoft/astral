@@ -6,6 +6,7 @@ import ChatInput from './ChatInput';
 import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { asContentLanguageReport } from '../../lib/content-language';
+import { serviceMapFrom } from '../../lib/service-map';
 
 const ChatContainer: Component = () => {
   const [streaming, setStreaming] = createSignal(false);
@@ -58,8 +59,8 @@ const ChatContainer: Component = () => {
               undefined,
               asContentLanguageReport(result.language),
               result.publisher,
-              // §18 — see the note at the same call in ChatPanel.
-              { navigation: result.navigation, i18n: result.i18n, contentLanguages: result.content_languages },
+              // §18/§20.3 — see the note at the same call in ChatPanel.
+              serviceMapFrom(result),
             );
           }
         }
