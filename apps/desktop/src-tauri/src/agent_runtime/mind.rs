@@ -102,6 +102,58 @@ struct UadpSearch {
     preview_fields: Option<UadpPreviewFields>,
 }
 
+/// A brand mark a manifest declares (§20.3), as declared — a path on the
+/// service's own origin and the `hints_version` it belongs to.
+///
+/// Nothing in Rust ever fetches `path`. It exists to be handed to the gateway,
+/// which fetches the mark on the same occasion it reads a manifest and serves
+/// the bytes back from its own origin. A client that resolved this path itself
+/// would report to the publisher that *this* device rendered *their* content,
+/// on every paint — the objection that keeps remote fonts out of the renderer
+/// and that removed `provider.logo_url` from the wire.
+///
+/// `hints_version` is the manifest's version (§2.3), read from `versioning`
+/// and falling back to `ai_hints`, exactly as `mark-proxy.ts` reads it. It is
+/// the cache key: a publisher who ships a new logo ships it under a new
+/// version, and that is what makes Astral ask again.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct DeclaredMark {
+    path: String,
+    hints_version: String,
+}
+
+/// What the gateway said about one service's mark, for one `hints_version`.
+///
+/// `url` is `None` for every outcome that is not a URL — the gateway refused
+/// the mark, answered something unusable, or could not be reached. All three
+/// are cached, and the reason is the turn path: this lookup sits in front of
+/// the user's reply, so "ask again next turn" would mean paying the timeout on
+/// every turn for as long as the gateway is unreachable, which is precisely
+/// when the user can least afford it. The cost is stated rather than hidden: a
+/// mark lost to an outage or a slow first fetch stays lost until the
+/// manifest's version moves or the app is restarted. What the user sees is the
+/// monogram — a complete lockup, not an error state.
+#[derive(Debug, Clone)]
+struct ResolvedMark {
+    hints_version: String,
+    url: Option<String>,
+}
+
+/// What `POST /v1/mark/resolve` answers: a URL, or a reason it refused.
+///
+/// Both fields are optional because exactly one of them arrives, and a body
+/// carrying neither is possible from a gateway older than this contract. Both
+/// absent is read as "no mark", which is the safe reading — the client draws
+/// its monogram.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+struct MarkResolveResponse {
+    #[serde(default)]
+    mark_url: Option<String>,
+    #[serde(default)]
+    refused: Option<String>,
+}
+
 /// A registered UADP service — discovered from `/.well-known/uadp.json`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct UadpServiceEntry {
@@ -187,6 +239,24 @@ struct UadpServiceEntry {
     /// Crosses IPC as `i18n`, absent when the manifest carries no overlay.
     #[serde(default)]
     i18n: Option<serde_json::Value>,
+    /// The brand mark the manifest declares (§20.3), *as declared*: a path on
+    /// the publisher's origin, never a URL this process will request.
+    ///
+    /// Only the shape is judged here — a string, of a plausible length. Whether
+    /// the path is same-origin, extensioned and climb-free, and whether what it
+    /// serves is an image Astral will show, is the gateway's call and only the
+    /// gateway's: it is the half that fetches, and it re-checks the path against
+    /// §20.3 before it does. A second copy of those rules in Rust would be free
+    /// to drift from the first, and the half that drifts refuses logos the spec
+    /// allows.
+    ///
+    /// `None` means the manifest declared no mark, and that is the one case
+    /// where no question is asked of the gateway at all.
+    ///
+    /// `serde(default)` for the same reason as `publisher`: a registry
+    /// persisted before this field existed must still load.
+    #[serde(default)]
+    mark: Option<DeclaredMark>,
     // ── UADP v2.1 autodiscovery fields ──
     /// Content categories available (e.g. ["tech", "sports", "science"])
     content_taxonomy: Vec<String>,
@@ -450,6 +520,26 @@ pub struct AstralMind {
     history: Arc<RwLock<Vec<String>>>,
     /// BYOK client — reads the OpenRouter key from the OS keychain at call time.
     llm: LlmClient,
+    /// What the gateway has already said about each service's brand mark,
+    /// keyed by service id and held beside the registry that keyed it — the
+    /// manifest is what declares a mark, so the answer lives with the manifest.
+    ///
+    /// In memory for the run and never written to disk, unlike the registry.
+    /// The URL the gateway hands back points at bytes it is holding under a
+    /// day-long cache; persisting it across launches would let Astral keep
+    /// offering a client a key the gateway has since forgotten, and a 404 in an
+    /// `<img>` is a worse rendering than the monogram it would have drawn.
+    marks: Arc<RwLock<HashMap<String, ResolvedMark>>>,
+    /// Test-only gateway address.
+    ///
+    /// `ASTRAL_GATEWAY_URL` is the single source of truth in production, and it
+    /// stays that way — but it is process-wide, and a test that sets it races
+    /// every other test in the binary, including the ones that assert what
+    /// happens when it is *unset*. A lost race there would send a unit test at
+    /// the real production gateway. So the tests address a loopback stub
+    /// through this field instead, and nothing outside `cfg(test)` can set it.
+    #[cfg(test)]
+    gateway_override: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -477,6 +567,9 @@ impl AstralMind {
             model_override: Arc::new(RwLock::new(None)),
             history: Arc::new(RwLock::new(Vec::new())),
             llm: LlmClient::default(),
+            marks: Arc::new(RwLock::new(HashMap::new())),
+            #[cfg(test)]
+            gateway_override: None,
         }
     }
 
@@ -718,6 +811,10 @@ impl AstralMind {
         let navigation = Self::manifest_block(manifest, "navigation");
         let i18n = Self::manifest_block(manifest, "i18n");
 
+        // The brand mark, as declared (§20.3). Nothing is fetched here — see
+        // `manifest_mark`.
+        let mark = Self::manifest_mark(manifest);
+
         // Build hints
         let ai_hints = manifest.get("ai_hints").cloned().unwrap_or_default();
         let hints = serde_json::json!({
@@ -868,6 +965,7 @@ impl AstralMind {
             publisher,
             navigation,
             i18n,
+            mark,
             keywords,
             source,
             search,
@@ -1398,19 +1496,62 @@ impl AstralMind {
         }
     }
 
+    /// The mark a manifest declares at `ai_hints.rendering.theme.brand.mark`,
+    /// paired with the `hints_version` it belongs to (§20.3, §2.3).
+    ///
+    /// Reading only, and deliberately shallow: a string at that path, between
+    /// a plausible minimum and maximum length, is enough to ask the gateway a
+    /// question. Everything else about the value — same-origin, no query, no
+    /// climb, an extension Astral will serve — is checked by the half that
+    /// actually dereferences it, and checking it twice is how the two halves
+    /// start disagreeing about which logos exist.
+    ///
+    /// The version falls back the same way `mark-proxy.ts` falls back
+    /// (`versioning` first, then `ai_hints`) and collapses to `"0"` when a
+    /// manifest declares none, so a service that never versions its hints still
+    /// gets exactly one resolution rather than one per turn.
+    fn manifest_mark(manifest: &serde_json::Value) -> Option<DeclaredMark> {
+        let path = manifest
+            .get("ai_hints")?
+            .get("rendering")?
+            .get("theme")?
+            .get("brand")?
+            .get("mark")?
+            .get("path")?
+            .as_str()?;
+        if path.len() < 6 || path.len() > 512 {
+            return None;
+        }
+
+        let hints_version = manifest
+            .get("versioning")
+            .and_then(|block| block.get("hints_version"))
+            .or_else(|| manifest.get("ai_hints").and_then(|block| block.get("hints_version")))
+            .and_then(|value| value.as_str())
+            .map_or_else(|| "0".to_string(), |v| Self::truncate_chars(v, 64).to_string());
+
+        Some(DeclaredMark { path: path.to_string(), hints_version })
+    }
+
     /// One entry of the `agent:action_result` event: what the frontend reads to
     /// open a panel for a service.
     ///
-    /// `publisher`, `navigation`, `i18n` and `content_languages` are present
-    /// only when the manifest published them. Emitting any of them as `null`,
-    /// `{}` or a stand-in would let the renderer believe it has something to
-    /// show — an attribution, a map, a translation — so what was never
-    /// published means no key at all rather than an empty one.
+    /// `publisher`, `navigation`, `i18n`, `content_languages` and `mark_url`
+    /// are present only when the manifest published them. Emitting any of them
+    /// as `null`, `{}` or a stand-in would let the renderer believe it has
+    /// something to show — an attribution, a map, a translation, a logo — so
+    /// what was never published means no key at all rather than an empty one.
+    ///
+    /// `mark_url` is passed in rather than read off `svc` because it is not
+    /// the manifest's to give: the manifest declares a path on the publisher's
+    /// origin, and what reaches the client is a URL the *gateway* resolved from
+    /// it. See [`Self::mark_url`].
     fn action_result_payload(
         svc: &UadpServiceEntry,
         data: &serde_json::Value,
         success: bool,
         outcome: &LanguageOutcome,
+        mark_url: Option<&str>,
     ) -> serde_json::Value {
         let mut payload = serde_json::json!({
             "action": svc.id,
@@ -1466,6 +1607,19 @@ impl AstralMind {
         // which is the only other honest source (see `contentLanguagesFromReport`).
         if !svc.languages.is_empty() {
             payload["content_languages"] = serde_json::json!(svc.languages);
+        }
+        // §20.3 — where the client may load this service's logo from, under
+        // the same key the gateway's own transport uses for it. It is always a
+        // URL on the gateway, never on the publisher: the client is forbidden
+        // from resolving `brand.mark.path` itself, and the whole point of this
+        // key is that it never has to.
+        //
+        // Absent when the manifest declared no mark, when the gateway refused
+        // it, and when the gateway could not be asked. The client reads all
+        // three the same way and draws the monogram, which is a finished
+        // lockup — so there is nothing here worth sending a `null` to explain.
+        if let Some(mark_url) = mark_url {
+            payload["mark_url"] = serde_json::json!(mark_url);
         }
         payload
     }
@@ -1896,6 +2050,18 @@ impl AstralMind {
             })
             .collect();
 
+        // The services about to get a panel. Their brand marks are resolved
+        // together, once, before any of them is emitted: only these services
+        // will be drawn, so asking about any other would be a request the user
+        // never sees the point of. Cached per version, so this costs nothing on
+        // every turn but the first.
+        let emitting: Vec<&UadpServiceEntry> = results
+            .iter()
+            .filter(|(_, data, _)| Self::count_data_items(data) > 0)
+            .map(|(svc, _, _)| svc)
+            .collect();
+        let marks = self.resolve_marks(&emitting).await;
+
         // Only emit results for services that actually found data
         for (svc, data, outcome) in &results {
             let item_count = Self::count_data_items(data);
@@ -1906,7 +2072,9 @@ impl AstralMind {
             tracing::debug!("[mind] emitting {} → {} items", svc.id, item_count);
 
             let _ = app.emit("agent:action_result", serde_json::json!({
-                "results": [Self::action_result_payload(svc, data, !has_error, outcome)]
+                "results": [Self::action_result_payload(
+                    svc, data, !has_error, outcome, marks.get(&svc.id).map(String::as_str),
+                )]
             }));
         }
 
@@ -2473,6 +2641,184 @@ impl AstralMind {
             .unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string())
     }
 
+    /// The gateway this instance talks to — [`Self::gateway_base_url`] in every
+    /// build, and a loopback stub under `cfg(test)`. See `gateway_override`.
+    fn gateway_url(&self) -> String {
+        #[cfg(test)]
+        if let Some(ref overridden) = self.gateway_override {
+            return overridden.clone();
+        }
+        Self::gateway_base_url()
+    }
+
+    // ── Brand marks (§20.3) ─────────────────────────────────────────────
+
+    /// Where the gateway turns a declared mark into a URL it will serve.
+    ///
+    /// Contract, held identical on both sides:
+    ///
+    /// ```text
+    /// POST /v1/mark/resolve
+    /// body:  { service_id, base_url, mark_path, hints_version }
+    /// 200:   { mark_url: "<absolute url>" }
+    /// 200:   { refused: "<reason>" }
+    /// ```
+    const MARK_RESOLVE_PATH: &'static str = "/v1/mark/resolve";
+
+    /// How long a turn will wait for a mark before going without one.
+    ///
+    /// Short on purpose: the panels open after this, and a logo is never worth
+    /// holding an answer for. The gateway's own fetch budget is longer, so a
+    /// mark it has to go and get for the first time can lose this race — and
+    /// then, since the outcome is cached either way, this run draws the
+    /// monogram and the next launch finds the mark waiting in the gateway's
+    /// store, resolved and free. Usually there is no race at all: the gateway
+    /// resolves marks when it reads a manifest, and the store it answers from
+    /// is the same one.
+    const MARK_RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// The URL the client may load this service's brand mark from, or `None`.
+    ///
+    /// At most one request per service per `hints_version`, whatever the answer
+    /// was: see [`ResolvedMark`]. A service that declares no mark costs nothing
+    /// at all — the gateway is never asked.
+    async fn mark_url(&self, svc: &UadpServiceEntry) -> Option<String> {
+        let declared = svc.mark.as_ref()?;
+
+        if let Some(seen) = self.marks.read().await.get(&svc.id) {
+            if seen.hints_version == declared.hints_version {
+                return seen.url.clone();
+            }
+        }
+
+        let resolved = self.ask_gateway_for_mark(svc, declared).await;
+        self.marks.write().await.insert(
+            svc.id.clone(),
+            ResolvedMark {
+                hints_version: declared.hints_version.clone(),
+                url: resolved.clone(),
+            },
+        );
+        resolved
+    }
+
+    /// The marks for a set of services, asked for together.
+    ///
+    /// Concurrent rather than sequential because this runs between the services
+    /// answering and the panels opening: three cold marks in series would be
+    /// three timeouts of dead air, and the same three in parallel is one.
+    async fn resolve_marks(&self, services: &[&UadpServiceEntry]) -> HashMap<String, String> {
+        let pending = services
+            .iter()
+            .map(|svc| async move { Some((svc.id.clone(), self.mark_url(svc).await?)) });
+        futures::future::join_all(pending)
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// Ask the gateway to resolve one declared mark.
+    ///
+    /// The one rule this function exists to keep: the publisher's own path is
+    /// sent, never requested. Astral does not even check that it exists —
+    /// checking would be the fetch, and the fetch from a reader's address is
+    /// the whole thing §20.3 forbids.
+    ///
+    /// Every failure is `None` and a debug line. A refusal in particular is an
+    /// ordinary outcome and not an error: the gateway does not rasterise yet,
+    /// so every SVG mark is refused, and that is most of them.
+    async fn ask_gateway_for_mark(
+        &self,
+        svc: &UadpServiceEntry,
+        declared: &DeclaredMark,
+    ) -> Option<String> {
+        let base = self.gateway_url();
+        let mut request = self
+            .http
+            .post(format!("{base}{}", Self::MARK_RESOLVE_PATH))
+            .timeout(Self::MARK_RESOLVE_TIMEOUT)
+            .header(DEVICE_ID_HEADER, crate::device::device_id());
+
+        // The route is signed on the gateway (`validateSignature`, the same
+        // guard `/v1/agent/readability` carries) because it spends the
+        // gateway's network position rather than its tokens. Signed here by
+        // the one implementation, in-process, so the key never leaves Rust.
+        //
+        // The header is attached even though the guard is a no-op wherever
+        // `GATEWAY_API_KEY` is unset — which is production today. A caller that
+        // works because a check is switched off is a caller that breaks on the
+        // day someone switches it on, and nobody will connect the two.
+        if let Some(signature) = crate::commands::gateway::sign() {
+            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
+        }
+
+        let response = request
+            .json(&serde_json::json!({
+                "service_id": svc.id,
+                "base_url": svc.base_url,
+                "mark_path": declared.path,
+                "hints_version": declared.hints_version,
+            }))
+            .send()
+            .await;
+
+        let response = match response {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!("[mark] {} — gateway unreachable, no mark: {}", svc.id, e);
+                return None;
+            }
+        };
+
+        if !response.status().is_success() {
+            tracing::debug!("[mark] {} — gateway answered {}", svc.id, response.status());
+            return None;
+        }
+
+        let body = match response.json::<MarkResolveResponse>().await {
+            Ok(body) => body,
+            Err(e) => {
+                tracing::debug!("[mark] {} — unreadable resolve body: {}", svc.id, e);
+                return None;
+            }
+        };
+
+        if let Some(reason) = body.refused.as_deref() {
+            tracing::debug!("[mark] {} — gateway refused the mark: {}", svc.id, reason);
+            return None;
+        }
+
+        let resolved = Self::absolute_mark_url(&base, body.mark_url.as_deref().unwrap_or_default());
+        if resolved.is_none() {
+            tracing::debug!("[mark] {} — resolve answered neither a URL nor a refusal", svc.id);
+        }
+        resolved
+    }
+
+    /// The one shape a mark may reach the client in: an absolute `http(s)` URL.
+    ///
+    /// The contract says the gateway answers with one, and it does. This is
+    /// tolerant of the same value expressed as a path (`/v1/mark/<key>`, which
+    /// is what the gateway's own chat transport puts on the wire) because
+    /// joining it to the gateway's address here cannot produce anything but the
+    /// gateway's own origin — and a client that draws a monogram because the
+    /// two halves disagreed about a leading slash would be a silent failure.
+    ///
+    /// Anything else — empty, a `data:` URL, a protocol-relative `//host` —
+    /// is refused rather than passed on. An empty string is not a URL, and the
+    /// key must be absent instead.
+    fn absolute_mark_url(base: &str, raw: &str) -> Option<String> {
+        let raw = raw.trim();
+        if raw.starts_with("http://") || raw.starts_with("https://") {
+            return Some(raw.to_string());
+        }
+        if raw.starts_with('/') && !raw.starts_with("//") {
+            return Some(format!("{}{raw}", base.trim_end_matches('/')));
+        }
+        None
+    }
+
     /// Shown when the gateway answers 402 `quota_exhausted`.
     ///
     /// The gateway's own `message` is preferred so the wording lives in one
@@ -2949,14 +3295,22 @@ mod discovery_tests {
         AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External)
     }
 
-    /// The result object the frontend actually reads off `agent:action_result`.
+    /// The result object the frontend actually reads off `agent:action_result`,
+    /// for a service whose mark the gateway did not resolve — which is the
+    /// ordinary case and the one every non-mark assertion wants.
     fn emitted(entry: &UadpServiceEntry) -> serde_json::Value {
+        emitted_with_mark(entry, None)
+    }
+
+    /// The same payload, for a given outcome of the mark resolution.
+    fn emitted_with_mark(entry: &UadpServiceEntry, mark_url: Option<&str>) -> serde_json::Value {
         let outcome = uadp_client::classify(None, None, None);
         AstralMind::action_result_payload(
             entry,
             &serde_json::json!({ "items": [{ "id": "1" }] }),
             true,
             &outcome,
+            mark_url,
         )
     }
 
@@ -3511,6 +3865,386 @@ mod discovery_tests {
         let survivors = mind.resolve_services(&["svc".to_string()]).await;
         assert_eq!(survivors.len(), 1, "the service must not vanish from the catalog");
         assert_eq!(known_nodes(&survivors[0]), vec!["index".to_string()]);
+    }
+
+    // ── §20.3: the brand mark ────────────────────────────────────────────
+
+    /// A gateway that answers `POST /v1/mark/resolve` with one fixed body and
+    /// keeps every request it was sent, verbatim.
+    ///
+    /// Both halves of that matter. The count is testimony about requests that
+    /// were never made, and "a service with no mark never asks" and "once per
+    /// version" are both claims about absence — only the server can witness
+    /// them. The recorded bodies are the contract itself: the gateway half
+    /// reads `service_id`, `base_url`, `mark_path` and `hints_version` off
+    /// exactly this JSON, and a field renamed on one side would otherwise
+    /// surface as a logo that quietly stopped appearing.
+    async fn counting_gateway(
+        answer: serde_json::Value,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds a loopback port");
+        let addr = listener.local_addr().expect("has a local address");
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let served = Arc::clone(&hits);
+        let recorded = Arc::clone(&requests);
+        let body = answer.to_string();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                served.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+                // Read until the declared body has actually arrived: a client
+                // is free to write the headers and the JSON separately, and a
+                // single `read` would then record half a contract and assert
+                // against it.
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while let Ok(read) = socket.read(&mut chunk).await {
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((head, sent)) = text.split_once("\r\n\r\n") {
+                        let declared = head
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if sent.len() >= declared {
+                            break;
+                        }
+                    }
+                }
+                recorded
+                    .lock()
+                    .expect("no test panics holding this lock")
+                    .push(String::from_utf8_lossy(&request).into_owned());
+
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+        });
+
+        (format!("http://{addr}"), hits, requests)
+    }
+
+    /// A mind whose gateway is the stub, without touching `ASTRAL_GATEWAY_URL`
+    /// — see `AstralMind::gateway_override` for why that env var is untouchable
+    /// from a test.
+    ///
+    /// `ASTRAL_DEVICE_ID` is pinned here because the resolve call stamps the
+    /// installation id, and resolving that id for real reads the OS keychain:
+    /// under `cargo test` macOS puts up a consent dialog for a binary it has
+    /// not seen before, and the run stops dead with no failure to read. The
+    /// override is the escape hatch `device.rs` already documents for exactly
+    /// this, and the id is resolved once per process, so pinning it before the
+    /// first call is what keeps the keychain out of the test run.
+    fn a_mind_talking_to(gateway: &str) -> AstralMind {
+        std::env::set_var(
+            crate::device::DEVICE_ID_ENV,
+            "00000000-0000-4000-8000-000000000000",
+        );
+        AstralMind {
+            gateway_override: Some(gateway.to_string()),
+            ..a_mind()
+        }
+    }
+
+    /// A service whose manifest declares a brand mark, at a version.
+    fn entry_with_mark(path: &str, hints_version: &str) -> UadpServiceEntry {
+        let mut manifest = manifest_with_id("svc");
+        manifest["versioning"] = serde_json::json!({ "hints_version": hints_version });
+        manifest["ai_hints"] = serde_json::json!({
+            "rendering": { "theme": { "brand": { "mark": { "path": path, "shape": "square" } } } },
+        });
+        AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External)
+    }
+
+    /// The body of the nth request the stub received.
+    fn request_body(requests: &Arc<std::sync::Mutex<Vec<String>>>, nth: usize) -> serde_json::Value {
+        let raw = requests.lock().expect("no test panics holding this lock")[nth].clone();
+        let (_, body) = raw.split_once("\r\n\r\n").expect("a request with a body");
+        serde_json::from_str(body).expect("the body is JSON")
+    }
+
+    /// The path a publisher declares is never fetched here — it is handed to
+    /// the gateway, and what comes back is a URL on the gateway's own origin.
+    /// That indirection is the feature: resolved from the client, a mark URL
+    /// tells the publisher which device rendered their content, every paint.
+    #[tokio::test]
+    async fn a_declared_mark_reaches_the_payload_as_the_url_the_gateway_resolved() {
+        let (gateway, hits, requests) =
+            counting_gateway(serde_json::json!({ "mark_url": "https://gw.test/v1/mark/9f2c" })).await;
+        let mind = a_mind_talking_to(&gateway);
+        let entry = entry_with_mark("/logo-icon.png", "1.4.0");
+
+        let resolved = mind.resolve_marks(&[&entry]).await;
+        assert_eq!(
+            resolved.get("svc").map(String::as_str),
+            Some("https://gw.test/v1/mark/9f2c")
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let payload = emitted_with_mark(&entry, resolved.get("svc").map(String::as_str));
+        assert_eq!(payload["mark_url"], "https://gw.test/v1/mark/9f2c");
+
+        // What the gateway half is being asked, exactly as it arrives.
+        let raw = requests.lock().expect("no test panics holding this lock")[0].clone();
+        assert!(raw.starts_with("POST /v1/mark/resolve "), "{raw}");
+        // Metered per installation like every other gateway call, from the
+        // random per-install UUID and never a hardware identifier.
+        assert!(
+            raw.to_lowercase().contains("x-astral-device-id:"),
+            "the resolve call must be attributable to an installation: {raw}"
+        );
+        assert_eq!(
+            request_body(&requests, 0),
+            serde_json::json!({
+                "service_id": "svc",
+                "base_url": "https://svc.example",
+                "mark_path": "/logo-icon.png",
+                "hints_version": "1.4.0",
+            })
+        );
+    }
+
+    /// A refusal is an ordinary answer, not a failure. The gateway does not
+    /// rasterise yet, so every SVG mark comes back refused — today that is most
+    /// of them, Astral's own included. The key is then absent, which the client
+    /// already reads as "draw the monogram". `null` would not do: the renderer
+    /// distinguishes a key it was given from one it was not.
+    /// The whole refusal vocabulary the gateway shares with the manifest-time
+    /// path is asserted, not just the common one, because nothing here reads
+    /// the reason: a refusal is a refusal, and a word this half had never heard
+    /// of must not become a URL.
+    #[tokio::test]
+    async fn a_refused_mark_leaves_the_key_absent() {
+        for reason in [
+            "svg_needs_raster",
+            "too_large",
+            "type_mismatch",
+            "too_many_pixels",
+            "animated",
+            "bad_status",
+        ] {
+            let (gateway, hits, _requests) =
+                counting_gateway(serde_json::json!({ "refused": reason })).await;
+            let mind = a_mind_talking_to(&gateway);
+            let entry = entry_with_mark("/logo-icon.svg", "1.3.0");
+
+            let mark = mind.mark_url(&entry).await;
+            assert!(mark.is_none(), "'{reason}' is not a URL");
+            assert_eq!(
+                hits.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "the refusal was a real answer to a real question"
+            );
+
+            let payload = emitted_with_mark(&entry, mark.as_deref());
+            assert!(
+                payload.get("mark_url").is_none(),
+                "the key itself must be absent on '{reason}', got {:?}",
+                payload.get("mark_url")
+            );
+        }
+    }
+
+    /// Most manifests declare no mark at all, and they must cost nothing: no
+    /// request, no timeout, no key.
+    #[tokio::test]
+    async fn a_manifest_that_declares_no_mark_never_asks_the_gateway() {
+        let (gateway, hits, _requests) =
+            counting_gateway(serde_json::json!({ "mark_url": "https://gw.test/v1/mark/9f2c" })).await;
+        let mind = a_mind_talking_to(&gateway);
+        let entry = AstralMind::parse_manifest(
+            "svc",
+            "https://svc.example",
+            &manifest_with_id("svc"),
+            ServiceSource::External,
+        );
+        assert!(entry.mark.is_none(), "this manifest declares no brand block");
+
+        let mark = mind.mark_url(&entry).await;
+        assert!(mark.is_none());
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a service with no mark must not cost a request"
+        );
+        assert!(emitted_with_mark(&entry, mark.as_deref()).get("mark_url").is_none());
+    }
+
+    /// This is a network call sitting in front of the user's reply, so it
+    /// happens once per service per `hints_version` and is answered from memory
+    /// after that — not once per turn, and certainly not once per render. A new
+    /// version is a new logo, and the only thing that asks again.
+    #[tokio::test]
+    async fn a_mark_is_resolved_once_per_service_and_version() {
+        // Answered as a path, which is the shape the gateway's own chat
+        // transport puts on the wire: it must land on the gateway's origin,
+        // never be passed to the client as a relative string it would resolve
+        // against itself.
+        let (gateway, hits, _requests) =
+            counting_gateway(serde_json::json!({ "mark_url": "/v1/mark/9f2c" })).await;
+        let mind = a_mind_talking_to(&gateway);
+        let at_1_4_0 = entry_with_mark("/logo-icon.png", "1.4.0");
+        let on_the_gateway = format!("{gateway}/v1/mark/9f2c");
+
+        for _ in 0..3 {
+            assert_eq!(mind.mark_url(&at_1_4_0).await.as_deref(), Some(on_the_gateway.as_str()));
+        }
+        assert_eq!(
+            mind.resolve_marks(&[&at_1_4_0]).await.get("svc").map(String::as_str),
+            Some(on_the_gateway.as_str())
+        );
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "four turns for one service at one version is one resolution"
+        );
+
+        let at_1_5_0 = entry_with_mark("/logo-icon.png", "1.5.0");
+        assert!(mind.mark_url(&at_1_5_0).await.is_some());
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "a new hints_version is a new mark, and a new question"
+        );
+    }
+
+    /// The gateway being unreachable costs the logo and nothing else. The turn
+    /// does not fail, and it does not wait — a mark is never worth a pause in
+    /// front of an answer.
+    #[tokio::test]
+    async fn an_unreachable_gateway_leaves_the_mark_absent_without_failing_the_turn() {
+        // Port 1 on loopback: nothing listens, so the connection is refused
+        // immediately rather than hanging until the timeout.
+        let mind = a_mind_talking_to("http://127.0.0.1:1");
+        let entry = entry_with_mark("/logo-icon.png", "1.4.0");
+
+        let started = std::time::Instant::now();
+        let mark = mind.mark_url(&entry).await;
+        assert!(mark.is_none());
+        assert!(
+            started.elapsed() < AstralMind::MARK_RESOLVE_TIMEOUT,
+            "a mark must never hold a turn open"
+        );
+
+        let payload = emitted_with_mark(&entry, mark.as_deref());
+        assert!(payload.get("mark_url").is_none());
+        // The rest of the payload is untouched: the panel opens with its data.
+        assert_eq!(payload["success"], true);
+        assert_eq!(payload["data"]["items"][0]["id"], "1");
+    }
+
+    /// The mark is read where §20.3 puts it, and versioned the way §2.3
+    /// versions the hints it lives in — `versioning` first, `ai_hints` as the
+    /// fallback, and a constant when a publisher versions nothing, so an
+    /// unversioned service still gets one resolution rather than one per turn.
+    #[test]
+    fn the_declared_mark_is_read_from_the_hints_and_versioned_with_them() {
+        let both = entry_with_mark("/logo-icon.png", "1.4.0");
+        let declared = both.mark.as_ref().expect("a mark is declared");
+        assert_eq!(declared.path, "/logo-icon.png");
+        assert_eq!(declared.hints_version, "1.4.0");
+
+        let mut manifest = manifest_with_id("svc");
+        manifest["ai_hints"] = serde_json::json!({
+            "hints_version": "2.0.0",
+            "rendering": { "theme": { "brand": { "mark": { "path": "/logo.webp" } } } },
+        });
+        let from_hints =
+            AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External);
+        assert_eq!(
+            from_hints.mark.as_ref().expect("a mark is declared").hints_version,
+            "2.0.0"
+        );
+
+        manifest["ai_hints"]["hints_version"] = serde_json::Value::Null;
+        let unversioned =
+            AstralMind::parse_manifest("svc", "https://svc.example", &manifest, ServiceSource::External);
+        assert_eq!(
+            unversioned.mark.as_ref().expect("a mark is declared").hints_version,
+            "0"
+        );
+
+        // Nothing at that path, nothing declared — and nothing asked of the gateway.
+        for silent in [
+            serde_json::json!({}),
+            serde_json::json!({ "rendering": { "theme": { "brand": {} } } }),
+            serde_json::json!({ "rendering": { "theme": { "brand": { "mark": { "path": 42 } } } } }),
+            serde_json::json!({ "rendering": { "theme": { "brand": { "mark": { "path": "/a.p" } } } } }),
+        ] {
+            let mut manifest = manifest_with_id("svc");
+            manifest["ai_hints"] = silent.clone();
+            let entry = AstralMind::parse_manifest(
+                "svc",
+                "https://svc.example",
+                &manifest,
+                ServiceSource::External,
+            );
+            assert!(entry.mark.is_none(), "should have declared no mark: {silent}");
+        }
+    }
+
+    /// Whatever the gateway answers, what reaches the client is an absolute URL
+    /// on the gateway's own origin — or no key at all. An empty string is not a
+    /// URL, and a `data:` or protocol-relative value is not the gateway.
+    #[test]
+    fn only_an_absolute_gateway_url_reaches_the_client() {
+        let base = "https://gw.test";
+        assert_eq!(
+            AstralMind::absolute_mark_url(base, "https://gw.test/v1/mark/9f2c").as_deref(),
+            Some("https://gw.test/v1/mark/9f2c")
+        );
+        assert_eq!(
+            AstralMind::absolute_mark_url(base, "/v1/mark/9f2c").as_deref(),
+            Some("https://gw.test/v1/mark/9f2c")
+        );
+        for refused in [
+            "",
+            "   ",
+            "//evil.example/logo.png",
+            "data:image/png;base64,AAAA",
+            "javascript:alert(1)",
+            "logo-icon.png",
+        ] {
+            assert!(
+                AstralMind::absolute_mark_url(base, refused).is_none(),
+                "{refused:?} is not a URL on the gateway"
+            );
+        }
+    }
+
+    /// Same reasoning as `publisher` and `navigation`: a registry written
+    /// before marks existed still loads, it simply declares none until the
+    /// manifest is read again.
+    #[test]
+    fn a_registry_persisted_without_a_mark_still_loads() {
+        let entry = entry_with_mark("/logo-icon.png", "1.4.0");
+        let mut json = serde_json::to_value(&entry).expect("entry serializes");
+        json.as_object_mut().expect("object").remove("mark");
+        let restored: UadpServiceEntry =
+            serde_json::from_value(json).expect("an older entry still loads");
+        assert!(restored.mark.is_none());
+        assert_eq!(restored.id, "svc");
     }
 
     // ── Hardening ────────────────────────────────────────────────────────
