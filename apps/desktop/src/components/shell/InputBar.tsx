@@ -32,6 +32,7 @@ interface GatewayProvider {
 import { selectionStore, setActionBarHidden } from '../../store/selection';
 import { runAgentAction } from '../../lib/agent-action';
 import { declaredHintsFrom } from '../../lib/declared-hints';
+import { serviceMapFrom } from '../../lib/service-map';
 
 const InputBar: Component = () => {
   const [value, setValue] = createSignal('');
@@ -469,28 +470,18 @@ const InputBar: Component = () => {
               declaredHintsFrom(svcResult.rendering),
               asContentLanguageReport(svcResult.language),
               svcResult.publisher,
-              // The service's map of itself (§18): the manifest's `navigation`
-              // block, its `i18n` overlay and `languages.content`, forwarded by
-              // the gateway from the same manifest read that produces
+              // The service's map of itself (§18) and its mark (§20.3): the
+              // manifest's `navigation` block, its `i18n` overlay,
+              // `languages.content` and the gateway-hosted mark URL, all
+              // forwarded from the same manifest read that produces
               // `publisher`. With them the menu lists every page the service
               // has, grouped under the publisher's own headings and labelled in
-              // the reader's language; without them it falls back to whatever
-              // `links` the response happened to carry. An absent key is
-              // `undefined`, which the store reads as "not told" — different
-              // from a service that declares it has no navigation.
-              {
-                navigation: svcResult.navigation,
-                i18n: svcResult.i18n,
-                contentLanguages: svcResult.content_languages,
-                // §20.3 — the mark the GATEWAY fetched, as a path on the
-                // gateway. Absolute-ised here because this is where the
-                // gateway's address is known; the renderer refuses anything
-                // that is not http(s), and never resolves the service's own
-                // `mark.path` under any circumstances.
-                ...(typeof svcResult.mark_url === 'string' && svcResult.mark_url.startsWith('/v1/')
-                  ? { markUrl: `${GATEWAY_URL}${svcResult.mark_url}` }
-                  : {}),
-              },
+              // the reader's language, and the lockup draws the real artwork;
+              // without them it falls back to the response's `links` and a
+              // monogram. An absent key is left absent, which the store reads
+              // as "not told" — different from a service that declares it has
+              // no navigation.
+              serviceMapFrom(svcResult, GATEWAY_URL),
             );
           } else {
             console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);

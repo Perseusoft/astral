@@ -4,6 +4,7 @@ import { chatStore } from '../../store/chat';
 import { dataStore } from '../../store/data';
 import { t } from '../../i18n';
 import { asContentLanguageReport } from '../../lib/content-language';
+import { serviceMapFrom } from '../../lib/service-map';
 
 interface AgentPanelProps { onClose: () => void }
 
@@ -60,8 +61,8 @@ const AgentPanel: Component<AgentPanelProps> = (props) => {
               undefined,
               asContentLanguageReport(r.language),
               r.publisher,
-              // §18 — see the note at the same call in ChatPanel.
-              { navigation: r.navigation, i18n: r.i18n, contentLanguages: r.content_languages },
+              // §18/§20.3 — see the note at the same call in ChatPanel.
+              serviceMapFrom(r),
             );
             count++;
           }
