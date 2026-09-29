@@ -213,6 +213,18 @@ export const config = {
   /** UADP services base URL. */
   uadpBaseUrl: process.env.UADP_BASE_URL ?? "https://uadp.perseusoft.tech",
 
+  /**
+   * This gateway's own public address, when it is not the one in the request.
+   *
+   * Only `/v1/mark/resolve` needs it, and only because its answer is an
+   * ABSOLUTE url a Rust caller will load with no page to resolve it against.
+   * Empty is the normal case and means "use the host the request arrived on",
+   * which is right for local dev and for any deployment that is not behind a
+   * proxy rewriting the name. Set it when it is: a container that only knows
+   * itself as `0.0.0.0:4030` cannot name itself to a client.
+   */
+  publicUrl: (process.env.GATEWAY_PUBLIC_URL ?? "").trim().replace(/\/$/, ""),
+
   /** CORS allowed origins. Tauri origins are only appended outside production. */
   allowedOrigins: (() => {
     const base = (process.env.GATEWAY_ALLOWED_ORIGINS ?? "http://localhost:1420,http://localhost:4321")

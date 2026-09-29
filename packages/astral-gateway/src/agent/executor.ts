@@ -115,6 +115,26 @@ export interface ServiceResult {
   i18n?: unknown;
   content_languages?: string[];
   /**
+   * The manifest's `ai_hints.rendering` block, verbatim — where a service's
+   * declared theme lives (§17, §20).
+   *
+   * This is the difference between a panel that looks like the publisher and a
+   * panel that looks like every other panel. With it the client draws the
+   * service's nav bar, its brand lockup and its surface; without it there is no
+   * themed region at all, whatever `mark_url` says, because the theme is what
+   * the region is made of and the mark is only one thing inside it.
+   *
+   * `rendering`, not the whole `ai_hints`: `description` and `key_concepts` are
+   * prose written for a model to read in a prompt, nothing downstream renders
+   * them, and shipping them would put untrimmed service-controlled text in the
+   * client's store because it shared a parent key. See `manifestRendering`.
+   *
+   * Absent when the service published nothing, never `null` — and forwarded
+   * unvalidated, because `ThemeSchema` in the renderer is the trust boundary
+   * and a gateway that pre-digested it could only restate or contradict it.
+   */
+  rendering?: unknown;
+  /**
    * Where the client may load this service's brand mark from (§20.3).
    *
    * A path on the gateway, never the publisher's own URL: the bytes were

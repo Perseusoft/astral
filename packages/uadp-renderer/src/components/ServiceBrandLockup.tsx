@@ -7,7 +7,7 @@ import { attachInkTreatment } from '../lib/ink-treatment';
  * The service's own lockup: a mark, a wordmark, and what sits behind them
  * (§20.3).
  *
- * ## The mark is a monogram, and that is not a failure
+ * ## The mark is never fetched from the service, and a monogram is not a failure
  *
  * `brand.mark.path` names a file on the service's origin. This component never
  * resolves it — not once, not lazily, not "just for the logo". A per-render
@@ -18,15 +18,25 @@ import { attachInkTreatment } from '../lib/ink-treatment';
  * not weaken because the asset is prettier.
  *
  * The spec's answer is that the mark is fetched by whichever party fetched the
- * MANIFEST, at that moment, through a proxy that re-encodes it as a static
- * raster — so the bytes disclose nothing the manifest fetch had not already
- * disclosed. Astral has no such proxy today, so what gets drawn is the
- * monogram: the first letter of the wordmark (or of the provider's name) in the
- * display face, on the raised surface, clipped by the declared `shape`. It
- * costs no fetch, it is drawn from text the manifest already committed to, and
- * a lockup that is monogram-plus-wordmark is a complete rendering rather than
- * an error state. When a proxy exists, `brand.markSrc` carries its bitmap and
- * the same box holds it with no layout shift.
+ * MANIFEST, at that moment, through a proxy — so the bytes disclose nothing the
+ * manifest fetch had not already disclosed. That proxy exists: the gateway
+ * fetches the declared path on the same cache miss that read the manifest,
+ * checks it against `THEME_FLOOR`, and serves it back from its own origin under
+ * a key that is identical for every reader. What arrives here is `markSrc`, a
+ * URL belonging to that proxy, and this component's rule is unchanged — it
+ * draws the `src` it is HANDED and never one it derives.
+ *
+ * `markSrc` is still absent more often than not, and the drawn result is then
+ * the monogram: the first letter of the wordmark (or of the provider's name) in
+ * the display face, on the raised surface, clipped by the declared `shape`. Two
+ * ordinary reasons for that, neither an error — the transport that fetched this
+ * data did not ask the proxy for a mark, or the proxy refused the one declared.
+ * Today it refuses every SVG, because serving one without rasterising it would
+ * admit SMIL and CSS keyframes into an `<img>`, and SVG is what most services
+ * publish. So the monogram is the common case by design: it costs no fetch, it
+ * is drawn from text the manifest already committed to, and a lockup that is
+ * monogram-plus-wordmark is a complete rendering rather than a degraded one.
+ * The same box holds either, so a mark arriving causes no layout shift.
  *
  * ## Why the wordmark is text
  *

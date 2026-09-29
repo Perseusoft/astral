@@ -208,9 +208,10 @@ export interface ResolvedInk {
  * Note what is NOT here: the service's `mark.path`. The client never resolves
  * it (§20.3) — a per-render image URL the service controls is a beacon that
  * reports the reader to the publisher on every paint. `markSrc` is whatever a
- * mark PROXY handed over, and is null whenever there is no proxy, which is
- * every build today. The monogram is not an error state: it is a complete
- * rendering, drawn from text the manifest already committed to.
+ * mark PROXY handed over, and is null whenever no proxy URL reached this
+ * render: the transport did not ask for one, or the proxy refused the mark
+ * declared (today, every SVG). The monogram is not an error state: it is a
+ * complete rendering, drawn from text the manifest already committed to.
  */
 export interface ResolvedBrand {
   /** Rendered text in the display face. Null when the service declared none. */
@@ -221,7 +222,15 @@ export interface ResolvedBrand {
   markShape: MarkShape;
   /** A static raster from a mark proxy, or null. Never a service URL. */
   markSrc: string | null;
-  /** Why there is no bitmap: no proxy in this build, or nothing declared. */
+  /**
+   * Why there is no bitmap.
+   *
+   * `not_declared` — the service named no mark. `no_proxy` — it named one and
+   * no proxied URL reached this render, which covers both "this transport did
+   * not ask the proxy" and "the proxy refused it". The renderer cannot tell
+   * those apart and does not need to: both draw the monogram, and the reason a
+   * mark was refused is the gateway's to log.
+   */
   markRefusedBecause: 'no_proxy' | 'not_declared' | null;
   halo: Halo;
   /** True when the wordmark named this client from a domain that is not ours. */

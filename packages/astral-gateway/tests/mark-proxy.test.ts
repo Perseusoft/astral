@@ -8,6 +8,7 @@ import {
   sniffImage,
   storedMark,
 } from "../src/agent/mark-proxy.js";
+import { SVG, png, webpVp8, webpVp8x } from "./image-bytes.js";
 
 /**
  * The mark proxy is the only party allowed to fetch a publisher's logo, and the
@@ -19,77 +20,6 @@ import {
  */
 
 afterEach(() => clearMarkCache());
-
-// ---------------------------------------------------------------------------
-// Bytes, built by hand — no fixtures, no codec
-// ---------------------------------------------------------------------------
-
-function chunk(type: string, body: Uint8Array): number[] {
-  const out: number[] = [];
-  const len = body.length;
-  out.push((len >>> 24) & 0xff, (len >>> 16) & 0xff, (len >>> 8) & 0xff, len & 0xff);
-  for (const c of type) out.push(c.charCodeAt(0));
-  out.push(...body);
-  out.push(0, 0, 0, 0); // CRC — never read here
-  return out;
-}
-
-function png(width: number, height: number, animated = false): Uint8Array {
-  const ihdr = new Uint8Array(13);
-  new DataView(ihdr.buffer).setUint32(0, width);
-  new DataView(ihdr.buffer).setUint32(4, height);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  const bytes = [
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    ...chunk("IHDR", ihdr),
-    ...(animated ? chunk("acTL", new Uint8Array(8)) : []),
-    ...chunk("IDAT", new Uint8Array(8)),
-    ...chunk("IEND", new Uint8Array(0)),
-  ];
-  return new Uint8Array(bytes);
-}
-
-function webp(chunkType: string, payload: number[]): Uint8Array {
-  const body = [...chunkType].map((c) => c.charCodeAt(0)).concat(payload);
-  const size = 4 + body.length;
-  const bytes = [
-    ...[..."RIFF"].map((c) => c.charCodeAt(0)),
-    size & 0xff, (size >>> 8) & 0xff, (size >>> 16) & 0xff, (size >>> 24) & 0xff,
-    ...[..."WEBP"].map((c) => c.charCodeAt(0)),
-    ...body,
-  ];
-  return new Uint8Array(bytes);
-}
-
-/** VP8X: 4-byte chunk size, flags, reserved, then canvas w-1 / h-1 as 24-bit LE. */
-function webpVp8x(width: number, height: number, animated: boolean): Uint8Array {
-  const w = width - 1;
-  const h = height - 1;
-  return webp("VP8X", [
-    10, 0, 0, 0,
-    animated ? 0x02 : 0x00, 0, 0, 0,
-    w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff,
-    h & 0xff, (h >>> 8) & 0xff, (h >>> 16) & 0xff,
-  ]);
-}
-
-/** VP8 lossy key frame: 3-byte tag, 0x9d 0x01 0x2a, then 14-bit sizes. */
-function webpVp8(width: number, height: number): Uint8Array {
-  return webp("VP8 ", [
-    20, 0, 0, 0,
-    0, 0, 0,
-    0x9d, 0x01, 0x2a,
-    width & 0xff, (width >>> 8) & 0x3f,
-    height & 0xff, (height >>> 8) & 0x3f,
-    0, 0, 0, 0, 0, 0, 0,
-  ]);
-}
-
-const SVG = new TextEncoder().encode(
-  `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">` +
-    `<animate attributeName="opacity" dur="0.1s" repeatCount="indefinite"/></svg>`
-);
 
 // ---------------------------------------------------------------------------
 

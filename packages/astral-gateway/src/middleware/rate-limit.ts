@@ -42,9 +42,11 @@ if (typeof timer === "object" && "unref" in timer) timer.unref();
  *
  * Everything that can reach an LLM (or Edge TTS) is a POST and is therefore
  * NOT in this set. Note the deliberate difference from quota.ts:
- * `/v1/agent/readability` is exempt from *quota* (it burns no tokens) but is
- * still rate limited here, because it makes the gateway fetch an arbitrary URL
- * and is worth bounding per-IP.
+ * `/v1/agent/readability` and `/v1/mark/resolve` are exempt from *quota* (they
+ * burn no tokens) but are still rate limited here, because both make the
+ * gateway fetch a caller-named URL and that is worth bounding per-IP. Only the
+ * POSTs: `GET /v1/mark/:key` is a pure lookup that an `<img>` loads on every
+ * paint, and throttling it would blank logos on a busy page.
  */
 const EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/health",

@@ -6,6 +6,7 @@ import {
   manifestContentLanguages,
   manifestI18n,
   manifestNavigation,
+  manifestRendering,
   manifestSurface,
   serviceManifest,
 } from "../src/agent/service-manifest.js";
@@ -54,15 +55,39 @@ describe("the map that travels", () => {
     expect(manifestContentLanguages(landingManifest)).toEqual(["en"]);
   });
 
-  it("puts all three on one object under the names the client reads", () => {
+  it("forwards ai_hints.rendering, which is the block a theme lives in", () => {
+    // Verbatim, and for the same reason as navigation: `ServiceThemeSchema` in
+    // the renderer refuses a theme whole on one bad value, and a gateway that
+    // pre-digested it here could only restate that judgement or disagree with
+    // it — invisibly, from both ends.
+    const rendering = manifestRendering(landingManifest) as Record<string, unknown>;
+    expect(rendering).toBe((landingManifest.ai_hints as Record<string, unknown>).rendering);
+    expect(rendering.theme).toBeDefined();
+  });
+
+  it("sends `rendering` and not the whole of `ai_hints`", () => {
+    // `description` and `key_concepts` are prose the publisher wrote for a
+    // MODEL to read inside a prompt. Nothing downstream renders them, so
+    // forwarding them would put untrimmed service-controlled text in the
+    // client's store purely because it shared a parent key. The narrowest block
+    // that makes the feature work is the block that travels.
+    const hints = landingManifest.ai_hints as Record<string, unknown>;
+    expect(Object.keys(hints)).toContain("key_concepts");
+    const surface = manifestSurface(landingManifest) as Record<string, unknown>;
+    expect(surface.rendering).not.toBe(hints);
+    expect(Object.keys(surface.rendering as object)).not.toContain("key_concepts");
+  });
+
+  it("puts all four on one object under the names the client reads", () => {
     // The wire names are not this module's to choose. The client reads
-    // `navigation`, `i18n` and `content_languages`, and the Rust agent sends the
-    // same three; a fourth spelling on a third transport is how a finished
-    // feature goes quietly inert.
+    // `navigation`, `i18n`, `content_languages` and `rendering`, and the Rust
+    // agent sends the same facts; a fifth spelling on a third transport is how
+    // a finished feature goes quietly inert.
     expect(Object.keys(manifestSurface(landingManifest)).sort()).toEqual([
       "content_languages",
       "i18n",
       "navigation",
+      "rendering",
     ]);
   });
 });
@@ -80,7 +105,27 @@ describe("saying nothing", () => {
     // behalf of a service that made neither.
     expect(manifestNavigation({ navigation: {} })).toBeUndefined();
     expect(manifestI18n({ i18n: {} })).toBeUndefined();
-    expect(manifestSurface({ navigation: {}, i18n: {} })).toEqual({});
+    expect(manifestRendering({ ai_hints: { rendering: {} } })).toBeUndefined();
+    expect(manifestSurface({ navigation: {}, i18n: {}, ai_hints: { rendering: {} } })).toEqual({});
+  });
+
+  it("omits rendering for a service that declared no hints at all", () => {
+    for (const manifest of [
+      null,
+      {},
+      { ai_hints: {} },
+      { ai_hints: null },
+      { ai_hints: "theme" },
+      { ai_hints: { rendering: null } },
+      { ai_hints: { rendering: [] } },
+      { ai_hints: { rendering: "card" } },
+      // `rendering` at the top level is not where the block lives, and reading
+      // it there would let a manifest paint a panel from a key §17 never
+      // defined.
+      { rendering: { theme: { palette: {} } } },
+    ]) {
+      expect(manifestRendering(manifest as Record<string, unknown> | null)).toBeUndefined();
+    }
   });
 
   it("never invents a content language for a service that declared none", () => {

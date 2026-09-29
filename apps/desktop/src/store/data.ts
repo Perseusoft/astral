@@ -110,11 +110,11 @@ export interface FloatingPanel {
   /**
    * The manifest's `navigation` block, verbatim — the service's own map.
    *
-   * Not on the wire yet: both transports already fetch and cache the manifest
-   * (the gateway for `publisher` and languages, Rust for the same), and neither
-   * forwards this block. Kept here so the client half is finished and the menu
-   * upgrades from "the links that happened to arrive" to "every page the
-   * service has" the moment one of them passes it through.
+   * Both transports forward it now, from the same manifest read that produces
+   * `publisher`. When it is here the menu lists every page the service has,
+   * grouped under the publisher's own headings; when it is not, the menu falls
+   * back to whatever `links` the response happened to carry — a shorter, flatter
+   * list, which is a lesser answer and not a broken one.
    */
   navigation?: unknown;
   /** The manifest's `i18n` block, verbatim — translated node labels. */
@@ -124,10 +124,13 @@ export interface FloatingPanel {
   /**
    * A gateway URL for the service's brand mark, when a transport forwarded one.
    *
-   * Only the gateway path carries it today; the Rust agent reads the manifest
-   * itself and has no mark proxy, so a Tauri-served panel draws the monogram.
-   * That is a complete lockup rather than an error, so the seam is a missing
-   * logo and never a missing panel.
+   * Always a URL on Astral's gateway, never the publisher's own: the bytes were
+   * fetched once, by the gateway, alongside a manifest read, so loading it tells
+   * the publisher nothing. The browser path gets it on the result; a transport
+   * that reads manifests itself asks `POST /v1/mark/resolve` for the same key.
+   * Absent when nothing was declared or the proxy refused what was — including
+   * every SVG until a rasteriser lands — and the panel then draws the monogram,
+   * which is a complete lockup rather than an error.
    */
   markUrl?: string;
   /**

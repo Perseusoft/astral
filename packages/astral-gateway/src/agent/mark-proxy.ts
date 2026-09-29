@@ -14,12 +14,16 @@
  * MANIFEST, at that moment, so the request discloses nothing the manifest fetch
  * had not already disclosed. In Astral that party is this gateway. Hence:
  *
- *   - it is called from `serviceManifest()` and only from there, on the same
- *     cache miss that went out for the manifest — never from a render, a panel
- *     opening, or a user action;
+ *   - it runs on a manifest read, not on a paint. `serviceManifest()` calls it
+ *     on the same cache miss that went out for the manifest, and
+ *     `resolveMarkForClient()` is the same thing for the transport that reads
+ *     manifests in Rust and therefore never passes through here: the desktop
+ *     asks once, when it has just read the manifest itself. Neither door is a
+ *     render, a panel opening or a scroll;
  *   - the result is cached for a day, keyed by service and `hints_version`, so
  *     a publisher sees at most one mark fetch per version per day, from an
- *     origin that is not the reader's;
+ *     origin that is not the reader's — and both doors share that cache, so a
+ *     second asker costs no second fetch;
  *   - the bytes are served back from the gateway's own origin under an opaque
  *     key, the same key for every reader, so the publisher never sees any of
  *     them and the client never has a publisher URL to fetch.
@@ -143,21 +147,37 @@ export interface DeclaredMark {
   hintsVersion: string;
 }
 
+/**
+ * The one test of whether a string is a mark path, wherever it came from.
+ *
+ * Both entry points run it: the manifest read, where the string was published
+ * by the service, and `/v1/mark/resolve`, where it was typed by a caller. They
+ * must not diverge — a path rule that is stricter on one door than the other is
+ * a rule that only describes one door.
+ */
+function markPath(value: unknown): string | null {
+  if (typeof value !== "string" || value.length < 6 || value.length > 512) return null;
+  if (!PATH_RE.test(value) || value.split("/").includes("..")) return null;
+  return value;
+}
+
+/**
+ * The version a mark belongs to, so a publisher who ships a new logo under a
+ * new `hints_version` is not waiting a day for it. Anything unusable collapses
+ * to a constant, which just means the day-long cache is the only thing that
+ * expires it.
+ */
+function markVersion(value: unknown): string {
+  return typeof value === "string" && value ? value.slice(0, 64) : "0";
+}
+
 export function declaredMark(manifest: Record<string, unknown> | null): DeclaredMark | null {
   const theme = record(record(record(manifest?.ai_hints)?.rendering)?.theme);
-  const path = record(record(theme?.brand)?.mark)?.path;
-  if (typeof path !== "string" || path.length < 6 || path.length > 512) return null;
-  if (!PATH_RE.test(path) || path.split("/").includes("..")) return null;
-  // The version the mark belongs to, so a publisher who ships a new logo under
-  // a new `hints_version` is not waiting a day for it. Anything unusable
-  // collapses to a constant, which just means the day-long cache is the only
-  // thing that expires it.
+  const path = markPath(record(record(theme?.brand)?.mark)?.path);
+  if (!path) return null;
   const versioning = record(manifest?.versioning);
   const declared = versioning?.hints_version ?? record(manifest?.ai_hints)?.hints_version;
-  return {
-    path,
-    hintsVersion: typeof declared === "string" ? declared.slice(0, 64) : "0",
-  };
+  return { path, hintsVersion: markVersion(declared) };
 }
 
 /** Stable, opaque, and the same for every reader: service + version + path. */
@@ -283,8 +303,19 @@ export async function resolveServiceMark(
 ): Promise<MarkResolution> {
   const mark = declaredMark(manifest);
   if (!mark) return refuse("not_declared");
+  return resolveMark(baseUrl.replace(/\/$/, ""), mark);
+}
 
-  const root = baseUrl.replace(/\/$/, "");
+/**
+ * Cache lookup, fetch, cache write. The single body behind both entry points.
+ *
+ * Everything either door can decide is decided here, so "the manifest read
+ * fetched it" and "the desktop asked for it" reach the same store under the
+ * same key, with the same caps, the same refusal vocabulary and the same TTLs.
+ * A mark the manifest path already fetched costs a caller nothing; a mark a
+ * caller already asked for costs the next manifest read nothing.
+ */
+async function resolveMark(root: string, mark: DeclaredMark): Promise<MarkResolution> {
   const key = markKey(root, mark);
 
   const cached = outcomes.get(key);
@@ -300,6 +331,85 @@ export async function resolveServiceMark(
     );
   }
   return resolution;
+}
+
+/** What `/v1/mark/resolve` was asked for. Every field is caller-supplied. */
+export interface MarkResolveRequest {
+  /** The service the caller says this is. A slug, used for the log line. */
+  serviceId: string;
+  /** The manifest's own base URL. Pinned as the fetch origin; never trusted as a destination. */
+  baseUrl: string;
+  /** `theme.brand.mark.path` as the manifest published it. */
+  markPath: string;
+  /** The manifest's `hints_version`, so a new logo is a new key. */
+  hintsVersion?: string;
+}
+
+/** A service id is a slug and only a slug — the same rule the executor applies. */
+const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * Resolve a mark for a caller that read the manifest itself.
+ *
+ * The desktop reads `/.well-known/uadp.json` in Rust, so the gateway's
+ * manifest-time path never runs for it and nothing ever populates a key it
+ * could ask `/v1/mark/:key` for. It has the declaration and no way to honour
+ * it; the proxy has the policy and no reason to run. This is the join.
+ *
+ * ## Why this is not a fetch-anything primitive
+ *
+ * It is the shape of an SSRF — the gateway fetches a URL built from values a
+ * caller supplied — so what narrows it is worth naming one by one:
+ *
+ *   - **The destination policy is `url-guard`, unchanged and unduplicated.**
+ *     `fetchMark` calls `safeFetch` with `pinOrigin`, which is the same call
+ *     the manifest-time path makes: scheme allowlist, every literal private
+ *     range refused in every spelling, local and cloud-internal names refused,
+ *     every hostname's addresses resolved and checked, and the same check
+ *     applied to every redirect hop rather than only to the URL as typed. A
+ *     `302` to the metadata endpoint is refused at the hop, and a `302` to
+ *     another public origin is refused too, because a mark belongs to the
+ *     origin that declared it.
+ *   - **The caller cannot choose an arbitrary path.** `markPath` admits only an
+ *     absolute same-origin path with no query, no fragment, no climb and one of
+ *     three image extensions. `/admin/users?export=1` is not expressible.
+ *   - **`https` only** (`fetchMark`), so this cannot be pointed at a plaintext
+ *     internal listener even before the address rules run.
+ *   - **The reply is a key, not the bytes**, and the bytes only become readable
+ *     through `/v1/mark/:key` if they sniff as a static PNG or WebP inside
+ *     `THEME_FLOOR`. A page, a JSON document, a redirect body or an SVG is
+ *     refused and never stored, so this is not a read primitive for anything
+ *     that is not already a public logo.
+ *   - **Repetition is free and therefore useless as an amplifier.** Successes
+ *     and refusals are both cached under the same key, so a caller cannot turn
+ *     one URL into a flood aimed at a third party. Distinct URLs still cost one
+ *     fetch each, which is what the per-IP rate limit on the route bounds.
+ *   - **The route is signed**, for the same reason `/v1/agent/readability` is:
+ *     it spends the gateway's network position rather than its tokens. That is
+ *     friction, not authentication — the secret ships in the binary — which is
+ *     precisely why the list above does the actual work.
+ *
+ * What remains, stated rather than implied: a signed caller can learn whether a
+ * public https origin answers 200 with a small static raster at a path ending
+ * `.png`, `.webp` or `.svg`. That is a weak oracle over an already-public
+ * surface, at rate-limited speed, and the narrower alternative — an allowlist
+ * of service origins — would break every desktop build pointed at a UADP host
+ * this gateway was not configured with.
+ */
+export async function resolveMarkForClient(req: MarkResolveRequest): Promise<MarkResolution> {
+  if (!SERVICE_ID_RE.test(req.serviceId)) return refuse("invalid_path", "service_id");
+
+  const path = markPath(req.markPath);
+  if (!path) return refuse("invalid_path", "mark_path");
+
+  if (typeof req.baseUrl !== "string" || req.baseUrl.length > 512) {
+    return refuse("invalid_path", "base_url");
+  }
+
+  return resolveMark(req.baseUrl.replace(/\/$/, ""), {
+    path,
+    hintsVersion: markVersion(req.hintsVersion),
+  });
 }
 
 async function fetchMark(root: string, mark: DeclaredMark, key: string): Promise<MarkResolution> {
