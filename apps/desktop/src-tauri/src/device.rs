@@ -27,7 +27,11 @@ pub const DEVICE_ID_KEY: &str = "device_id";
 
 /// Environment override — mainly for CI and for pinning a device during
 /// gateway-side debugging. Empty values are ignored.
-const DEVICE_ID_ENV: &str = "ASTRAL_DEVICE_ID";
+///
+/// Visible to the crate so that tests of code which *stamps* the device id can
+/// pin it too. Without that they resolve it for real, and reading the keychain
+/// under `cargo test` means a macOS consent dialog nobody is there to answer.
+pub(crate) const DEVICE_ID_ENV: &str = "ASTRAL_DEVICE_ID";
 
 /// Resolved once per process so repeated calls never re-hit the keychain.
 static CACHE: OnceLock<String> = OnceLock::new();
