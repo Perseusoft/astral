@@ -1,6 +1,7 @@
 import { For, Show, type Component } from 'solid-js';
 import { ASTRAL_CHROME_CLASS, ASTRAL_CHROME_STRIP_CLASS } from '../lib/chrome-tokens';
 import { rLanguageName, rt } from '../lib/i18n';
+import { languageMarking } from '../lib/nav-language-mark';
 import type { NavDestination, ServiceMenu } from '../lib/navigation-model';
 
 /**
@@ -89,6 +90,8 @@ const LanguageMark: Component<{ destination: NavDestination; serviceName: string
 const DestinationRow: Component<{
   destination: NavDestination;
   serviceName: string;
+  /** False when the list says it once at the top instead. */
+  marked: boolean;
   onActivate: (destination: NavDestination) => void;
 }> = (props) => {
   /**
@@ -168,7 +171,7 @@ const DestinationRow: Component<{
         >
           {props.destination.label}
         </span>
-        <Show when={!props.destination.readable}>
+        <Show when={props.marked}>
           <LanguageMark destination={props.destination} serviceName={props.serviceName} />
         </Show>
         {/* The affordance for "this asks", not "this navigates": a speech
@@ -193,6 +196,16 @@ const DestinationRow: Component<{
 };
 
 export const ServiceNavigation: Component<ServiceNavigationProps> = (props) => {
+  /**
+   * Said once at the top when it is true of every destination, per node when it
+   * is not — the same rule the themed bar follows, out of the same module.
+   *
+   * Ten rows of "Only in English" under a heading that could carry one is the
+   * failure mode this list shares with the bar: a mark on everything
+   * distinguishes nothing. The per-row tooltip keeps saying it either way.
+   */
+  const marking = () => languageMarking(props.menu.groups.flatMap((group) => group.items));
+
   return (
     <nav
       class={`${ASTRAL_CHROME_CLASS} ${ASTRAL_CHROME_STRIP_CLASS}`}
@@ -223,6 +236,31 @@ export const ServiceNavigation: Component<ServiceNavigationProps> = (props) => {
         }}
       >
         <span>{rt('render.nav.title', { service: props.serviceName })}</span>
+        <Show when={marking().bar}>
+          {(language) => (
+            <span
+              class={ASTRAL_CHROME_CLASS}
+              title={rt('render.nav.only_in_all_tip', {
+                service: props.serviceName,
+                language: rLanguageName(language()),
+              })}
+              style={{
+                'font-size': '10px',
+                'font-weight': 'var(--font-weight-regular)',
+                'letter-spacing': 'normal',
+                'text-transform': 'none',
+                padding: '1px 6px',
+                'border-radius': '999px',
+                border: '1px solid var(--border-subtle)',
+                background: 'var(--surface-2)',
+                color: 'var(--text-muted)',
+                'white-space': 'nowrap',
+              }}
+            >
+              {rt('render.nav.only_in', { language: rLanguageName(language()) })}
+            </span>
+          )}
+        </Show>
       </div>
 
       {/* Where the user already is. Stated, never offered — a menu that lists
@@ -269,6 +307,7 @@ export const ServiceNavigation: Component<ServiceNavigationProps> = (props) => {
                   <DestinationRow
                     destination={destination}
                     serviceName={props.serviceName}
+                    marked={marking().perNode(destination)}
                     onActivate={props.onActivate}
                   />
                 )}

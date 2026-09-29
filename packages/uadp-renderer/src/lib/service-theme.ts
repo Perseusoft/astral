@@ -287,6 +287,26 @@ export interface ServiceThemeOptions {
   density?: 'comfortable' | 'compact' | 'spacious';
   /** The user's base type size in px. The service only chooses the ratio. */
   baseFontPx?: number;
+  /**
+   * A brand mark a MARK PROXY has already fetched and vouched for (§20.3).
+   *
+   * Not `brand.mark.path`, and there is no code path in this package that turns
+   * one into the other. The client never resolves a service's own URL: the
+   * request would report that this device rendered this publisher's content, on
+   * every paint. What may arrive here is a URL belonging to whoever fetched the
+   * MANIFEST — in Astral, the gateway — pointing at bytes it fetched once, at
+   * that moment, for every reader alike.
+   *
+   * The resolver still refuses anything that is not plain http(s). The host
+   * that passes this in is trusted to have got it from a transport rather than
+   * from service data, and a `javascript:` or `data:` URL arriving here would
+   * mean that trust was misplaced somewhere upstream — which is precisely when
+   * a second check is worth having.
+   *
+   * Absent or refused, the lockup is the monogram, which §20.3 calls a complete
+   * rendering rather than an error state.
+   */
+  markSrc?: string | null;
 }
 
 export interface ServiceThemeReport {
@@ -665,6 +685,7 @@ export function resolveServiceTheme(
     pole: ASTRAL_BASE[scheme].ink,
     ramp: declared?.ramp,
     accent: accentSource,
+    markSrc: proxiedMark(options.markSrc),
   });
 
   return {
@@ -703,6 +724,26 @@ interface IdentityContext {
   pole: string;
   ramp?: readonly string[];
   accent: string | null;
+  /** A proxy-supplied bitmap URL, already checked for scheme. Never a service URL. */
+  markSrc: string | null;
+}
+
+/**
+ * The only shape of mark URL this package will put in an `<img>`.
+ *
+ * http(s) and nothing else: no `data:` (which would be an inline image, and an
+ * inline SVG is a script vector), no `blob:`, no `javascript:`. A relative path
+ * is refused too — it would resolve against whatever document happens to host
+ * the renderer, which is a different thing on every host.
+ */
+function proxiedMark(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 interface IdentityOutcome {
@@ -854,6 +895,9 @@ function applyIdentity(
       !isClientPublisherDomain(identified?.domain ?? '');
 
     const monogram = monogramOf(wordmarkText || identified?.name || '');
+    // A neutralised lockup is our own product name from someone else's domain:
+    // plain text, no treatment, no halo, no ambient — and no logo either.
+    const proxied = neutralised || !declaredBrand.mark ? null : ctx.markSrc;
     if (monogram || wordmarkText) {
       brand = {
         wordmark: wordmarkText
@@ -864,15 +908,16 @@ function applyIdentity(
           : null,
         monogram,
         markShape: declaredBrand.mark?.shape ?? 'free',
-        // The client never fetches `mark.path`. There is no mark proxy in this
-        // build, so the monogram is what gets drawn — a complete lockup, not a
-        // placeholder for a bitmap that is coming.
-        markSrc: null,
-        markRefusedBecause: declaredBrand.mark ? 'no_proxy' : 'not_declared',
+        // The client never fetches `mark.path`. What it may draw is what a
+        // proxy handed over, and the box is reserved either way, so a bitmap
+        // that lands late shifts nothing. With no proxy URL the monogram is the
+        // rendering — a complete lockup, not a placeholder.
+        markSrc: proxied,
+        markRefusedBecause: proxied ? null : declaredBrand.mark ? 'no_proxy' : 'not_declared',
         halo: neutralised ? 'none' : (declaredBrand.halo ?? 'none'),
         neutralised,
       };
-      markSource = 'monogram';
+      markSource = proxied ? 'proxy' : 'monogram';
     }
   }
 

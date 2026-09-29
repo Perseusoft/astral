@@ -476,6 +476,14 @@ const InputBar: Component = () => {
                 navigation: svcResult.navigation,
                 i18n: svcResult.i18n,
                 contentLanguages: svcResult.content_languages,
+                // §20.3 — the mark the GATEWAY fetched, as a path on the
+                // gateway. Absolute-ised here because this is where the
+                // gateway's address is known; the renderer refuses anything
+                // that is not http(s), and never resolves the service's own
+                // `mark.path` under any circumstances.
+                ...(typeof svcResult.mark_url === 'string' && svcResult.mark_url.startsWith('/v1/')
+                  ? { markUrl: `${GATEWAY_URL}${svcResult.mark_url}` }
+                  : {}),
               },
             );
           } else {

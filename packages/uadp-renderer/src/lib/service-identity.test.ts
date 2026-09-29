@@ -139,6 +139,55 @@ describe('the mark is never fetched', () => {
   });
 });
 
+describe('a mark that came from a proxy, and only from a proxy', () => {
+  const PROXIED = 'https://astral-gateway.perseusoft.tech/v1/mark/0123456789abcdef0123456789abcdef';
+
+  it('draws the bitmap when the party that read the manifest hands one over', () => {
+    const r = resolved({ ...DARK, attribution: provenProof(), markSrc: PROXIED });
+    expect(r.identity.brand!.markSrc).toBe(PROXIED);
+    expect(r.identity.brand!.markRefusedBecause).toBeNull();
+    expect(r.report.markSource).toBe('proxy');
+    // Still not the service's own URL, anywhere in the resolution.
+    expect(JSON.stringify(r)).not.toContain('logo-icon');
+  });
+
+  it('refuses anything that is not plain http(s)', () => {
+    // These cannot arrive from a well-behaved host — which is exactly when a
+    // second check earns its place. A `data:` URL would be an inline image, and
+    // an inline SVG is a script and animation vector.
+    for (const hostile of ['javascript:alert(1)', 'data:image/svg+xml,<svg/>', '/v1/mark/abc', '']) {
+      const r = resolved({ ...DARK, attribution: provenProof(), markSrc: hostile });
+      expect(r.identity.brand!.markSrc).toBeNull();
+      expect(r.report.markSource).toBe('monogram');
+    }
+  });
+
+  it('withholds it with everything else when nobody named the publisher', () => {
+    const r = resolved({ ...DARK, attribution: null, markSrc: PROXIED });
+    expect(r.identity.brand).toBeNull();
+    expect(JSON.stringify(r)).not.toContain('/v1/mark/');
+  });
+
+  it('withholds it from a lockup that was neutralised for naming this client', () => {
+    const r = resolveServiceTheme(ASTRAL_THEME, {
+      ...DARK,
+      attribution: proofFor({ name: 'Somebody Else', domain: 'astral-browser.example' }),
+      markSrc: PROXIED,
+    });
+    expect(r.identity.brand!.neutralised).toBe(true);
+    expect(r.identity.brand!.markSrc).toBeNull();
+  });
+
+  it('is nothing to draw when the service declared no mark at all', () => {
+    const r = resolveServiceTheme(
+      { ...ASTRAL_THEME, brand: { wordmark: { text: 'ACME', ink: 'solid' } } },
+      { ...DARK, attribution: provenProof(), markSrc: PROXIED },
+    );
+    expect(r.identity.brand!.markSrc).toBeNull();
+    expect(r.identity.brand!.markRefusedBecause).toBe('not_declared');
+  });
+});
+
 describe('a wordmark that names this client', () => {
   it('is plain text with no lockup when it comes from a foreign domain', () => {
     // The word is not refused — a company may be called Astral. What is refused
@@ -331,5 +380,74 @@ describe('the themed bar and the lockup stay inside the page’s own box', () =>
 
   it('never renders a mark larger than the floor allows', () => {
     expect(SERVICE_THEME_CSS).toContain(`min(56px, ${THEME_FLOOR.mark_render_px_max}px)`);
+  });
+
+  it('shrinks the whole lockup on a narrow panel instead of swallowing it', () => {
+    // 127px of logo above the first sentence is a splash screen, not a header,
+    // and the lockup is drawn once per panel. The halo follows automatically:
+    // it is sized from the mark variable and never from a number of its own.
+    const narrow = SERVICE_THEME_CSS.slice(
+      SERVICE_THEME_CSS.indexOf("[data-uadp-width='narrow'] .uadp-t-lockup {"),
+    );
+    expect(narrow.slice(0, narrow.indexOf('}'))).toMatch(/--uadp-t-mark-size: 40px/);
+    const wordmark = SERVICE_THEME_CSS.match(
+      /\[data-uadp-width='narrow'\] \.uadp-t-wordmark \{ font-size: (\d+)px/,
+    );
+    expect(wordmark).not.toBeNull();
+    // Still large text at the display weight, so a declared gradient survives
+    // the shrink instead of silently falling back to accent.
+    expect(isLargeText(Number(wordmark![1]), 800)).toBe(true);
+  });
+});
+
+describe('a destination in the service\u2019s bar looks like something you can press', () => {
+  const rule = (selector: string): string => {
+    const at = SERVICE_THEME_CSS.indexOf(selector);
+    expect(at).toBeGreaterThan(-1);
+    return SERVICE_THEME_CSS.slice(at, SERVICE_THEME_CSS.indexOf('}', at));
+  };
+
+  it('gives it a hit area, a fill, a hairline and a radius from the theme tokens', () => {
+    // Every one of these is a measured variable rather than a literal: a chip
+    // that only existed as a tint would vanish on the first palette that put
+    // its accent next to its surface.
+    const chip = rule('.uadp-theme-region .uadp-t-navlink {');
+    expect(chip).toMatch(/min-height: 32px/);
+    expect(chip).toMatch(/background: var\(--uadp-t-surface\)/);
+    expect(chip).toMatch(/border: var\(--uadp-t-border-width\) solid var\(--uadp-t-border\)/);
+    expect(chip).toMatch(/border-radius: var\(--uadp-t-radius-sm\)/);
+  });
+
+  it('answers a hover and marks the page you are on', () => {
+    expect(rule('.uadp-theme-region button.uadp-t-navlink:hover {')).toMatch(
+      /background: var\(--uadp-t-accent-soft\)/,
+    );
+    expect(rule(".uadp-theme-region .uadp-t-navlink[aria-current='page'] {")).toMatch(
+      /border-color: var\(--uadp-t-accent\)/,
+    );
+  });
+
+  it('lets a label have the width that exists instead of a character count', () => {
+    // The cap used to be 24ch, which clipped every title mid-word while most of
+    // a 1250px bar sat empty.
+    const chip = rule('.uadp-theme-region .uadp-t-navlink {');
+    expect(chip).toMatch(/max-width: 100%/);
+    expect(chip).not.toMatch(/ch;/);
+  });
+
+  it('is a 44px target on a panel narrow enough to be a phone', () => {
+    expect(rule(".uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navlink {")).toMatch(
+      /min-height: 44px/,
+    );
+  });
+
+  it('leaves the scroller room to show a focus ring', () => {
+    // A scroller clips at its own box. Flush against it, the 2px ring at 2px
+    // offset lost its top and bottom edge and a keyboard user saw two arcs.
+    expect(rule('.uadp-theme-region .uadp-t-navbar-list {')).toMatch(/padding: 4px 0/);
+  });
+
+  it('says out loud that the row continues past the edge of the bar', () => {
+    expect(SERVICE_THEME_CSS).toContain("[data-uadp-scrollable='true'] .uadp-t-navbar-scroll::after");
   });
 });

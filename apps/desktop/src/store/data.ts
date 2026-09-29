@@ -18,6 +18,17 @@ export interface ServiceMapBlocks {
   i18n?: unknown;
   /** The manifest's `languages.content`. */
   contentLanguages?: readonly string[];
+  /**
+   * Where the service's brand mark can be loaded from (§20.3) — a URL on
+   * Astral's own gateway, pointing at bytes the gateway fetched when it read
+   * the manifest.
+   *
+   * Never the publisher's URL. `brand.mark.path` stays unresolved by this
+   * client forever: a per-render request to a service-controlled URL reports
+   * the reader to the publisher on every paint, which is the reason
+   * `provider.logo_url` is dropped on the way in and stays dropped.
+   */
+  markUrl?: string;
 }
 
 export interface DataItem {
@@ -110,6 +121,15 @@ export interface FloatingPanel {
   manifestI18n?: unknown;
   /** `languages.content` from the manifest, when the client was told. */
   contentLanguages?: readonly string[];
+  /**
+   * A gateway URL for the service's brand mark, when a transport forwarded one.
+   *
+   * Only the gateway path carries it today; the Rust agent reads the manifest
+   * itself and has no mark proxy, so a Tauri-served panel draws the monogram.
+   * That is a complete lockup rather than an error, so the seam is a missing
+   * logo and never a missing panel.
+   */
+  markUrl?: string;
   /**
    * The response envelope's `links` and `node`.
    *
@@ -273,6 +293,7 @@ function createDataStore() {
       if (map?.navigation !== undefined) setState('panels', p => p.id === existing.id, 'navigation', map.navigation);
       if (map?.i18n !== undefined) setState('panels', p => p.id === existing.id, 'manifestI18n', map.i18n);
       if (map?.contentLanguages !== undefined) setState('panels', p => p.id === existing.id, 'contentLanguages', map.contentLanguages);
+      if (map?.markUrl !== undefined) setState('panels', p => p.id === existing.id, 'markUrl', map.markUrl);
       // The service answered, so whatever the user was told about a pending or
       // failed reload is now history. Note what this does NOT do: it never
       // removes an item. The merge above keeps everything the new answer did
@@ -302,6 +323,7 @@ function createDataStore() {
         navigation: map?.navigation,
         manifestI18n: map?.i18n,
         contentLanguages: map?.contentLanguages,
+        markUrl: map?.markUrl,
         links: envelope.links,
         node: envelope.node,
         refreshedAt: Date.now(),
