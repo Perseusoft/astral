@@ -279,6 +279,7 @@ export type {
   NavDestination,
   NavGroup,
   ObjectLink,
+  PrimaryMenuModel,
   ServiceMenu,
   ServiceMenuInput,
 } from './lib/navigation-model';

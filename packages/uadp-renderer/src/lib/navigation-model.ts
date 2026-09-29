@@ -28,7 +28,9 @@
  *   2. **The service's own words stay the service's.** Labels and descriptions
  *      are forwarded verbatim (through the manifest's `i18n` overlay when it has
  *      one). Every sentence the CLIENT says about them is an `rt()` key in the
- *      component, never a string composed here.
+ *      component, never a string composed here. A node has two such words — its
+ *      title and its menu word (§21.2) — and this module decides which surface
+ *      is given which, never manufacturing one by cutting the other down.
  *   3. **Order is the service's.** Declaration order inside the manifest is the
  *      author's ordering of their own site; re-sorting it alphabetically would
  *      throw away the one piece of editorial intent the format carries.
@@ -41,9 +43,12 @@ import {
   NavigationSchema,
   negotiateLanguage,
   nodeLanguages,
+  nodeShortLabel,
+  primaryMenu,
   type I18nOverlayLang,
   type Link,
   type LinkRel,
+  type MenuEntry,
   type Navigation,
   type NavigationNode,
 } from '@astral/uadp-core';
@@ -54,12 +59,28 @@ import {
 
 /** One place the user can go, already resolved for language and label. */
 export interface NavDestination {
-  /** Stable list key. The node id when there is one, else the href. */
+  /** Stable list key. The node id when there is one, else the href. `node#section` for a section entry. */
   key: string;
   /** The navigation node this lands on, when the service named one. */
   node?: string;
+  /**
+   * The named part of `node` this entry points at (§21.3): the web's `/#features`.
+   * Only set on menu entries the publisher declared with a `section`; the
+   * destination is still fetched as its node.
+   */
+  section?: string;
   /** What the user reads. The service's text, overlay-translated when offered. */
   label: string;
+  /**
+   * The page's own title, when `label` is not it.
+   *
+   * A menu word and a title are two different strings about one place (§21.2),
+   * and both have somewhere they belong: the word goes in the bar, the title
+   * goes in the tooltip, in the accessible name and in the question a press
+   * composes. Absent when the two are the same string, so `title ?? label` is
+   * always the title and nothing has to remember which kind of entry this is.
+   */
+  title?: string;
   /** One line of the service's own copy, when it published one. */
   description?: string;
   /** Where the node's data lives, as the service wrote it. Never fetched here. */
@@ -99,12 +120,41 @@ export interface NavGroup {
   items: NavDestination[];
 }
 
+/**
+ * The publisher's menu — what a bar draws (§21).
+ *
+ * Separate from `groups` because they answer different questions. `groups` is
+ * "everything this service published", in Astral's own list, by title. This is
+ * "the few things the publisher put in its menu", in menu order, by menu word.
+ * The landing publishes thirteen nodes and puts five entries in its bar; one
+ * model that tried to be both would have to pick, and whichever it picked the
+ * other surface would be wrong.
+ */
+export interface PrimaryMenuModel {
+  /** In the publisher's order, already stripped of the page the reader is on. */
+  entries: NavDestination[];
+  /**
+   * The page the reader is on, as the bar would name it — its menu word, not
+   * its title. Stated in the bar, never offered (§21.4).
+   */
+  current: NavDestination | null;
+  /**
+   * True when the manifest declared `navigation.primary`. False when these
+   * entries were derived — from the tree (§21.4) or, with no map at all, from
+   * the links that happened to arrive. A derived menu is a guess, and a client
+   * may say so by drawing it more quietly.
+   */
+  declared: boolean;
+}
+
 export interface ServiceMenu {
   groups: NavGroup[];
   /** How many destinations there are in total — what the header badge counts. */
   count: number;
   /** The node the panel is currently showing, when the response said which. */
   current: NavDestination | null;
+  /** The publisher's menu, by menu word, for a bar. */
+  primary: PrimaryMenuModel;
   /** True when the manifest's map was available, false when links alone were. */
   mapped: boolean;
 }
@@ -126,7 +176,13 @@ export interface ServiceMenuInput {
   userLanguage: string;
 }
 
-const EMPTY_MENU: ServiceMenu = { groups: [], count: 0, current: null, mapped: false };
+const EMPTY_MENU: ServiceMenu = {
+  groups: [],
+  count: 0,
+  current: null,
+  primary: { entries: [], current: null, declared: false },
+  mapped: false,
+};
 
 // ---------------------------------------------------------------------------
 // Parsing — every input is service-controlled, so nothing is trusted
@@ -207,18 +263,39 @@ function isStructural(node: NavigationNode): boolean {
   return node.endpoint === undefined;
 }
 
+interface NodeContext {
+  overlay: I18nOverlayLang | null;
+  contentLanguages: readonly string[];
+  userLanguage: string;
+}
+
+/**
+ * Which of a node's two names this destination is being read by.
+ *
+ * `title` — the page's own title, for Astral's list and for every tooltip.
+ * `menu`  — the publisher's menu word (`short_label`, else the title, whole),
+ *           for a bar, resolved by `nodeShortLabel` and never by cutting a
+ *           title down to length: §21.2 forbids it, and it is how "Agentic
+ *           Banking — Your Finances…" came to be on screen.
+ */
+type NameStyle = 'title' | 'menu';
+
 function destinationFromNode(
   node: NavigationNode,
-  ctx: { overlay: I18nOverlayLang | null; contentLanguages: readonly string[]; userLanguage: string },
+  ctx: NodeContext,
   depth: 0 | 1,
+  style: NameStyle = 'title',
 ): NavDestination {
   const translated = ctx.overlay?.navigation?.[node.id];
   const languages = nodeLanguages(node, ctx.contentLanguages);
   const description = translated?.description ?? node.description;
+  const title = translated?.label ?? node.label;
+  const label = style === 'menu' ? nodeShortLabel(node, translated) : title;
   return {
     key: node.id,
     node: node.id,
-    label: translated?.label ?? node.label,
+    label,
+    ...(label === title ? {} : { title }),
     ...(description ? { description } : {}),
     ...(node.endpoint ? { href: node.endpoint } : {}),
     ...(node.canonical ? { canonical: node.canonical } : {}),
@@ -227,6 +304,67 @@ function destinationFromNode(
     ...availability(languages, ctx.userLanguage),
     from: 'navigation',
   };
+}
+
+/**
+ * One entry of the publisher's menu as a destination.
+ *
+ * A section entry is its node — same endpoint, same canonical page, same
+ * language availability — wearing the section's name and carrying the section
+ * id, exactly as `/#features` is `/`. It gets a key of its own because two
+ * sections of one node are two entries in the bar and would otherwise collide.
+ */
+function destinationFromMenuEntry(entry: MenuEntry, ctx: NodeContext): NavDestination {
+  const base = destinationFromNode(entry.node, ctx, 0, 'menu');
+  if (!entry.section) return base;
+  return {
+    ...base,
+    key: `${entry.node.id}#${entry.section.id}`,
+    section: entry.section.id,
+    label: entry.label,
+    title: base.title ?? base.label,
+  };
+}
+
+/**
+ * The publisher's menu, resolved for this reader and this panel.
+ *
+ * Two rules the tree walk above does not have:
+ *
+ *   - **Menu words, not titles.** Every entry is named by `nodeShortLabel`, or
+ *     by its section's label. That is the whole point of §21 and the one thing
+ *     this bar exists to show.
+ *   - **The page you are on is stated, not offered** — the same rule the list
+ *     has always had, and it applies to the NODE. A section of the current node
+ *     stays in the bar: `/#features` while reading `/` is not the page you are
+ *     on, it is a part of it, and a site's own bar keeps it pressable.
+ */
+function primaryFromNavigation(
+  nav: Navigation,
+  ctx: NodeContext,
+  currentNode: string | undefined,
+): PrimaryMenuModel {
+  const menu = primaryMenu(nav, ctx.overlay?.navigation ?? null);
+  const entries: NavDestination[] = [];
+  let current: NavDestination | null = null;
+
+  for (const entry of menu.entries) {
+    const destination = destinationFromMenuEntry(entry, ctx);
+    if (entry.section === undefined && entry.node.id === currentNode) {
+      current ??= destination;
+      continue;
+    }
+    entries.push(destination);
+  }
+
+  // The reader can be on a page the publisher did not put in its menu — the
+  // manifesto, a comparison — and the bar still has to say where they are.
+  if (current === null && currentNode !== undefined) {
+    const node = nav.nodes.find((n) => n.id === currentNode);
+    if (node) current = destinationFromNode(node, ctx, 0, 'menu');
+  }
+
+  return { entries, current, declared: menu.declared };
 }
 
 /**
@@ -452,7 +590,15 @@ export function buildServiceMenu(input: ServiceMenuInput): ServiceMenu {
   const count = live.reduce((sum, group) => sum + group.items.length, 0);
   if (count === 0 && current === null) return EMPTY_MENU;
 
-  return { groups: live, count, current, mapped: nav !== null };
+  // The bar's own model. With a map it is the publisher's menu (§21); without
+  // one there is no menu to read, only the pointers that happened to arrive, so
+  // the bar shows those and says — through `declared: false` — that the
+  // selection is ours rather than the publisher's.
+  const primary: PrimaryMenuModel = nav
+    ? primaryFromNavigation(nav, ctx, currentNode)
+    : { entries: live.flatMap((group) => group.items), current, declared: false };
+
+  return { groups: live, count, current, primary, mapped: nav !== null };
 }
 
 // ---------------------------------------------------------------------------

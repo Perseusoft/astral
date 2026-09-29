@@ -441,6 +441,29 @@ describe('a destination in the service\u2019s bar looks like something you can p
     );
   });
 
+  it('caps a narrow chip against the row, not against itself', () => {
+    // A percentage resolves against the containing block, and a chip's is the
+    // li — whose width is the chip's own content. `max-width: 78%` on the chip
+    // therefore meant "78% of yourself", and "Astral" rendered as "A…" in a bar
+    // with 190 spare pixels. On the li the percentage means the row.
+    expect(
+      rule(".uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar-list > li {"),
+    ).toMatch(/max-width: 78%/);
+    expect(rule(".uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navlink {")).not.toMatch(
+      /max-width/,
+    );
+  });
+
+  it('draws a menu it derived more quietly than one the publisher declared', () => {
+    // §21.4: with no `navigation.primary` the entries are the client's reading
+    // of a tree, not the publisher's menu. Same words, same order, no fill.
+    const derived = rule(
+      ".uadp-theme-region .uadp-t-navbar[data-uadp-menu='derived'] button.uadp-t-navlink {",
+    );
+    expect(derived).toMatch(/background: transparent/);
+    expect(derived).toMatch(/color: var\(--uadp-t-ink-muted\)/);
+  });
+
   it('leaves the scroller room to show a focus ring', () => {
     // A scroller clips at its own box. Flush against it, the 2px ring at 2px
     // offset lost its top and bottom edge and a keyboard user saw two arcs.

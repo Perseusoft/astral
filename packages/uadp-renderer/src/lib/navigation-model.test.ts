@@ -241,6 +241,220 @@ describe('buildServiceMenu — refusals', () => {
   });
 });
 
+/**
+ * The menu, as §21 has it: the publisher's own selection, in the publisher's
+ * order, by the word the publisher uses for each place. The fixture is the
+ * landing's real `primary` block — two of its five entries are sections of the
+ * home page, first and fourth, interleaved with pages — because that shape is
+ * the reason `primary` is a list and not a flag.
+ */
+const menuNavigation = {
+  home: 'index',
+  primary: [
+    { node: 'index', section: 'features' },
+    { node: 'agentic-browser' },
+    { node: 'uadp' },
+    { node: 'index', section: 'downloads' },
+    { node: 'playground' },
+  ],
+  nodes: [
+    {
+      id: 'index',
+      label: 'Astral — The Agentic Browser',
+      short_label: 'Astral',
+      endpoint: '/uadp/v1/page',
+      canonical: '/',
+      sections: [
+        { id: 'features', label: 'Features' },
+        { id: 'downloads', label: 'Download' },
+      ],
+    },
+    {
+      id: 'agentic-browser',
+      label: 'What is an Agentic Browser?',
+      short_label: 'Why Astral',
+      endpoint: '/uadp/v1/pages/agentic-browser',
+      parent: 'index',
+    },
+    {
+      id: 'uadp',
+      label: 'UADP — Universal Agentic Data Protocol',
+      short_label: 'UADP',
+      endpoint: '/uadp/v1/pages/uadp',
+      parent: 'index',
+    },
+    {
+      id: 'playground',
+      label: 'Astral Live Playground',
+      short_label: 'Playground',
+      endpoint: '/uadp/v1/pages/playground',
+      parent: 'index',
+    },
+    {
+      id: 'manifesto',
+      label: 'The Agentic Web Manifesto',
+      short_label: 'Manifesto',
+      endpoint: '/uadp/v1/pages/manifesto',
+      parent: 'index',
+    },
+  ],
+};
+
+/** The landing's own overlay: it translates what changes and leaves what does not. */
+const menuI18n = {
+  es: {
+    navigation: {
+      index: {
+        label: 'Astral — El navegador agéntico',
+        sections: { features: 'Características', downloads: 'Descargar' },
+      },
+      'agentic-browser': { label: '¿Qué es un navegador agéntico?', short_label: 'Por qué Astral' },
+      uadp: { label: 'UADP — Universal Agentic Data Protocol' },
+      playground: { label: 'Playground de Astral' },
+    },
+  },
+};
+
+describe('buildServiceMenu — the publisher’s menu (§21)', () => {
+  it('draws the declared entries, in the declared order, by menu word', () => {
+    const menu = buildServiceMenu({ navigation: menuNavigation, userLanguage: 'en' });
+
+    expect(menu.primary.declared).toBe(true);
+    expect(menu.primary.entries.map((e) => e.label)).toEqual([
+      'Features',
+      'Why Astral',
+      'UADP',
+      'Download',
+      'Playground',
+    ]);
+  });
+
+  it('reads the Spanish menu the way §21.2 says: field first, then language', () => {
+    const menu = buildServiceMenu({ navigation: menuNavigation, i18n: menuI18n, userLanguage: 'es' });
+
+    // `uadp` and `playground` carry no Spanish short label, and the declared
+    // word stands rather than the bar acquiring a sentence in one slot.
+    expect(menu.primary.entries.map((e) => e.label)).toEqual([
+      'Características',
+      'Por qué Astral',
+      'UADP',
+      'Descargar',
+      'Playground',
+    ]);
+  });
+
+  it('keeps the page title for the tooltip, the question and Astral’s own list', () => {
+    const menu = buildServiceMenu({ navigation: menuNavigation, i18n: menuI18n, userLanguage: 'es' });
+
+    const why = menu.primary.entries[1];
+    expect(why.label).toBe('Por qué Astral');
+    expect(why.title).toBe('¿Qué es un navegador agéntico?');
+    // The chrome list is unchanged: it is a list of pages and pages have titles.
+    expect(flat(menu).map((i) => i.label)).toContain('¿Qué es un navegador agéntico?');
+  });
+
+  it('carries a section entry as its node, focused — same endpoint, same page', () => {
+    const menu = buildServiceMenu({ navigation: menuNavigation, i18n: menuI18n, userLanguage: 'es' });
+    const [features, , , downloads] = menu.primary.entries;
+
+    expect(features).toMatchObject({
+      key: 'index#features',
+      node: 'index',
+      section: 'features',
+      label: 'Características',
+      title: 'Astral — El navegador agéntico',
+      href: '/uadp/v1/page',
+      canonical: '/',
+    });
+    // Two sections of one node are two entries, both landing on the same place.
+    expect(downloads.section).toBe('downloads');
+    expect(downloads.href).toBe(features.href);
+  });
+
+  it('states the page the reader is on, by its menu word, and does not offer it', () => {
+    const menu = buildServiceMenu({
+      navigation: menuNavigation,
+      userLanguage: 'en',
+      currentNode: 'agentic-browser',
+    });
+
+    expect(menu.primary.current?.label).toBe('Why Astral');
+    expect(menu.primary.current?.title).toBe('What is an Agentic Browser?');
+    expect(menu.primary.entries.map((e) => e.node)).not.toContain('agentic-browser');
+  });
+
+  it('keeps a section of the current page in the bar — a part of it is not it', () => {
+    const menu = buildServiceMenu({
+      navigation: menuNavigation,
+      userLanguage: 'en',
+      currentNode: 'index',
+    });
+
+    expect(menu.primary.current?.label).toBe('Astral');
+    expect(menu.primary.entries.map((e) => e.key)).toEqual([
+      'index#features',
+      'agentic-browser',
+      'uadp',
+      'index#downloads',
+      'playground',
+    ]);
+  });
+
+  it('names where the reader is even when the publisher did not make it primary', () => {
+    const menu = buildServiceMenu({
+      navigation: menuNavigation,
+      userLanguage: 'en',
+      currentNode: 'manifesto',
+    });
+
+    expect(menu.primary.current?.label).toBe('Manifesto');
+    expect(menu.primary.entries).toHaveLength(5);
+  });
+
+  it('derives the children of home, and says it is a derivation', () => {
+    const menu = buildServiceMenu({ navigation, userLanguage: 'en' });
+
+    expect(menu.primary.declared).toBe(false);
+    // Declaration order, structural nodes included — they are menu entries the
+    // way "Use cases ▾" is one, and the tree walk is what refuses to fetch them.
+    expect(menu.primary.entries.map((e) => e.node)).toEqual([
+      'manifesto',
+      'uadp',
+      'use-cases',
+      'vs',
+    ]);
+  });
+
+  it('falls back to the pointers when there is no map, and says that too', () => {
+    const menu = buildServiceMenu({ navigation: undefined, responseLinks, userLanguage: 'en' });
+
+    expect(menu.primary.declared).toBe(false);
+    expect(menu.primary.entries.map((e) => e.node)).toEqual(['manifesto', 'playground']);
+  });
+
+  it('never invents a menu word by cutting a title down (§21.2)', () => {
+    const untitled = {
+      home: 'index',
+      primary: [{ node: 'banking' }],
+      nodes: [
+        { id: 'index', label: 'Home', endpoint: '/x' },
+        {
+          id: 'banking',
+          label: 'Agentic Banking — Your Finances, One Conversation Away',
+          endpoint: '/b',
+          parent: 'index',
+        },
+      ],
+    };
+    const menu = buildServiceMenu({ navigation: untitled, userLanguage: 'en' });
+
+    expect(menu.primary.entries[0].label).toBe(
+      'Agentic Banking — Your Finances, One Conversation Away',
+    );
+    expect(menu.primary.entries[0].title).toBeUndefined();
+  });
+});
+
 describe('objectLinks', () => {
   const links = [
     { rel: 'up', node: 'manifesto', href: '/uadp/v1/pages/manifesto' },

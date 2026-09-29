@@ -52,25 +52,41 @@ import type { NavDestination, ServiceMenu } from '../lib/navigation-model';
  * entry that is NOT a button is the page you are already on, which is marked
  * as current and never offered.
  *
- * **It has to spend the width it has on words.** Labels are the service's own
- * page titles and some of them are a sentence. They are capped at the width of
- * the bar itself and nothing narrower: a label is clipped only when it is
- * genuinely wider than the row, never at a character count picked in advance.
- * The first version capped every chip at 24ch AND hung a language mark off it,
- * which is how four destinations came to occupy 1250 pixels with every one of
- * their titles cut mid-word.
+ * **It has to spend the width it has on words.** What a chip shows is the
+ * publisher's MENU WORD — `short_label`, or the whole title when the publisher
+ * declared no word (§21.2). The client never cuts a title down to length to
+ * manufacture one: a title clipped at a character count is the publisher's copy
+ * misquoted, and it is how "Agentic Banking — Your Finances…" came to be on
+ * screen. The only cap left is the width of the bar itself, so a word is
+ * clipped only when it genuinely does not fit. The title is not lost — it is in
+ * the tooltip, in the accessible name, and in the question a press composes.
  *
- * **It has to admit there is more.** One row of eleven destinations is a row
- * that scrolls, and a scroll nobody can see is a menu that hides nine pages.
- * So the bar carries, in Astral's chrome and not the service's, a button that
- * opens Astral's own vertical list of everything the service published, and a
- * fade at the scrolling edge when the row does not end where the bar does.
+ * **It has to admit there is more.** A publisher's menu is a selection, not its
+ * sitemap (§21.3): the landing declares thirteen nodes and puts five entries in
+ * its bar. Those five are drawn in the publisher's order, and when even they do
+ * not fit, the ones that do not are dropped FROM THE END and never re-sorted —
+ * the order is the one piece of editorial intent the format carries, and a bar
+ * that re-packs it by width puts the entry the publisher placed first anywhere
+ * at all. Everything dropped, and everything that was never primary, is behind
+ * the button at the end of the bar: Astral's own vertical list of every place
+ * the service published, in Astral's chrome and not the service's.
+ *
+ * ## Why a derived menu is drawn more quietly
+ *
+ * A manifest that declares `navigation.primary` has told us what its menu is.
+ * One that does not has told us nothing, and the spec's derivation — the direct
+ * children of `home` — is a guess the spec makes once so that every client
+ * makes the same one (§21.4). It is still a guess, and a guess drawn with the
+ * full confidence of a declared menu would be the client putting words in the
+ * publisher's mouth. So a derived bar keeps the same words in the same order
+ * and loses its fills: hairline chips on the page's own surface, which reads as
+ * a list of places rather than as the publisher's menu.
  *
  * ## Why the language mark is said once
  *
- * The landing publishes thirteen nodes and every single one of them exists only
- * in English, so the first version put "Solo en Inglés" on thirteen chips — the
- * same mark, thirteen times, next to labels roughly its own width. A mark that
+ * The landing's nodes exist only in English, every one of them, so the first
+ * version put "Solo en Inglés" on every chip in the bar — the same mark, once
+ * per destination, next to labels roughly its own width. A mark that
  * appears on everything makes no distinction and teaches the reader to stop
  * seeing it, which is exactly the argument that already removed the language
  * badge from panels where nothing was being claimed. So: when the claim is
@@ -88,16 +104,13 @@ export interface ServiceNavBarProps {
   /**
    * Open Astral's own list of every destination (the chrome menu).
    *
-   * Optional: a host that has no such list simply gets no button, and the bar
-   * is then a scrolling row and nothing more. When it is wired, the button is
-   * the bar's honest admission that a single row is not the whole map.
+   * Optional, and it decides what happens to an entry that does not fit. Wired:
+   * the tail of the menu is dropped into this button, which is where the rest
+   * of the service lives anyway. Not wired: nothing is dropped and the row
+   * scrolls, because dropping an entry with nowhere to drop it is the client
+   * deleting one of the publisher's five.
    */
   onShowAll?: () => void;
-}
-
-/** Every destination the menu knows, in the service's own declaration order. */
-function flatten(menu: ServiceMenu): NavDestination[] {
-  return menu.groups.flatMap((group) => group.items);
 }
 
 const LanguageMark: Component<{ language: string; tip: string }> = (props) => (
@@ -107,13 +120,25 @@ const LanguageMark: Component<{ language: string; tip: string }> = (props) => (
 );
 
 export const ServiceNavBar: Component<ServiceNavBarProps> = (props) => {
-  const destinations = () => flatten(props.menu);
+  const destinations = () => props.menu.primary.entries;
+  const current = () => props.menu.primary.current;
   /** Once for the bar, or per node, or not at all — see `nav-language-mark`. */
   const marking = () => languageMarking(destinations());
 
+  /** The page's own title, which is the title even when the chip shows a word. */
+  const titleOf = (destination: NavDestination): string => destination.title ?? destination.label;
+
   const tip = (destination: NavDestination): string =>
     [
-      rt('render.nav.item_tip', { place: destination.label, service: props.serviceName }),
+      // The bar shows the menu word; the tooltip says which page it is. A
+      // section entry names both — the part, and the page the part is in.
+      destination.section
+        ? rt('render.nav.item_tip_section', {
+            section: destination.label,
+            place: titleOf(destination),
+            service: props.serviceName,
+          })
+        : rt('render.nav.item_tip', { place: titleOf(destination), service: props.serviceName }),
       destination.description ?? '',
       destination.readable
         ? ''
@@ -123,23 +148,64 @@ export const ServiceNavBar: Component<ServiceNavBarProps> = (props) => {
       .join(' · ');
 
   /**
-   * Whether the row ends past the edge of the bar.
+   * How much of the publisher's menu fits, and what happens to the rest.
    *
    * Measured rather than assumed: how many chips fit depends on the panel's
-   * width, the reader's type size and the length of the publisher's own titles,
-   * and no breakpoint knows any of those. It drives one thing — the fade at the
-   * scrolling edge — so a bar whose destinations all fit does not pretend to
-   * have more.
+   * width, the reader's type size and the length of the publisher's own words,
+   * and no breakpoint knows any of those — which is exactly why §21 gives the
+   * publisher no `width`, `breakpoint` or `collapse_at` to guess with.
+   *
+   * What does not fit is DROPPED, from the end, into the button beside it. The
+   * alternative was the row scrolling sideways under a fade, and a sideways
+   * scroll inside a chat panel is a menu that hides itself: the fade was the
+   * only thing saying so, it is four pixels of gradient, and nobody drags a
+   * menu bar. A chip that is not drawn is one press away in Astral's list,
+   * which is a place with a name and a scrollbar.
+   *
+   * It is done to the DOM rather than through a signal because the measurement
+   * needs the chips at their natural width, and a chip that is hidden has none.
+   * Every pass reveals the row, measures it, and hides the tail again — one
+   * synchronous read-then-write, so nothing intermediate is ever painted.
    */
   const [scrollable, setScrollable] = createSignal(false);
   let listEl: HTMLUListElement | undefined;
   const remeasure = (): void => {
-    if (!listEl) return;
-    setScrollable(listEl.scrollWidth > listEl.clientWidth + 1);
+    const el = listEl;
+    if (!el) return;
+    const items = [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement);
+    for (const item of items) item.style.removeProperty('display');
+
+    const available = el.clientWidth;
+    // Zero width is a bar that has not been laid out yet (or is in a hidden
+    // panel). Hiding everything on that reading would empty the menu for good,
+    // so nothing is decided until there is a box to decide against. And nothing
+    // is dropped at all unless there is a list to drop it into — see `onShowAll`.
+    if (available > 0 && props.onShowAll) {
+      const gap = Number.parseFloat(getComputedStyle(el).columnGap) || 0;
+      let used = 0;
+      items.forEach((item, index) => {
+        // `offsetWidth`, not the bounding rect: the region plays an entrance
+        // animation that SCALES it, and a rect read mid-animation is every chip
+        // two per cent narrow — enough to let one more "fit" and then overflow
+        // when the animation lands. Layout width is the same before and after.
+        used += (index === 0 ? 0 : gap) + item.offsetWidth;
+        // The first chip is never dropped: a bar with nothing in it says less
+        // than one clipped word does. Past that, `used` only grows, so the
+        // first chip that does not fit and every chip after it go — which is
+        // what "from the end" means when the order is the publisher's.
+        if (index > 0 && used > available + 0.5) item.style.display = 'none';
+      });
+    }
+    setScrollable(el.scrollWidth > el.clientWidth + 1);
   };
   const attachList = (el: HTMLUListElement): void => {
     listEl = el;
     remeasure();
+    // A word gets wider when the service's own face finishes loading, and the
+    // box it sits in does not change size when that happens — so the observer
+    // below never hears about it and a bar measured in the fallback face keeps
+    // a chip it can no longer hold.
+    document.fonts?.ready.then(remeasure).catch(() => {});
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => remeasure());
     observer.observe(el);
@@ -149,7 +215,7 @@ export const ServiceNavBar: Component<ServiceNavBarProps> = (props) => {
   // language switch, the display face finishing loading.
   createEffect(() => {
     destinations();
-    props.menu.current;
+    current();
     queueMicrotask(remeasure);
   });
 
@@ -158,24 +224,27 @@ export const ServiceNavBar: Component<ServiceNavBarProps> = (props) => {
       class="uadp-t-navbar"
       aria-label={rt('render.nav.aria', { service: props.serviceName })}
       data-uadp-scrollable={scrollable() ? 'true' : 'false'}
+      // A menu the publisher declared, or one we derived from its tree. The
+      // stylesheet is where "more quietly" is spelt out.
+      data-uadp-menu={props.menu.primary.declared ? 'declared' : 'derived'}
     >
       <div class="uadp-t-navbar-scroll">
         <ul class="uadp-t-navbar-list" role="list" ref={attachList}>
           {/* The page the reader is on, marked as current the way a site's own
               navigation marks it. Not a button: pressing it would re-ask for the
               page already on screen, which teaches people the bar is decorative. */}
-          <Show when={props.menu.current}>
-            {(current) => (
+          <Show when={current()}>
+            {(here) => (
               <li>
                 <span
                   class="uadp-t-navlink"
                   aria-current="page"
                   title={rt('render.nav.here_tip', {
-                    place: current().label,
+                    place: titleOf(here()),
                     service: props.serviceName,
                   })}
                 >
-                  <span class="uadp-t-navlink-label">{current().label}</span>
+                  <span class="uadp-t-navlink-label">{here().label}</span>
                 </span>
               </li>
             )}
