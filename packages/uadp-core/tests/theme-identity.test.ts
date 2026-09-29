@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   ATTRIBUTION_GATED_BLOCKS,
@@ -71,7 +71,7 @@ describe('reference manifest — the landing declares what it has', () => {
   it('declares the wordmark, the square hero mark and its glow-and-rings halo', () => {
     const b = astralTheme().brand;
     expect(b?.wordmark).toEqual({ text: 'ASTRAL', ink: 'gradient' });
-    expect(b?.mark).toEqual({ path: '/logo-icon.svg', shape: 'square' });
+    expect(b?.mark).toEqual({ path: '/logo-icon.png', shape: 'square' });
     expect(b?.halo).toBe('glow_rings');
   });
 
@@ -335,5 +335,46 @@ describe('stepRamp — the remedy keeps hue order and always terminates', () => 
     expect(stepRamp(['#000000', 'nope'], '#ffffff', 0.5)).toEqual([]);
     expect(stepRamp(['#000000', '#ffffff'], 'white', 0.5)).toEqual([]);
     expect(stepRamp(['#000000', '#ffffff'], '#ffffff', Number.NaN)).toEqual([]);
+  });
+});
+
+
+describe('Brand mark — the reference manifest ships a raster the proxy can serve', () => {
+  // §20.3: SVG is safe only as a raster, and the proxy this repo runs does not
+  // rasterise. So the landing publishes its mark as a PNG, next to the SVG the
+  // website itself keeps using, and this test holds that file to the floor the
+  // proxy enforces: bytes, source edge, a real PNG, not animated. It also
+  // refuses an upscale: a mark smaller than the largest render size would be
+  // blurred by every client that draws it at that size.
+  const markPath = () => (astralTheme().brand?.mark?.path ?? '') as string;
+  const file = () => fileURLToPath(new URL(`../../../apps/landing/public${markPath()}`, import.meta.url));
+
+  it('points at a PNG that exists on disk', () => {
+    expect(markPath().endsWith('.png')).toBe(true);
+    expect(existsSync(file()), file()).toBe(true);
+  });
+
+  it('measures inside THEME_FLOOR: bytes, edge, type, still', () => {
+    const bytes = readFileSync(file());
+    expect(bytes.length).toBeLessThanOrEqual(THEME_FLOOR.mark_bytes_max);
+    // PNG signature, then IHDR as the first chunk.
+    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(bytes.subarray(12, 16).toString('latin1')).toBe('IHDR');
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    expect(width).toBe(height); // shape: square
+    expect(Math.max(width, height)).toBeLessThanOrEqual(THEME_FLOOR.mark_source_px_max);
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(THEME_FLOOR.mark_render_px_max); // never upscaled
+    // Not an APNG: no acTL chunk before the first IDAT.
+    let at = 8;
+    let animated = false;
+    while (at + 8 <= bytes.length) {
+      const len = bytes.readUInt32BE(at);
+      const type = bytes.subarray(at + 4, at + 8).toString('latin1');
+      if (type === 'acTL') animated = true;
+      if (type === 'IDAT' || type === 'IEND' || type === 'acTL') break;
+      at += 12 + len;
+    }
+    expect(animated).toBe(false);
   });
 });

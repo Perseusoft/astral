@@ -185,8 +185,16 @@ export type Languages = z.infer<typeof LanguagesSchema>;
 
 const SlugSchema = z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_.-]*$/);
 
+/**
+ * Per-node overlay. The lengths are literals because `navigation.ts` imports
+ * this module and so cannot be imported back; they mirror `NAVIGATION_FLOOR`
+ * (`label_chars_max` 120, `short_label_chars_max` 32, `description_chars_max`
+ * 300) and a test in `navigation.test.ts` holds them equal.
+ */
 const I18nNodeSchema = closed({
   label: z.string().min(1).max(120).optional(),
+  /** The node's menu word (§21.2), translated. Left out when the word is the same in this language. */
+  short_label: z.string().min(1).max(32).optional(),
   description: z.string().min(1).max(300).optional(),
   /** section id → translated section label */
   sections: z.record(SlugSchema, z.string().min(1).max(120)).optional(),
@@ -200,7 +208,7 @@ const I18nNodeSchema = closed({
  */
 export const I18nOverlayLangSchema = closed({
   service_name: z.string().min(1).max(120).optional(),
-  /** navigation node id → translated label / description / section labels */
+  /** navigation node id → translated label / short_label / description / section labels */
   navigation: z.record(z.string().min(1).max(64), I18nNodeSchema).optional(),
   empty_state: closed({
     message: z.string().min(1).max(300).optional(),

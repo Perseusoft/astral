@@ -3,12 +3,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   EndpointPathSchema,
+  I18nOverlayLangSchema,
   LinkHrefSchema,
   LinkSchema,
   LinksSchema,
   NAVIGATION_FLOOR,
   NavigationSchema,
   NodeIdSchema,
+  PrimaryEntrySchema,
+  SectionIdSchema,
+  UadpManifestSchema,
   UadpObjectSchema,
   UadpResponseSchema,
   checkNavigationLanguages,
@@ -16,6 +20,9 @@ import {
   nodeAncestors,
   nodeChildren,
   nodeLanguages,
+  nodeShortLabel,
+  primaryMenu,
+  type NodeTranslation,
 } from '../src/index';
 
 // The reference implementation: Astral's own manifest and page files must validate as-is.
@@ -23,6 +30,7 @@ const landing = (rel: string) => fileURLToPath(new URL(`../../../apps/landing/pu
 const manifest = JSON.parse(readFileSync(landing('.well-known/uadp.json'), 'utf8')) as {
   base_url: string;
   navigation: unknown;
+  i18n: { es: unknown };
   languages: { content: string[] };
   content_stats: { total_items: number; types: Record<string, number> };
   endpoints: { path: string }[];
@@ -283,5 +291,199 @@ describe('Base object and response envelope carry navigation and language', () =
     expect(UadpObjectSchema.safeParse({ ...obj, lang: 'spanish' }).success).toBe(false);
     expect(UadpResponseSchema.safeParse({ items: [obj], node: 'index', lang: 'en', links: [] }).success).toBe(true);
     expect(UadpResponseSchema.safeParse({ items: [obj], node: 'Bad Id' }).success).toBe(false);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// The menu — `primary` and `short_label` (§21)
+// ---------------------------------------------------------------------------
+
+describe('Menu — reference manifest (§21)', () => {
+  /** The site's own menu, read from the component that draws it: the mobile panel lists the same five entries, one anchor per line. */
+  const siteMenu = (): { label: string; href: string }[] => {
+    const astro = readFileSync(landing('../src/components/Navigation.astro'), 'utf8');
+    const panel = astro.slice(astro.indexOf('id="mobile-menu"'));
+    return [...panel.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => ({ href: m[1]!, label: m[2]!.trim() }));
+  };
+
+  it('declares the menu the site actually draws: five entries, the site order, the site words', () => {
+    const site = siteMenu();
+    expect(site.map((e) => e.label)).toEqual(['Features', 'Why Astral', 'UADP', 'Download', 'Playground']);
+
+    const menu = primaryMenu(nav());
+    expect(menu.declared).toBe(true);
+    expect(menu.entries.map((e) => e.label)).toEqual(site.map((e) => e.label));
+    // Two of the five are sections of the home page (the web's `/#features`, `/#download`), not pages.
+    expect(menu.entries.map((e) => (e.section ? `${e.node.id}#${e.section.id}` : e.node.id))).toEqual([
+      'index#features',
+      'agentic-browser',
+      'uadp',
+      'index#downloads',
+      'playground',
+    ]);
+    // Each entry lands where the site's anchor lands.
+    menu.entries.forEach((e, i) => {
+      const href = site[i]!.href;
+      if (e.section) expect(href.startsWith(`${e.node.canonical === '/' ? '' : e.node.canonical}/#`) || href.startsWith(`${e.node.canonical}#`)).toBe(true);
+      else expect(href).toBe(e.node.canonical);
+    });
+  });
+
+  it('every other node stays in the tree and reachable, and is not primary', () => {
+    const n = nav();
+    const primaryNodes = new Set(n.primary!.map((p) => p.node));
+    expect(primaryNodes).toEqual(new Set(['index', 'agentic-browser', 'uadp', 'playground']));
+    expect(n.nodes).toHaveLength(13);
+    for (const node of n.nodes) expect(node.endpoint !== undefined || nodeChildren(n, node.id).length > 0).toBe(true);
+  });
+
+  it('gives every node the word the site itself uses for it, within the floor', () => {
+    for (const node of nav().nodes) {
+      if (node.short_label === undefined) continue;
+      expect(node.short_label.length).toBeLessThanOrEqual(NAVIGATION_FLOOR.short_label_chars_max);
+      expect(node.short_label.length).toBeLessThan(node.label.length + 1);
+    }
+    const byId = new Map(nav().nodes.map((n) => [n.id, n] as const));
+    // The footer's words for the pages the top menu does not carry.
+    expect(byId.get('manifesto')?.short_label).toBe('Manifesto');
+    expect(byId.get('vs/chrome')?.short_label).toBe('vs Chrome');
+    expect(byId.get('use-cases/banking')?.short_label).toBe('Banking');
+    expect(byId.get('vs')?.short_label).toBe('Compare');
+  });
+
+  it('translates the menu through the existing i18n overlay, and the overlay validates', () => {
+    const es = I18nOverlayLangSchema.parse(manifest.i18n.es);
+    const menu = primaryMenu(nav(), es.navigation as Record<string, NodeTranslation>);
+    expect(menu.entries.map((e) => e.label)).toEqual(['Características', 'Por qué Astral', 'UADP', 'Descargar', 'Playground']);
+    // A tab or a breadcrumb for a non-primary node gets the translated short word, never the title.
+    const byId = new Map(nav().nodes.map((n) => [n.id, n] as const));
+    expect(nodeShortLabel(byId.get('use-cases/banking')!, es.navigation?.['use-cases/banking'])).toBe('Banca');
+    expect(nodeShortLabel(byId.get('vs/chrome')!, es.navigation?.['vs/chrome'])).toBe('vs Chrome');
+  });
+
+  it('the overlay names only nodes the tree has, which is the manifest-level rule (§19.4)', () => {
+    const ids = new Set(nav().nodes.map((n) => n.id));
+    const es = I18nOverlayLangSchema.parse(manifest.i18n.es);
+    for (const id of Object.keys(es.navigation ?? {})) expect(ids.has(id), id).toBe(true);
+    // And the manifest-level refinement agrees, on a manifest reduced to the blocks it checks.
+    const reduced = UadpManifestSchema.safeParse({
+      provider: 'astral.perseusoft.tech',
+      category: 'uadp:informational',
+      schema_types: [],
+      actions: [],
+      endpoints: {},
+      auth: { type: 'webauthn', challenge_endpoint: '/x' },
+      pagination: { strategy: 'cursor', default_page_size: 20 },
+      security_tier: 'standard',
+      navigation: manifest.navigation,
+      i18n: manifest.i18n,
+    });
+    expect(reduced.success, JSON.stringify(reduced.success ? null : reduced.error.issues)).toBe(true);
+  });
+});
+
+describe('NavigationSchema — the menu is references into the tree', () => {
+  const node = (id: string, extra: Record<string, unknown> = {}) => ({ id, label: id, endpoint: `/uadp/v1/${id}`, ...extra });
+  const base = () => [
+    node('home', { sections: [{ id: 'features', label: 'Features' }, { id: 'downloads', label: 'Download' }] }),
+    node('a', { parent: 'home', short_label: 'A' }),
+    node('b', { parent: 'home' }),
+    { id: 'group', label: 'Group', parent: 'home' },
+    node('group/c', { parent: 'group' }),
+  ];
+  const withPrimary = (primary: unknown) => NavigationSchema.safeParse({ home: 'home', nodes: base(), primary });
+
+  it('accepts node entries, section entries, a structural node, and the same node under two sections', () => {
+    expect(
+      withPrimary([{ node: 'home', section: 'features' }, { node: 'a' }, { node: 'group' }, { node: 'home', section: 'downloads' }]).success,
+    ).toBe(true);
+  });
+  it('refuses an entry that names a node the tree does not have', () => {
+    const r = withPrimary([{ node: 'zz' }]);
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.success ? null : r.error.issues)).toContain('zz is not a node');
+  });
+  it('refuses a section the node does not declare', () => {
+    expect(withPrimary([{ node: 'home', section: 'faq' }]).success).toBe(false);
+    expect(withPrimary([{ node: 'a', section: 'features' }]).success).toBe(false);
+  });
+  it('refuses the same place twice', () => {
+    expect(withPrimary([{ node: 'a' }, { node: 'a' }]).success).toBe(false);
+    expect(withPrimary([{ node: 'home', section: 'features' }, { node: 'home', section: 'features' }]).success).toBe(false);
+  });
+  it('refuses an empty selection, a selection past the floor, and an entry with a label, weight or icon of its own', () => {
+    expect(withPrimary([]).success).toBe(false);
+    const many = Array.from({ length: NAVIGATION_FLOOR.primary_max + 1 }, (_, i) => ({ node: `n${i}` }));
+    const nodes = [node('home'), ...many.map((m) => node(m.node, { parent: 'home' }))];
+    expect(NavigationSchema.safeParse({ home: 'home', nodes, primary: many }).success).toBe(false);
+    expect(NavigationSchema.safeParse({ home: 'home', nodes, primary: many.slice(0, NAVIGATION_FLOOR.primary_max) }).success).toBe(true);
+    expect(PrimaryEntrySchema.safeParse({ node: 'a', label: 'A' }).success).toBe(false);
+    expect(PrimaryEntrySchema.safeParse({ node: 'a', weight: 1 }).success).toBe(false);
+    expect(PrimaryEntrySchema.safeParse({ node: 'a', icon: '/x.svg' }).success).toBe(false);
+    expect(PrimaryEntrySchema.safeParse({ node: 'a', $comment: 'why' }).success).toBe(true);
+  });
+  it('a section id is not a node id', () => {
+    expect(SectionIdSchema.safeParse('features').success).toBe(true);
+    expect(SectionIdSchema.safeParse('use-cases/banking').success).toBe(false);
+  });
+  it('caps short_label at the floor, on the node and in the overlay alike', () => {
+    const max = NAVIGATION_FLOOR.short_label_chars_max;
+    expect(NavigationSchema.safeParse({ home: 'a', nodes: [node('a', { short_label: 'x'.repeat(max) })] }).success).toBe(true);
+    expect(NavigationSchema.safeParse({ home: 'a', nodes: [node('a', { short_label: 'x'.repeat(max + 1) })] }).success).toBe(false);
+    expect(I18nOverlayLangSchema.safeParse({ navigation: { a: { short_label: 'x'.repeat(max) } } }).success).toBe(true);
+    expect(I18nOverlayLangSchema.safeParse({ navigation: { a: { short_label: 'x'.repeat(max + 1) } } }).success).toBe(false);
+  });
+});
+
+describe('nodeShortLabel and primaryMenu — the resolution the spec fixes', () => {
+  const node = (id: string, extra: Record<string, unknown> = {}) => ({ id, label: `Title of ${id}`, endpoint: `/uadp/v1/${id}`, ...extra });
+
+  it('field first, then language: short_label stands even untranslated; the title only when there is no short_label at all', () => {
+    const withShort = { label: 'What is an Agentic Browser?', short_label: 'Why Astral' };
+    const noShort = { label: 'The Agentic Web Manifesto' };
+    expect(nodeShortLabel(withShort)).toBe('Why Astral');
+    expect(nodeShortLabel(withShort, { label: '¿Qué es un navegador agéntico?' })).toBe('Why Astral');
+    expect(nodeShortLabel(withShort, { label: '¿Qué es un navegador agéntico?', short_label: 'Por qué Astral' })).toBe('Por qué Astral');
+    expect(nodeShortLabel(noShort)).toBe('The Agentic Web Manifesto');
+    expect(nodeShortLabel(noShort, { label: 'El manifiesto de la web agéntica' })).toBe('El manifiesto de la web agéntica');
+    expect(nodeShortLabel(noShort, null)).toBe('The Agentic Web Manifesto');
+  });
+
+  it('resolves a declared menu in the publisher order, section entries by the section label', () => {
+    const nav = NavigationSchema.parse({
+      home: 'home',
+      nodes: [
+        node('home', { sections: [{ id: 'features', label: 'Features' }] }),
+        node('a', { parent: 'home', short_label: 'A!' }),
+        node('b', { parent: 'home' }),
+      ],
+      primary: [{ node: 'b' }, { node: 'home', section: 'features' }, { node: 'a' }],
+    });
+    const menu = primaryMenu(nav);
+    expect(menu.declared).toBe(true);
+    expect(menu.entries.map((e) => e.label)).toEqual(['Title of b', 'Features', 'A!']);
+    expect(menu.entries[1]?.section?.id).toBe('features');
+    const es = primaryMenu(nav, { home: { sections: { features: 'Características' } }, a: { short_label: 'Á' } });
+    expect(es.entries.map((e) => e.label)).toEqual(['Title of b', 'Características', 'Á']);
+  });
+
+  it('derives the menu one way only when none is declared: the direct children of home, in order', () => {
+    const nav = NavigationSchema.parse({
+      home: 'home',
+      nodes: [
+        node('home'),
+        node('b', { parent: 'home' }),
+        { id: 'group', label: 'Group', parent: 'home', short_label: 'G' },
+        node('group/c', { parent: 'group' }),
+        node('a', { parent: 'home' }),
+        node('other-root'),
+      ],
+    });
+    const menu = primaryMenu(nav);
+    expect(menu.declared).toBe(false);
+    expect(menu.entries.map((e) => e.node.id)).toEqual(['b', 'group', 'a']);
+    expect(menu.entries.map((e) => e.label)).toEqual(['Title of b', 'G', 'Title of a']);
+    expect(menu.entries.every((e) => e.section === undefined)).toBe(true);
   });
 });

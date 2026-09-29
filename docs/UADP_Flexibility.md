@@ -1491,6 +1491,8 @@ Hasta v3.1 un servicio UADP era, en la práctica, **una** colección: un `feed`,
 | `focus_when` | No | **Cara al agente**: cuándo este nodo responde a la pregunta. Mismo idioma que `rendering.config.sections[].focus_when` | — | Ponerlo en el prompt de enrutado |
 | `tags` | No | Palabras clave, en cualquier idioma. Mismo papel que `search.domain_tags`, por nodo | — | Usarlas para *matching* léxico |
 
+**v3.4 (§21).** Un nodo puede llevar además `short_label` — la palabra del menú, distinta del título — y `navigation` puede llevar `primary`, la selección del editor para la barra, en su orden. Los dos se especifican en §21, en inglés.
+
 **Reglas del bloque** (todas en `NavigationSchema`, `packages/uadp-core/src/navigation.ts`): ids únicos; `parent` existente y distinto de sí mismo; sin ciclos; profundidad ≤ `NAVIGATION_FLOOR.depth_max`; `home` existe y tiene endpoint; un nodo sin endpoint tiene al menos un hijo (no hay hojas muertas). Objetos estrictos: una clave fuera del vocabulario invalida el bloque, con la misma lógica que §17.9 — una clave desconocida puede ser un sondeo, no un despiste.
 
 **Lo que un nodo no puede hacer:** declarar un `endpoint` con query o con origen (`EndpointPathSchema`: ruta absoluta en el servicio, sin `?` ni `#`); declarar un idioma que `languages.content` no declara (`checkNavigationLanguages`, refinamiento a nivel de manifest); llevar un icono por URL o cualquier cosa que sea una petición (§17.10 aplica).
@@ -2097,6 +2099,156 @@ The resolution order of §17.2 is unchanged; the new blocks slot in as *characte
 
 ### 20.10  The reference manifest
 
-`apps/landing/public/.well-known/uadp.json` at `hints_version` 1.3.0 declares what the page has always had: the three-stop ramp per scheme; `title` and `section` in `gradient`; the `ASTRAL` wordmark in `gradient`; `/logo-icon.svg` as a `square` mark; a `glow_rings` halo; and `breathe`, `pulse`, `shimmer` and `flow` for the four loops in `global.css` and `HowItWorks.astro`. Its `$comment`s name, in the same breath, what the page does that the vocabulary cannot say: the dot grid and particle textures, the pointer-following card glow, the blinking terminal cursor, the badge's status dot, the second purple-led ramp in `UadpDetail.astro`, the flat nav variant of the logo. Nothing on the page changed. The manifest caught up with it, and where it could not, it said so.
+`apps/landing/public/.well-known/uadp.json` at `hints_version` 1.3.0 declares what the page has always had: the three-stop ramp per scheme; `title` and `section` in `gradient`; the `ASTRAL` wordmark in `gradient`; `/logo-icon.svg` as a `square` mark (from 1.4.0, `/logo-icon.png`, a 224-pixel raster of the same artwork — §21.9); a `glow_rings` halo; and `breathe`, `pulse`, `shimmer` and `flow` for the four loops in `global.css` and `HowItWorks.astro`. Its `$comment`s name, in the same breath, what the page does that the vocabulary cannot say: the dot grid and particle textures, the pointer-following card glow, the blinking terminal cursor, the badge's status dot, the second purple-led ramp in `UadpDetail.astro`, the flat nav variant of the logo. Nothing on the page changed. The manifest caught up with it, and where it could not, it said so.
+
+## 21.  Menus — `navigation.primary` and `short_label` (v3.4)
+
+
+> This section is in English, matching §20 and the other protocol specs in `docs/`. §17–§19 are in Spanish; the split is noted there and is not the business of this section.
+
+Astral renders a service's declared navigation as a themed bar — the page's own menu, drawn in the publisher's palette (§17, §20). Rendered against the real landing it looked wrong, and the fault was not in the renderer. The site's top menu reads **Features · Why Astral · UADP · Download · Playground**: five words. What `navigation.nodes[].label` declared was each page's *title*: "Astral — The Agentic Browser", "What is an Agentic Browser?", "Agentic Banking — Your Finances, One Conversation Away". So the bar drew titles where a menu wants words, and drew thirteen of them where the site draws five: eleven entries needing some 1 850 pixels.
+
+§18 gave a service a *map*: what exists, how it nests, where each part is fetched. It could not say two things that every website says about its own menu:
+
+1. **A menu word is not a page title.** "Features" is what you press; "Astral — The Agentic Browser" is what the page calls itself. One node needs both, and which one a client shows depends on where it is drawing.
+2. **A menu is a selection, not a sitemap.** The site's bar has five entries; its map has thirteen nodes. A publisher chooses what goes in the bar and what merely exists. With no way to say so, a client shows everything or guesses.
+
+This section adds one field to a node and one list to `navigation`, and holds both to the admission tests of §20.1. They pass because they are *intent*: the publisher says what is primary and what it is called; the client decides how much fits, in what type, at what width, and whether the bar is a row, a drawer or a sentence read aloud.
+
+
+### 21.1  Where the line is — the same four tests
+
+| Test | `short_label` | `primary` |
+| --- | --- | --- |
+| **Nameable from the reader's chair** | "The menu says *Features*." | "The menu has five things in it, in this order." |
+| **Attached to a role the client already draws** | The node — a thing §18 already names | The menu — a thing §18.5 already lets a client build |
+| **Executable with the client's numbers** | A word; the client sets the type, the width and what happens when it does not fit | A list; the client sets how many fit and where the rest go |
+| **Losable without loss** | Falls back to `label`: nothing is gone, it is longer | Falls back to the tree: nothing is gone, it is all of it |
+
+What fails the tests and is therefore not here: `weight`, `order`, `width`, `breakpoint`, `icon`, `hidden`, `collapsed`, `dropdown`, `align`. Each is a number or a layout decision the client would be applying to its own surface (§21.8).
+
+
+### 21.2  What a node is called — `short_label`
+
+```json
+{ "id": "agentic-browser", "label": "What is an Agentic Browser?", "short_label": "Why Astral", "endpoint": "/uadp/v1/pages/agentic-browser", … }
+```
+
+| Field | Required | Meaning | The client MUST | The client MAY |
+| --- | --- | --- | --- | --- |
+| `short_label` | No | What the node is called where a title will not fit: a menu, a tab, a breadcrumb, a chip, a "go to …" question. The publisher's own word, in `languages.default`, at most `NAVIGATION_FLOOR.short_label_chars_max` (32) characters. Translatable through `i18n` (§21.5) | Show it, or its `i18n` translation, wherever it shows a menu word | Show `label` beside or beneath it — a tooltip, a second line |
+
+**The fallback is fixed here, not left to each client.** A node with no `short_label` is called by its `label`, in full. A client MUST NOT truncate, abbreviate or summarise a `label` to manufacture a menu word: a title cut at 24 characters is how "Agentic Banking — Your Finances…" came to be on screen, and a title cut mid-word is the publisher's copy misquoted. If a title is too long for a bar, the bar is too narrow for that title, and the remedies are the client's own — wrap, scroll, overflow into a "more" control, show fewer entries (§21.4). Whole and long beats short and wrong. A publisher who wants a short word declares one; that is what the field is for.
+
+**Resolution with a translation, in one order.** `nodeShortLabel()` in `packages/uadp-core/src/navigation.ts` is normative:
+
+```
+i18n[lang].navigation[id].short_label  →  short_label  →  i18n[lang].navigation[id].label  →  label
+```
+
+Field first, then language. A `short_label` the publisher declared and did not translate still wins over a translated *title*, because the words menus are made of — product names, "FAQ", "API", "Blog", "UADP" — are the same in most languages and the overlay is allowed to leave them alone (the landing's `UADP`, `Playground` and `vs Chrome` do exactly that). Preferring the translated title would make the *shape* of the menu depend on the reader's language: one entry a sentence, the rest words. One word left in the source language is the smaller harm, and the translated title is still there for the tooltip. This is a judgement, and it is written down so that it is one judgement rather than one per client.
+
+
+### 21.3  What is primary — `navigation.primary`
+
+```json
+"navigation": {
+  "home": "index",
+  "primary": [
+    { "node": "index", "section": "features" },
+    { "node": "agentic-browser" },
+    { "node": "uadp" },
+    { "node": "index", "section": "downloads" },
+    { "node": "playground" }
+  ],
+  "nodes": [ … thirteen nodes … ]
+}
+```
+
+| Field | Required | Meaning | The client MUST | The client MAY |
+| --- | --- | --- | --- | --- |
+| `primary` | No | The publisher's selection for a menu, in menu order. 1 to `NAVIGATION_FLOOR.primary_max` (8) entries | Treat these, and only these, as primary; keep every other node in the tree and reachable — the client's own "all of this service" list, the agent's routing | Show fewer than all of them when they do not fit: from the end, never re-ordered |
+| `primary[].node` | Yes | A node id. Must exist in `nodes` | Resolve it | — |
+| `primary[].section` | No | One of that node's `sections[].id`. The entry then means "this node, focused here" — the web's `/#features` | Fetch the node; lead with, scroll to or open the section when it can | Treat the entry as its node when it cannot focus a section |
+
+**A flag or a list — and why a list.** The alternative was `primary: true` on a node. It keeps one source of truth and cannot dangle, and it was the first draft. It was rejected because it cannot describe a real menu, and the reference site is the proof: two of its five entries are not pages but *sections* of the home page, and they sit first and fourth, interleaved with pages. A flag on nodes cannot name a section; a flag on sections cannot put one before a sibling page; and the tree's declaration order — the only order §18 has — would have to be bent to serve the menu, at which point the sitemap is lying so that the bar can tell the truth. A list says the menu directly, and the tree stays the tree.
+
+**What makes the list unable to disagree with the tree.** Three things, all in `NavigationSchema`:
+
+- **An entry is a reference.** It has `node` and, optionally, `section` — and nothing else: no label, no href, no icon. What an entry is called comes from the node (`short_label`, else `label`) or from the section (`label`), through the one resolution in §21.2. The menu cannot name a place differently from the map, because it has no field to do it with.
+- **Every reference must resolve.** The node must exist; the section must be one of that node's `sections`. A `primary` that names a node the tree does not have fails the schema, and a failed `navigation` block is rejected whole — §18.2's policy: an unknown key may be a probe, and a dangling reference is a menu to nowhere. The renderer already treats a failed map as "no map" and falls back to `links` (§18.5); a broken menu costs the publisher the map, which is the incentive we want.
+- **The same place cannot appear twice** — the same node, or the same node-and-section. Two sections of one node are two places and are allowed: the landing's Features and Download are both `index`.
+
+A structural node (no endpoint) is a legitimate entry: it is how a real menu says "Use cases ▾". The client MAY show its children beneath it, and still fetches only nodes that have endpoints (§18.2).
+
+
+### 21.4  What a client draws
+
+- **With `primary`:** the entries, in order, each by its resolved word (§21.2). How many fit is the client's: a wide panel shows five, a narrow one shows three and a "more", a voice surface reads them out. When entries are dropped for width they are dropped **from the end**. The order is the publisher's one ordering, and re-sorting it by width would put the entry the publisher placed first anywhere at all.
+- **Without `primary`:** the client derives a menu, and derives it **one way only**, so that two clients reading one manifest draw one bar: the direct children of `home`, in declaration order, each as a node entry. `primaryMenu()` in `navigation.ts` returns exactly this with `declared: false`. A client MAY draw a derived menu more quietly than a declared one; it MUST NOT draw a different one.
+- **Everything else stays where §18 put it:** in the tree, in the client's "all of this service" list, in the agent's routing (`focus_when`, `tags`, `intents`). `primary` changes what the bar shows and nothing about what exists, what is fetched, or what the agent may choose. A node that is not primary is not hidden; it is not in the bar.
+- **The current node** — the one the panel is showing — is marked as current and not offered, whether or not it is primary. That rule is unchanged.
+- **Sections.** A section entry is fetched as its node. A client that groups by `ext.<slug>.section` leads with that section, scrolls to it or opens it; one that cannot, shows the node. Two section entries on one node are two entries, both labelled by their section, both landing on the same collection — as `/#features` and `/#download` both land on `/`.
+
+
+### 21.5  Translation — the overlay carries the word
+
+`i18n[lang].navigation[id]` gains `short_label`, beside `label`, `description` and `sections` (§19.4). Section labels were already in the overlay, so a section entry translates through the same table with no new field. From the reference manifest:
+
+```json
+"es": { "navigation": {
+  "index":             { "label": "Astral — El navegador agéntico", "sections": { "features": "Características", "downloads": "Descargar", … } },
+  "agentic-browser":   { "label": "¿Qué es un navegador agéntico?", "short_label": "Por qué Astral" },
+  "use-cases/banking": { "label": "Banca agéntica", "short_label": "Banca" }
+} }
+```
+
+`uadp` and `playground` carry no Spanish `short_label`: the word is the same, and by §21.2 the declared word stands. The Spanish menu therefore reads **Características · Por qué Astral · UADP · Descargar · Playground** — what a Spanish reader of the site would expect, and what a translator would have written.
+
+A `short_label` is chrome and is translated as chrome: by the overlay, never by the client on its own (§18.2's rule for `label`, unchanged).
+
+
+### 21.6  The floor — additions to `NAVIGATION_FLOOR`
+
+| Constant | Value | Applies to |
+| --- | --- | --- |
+| `short_label_chars_max` | 32 | `short_label` on a node and in `i18n` |
+| `primary_max` | 8 | Entries in `navigation.primary` |
+
+Thirty-two characters is a word or three in any script menus are written in; a menu word that needs more is a title, and a title has `label`. Eight entries is past every menu the reference site or the browsers it compares itself with draw; a bar with more than eight is the sitemap, which the tree already is. A client MAY be stricter; it MUST NOT be looser. The overlay's limit is a literal in `language.ts` (which `navigation.ts` imports, so it cannot import back); a test holds the two equal.
+
+
+### 21.7  Degradation
+
+| Situation | Behaviour |
+| --- | --- |
+| No `short_label` | `label`, whole. Never truncated by the client |
+| `short_label` present, no translation for the reader's language | The declared `short_label` (§21.2) |
+| No `primary` | The direct children of `home`, in order — derived the same way by every client |
+| `primary` names a node or section that does not exist, names a place twice, has more than 8 entries, or an entry carries any other key | `NavigationSchema` fails; the whole `navigation` block is rejected and logged; the client falls back to `links` (§18.5) |
+| More primary entries than fit | Dropped from the end; the rest reachable through the client's own "more" |
+| Section entry on a client that cannot focus sections | The entry's node, with the section's label |
+| A primary node the reader cannot read (§19, per-node `languages`) | Shown, and marked as the rest of the bar marks it; being primary does not change availability |
+
+
+### 21.8  Outside the vocabulary, and why
+
+| Absent | Why |
+| --- | --- |
+| `weight`, `order`, `rank` on a node or an entry | Order is the list's. A second ordering needs a rule for when the two disagree |
+| `width`, `min_width`, `breakpoint`, `collapse_at` | The client's surface. A publisher cannot know a 320-pixel sidebar from a 1 400-pixel window, and must not try to |
+| `icon` per entry | A URL (§17.10, §20.3); and a menu of icons is a menu the agent cannot read aloud |
+| `hidden` on a node | A node that is not primary is already not in the bar. Hidden-but-present is a node the agent can reach and the reader cannot see, which is the wrong asymmetry |
+| A label on the entry | A second name for a place is a second source of truth |
+| A second list (`secondary`, `footer`) | The tree is the second list. One selection is what a bar needs; a footer is a surface the client does not draw |
+| `primary: true` as a flag | Cannot express a section entry, or an order that interleaves sections with pages (§21.3) |
+| Client-side truncation of `label` | Misquotes the publisher's copy. A publisher who wants a short word declares one |
+
+
+### 21.9  The reference manifest
+
+`apps/landing/public/.well-known/uadp.json` at `hints_version` 1.4.0 declares the menu `Navigation.astro` draws, entry for entry and in its order — two of them sections of the home page — and gives every node but one the word the site itself uses for it, in its menu or its footer (`Footer.astro`): `Manifesto`, `vs Chrome`, `Banking`, `Compare`. The home node takes the word of the site's home link, the `ASTRAL` wordmark. `use-cases` declares no short word because its title already is the footer's. `i18n.es` translates the words that change and leaves the ones that do not. A test in `packages/uadp-core/tests/navigation.test.ts` reads the site's own `Navigation.astro` and holds the manifest to it, so the manifest cannot drift from the menu without the test saying so. Nothing on the page changed. The manifest caught up with it.
+
+The same version publishes the brand mark as a raster, `/logo-icon.png` — 224 × 224, opaque, under 32 KB against the 64 KiB floor — for the reason §20.3 gives: SVG is safe only as a raster, and the proxy that serves marks does not rasterise, so it refuses the SVG and the reader gets a monogram. The website keeps its SVG; the two are the same artwork. That is a change to what the manifest declares, not to what the page has.
 
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —
