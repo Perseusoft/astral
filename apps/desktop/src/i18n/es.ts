@@ -755,6 +755,7 @@ export default {
 
   // ── Navegación (§18) ──────────────────────────────────────────────────
   'nav.intent': 'Muéstrame «{place}» de {service}',
+  'nav.intent_section': 'Muéstrame «{section}» en «{place}» de {service}',
   'render.nav.button': 'Más de este servicio',
   'render.nav.close': 'Ocultar las páginas de este servicio',
   'render.nav.button_tip': '{service} publica {count} sitios más que puedes pedir',
@@ -764,6 +765,7 @@ export default {
   'render.nav.here': 'Estás aquí',
   'render.nav.here_tip': 'Este panel muestra «{place}» de {service}',
   'render.nav.item_tip': 'Pídele a Astral «{place}» de {service}',
+  'render.nav.item_tip_section': 'Pídele a Astral «{section}» en «{place}» de {service}',
   'render.nav.only_in': 'Solo en {language}',
   'render.nav.only_in_tip':
     '{service} publica esta página solo en {language}. Astral la pedirá igualmente y puede traducirla cuando llegue.',

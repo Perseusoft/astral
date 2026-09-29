@@ -120,6 +120,22 @@ export function panelMenu(panel: FloatingPanel, userLanguage: string): ServiceMe
  * submits it through `astral:submit-query` — the same event the welcome dialog,
  * the example chips and the in-panel "ask Astral" button already use.
  *
+ * **The question names the page, not the chip.** A bar shows the publisher's
+ * menu word — "Por qué Astral" — and the page it belongs to is called "¿Qué es
+ * un navegador agéntico?" (§21.2). The word is what fits in a bar; the title is
+ * what the agent routes on, because the title is what the manifest's
+ * `description`, `focus_when` and `tags` are written about. The reader is not
+ * surprised by it: the tooltip and the accessible name on that chip are the
+ * same sentence they are about to see in the chat.
+ *
+ * **A section entry says which part.** `primary[].section` is the web's
+ * `/#features` (§21.3), and it is expressed here the only way it can be — in
+ * the question, by name. There is no new transport and there is no promise of
+ * a scroll: the agent fetches the node, the panel groups it by
+ * `ext.astral.section`, and naming the section is what makes the answer lead
+ * with the part that was pressed. A host that cannot group simply gets the
+ * page, which §21.7 already calls the correct degradation.
+ *
  * The consequence is deliberate and visible: the question appears in the chat
  * as the user's own turn, the agent's reasoning is shown as it always is, and
  * nothing happens that the user cannot see happening. The cost is equally
@@ -131,7 +147,10 @@ export function panelMenu(panel: FloatingPanel, userLanguage: string): ServiceMe
  * from the client. That seam is named in the report rather than invented here.
  */
 export function askForDestination(serviceName: string, destination: NavDestination): void {
-  const text = t('nav.intent', { place: destination.label, service: serviceName });
+  const place = destination.title ?? destination.label;
+  const text = destination.section
+    ? t('nav.intent_section', { section: destination.label, place, service: serviceName })
+    : t('nav.intent', { place, service: serviceName });
   window.dispatchEvent(new CustomEvent('astral:submit-query', { detail: { text } }));
 }
 

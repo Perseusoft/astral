@@ -770,6 +770,7 @@ export default {
   // that explain what a press does must not be paintable by whoever benefits
   // from the press.
   'nav.intent': 'Show me “{place}” from {service}',
+  'nav.intent_section': 'Show me “{section}” in “{place}” from {service}',
   'render.nav.button': 'More from this service',
   'render.nav.close': 'Hide the pages of this service',
   'render.nav.button_tip': '{service} publishes {count} more places you can ask for',
@@ -779,6 +780,7 @@ export default {
   'render.nav.here': 'You are here',
   'render.nav.here_tip': 'This panel is showing “{place}” from {service}',
   'render.nav.item_tip': 'Ask Astral for “{place}” from {service}',
+  'render.nav.item_tip_section': 'Ask Astral for “{section}” in “{place}” from {service}',
   'render.nav.only_in': 'Only in {language}',
   'render.nav.only_in_tip':
     '{service} publishes this page in {language} only. Astral will still ask for it, and can translate it once it arrives.',

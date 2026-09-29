@@ -399,13 +399,15 @@ const CSS = `
   pointer-events: none;
   background: linear-gradient(to right, transparent, var(--uadp-t-surface-raised));
 }
-/* One row, scrolled sideways — a bar, not a table of contents.
-   Wrapping is the obvious choice and it is the wrong one: eleven destinations
-   with the service's own (long) titles wrap into nine rows, which is a page of
-   menu above the first sentence of the page. A site's nav bar is one row and
-   behaves like one here too. Nothing is dropped: the fade says the row goes
-   on, and the button at the end of the bar opens Astral's own vertical list of
-   all of them, where a screen reader gets the whole map at once. */
+/* One row — a bar, not a table of contents.
+   Wrapping is the obvious choice and it is the wrong one: a menu that wraps
+   into four rows is a page of menu above the first sentence of the page. A
+   site's nav bar is one row and behaves like one here too. What does not fit
+   is dropped from the end by the component (§21.4) and waits in Astral's own
+   vertical list, where a screen reader gets the whole map at once. The
+   sideways scroll and its fade survive for the one case dropping cannot fix —
+   a single word wider than the whole bar, which is a 320px panel and a
+   publisher with a long name. */
 .uadp-theme-region .uadp-t-navbar-list {
   display: flex;
   align-items: center;
@@ -476,6 +478,23 @@ const CSS = `
   background: var(--uadp-t-accent-soft);
   border-color: var(--uadp-t-accent-text);
 }
+/* A menu we derived rather than one the publisher declared (§21.4).
+   Same words, same order, less confidence: no fill, a hairline that only shows
+   up close, and the muted ink. A derived bar is the client's reading of a tree,
+   and a reading drawn exactly like a declaration would be the client putting a
+   menu in the publisher's mouth. The current chip keeps its accent — where the
+   reader is is Astral's own claim about this panel, not a guess about the
+   service — and hover still fills, because pressability is not in doubt. */
+.uadp-theme-region .uadp-t-navbar[data-uadp-menu='derived'] button.uadp-t-navlink {
+  background: transparent;
+  border-color: var(--uadp-t-border);
+  color: var(--uadp-t-ink-muted);
+}
+.uadp-theme-region .uadp-t-navbar[data-uadp-menu='derived'] button.uadp-t-navlink:hover {
+  background: var(--uadp-t-accent-soft);
+  border-color: var(--uadp-t-accent-text);
+  color: var(--uadp-t-ink);
+}
 .uadp-theme-region .uadp-t-navlink[aria-current='page'] {
   color: var(--uadp-t-accent-text);
   background: var(--uadp-t-accent-soft);
@@ -538,14 +557,20 @@ const CSS = `
   padding-left: 0;
   border-left: none;
 }
-.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navlink {
-  min-height: 44px;
-  /* Never the whole row. A single chip that fills a 300px bar leaves nothing
-     to suggest the row continues; at 78% the next destination always peeks out
-     from under the fade, which is the cheapest honest scroll affordance there
-     is. */
-  max-width: 78%;
-}
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navlink { min-height: 44px; }
+/* Never the whole row. A single chip that fills a 300px bar is a menu of one,
+   and with the tail dropped rather than scrolled it would be a menu of one for
+   good. At 78% a second entry still has somewhere to be, and a publisher's long
+   word is clipped instead of eating the bar.
+
+   On the LI, not on the chip inside it. A percentage resolves against the
+   containing block, and a chip's containing block is the li — whose width is
+   its own content. So max-width: 78% on the chip meant "78% of yourself",
+   which the browser resolves by shrinking the chip inside an li that keeps its
+   full width: "Astral" became "A…" in a bar with 190 spare pixels. The li's
+   containing block is the row, which has a real width, so the cap means what it
+   says there. */
+.uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar-list > li { max-width: 78%; }
 .uadp-theme-region[data-uadp-width='narrow'] .uadp-t-navbar .uadp-t-navbar-all { min-height: 36px; }
 
 /* --- Ambient motion (§20.4) ----------------------------------------------
