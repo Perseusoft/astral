@@ -3,13 +3,18 @@ import { LangTagSchema, LANGUAGE_FLOOR } from './language';
 
 // ---------------------------------------------------------------------------
 // Navigation — how a service exposes more than one collection of itself, and
-// how one object says "there is more here" (UADP_Flexibility.md §18)
+// how one object says "there is more here" (UADP_Flexibility.md §18, §21)
 //
 // Two pieces. `navigation` in the manifest is the map: named nodes, a tree,
 // one endpoint per fetchable node, per-node language availability. `links`
 // on an object or a response is the pointer: a closed set of relations, each
 // followable with a single GET on the same origin. Neither is pagination —
 // a cursor moves through ONE collection; a link moves BETWEEN them.
+//
+// The map also carries the publisher's MENU (§21): which few of its nodes are
+// primary, in what order, and what each is called where a title will not fit.
+// The menu is a list of references into the tree, never a second tree, so the
+// two cannot disagree about what exists or what it is named.
 // Every object is `.strict()`; `$comment` is the one tolerated extra.
 // ---------------------------------------------------------------------------
 
@@ -36,10 +41,19 @@ export const NAVIGATION_FLOOR = {
   auto_follow_hops_max: 2,
   id_chars_max: 64,
   label_chars_max: 120,
+  /**
+   * A node's `short_label` and its `i18n` translation: the word a menu, a tab
+   * or a breadcrumb shows. A title has 120; a menu word that needs more than
+   * 32 is a title. Mirrored as a literal in `language.ts` (which this module
+   * imports, so it cannot import this); a test keeps the two equal.
+   */
+  short_label_chars_max: 32,
   description_chars_max: 300,
   sections_max: 32,
   tags_max: 24,
   href_chars_max: 2048,
+  /** Most entries in `navigation.primary`. A menu is a selection; past this it is the sitemap, which the tree already is. */
+  primary_max: 8,
 } as const;
 
 export type NavigationFloor = typeof NAVIGATION_FLOOR;
@@ -178,15 +192,29 @@ export function linkIsSameOrigin(href: string, baseUrl: string): boolean {
 // Navigation nodes — the map
 // ---------------------------------------------------------------------------
 
-const SectionRefSchema = closed({
-  id: z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/),
+/** A section id inside one node: `features`, `how_it_works`. No `/`: a section is not a node. */
+export const SectionIdSchema = z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/);
+
+export type SectionId = z.infer<typeof SectionIdSchema>;
+
+export const SectionRefSchema = closed({
+  id: SectionIdSchema,
   label: z.string().min(1).max(NAVIGATION_FLOOR.label_chars_max),
 });
+
+export type SectionRef = z.infer<typeof SectionRefSchema>;
 
 export const NavigationNodeSchema = closed({
   id: NodeIdSchema,
   /** Human title, in the manifest's default language. Translatable via `i18n`. */
   label: z.string().min(1).max(NAVIGATION_FLOOR.label_chars_max),
+  /**
+   * What the node is called where a title will not fit — a menu, a tab, a
+   * breadcrumb, a chip: "Features", not "Astral — The Agentic Browser". The
+   * publisher's own menu word, in the manifest's default language; translatable
+   * via `i18n`. Absent = `label` stands in, by the rule in `nodeShortLabel` (§21.2).
+   */
+  short_label: z.string().min(1).max(NAVIGATION_FLOOR.short_label_chars_max).optional(),
   /** One line for routing and for listing. Translatable via `i18n`. */
   description: z.string().min(1).max(NAVIGATION_FLOOR.description_chars_max).optional(),
   /** Where the node's objects are fetched. A node without one is structural and must have children. */
@@ -209,10 +237,35 @@ export const NavigationNodeSchema = closed({
 
 export type NavigationNode = z.infer<typeof NavigationNodeSchema>;
 
+/**
+ * One entry of the publisher's menu: a node, or one named section of a node —
+ * the web's `/#features`. It carries NO label of its own: what it is called is
+ * the node's `short_label` (else `label`) or the section's `label`, resolved
+ * by `primaryMenu`. A menu that could name things differently from the map
+ * would be a second source of truth, and the one a publisher could shape.
+ */
+export const PrimaryEntrySchema = closed({
+  node: NodeIdSchema,
+  /** A section of `node` (one of its `sections[].id`). The entry then means "this node, focused here". */
+  section: SectionIdSchema.optional(),
+});
+
+export type PrimaryEntry = z.infer<typeof PrimaryEntrySchema>;
+
 export const NavigationSchema = closed({
   /** The node to fetch when the user asks about the service in general. Must have an endpoint. */
   home: NodeIdSchema,
   nodes: z.array(NavigationNodeSchema).min(1).max(NAVIGATION_FLOOR.nodes_max),
+  /**
+   * The publisher's selection for a menu, in menu order (§21.3). Every entry
+   * must resolve into `nodes`; nothing here exists that the tree does not.
+   * Absent = the publisher made no selection and the client derives one from
+   * the tree (§21.4). Present = these, and only these, are primary; every other
+   * node stays in the tree and stays reachable. There is no per-entry weight,
+   * width, icon or breakpoint: the publisher says what is primary and what it
+   * is called; the client decides how much of it fits its own surface.
+   */
+  primary: z.array(PrimaryEntrySchema).min(1).max(NAVIGATION_FLOOR.primary_max).optional(),
 }).superRefine((nav, ctx) => {
   const byId = new Map<string, NavigationNode>();
   nav.nodes.forEach((n, i) => {
@@ -272,6 +325,27 @@ export const NavigationSchema = closed({
       });
     }
   });
+
+  // The menu is references into the tree. A reference that does not resolve,
+  // or resolves twice, is a disagreement between menu and map, and the schema
+  // is where that is made impossible rather than left for each client to guess.
+  const seenPrimary = new Set<string>();
+  (nav.primary ?? []).forEach((p, i) => {
+    const target = byId.get(p.node);
+    if (!target) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['primary', i, 'node'], message: `primary entry ${p.node} is not a node` });
+      return;
+    }
+    if (p.section !== undefined && !(target.sections ?? []).some((s) => s.id === p.section)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['primary', i, 'section'], message: `${p.node} has no section ${p.section}` });
+      return;
+    }
+    const key = p.section === undefined ? p.node : `${p.node}#${p.section}`;
+    if (seenPrimary.has(key)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['primary', i], message: `duplicate primary entry ${key}` });
+    }
+    seenPrimary.add(key);
+  });
 });
 
 export type Navigation = z.infer<typeof NavigationSchema>;
@@ -297,6 +371,99 @@ export function nodeAncestors(nav: Navigation, id: string): NavigationNode[] {
     cur = n.parent;
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// The menu — what is primary, and what it is called (§21)
+// ---------------------------------------------------------------------------
+
+/**
+ * The translated strings for one node as the `i18n` overlay carries them
+ * (§19.4). Structural on purpose: this module does not depend on the overlay
+ * schema, and a caller may pass a subset.
+ */
+export interface NodeTranslation {
+  label?: string;
+  short_label?: string;
+  /** section id → translated section label */
+  sections?: Record<string, string>;
+}
+
+/**
+ * The word for a node where a title will not fit (§21.2).
+ *
+ * Field first, then language: `short_label` (translated when the overlay
+ * carries it, else as declared), and only when the node has none at all, the
+ * title (translated when the overlay carries it, else as declared).
+ *
+ * Why not language first? Because a short label the publisher chose and did
+ * not translate is, almost always, a word that is the same in every language —
+ * a product name, "FAQ", "API", "Blog", "UADP" — and the overlay is allowed to
+ * leave those alone. Preferring a translated *title* over an untranslated
+ * *menu word* would make the menu's shape depend on the reader's language: one
+ * entry a sentence, the rest words. One word left in the source language is
+ * the smaller harm, and the tooltip carries the translated title anyway.
+ */
+export function nodeShortLabel(
+  node: Pick<NavigationNode, 'label' | 'short_label'>,
+  translated?: NodeTranslation | null,
+): string {
+  return translated?.short_label ?? node.short_label ?? translated?.label ?? node.label;
+}
+
+/** One resolved menu entry: the node, the section when the entry names one, and what it is called. */
+export interface MenuEntry {
+  node: NavigationNode;
+  section?: SectionRef;
+  /** `nodeShortLabel` for a node entry; the section's label (translated when it is) for a section entry. */
+  label: string;
+}
+
+export interface PrimaryMenu {
+  entries: MenuEntry[];
+  /** True when the manifest declared `primary`; false when the entries were derived from the tree (§21.4). */
+  declared: boolean;
+}
+
+/**
+ * The publisher's menu, resolved against the tree and the overlay for one
+ * language, in the publisher's order.
+ *
+ * When `primary` is absent the menu is DERIVED, and derived one way only, so
+ * that two clients reading the same manifest draw the same bar: the direct
+ * children of `home`, in declaration order, each as a node entry. A derived
+ * menu is a guess the spec makes once rather than a guess every client makes
+ * differently; `declared: false` lets a client say so or draw it more quietly.
+ *
+ * Every entry of a declared `primary` resolves, because `NavigationSchema`
+ * refused the block otherwise; the lookups here cannot miss on parsed input.
+ */
+export function primaryMenu(nav: Navigation, translations?: Record<string, NodeTranslation> | null): PrimaryMenu {
+  const byId = new Map(nav.nodes.map((n) => [n.id, n] as const));
+  const entryFor = (p: PrimaryEntry): MenuEntry | null => {
+    const node = byId.get(p.node);
+    if (!node) return null;
+    const translated = translations?.[node.id];
+    if (p.section === undefined) return { node, label: nodeShortLabel(node, translated) };
+    const section = (node.sections ?? []).find((s) => s.id === p.section);
+    if (!section) return null;
+    return { node, section, label: translated?.sections?.[section.id] ?? section.label };
+  };
+
+  if (nav.primary !== undefined) {
+    const entries: MenuEntry[] = [];
+    for (const p of nav.primary) {
+      const e = entryFor(p);
+      if (e) entries.push(e);
+    }
+    return { entries, declared: true };
+  }
+
+  const entries = nodeChildren(nav, nav.home).map((node) => ({
+    node,
+    label: nodeShortLabel(node, translations?.[node.id]),
+  }));
+  return { entries, declared: false };
 }
 
 /**

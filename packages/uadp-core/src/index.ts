@@ -179,12 +179,17 @@ export {
   LinkRelSchema,
   LinkSchema,
   LinksSchema,
+  SectionIdSchema,
+  SectionRefSchema,
   NavigationNodeSchema,
+  PrimaryEntrySchema,
   NavigationSchema,
   linkIsSameOrigin,
   nodeChildren,
   nodeAncestors,
   nodeLanguages,
+  nodeShortLabel,
+  primaryMenu,
   checkNavigationLanguages,
 } from './navigation';
 
@@ -196,8 +201,14 @@ export type {
   LinkRel,
   Link,
   Links,
+  SectionId,
+  SectionRef,
   NavigationNode,
+  PrimaryEntry,
   Navigation,
+  NodeTranslation,
+  MenuEntry,
+  PrimaryMenu,
 } from './navigation';
 
 // Content language — declaration, negotiation, provenance, prose rules (§19)

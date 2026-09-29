@@ -34,12 +34,20 @@
   },
 
   "navigation": {
-    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below.",
+    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Features and Download are sections of the index page (the web's /#features and /#download), the other three are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word.",
     "home": "index",
+    "primary": [
+      { "node": "index", "section": "features" },
+      { "node": "agentic-browser" },
+      { "node": "uadp" },
+      { "node": "index", "section": "downloads" },
+      { "node": "playground" }
+    ],
     "nodes": [
       {
         "id": "index",
         "label": "Astral — The Agentic Browser",
+        "short_label": "Astral",
         "description": "The product overview: what Astral is, how it works, its features, protocol notes and downloads.",
         "endpoint": "/uadp/v1/page",
         "canonical": "/",
@@ -57,6 +65,7 @@
       {
         "id": "manifesto",
         "label": "The Agentic Web Manifesto",
+        "short_label": "Manifesto",
         "description": "Nine theses on why the traditional browser is the wrong interface for an AI-first world, and what the agentic web should look like instead.",
         "endpoint": "/uadp/v1/pages/manifesto",
         "canonical": "/manifesto",
@@ -73,6 +82,7 @@
       {
         "id": "uadp",
         "label": "UADP — Universal Agentic Data Protocol",
+        "short_label": "UADP",
         "description": "What UADP is, the problem it solves, what the protocol defines (autodiscovery, schema registry, ai_hints, scraping adapters), and a FAQ.",
         "endpoint": "/uadp/v1/pages/uadp",
         "canonical": "/uadp",
@@ -92,6 +102,7 @@
       {
         "id": "agentic-browser",
         "label": "What is an Agentic Browser?",
+        "short_label": "Why Astral",
         "description": "The pillar guide: why the traditional browser is dead weight for AI, how an agentic browser differs, Astral's four layers, agentic browser vs chatbot, and a FAQ.",
         "endpoint": "/uadp/v1/pages/agentic-browser",
         "canonical": "/agentic-browser",
@@ -112,6 +123,7 @@
       {
         "id": "playground",
         "label": "Astral Live Playground",
+        "short_label": "Playground",
         "description": "Where Astral can be tried in a browser: a guided demo of the agentic loop and a live chat with the agent. Interactive; these objects describe it and link to it.",
         "endpoint": "/uadp/v1/pages/playground",
         "canonical": "/playground",
@@ -136,6 +148,7 @@
       {
         "id": "use-cases/banking",
         "label": "Agentic Banking — Your Finances, One Conversation Away",
+        "short_label": "Banking",
         "description": "Balances, transfers, recurring charges, bill payment, the security model (passkey per transaction), example conversations and a FAQ.",
         "endpoint": "/uadp/v1/pages/use-cases/banking",
         "canonical": "/use-cases/banking",
@@ -155,6 +168,7 @@
       {
         "id": "use-cases/email",
         "label": "AI Agent for Email — Stop Managing Your Inbox",
+        "short_label": "Email",
         "description": "Triage, drafting, unsubscribing, scheduling from threads, how it works in three steps, privacy by design, example conversations and a FAQ.",
         "endpoint": "/uadp/v1/pages/use-cases/email",
         "canonical": "/use-cases/email",
@@ -175,6 +189,7 @@
       {
         "id": "use-cases/shopping",
         "label": "AI Shopping Agent — Describe It, Your Agent Buys It",
+        "short_label": "Shopping",
         "description": "Cross-store search, price tracking, cart bundling, review verification, how purchases happen in four steps, example conversations and a FAQ.",
         "endpoint": "/uadp/v1/pages/use-cases/shopping",
         "canonical": "/use-cases/shopping",
@@ -194,6 +209,7 @@
       {
         "id": "vs",
         "label": "Comparisons",
+        "short_label": "Compare",
         "description": "Astral side by side with other browsers: Chrome, Arc, Dia.",
         "parent": "index",
         "focus_when": "the user compares Astral with another browser; pick the child that names it",
@@ -202,6 +218,7 @@
       {
         "id": "vs/chrome",
         "label": "Astral vs Chrome: Why an Agentic Browser Beats a Traditional One",
+        "short_label": "vs Chrome",
         "description": "Side-by-side table, when Chrome still wins, when Astral wins, and a FAQ (extensions, platforms, using both).",
         "endpoint": "/uadp/v1/pages/vs/chrome",
         "canonical": "/vs/chrome",
@@ -220,6 +237,7 @@
       {
         "id": "vs/arc",
         "label": "Astral vs Arc: The Agentic Alternative to the Arc Browser",
+        "short_label": "vs Arc",
         "description": "Side-by-side table, why Arc users will like Astral, and a FAQ (Spaces, Easels, running both).",
         "endpoint": "/uadp/v1/pages/vs/arc",
         "canonical": "/vs/arc",
@@ -237,6 +255,7 @@
       {
         "id": "vs/dia",
         "label": "Astral vs Dia: An Open Agentic Browser Alternative",
+        "short_label": "vs Dia",
         "description": "Side-by-side table, the three architectural decisions that set Astral apart, and a FAQ (open source, local-first, non-UADP services).",
         "endpoint": "/uadp/v1/pages/vs/dia",
         "canonical": "/vs/dia",
@@ -255,19 +274,19 @@
   },
 
   "i18n": {
-    "$comment": "UADP_Flexibility.md §19.4. Only strings a USER reads: navigation labels, the empty state, action labels, detail field labels. The content behind these labels is English (languages.content) and is served as such, marked; nothing here claims otherwise. Agent-facing prose (persona, key_concepts, safety_rules, focus_when) is deliberately not translated: a model reads English, and two copies of a rule are two chances for them to disagree.",
+    "$comment": "UADP_Flexibility.md §19.4. Only strings a USER reads: navigation labels and short labels, section labels, the empty state, action labels, detail field labels. The content behind these labels is English (languages.content) and is served as such, marked; nothing here claims otherwise. Agent-facing prose (persona, key_concepts, safety_rules, focus_when) is deliberately not translated: a model reads English, and two copies of a rule are two chances for them to disagree. A `short_label` is given only where the Spanish word differs; UADP, Playground, Astral and the `vs` entries read the same in both languages and fall through to the declared word (§21.2).",
     "es": {
       "navigation": {
         "index": { "label": "Astral — El navegador agéntico", "sections": { "overview": "Resumen", "how_it_works": "Cómo funciona", "features": "Características", "protocol": "UADP", "downloads": "Descargar" } },
-        "manifesto": { "label": "El manifiesto de la web agéntica" },
+        "manifesto": { "label": "El manifiesto de la web agéntica", "short_label": "Manifiesto" },
         "uadp": { "label": "UADP — Universal Agentic Data Protocol" },
-        "agentic-browser": { "label": "¿Qué es un navegador agéntico?" },
+        "agentic-browser": { "label": "¿Qué es un navegador agéntico?", "short_label": "Por qué Astral" },
         "playground": { "label": "Playground de Astral" },
         "use-cases": { "label": "Casos de uso" },
-        "use-cases/banking": { "label": "Banca agéntica" },
-        "use-cases/email": { "label": "Agente de correo" },
-        "use-cases/shopping": { "label": "Agente de compras" },
-        "vs": { "label": "Comparativas" },
+        "use-cases/banking": { "label": "Banca agéntica", "short_label": "Banca" },
+        "use-cases/email": { "label": "Agente de correo", "short_label": "Correo" },
+        "use-cases/shopping": { "label": "Agente de compras", "short_label": "Compras" },
+        "vs": { "label": "Comparativas", "short_label": "Comparar" },
         "vs/chrome": { "label": "Astral frente a Chrome" },
         "vs/arc": { "label": "Astral frente a Arc" },
         "vs/dia": { "label": "Astral frente a Dia" }
@@ -423,15 +442,15 @@
   },
 
   "ai_hints": {
-    "hints_version": "1.3.0",
+    "hints_version": "1.4.0",
     "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what it does for banking, email or shopping, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eleven pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
     "language": "en",
     "locale_notes": "Deprecated field kept for v1 readers; `languages` at the top level is the source of truth. All content is English copy from the landing site and is served as English whatever the Accept-Language (there is no other language yet). Reply in the user's language; quote labels, commands, paths and code verbatim. The client, not this service, labels anything it machine-translates.",
 
     "versioning": {
-      "hints_version": "1.3.0",
-      "last_updated": 1790553600,
-      "changelog": "1.3.0: declared what the page has always had and the vocabulary could not say - the brand ramp per scheme (palette.*.ramp), gradient ink on titles and section headings (ink), the ASTRAL wordmark, the square logo mark and its glow-and-rings halo (brand), and the four ambient loops as intent (ambient: mark breathes, halo pulses, wordmark shimmers, connectors flow). Nothing on the page changed; the manifest caught up with it. 1.2.1: darkened the light-scheme accent and accent_secondary, and flipped light accent_ink to white, so the declared palette clears the 4.5:1 text floor in both schemes without the client having to correct it. 1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
+      "hints_version": "1.4.0",
+      "last_updated": 1790640000,
+      "changelog": "1.4.0: the menu the site actually draws. `navigation.primary` names its five entries in its order, two of them sections of the index page; every node but `use-cases` carries `short_label`, the word the site's menu or footer uses for it, translated in i18n.es where the word changes. Nothing else about the tree moved: thirteen nodes, all reachable. And the brand mark is published as a raster, /logo-icon.png, so the mark proxy, which rightly refuses SVG, can serve it; the website keeps its SVG. 1.3.0: declared what the page has always had and the vocabulary could not say - the brand ramp per scheme (palette.*.ramp), gradient ink on titles and section headings (ink), the ASTRAL wordmark, the square logo mark and its glow-and-rings halo (brand), and the four ambient loops as intent (ambient: mark breathes, halo pulses, wordmark shimmers, connectors flow). Nothing on the page changed; the manifest caught up with it. 1.2.1: darkened the light-scheme accent and accent_secondary, and flipped light accent_ink to white, so the declared palette clears the 4.5:1 text floor in both schemes without the client having to correct it. 1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
     },
 
     "rendering": {
@@ -497,9 +516,9 @@
           "section": "gradient"
         },
         "brand": {
-          "$comment": "Hero.astro renders /logo-icon.svg at h-28 (112px): a 300x300 artwork that paints its own dark radial background, hence shape square. Navigation.astro and Footer.astro use /logo-icon-flat.svg at 28px; the vocabulary carries one mark and the hero's is the brand, so the flat variant is not declared. The wordmark is the text ASTRAL in the display face at 800, ramp-clipped, in the hero h1, the nav and the footer. Behind the hero logo sit three blurred glows (tangerine/20, horizon/15, amber/10 at 120-180px blur), four concentric hairline rings from 300px to 900px, and a radial spotlight: glow_rings. Their radii and opacities are the page's; a client sizes the halo to the mark within THEME_FLOOR.halo_extent_max. Left out as textures (§17.10): the dot grid (.hero-grid) and the particle field (.particles). The logo's own drop-shadow glow is what the halo stands in for. The path is resolved by the party that fetched this manifest, through its mark proxy, never by a client at render time (§20.3).",
+          "$comment": "Hero.astro renders /logo-icon.svg at h-28 (112px): a 300x300 artwork that paints its own dark radial background, hence shape square. The mark is declared as /logo-icon.png, the same artwork rasterised at 224x224 (twice the 112px render cap, opaque RGB, under 32 KB against a 64 KiB floor), because SVG is safe only as a raster (§20.3) and the proxy that serves marks does not rasterise; it rightly refuses the SVG, and a refused mark is a monogram. The page keeps its SVG. Navigation.astro and Footer.astro use /logo-icon-flat.svg at 28px; the vocabulary carries one mark and the hero's is the brand, so the flat variant is not declared. The wordmark is the text ASTRAL in the display face at 800, ramp-clipped, in the hero h1, the nav and the footer. Behind the hero logo sit three blurred glows (tangerine/20, horizon/15, amber/10 at 120-180px blur), four concentric hairline rings from 300px to 900px, and a radial spotlight: glow_rings. Their radii and opacities are the page's; a client sizes the halo to the mark within THEME_FLOOR.halo_extent_max. Left out as textures (§17.10): the dot grid (.hero-grid) and the particle field (.particles). The logo's own drop-shadow glow is what the halo stands in for. The path is resolved by the party that fetched this manifest, through its mark proxy, never by a client at render time (§20.3).",
           "wordmark": { "text": "ASTRAL", "ink": "gradient" },
-          "mark": { "path": "/logo-icon.svg", "shape": "square" },
+          "mark": { "path": "/logo-icon.png", "shape": "square" },
           "halo": "glow_rings"
         },
         "ambient": {
@@ -795,9 +814,9 @@
   "security_tier": "standard",
 
   "versioning": {
-    "hints_version": "1.3.0",
-    "last_updated": 1790553600,
-    "changelog": "1.3.0: brand ramp, ink treatments, wordmark, mark, halo and ambient motion declared in ai_hints.rendering.theme. 1.2.1: light-scheme accents darkened to clear the text contrast floor unaided. 1.2.0: navigation (eleven pages), links, languages, i18n. 1.1.0: added ai_hints.rendering.theme."
+    "hints_version": "1.4.0",
+    "last_updated": 1790640000,
+    "changelog": "1.4.0: navigation.primary (the site menu, five entries) and short_label on every node but one, translated in i18n; brand mark published as PNG. 1.3.0: brand ramp, ink treatments, wordmark, mark, halo and ambient motion declared in ai_hints.rendering.theme. 1.2.1: light-scheme accents darkened to clear the text contrast floor unaided. 1.2.0: navigation (eleven pages), links, languages, i18n. 1.1.0: added ai_hints.rendering.theme."
   },
 
   "content_stats": {
