@@ -637,8 +637,42 @@ function createDataStore() {
     return id;
   }
 
+  /**
+   * Bring a saved session back, with every claim of "in progress" dropped.
+   *
+   * A panel is persisted verbatim, and two of its fields describe work that
+   * only exists inside a running process: `refresh.status === 'pending'` is
+   * waiting on a watchdog that died with the window, and
+   * `synthesis.status === 'streaming'` is waiting on a token stream that will
+   * never emit again. Restored as-is they are claims nothing can ever settle —
+   * a reload control that spins forever and a synthesis panel that says it is
+   * thinking for the rest of the session. That is the precise shape of "looks
+   * like a hung app", and it is worse than an error, because an error ends.
+   *
+   * Both become their honest resting state instead. A pending refresh becomes
+   * no refresh at all: the items are intact, `refreshedAt` already says when
+   * they arrived, and a failure notice about a request the user abandoned by
+   * closing the app is noise rather than news. A streaming synthesis becomes an
+   * error, because unlike the refresh it *did* lose something — whatever was
+   * still being written — and the panel's existing error face is already the
+   * right way to say so.
+   */
   function restorePanels(panels: FloatingPanel[], nextZ?: number) {
-    setState('panels', panels);
+    setState(
+      'panels',
+      panels.map((panel) => {
+        const next = { ...panel };
+        if (next.refresh?.status === 'pending') delete next.refresh;
+        if (next.synthesis?.status === 'streaming') {
+          next.synthesis = {
+            ...next.synthesis,
+            status: 'error',
+            error: t('synthesis.interrupted'),
+          };
+        }
+        return next;
+      }),
+    );
     if (nextZ) setState('nextZ', nextZ);
   }
 

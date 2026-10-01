@@ -1,15 +1,93 @@
-import { type Component, Show, For } from 'solid-js';
+import { type Component, Show, For, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { AstralMark } from '@astral/astral-ui';
 import { dataStore } from '../../store/data';
 import FloatingPanel from './FloatingPanel';
 import CanvasActionBar from './CanvasActionBar';
 import SelectionToolbar from './SelectionToolbar';
 import SynthesisActionBar from './SynthesisActionBar';
+import { AgenticRenderCard, AgenticTurnFailure } from './AgenticRender';
 import { t } from '../../i18n';
 import { demoMode } from '../../store/demoMode';
+import { agentStatus } from '../../store/agent-status';
+import { createDeferredVisibility } from '../../lib/deferred-visibility';
+import { isTauri } from '../../lib/platform';
 
 const Canvas: Component = () => {
   const visiblePanels = () => dataStore.panels.filter(p => !p.hidden);
   const hasPanels = () => visiblePanels().length > 0;
+
+  /* ── The agentic render state (canvas register) ──────────────────────────
+     Two latches, and both are about honesty rather than taste.
+
+     **It has to be a render turn.** Astral answers plenty of questions without
+     fetching anything — a greeting, a follow-up about what is already on
+     screen. Painting "agentic rendering from the UADP protocol" over those
+     would be the client claiming a protocol exchange that never happened, on
+     the one screen whose entire job is to make that exchange visible. So the
+     card waits for a transport to say it actually reached out (`fetching` /
+     `discovering`) and latches on that for the rest of the turn. The cost is
+     that the first seconds of a slow turn show nothing here; the topbar's
+     status line already covers them, and an empty canvas that is honest beats
+     a full one that is not.
+
+     The gate is exact on the Tauri path, where `fetching`/`discovering` are set
+     from `agent:searching`, `agent:action_result` and `agent:discovering` —
+     events that happened. It is optimistic on the web path, where `webProcess`
+     declares `fetching` before the one round trip it makes, because the client
+     there cannot see inside the gateway's loop at all. Named rather than
+     papered over: on web this card can appear for a turn that fetched nothing.
+
+     **A panel may have claimed the turn.** Re-rendering an existing panel has
+     its own register — a strip in that panel's own margin, with its content
+     intact underneath — and it reports its own failure too. Two surfaces
+     narrating one turn is one surface too many, so the canvas stands down for
+     the whole of a turn a panel armed, including the tail where the panel has
+     already moved from `pending` to `failed`. */
+  const panelPending = () =>
+    dataStore.panels.some((p) => p.refresh?.status === 'pending');
+
+  const [renderTurn, setRenderTurn] = createSignal(false);
+  const [panelOwned, setPanelOwned] = createSignal(false);
+
+  createEffect(() => {
+    const status = agentStatus.status;
+    if (status === 'thinking') {
+      // A new turn is a new question: forget what the last one turned out to be.
+      setRenderTurn(false);
+      // The panel register arms itself *before* the question is submitted, so
+      // by the time the agent is thinking the claim is already on the panel.
+      // Read untracked: this latch follows the turn, not every later change to
+      // some unrelated panel's refresh state.
+      setPanelOwned(untrack(panelPending));
+    }
+    if (status === 'fetching' || status === 'discovering') setRenderTurn(true);
+  });
+
+  // A panel can also claim a turn that is already running — a reload pressed
+  // while another question is still out.
+  createEffect(() => {
+    if (panelPending()) setPanelOwned(true);
+  });
+
+  const loading = createDeferredVisibility(
+    () => renderTurn() && !panelOwned() && agentStatus.status !== 'idle',
+  );
+
+  const failed = () => renderTurn() && !panelOwned() && agentStatus.failure !== null;
+
+  // A turn that ends in an error is the one case where the agent has words of
+  // its own, and they are worth more than anything this component could write.
+  // The same event FloatingPanel uses to fail a pending reload — a turn aimed
+  // at an existing panel is reported there, a turn aimed at a new one here.
+  onMount(() => {
+    if (!isTauri()) return;
+    const unlisteners: UnlistenFn[] = [];
+    listen<{ message?: string }>('agent:error', (e) => {
+      agentStatus.fail(e.payload?.message);
+    }).then((u) => unlisteners.push(u));
+    onCleanup(() => unlisteners.forEach((fn) => fn()));
+  });
 
   return (
     <div class="astral-canvas" style={{
@@ -22,6 +100,35 @@ const Canvas: Component = () => {
         <For each={visiblePanels()}>
           {(panel) => <FloatingPanel panel={panel} />}
         </For>
+      </Show>
+      {/* Above every panel and below every bar. The loading face does not take
+          pointer events (see `.astral-agentic-card`), so the panels it floats
+          over stay draggable and readable while a new one is being composed. */}
+      <Show when={loading() || failed()}>
+        <div
+          style={{
+            position: 'absolute',
+            left: '50%',
+            top: '50%',
+            transform: 'translate(-50%, -50%)',
+            "z-index": '900',
+            display: 'flex',
+            "justify-content": 'center',
+            "pointer-events": 'none',
+          }}
+        >
+          <Show
+            when={loading()}
+            fallback={
+              <AgenticTurnFailure
+                {...(agentStatus.failure?.detail ? { detail: agentStatus.failure.detail } : {})}
+                onDismiss={() => agentStatus.clearFailure()}
+              />
+            }
+          >
+            <AgenticRenderCard status={agentStatus.status} />
+          </Show>
+        </div>
       </Show>
       <CanvasActionBar />
       <SynthesisActionBar />
@@ -46,27 +153,7 @@ const EmptyCanvas: Component = () => (
       animation: 'logoFloat 6s ease-in-out infinite',
       filter: 'drop-shadow(0 0 40px rgba(255,122,61,0.3)) drop-shadow(0 0 80px rgba(255,122,61,0.1))',
     }}>
-      <svg viewBox="0 0 300 300" width="96" height="96">
-        <defs>
-          <linearGradient id="ea-grad" x1="0.5" y1="1" x2="0.5" y2="0">
-            <stop offset="0" stop-color="#FFB84D"/>
-            <stop offset="0.45" stop-color="#FF7A3D"/>
-            <stop offset="1" stop-color="#00C9DB"/>
-          </linearGradient>
-          <radialGradient id="ea-eye" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stop-color="#FFFFFF"/>
-            <stop offset="0.4" stop-color="#FFB84D"/>
-            <stop offset="1" stop-color="#FF7A3D"/>
-          </radialGradient>
-          <radialGradient id="ea-bg" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stop-color="#0d0a1a"/>
-            <stop offset="1" stop-color="#060612"/>
-          </radialGradient>
-        </defs>
-        <ellipse cx="150" cy="150" rx="110" ry="110" fill="url(#ea-bg)" stroke="rgba(255,122,61,0.15)" stroke-width="1"/>
-        <path d="M 65 6 L 125 125 L 101 125 L 65 42 L 29 125 L 5 125 Z" transform="translate(85,85)" fill="url(#ea-grad)"/>
-        <ellipse cx="150" cy="180" rx="8" ry="8" fill="url(#ea-eye)"/>
-      </svg>
+      <AstralMark size={96} />
     </div>
     <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
     <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '240px', "text-align": 'center', "line-height": '1.6' }}>{t('canvas.subtitle')}</p>
@@ -88,27 +175,7 @@ const EmptyCanvasNonDemo: Component = () => (
       animation: 'logoFloat 6s ease-in-out infinite',
       filter: 'drop-shadow(0 0 40px rgba(255,122,61,0.3)) drop-shadow(0 0 80px rgba(255,122,61,0.1))',
     }}>
-      <svg viewBox="0 0 300 300" width="96" height="96">
-        <defs>
-          <linearGradient id="ea-grad2" x1="0.5" y1="1" x2="0.5" y2="0">
-            <stop offset="0" stop-color="#FFB84D"/>
-            <stop offset="0.45" stop-color="#FF7A3D"/>
-            <stop offset="1" stop-color="#00C9DB"/>
-          </linearGradient>
-          <radialGradient id="ea-eye2" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stop-color="#FFFFFF"/>
-            <stop offset="0.4" stop-color="#FFB84D"/>
-            <stop offset="1" stop-color="#FF7A3D"/>
-          </radialGradient>
-          <radialGradient id="ea-bg2" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stop-color="#0d0a1a"/>
-            <stop offset="1" stop-color="#060612"/>
-          </radialGradient>
-        </defs>
-        <ellipse cx="150" cy="150" rx="110" ry="110" fill="url(#ea-bg2)" stroke="rgba(255,122,61,0.15)" stroke-width="1"/>
-        <path d="M 65 6 L 125 125 L 101 125 L 65 42 L 29 125 L 5 125 Z" transform="translate(85,85)" fill="url(#ea-grad2)"/>
-        <ellipse cx="150" cy="180" rx="8" ry="8" fill="url(#ea-eye2)"/>
-      </svg>
+      <AstralMark size={96} />
     </div>
     <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
     <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '300px', "text-align": 'center', "line-height": '1.6' }}>

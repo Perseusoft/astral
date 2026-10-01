@@ -42,6 +42,9 @@ import {
 } from '../../lib/content-language';
 import { elevatedAuthorized } from '../../store/content-language';
 import { motionReduced, serviceTheme } from '../../store/render-prefs';
+import { agentStatus } from '../../store/agent-status';
+import { createDeferredVisibility } from '../../lib/deferred-visibility';
+import { AgenticRenderStrip } from './AgenticRender';
 // Speech has exactly one owner. A panel that imports `lib/tts` directly is a
 // panel `stopSpeaking()` cannot reach — which is how two languages ended up
 // talking over each other.
@@ -221,8 +224,27 @@ const FloatingPanel: Component<Props> = (props) => {
   /** The menu is a panel-level statement, so it stays out of detail spawns. */
   const [navOpen, setNavOpen] = createSignal(false);
 
+  /**
+   * Press a destination the service published.
+   *
+   * This now marks the panel as being asked again, and that is the whole point
+   * of the change: mechanically a destination press and a reload are the same
+   * gesture — both compose a question about this service and submit it as the
+   * user's own turn — and until now only one of them said so. Pressing a menu
+   * entry put a question into the chat and left the canvas looking exactly as
+   * it had a moment earlier, with no way to tell that anything had been set in
+   * motion.
+   *
+   * Reusing `panel.refresh` rather than inventing a second kind of busy buys
+   * three things that already work: the header control reads as active, the
+   * watchdog admits after `REFRESH_TIMEOUT_MS` that nothing came back, and the
+   * failure notice names the service and the time of the content still on
+   * screen. The content itself is untouched throughout — a reader halfway down
+   * a page does not lose it because they pressed something.
+   */
   const activateDestination = (destination: NavDestination): void => {
     setNavOpen(false);
+    armRefresh();
     askForDestination(serviceName(), destination);
   };
 
@@ -266,7 +288,45 @@ const FloatingPanel: Component<Props> = (props) => {
 
   const refreshing = createMemo(() => props.panel.refresh?.status === 'pending');
 
+  /**
+   * The same fact as `refreshing()`, held back so it cannot flash.
+   *
+   * The header's spinning control follows `refreshing()` directly — it is a
+   * control that was just pressed and it should react on the press. The strip
+   * is a band of chrome that pushes the body down, and one frame of that on a
+   * turn that resolves instantly is a jolt, not information.
+   */
+  const loadingStrip = createDeferredVisibility(refreshing);
+
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Mark this panel as waiting on the service, and start the watchdog.
+   *
+   * The three gestures that ask a service for this panel again — reload, "ask
+   * the publisher in {language}", and pressing a destination in its menu —
+   * were three copies of these five lines, which is how the third one ended up
+   * without them. A function declaration rather than a `const` so the
+   * destination handler defined above can call it.
+   *
+   * It drops `showingOriginal`. That flag points at a translation stamp on
+   * objects that are about to be replaced; carrying it across would leave the
+   * panel claiming to show "the service's own words instead of the
+   * translation" over text that was never translated. A false provenance claim
+   * is exactly what §19.7 exists to prevent, so the honest move is to forget it
+   * and let the fresh objects speak for themselves.
+   */
+  function armRefresh(): void {
+    setShowingOriginal([]);
+    dataStore.beginRefresh(props.panel.id);
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      // The client cannot see inside the turn: the agent may have answered in
+      // chat without calling this service at all. Rather than spin forever, say
+      // plainly that nothing came back — the content is untouched either way.
+      dataStore.failRefresh(props.panel.id, 'timeout');
+    }, REFRESH_TIMEOUT_MS);
+  }
 
   /**
    * Ask the service for this panel again.
@@ -275,26 +335,11 @@ const FloatingPanel: Component<Props> = (props) => {
    * items, the language report or the publisher. Everything on screen stays
    * readable until a better answer arrives, and if none ever does the only
    * change is a line in the margin saying so.
-   *
-   * It does drop `showingOriginal`. That flag points at a translation stamp on
-   * objects that are about to be replaced; carrying it across would leave the
-   * panel claiming to show "the service's own words instead of the translation"
-   * over text that was never translated. A false provenance claim is exactly
-   * what §19.7 exists to prevent, so the honest move is to forget it and let
-   * the fresh objects speak for themselves.
    */
   function reloadPanel(): void {
     if (refreshing()) return;
-    setShowingOriginal([]);
-    dataStore.beginRefresh(props.panel.id);
+    armRefresh();
     reloadPanelIntent(serviceName(), menu().current?.label ?? props.panel.title);
-    if (refreshTimer) clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      // The client cannot see inside the turn: the agent may have answered in
-      // chat without calling this service at all. Rather than spin forever, say
-      // plainly that nothing came back — the content is untouched either way.
-      dataStore.failRefresh(props.panel.id, 'timeout');
-    }, REFRESH_TIMEOUT_MS);
   }
 
   onCleanup(() => {
@@ -312,13 +357,8 @@ const FloatingPanel: Component<Props> = (props) => {
    */
   function askServiceInLanguage(tag: string): void {
     if (refreshing()) return;
-    setShowingOriginal([]);
-    dataStore.beginRefresh(props.panel.id);
+    armRefresh();
     reloadPanelIntent(serviceName(), menu().current?.label ?? props.panel.title, tag);
-    if (refreshTimer) clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => {
-      dataStore.failRefresh(props.panel.id, 'timeout');
-    }, REFRESH_TIMEOUT_MS);
   }
 
   const contentLang = (): string | null => {
@@ -606,6 +646,9 @@ const FloatingPanel: Component<Props> = (props) => {
     }}
       class={`astral-floating-panel${!hasMounted() ? ' panel-entering' : ''}${isShakingPanel() ? ' panel-error-shake' : ''}`}
       data-panel-id={props.panel.id}
+      // Busy, not empty: everything inside is still readable and still true —
+      // it is the previous answer, while a newer one is being asked for.
+      aria-busy={refreshing() ? 'true' : undefined}
       onMouseDown={() => dataStore.bringToFront(props.panel.id)}
       onMouseEnter={() => {
         // Show drop-to-merge affordance when another panel is being dragged over this one
@@ -841,6 +884,21 @@ const FloatingPanel: Component<Props> = (props) => {
             onAskService={askServiceInLanguage}
           />
         </div>
+      </Show>
+
+      {/* This panel is being asked again — a reload, a language request, or a
+          destination pressed in the service's own menu. Astral's chrome, above
+          the body, and strictly additive: every item, the language report and
+          the publisher stay exactly where they were, because a reader halfway
+          down a page must not lose it to a request that may never come back.
+          The full three-step state belongs to a NEW panel, which has nothing to
+          lose; here it is one line naming the step in progress.
+
+          Held back by `loadingStrip()` so a turn that resolves immediately
+          never puts a line of chrome on screen for one frame — see
+          `lib/deferred-visibility.ts` for the two numbers and why. */}
+      <Show when={!props.panel.minimized && loadingStrip()}>
+        <AgenticRenderStrip status={agentStatus.status} service={serviceName()} />
       </Show>
 
       {/* A reload that came back with nothing. Astral's chrome, above the body,
