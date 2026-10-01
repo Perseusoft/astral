@@ -449,6 +449,7 @@ export default {
   'synthesis.voice': 'Voz',
   'synthesis.thinking': 'Pensando…',
   'synthesis.failed': 'Falló',
+  'synthesis.interrupted': 'Interrumpido — Astral se cerró mientras se escribía esto.',
   'synthesis.sources_one': '1 fuente',
   'synthesis.sources': '{count} fuentes',
   'synthesis.words': '{count} palabras',
@@ -752,6 +753,29 @@ export default {
   'panel.reload_failed': 'No llegó nada de {service}. Sigues leyendo lo que envió a las {when}.',
   'panel.reload_failed_detail': '{service} no pudo responder: {detail}. Sigues leyendo lo que envió a las {when}.',
   'panel.reload_failed_dismiss': 'Descartar este aviso',
+
+  // ── Renderizado agéntico — el momento entre la pregunta y el panel ────
+  // Las frases de la segunda pantalla más vista del producto. Dicen lo que
+  // está pasando de verdad, no «cargando»: una pregunta ha ido a un agente, el
+  // agente está hablando con un servicio por UADP y se está componiendo un
+  // panel a partir de objetos estructurados — no se está descargando una
+  // página. Cada paso aparece porque un transporte lo informó; aquí no hay
+  // ningún temporizador disfrazado de progreso.
+  'agentic.render.title': 'Renderizado agéntico',
+  'agentic.render.source': 'desde el protocolo UADP',
+  'agentic.render.aria': 'Renderizado agéntico desde el protocolo UADP',
+  'agentic.step.ask': 'Trasladando tu pregunta al agente',
+  'agentic.step.discover': 'Buscando un servicio UADP',
+  'agentic.step.fetch': 'Obteniendo datos estructurados por UADP',
+  'agentic.step.fetch_service': 'Obteniendo datos estructurados de {service} por UADP',
+  'agentic.step.compose': 'Componiendo el panel con los objetos recibidos',
+  'agentic.step.state.done': 'hecho',
+  'agentic.step.state.active': 'en curso',
+  'agentic.step.state.pending': 'en espera',
+  'agentic.failed.title': 'No llegó nada',
+  'agentic.failed': 'El turno terminó sin datos que renderizar. Nada de tu lienzo ha cambiado.',
+  'agentic.failed_detail': 'El agente no pudo responder: {detail}. Nada de tu lienzo ha cambiado.',
+  'agentic.failed_dismiss': 'Descartar',
 
   // ── Navegación (§18) ──────────────────────────────────────────────────
   'nav.intent': 'Muéstrame «{place}» de {service}',

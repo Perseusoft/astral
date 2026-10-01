@@ -395,14 +395,29 @@ const InputBar: Component = () => {
 
       clearTimeout(timeout);
 
+      /**
+       * The turn is over and it produced nothing.
+       *
+       * Two places have to hear it, which is why this is one call and not six
+       * copies of two lines. The chat keeps the full sentence, as it always
+       * has. `agentStatus.fail` is what lets the loading state END rather than
+       * vanish: a surface that narrated three steps and then simply stopped
+       * being there tells the reader less than never having appeared, because
+       * they are left deciding for themselves whether it worked.
+       */
+      const fail = (message: string): void => {
+        if (msgId) chatStore.updateMessage(msgId, message);
+        agentStatus.fail(message);
+      };
+
       if (res.status === 422) {
         const err = await res.json();
-        if (msgId) chatStore.updateMessage(msgId, err.message);
+        fail(err.message);
         return;
       }
 
       if (res.status === 429) {
-        if (msgId) chatStore.updateMessage(msgId, t('error.too_many_requests'));
+        fail(t('error.too_many_requests'));
         return;
       }
 
@@ -427,7 +442,7 @@ const InputBar: Component = () => {
         } else {
           msg = t('error.generic');
         }
-        if (msgId) chatStore.updateMessage(msgId, msg);
+        fail(msg);
         return;
       }
 
@@ -490,11 +505,11 @@ const InputBar: Component = () => {
       }
     } catch (e: any) {
       console.error('[astral] Gateway error:', e?.message || e, `URL: ${GATEWAY_URL}/v1/chat`);
-      if (e?.name === 'AbortError') {
-        if (msgId) chatStore.updateMessage(msgId, t('error.timeout'));
-      } else {
-        if (msgId) chatStore.updateMessage(msgId, t('error.gateway_unreachable', { url: GATEWAY_URL, detail: e?.message || t('error.check_connection') }));
-      }
+      const message = e?.name === 'AbortError'
+        ? t('error.timeout')
+        : t('error.gateway_unreachable', { url: GATEWAY_URL, detail: e?.message || t('error.check_connection') });
+      if (msgId) chatStore.updateMessage(msgId, message);
+      agentStatus.fail(message);
     } finally {
       clearInterval(thinkingInterval);
     }
@@ -556,7 +571,9 @@ const InputBar: Component = () => {
       }
     } catch (e) {
       console.error('[astral] submit error:', e);
-      chatStore.addMessage('assistant', t('error.prefixed', { detail: String(e) }));
+      const message = t('error.prefixed', { detail: String(e) });
+      chatStore.addMessage('assistant', message);
+      agentStatus.fail(message);
     } finally {
       setProcessing(false);
       agentStatus.setIdle();

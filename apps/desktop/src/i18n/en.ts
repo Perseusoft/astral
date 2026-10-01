@@ -456,6 +456,7 @@ export default {
   'synthesis.voice': 'Voice',
   'synthesis.thinking': 'Thinking…',
   'synthesis.failed': 'Failed',
+  'synthesis.interrupted': 'Interrupted — Astral closed while this was still being written.',
   'synthesis.sources_one': '1 source',
   'synthesis.sources': '{count} sources',
   'synthesis.words': '{count} words',
@@ -763,6 +764,29 @@ export default {
   'panel.reload_failed': 'Nothing came back from {service}. You are still reading what it sent at {when}.',
   'panel.reload_failed_detail': '{service} could not answer: {detail}. You are still reading what it sent at {when}.',
   'panel.reload_failed_dismiss': 'Dismiss this notice',
+
+  // ── Agentic render — the moment between a question and a panel ────────
+  // The sentences on the product's second-most-seen screen. They say what is
+  // actually happening rather than "loading": a question went to an agent, the
+  // agent is talking to a service over UADP, and a panel is being composed out
+  // of structured objects — not a page being downloaded. Each step is shown
+  // only because a transport reported it; nothing here is a timer dressed up
+  // as progress.
+  'agentic.render.title': 'Agentic rendering',
+  'agentic.render.source': 'from the UADP protocol',
+  'agentic.render.aria': 'Agentic rendering from the UADP protocol',
+  'agentic.step.ask': 'Putting your question to the agent',
+  'agentic.step.discover': 'Looking for a UADP service',
+  'agentic.step.fetch': 'Fetching structured data over UADP',
+  'agentic.step.fetch_service': 'Fetching structured data from {service} over UADP',
+  'agentic.step.compose': 'Composing the panel from the objects that came back',
+  'agentic.step.state.done': 'done',
+  'agentic.step.state.active': 'in progress',
+  'agentic.step.state.pending': 'waiting',
+  'agentic.failed.title': 'Nothing came back',
+  'agentic.failed': 'The turn ended without any data to render. Nothing on your canvas has changed.',
+  'agentic.failed_detail': 'The agent could not answer: {detail}. Nothing on your canvas has changed.',
+  'agentic.failed_dismiss': 'Dismiss',
 
   // ── Navigation (§18) ──────────────────────────────────────────────────
   // A service's own map of itself. Every sentence here is Astral's, around
