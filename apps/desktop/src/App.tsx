@@ -9,6 +9,7 @@ import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
 import NoteAssistant from './components/shell/NoteAssistant';
 import WelcomeDialog from './components/shell/WelcomeDialog';
+import TourGuide from './components/shell/TourGuide';
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
 import { dataStore } from './store/data';
@@ -17,6 +18,8 @@ import { debouncedSave, loadSession } from './store/persist';
 import { demoMode } from './store/demoMode';
 import { useBrowserBlocker } from './store/browser';
 import { welcomeStore } from './store/welcome';
+import { tourSeen, tourStore } from './store/tour';
+import { introduceAstral } from './store/first-run';
 import { notifOpen, setNotifOpen } from './store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
 import { initVoiceBridge } from './store/voice';
@@ -52,6 +55,9 @@ const App: Component = () => {
   useBrowserBlocker('notifications', () => notifOpen());
   useBrowserBlocker('cart', () => cartStore.open);
   useBrowserBlocker('welcome', () => welcomeStore.open);
+  // A native webview renders above all HTML, so a browser panel would sit on top
+  // of the tour. Same treatment as every other overlay.
+  useBrowserBlocker('tour', () => tourStore.active);
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {
@@ -78,6 +84,13 @@ const App: Component = () => {
       notesStore.restore(savedNotes.items);
       if (import.meta.env.DEV) console.log(`[session] Restored ${savedNotes.items.length} notes/todos/clipboard items`);
     }
+
+    // ── First run: Astral renders Astral ──────────────────────────────
+    // After the restores, never before: the introduction only happens on an
+    // empty canvas, and whether the canvas is empty is not known until the
+    // session has had its chance to fill it. Self-guarded and never throws —
+    // see `store/first-run.ts`.
+    void introduceAstral();
 
     // ── "Read in agentic mode" — transforms a web URL into uadp:article ──
     // Strategy: fetch HTML locally via Tauri command (user's machine, Chrome-like
@@ -147,6 +160,26 @@ const App: Component = () => {
     };
     window.addEventListener('keydown', onTabShortcut);
     onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
+  });
+
+  // ── Offering the tour ─────────────────────────────────────────────
+  // The tour follows the welcome dialog rather than racing it: two overlays
+  // explaining the same app at the same time is one too many, and a tour that
+  // starts while a dialog covers the thing it is pointing at teaches nothing.
+  //
+  // `offered: true` marks it seen the moment it is shown. Offered once, on
+  // purpose — whatever the user then does with it, it does not come back by
+  // itself, and the welcome dialog keeps a button for anyone who wants it again.
+  let welcomeWasOpen = welcomeStore.open;
+  createEffect(() => {
+    const open = welcomeStore.open;
+    const justClosed = welcomeWasOpen && !open;
+    welcomeWasOpen = open;
+    if (!justClosed || tourSeen() || tourStore.active) return;
+    // One beat, so the dialog's exit is over and the layout underneath has
+    // settled before anything is measured.
+    const id = setTimeout(() => tourStore.start({ offered: true }), 450);
+    onCleanup(() => clearTimeout(id));
   });
 
   // Auto-save chat on change (debounced 500ms)
@@ -243,6 +276,9 @@ const App: Component = () => {
 
       {/* Welcome dialog — shown on first launch */}
       <WelcomeDialog />
+
+      {/* Guided tour — spotlight + bubble over the live app */}
+      <TourGuide />
 
       {/* Notifications panel — slide in from right with backdrop */}
       <Show when={notifOpen()}>

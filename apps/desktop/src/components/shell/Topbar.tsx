@@ -12,6 +12,11 @@ import { notifOpen, setNotifOpen } from '../../store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { demoMode } from '../../store/demoMode';
 import { isTauri } from '../../lib/platform';
+import {
+  CLOSE_SETTINGS_EVENT,
+  OPEN_SETTINGS_EVENT,
+  OPEN_URL_BAR_EVENT,
+} from '../../lib/tour-steps';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
 
@@ -104,6 +109,14 @@ const Topbar: Component<Props> = (props) => {
     };
     document.addEventListener('click', onDocClick);
 
+    // The settings sheet's open state is local to this component, so anything
+    // outside it asks by event rather than by reaching in. The guided tour is the
+    // first caller; a command palette would be the second.
+    const openSettings = () => setSettingsOpen(true);
+    const closeSettings = () => setSettingsOpen(false);
+    window.addEventListener(OPEN_SETTINGS_EVENT, openSettings);
+    window.addEventListener(CLOSE_SETTINGS_EVENT, closeSettings);
+
     // Motion: agent:discovering — teal orb pulse
     if (isTauri()) {
       listen<{ status: string }>('agent:discovering', (e) => {
@@ -127,6 +140,8 @@ const Topbar: Component<Props> = (props) => {
       clearInterval(interval);
       clearInterval(refresh);
       document.removeEventListener('click', onDocClick);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, openSettings);
+      window.removeEventListener(CLOSE_SETTINGS_EVENT, closeSettings);
       topbarUnlisteners.forEach((fn) => fn());
     });
   });
@@ -156,6 +171,7 @@ const Topbar: Component<Props> = (props) => {
       <div style={{ display: 'flex', "align-items": 'center', gap: '10px' }}>
         {/* Workspace sidebar toggle */}
         <button
+          data-tour="workspace"
           onClick={() => setWorkspaceOpen(!workspaceOpen())}
           title={t(workspaceOpen() ? 'topbar.workspace_hide' : 'topbar.workspace_show')}
           aria-label={t(workspaceOpen() ? 'topbar.workspace_hide' : 'topbar.workspace_show')}
@@ -311,7 +327,7 @@ const Topbar: Component<Props> = (props) => {
             topbar stays clean when the sidebar is collapsed. */}
 
         {/* Cart button */}
-        <button class="icon-btn" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })} aria-label={t('topbar.cart', { count: String(cartStore.count) })}
+        <button class="icon-btn" data-tour="cart" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })} aria-label={t('topbar.cart', { count: String(cartStore.count) })}
           style={{ position: 'relative', ...(cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}) }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="21" r="1" /><circle cx="19" cy="21" r="1" />
@@ -333,7 +349,7 @@ const Topbar: Component<Props> = (props) => {
         </button>
 
         {/* Notifications bell */}
-        <button class="icon-btn" onClick={() => setNotifOpen(v => !v)} title={t('topbar.notifications')} aria-label={t('topbar.notifications')} style={{ position: 'relative' }}>
+        <button class="icon-btn" data-tour="notifications" onClick={() => setNotifOpen(v => !v)} title={t('topbar.notifications')} aria-label={t('topbar.notifications')} style={{ position: 'relative' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/>
           </svg>
@@ -351,7 +367,7 @@ const Topbar: Component<Props> = (props) => {
         </button>
 
         {/* Theme toggle */}
-        <button class="icon-btn" onClick={toggleTheme}
+        <button class="icon-btn" data-tour="theme" onClick={toggleTheme}
           title={theme() === 'dark' ? t('topbar.theme.light') : t('topbar.theme.dark')}
           aria-label={theme() === 'dark' ? t('topbar.theme.light') : t('topbar.theme.dark')}>
           {theme() === 'dark'
@@ -375,6 +391,7 @@ const Topbar: Component<Props> = (props) => {
         {/* Settings / BYOK button */}
         <button
           class="icon-btn"
+          data-tour="settings"
           onClick={() => setSettingsOpen(v => !v)}
           title={t('topbar.settings')}
           aria-label={t('topbar.settings')}
@@ -387,7 +404,7 @@ const Topbar: Component<Props> = (props) => {
         </button>
 
         {/* Help / Guide button */}
-        <button class="icon-btn" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')} aria-label={t('welcome.help_tooltip')}
+        <button class="icon-btn" data-tour="help" onClick={() => welcomeStore.show()} title={t('welcome.help_tooltip')} aria-label={t('welcome.help_tooltip')}
           style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-bold)' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="12" cy="12" r="10"/>
@@ -652,6 +669,12 @@ const UrlPill: Component = () => {
   }
 
   onMount(() => {
+    // Same reasoning as the settings sheet: this pill owns its own open state,
+    // so the tour asks for it instead of duplicating it in a store.
+    const onOpenRequest = () => open();
+    window.addEventListener(OPEN_URL_BAR_EVENT, onOpenRequest);
+    onCleanup(() => window.removeEventListener(OPEN_URL_BAR_EVENT, onOpenRequest));
+
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') {
         e.preventDefault();
@@ -677,6 +700,7 @@ const UrlPill: Component = () => {
       cursor: expanded() ? 'text' : 'pointer',
       "margin-left": '4px',
     }}
+      data-tour="url"
       title={expanded() ? undefined : t('topbar.url.tip')}
       onClick={() => { if (!expanded()) open(); }}
     >

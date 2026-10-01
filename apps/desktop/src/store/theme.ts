@@ -12,6 +12,11 @@ function detectTheme(): Theme {
 const [theme, setThemeSignal] = createSignal<Theme>(detectTheme());
 
 function applyTheme(t: Theme) {
+  // Guarded because this runs at module scope, and module scope is reached by
+  // anything that imports anything that imports this — including a Vitest run,
+  // which has no DOM. A theme store that cannot be imported outside a browser
+  // makes every store downstream of it untestable.
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
   if (t === 'light') {
     root.setAttribute('data-theme', 'light');

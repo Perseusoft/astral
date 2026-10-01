@@ -708,7 +708,7 @@ const FloatingPanel: Component<Props> = (props) => {
       </Show>
 
       {/* Header */}
-      <div onMouseDown={onDragStart} style={{
+      <div data-tour="panel-header" onMouseDown={onDragStart} style={{
         height: '36px', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'space-between',
         padding: '0 10px', background: 'var(--surface-1)',
         "border-bottom": props.panel.minimized ? 'none' : '1px solid var(--border-subtle)',
