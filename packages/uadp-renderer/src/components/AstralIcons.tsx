@@ -19,11 +19,14 @@ import type { Component, JSX } from 'solid-js';
 export interface AstralIconProps {
   size?: number;
   style?: JSX.CSSProperties;
+  /** For glyphs a stylesheet animates — the download card's disclosure chevron. */
+  class?: string;
 }
 
 function svg(children: () => JSX.Element): Component<AstralIconProps> {
   return (props) => (
     <svg
+      class={props.class}
       width={props.size ?? 16}
       height={props.size ?? 16}
       viewBox="0 0 24 24"
@@ -136,6 +139,9 @@ export const CopyIcon = svg(() => <>
 </>);
 
 export const CheckIcon = svg(() => <path d="m20 6.5-10.5 11L4 12" />);
+
+/** The disclosure on a download card. Rotated 180deg by CSS when open. */
+export const ChevronDownIcon = svg(() => <path d="m6 9 6 6 6-6" />);
 
 export const RetryIcon = svg(() => <>
   <path d="M20.5 12a8.5 8.5 0 1 1-2.9-6.4" />

@@ -1,4 +1,4 @@
-import { Component, Show, createMemo, createSignal } from 'solid-js';
+import { Component, Show, createMemo, createSignal, createUniqueId } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { MONO_STACK, astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
@@ -17,7 +17,7 @@ import {
 } from '../lib/release-manifest';
 import { releaseManifestState } from '../lib/release-manifest-store';
 import { rt } from '../lib/i18n';
-import { CheckIcon, CopyIcon, DownloadIcon, astralIcon } from './AstralIcons';
+import { CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon, astralIcon } from './AstralIcons';
 
 ensureAstralStyles();
 
@@ -33,8 +33,35 @@ type ResolveState =
  */
 const COMMAND_START = /^(sudo|chmod|chown|xattr|dpkg|apt|open|curl|wget|\.\/|sh\b|bash\b)/;
 
+export interface DownloadComponentProps extends AstralComponentProps {
+  /**
+   * Whether this build matches the machine the reader is on.
+   *
+   * Decided by the list when there is one, because only the list can see the
+   * siblings — a service can publish two builds for one OS (Apple Silicon and
+   * Intel), and what "yours" means then is a property of the set, not of one
+   * object. Absent, the card answers it from its own `platform`, which is what
+   * a download dispatched on its own has to do.
+   */
+  yours?: boolean;
+}
+
 /**
- * Renderer for `uadp:download` — one installer row.
+ * Renderer for `uadp:download` — one installer, drawn as a card.
+ *
+ * ## Why a card and not a row
+ *
+ * The options a service publishes here are peers: the reader is picking one of
+ * them, not working down a list. A full-width row each says the opposite — it
+ * reads as a sequence — and it puts every item's button at the far edge of the
+ * panel, a screen's width from the name it belongs to. On a maximised panel
+ * that was about 1200px of eye travel from "macOS · Apple Silicon" to the
+ * button that downloads it. The card closes that distance to nothing and the
+ * grid says "pick yours".
+ *
+ * Nothing is dropped to get there. Format, architecture, version and date are
+ * what someone checks before downloading the wrong build, and they are all
+ * still on the face of the card.
  *
  * The manifest is explicit, and it is the interesting part of this component:
  * "Do NOT print a version or file URL from the object — resolve both from
@@ -42,15 +69,23 @@ const COMMAND_START = /^(sudo|chmod|chown|xattr|dpkg|apt|open|curl|wget|\.\/|sh\
  * assets[asset_key])."
  *
  * So the object has no version to print and this component has no default to
- * fall back on. Either the release manifest answers and the row shows that
- * version, or it does not and the row shows no version at all — never a
+ * fall back on. Either the release manifest answers and the card shows that
+ * version, or it does not and the card shows no version at all — never a
  * remembered one. A stale version is the specific failure the data shape was
  * designed to make impossible, and inventing one here would hand it back.
  *
- * Every build is unsigned, so `ext.astral.install_hint` rides under the row with
- * the OS warning it defuses.
+ * ## The command is secondary, and that is a ranking, not a hiding
+ *
+ * `ext.astral.install_hint` is what to do AFTER the download — the Gatekeeper
+ * or SmartScreen step. It used to sit in a monospace block as wide as the row,
+ * at the same weight as the thing it comes after, which is the wrong order:
+ * while you are choosing you do not need it, and when you need it you already
+ * know what it is. So it is one line, with the OS warning named, and the text
+ * opens on request. The copy button stays outside the disclosure — someone
+ * coming back for the command came back for that button, and making them open
+ * a panel to reach it would be a step for nothing.
  */
-export const DownloadComponent: Component<AstralComponentProps> = (props) => {
+export const DownloadComponent: Component<DownloadComponentProps> = (props) => {
   const d = () => props.data as unknown as Record<string, unknown>;
   const ext = () => astralExt(props.data);
   const accent = () => ext().accent ?? props.config.theme.accent;
@@ -62,6 +97,15 @@ export const DownloadComponent: Component<AstralComponentProps> = (props) => {
   const format = () => (d().format ?? '') as string;
 
   const [copied, setCopied] = createSignal(false);
+  /**
+   * Whether the post-install step is spelled out.
+   *
+   * Closed by default. It matters after you have downloaded, not while you are
+   * choosing, and five cards each carrying a monospace block as wide as itself
+   * is a grid where half the ink is instructions for a thing nobody has done
+   * yet. The label stays visible either way, and so does the copy button.
+   */
+  const [hintOpen, setHintOpen] = createSignal(false);
 
   /**
    * Resolution state, shared with every other row that names the same manifest:
@@ -127,6 +171,7 @@ export const DownloadComponent: Component<AstralComponentProps> = (props) => {
   };
 
   const isForThisDevice = createMemo(() => {
+    if (props.yours !== undefined) return props.yours;
     const p = platform();
     return !!p && detectDevicePlatform() === p;
   });
@@ -175,179 +220,208 @@ export const DownloadComponent: Component<AstralComponentProps> = (props) => {
     </span>
   );
 
+
+  const hintId = createUniqueId();
+
   return (
     <div
-      class="uadp-astral uadp-astral-row"
+      class="uadp-astral uadp-astral-dl"
       data-uadp-type="uadp:download"
       data-yours={isForThisDevice() ? 'true' : 'false'}
       style={vars()}
     >
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'flex-wrap': 'wrap', 'min-width': '0' }}>
-        <div
-          style={{
-            width: '30px',
-            height: '30px',
-            'border-radius': '9px',
-            'flex-shrink': '0',
-            display: 'flex',
-            'align-items': 'center',
-            'justify-content': 'center',
-            background: 'var(--surface-2)',
-            border: '1px solid var(--uadp-a-edge)',
-          }}
-        >
-          <Icon />
-        </div>
+      {/* What this build IS. Grows, so the control below it sits on the card's
+          floor and the buttons line up across a row of cards. */}
+      <div class="uadp-astral-dl-body">
+        <div class="uadp-astral-dl-top">
+          <span
+            style={{
+              width: '30px',
+              height: '30px',
+              'border-radius': '9px',
+              'flex-shrink': '0',
+              display: 'flex',
+              'align-items': 'center',
+              'justify-content': 'center',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--uadp-a-edge)',
+            }}
+          >
+            <Icon />
+          </span>
 
-        <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', flex: '1 1 180px', 'min-width': '0' }}>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '7px', 'flex-wrap': 'wrap', 'min-width': '0' }}>
+          {/* The single most useful thing on this screen, and the reason the
+              matching card is also first in the grid. */}
+          <Show when={isForThisDevice()}>
             <span
+              title={rt('astral.download.your_system_tip')}
               style={{
-                'font-size': '13px',
-                'font-weight': 'var(--font-weight-medium)',
-                color: 'var(--text-primary)',
-                'overflow-wrap': 'anywhere',
-              }}
-            >
-              {name()}
-            </span>
-            <Show when={isForThisDevice()}>
-              <span
-                title={rt('astral.download.your_system_tip')}
-                style={{
-                  'font-size': '9.5px',
-                  'font-weight': 'var(--font-weight-semibold)',
-                  'text-transform': 'uppercase',
-                  'letter-spacing': '0.08em',
-                  padding: '1.5px 6px',
-                  'border-radius': '999px',
-                  color: 'var(--uadp-a-ink)',
-                  border: '1px solid var(--uadp-a-edge)',
-                  'white-space': 'nowrap',
-                }}
-              >
-                {rt('astral.download.your_system')}
-              </span>
-            </Show>
-          </div>
-
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap', 'min-width': '0' }}>
-            <Show when={format()}>
-              <Badge>{`.${format()}`}</Badge>
-            </Show>
-            <Show when={arch()}>
-              <Badge>{arch()}</Badge>
-            </Show>
-
-            {/* The version exists only if the release manifest answered. */}
-            <Show when={state().status === 'loading'}>
-              <span title={rt('astral.download.resolving')} style={{ display: 'inline-flex', 'align-items': 'center' }}>
-                <span class="uadp-astral-sr">{rt('astral.download.resolving')}</span>
-                <span
-                  class="uadp-astral-anim-pulse"
-                  aria-hidden="true"
-                  style={{
-                    display: 'inline-block',
-                    width: '52px',
-                    height: '11px',
-                    'border-radius': '4px',
-                    background: 'var(--surface-2)',
-                  }}
-                />
-              </span>
-            </Show>
-            <Show when={version()}>
-              <span
-                class="uadp-astral-num"
-                title={rt('astral.download.version_tip')}
-                style={{
-                  'font-family': MONO_STACK,
-                  'font-size': '10.5px',
-                  color: 'var(--uadp-a-ink)',
-                  'white-space': 'nowrap',
-                }}
-              >
-                {version()}
-              </span>
-            </Show>
-            <Show when={releaseDate()}>
-              <span
-                class="uadp-astral-num"
-                style={{ 'font-family': MONO_STACK, 'font-size': '10px', color: 'var(--text-muted)', 'white-space': 'nowrap' }}
-              >
-                {releaseDate()}
-              </span>
-            </Show>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="uadp-astral-btn uadp-astral-btn-primary"
-          disabled={!openableUrl()}
-          // A disabled control has to say why it is disabled, and the four
-          // reasons are different: still resolving, the manifest never answered,
-          // the release has no file for this platform — or the URL it named is
-          // not a web address at all, which is a thing to SAY rather than a
-          // button that quietly does nothing when pressed.
-          title={
-            openableUrl()
-              ? rt('astral.download.get_tip', { name: name() })
-              : refusal()
-                ? externalRefusalTip(refusal()!, downloadUrl())
-                : state().status === 'loading'
-                  ? rt('astral.download.resolving')
-                  : state().status === 'error'
-                    ? errorMessage()
-                    : rt('astral.download.unavailable_tip')
-          }
-          onClick={() => {
-            const url = openableUrl();
-            if (url) void openExternal(url);
-          }}
-        >
-          <DownloadIcon size={13} />
-          {rt('astral.download.get')}
-        </button>
-      </div>
-
-      {/* Resolution failed: the row stays and simply shows no version. The
-          reason and the retry belong to the list, not to five rows that share
-          one manifest — see DownloadList in AstralSectionsView. A row that
-          names no manifest at all is its own problem, so it says so here. */}
-      <Show when={state().status === 'error' && !ext().resolve?.manifest_url}>
-        <span style={{ 'font-size': '11px', 'line-height': '1.5', color: 'var(--text-muted)' }}>
-          {errorMessage()}
-        </span>
-      </Show>
-
-      {/* Unsigned build: the exact way past the OS warning. Divided from the row
-          by a rule rather than boxed inside it — a panel holding a card holding
-          a card is one container too many. */}
-      <Show when={hint()}>
-        <div
-          style={{
-            display: 'flex',
-            'align-items': 'flex-start',
-            gap: '8px',
-            'padding-top': '8px',
-            'border-top': '1px solid var(--border-subtle)',
-            'min-width': '0',
-          }}
-        >
-          <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', flex: '1', 'min-width': '0' }}>
-            <span
-              style={{
-                'font-size': '10px',
+                'font-size': '9.5px',
                 'font-weight': 'var(--font-weight-semibold)',
                 'text-transform': 'uppercase',
                 'letter-spacing': '0.08em',
-                color: 'var(--text-muted)',
+                padding: '2px 7px',
+                'border-radius': '999px',
+                color: 'var(--uadp-a-ink)',
+                border: '1px solid var(--uadp-a-edge)',
+                'white-space': 'nowrap',
               }}
             >
-              {hintLabel()}
+              {rt('astral.download.your_system')}
             </span>
+          </Show>
+        </div>
+
+        <span
+          style={{
+            'font-size': '13.5px',
+            'font-weight': 'var(--font-weight-medium)',
+            'line-height': '1.3',
+            color: 'var(--text-primary)',
+            'overflow-wrap': 'anywhere',
+          }}
+        >
+          {name()}
+        </span>
+
+        {/* File type, architecture, version and date: what someone checks
+            before downloading the wrong build. A card that dropped them to
+            look tidy would be worse than the row it replaces. */}
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap', 'min-width': '0' }}>
+          <Show when={format()}>
+            <Badge>{`.${format()}`}</Badge>
+          </Show>
+          <Show when={arch()}>
+            <Badge>{arch()}</Badge>
+          </Show>
+
+          {/* The version exists only if the release manifest answered. */}
+          <Show when={state().status === 'loading'}>
+            <span title={rt('astral.download.resolving')} style={{ display: 'inline-flex', 'align-items': 'center' }}>
+              <span class="uadp-astral-sr">{rt('astral.download.resolving')}</span>
+              <span
+                class="uadp-astral-anim-pulse"
+                aria-hidden="true"
+                style={{
+                  display: 'inline-block',
+                  width: '52px',
+                  height: '11px',
+                  'border-radius': '4px',
+                  background: 'var(--surface-2)',
+                }}
+              />
+            </span>
+          </Show>
+          <Show when={version()}>
             <span
+              class="uadp-astral-num"
+              title={rt('astral.download.version_tip')}
+              style={{
+                'font-family': MONO_STACK,
+                'font-size': '10.5px',
+                color: 'var(--uadp-a-ink)',
+                'white-space': 'nowrap',
+              }}
+            >
+              {version()}
+            </span>
+          </Show>
+          <Show when={releaseDate()}>
+            <span
+              class="uadp-astral-num"
+              style={{ 'font-family': MONO_STACK, 'font-size': '10px', color: 'var(--text-muted)', 'white-space': 'nowrap' }}
+            >
+              {releaseDate()}
+            </span>
+          </Show>
+        </div>
+
+        {/* Resolution failed: the card stays and simply shows no version. The
+            reason and the retry belong to the grid, not to five cards that
+            share one manifest — see DownloadGrid in AstralSectionsView. A card
+            that names no manifest at all is its own problem, so it says so. */}
+        <Show when={state().status === 'error' && !ext().resolve?.manifest_url}>
+          <span style={{ 'font-size': '11px', 'line-height': '1.5', color: 'var(--text-muted)' }}>
+            {errorMessage()}
+          </span>
+        </Show>
+      </div>
+
+      <button
+        type="button"
+        class="uadp-astral-btn uadp-astral-btn-primary uadp-astral-dl-get"
+        disabled={!openableUrl()}
+        // A disabled control has to say why it is disabled, and the four
+        // reasons are different: still resolving, the manifest never answered,
+        // the release has no file for this platform — or the URL it named is
+        // not a web address at all, which is a thing to SAY rather than a
+        // button that quietly does nothing when pressed.
+        title={
+          openableUrl()
+            ? rt('astral.download.get_tip', { name: name() })
+            : refusal()
+              ? externalRefusalTip(refusal()!, downloadUrl())
+              : state().status === 'loading'
+                ? rt('astral.download.resolving')
+                : state().status === 'error'
+                  ? errorMessage()
+                  : rt('astral.download.unavailable_tip')
+        }
+        onClick={() => {
+          const url = openableUrl();
+          if (url) void openExternal(url);
+        }}
+      >
+        <DownloadIcon size={13} />
+        {rt('astral.download.get')}
+      </button>
+
+      {/* Unsigned build: the exact way past the OS warning, named but not
+          spelled out until asked for. The label is the OS's own warning, so
+          the collapsed line still says what the step is FOR — which is what
+          makes copying it without opening it a reasonable thing to do. */}
+      <Show when={hint()}>
+        <div class="uadp-astral-dl-hint">
+          <div class="uadp-astral-dl-hint-row">
+            <button
+              type="button"
+              class="uadp-astral-dl-disclose"
+              aria-expanded={hintOpen() ? 'true' : 'false'}
+              aria-controls={hintId}
+              title={hintOpen() ? rt('astral.download.hint_hide') : rt('astral.download.hint_show')}
+              onClick={() => setHintOpen(!hintOpen())}
+            >
+              <ChevronDownIcon size={12} class="uadp-astral-dl-chevron" />
+              <span
+                style={{
+                  'font-size': '10px',
+                  'font-weight': 'var(--font-weight-semibold)',
+                  'text-transform': 'uppercase',
+                  'letter-spacing': '0.08em',
+                  'overflow-wrap': 'anywhere',
+                }}
+              >
+                {hintLabel()}
+              </span>
+            </button>
+            <Show when={hintIsCommand()}>
+              <button
+                type="button"
+                class="uadp-astral-btn uadp-astral-btn-icon"
+                data-done={copied() ? 'true' : 'false'}
+                title={copied() ? rt('astral.download.copied') : rt('astral.download.copy_command')}
+                aria-label={copied() ? rt('astral.download.copied') : rt('astral.download.copy_command')}
+                onClick={() => void copyHint()}
+              >
+                <Show when={copied()} fallback={<CopyIcon size={12} />}>
+                  <CheckIcon size={12} />
+                </Show>
+              </button>
+            </Show>
+          </div>
+          <Show when={hintOpen()}>
+            <span
+              id={hintId}
               style={{
                 'font-family': hintIsCommand() ? MONO_STACK : 'inherit',
                 'font-size': hintIsCommand() ? '11px' : '11.5px',
@@ -358,20 +432,6 @@ export const DownloadComponent: Component<AstralComponentProps> = (props) => {
             >
               {hint()}
             </span>
-          </div>
-          <Show when={hintIsCommand()}>
-            <button
-              type="button"
-              class="uadp-astral-btn uadp-astral-btn-icon"
-              data-done={copied() ? 'true' : 'false'}
-              title={copied() ? rt('astral.download.copied') : rt('astral.download.copy_command')}
-              aria-label={copied() ? rt('astral.download.copied') : rt('astral.download.copy_command')}
-              onClick={() => void copyHint()}
-            >
-              <Show when={copied()} fallback={<CopyIcon size={12} />}>
-                <CheckIcon size={12} />
-              </Show>
-            </button>
           </Show>
         </div>
       </Show>

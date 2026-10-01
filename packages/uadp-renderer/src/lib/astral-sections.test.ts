@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 import type { UadpObject } from '@astral/uadp-core';
 import {
   ASTRAL_SECTION_ORDER,
+  DOWNLOAD_GRID,
   astralExt,
+  downloadGridColumns,
+  downloadGridMaxWidthPx,
   groupAstralSections,
   hasAstralSections,
+  isDownloadForPlatform,
   isKnownAstralSection,
+  orderDownloads,
 } from './astral-sections';
+import { ASTRAL_VIEW_CSS } from './astral-styles';
 
 /**
  * The service publishes how it wants to be grouped. These tests are the
@@ -142,5 +148,83 @@ describe('isKnownAstralSection', () => {
   it('recognises every declared section and nothing else', () => {
     for (const id of ASTRAL_SECTION_ORDER) expect(isKnownAstralSection(id)).toBe(true);
     expect(isKnownAstralSection('pricing')).toBe(false);
+  });
+});
+
+/**
+ * The downloads section renders whatever a service publishes under its download
+ * type, so these are written against counts the landing site does not have.
+ * Five is one example of the shape, not the contract.
+ */
+describe('the downloads grid lays out a set of peers', () => {
+  const dl = (id: string, platform?: string): UadpObject =>
+    obj('uadp:download', id, { section: 'downloads' }, platform ? { platform } : undefined);
+
+  it('takes a column back for every width band', () => {
+    expect(downloadGridColumns(1212, 5)).toBe(3);
+    expect(downloadGridColumns(DOWNLOAD_GRID.threeColMinPx, 5)).toBe(3);
+    expect(downloadGridColumns(DOWNLOAD_GRID.threeColMinPx - 1, 5)).toBe(2);
+    expect(downloadGridColumns(DOWNLOAD_GRID.twoColMinPx, 5)).toBe(2);
+    expect(downloadGridColumns(DOWNLOAD_GRID.twoColMinPx - 1, 5)).toBe(1);
+    // 320px phone panel, minus the panel's own inset.
+    expect(downloadGridColumns(302, 5)).toBe(1);
+  });
+
+  it('never opens more columns than there are cards to fill them', () => {
+    // A lone download in a third of a maximised panel is the row layout's
+    // mistake again: a name at one end, its button a long way from it.
+    expect(downloadGridColumns(1212, 1)).toBe(1);
+    expect(downloadGridColumns(1212, 2)).toBe(2);
+    expect(downloadGridColumns(1212, 9)).toBe(3);
+    expect(downloadGridColumns(1212, 0)).toBe(1);
+  });
+
+  it('caps a short set at the width the card was designed for', () => {
+    expect(downloadGridMaxWidthPx(1)).toBe(DOWNLOAD_GRID.cardMaxPx);
+    // Three columns is wider than any panel we draw into, so at a full set the
+    // cap is inert and the cards take the panel.
+    expect(downloadGridMaxWidthPx(3)).toBeGreaterThan(1212);
+  });
+
+  it('never lets a card fall below the width its content needs', () => {
+    for (const w of [302, 560, 700, 840, 1000, 1212]) {
+      const cols = downloadGridColumns(w, 9);
+      const card = (w - (cols - 1) * DOWNLOAD_GRID.gapPx) / cols;
+      expect(card).toBeGreaterThanOrEqual(DOWNLOAD_GRID.cardMinPx);
+    }
+  });
+
+  it('puts the reader’s own builds first and leaves the rest in the service’s order', () => {
+    const items = [dl('mac_arm', 'macos'), dl('win', 'windows'), dl('mac_intel', 'macos'), dl('deb', 'linux')];
+    expect(orderDownloads(items, 'windows').map((i) => i.id)).toEqual(['win', 'mac_arm', 'mac_intel', 'deb']);
+    // Two matches is the normal case on macOS, not an error: the UA names an OS
+    // and never a chip, so both builds genuinely match and both are hoisted.
+    expect(orderDownloads(items, 'macos').map((i) => i.id)).toEqual(['mac_arm', 'mac_intel', 'win', 'deb']);
+  });
+
+  it('changes nothing when the platform is unknown or matches none of them', () => {
+    const items = [dl('mac_arm', 'macos'), dl('win', 'windows')];
+    expect(orderDownloads(items, null).map((i) => i.id)).toEqual(['mac_arm', 'win']);
+    expect(orderDownloads(items, 'android').map((i) => i.id)).toEqual(['mac_arm', 'win']);
+    expect(isDownloadForPlatform(dl('x'), 'macos')).toBe(false);
+    expect(isDownloadForPlatform(dl('mac_arm', 'macos'), null)).toBe(false);
+  });
+
+  it('keeps the download button on the 44px touch floor', () => {
+    // It carries a min-height of its own for the pointer case, and a class
+    // selector outranks the element selector the floor is written with — which
+    // is exactly how it came out 34px tall on a phone the first time. The
+    // coarse block has to name it.
+    const coarse = ASTRAL_VIEW_CSS.slice(ASTRAL_VIEW_CSS.indexOf('@media (pointer: coarse)'));
+    const block = coarse.slice(0, coarse.indexOf('\n}'));
+    expect(block).toContain('.uadp-astral-dl-get');
+    expect(block).toMatch(/min-height: 44px/);
+  });
+
+  it('styles a card dispatched on its own as well as one inside the grid', () => {
+    // Both selector forms: inside the grouped view the card is a descendant of
+    // .uadp-astral; dispatched alone it carries both classes on one element.
+    expect(ASTRAL_VIEW_CSS).toContain('.uadp-astral.uadp-astral-dl,');
+    expect(ASTRAL_VIEW_CSS).toContain('.uadp-astral .uadp-astral-dl {');
   });
 });

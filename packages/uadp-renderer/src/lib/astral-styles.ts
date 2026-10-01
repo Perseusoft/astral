@@ -132,32 +132,137 @@ const CSS = `
 }
 .uadp-astral .uadp-astral-btn-icon[data-done='true'] { color: var(--uadp-a-ink); }
 
-/* Download rows. The row for the reader's own OS is tinted with the item's
-   accent; the rest tint on hover.
-   Both selector forms on purpose: a row rendered inside the grouped service
-   view is a descendant of .uadp-astral, and a row dispatched on its own carries
-   both classes on the same element. */
-.uadp-astral.uadp-astral-row,
-.uadp-astral .uadp-astral-row {
+/* --- Downloads -----------------------------------------------------------
+   A service's download options are PEERS. The reader is choosing one of them,
+   not working down a list, and a full-width row each says the opposite: it
+   reads as a sequence, and it strands every item's button a screen's width
+   away from the name it belongs to. So they are cards in a grid — "pick yours"
+   rather than "then this, then this" — and the control sits directly under the
+   thing it downloads.
+
+   The grid is driven from the panel's measured width, not the viewport's, like
+   every other breakpoint in this package: these panels float and resize on
+   their own. The column count is decided in \`AstralSectionsView\`; this only
+   says that the tracks are equal and that cards in a row share a height, which
+   is what lets the buttons line up.
+
+   Both selector forms on each card rule, on purpose: a card rendered inside the
+   grouped service view is a descendant of .uadp-astral, and one dispatched on
+   its own carries both classes on the same element. */
+.uadp-astral .uadp-astral-dl-grid {
+  display: grid;
+  gap: 10px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+/* The card for the reader's own system is tinted with the item's accent; the
+   rest tint on hover. Deliberately a tint and a hairline rather than dimming
+   the others — four builds the reader might legitimately want (an older Mac, a
+   VM, a machine they are downloading FOR) must not read as unavailable. */
+.uadp-astral.uadp-astral-dl,
+.uadp-astral .uadp-astral-dl {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  padding: 10px 11px;
-  border-radius: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: transparent;
   transition: background 150ms ease, border-color 150ms ease;
 }
-.uadp-astral.uadp-astral-row:hover,
-.uadp-astral .uadp-astral-row:hover { background: var(--surface-1); }
-.uadp-astral.uadp-astral-row[data-yours='true'],
-.uadp-astral .uadp-astral-row[data-yours='true'] {
+.uadp-astral.uadp-astral-dl:hover,
+.uadp-astral .uadp-astral-dl:hover { background: var(--surface-1); }
+.uadp-astral.uadp-astral-dl[data-yours='true'],
+.uadp-astral .uadp-astral-dl[data-yours='true'] {
   border-color: var(--uadp-a-edge);
   background: var(--uadp-a-soft);
 }
-.uadp-astral.uadp-astral-row[data-yours='true']:hover,
-.uadp-astral .uadp-astral-row[data-yours='true']:hover { background: var(--uadp-a-soft-strong); }
+.uadp-astral.uadp-astral-dl[data-yours='true']:hover,
+.uadp-astral .uadp-astral-dl[data-yours='true']:hover { background: var(--uadp-a-soft-strong); }
+
+/* The identifying half grows, so the button and the command sit on the card's
+   floor and line up across a row whatever each card's detail runs to. */
+.uadp-astral .uadp-astral-dl-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.uadp-astral .uadp-astral-dl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+/* Full width: at this size a right-aligned button is the row's mistake in
+   miniature, and a wide target is a better one on a finger. */
+.uadp-astral .uadp-astral-dl-get {
+  width: 100%;
+  min-height: 34px;
+  justify-content: center;
+}
+
+/* The command is for AFTER the download, so it is one line until asked for.
+   The copy button stays out of the disclosure: someone coming back for the
+   command already knows what it is, and making them open a panel to reach a
+   button they came for is a step for nothing. */
+.uadp-astral .uadp-astral-dl-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+/* The copy button sets this row's height. Floored at the same value when there
+   is no command to copy — a prose hint, like SmartScreen's — so that two cards
+   side by side put their download buttons on the same line whether or not one
+   of them happens to carry a shell command. */
+.uadp-astral .uadp-astral-dl-hint-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  min-width: 0;
+}
+.uadp-astral .uadp-astral-dl-disclose {
+  font: inherit;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.uadp-astral .uadp-astral-dl-disclose:hover { color: var(--uadp-a-ink); }
+.uadp-astral .uadp-astral-dl-chevron { transition: transform 150ms ease; }
+.uadp-astral .uadp-astral-dl-disclose[aria-expanded='true'] .uadp-astral-dl-chevron {
+  transform: rotate(180deg);
+}
+
+/* --- Touch ---------------------------------------------------------------
+   A finger is 44px wide. The themed region sets this floor too, and this one
+   is for a download dispatched outside one. */
+@media (pointer: coarse) {
+  .uadp-astral button,
+  .uadp-astral [role='button'],
+  /* Named explicitly because it carries a min-height of its own, and a class
+     selector would otherwise outrank the floor it is supposed to obey. */
+  .uadp-astral .uadp-astral-dl-get {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 
 /* One authored moment: the flow rail draws itself, once, on arrival. */
 @keyframes uadp-astral-rail-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
@@ -189,6 +294,16 @@ const CSS = `
   }
 }
 `;
+
+/**
+ * The sheet itself, for tests.
+ *
+ * Exported because a couple of things in here are rules rather than taste — the
+ * 44px touch floor most of all, which a class selector elsewhere in the same
+ * sheet can silently outrank — and a stylesheet nothing can read is a
+ * stylesheet nothing can hold to them.
+ */
+export const ASTRAL_VIEW_CSS = CSS;
 
 /**
  * The app's monospace voice (`index.css` sets it for `code`/`pre`).
