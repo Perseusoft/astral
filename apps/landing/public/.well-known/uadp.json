@@ -34,14 +34,14 @@
   },
 
   "navigation": {
-    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Features and Download are sections of the index page (the web's /#features and /#download), the other three are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word.",
+    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Features and Download are sections of the index page (the web's /#features and /#download), the other three are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word. `emphasis` (§22) says which of the five the site draws as its button rather than as a link: Playground is the call to action, set apart on the right of the real bar; the other four say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
     "home": "index",
     "primary": [
       { "node": "index", "section": "features" },
       { "node": "agentic-browser" },
       { "node": "uadp" },
       { "node": "index", "section": "downloads" },
-      { "node": "playground" }
+      { "node": "playground", "emphasis": "call_to_action" }
     ],
     "nodes": [
       {
@@ -442,15 +442,15 @@
   },
 
   "ai_hints": {
-    "hints_version": "1.4.0",
+    "hints_version": "1.5.0",
     "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what it does for banking, email or shopping, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eleven pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
     "language": "en",
     "locale_notes": "Deprecated field kept for v1 readers; `languages` at the top level is the source of truth. All content is English copy from the landing site and is served as English whatever the Accept-Language (there is no other language yet). Reply in the user's language; quote labels, commands, paths and code verbatim. The client, not this service, labels anything it machine-translates.",
 
     "versioning": {
-      "hints_version": "1.4.0",
-      "last_updated": 1790640000,
-      "changelog": "1.4.0: the menu the site actually draws. `navigation.primary` names its five entries in its order, two of them sections of the index page; every node but `use-cases` carries `short_label`, the word the site's menu or footer uses for it, translated in i18n.es where the word changes. Nothing else about the tree moved: thirteen nodes, all reachable. And the brand mark is published as a raster, /logo-icon.png, so the mark proxy, which rightly refuses SVG, can serve it; the website keeps its SVG. 1.3.0: declared what the page has always had and the vocabulary could not say - the brand ramp per scheme (palette.*.ramp), gradient ink on titles and section headings (ink), the ASTRAL wordmark, the square logo mark and its glow-and-rings halo (brand), and the four ambient loops as intent (ambient: mark breathes, halo pulses, wordmark shimmers, connectors flow). Nothing on the page changed; the manifest caught up with it. 1.2.1: darkened the light-scheme accent and accent_secondary, and flipped light accent_ink to white, so the declared palette clears the 4.5:1 text floor in both schemes without the client having to correct it. 1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
+      "hints_version": "1.5.0",
+      "last_updated": 1790812800,
+      "changelog": "1.5.0: the shape of the menu, not only its content. The site's bar draws four plain links and one button, Playground, set apart on the right; `navigation.primary` now says so with `emphasis: call_to_action` on that one entry (§22). The other four carry nothing and are plain by the rule. A client that ignores the field draws the same five entries it drew before; one that honours it draws the bar the site draws. Nothing on the page changed. 1.4.0: the menu the site actually draws. `navigation.primary` names its five entries in its order, two of them sections of the index page; every node but `use-cases` carries `short_label`, the word the site's menu or footer uses for it, translated in i18n.es where the word changes. Nothing else about the tree moved: thirteen nodes, all reachable. And the brand mark is published as a raster, /logo-icon.png, so the mark proxy, which rightly refuses SVG, can serve it; the website keeps its SVG. 1.3.0: declared what the page has always had and the vocabulary could not say - the brand ramp per scheme (palette.*.ramp), gradient ink on titles and section headings (ink), the ASTRAL wordmark, the square logo mark and its glow-and-rings halo (brand), and the four ambient loops as intent (ambient: mark breathes, halo pulses, wordmark shimmers, connectors flow). Nothing on the page changed; the manifest caught up with it. 1.2.1: darkened the light-scheme accent and accent_secondary, and flipped light accent_ink to white, so the declared palette clears the 4.5:1 text floor in both schemes without the client having to correct it. 1.2.0: exposed all eleven pages of the site through `navigation` (one endpoint per node), added links[] on every object and response, declared content language in `languages` (English only) and user-facing Spanish labels in `i18n`; /uadp/v1/search now returns the whole site. 1.1.0: declared visual identity in ai_hints.rendering.theme (palette per scheme, typography, shape, motion). 1.0.0: landing page content as five UADP types with ext.astral extensions."
     },
 
     "rendering": {
@@ -814,9 +814,9 @@
   "security_tier": "standard",
 
   "versioning": {
-    "hints_version": "1.4.0",
-    "last_updated": 1790640000,
-    "changelog": "1.4.0: navigation.primary (the site menu, five entries) and short_label on every node but one, translated in i18n; brand mark published as PNG. 1.3.0: brand ramp, ink treatments, wordmark, mark, halo and ambient motion declared in ai_hints.rendering.theme. 1.2.1: light-scheme accents darkened to clear the text contrast floor unaided. 1.2.0: navigation (eleven pages), links, languages, i18n. 1.1.0: added ai_hints.rendering.theme."
+    "hints_version": "1.5.0",
+    "last_updated": 1790812800,
+    "changelog": "1.5.0: navigation.primary marks Playground as the menu's one call to action (emphasis); the other four entries are plain. 1.4.0: navigation.primary (the site menu, five entries) and short_label on every node but one, translated in i18n; brand mark published as PNG. 1.3.0: brand ramp, ink treatments, wordmark, mark, halo and ambient motion declared in ai_hints.rendering.theme. 1.2.1: light-scheme accents darkened to clear the text contrast floor unaided. 1.2.0: navigation (eleven pages), links, languages, i18n. 1.1.0: added ai_hints.rendering.theme."
   },
 
   "content_stats": {

@@ -307,6 +307,22 @@ describe('Menu — reference manifest (§21)', () => {
     return [...panel.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => ({ href: m[1]!, label: m[2]!.trim() }));
   };
 
+  /**
+   * The SHAPE of the site's menu, read from the desktop bar — the one surface
+   * where the site draws a difference: four anchors are plain text, and one is
+   * drawn as a button (a bordered, rounded box, `rounded-lg border …`). That
+   * border is the site's own way of saying "this is the one we want you to
+   * press", and it is the ground truth `emphasis` is held to (§22.8).
+   */
+  const siteShape = (): { label: string; button: boolean }[] => {
+    const astro = readFileSync(landing('../src/components/Navigation.astro'), 'utf8');
+    const bar = astro.slice(astro.indexOf('<!-- Desktop nav -->'), astro.indexOf('<!-- Mobile hamburger -->'));
+    return [...bar.matchAll(/<a\s+href="[^"]+"\s+class=(?:"([^"]*)"|\{`([^`]*)`\})\s*>\s*([^<]+?)\s*<\/a>/gs)].map((m) => ({
+      label: m[3]!,
+      button: /\bborder\b/.test(m[1] ?? m[2] ?? ''),
+    }));
+  };
+
   it('declares the menu the site actually draws: five entries, the site order, the site words', () => {
     const site = siteMenu();
     expect(site.map((e) => e.label)).toEqual(['Features', 'Why Astral', 'UADP', 'Download', 'Playground']);
@@ -328,6 +344,20 @@ describe('Menu — reference manifest (§21)', () => {
       if (e.section) expect(href.startsWith(`${e.node.canonical === '/' ? '' : e.node.canonical}/#`) || href.startsWith(`${e.node.canonical}#`)).toBe(true);
       else expect(href).toBe(e.node.canonical);
     });
+  });
+
+  it('marks as the call to action the one entry the site draws as a button, and the rest plain (§22)', () => {
+    const shape = siteShape();
+    // The desktop bar and the mobile panel are one menu drawn twice.
+    expect(shape.map((e) => e.label)).toEqual(siteMenu().map((e) => e.label));
+    // The site draws exactly one button, and it is Playground.
+    expect(shape.filter((e) => e.button).map((e) => e.label)).toEqual(['Playground']);
+
+    const menu = primaryMenu(nav());
+    expect(menu.entries.map((e) => e.emphasis)).toEqual(shape.map((e) => (e.button ? 'call_to_action' : 'plain')));
+    // The four plain entries declare nothing: `plain` is the rule's default, and the manifest relies on it.
+    const declared = nav().primary!;
+    expect(declared.filter((p) => p.emphasis !== undefined)).toEqual([{ node: 'playground', emphasis: 'call_to_action' }]);
   });
 
   it('every other node stays in the tree and reachable, and is not primary', () => {
@@ -426,6 +456,39 @@ describe('NavigationSchema — the menu is references into the tree', () => {
   it('a section id is not a node id', () => {
     expect(SectionIdSchema.safeParse('features').success).toBe(true);
     expect(SectionIdSchema.safeParse('use-cases/banking').success).toBe(false);
+  });
+
+  // The call to action (§22): a role, singular, and one press to one place.
+  it('accepts one call to action — on a node entry, or on a section entry — and an explicit plain', () => {
+    expect(withPrimary([{ node: 'a', emphasis: 'plain' }, { node: 'b', emphasis: 'call_to_action' }]).success).toBe(true);
+    expect(withPrimary([{ node: 'b' }, { node: 'home', section: 'downloads', emphasis: 'call_to_action' }]).success).toBe(true);
+    expect(withPrimary([{ node: 'a' }, { node: 'b' }]).success).toBe(true);
+  });
+  it('refuses two calls to action: a menu with two has not chosen, and the client will not choose for it', () => {
+    const r = withPrimary([{ node: 'a', emphasis: 'call_to_action' }, { node: 'b', emphasis: 'call_to_action' }]);
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.success ? null : r.error.issues)).toContain('at most one call to action; a already is');
+    // Two sections of one node are two places, and still only one may be the call to action.
+    expect(
+      withPrimary([
+        { node: 'home', section: 'features', emphasis: 'call_to_action' },
+        { node: 'home', section: 'downloads', emphasis: 'call_to_action' },
+      ]).success,
+    ).toBe(false);
+  });
+  it('refuses a call to action on a structural node: a heading over several places is not a place', () => {
+    const r = withPrimary([{ node: 'group', emphasis: 'call_to_action' }]);
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.success ? null : r.error.issues)).toContain('must lead somewhere');
+    // As a plain entry the same node is fine — that is how a menu says "Use cases ▾".
+    expect(withPrimary([{ node: 'group' }]).success).toBe(true);
+  });
+  it('refuses anything but the two words: no weight, no rank, no treatment, no boolean', () => {
+    for (const bad of ['primary', 'strong', 'button', 'outlined', 'cta', 1, true, '']) {
+      expect(PrimaryEntrySchema.safeParse({ node: 'a', emphasis: bad }).success, String(bad)).toBe(false);
+    }
+    expect(PrimaryEntrySchema.safeParse({ node: 'a', priority: 1 }).success).toBe(false);
+    expect(PrimaryEntrySchema.safeParse({ node: 'a', current: true }).success).toBe(false);
   });
   it('caps short_label at the floor, on the node and in the overlay alike', () => {
     const max = NAVIGATION_FLOOR.short_label_chars_max;

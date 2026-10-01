@@ -14,7 +14,9 @@ import { LangTagSchema, LANGUAGE_FLOOR } from './language';
 // The map also carries the publisher's MENU (§21): which few of its nodes are
 // primary, in what order, and what each is called where a title will not fit.
 // The menu is a list of references into the tree, never a second tree, so the
-// two cannot disagree about what exists or what it is named.
+// two cannot disagree about what exists or what it is named. One entry of it
+// may be the publisher's CALL TO ACTION (§22): the thing the menu most wants
+// pressed, named as a role and never as a treatment, and at most one of them.
 // Every object is `.strict()`; `$comment` is the one tolerated extra.
 // ---------------------------------------------------------------------------
 
@@ -238,16 +240,41 @@ export const NavigationNodeSchema = closed({
 export type NavigationNode = z.infer<typeof NavigationNodeSchema>;
 
 /**
+ * What an entry is FOR in the menu (§22). Two values, and the second is
+ * singular by its own definition:
+ *   - `plain`           a destination. The default: what an entry is when it says nothing
+ *   - `call_to_action`  the one entry the publisher most wants pressed — "Try it",
+ *                       "Get the app", "Playground". At most one per menu, which
+ *                       `NavigationSchema` enforces; a menu with two has not chosen
+ *
+ * This names a role the menu has, not a treatment. Whether the role is drawn
+ * as a button, a detached chip, bolder type or a sentence read with a different
+ * stress is the client's business. There is deliberately no third value and no
+ * number: a `weight` or a `rank` is a sort order competing with the list's, and
+ * a client handed two publishers' 3 and 7 can do nothing with them that it
+ * cannot do with one word.
+ */
+export const MenuEmphasisSchema = z.enum(['plain', 'call_to_action']);
+
+export type MenuEmphasis = z.infer<typeof MenuEmphasisSchema>;
+
+/**
  * One entry of the publisher's menu: a node, or one named section of a node —
  * the web's `/#features`. It carries NO label of its own: what it is called is
  * the node's `short_label` (else `label`) or the section's `label`, resolved
  * by `primaryMenu`. A menu that could name things differently from the map
  * would be a second source of truth, and the one a publisher could shape.
+ *
+ * The one thing it may say about itself is its `emphasis` (§22): a fact about
+ * the publisher's own menu — which entry is the call to action — not about the
+ * place it points at, which is why it lives here and not on the node.
  */
 export const PrimaryEntrySchema = closed({
   node: NodeIdSchema,
   /** A section of `node` (one of its `sections[].id`). The entry then means "this node, focused here". */
   section: SectionIdSchema.optional(),
+  /** The entry's role in the menu (§22). Absent = `plain`. At most one `call_to_action` per menu. */
+  emphasis: MenuEmphasisSchema.optional(),
 });
 
 export type PrimaryEntry = z.infer<typeof PrimaryEntrySchema>;
@@ -330,6 +357,7 @@ export const NavigationSchema = closed({
   // or resolves twice, is a disagreement between menu and map, and the schema
   // is where that is made impossible rather than left for each client to guess.
   const seenPrimary = new Set<string>();
+  let callToAction: string | undefined;
   (nav.primary ?? []).forEach((p, i) => {
     const target = byId.get(p.node);
     if (!target) {
@@ -345,6 +373,27 @@ export const NavigationSchema = closed({
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['primary', i], message: `duplicate primary entry ${key}` });
     }
     seenPrimary.add(key);
+
+    // A call to action is singular by definition — a menu with two has not
+    // chosen, and a client cannot choose for it (§22.3) — and it is one press
+    // to one place: a structural node is a heading over several, not a place.
+    if (p.emphasis !== 'call_to_action') return;
+    if (callToAction !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['primary', i, 'emphasis'],
+        message: `a menu has at most one call to action; ${callToAction} already is`,
+      });
+      return;
+    }
+    callToAction = key;
+    if (!target.endpoint) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['primary', i, 'emphasis'],
+        message: `a call to action must lead somewhere; ${p.node} has no endpoint`,
+      });
+    }
   });
 });
 
@@ -411,12 +460,18 @@ export function nodeShortLabel(
   return translated?.short_label ?? node.short_label ?? translated?.label ?? node.label;
 }
 
-/** One resolved menu entry: the node, the section when the entry names one, and what it is called. */
+/** One resolved menu entry: the node, the section when the entry names one, what it is called, and its role. */
 export interface MenuEntry {
   node: NavigationNode;
   section?: SectionRef;
   /** `nodeShortLabel` for a node entry; the section's label (translated when it is) for a section entry. */
   label: string;
+  /**
+   * The entry's role (§22), with the default already applied: `plain` unless
+   * the publisher declared the call to action, and always `plain` in a derived
+   * menu. Never undefined, so no consumer has to remember what absence means.
+   */
+  emphasis: MenuEmphasis;
 }
 
 export interface PrimaryMenu {
@@ -437,6 +492,7 @@ export interface PrimaryMenu {
  *
  * Every entry of a declared `primary` resolves, because `NavigationSchema`
  * refused the block otherwise; the lookups here cannot miss on parsed input.
+ * For the same reason at most one entry comes back as the `call_to_action`.
  */
 export function primaryMenu(nav: Navigation, translations?: Record<string, NodeTranslation> | null): PrimaryMenu {
   const byId = new Map(nav.nodes.map((n) => [n.id, n] as const));
@@ -444,10 +500,11 @@ export function primaryMenu(nav: Navigation, translations?: Record<string, NodeT
     const node = byId.get(p.node);
     if (!node) return null;
     const translated = translations?.[node.id];
-    if (p.section === undefined) return { node, label: nodeShortLabel(node, translated) };
+    const emphasis: MenuEmphasis = p.emphasis ?? 'plain';
+    if (p.section === undefined) return { node, label: nodeShortLabel(node, translated), emphasis };
     const section = (node.sections ?? []).find((s) => s.id === p.section);
     if (!section) return null;
-    return { node, section, label: translated?.sections?.[section.id] ?? section.label };
+    return { node, section, label: translated?.sections?.[section.id] ?? section.label, emphasis };
   };
 
   if (nav.primary !== undefined) {
@@ -459,9 +516,13 @@ export function primaryMenu(nav: Navigation, translations?: Record<string, NodeT
     return { entries, declared: true };
   }
 
+  // A derived menu has no call to action: the tree does not say which child
+  // of home the publisher most wants pressed, and guessing one would be the
+  // client inventing the publisher's intent (§22.4).
   const entries = nodeChildren(nav, nav.home).map((node) => ({
     node,
     label: nodeShortLabel(node, translations?.[node.id]),
+    emphasis: 'plain' as const,
   }));
   return { entries, declared: false };
 }
