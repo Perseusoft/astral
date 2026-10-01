@@ -228,7 +228,13 @@ export default {
 
   // ── Canvas ────────────────────────────────────────────────────────────
   'canvas.hello': 'Hello.',
+  // Two subtitles, one per state of TALK_MODE_ENABLED (lib/features.ts).
+  // The first one points at the mic button, so it may only be shown when
+  // that button is on screen; `.typed` is the wording for a release that
+  // withholds the conversational loop. Both are kept translated so turning
+  // the loop back on is one constant and not a trip through the dictionaries.
   'canvas.subtitle': 'Tell me what you want to see or activate the microphone.',
+  'canvas.subtitle.typed': 'Tell me what you want to see.',
 
   // ── Floating Panel ────────────────────────────────────────────────────
   'panel.balance': 'Total balance',

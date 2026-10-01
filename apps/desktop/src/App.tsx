@@ -55,7 +55,9 @@ const App: Component = () => {
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {
-    // Talk mode: speak the agent's replies aloud when enabled.
+    // Talk mode: speak the agent's replies aloud when enabled. A no-op while
+    // the loop is withheld (TALK_MODE_ENABLED in lib/features.ts) — the call
+    // stays so the wiring is here, and intact, when it is turned back on.
     initVoiceBridge();
 
     // Restore chat
