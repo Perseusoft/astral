@@ -188,6 +188,35 @@ describe("saying nothing", () => {
     expect(readLanguages(refused).languages.content).toEqual(["en"]);
   });
 
+  it("reads past a key or a word this build has never seen, and both halves agree", () => {
+    // §23: a manifest written against a newer vocabulary costs the gateway the
+    // key it added, not the service's languages. The regression this prevents
+    // is quiet and total — the gateway would have fallen to §19.11, asked every
+    // service for English only, and marked every Spanish page unavailable,
+    // because one key it had never heard of was sitting next to `default`.
+    const newer = {
+      languages: {
+        default: "es",
+        content: ["es", "en"],
+        negotiation: "accept_language",
+        zz_from_a_later_spec: { url: "https://evil.example/x" },
+      },
+    };
+    expect(manifestContentLanguages(newer)).toEqual(["es", "en"]);
+    expect(readLanguages(newer).declared).toBe(true);
+    expect(readLanguages(newer).languages.content).toEqual(["es", "en"]);
+    expect(JSON.stringify(readLanguages(newer).languages)).not.toContain("evil.example");
+
+    // A word a later spec added to a closed list, on a REQUIRED field, is the
+    // other half of §23.7 and is honestly fatal: there is no reading of a
+    // negotiation mechanism this build does not have.
+    const unknownWord = {
+      languages: { default: "es", content: ["es", "en"], negotiation: "zz_not_in_any_list" },
+    };
+    expect(manifestContentLanguages(unknownWord)).toBeUndefined();
+    expect(readLanguages(unknownWord).declared).toBe(false);
+  });
+
   it("refuses a list longer than any client is required to read", () => {
     // §19's ceiling is 32. Over it the block does not parse, and a block that
     // does not parse is not forwarded — the same rule, not a special case.

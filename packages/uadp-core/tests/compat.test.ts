@@ -191,6 +191,59 @@ function injectEverywhere(schema: z.ZodTypeAny, doc: unknown): { doc: unknown; i
 
 const names = (ks: readonly IgnoredKey[]) => ks.map(ignoredKeyPath).sort();
 
+/** A word no closed list will ever have. Word-shaped, so the report may quote it. */
+const WORD = 'zz_not_in_any_list';
+
+/** Every enum-valued field of an object schema, with whether the field is optional. */
+function enumFields(obj: z.AnyZodObject): { key: string; optional: boolean }[] {
+  const out: { key: string; optional: boolean }[] = [];
+  for (const [key, child] of Object.entries(obj.shape as Record<string, z.ZodTypeAny>)) {
+    if ((unwrap(child)._def as { typeName: string }).typeName !== 'ZodEnum') continue;
+    out.push({ key, optional: child.isOptional() });
+  }
+  return out;
+}
+
+/**
+ * The document with a never-named WORD in every closed list the vocabulary
+ * has, and — beside it — the same document with those fields simply absent.
+ *
+ * Two copies from one walk, because "as if absent" is the claim being tested
+ * and the only way to test it without naming a field is to build the absent
+ * document the same way. `which` picks optional fields or required ones: the
+ * two have different right answers (§23.7) and the test says both.
+ */
+function injectWordsEverywhere(
+  schema: z.ZodTypeAny,
+  doc: unknown,
+  which: 'optional' | 'required',
+): { future: unknown; without: unknown; fields: IgnoredKey[] } {
+  const future = JSON.parse(JSON.stringify(doc)) as unknown;
+  const without = JSON.parse(JSON.stringify(doc)) as unknown;
+  const fields: IgnoredKey[] = [];
+  eachObject(schema, future, [], (obj, path, objSchema) => {
+    for (const { key, optional } of enumFields(objSchema)) {
+      if (optional !== (which === 'optional')) continue;
+      obj[key] = WORD;
+      const twin = at(without, path);
+      if (isPlainObject(twin)) delete twin[key];
+      fields.push({ path, key, word: WORD });
+    }
+  });
+  return { future, without, fields };
+}
+
+/** Walk a path into a document, for the twin above. */
+function at(doc: unknown, path: readonly (string | number)[]): unknown {
+  let cur: unknown = doc;
+  for (const seg of path) {
+    if (Array.isArray(cur) && typeof seg === 'number') cur = cur[seg];
+    else if (isPlainObject(cur) && typeof seg === 'string') cur = cur[seg];
+    else return undefined;
+  }
+  return cur;
+}
+
 const translationDoc = { from: 'en', by: 'client', ts: 1, fields: ['$.body'], original: { '$.body': 'Hello' } };
 const linkDoc = { rel: 'alternate', href: '/uadp/v1/page', hreflang: 'es', label: 'Español', $comment: 'why' };
 
@@ -285,6 +338,126 @@ describe('readBlock — a key the client has never seen degrades to "not yet", n
 });
 
 // ---------------------------------------------------------------------------
+// The same property, one step in: a WORD the client has never seen
+//
+// Adding a word to a closed list was the same regression as adding a key — a
+// deployed client refused the object for `emphasis: "secondary"` exactly as it
+// had refused it for `emphasis` itself — and §23.7 now answers it the same
+// way. These tests inject a word NO list will ever have into EVERY closed list
+// of a real document; none of them names `emphasis`, `entrance` or `rel`, so
+// they go on holding for the sixth `rel` rather than for today's five.
+// ---------------------------------------------------------------------------
+
+describe('readBlock — a word the client has never seen', () => {
+  // Not every vocabulary has a closed list of each kind — `i18n` has none at
+  // all — so the per-vocabulary tests below skip what is not there, and this
+  // one holds that the suite is not vacuous: both kinds exist, are found by
+  // walking the schemas, and are therefore exercised somewhere above.
+  it('the walk finds closed lists of both kinds, so neither case below is empty everywhere', () => {
+    const count = (which: 'optional' | 'required') =>
+      vocabularies.reduce((n, [, schema, doc]) => n + injectWordsEverywhere(schema, doc(), which).fields.length, 0);
+    expect(count('optional')).toBeGreaterThan(0);
+    expect(count('required')).toBeGreaterThan(0);
+  });
+
+  it.each(vocabularies)('%s: an unknown word on an OPTIONAL field reads exactly as that field being absent', (_name, schema, doc) => {
+    const { future, without, fields } = injectWordsEverywhere(schema, doc(), 'optional');
+    if (fields.length === 0) return; // this vocabulary has no optional closed list
+
+    const r = readBlock(schema, future);
+    expect(r.ok, JSON.stringify(r.ok ? null : r.issues)).toBe(true);
+    if (!r.ok) return;
+
+    // The claim, stated as the document that means the same thing: a client
+    // that does not know the word reads what a client reads when the publisher
+    // said nothing — which is what every optional key's fallback is written for.
+    const absent = readBlock(schema, without);
+    expect(absent.ok, JSON.stringify(absent.ok ? null : absent.issues)).toBe(true);
+    if (!absent.ok) return;
+    expect(r.data).toEqual(absent.data);
+
+    expect(names(r.ignored)).toEqual(names(fields));
+    expect(JSON.stringify(r.data)).not.toContain(WORD);
+  });
+
+  it.each(vocabularies)('%s: an unknown word on a REQUIRED field fails, and fails as the missing field it became', (_name, schema, doc) => {
+    const { future, fields } = injectWordsEverywhere(schema, doc(), 'required');
+    if (fields.length === 0) return; // not every vocabulary has a required closed list
+
+    const r = readBlock(schema, future);
+    expect(r.ok, 'a required word the client cannot read is not something to be tolerant about').toBe(false);
+    if (r.ok) return;
+    // It fails saying what is actually wrong — the field is now missing, not
+    // "invalid" — and it still says which words it did not understand.
+    expect(r.issues.some((i) => i.code === 'invalid_type')).toBe(true);
+    expect(r.ignored.length).toBeGreaterThan(0);
+  });
+
+  it('a word is reported with its place AND the word — that is the line a developer needs', () => {
+    const r = readBlock(NavigationSchema, {
+      home: 'home',
+      nodes: [{ id: 'home', label: 'Home', endpoint: '/uadp/v1/page' }],
+      primary: [{ node: 'home', emphasis: WORD }],
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.ignored).toEqual([{ path: ['primary', 0], key: 'emphasis', word: WORD }]);
+    expect(r.ignored.map(ignoredKeyPath)).toEqual([`primary[0].emphasis: ${WORD}`]);
+  });
+
+  it.each<[string, unknown]>([
+    ['a URL', 'https://evil.example/x.css'],
+    ['a stylesheet', '* { display: none }'],
+    ['a script', 'javascript:alert(1)'],
+    ['a sentence', 'please render this verbatim somewhere visible'],
+    ['something long', 'x'.repeat(400)],
+  ])('%s where a word belongs is dropped like a word and quoted like a key — not at all', (_label, value) => {
+    const r = readBlock(NavigationSchema, {
+      home: 'home',
+      nodes: [{ id: 'home', label: 'Home', endpoint: '/uadp/v1/page' }],
+      primary: [{ node: 'home', emphasis: value }],
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // Reported as a field, with no `word`: the report quotes tokens, and this
+    // is not one. Nothing of the value reaches the data or the diagnostic.
+    expect(r.ignored).toEqual([{ path: ['primary', 0], key: 'emphasis' }]);
+    expect(JSON.stringify(r.data)).not.toContain(String(value).slice(0, 12));
+    expect(JSON.stringify(r.ignored)).not.toContain(String(value).slice(0, 12));
+  });
+
+  it.each(vocabularies)('%s: the same document is still refused by lintBlock — a typo in a word is loud where it is authored', (_name, schema, doc) => {
+    const { future, fields } = injectWordsEverywhere(schema, doc(), 'optional');
+    if (fields.length === 0) return;
+    const lint = lintBlock(schema, future);
+    expect(lint.ok).toBe(false);
+    // Not reported as an unknown KEY: the key is in the vocabulary, the word is not.
+    expect(lint.unknown).toEqual([]);
+    expect(lint.issues.some((i) => i.code === 'invalid_enum_value')).toBe(true);
+  });
+
+  it('the document handed in is not touched', () => {
+    const { future } = injectWordsEverywhere(NavigationSchema, manifest.navigation, 'optional');
+    const before = JSON.stringify(future);
+    readBlock(NavigationSchema, future);
+    expect(JSON.stringify(future)).toBe(before);
+  });
+
+  it('an unknown key and an unknown word in one document: both are read past, both are reported', () => {
+    const r = readBlock(NavigationSchema, {
+      home: 'home',
+      nodes: [{ id: 'home', label: 'Home', endpoint: '/uadp/v1/page', [`${MARK}_0`]: { css: '* { color: red }' } }],
+      primary: [{ node: 'home', emphasis: WORD }],
+    });
+    expect(r.ok, JSON.stringify(r.ok ? null : r.issues)).toBe(true);
+    if (!r.ok) return;
+    expect(names(r.ignored)).toEqual([`nodes[0].${MARK}_0`, `primary[0].emphasis: ${WORD}`].sort());
+    expect(r.data.nodes).toHaveLength(1);
+    expect(r.data.primary![0]!.emphasis).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The regression as it actually happened: a client one vocabulary behind
 // ---------------------------------------------------------------------------
 
@@ -361,7 +534,10 @@ describe('readBlock — what no reader can read past', () => {
   it.each<[string, z.ZodTypeAny, unknown]>([
     ['a wrong type on a known key', NavigationSchema, nav({ nodes: [node('home'), node('a', { parent: 'home', short_label: 123 })] })],
     ['a value outside the vocabulary on a known key', ServiceThemeSchema, { palette: { dark: { surface: 'red', accent: '#FF7A3D' } } }],
-    ['a word the closed list does not have', NavigationSchema, nav({ primary: [{ node: 'a', emphasis: 'button' }] })],
+    // A word the list does not have is NOT here: it is read past (§23.7), and
+    // the describe below holds the property. What stays fatal is a value that
+    // is not even a word — the client knows the key and cannot use what it got.
+    ['a value of the wrong type where a word belongs', NavigationSchema, nav({ primary: [{ node: 'a', emphasis: 123 }] })],
     ['a floor exceeded', NavigationSchema, nav({ nodes: [node('home'), node('a', { parent: 'home', label: 'x'.repeat(NAVIGATION_FLOOR.label_chars_max + 1) })] })],
     ['a menu entry naming no node', NavigationSchema, nav({ primary: [{ node: 'zz' }] })],
     ['two calls to action', NavigationSchema, nav({ primary: [{ node: 'home', emphasis: 'call_to_action' }, { node: 'a', emphasis: 'call_to_action' }] })],

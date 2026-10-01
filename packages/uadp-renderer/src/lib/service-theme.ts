@@ -39,7 +39,9 @@
 import {
   ServiceThemeSchema,
   THEME_FLOOR,
+  ignoredKeyPath,
   rampSamples,
+  readBlock,
   stepRamp,
   type Ambient,
   type Brand,
@@ -346,6 +348,17 @@ export interface ServiceThemeReport {
   markSource: 'proxy' | 'monogram' | null;
   /** True when every ambient role was pinned to its rest frame. */
   ambientSuppressed: boolean;
+  /**
+   * What this client did not read in the theme block, and therefore left out
+   * of the vars (§23.5): `palette.dark.css`, `motion.entrance: blur`.
+   *
+   * Spelled as paths because that is how a developer looks for them in the
+   * manifest. A fact about this build's vocabulary, never about the service:
+   * a newer spec's field and a publisher's typo are indistinguishable from
+   * here, only lint can tell them apart, and the theme on screen is the
+   * documented rendering of what was left — not a degraded one.
+   */
+  ignored: string[];
 }
 
 export type SurfaceRefusal = 'no_theme' | 'no_attribution' | 'not_declared' | 'level_off';
@@ -495,6 +508,7 @@ function neutral(
       identityRefusedBecause: 'no_theme',
       markSource: null,
       ambientSuppressed: false,
+      ignored: [],
       ...report,
     },
   };
@@ -523,7 +537,15 @@ function neutralIdentityAttrs(): Record<string, string> {
  * Resolve a raw `ai_hints.rendering.theme` into scoped CSS custom properties.
  *
  * `raw` is deliberately `unknown`: this is the trust boundary, and the first
- * thing that happens to it is `safeParse`. Never throws.
+ * thing that happens to it is `readBlock`. Never throws.
+ *
+ * `readBlock`, not the schema directly (§23.1): a manifest may have been
+ * written against a newer vocabulary than this build knows, and a theme is the
+ * block where that cost the most — one unrecognised key and the service lost
+ * its whole surface, its type and its motion to Astral's neutral. Now it loses
+ * that key, or that word, and keeps the theme. What the vocabulary DOES name
+ * and the publisher got wrong is still fatal, and still takes the block with
+ * it: half a vocabulary is how an escape hatch gets in.
  */
 export function resolveServiceTheme(
   raw: unknown,
@@ -535,11 +557,14 @@ export function resolveServiceTheme(
 
   if (raw === undefined || raw === null) return neutral({}, chromeBg);
 
-  const parsed = ServiceThemeSchema.safeParse(raw);
-  if (!parsed.success) {
+  const parsed = readBlock(ServiceThemeSchema, raw);
+  const ignored = parsed.ignored.map(ignoredKeyPath);
+  if (!parsed.ok) {
     // A theme that does not validate is not partially applied. Half a
-    // vocabulary is how an escape hatch gets in.
-    return neutral({ valid: false }, chromeBg);
+    // vocabulary is how an escape hatch gets in. What was read past on the way
+    // is still reported: a log that named only the fatal issue would send a
+    // publisher chasing the wrong one of the two things in their document.
+    return neutral({ valid: false, ignored }, chromeBg);
   }
   const theme: ServiceTheme = parsed.data;
 
@@ -712,6 +737,7 @@ export function resolveServiceTheme(
       identityRefusedBecause: identity.refusedBecause,
       markSource: identity.markSource,
       ambientSuppressed: identity.ambientSuppressed,
+      ignored,
     },
   };
 }
