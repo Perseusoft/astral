@@ -226,6 +226,7 @@ export default {
   // deja fuera el modo conversacional.
   'canvas.subtitle': 'Dime qué quieres ver o activa el micrófono.',
   'canvas.subtitle.typed': 'Dime qué quieres ver.',
+  'canvas.subtitle.ready': 'Astral está listo. Pide lo que quieras, o activa el modo demo en Ajustes para ver cuentas de ejemplo.',
 
   // ── Panel flotante ────────────────────────────────────────────────────
   'panel.balance': 'Saldo total',
@@ -371,6 +372,80 @@ export default {
   'welcome.next': 'Siguiente',
   'welcome.start': 'Empezar',
   'welcome.help_tooltip': 'Ayuda y guía',
+  'welcome.tour': 'Hacer el recorrido',
+  'welcome.tour_tip': 'Un recorrido guiado por la aplicación, control por control',
+  'welcome.offline_notice':
+    'Astral no ha podido conectar con astral.perseusoft.tech, así que no ha podido abrir su propia página para mostrártela. Todo lo demás funciona: esto solo significa que el lienzo que hay detrás de este diálogo está vacío.',
+  'welcome.offline_retry': 'Reintentar',
+  'welcome.offline_retry_tip': 'Volver a pedir a astral.perseusoft.tech su página de inicio',
+
+  // ── Recorrido guiado ──────────────────────────────────
+  // Un paso por cada superficie que la aplicación tiene de verdad. Los textos
+  // dicen qué hace cada control y qué cuesta, nunca «haz clic aquí». Que no
+  // pasen de unos 240 caracteres: el globo mide 360px y tiene que caber en una
+  // ventana de 320px.
+  'tour.progress': 'Paso {n} de {total}',
+  'tour.next': 'Siguiente',
+  'tour.next_tip': 'Ir a la siguiente parte de la aplicación',
+  'tour.back': 'Atrás',
+  'tour.back_tip': 'Volver al paso anterior',
+  'tour.done': 'Listo',
+  'tour.done_tip': 'Terminar el recorrido',
+  'tour.skip': 'Saltar',
+  'tour.skip_tip': 'Salir del recorrido. Puedes volver a empezarlo desde la pantalla de bienvenida.',
+  'tour.close': 'Cerrar el recorrido',
+  'tour.demo_tip': 'Astral lo hace ahora, de verdad: nada de esto es una simulación',
+
+  'tour.panel.title': 'Un sitio web, llegando como datos',
+  'tour.panel.body':
+    'Esto es astral.perseusoft.tech. Astral no ha cargado su HTML: ha leído el manifiesto UADP del sitio, ha pedido la página que el propio sitio llama inicio y ha dibujado la respuesta. La cabecera dice de quién son los datos, y los colores son los que ese editor declaró.',
+  'tour.panel_chrome.title': 'Qué puedes hacer con un panel',
+  'tour.panel_chrome.body':
+    'Arrástralo por esta barra, cambia su tamaño desde la esquina, filtra lo que contiene, pide al servicio una copia nueva o abre el inspector para leer el UADP tal y como llegó. Al cerrarlo pasa al espacio de trabajo, no se destruye.',
+  'tour.ask.title': 'Pide lo que quieras',
+  'tour.ask.body':
+    'Escríbelo con tus palabras. No hay dirección que elegir ni sitio que escoger antes: el agente decide qué servicios pueden responder y les pide los datos. La chispa de la izquierda tiene ejemplos.',
+  'tour.ask.demo': 'Pregúntalo por mí',
+  'tour.ask.demo_query': '¿Qué es Astral y cómo funciona?',
+  'tour.mode.title': 'UADP o la web abierta',
+  'tour.mode.body':
+    'En UADP, Astral pregunta a servicios que hablan el protocolo y recibe datos estructurados. En Web, busca páginas normales y las lee por ti. El botón de enviar toma el color del modo activo.',
+  'tour.model.title': 'Qué modelo responde',
+  'tour.model.body':
+    'Automático elige un proveedor que esté disponible. Abre esto para elegirlo tú, o añade tu propia clave en Ajustes: las claves se guardan en el llavero de tu dispositivo y nunca llegan a nuestros servidores.',
+  'tour.voice.title': 'Habla en vez de escribir',
+  'tour.voice.body':
+    'Pulsa el micrófono y habla. Astral te escucha, responde en voz alta y sigue escuchando hasta que lo desactives.',
+  'tour.url.title': 'Una dirección de verdad también funciona',
+  'tour.url.body':
+    'Astral también es un navegador. Escribe aquí una URL —⌘L desde cualquier sitio— y la página se abre en su propio panel. Después, un artículo puede releerse en modo agéntico, que lo convierte en datos estructurados como todo lo demás.',
+  'tour.url.demo': 'Abrir la barra de direcciones',
+  'tour.chat.title': 'La conversación',
+  'tour.chat.body':
+    'Cada pregunta y cada respuesta quedan aquí, con los pasos que dio el agente y lo que costó el turno en tokens. Si lo ocultas se convierte en una burbuja que puedes recuperar cuando quieras.',
+  'tour.workspace.title': 'Tu espacio de trabajo',
+  'tour.workspace.body':
+    'Aquí vive todo lo que has abierto: los paneles que cerraste, tus notas, tus tareas y lo que hayas copiado de un panel. Cerrar un panel no lo pierde nunca.',
+  'tour.workspace.demo': 'Abrir el espacio de trabajo',
+  'tour.cart.title': 'Un carrito para todas las tiendas',
+  'tour.cart.body':
+    'Pide a Astral que busque algo y lo añada, y aparece aquí: venga del servicio que venga, en una sola lista en lugar de una pestaña por tienda.',
+  'tour.cart.demo': 'Abrir el carrito',
+  'tour.notifications.title': 'Notificaciones',
+  'tour.notifications.body':
+    'Envíos, pagos, mensajes y avisos de los servicios que conectes, reunidos en un solo sitio. Si abres uno, se abre completo aquí mismo.',
+  'tour.notifications.demo': 'Abrir las notificaciones',
+  'tour.theme.title': 'Claro u oscuro',
+  'tour.theme.body':
+    'Una pulsación cambia toda la aplicación. Los colores de cada servicio van con ella: Astral los ajusta hasta que se leen bien sobre cualquier fondo, y lo dice en el panel.',
+  'tour.theme.demo': 'Cámbialo ahora',
+  'tour.settings.title': 'Ajustes',
+  'tour.settings.body':
+    'Tu idioma, cuánto dejas pasar de la apariencia propia de cada servicio, si se permite que algo se mueva, cuándo puede traducirse el contenido con un modelo y tus propias claves de proveedor.',
+  'tour.settings.demo': 'Abrir los ajustes',
+  'tour.help.title': 'Esto es todo el recorrido',
+  'tour.help.body':
+    'Esta guía vive detrás del signo de interrogación, aquí arriba. Ábrela cuando quieras: la pantalla de bienvenida tiene un botón que vuelve a empezar este recorrido.',
 
   // ── Acciones sobre la selección ───────────────────────────────────────
   // Van en filas de botones muy estrechas: una o dos palabras como máximo.

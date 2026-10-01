@@ -235,6 +235,10 @@ export default {
   // the loop back on is one constant and not a trip through the dictionaries.
   'canvas.subtitle': 'Tell me what you want to see or activate the microphone.',
   'canvas.subtitle.typed': 'Tell me what you want to see.',
+  // Shown when Demo Mode is off, so there are no example accounts to fetch
+  // from. It was an English literal in `Canvas.tsx` until the tour started
+  // being screenshotted over it in Spanish.
+  'canvas.subtitle.ready': 'Astral is ready. Ask for anything, or turn on Demo Mode in Settings to see example accounts.',
 
   // ── Floating Panel ────────────────────────────────────────────────────
   'panel.balance': 'Total balance',
@@ -380,6 +384,79 @@ export default {
   'welcome.next': 'Next',
   'welcome.start': 'Get Started',
   'welcome.help_tooltip': 'Help & Guide',
+  'welcome.tour': 'Take the tour',
+  'welcome.tour_tip': 'A guided walk through the app, one control at a time',
+  'welcome.offline_notice':
+    'Astral could not reach astral.perseusoft.tech, so it could not open its own page to show you. Everything else works — this only means the canvas behind this dialog is empty.',
+  'welcome.offline_retry': 'Try again',
+  'welcome.offline_retry_tip': 'Ask astral.perseusoft.tech for its home page again',
+
+  // ── Guided tour ────────────────────────────────────────
+  // One step per surface the shell actually has. The bodies say what a control
+  // does and what it costs — never "click here". Keep them under about 240
+  // characters: the bubble is 360px wide and has to survive a 320px window.
+  'tour.progress': 'Step {n} of {total}',
+  'tour.next': 'Next',
+  'tour.next_tip': 'Go to the next part of the app',
+  'tour.back': 'Back',
+  'tour.back_tip': 'Go back to the previous step',
+  'tour.done': 'Done',
+  'tour.done_tip': 'Finish the tour',
+  'tour.skip': 'Skip',
+  'tour.skip_tip': 'Leave the tour. You can start it again from the welcome screen.',
+  'tour.close': 'Close the tour',
+  'tour.demo_tip': 'Astral does this now, for real — nothing here is a simulation',
+
+  'tour.panel.title': 'A website, arriving as data',
+  'tour.panel.body':
+    'This is astral.perseusoft.tech. Astral did not load its HTML: it read the site’s UADP manifest, asked for the page the site calls home, and drew the answer itself. The header names the publisher, and the colours are the ones that publisher declared.',
+  'tour.panel_chrome.title': 'What you can do to a panel',
+  'tour.panel_chrome.body':
+    'Drag it by this bar, resize it from the bottom corner, filter what is in it, ask the service for a fresh copy, or open the inspector to read the raw UADP it arrived as. Closing it puts it in the workspace rather than destroying it.',
+  'tour.ask.title': 'Ask for what you want',
+  'tour.ask.body':
+    'Type it in your own words. There is no address to choose and no site to pick first — the agent decides which services can answer and fetches from them. The sparkle on the left holds examples.',
+  'tour.ask.demo': 'Ask it for me',
+  'tour.ask.demo_query': 'What is Astral and how does it work?',
+  'tour.mode.title': 'UADP, or the open web',
+  'tour.mode.body':
+    'On UADP, Astral asks services that speak the protocol and gets structured data back. On Web, it searches ordinary pages and reads them for you. The send button takes the colour of whichever is active.',
+  'tour.model.title': 'Which model answers',
+  'tour.model.body':
+    'Auto picks a provider that is up. Open this to choose one yourself, or add your own key in Settings — your keys are kept in your device’s keychain and are never sent to our servers.',
+  'tour.voice.title': 'Speak instead of typing',
+  'tour.voice.body':
+    'Press the microphone and talk. Astral listens, answers out loud, and keeps listening until you turn it off.',
+  'tour.url.title': 'A real address still works',
+  'tour.url.body':
+    'Astral is a browser too. Type a URL here — ⌘L from anywhere — and the page opens in its own panel. An article can then be re-read in agentic mode, which turns it into structured data like everything else.',
+  'tour.url.demo': 'Open the address bar',
+  'tour.chat.title': 'The conversation',
+  'tour.chat.body':
+    'Every question and answer lands here, with the steps the agent took and what the turn cost in tokens. Hide it and it becomes a bubble you can bring back whenever you want it.',
+  'tour.workspace.title': 'Your workspace',
+  'tour.workspace.body':
+    'Everything you have opened lives here: panels you closed, notes, to-dos, and anything you copied out of a panel. Closing a panel never loses it.',
+  'tour.workspace.demo': 'Open the workspace',
+  'tour.cart.title': 'One cart, every shop',
+  'tour.cart.body':
+    'Ask Astral to find something and add it, and it lands here — from any service that sells, in one list instead of one tab each.',
+  'tour.cart.demo': 'Open the cart',
+  'tour.notifications.title': 'Notifications',
+  'tour.notifications.body':
+    'Deliveries, payments, messages and alerts from the services you connect, gathered in one place. Open one and it opens in full, here.',
+  'tour.notifications.demo': 'Open notifications',
+  'tour.theme.title': 'Light or dark',
+  'tour.theme.body':
+    'One press switches the whole app. A service’s own colours come with it: Astral adjusts them until they are readable on either background, and says in the panel that it did.',
+  'tour.theme.demo': 'Switch it now',
+  'tour.settings.title': 'Settings',
+  'tour.settings.body':
+    'Your language, how much of a service’s own appearance you let through, whether anything is allowed to move, when content may be machine-translated, and your own provider keys.',
+  'tour.settings.demo': 'Open settings',
+  'tour.help.title': 'That is the tour',
+  'tour.help.body':
+    'This guide lives behind the question mark, up here. Open it whenever you like — the welcome screen has a button that starts this tour again.',
 
   // ── Selection actions (canvas + synthesis bars, text toolbar) ─────────
   // These live in tight pill rows — keep every translation to one or two words.

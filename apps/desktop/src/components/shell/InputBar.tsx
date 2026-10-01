@@ -692,6 +692,7 @@ const InputBar: Component = () => {
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        data-tour="input"
         class={`astral-input-pill ${processing() ? 'input-processing' : ''} ${isSearching() ? 'input-searching' : ''} ${isShaking() ? 'panel-error-shake' : ''} ${talkMode() ? (isSpeaking() ? 'input-talking-speaking' : 'input-talking-listening') : ''}`}
         style={{
           width: '100%',
@@ -867,6 +868,7 @@ const InputBar: Component = () => {
         <Show when={selectionStore.count === 0}>
         <div data-model-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
+            data-tour="model"
             aria-label={t('input.model.aria')}
             title={t('input.model.tooltip', { model: currentModelName() })}
             onClick={(e) => {
@@ -1039,6 +1041,7 @@ const InputBar: Component = () => {
             the send button inherits the mode's accent color downstream. */}
         <div data-mode-picker-root style={{ position: 'relative', "flex-shrink": '0' }}>
           <button
+            data-tour="mode"
             aria-label={t('input.mode.aria')}
             title={searchMode() === 'uadp' ? t('input.mode.uadp.tooltip') : t('input.mode.web.tooltip')}
             onClick={(e) => {
@@ -1405,6 +1408,7 @@ const InputBar: Component = () => {
               exactly as it was, labels and all. */}
           <Show when={TALK_MODE_ENABLED}>
             <button
+              data-tour="mic"
               onClick={onTalkToggle}
               aria-label={talkMode() ? t('voice.talk.aria_off') : t('voice.talk.aria_on')}
               aria-pressed={talkMode()}

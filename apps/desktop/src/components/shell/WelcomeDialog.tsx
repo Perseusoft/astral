@@ -1,6 +1,8 @@
 import { type Component, Show, For, createSignal, JSX } from 'solid-js';
 import { Button } from '@astral/astral-ui';
 import { welcomeStore } from '../../store/welcome';
+import { tourStore } from '../../store/tour';
+import { clearIntroFailure, introFailed, introduceAstral } from '../../store/first-run';
 import { t } from '../../i18n';
 
 // ---------------------------------------------------------------------------
@@ -209,6 +211,35 @@ const WelcomeDialog: Component = () => {
           {/* Step 0: Intro */}
           <Show when={step() === 0}>
             <div style={{ "text-align": 'center' }}>
+              {/* The first run tries to render Astral's own site, through UADP,
+                  as the first thing on the canvas. When that could not be
+                  fetched the canvas behind this dialog is empty, and the only
+                  acceptable thing to do about it is say so — an empty canvas
+                  with no explanation reads as a broken app. */}
+              <Show when={introFailed()}>
+                <div
+                  role="status"
+                  style={{
+                    display: 'flex', "align-items": 'flex-start', gap: '8px',
+                    padding: '10px 12px', "margin-bottom": '14px',
+                    "border-radius": '10px', "text-align": 'left',
+                    background: 'var(--surface-1)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-secondary)', "line-height": '1.5', flex: '1' }}>
+                    {t('welcome.offline_notice')}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    title={t('welcome.offline_retry_tip')}
+                    onClick={() => { clearIntroFailure(); void introduceAstral(); }}
+                  >
+                    {t('welcome.offline_retry')}
+                  </Button>
+                </div>
+              </Show>
               <p style={{ "font-size": 'var(--font-body)', color: 'var(--text-secondary)', "line-height": '1.7', margin: '0 0 16px' }}>
                 {t('welcome.intro')}
               </p>
@@ -356,18 +387,36 @@ const WelcomeDialog: Component = () => {
         </div>
 
         {/* Footer */}
-        <div style={{
+        <div class="astral-welcome-footer" style={{
           padding: '16px 28px',
           "border-top": '1px solid var(--border-subtle)',
           display: 'flex', "justify-content": 'space-between', "align-items": 'center',
+          gap: '8px', "flex-wrap": 'wrap',
         }}>
-          <Button
-            variant="ghost"
-            size="md"
-            onClick={() => welcomeStore.dismiss()}
-          >
-            {t('welcome.skip')}
-          </Button>
+          <div style={{ display: 'flex', "align-items": 'center', gap: '4px', "flex-wrap": 'wrap' }}>
+            <Button
+              variant="ghost"
+              size="md"
+              onClick={() => welcomeStore.dismiss()}
+            >
+              {t('welcome.skip')}
+            </Button>
+            {/* Where the tour lives for good: this dialog, which the topbar's
+                Help button opens. The tour is offered by itself exactly once, so
+                this is the only way back into it — and the reason it is on every
+                step rather than only the last one. */}
+            <Button
+              variant="secondary"
+              size="md"
+              title={t('welcome.tour_tip')}
+              onClick={() => {
+                welcomeStore.dismiss();
+                tourStore.start();
+              }}
+            >
+              {t('welcome.tour')}
+            </Button>
+          </div>
 
           <div style={{ display: 'flex', gap: '8px' }}>
             <Show when={step() > 0}>

@@ -448,7 +448,7 @@ const ChatPanel: Component<Props> = (props) => {
   });
 
   return (
-    <div class="astral-chat-panel" style={{
+    <div class="astral-chat-panel" data-tour="chat" style={{
       width: `${chatWidth()}px`,
       "flex-shrink": '0',
       display: 'flex',

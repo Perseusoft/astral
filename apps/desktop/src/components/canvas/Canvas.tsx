@@ -185,7 +185,7 @@ const EmptyCanvasNonDemo: Component = () => (
     </div>
     <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
     <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '300px', "text-align": 'center', "line-height": '1.6' }}>
-      Astral is ready. Ask me anything, or enable Demo Mode in Settings to see example accounts.
+      {t('canvas.subtitle.ready')}
     </p>
   </div>
 );

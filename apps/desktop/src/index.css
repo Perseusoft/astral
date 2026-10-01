@@ -1021,3 +1021,58 @@ button:not(.icon-btn):hover {
   white-space: nowrap;
   border: 0;
 }
+
+/* ── Guided tour ──────────────────────────────────────────────────────────
+   The veil, the ring and the bubble are Astral's own chrome and use Astral's
+   own tokens: `--panel-bg` and `--text-primary` / `--text-secondary` for the
+   bubble, `--accent` for the ring. All three pairings are already held to their
+   WCAG floor by `styles/theme-contrast.test.ts`, which is why nothing here
+   introduces a colour of its own.
+
+   The ring's pulse is the one piece of motion, and it is gated twice: the
+   component does not emit the class at all when `motionReduced()` is true (the
+   OR of the OS setting and the app's, so the app switch can only ever ADD
+   stillness), and the media query below is the belt to that brace. The rest
+   frame is not a frozen animation — a 2px accent outline says "this one" on its
+   own, which is why stopping the pulse leaves the step perfectly readable. */
+
+@keyframes astral-tour-ring-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.45); }
+  50%      { box-shadow: 0 0 0 7px rgba(255, 122, 61, 0); }
+}
+
+.astral-tour-ring {
+  animation: astral-tour-ring-pulse 2000ms ease-in-out infinite;
+}
+
+/* The bubble never shrinks below readability: it is 360px where there is room
+   and the viewport minus a 12px gutter where there is not, which at 320px
+   leaves 296px — wide enough for the sentence and for a 44px row of controls
+   that wraps rather than overflowing. */
+.astral-tour-bubble {
+  max-width: calc(100vw - 24px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astral-tour-ring {
+    animation: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* The welcome dialog's footer carries three controls now — skip, the tour, and
+   next — and at 288px (a 320px window, 90vw) three default-size buttons wrap to
+   three rows and eat the dialog's body. Tightening the row rather than hiding a
+   control: the tour button is the only way back into the tour, so it is the one
+   thing in here that must survive every width. */
+@media (max-width: 480px) {
+  .astral-welcome-footer {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+  .astral-welcome-footer button {
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+    min-height: 40px !important;
+  }
+}
