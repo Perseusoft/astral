@@ -1493,6 +1493,8 @@ Hasta v3.1 un servicio UADP era, en la práctica, **una** colección: un `feed`,
 
 **v3.4 (§21).** Un nodo puede llevar además `short_label` — la palabra del menú, distinta del título — y `navigation` puede llevar `primary`, la selección del editor para la barra, en su orden. Los dos se especifican en §21, en inglés.
 
+**v3.5 (§22).** Una entrada de `primary` puede llevar `emphasis`: `plain` (por defecto) o `call_to_action`, la única entrada que el editor más quiere que se pulse. Como máximo una por menú, y nunca sobre un nodo estructural. Se especifica en §22, en inglés.
+
 **Reglas del bloque** (todas en `NavigationSchema`, `packages/uadp-core/src/navigation.ts`): ids únicos; `parent` existente y distinto de sí mismo; sin ciclos; profundidad ≤ `NAVIGATION_FLOOR.depth_max`; `home` existe y tiene endpoint; un nodo sin endpoint tiene al menos un hijo (no hay hojas muertas). Objetos estrictos: una clave fuera del vocabulario invalida el bloque, con la misma lógica que §17.9 — una clave desconocida puede ser un sondeo, no un despiste.
 
 **Lo que un nodo no puede hacer:** declarar un `endpoint` con query o con origen (`EndpointPathSchema`: ruta absoluta en el servicio, sin `?` ni `#`); declarar un idioma que `languages.content` no declara (`checkNavigationLanguages`, refinamiento a nivel de manifest); llevar un icono por URL o cualquier cosa que sea una petición (§17.10 aplica).
@@ -2175,7 +2177,7 @@ Field first, then language. A `short_label` the publisher declared and did not t
 
 **What makes the list unable to disagree with the tree.** Three things, all in `NavigationSchema`:
 
-- **An entry is a reference.** It has `node` and, optionally, `section` — and nothing else: no label, no href, no icon. What an entry is called comes from the node (`short_label`, else `label`) or from the section (`label`), through the one resolution in §21.2. The menu cannot name a place differently from the map, because it has no field to do it with.
+- **An entry is a reference.** It has `node` and, optionally, `section` — and nothing that names the place: no label, no href, no icon. What an entry is called comes from the node (`short_label`, else `label`) or from the section (`label`), through the one resolution in §21.2. The menu cannot name a place differently from the map, because it has no field to do it with. (Since v3.5 an entry may also carry `emphasis`, §22. That is a fact about the entry's role *in the menu*, not about the place, which is why it is the one thing an entry may say for itself.)
 - **Every reference must resolve.** The node must exist; the section must be one of that node's `sections`. A `primary` that names a node the tree does not have fails the schema, and a failed `navigation` block is rejected whole — §18.2's policy: an unknown key may be a probe, and a dangling reference is a menu to nowhere. The renderer already treats a failed map as "no map" and falls back to `links` (§18.5); a broken menu costs the publisher the map, which is the incentive we want.
 - **The same place cannot appear twice** — the same node, or the same node-and-section. Two sections of one node are two places and are allowed: the landing's Features and Download are both `index`.
 
@@ -2250,5 +2252,115 @@ Thirty-two characters is a word or three in any script menus are written in; a m
 `apps/landing/public/.well-known/uadp.json` at `hints_version` 1.4.0 declares the menu `Navigation.astro` draws, entry for entry and in its order — two of them sections of the home page — and gives every node but one the word the site itself uses for it, in its menu or its footer (`Footer.astro`): `Manifesto`, `vs Chrome`, `Banking`, `Compare`. The home node takes the word of the site's home link, the `ASTRAL` wordmark. `use-cases` declares no short word because its title already is the footer's. `i18n.es` translates the words that change and leaves the ones that do not. A test in `packages/uadp-core/tests/navigation.test.ts` reads the site's own `Navigation.astro` and holds the manifest to it, so the manifest cannot drift from the menu without the test saying so. Nothing on the page changed. The manifest caught up with it.
 
 The same version publishes the brand mark as a raster, `/logo-icon.png` — 224 × 224, opaque, under 32 KB against the 64 KiB floor — for the reason §20.3 gives: SVG is safe only as a raster, and the proxy that serves marks does not rasterise, so it refuses the SVG and the reader gets a monogram. The website keeps its SVG; the two are the same artwork. That is a change to what the manifest declares, not to what the page has.
+
+
+## 22.  The call to action — `primary[].emphasis` (v3.5)
+
+
+> In English, as §20 and §21 are.
+
+§21 made the menu right in *content*: five entries, the site's words, the site's order. Rendered against the real page it was still wrong in *shape*. The site's bar reads **Features · Why Astral · UADP · Download** as four plain text links and then, set apart on the right, **Playground** as an outlined button. Astral drew five identical bordered chips of equal weight. The manifest had said what was in the menu and could not say the one further thing every real menu says about itself: that four of these are places to go and one is the thing the publisher actually wants you to press.
+
+That hierarchy is universal — a site's bar is a handful of destinations plus one call to action: *Sign up*, *Get the app*, *Try it*, *Donate* — and it is not decoration. A reader who has been told "press this one" by the publisher and is shown five equals has lost something the publisher said. This section adds one field to a `primary` entry and holds it to the four admission tests of §20.1, as §21 did.
+
+
+### 22.1  Where the line is — the same four tests
+
+| Test | `emphasis` |
+| --- | --- |
+| **Nameable from the reader's chair** | "The menu has one thing it wants you to press, and it is *Playground*." |
+| **Attached to a role the client already draws** | The menu entry — a thing §21 already lets a client draw |
+| **Executable with the client's numbers** | A role; the client sets whether that is a button, a detached chip, a heavier face, a different stress when read aloud, and every colour, border and pixel of it |
+| **Losable without loss** | Falls back to a plain entry, in place: the menu is still complete, still correct, still in the publisher's order. What is lost is the publisher's *preference* among its own entries, not any destination |
+
+What fails the tests and is therefore not here: `weight`, `rank`, `priority`, `variant`, `style`, `button`, `outlined`, `filled`, `align`, `current`. Each is either a number the client would apply, a treatment it would copy, or — `current` — a thing it can observe for itself (§22.5, §22.7).
+
+
+### 22.2  The vocabulary — `plain` and `call_to_action`
+
+```json
+"primary": [
+  { "node": "index", "section": "features" },
+  { "node": "agentic-browser" },
+  { "node": "uadp" },
+  { "node": "index", "section": "downloads" },
+  { "node": "playground", "emphasis": "call_to_action" }
+]
+```
+
+| Field | Required | Meaning | The client MUST | The client MAY |
+| --- | --- | --- | --- | --- |
+| `primary[].emphasis` | No | The entry's role in the menu. `plain` — a destination, which is what an entry is when it says nothing. `call_to_action` — the one entry the publisher most wants pressed | Treat an absent value as `plain`; keep the call to action in the publisher's position; keep it when plain entries are dropped for width (§22.4) | Set the call to action apart from the run of plain entries in whatever way its surface sets one thing apart |
+
+**Why two values and not a scale.** The first draft was `weight: 1..3`, and it fails the third test on sight: a number the client would apply. Less obviously, it fails the first. "This entry has weight 2" is not something a reader can say from their chair; "this is the one they want you to press" is. A menu has, in practice, two roles — the places, and the ask — and a vocabulary that lists the roles a menu *has* stays a vocabulary, while one that lists degrees a menu *could have* is a layout control with a semantic name on it (§20.1, the same argument that gave `ambient` two values per role). Two publishers' 3 and 7 mean nothing to a third client that it could not get from one word.
+
+**Why `plain` is spelt rather than only implied.** Absent means `plain`, and the reference manifest relies on that for four of its five entries. The word exists so that the default has a name the spec can use, so that a publisher can be explicit where it wants to be, and so that the resolved menu (`MenuEntry.emphasis` in `navigation.ts`) is never undefined and no consumer has to remember what absence meant.
+
+**Why on the entry and not on the node.** "Call to action" is a fact about the publisher's *menu*: the same node may be a plain footer link on one site and the button on another; the landing's `playground` is a page like any other in the tree and a button only in the bar. A flag on the node would attach a property of the menu to the map (§21.3's argument against `primary: true`, in the other direction). It is the one thing an entry says for itself, and it says it about its role, not about the place.
+
+**A site with two calls to action** — *Log in* and *Sign up*, say — declares the one it would keep if it had room for one, which is the honest test of which is *the* ask, and leaves the other plain. If that choice is wrong for its design, the remedy is §20.1's path: say the rest in `$comment`, and propose the name through versioning. The remedy is not a second value, and it is not two.
+
+
+### 22.3  At most one — and the schema says so
+
+A menu with two calls to action has not chosen, and a client cannot choose for it: whichever of the two it set apart it would be guessing the publisher's mind, and two clients would guess differently. A menu with four emphasised entries has no emphasis at all. So the rule is not advice; it is in `NavigationSchema`, where §21.3 put every other way a menu could disagree with itself:
+
+- **At most one entry** carries `emphasis: call_to_action`. The second fails the block: `a menu has at most one call to action; <key> already is`. Two sections of one node are two entries (§21.3) and are still, together, allowed one.
+- **It must lead somewhere.** The entry's node must have an `endpoint`; a section entry's node too. A structural node — "Use cases ▾", a heading over several places — is a legitimate plain entry and is not a call to action, because a call to action is one press to one place and a heading is not a place. The schema says `a call to action must lead somewhere`.
+- **It is one of two words.** `button`, `strong`, `cta`, `true`, `1` all fail. A treatment is not a role, and a boolean cannot grow by one name the way a closed enum can (§6).
+
+A failed `navigation` block is rejected whole and the client falls back to `links` (§18.5, §21.7). That is the same price §21 set for a dangling reference, for the same reason: a menu that contradicts itself is not the publisher's menu, and a client should not render a repaired one.
+
+
+### 22.4  What a client draws
+
+- **The call to action is set apart, not moved.** The publisher's order is still the one ordering (§21.4), and the call to action keeps its position in it. A client sets it apart by *treatment* — a bordered box, a filled chip, a heavier face, trailing space before it, a different stress read aloud — every number its own. The reference site puts its call to action last, which is where nearly every bar puts one; a publisher that puts it elsewhere means it, and the client draws it there.
+- **It survives narrowness.** §21.4 drops entries from the end when they do not fit. With a call to action declared, *plain* entries are dropped from the end and the call to action is dropped last, after every plain one. That is the one behavioural consequence of the role, and it is why a role and not a style was needed: the publisher has said which entry matters most, and a narrow bar that kept four plain links and dropped the ask would have kept the wrong four. Relative order among whatever survives is unchanged.
+- **Treatment is the client's, including none.** A voice surface may read the call to action with a different stress, or last with "and you can also…", or exactly like the others. A client with no second treatment draws a flat bar and is correct.
+- **A derived menu has no call to action.** Without `primary` the tree does not say which child of `home` the publisher most wants pressed, and a client that picked one would be inventing the publisher's intent. `primaryMenu()` returns every derived entry as `plain`.
+- **Section entries may be the call to action.** `/#download` as a site's button is ordinary. The entry is fetched as its node, as §21.4 says, and set apart as any call to action is.
+
+
+### 22.5  The current entry is not here
+
+The reference site also tints the entry for the page the reader is on, and when that page is the call to action it tints the button rather than the link: the two are different axes, composed. The current entry is **not** part of this vocabulary, for two reasons that each suffice:
+
+1. **The client can observe it.** The response says which node the panel is showing (`node` on the envelope, §18.4), and §21.4 already has the rule: the current node is stated as current and not offered. A publisher declaring `current` would be a second source of truth for a thing the client knows better.
+2. **A manifest cannot say it without lying.** `/.well-known/uadp.json` is one document per service, fetched once. It describes every page; it is not fetched per page and cannot know which one the reader is on. A `current` flag in it would be true for one reader and false for every other.
+
+So the client composes the two: the call to action, when it is the current node, is stated as current the way §21.4 states any entry, and MAY keep its apartness while it is — which is precisely what the reference site does. `MenuEntry.emphasis` is therefore carried on the current entry as on any other, so a client has it when it draws "you are here".
+
+
+### 22.6  Degradation
+
+| Situation | Behaviour |
+| --- | --- |
+| No `emphasis` on an entry | `plain`. The reference manifest's four links say nothing and are plain by this rule |
+| No entry declares `call_to_action` | A menu of plain entries — exactly the §21 menu, nothing set apart |
+| A client with no second treatment for a menu entry | Draws the call to action as a plain entry, in place. Nothing is missing; the publisher's preference is not shown |
+| Two entries declare `call_to_action`, or one does on a structural node, or the value is not one of the two words | `NavigationSchema` fails; the whole `navigation` block is rejected and logged; the client falls back to `links` (§18.5, §21.7) |
+| More entries than fit | Plain entries dropped from the end; the call to action dropped last (§22.4) |
+| The call to action is the current node | Stated as current (§21.4), and MAY keep its apartness |
+| No `primary` | A derived menu (§21.4), every entry `plain` |
+| A client at a schema that predates this field | Rejects the block as carrying an unknown key, by §18.2's standing policy for any addition to a strict object, and falls back to `links`. This is the price §18 and §21 already set for every new key, and it is paid once per client upgrade |
+
+
+### 22.7  Outside the vocabulary, and why
+
+| Absent | Why |
+| --- | --- |
+| `weight`, `rank`, `priority` | A number the client would apply; a second ordering competing with the list's; and "weight 2" is not sayable from the reader's chair (§22.2) |
+| A third value — `secondary`, `subtle`, `strong` | A degree, not a role. A menu has places and an ask; a scale between them is a stylesheet |
+| Several calls to action | A menu that has not chosen, which a client must not choose for (§22.3) |
+| `current`, `active`, `selected` | Observable by the client, and not expressible by a per-service document (§22.5) |
+| `button`, `outlined`, `filled`, `variant`, `style`, `align` | Treatments. The client's surface decides how one thing is set apart, and whether it is a button at all |
+| A colour or an ink for the call to action | §17.10, §20: the palette is the publisher's; which role gets which colour is the client's |
+| `emphasis` on a node | A property of the menu attached to the map (§22.2). The same node can be a plain footer link and the bar's button |
+| A boolean `cta: true` | Cannot name its own default, and cannot grow by one name through versioning the way a closed word list can |
+
+
+### 22.8  The reference manifest
+
+`apps/landing/public/.well-known/uadp.json` at `hints_version` 1.5.0 marks `playground` as the call to action and leaves the other four entries as they were. The test in `packages/uadp-core/tests/navigation.test.ts` that holds `primary` to `Navigation.astro`'s five anchors now also reads the site's desktop bar, finds the one anchor the site draws as a button — `rounded-lg border …`, its own way of saying "this one" — and holds the manifest's `emphasis` to it, entry for entry: four plain, one call to action, Playground. Nothing on the page changed. The manifest now says the one further thing the page always did.
 
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —
