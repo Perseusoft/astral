@@ -3,11 +3,15 @@ import type { ComponentConfig, UadpObject } from '@astral/uadp-core';
 import { defaultConfigs } from '../defaults/index';
 import {
   astralExt,
+  downloadGridColumns,
+  downloadGridMaxWidthPx,
   groupAstralSections,
+  isDownloadForPlatform,
+  orderDownloads,
   type AstralSectionGroup,
 } from '../lib/astral-sections';
 import { MONO_STACK, astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
-import { createContainerWidth } from '../lib/astral-chrome';
+import { createContainerWidth, detectDevicePlatform } from '../lib/astral-chrome';
 import { releaseManifestState } from '../lib/release-manifest-store';
 import { rt } from '../lib/i18n';
 import { RetryIcon, ShieldAlertIcon } from './AstralIcons';
@@ -206,14 +210,34 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
     </div>
   );
 
-  const DownloadList: Component<{ group: AstralSectionGroup }> = (p) => {
+  /**
+   * The downloads section: a grid of peers, with the reader's own build first.
+   *
+   * Two decisions live here rather than in the card, because both are
+   * properties of the SET and a card cannot see its siblings.
+   *
+   * **Which one is theirs.** `detectDevicePlatform()` answers an OS, not a
+   * chip — a UA string on an Apple Silicon Mac still says "Intel Mac OS X" —
+   * so a service publishing two macOS builds has two cards that genuinely
+   * match. Rather than guess, all matches are marked and all matches are
+   * hoisted; the reader picks the architecture from the chip on the card, which
+   * is the one thing they know and we do not. Order is otherwise the service's,
+   * preserved within both halves.
+   *
+   * **Where the manifest failure is said.** Normally every card resolves
+   * against one release manifest. When it cannot be read the grid says so once
+   * and offers one retry, instead of repeating the same sentence under five
+   * cards; the cards then simply carry no version, which is the honest state
+   * for an object that never had one to print.
+   */
+  const DownloadGrid: Component<{ group: AstralSectionGroup }> = (p) => {
     const anyUnsigned = () => p.group.items.some((item) => astralExt(item).unsigned === true);
 
-    /**
-     * The release manifests this list depends on — normally exactly one, shared
-     * by every row. When one cannot be read, the list says so once and offers
-     * one retry, instead of repeating the same sentence under every row.
-     */
+    const here = detectDevicePlatform();
+    const isYours = (item: UadpObject) => isDownloadForPlatform(item, here);
+    const ordered = createMemo(() => orderDownloads(p.group.items, here));
+    const columns = () => downloadGridColumns(width(), p.group.items.length);
+
     const manifests = createMemo(() => {
       const urls = new Set<string>();
       for (const item of p.group.items) {
@@ -260,7 +284,7 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
           </div>
         </Show>
 
-        {/* Said once for the whole list: the rows below simply carry no
+        {/* Said once for the whole grid: the cards below simply carry no
             version, which is the honest thing for an object that never had
             one to print. */}
         <For each={failures()}>
@@ -295,16 +319,28 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
           )}
         </For>
 
-        <For each={p.group.items}>
-          {(item) => (
-            <Show
-              when={item.uadp_type === 'uadp:download'}
-              fallback={<FallbackItem item={item} />}
-            >
-              <DownloadComponent data={item} config={configFor(item, props.config)} />
-            </Show>
-          )}
-        </For>
+        <div
+          class="uadp-astral-dl-grid"
+          style={{
+            'grid-template-columns': `repeat(${columns()}, minmax(0, 1fr))`,
+            'max-width': `${downloadGridMaxWidthPx(columns())}px`,
+          }}
+        >
+          <For each={ordered()}>
+            {(item) => (
+              <Show
+                when={item.uadp_type === 'uadp:download'}
+                fallback={<FallbackItem item={item} />}
+              >
+                <DownloadComponent
+                  data={item}
+                  config={configFor(item, props.config)}
+                  yours={isYours(item)}
+                />
+              </Show>
+            )}
+          </For>
+        </div>
       </div>
     );
   };
@@ -434,7 +470,7 @@ export const AstralSectionsView: Component<AstralSectionsViewProps> = (props) =>
                 <Prose group={group} />
               </Match>
               <Match when={group.id === 'downloads'}>
-                <DownloadList group={group} />
+                <DownloadGrid group={group} />
               </Match>
             </Switch>
           </>

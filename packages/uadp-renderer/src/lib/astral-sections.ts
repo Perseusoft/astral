@@ -184,3 +184,91 @@ export function groupAstralSections(items: readonly UadpObject[]): AstralSection
 
   return groups;
 }
+
+// ---------------------------------------------------------------------------
+// The downloads grid
+// ---------------------------------------------------------------------------
+
+/**
+ * How a service's download options lay out, and in what order.
+ *
+ * Here rather than inside the component because both are decisions about the
+ * SET rather than about one object, and both are worth being able to test
+ * without a browser. The component measures its panel and hands the width over.
+ */
+export const DOWNLOAD_GRID = {
+  /** Below this a card cannot hold its detail, its button and its warning line. */
+  cardMinPx: 270,
+  threeColMinPx: 840,
+  twoColMinPx: 560,
+  /**
+   * Three is the cap on purpose. A fourth column on a maximised panel buys
+   * nothing — the cards stop gaining useful width, and a set of five lays out
+   * 4 + 1, which reads as one straggler rather than as a set of peers.
+   */
+  maxCols: 3,
+  /**
+   * How wide one card may get. Only bites when a service publishes fewer
+   * options than there are columns: a single download stretched across a
+   * maximised panel is the row layout's mistake all over again, a name at one
+   * end and its own button a long way from it.
+   */
+  cardMaxPx: 420,
+  gapPx: 10,
+} as const;
+
+/**
+ * Columns for a panel this wide holding this many options.
+ *
+ * Never more columns than there are cards, which is what keeps a service with
+ * one download from getting a one-third-width card and two thirds of nothing.
+ */
+export function downloadGridColumns(widthPx: number, count: number): number {
+  const byWidth =
+    widthPx >= DOWNLOAD_GRID.threeColMinPx
+      ? DOWNLOAD_GRID.maxCols
+      : widthPx >= DOWNLOAD_GRID.twoColMinPx
+        ? 2
+        : 1;
+  return Math.max(1, Math.min(byWidth, count));
+}
+
+/** The grid's own width cap, so a short set does not stretch across the panel. */
+export function downloadGridMaxWidthPx(columns: number): number {
+  return columns * DOWNLOAD_GRID.cardMaxPx + (columns - 1) * DOWNLOAD_GRID.gapPx;
+}
+
+/**
+ * Does this object name the platform the reader is on?
+ *
+ * Platform only. `detectDevicePlatform()` answers an OS and nothing finer — a
+ * user-agent string on an Apple Silicon Mac still says "Intel Mac OS X" — so a
+ * service publishing two macOS builds genuinely has two matching options and
+ * this says so for both. Picking one of them, from a signal that does not carry
+ * the answer, would be worse than letting the reader read the architecture off
+ * the card: it is the one thing they know and we do not.
+ */
+export function isDownloadForPlatform(item: UadpObject, platform: string | null): boolean {
+  if (!platform) return false;
+  const declared = (item as unknown as { platform?: unknown }).platform;
+  return typeof declared === 'string' && declared === platform;
+}
+
+/**
+ * The reader's own builds first, everything else after, each half in the order
+ * the service published it.
+ *
+ * The one place this view reorders a service's own content, and it earns it:
+ * the card someone wants is the first their eye lands on. Nothing is removed,
+ * dimmed or collapsed to achieve it — the other four stay fully available,
+ * because an older Mac, a VM or a machine you are downloading FOR are all
+ * reasons to want one of them.
+ */
+export function orderDownloads(
+  items: readonly UadpObject[],
+  platform: string | null,
+): UadpObject[] {
+  const mine = items.filter((item) => isDownloadForPlatform(item, platform));
+  const rest = items.filter((item) => !isDownloadForPlatform(item, platform));
+  return [...mine, ...rest];
+}
