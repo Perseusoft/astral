@@ -6,7 +6,7 @@ import { contrastRatioHex } from './astral-theme';
 import { providerIdentity } from './provider-identity';
 import { attributionRendered, type AttributionProof } from './service-attribution';
 import { resolveServiceTheme } from './service-theme';
-import { SERVICE_THEME_CSS } from './service-theme-styles';
+import { HALO, LOCKUP_SIZES, SERVICE_THEME_CSS, lockupBox } from './service-theme-styles';
 import { isLargeText, treatmentFor } from './ink-treatment';
 
 /**
@@ -397,6 +397,96 @@ describe('the themed bar and the lockup stay inside the page’s own box', () =>
     // Still large text at the display weight, so a declared gradient survives
     // the shrink instead of silently falling back to accent.
     expect(isLargeText(Number(wordmark![1]), 800)).toBe(true);
+  });
+});
+
+/**
+ * The halo fits in the room the lockup gives it — at every size, not at one.
+ *
+ * This is a regression suite with a specific history. The lockup clipped its
+ * own halo in production, by 19.6px off the top and 21.8px off the bottom at
+ * the wide size and by 14px and 6px at the narrow one, and it did so because
+ * the padding (`18px 0 14px`) and the halo's offset (`mark * -0.35`) were two
+ * constants that had to agree and nothing checked that they did. They were set
+ * against one mark size, the mark size moved, and the clip quietly ate the
+ * difference — the glow's rim ending in a flat chord against the attribution
+ * strip above it.
+ *
+ * So the properties below are not "the padding is 20px". They are the
+ * relationship: whatever the mark, the extent and the air are, every edge of
+ * the halo lands inside the lockup with the air to spare. Change any of the
+ * three and these still pass; break the derivation and they do not.
+ */
+describe('the brand halo fits inside the lockup that clips it', () => {
+  const sizes = Object.entries(LOCKUP_SIZES);
+
+  it.each(sizes)('contains the halo whole at the %s size', (_name, { mark, air }) => {
+    const box = lockupBox(mark, air);
+    // Not "nothing visible is clipped" — the whole ELEMENT is inside, which is
+    // strictly stronger and does not depend on where a gradient fades out.
+    expect(box.haloTop).toBeGreaterThanOrEqual(0);
+    expect(box.haloBottom).toBeLessThanOrEqual(box.minHeight);
+    // And the paint, which is the thing the reader actually sees.
+    expect(box.paintedBottom).toBeLessThanOrEqual(box.minHeight);
+  });
+
+  it.each(sizes)('gives it exactly the declared air above and below at the %s size', (_n, { mark, air }) => {
+    const box = lockupBox(mark, air);
+    // The top clearance IS the air: the padding carries the rise, so the disc
+    // starts one air's width in no matter how big the disc is.
+    expect(box.haloTop).toBeCloseTo(air, 6);
+    expect(box.minHeight - box.paintedBottom).toBeCloseTo(air, 6);
+  });
+
+  it('holds the same relationship at mark sizes nobody has shipped yet', () => {
+    // The failure mode was "it worked at the size it was written for". A range
+    // is the only honest test of a derivation.
+    for (let mark = 16; mark <= THEME_FLOOR.mark_render_px_max; mark += 1) {
+      for (const air of [0, 4, 10, 14, 24]) {
+        const box = lockupBox(mark, air);
+        expect(box.haloTop).toBeGreaterThanOrEqual(0);
+        expect(box.paintedBottom).toBeLessThanOrEqual(box.minHeight);
+      }
+    }
+  });
+
+  it('never draws a halo wider than the floor lets a service ask for', () => {
+    expect(HALO.extent).toBeLessThanOrEqual(THEME_FLOOR.halo_extent_max);
+  });
+
+  it('positions the halo from the padding rather than from a constant of its own', () => {
+    // The whole bug in one assertion. If `top` is ever a bare multiple of the
+    // mark again, the padding and the halo are two numbers that must agree and
+    // the next size change breaks it the same way.
+    const halo = SERVICE_THEME_CSS.slice(
+      SERVICE_THEME_CSS.indexOf('.uadp-theme-region .uadp-t-lockup-halo {'),
+    );
+    const rule = halo.slice(0, halo.indexOf('}'));
+    expect(rule).toMatch(/top: calc\(var\(--uadp-t-lockup-pad-top\) - var\(--uadp-t-halo-rise\)\)/);
+    expect(rule).not.toMatch(/top: calc\(var\(--uadp-t-mark-size\) \* -/);
+  });
+
+  it('derives the lockup’s room from the halo rather than from a literal', () => {
+    const at = SERVICE_THEME_CSS.indexOf(".uadp-t-lockup:not([data-halo='none'])");
+    expect(at).toBeGreaterThan(-1);
+    const rule = SERVICE_THEME_CSS.slice(at, SERVICE_THEME_CSS.indexOf('}', at));
+    expect(rule).toMatch(/--uadp-t-lockup-pad-top: max\(/);
+    expect(rule).toMatch(/var\(--uadp-t-halo-rise\)/);
+    expect(rule).toMatch(/min-height: calc\([\s\S]*var\(--uadp-t-halo-fall\)/);
+    // A floor, not a height: a wordmark that wraps must be able to grow past it.
+    expect(rule).not.toMatch(/[^-]height: calc/);
+  });
+
+  it('charges the halo’s clear space only to a lockup that has one', () => {
+    // A branded panel is drawn once per service. A bank that declared no halo
+    // should not be carrying a landing page's header height for it, so the
+    // derived room is scoped to a lockup whose halo is something other than
+    // `none` — and the component writes that onto the lockup itself.
+    expect(SERVICE_THEME_CSS).toContain(".uadp-t-lockup:not([data-halo='none'])");
+    const base = SERVICE_THEME_CSS.slice(SERVICE_THEME_CSS.indexOf('.uadp-t-lockup {'));
+    const rule = base.slice(0, base.indexOf('}'));
+    expect(rule).toMatch(/--uadp-t-lockup-pad-top: var\(--uadp-t-lockup-air\)/);
+    expect(rule).toContain('overflow: hidden');
   });
 });
 

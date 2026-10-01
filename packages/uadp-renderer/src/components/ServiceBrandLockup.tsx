@@ -56,7 +56,13 @@ export const ServiceBrandLockup: Component<ServiceBrandLockupProps> = (props) =>
   const wordmark = () => props.brand.wordmark;
 
   return (
-    <div class="uadp-t-lockup uadp-t-enter">
+    // The halo is declared on the lockup as well as on the halo itself. The
+    // stylesheet derives the lockup's padding and its min-height from the
+    // halo's geometry, and a lockup that declared none should not be paying for
+    // clear space nothing paints into — a branded panel is drawn once per
+    // service, and a bank that asked for no halo would otherwise carry a
+    // landing page's header height.
+    <div class="uadp-t-lockup uadp-t-enter" data-halo={props.brand.halo}>
       <Show when={props.brand.halo !== 'none'}>
         <div class="uadp-t-lockup-halo" data-halo={props.brand.halo} aria-hidden="true" />
       </Show>

@@ -48,6 +48,87 @@ const AMBIENT = {
   haloExtent: String(THEME_FLOOR.halo_extent_max),
 } as const;
 
+/**
+ * The brand halo's shape, as multiples of the mark — the numbers the lockup's
+ * padding is derived from.
+ *
+ * These are the client's, not the service's. `THEME_FLOOR.halo_extent_max` is a
+ * ceiling on what a service may ask for; what gets drawn inside that ceiling is
+ * a composition decision, and it is made here so that one number governs both
+ * the disc and the room the lockup gives it.
+ *
+ * `extent` is the one worth arguing about. Drawing the floor's full 3x means a
+ * lockup 159px tall before any clear space — a 45% increase on a block that is
+ * rendered once per panel in every branded service, a bank's as much as a
+ * landing page's. 2.4 is the largest halo the composition carries at close to
+ * the height it already had, and it is 2.4x of a mark the reader can see all
+ * of, where 3x was 3x of a mark with a quarter of it cut away.
+ */
+export const HALO = {
+  /** The disc, in multiples of the mark. Must stay <= THEME_FLOOR.halo_extent_max. */
+  extent: 2.4,
+  /** The glow's centre, below the mark's top edge, in multiples of the mark. */
+  centre: 0.85,
+  /** Where the glow's centre sits inside the disc's own box. */
+  discTop: 0.4,
+  /** The painted radius, as a share of the disc's box. */
+  reach: 0.547,
+  /** Where the ramp reaches the edge colour, as a share of that radius. */
+  edgeStop: 64,
+  /** Clear space around everything the lockup paints, on a regular panel. */
+  air: 14,
+  /** The same on a narrow panel, where the whole block is scaled down. */
+  airNarrow: 10,
+} as const;
+
+/** The two mark sizes this lockup is ever drawn at, and the air each one gets. */
+export const LOCKUP_SIZES = {
+  regular: { mark: Math.min(56, THEME_FLOOR.mark_render_px_max), air: HALO.air },
+  narrow: { mark: 40, air: HALO.airNarrow },
+} as const;
+
+export interface LockupBox {
+  /** The disc's side. */
+  haloSize: number;
+  /** Top padding — the rise plus the air, floored at the air. */
+  padTop: number;
+  /** The disc's top edge, in the lockup's own coordinates. */
+  haloTop: number;
+  /** The disc's bottom edge, same coordinates. */
+  haloBottom: number;
+  /** The lowest row the glow still paints, same coordinates. */
+  paintedBottom: number;
+  /** The lockup's floor height. */
+  minHeight: number;
+}
+
+/**
+ * The lockup's box, worked out exactly as the stylesheet works it out.
+ *
+ * Same arithmetic, same constants, in a form a test can hold to an invariant:
+ * every edge of the halo lands inside `0 .. minHeight`, with `air` to spare, at
+ * any mark size. The stylesheet does this in `calc()` because it has to; this
+ * exists because "the padding and the halo's offset agree" is a property worth
+ * failing a build over, and it is the property that silently stopped holding.
+ */
+export function lockupBox(markPx: number, airPx: number): LockupBox {
+  const haloSize = markPx * HALO.extent;
+  const centre = markPx * HALO.centre;
+  const reach = haloSize * HALO.reach;
+  const rise = haloSize * HALO.discTop - centre;
+  const fall = centre + reach;
+  const padTop = Math.max(airPx, rise + airPx);
+  const haloTop = padTop - rise;
+  return {
+    haloSize,
+    padTop,
+    haloTop,
+    haloBottom: haloTop + haloSize,
+    paintedBottom: padTop + fall,
+    minHeight: padTop + fall + airPx,
+  };
+}
+
 const CSS = `
 /* The region root. "isolation" keeps a service's shadows and blurs from
    compositing against Astral's chrome; "min-width: 0" is what allows every
@@ -248,33 +329,96 @@ const CSS = `
    monogram is what gets drawn — a complete lockup, not a placeholder. */
 .uadp-theme-region .uadp-t-lockup {
   --uadp-t-mark-size: min(56px, ${AMBIENT.markPx});
+  /* The one number in this block that is taste rather than arithmetic: the
+     clear space the composition is given on each side, outside everything it
+     paints. Everything else below is derived from it and from the mark. */
+  --uadp-t-lockup-air: ${LOCKUP_SIZES.regular.air}px;
+  /* A lockup with no halo paints nothing past its own type, so its room IS the
+     air. \`:not([data-halo='none'])\` below replaces this with the halo's. */
+  --uadp-t-lockup-pad-top: var(--uadp-t-lockup-air);
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 18px 0 14px;
+  box-sizing: border-box;
+  padding: var(--uadp-t-lockup-pad-top) 0 var(--uadp-t-lockup-air);
   min-width: 0;
-  /* The halo extends up to ${AMBIENT.haloExtent}x the mark and must not bleed past
-     the region's edge: containment is the same rule for decoration as for paint. */
+  /* The halo must not bleed past the region's edge: containment is the same
+     rule for decoration as for paint. It stays, and the room below is what
+     makes it harmless — a clip the halo never reaches. */
   overflow: hidden;
+}
+
+/* The halo's geometry, and the room it needs, from one set of numbers.
+
+   This used to be two independent constants that had to agree: a padding of
+   18px and a halo offset of \`mark * -0.35\`. They were written against a 56px
+   mark and they disagreed the moment either moved — and they did, by 19.6px at
+   the wide size and 14px at the narrow one, which the clip then ate off the top
+   of the glow. The offset was also measuring from the wrong edge: \`top\` on an
+   absolutely positioned child is relative to the padding box, not to the mark
+   the author was thinking of, so no amount of padding could ever have saved it.
+
+   So the halo is now placed FROM the padding and the padding is derived FROM
+   the halo. Four variables, each one a fact about the shape:
+
+     size    the disc, \`extent\` x the mark. \`extent\` is the client's, held under
+             THEME_FLOOR.halo_extent_max (${AMBIENT.haloExtent}) — the floor is a ceiling on what a
+             service may ask for, not an instruction to draw the maximum.
+     centre  where the glow is centred, below the mark's top edge. ${HALO.centre} of the
+             mark is the middle of the mark-gap-wordmark block at both sizes
+             this lockup renders, which is what makes the glow read as being
+             behind the whole lockup rather than behind the mark.
+     rise    how far the disc reaches ABOVE the mark's top edge. Falls out of
+             the two above; negative when the disc is small enough to start
+             below it, which \`max()\` then handles.
+     fall    how far the glow is still painting BELOW the mark's top edge.
+
+   \`rise\` and \`fall\` are the painted envelope, so padding-top carries the rise
+   and min-height carries the fall, each with the air on top. The halo's own
+   \`top\` then reads the padding back, which is what makes the two impossible to
+   disagree again: move the mark size, the extent or the air, and the room moves
+   with it. */
+.uadp-theme-region .uadp-t-lockup:not([data-halo='none']) {
+  --uadp-t-halo-size: calc(var(--uadp-t-mark-size) * ${HALO.extent});
+  --uadp-t-halo-centre: calc(var(--uadp-t-mark-size) * ${HALO.centre});
+  --uadp-t-halo-reach: calc(var(--uadp-t-halo-size) * ${HALO.reach});
+  --uadp-t-halo-rise: calc(var(--uadp-t-halo-size) * ${HALO.discTop} - var(--uadp-t-halo-centre));
+  --uadp-t-halo-fall: calc(var(--uadp-t-halo-centre) + var(--uadp-t-halo-reach));
+  --uadp-t-lockup-pad-top: max(
+    var(--uadp-t-lockup-air),
+    calc(var(--uadp-t-halo-rise) + var(--uadp-t-lockup-air))
+  );
+  /* Not a height: a floor. A wordmark that wraps to three lines grows the box
+     past this and the halo, anchored to the top, stays inside it. */
+  min-height: calc(
+    var(--uadp-t-lockup-pad-top) + var(--uadp-t-halo-fall) + var(--uadp-t-lockup-air)
+  );
 }
 .uadp-theme-region .uadp-t-lockup-halo {
   position: absolute;
-  top: calc(var(--uadp-t-mark-size) * -0.35);
+  /* The padding carries the rise, so the disc's top edge lands exactly one
+     air's width inside the box — at every mark size, by construction. */
+  top: calc(var(--uadp-t-lockup-pad-top) - var(--uadp-t-halo-rise));
   left: 50%;
-  width: calc(var(--uadp-t-mark-size) * ${AMBIENT.haloExtent});
-  height: calc(var(--uadp-t-mark-size) * ${AMBIENT.haloExtent});
+  width: var(--uadp-t-halo-size);
+  height: var(--uadp-t-halo-size);
   /* Centred with a margin rather than a transform: the reduced-motion block
      zeroes transforms, and a halo that was POSITIONED by one would jump across
      the panel the moment the user asked for stillness. */
-  margin-left: calc(var(--uadp-t-mark-size) * ${AMBIENT.haloExtent} / -2);
+  margin-left: calc(var(--uadp-t-halo-size) / -2);
   pointer-events: none;
   border-radius: 50%;
 }
+/* The gradient is given its radius rather than left to \`farthest-corner\`, which
+   would make how far the glow paints a consequence of the box's aspect ratio
+   instead of a number stated here. \`--uadp-t-halo-reach\` IS the painted radius,
+   and it is the same variable \`fall\` is built from. The ${HALO.edgeStop}% stop keeps the
+   core/edge split where it was when the ramp ran to a corner. */
 .uadp-theme-region .uadp-t-lockup-halo[data-halo='glow'],
 .uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings'] {
-  background: radial-gradient(circle at 50% 40%, var(--uadp-t-halo-core), var(--uadp-t-halo-edge) 45%, transparent 70%);
+  background: radial-gradient(circle var(--uadp-t-halo-reach) at 50% ${HALO.discTop * 100}%, var(--uadp-t-halo-core), var(--uadp-t-halo-edge) ${HALO.edgeStop}%, transparent);
 }
 .uadp-theme-region .uadp-t-lockup-halo[data-halo='rings']::before,
 .uadp-theme-region .uadp-t-lockup-halo[data-halo='glow_rings']::before,
@@ -333,11 +477,12 @@ const CSS = `
 }
 
 /* Narrow: the lockup is an identity, not a splash screen.
-   At 56px of mark plus a 26px wordmark plus its padding the block is ~127px
-   tall, and it is drawn once per panel — on a 320px phone panel that is most
-   of what the reader can see before a single sentence of content. Everything
-   scales down together; the halo follows, because it is sized from
-   \`--uadp-t-mark-size\` and never from a number of its own.
+   At 56px of mark plus a 26px wordmark plus its halo's clear space the block is
+   ~155px tall, and it is drawn once per panel — on a 320px phone panel that is
+   most of what the reader can see before a single sentence of content. Two
+   numbers move here and everything else follows them: the mark, and the air.
+   The halo re-derives from both, because its size, its offset and the room it
+   is given are all expressed in those terms and never in numbers of their own.
 
    20px at the display weight is still large text by WCAG's bold threshold
    (19px), so a declared gradient survives the shrink. \`ink-treatment.ts\`
@@ -345,9 +490,9 @@ const CSS = `
    keeps this comment from being the only thing standing between a 3:1 ramp and
    a caption. */
 .uadp-theme-region[data-uadp-width='narrow'] .uadp-t-lockup {
-  --uadp-t-mark-size: 40px;
+  --uadp-t-mark-size: ${LOCKUP_SIZES.narrow.mark}px;
+  --uadp-t-lockup-air: ${LOCKUP_SIZES.narrow.air}px;
   gap: 6px;
-  padding: 12px 0 10px;
 }
 .uadp-theme-region[data-uadp-width='narrow'] .uadp-t-wordmark { font-size: 20px; }
 
