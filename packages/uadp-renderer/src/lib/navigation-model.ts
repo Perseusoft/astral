@@ -45,7 +45,9 @@ import {
   nodeLanguages,
   nodeShortLabel,
   primaryMenu,
+  readBlock,
   type I18nOverlayLang,
+  type IgnoredKey,
   type Link,
   type LinkRel,
   type MenuEntry,
@@ -157,6 +159,20 @@ export interface ServiceMenu {
   primary: PrimaryMenuModel;
   /** True when the manifest's map was available, false when links alone were. */
   mapped: boolean;
+  /**
+   * What this client did not understand in the map and the overlay, and
+   * therefore read past (§23.5).
+   *
+   * Paths are prefixed with the block they came from — `navigation.nodes[3].x`,
+   * `i18n.es.navigation.home.y` — because a reader of this list is looking at a
+   * manifest, not at a parse, and "which block" is the first thing they need.
+   *
+   * It is a statement about the CLIENT, never about the service: from here a
+   * field a newer spec added and a publisher's typo look identical, and only
+   * the publisher's lint can tell them apart. Never a reason to draw the menu
+   * differently or to say anything to the reader.
+   */
+  ignored: IgnoredKey[];
 }
 
 export interface ServiceMenuInput {
@@ -182,11 +198,25 @@ const EMPTY_MENU: ServiceMenu = {
   current: null,
   primary: { entries: [], current: null, declared: false },
   mapped: false,
+  ignored: [],
 };
 
 // ---------------------------------------------------------------------------
 // Parsing — every input is service-controlled, so nothing is trusted
 // ---------------------------------------------------------------------------
+
+/**
+ * Somewhere to put what the reader did not understand, as it reads.
+ *
+ * A sink rather than a return value because three readers feed it and the menu
+ * is built from their outputs, not from a tuple threaded through every call.
+ * `block` is what the manifest calls the thing, so a report says
+ * `navigation.nodes[3].x` and not `nodes[3].x` — the latter is a sentence about
+ * a parse, and the person reading it is looking at a manifest.
+ */
+function collect(into: IgnoredKey[], block: string, ignored: readonly IgnoredKey[]): void {
+  for (const k of ignored) into.push({ ...k, path: [block, ...k.path] });
+}
 
 /**
  * The navigation block, or null.
@@ -196,11 +226,17 @@ const EMPTY_MENU: ServiceMenu = {
  * not resolve is not a map — it is a list that would silently lose whole
  * branches. Falling back to the links path shows fewer places but never a
  * wrong shape.
+ *
+ * `readBlock`, not the schema directly (§23.1): this is a client in the field,
+ * and the manifest it is reading may have been written against a newer
+ * vocabulary than this build knows. A key or a word this client has never seen
+ * costs that key or that word — never the map.
  */
-function parseNavigation(raw: unknown): Navigation | null {
+function parseNavigation(raw: unknown, ignored: IgnoredKey[]): Navigation | null {
   if (raw === null || typeof raw !== 'object') return null;
-  const parsed = NavigationSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+  const reading = readBlock(NavigationSchema, raw);
+  collect(ignored, 'navigation', reading.ignored);
+  return reading.ok ? reading.data : null;
 }
 
 /**
@@ -210,26 +246,32 @@ function parseNavigation(raw: unknown): Navigation | null {
  * pointers, so one malformed entry says nothing about the other nine. Dropping
  * the whole array because a service typed one `rel` wrong would hide nine good
  * destinations to punish one bad one.
+ *
+ * Read tolerantly for the same reason as the map above, and it matters as much
+ * here: a pointer is one object, so one key from a newer spec used to cost the
+ * whole destination, silently, with the other nine looking fine.
  */
-function parseLinks(raw: unknown): Link[] {
+function parseLinks(raw: unknown, ignored: IgnoredKey[] = []): Link[] {
   if (!Array.isArray(raw)) return [];
   const out: Link[] = [];
-  for (const entry of raw.slice(0, NAVIGATION_FLOOR.links_per_object_max)) {
-    const parsed = LinkSchema.safeParse(entry);
-    if (parsed.success) out.push(parsed.data);
-  }
+  raw.slice(0, NAVIGATION_FLOOR.links_per_object_max).forEach((entry, i) => {
+    const reading = readBlock(LinkSchema, entry);
+    collect(ignored, 'links', reading.ignored.map((k) => ({ ...k, path: [i, ...k.path] })));
+    if (reading.ok) out.push(reading.data);
+  });
   return out;
 }
 
 /** The overlay for the user's language, by RFC 4647 basic filtering. */
-function overlayFor(raw: unknown, userLanguage: string): I18nOverlayLang | null {
+function overlayFor(raw: unknown, userLanguage: string, ignored: IgnoredKey[]): I18nOverlayLang | null {
   if (raw === null || typeof raw !== 'object') return null;
-  const parsed = I18nOverlaySchema.safeParse(raw);
-  if (!parsed.success) return null;
-  const tags = Object.keys(parsed.data);
+  const reading = readBlock(I18nOverlaySchema, raw);
+  collect(ignored, 'i18n', reading.ignored);
+  if (!reading.ok) return null;
+  const tags = Object.keys(reading.data);
   if (tags.length === 0) return null;
   const match = negotiateLanguage([userLanguage], tags, '');
-  return match ? (parsed.data[match] ?? null) : null;
+  return match ? (reading.data[match] ?? null) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -515,8 +557,9 @@ function destinationFromLink(
 export function buildServiceMenu(input: ServiceMenuInput): ServiceMenu {
   const contentLanguages = input.contentLanguages ?? [];
   const userLanguage = input.userLanguage;
-  const overlay = overlayFor(input.i18n, userLanguage);
-  const nav = parseNavigation(input.navigation);
+  const ignored: IgnoredKey[] = [];
+  const overlay = overlayFor(input.i18n, userLanguage, ignored);
+  const nav = parseNavigation(input.navigation, ignored);
 
   const groups: NavGroup[] = nav
     ? groupsFromNavigation(nav, { overlay, contentLanguages, userLanguage })
@@ -551,8 +594,8 @@ export function buildServiceMenu(input: ServiceMenuInput): ServiceMenu {
   // speaks for itself, and when both name the same place the broader statement
   // is the one to keep.
   const links = [
-    ...parseLinks(input.responseLinks),
-    ...(input.itemLinks ?? []).flatMap((raw) => parseLinks(raw)),
+    ...parseLinks(input.responseLinks, ignored),
+    ...(input.itemLinks ?? []).flatMap((raw) => parseLinks(raw, ignored)),
   ];
 
   const extra: NavDestination[] = [];
@@ -588,7 +631,7 @@ export function buildServiceMenu(input: ServiceMenuInput): ServiceMenu {
 
   const live = groups.filter((group) => group.items.length > 0);
   const count = live.reduce((sum, group) => sum + group.items.length, 0);
-  if (count === 0 && current === null) return EMPTY_MENU;
+  if (count === 0 && current === null) return { ...EMPTY_MENU, ignored };
 
   // The bar's own model. With a map it is the publisher's menu (§21); without
   // one there is no menu to read, only the pointers that happened to arrive, so
@@ -598,7 +641,7 @@ export function buildServiceMenu(input: ServiceMenuInput): ServiceMenu {
     ? primaryFromNavigation(nav, ctx, currentNode)
     : { entries: live.flatMap((group) => group.items), current, declared: false };
 
-  return { groups: live, count, current, primary, mapped: nav !== null };
+  return { groups: live, count, current, primary, mapped: nav !== null, ignored };
 }
 
 // ---------------------------------------------------------------------------

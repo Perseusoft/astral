@@ -23,7 +23,7 @@
  * tenth of that: a service that is down must not be re-probed on every tool
  * call, and must not be written off for ten minutes either.
  */
-import { LanguagesSchema } from "@astral/uadp-core";
+import { LanguagesSchema, readBlock } from "@astral/uadp-core";
 import { cachedMarkResolution, resolveServiceMark } from "./mark-proxy.js";
 
 const TTL_MS = 10 * 60_000;
@@ -323,8 +323,17 @@ export function manifestRendering(manifest: Record<string, unknown> | null): unk
 export function manifestContentLanguages(
   manifest: Record<string, unknown> | null
 ): string[] | undefined {
-  const parsed = LanguagesSchema.safeParse(manifest?.languages);
-  return parsed.success ? [...parsed.data.content] : undefined;
+  // Read the way `readLanguages` reads it, and for the reason the paragraph
+  // above gives: the same test has to gate both, so the forwarded list is the
+  // one the gateway will actually negotiate with. `readBlock` (§23.1) is now
+  // that test on both sides — a key or a word from a newer vocabulary costs
+  // the key or the word, never the block.
+  //
+  // Nothing is logged here. `readLanguages` runs over the same bytes of the
+  // same manifest and says it once; a second line would only teach whoever
+  // reads the log that the gateway says everything twice.
+  const parsed = readBlock(LanguagesSchema, manifest?.languages);
+  return parsed.ok ? [...parsed.data.content] : undefined;
 }
 
 /**

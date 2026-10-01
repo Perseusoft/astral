@@ -1414,6 +1414,7 @@ La identidad de un servicio se aplica **solo al área de contenido de su panel**
 | Esquema ausente | Paleta base del cliente + `accent` medido como tinta |
 | Fuente no disponible (red, familia desconocida) | `generic`, sin bloquear |
 | `theme` inválido (falla `ServiceThemeSchema` en un valor, un suelo o una regla cruzada) | El bloque **entero** se ignora y se registra; `accent` v2 sigue aplicando. No se aplica parcialmente un bloque que falló validación |
+| Palabra que una lista cerrada opcional no tiene (`entrance: "blur"`, `radius: "squircle"`) | **No invalida el bloque.** El cliente descarta ese campo — el aspecto queda como si el servicio no lo hubiera declarado — lo registra con la palabra, y aplica el resto (`readBlock`, §23.7). Para el editor sigue siendo un error de *lint* |
 | Clave que el vocabulario no nombra, en cualquier objeto del bloque | **No invalida el bloque.** El cliente la descarta, la registra y aplica el resto (`readBlock`, §23); para el editor es un error de *lint* (`lintBlock`). Hasta v3.5 esta fila decía "una clave desconocida puede ser un sondeo, no un despiste" e invalidaba el bloque entero; §23 explica por qué eso rompía a todos los clientes desplegados con cada campo nuevo, y por qué la clave sigue sin llegar al renderer |
 | `UserPreferences.service_theme: palette_only` | Solo `palette`; tipografía, forma y movimiento del cliente |
 | `UserPreferences.service_theme: off` | Tema del cliente; solo `accent` como tinta medida (comportamiento v2) |
@@ -2080,6 +2081,7 @@ The resolution order of §17.2 is unchanged; the new blocks slot in as *characte
 | No attribution proof | No `brand`, no `ambient`, no `ink` treatment — as no `surface` |
 | Wordmark equals the client's product name from a foreign domain | Plain text, `solid` ink, no treatment, no halo, no ambient |
 | Any unknown key in `ink`, `brand`, `ambient`, `mark`, `wordmark` | Dropped and reported; the rest of the `theme` applies (§23). A publisher's lint refuses the key; a client's reader ignores it; the renderer never sees it either way. (As first written, this row made it a schema failure that discarded the whole `theme` — the policy §23 reverses) |
+| A word an optional closed list does not have (`halo: "aurora"`, `mark: "orbit"`) | The field is dropped and reported with the word; that role renders at the client's default, which is the same rendering as a publisher who said nothing (§23.7). `shape` on a `mark` is required, so an unknown word there costs the mark — and the monogram, which §20.3 calls a complete rendering, is what is drawn |
 
 
 ### 20.9  Outside the vocabulary, and why
@@ -2231,6 +2233,7 @@ Thirty-two characters is a word or three in any script menus are written in; a m
 | No `primary` | The direct children of `home`, in order — derived the same way by every client |
 | `primary` names a node or section that does not exist, names a place twice, or has more than 8 entries | `NavigationSchema` fails; the whole `navigation` block is rejected and logged; the client falls back to `links` (§18.5). These are cross-field rules and a floor, which §23 keeps fatal |
 | An entry, a node or the block carries a key this vocabulary does not name | Dropped and reported; the rest of the block applies (§23). For the publisher it is a lint error. (As first written, this row rejected the whole block — which is what a v3.3 client did to a manifest carrying `short_label`) |
+| An entry carries an `emphasis` this client's list does not have | That entry's `emphasis` is dropped and reported with the word; the entry is drawn plain, which is the first row of §22.6 (§23.7). The rest of the menu is untouched |
 | More primary entries than fit | Dropped from the end; the rest reachable through the client's own "more" |
 | Section entry on a client that cannot focus sections | The entry's node, with the section's label |
 | A primary node the reader cannot read (§19, per-node `languages`) | Shown, and marked as the rest of the bar marks it; being primary does not change availability |
@@ -2341,7 +2344,8 @@ So the client composes the two: the call to action, when it is the current node,
 | No `emphasis` on an entry | `plain`. The reference manifest's four links say nothing and are plain by this rule |
 | No entry declares `call_to_action` | A menu of plain entries — exactly the §21 menu, nothing set apart |
 | A client with no second treatment for a menu entry | Draws the call to action as a plain entry, in place. Nothing is missing; the publisher's preference is not shown |
-| Two entries declare `call_to_action`, or one does on a structural node, or the value is not one of the two words | `NavigationSchema` fails; the whole `navigation` block is rejected and logged; the client falls back to `links` (§18.5, §21.7). The first two are cross-field rules; the third is a known key with a value outside its closed list — all three stay fatal under §23.3, and the third is the one §23.7 flags as an open question |
+| Two entries declare `call_to_action`, or one does on a structural node | `NavigationSchema` fails; the whole `navigation` block is rejected and logged; the client falls back to `links` (§18.5, §21.7). Both are cross-field rules: the publisher has said two things that cannot both be true, and §23.2 keeps them fatal |
+| The value is a word neither this document nor the client has | The client drops `emphasis` on that entry and draws it plain — the first row of this table — and reports the word as ignored (§23.7). A publisher's lint still refuses it, which is where a typo belongs |
 | More entries than fit | Plain entries dropped from the end; the call to action dropped last (§22.4) |
 | The call to action is the current node | Stated as current (§21.4), and MAY keep its apartness |
 | No `primary` | A derived menu (§21.4), every entry `plain` |
@@ -2359,7 +2363,7 @@ So the client composes the two: the call to action, when it is the current node,
 | `button`, `outlined`, `filled`, `variant`, `style`, `align` | Treatments. The client's surface decides how one thing is set apart, and whether it is a button at all |
 | A colour or an ink for the call to action | §17.10, §20: the palette is the publisher's; which role gets which colour is the client's |
 | `emphasis` on a node | A property of the menu attached to the map (§22.2). The same node can be a plain footer link and the bar's button |
-| A boolean `cta: true` | Cannot name its own default, and cannot grow by one name through versioning the way a closed word list can — though see §23.7: a new *word* is not yet something a deployed client reads past, where a new *key* is |
+| A boolean `cta: true` | Cannot name its own default, and cannot grow by one name through versioning the way a closed word list can. That promise is now kept by §23.7: a deployed client reads past a word it has never seen exactly as it reads past a key, so the list can grow |
 
 
 ### 22.8  The reference manifest
@@ -2371,23 +2375,23 @@ So the client composes the two: the call to action, when it is the current node,
 
 > This section is normative for every vocabulary in this document — `navigation` and `links` (§18, §21, §22), `rendering.theme` (§17, §20), `languages`, `i18n` and `translation` (§19) — and for any vocabulary added after it. It is written so that an implementer can follow it without reading `packages/uadp-core`. Where §17.9, §18.2, §19.11, §20.8, §21.3, §21.7 and §22.6 recorded the earlier policy, they now point here.
 
-Twice in a row an addition to a closed object broke every deployed client. `short_label` (v3.4) was a new key on a navigation node; `emphasis` (v3.5) was a new key on a menu entry. Each was optional, each had a documented fallback, and each was lost exactly as designed by any client that already had the field. But a client at the *previous* schema did not lose the field. It lost the block: its validator refused the object for carrying a key it did not know, the refused object failed the block, and the client fell back as if the publisher had declared no navigation at all. A v3.4 client reading a v3.5 manifest did not get a menu without a call to action; it got no menu.
+Twice in a row an addition to a closed object broke every deployed client, and a third time was waiting in the closed lists. `short_label` (v3.4) was a new key on a navigation node; `emphasis` (v3.5) was a new key on a menu entry. Each was optional, each had a documented fallback, and each was lost exactly as designed by any client that already had the field. But a client at the *previous* schema did not lose the field. It lost the block: its validator refused the object for carrying a key it did not know, the refused object failed the block, and the client fell back as if the publisher had declared no navigation at all. A v3.4 client reading a v3.5 manifest did not get a menu without a call to action; it got no menu.
 
 That was the stated policy — "an unknown key may be a probe, not a slip; the whole block fails" — and it was defending against a smaller harm than it caused. UADP exists so that a third party can publish once and any agent can read it. A protocol in which every addition to the vocabulary breaks every client that has not shipped in lockstep cannot be adopted by anyone who is not us, which is everyone. This section replaces that policy.
 
 
 ### 23.1  The rule
 
-> **A key a client does not know is a thing that client does not do yet. It is never a reason to discard what the client does know.**
+> **A key a client does not know — or a word it does not know — is a thing that client does not do yet. It is never a reason to discard what the client does know.**
 
 Stated as what each party does:
 
-| Who | Reading a document with a key the vocabulary does not name | Why |
+| Who | Reading a document with a key the vocabulary does not name, or a word a closed list does not have | Why |
 | --- | --- | --- |
-| **A client in the field** (a renderer, an agent runtime, a gateway) | **MUST drop the key, MUST NOT fail the object or the block because of it, and SHOULD report it** — to a log and, where the client has one, to the surface that shows what a service declared. The block is read as if the key were absent, and absence is defined for every optional key in this document | The document may be newer than the client. The fallback for an absent field is already specified; the fallback for a missing block is "the publisher said nothing", which is false |
-| **A publisher** authoring, building or testing a manifest | **MUST treat the key as an error.** The vocabulary is closed; a key outside it is a typo or a field this document does not have | `short_lable` silently read as "no short label" is a manifest its author believes works, for months. Strictness belongs where the author can see it |
+| **A client in the field** (a renderer, an agent runtime, a gateway) | **MUST drop it — the key, or the field that carried the word — MUST NOT fail the object or the block because of it, and SHOULD report it** — to a log and, where the client has one, to the surface that shows what a service declared. The block is read as if that field were absent, and absence is defined for every optional key in this document | The document may be newer than the client. The fallback for an absent field is already specified; the fallback for a missing block is "the publisher said nothing", which is false |
+| **A publisher** authoring, building or testing a manifest | **MUST treat it as an error.** The vocabulary is closed, and so is every list in it; a key or a word outside them is a typo or something this document does not have | `short_lable` silently read as "no short label" is a manifest its author believes works, for months. `secondery` read as "no emphasis" is the same manifest. Strictness belongs where the author can see it |
 
-Both parties use the **same schema**. The schema states the vocabulary once, as a set of closed objects. What differs is the reader: a publisher's reader treats an unknown key as a failure; a client's reader treats it as something to remove, report, and read past. In JSON-Schema terms a publisher validates with `additionalProperties: false` and a client with `additionalProperties: true` *plus* removal of what was not understood — not plain pass-through, for the reason in §23.4.
+Both parties use the **same schema**. The schema states the vocabulary once, as a set of closed objects with closed lists in them. What differs is the reader: a publisher's reader treats an unrecognised name as a failure; a client's reader treats it as something to remove, report, and read past. In JSON-Schema terms a publisher validates with `additionalProperties: false` and a client with `additionalProperties: true` *plus* removal of what was not understood — not plain pass-through, for the reason in §23.4 — and removes, likewise, any field whose value its `enum` does not contain before deciding whether the object still stands.
 
 
 ### 23.2  What is still fatal, and why
@@ -2397,16 +2401,16 @@ Tolerance is for the one case where the client is the thing that is out of date.
 | Failure | Example | Scope of the rejection | Why tolerance does not apply |
 | --- | --- | --- | --- |
 | **A known key with a value of the wrong type** | `short_label: 123`, `nodes: "x"`, `weights: 400` | The object, and therefore the block it is in | The client understands the key and cannot apply the value. There is no "as if absent" for a key that is present and malformed; inventing one would mean guessing what the publisher meant |
-| **A known key with a value outside its closed list** | `emphasis: "button"`, `rel: "self"`, `entrance: "blur"`, `provider: "url"` | The object, and therefore the block | A word the list does not have. Today this is fatal for the same reason as a wrong type. §23.7 flags it as the one open question in this section |
+| **A known key whose value is not even a word** | `emphasis: 123`, `rel: ["up"]`, `entrance: null` | The object, and therefore the block | The client understands the key and what it got is not a member of any list, present or future. There is nothing to be tolerant about: this is the row above, in a slot that happens to hold words |
 | **A value failing its own rule** | `surface: "red"` (not `#RRGGBB`), `href: "javascript:…"`, `endpoint` with `?`, a family name with `/` | The object, and the block | These rules exist against a class of harm (§17.10, §20.9); loosening them is not compatibility, it is removing the guard |
 | **A floor exceeded** | 257 nodes, a 121-character `label`, 9 `primary` entries, 4 ramp stops | The block | A floor is a promise every client keeps; a client MAY be stricter and MUST NOT be looser (§17.7, §18.8, §19.9) |
 | **A cross-field rule broken** | `primary` naming no node; two `call_to_action`; `home` with no endpoint; a cycle; `gradient` with no `ramp`; `default` not in `content`; a client translation with no `original` | The block | The publisher has said two things that cannot both be true. A block read without one of them is a block the client made up |
 | **A required key missing** | a `link` with no `href`; `languages` with no `default`; a `mark` with no `shape` | The object, and the block where the object is required | Nothing to read |
 | **Not an object where an object is required** | `theme: "dark-mode-please"`, `navigation: [ … ]` | The block | There is no document |
 
-The distinction that produced the regression, stated once: **a key the client has never heard of** is the first row of §23.1 and survives; **a key the client knows, with a value it cannot accept** is this table and does not. The earlier policy conflated them.
+The distinction that produced the regression, stated once: **a name the client has never heard of** — a key, or a word in a closed list — is the first row of §23.1 and survives; **a key the client knows, holding something no list could ever contain** is this table and does not. The earlier policy conflated them, first for keys and then for words.
 
-Reading order matters and is fixed: a client first removes the keys it does not know, then validates what is left. A document with an unknown key *and* a wrong value is rejected for the wrong value, with the unknown key reported alongside, so that a log says both things and a publisher reading it is not sent chasing the wrong one.
+Reading order matters and is fixed: a client first removes the keys and the words it does not know, then validates what is left. A document with an unknown key *and* a wrong value is rejected for the wrong value, with the unknown key reported alongside, so that a log says both things and a publisher reading it is not sent chasing the wrong one. The same order is what makes an unknown word on a *required* field fail honestly: the field is removed, and the second parse says it is missing — which is true, and is the sentence a reader needs.
 
 
 ### 23.3  Scope — which objects are closed, and what is not an "unknown key"
@@ -2430,18 +2434,23 @@ This is why the rule is "drop and report" and not "pass through": a pass-through
 
 ### 23.5  Reporting — what a client does with what it ignored
 
-A client SHOULD surface ignored keys where a developer, not an end user, will see them: a console line, and the inspector that already shows what a service declared. The line reads as a fact about *the client* — "this client does not read `nodes[3].short_lable`" — not as an error about the service, because from the reader's chair it cannot tell a typo from a field it is too old for, and only the publisher's lint can.
+A client SHOULD surface what it ignored where a developer, not an end user, will see it: a console line, and the inspector that already shows what a service declared. The line reads as a fact about *the client* — "this client does not read `nodes[3].short_lable`", "this client does not read `primary[0].emphasis: secondary`" — not as an error about the service, because from the reader's chair it cannot tell a typo from a field it is too old for, and only the publisher's lint can. A publisher who used a newer field correctly must never be shown as having done something wrong.
 
-A client MUST NOT show an ignored key to the end user as a problem with the service, and MUST NOT change what it renders because a key was ignored (no "this service uses features your client does not support" banner): the block is being rendered as its fallback rules specify, and that is not a degraded state the user needs to know about.
+**What the report carries.** A place always; the VALUE of an unknown key never; the WORD of an unknown enum value, when it is shaped like a word. The asymmetry is deliberate and is the whole of it:
 
-Astral's reference client: `readBlock` returns the parsed block and an `ignored` list; the renderer's theme report and navigation model carry that list; the inspector's "what the service declared" pane is where it belongs, beside the raw `ai_hints`. (At the time of writing the two renderer call sites still call the strict parser directly and are the next change; see the note at the end of §23.8.)
+- an unknown **key** can hold anything a publisher can type — a URL, a stylesheet, a document. Quoting it would reopen the channel that dropping the key closed (§23.4), and the place alone is enough: the key is right there in the manifest the developer is looking at.
+- an unknown **word** is drawn from a slot whose every legal value is a short token, and it is the one thing a developer cannot read off the place: "we do not read `emphasis`" sends them to a field they can see is populated, where "we do not read `emphasis: secondary`" tells them which word this client is behind on. A client MUST bound what it quotes — Astral quotes a received value only when it matches `^[a-z0-9_-]{1,24}$`, and reports the field alone otherwise — so that a service writing a sentence or a URL where a word belongs gets the key-only treatment.
+
+A client MUST NOT show an ignored key or word to the end user as a problem with the service, and MUST NOT change what it renders because something was ignored (no "this service uses features your client does not support" banner): the block is being rendered as its fallback rules specify, and that is not a degraded state the user needs to know about.
+
+Astral's reference client: `readBlock` returns the parsed block and an `ignored` list; `ServiceMenu.ignored` and `ServiceThemeReport.ignored` carry it to whoever renders; the gateway logs it beside the languages it read; the inspector's "what the service declared" pane shows it under "read past by this version of Astral", beside the raw `ai_hints`.
 
 
 ### 23.6  Versions decide nothing here
 
 `hints_version` exists (§2.3) and keeps its job: cache invalidation and a changelog line. It does not decide how a block is read, and a client MUST NOT refuse, warn about, or read differently a block whose manifest declares a version the client does not recognise.
 
-The argument: a version number says what a publisher *thinks* they sent. The document says what they sent. A client that gates on the number has two choices, both wrong — refuse newer versions, which is the fatality back under another name; or accept them and then read the document anyway, in which case the number decided nothing. Behaviour therefore depends only on what the document contains: a key the client knows is read, a key it does not is dropped and reported, regardless of any version anywhere.
+The argument: a version number says what a publisher *thinks* they sent. The document says what they sent. A client that gates on the number has two choices, both wrong — refuse newer versions, which is the fatality back under another name; or accept them and then read the document anyway, in which case the number decided nothing. Behaviour therefore depends only on what the document contains: a key or a word the client knows is read, one it does not is dropped and reported, regardless of any version anywhere.
 
 Where a version *would* matter is a change of meaning — a key that keeps its name and changes what it means — and the protocol's answer to that is §6.4: it is breaking, it bumps `uadp_version`, and no amount of key tolerance makes it safe. A vocabulary that respects §23.7 never needs it.
 
@@ -2455,10 +2464,20 @@ Given §23.1, these are the additions a vocabulary may make, and what each costs
 | **A new optional key on a closed object** (`short_label`, `emphasis`) | **Yes.** This is the case §23 exists for | The block without the key, by the key's own fallback; the key reported as ignored |
 | A new closed object under a new optional key (`brand`, `ambient`) | **Yes** | As above: the whole sub-block is one ignored key |
 | A new entry in a record (a new language, a new node) | **Yes** | Read as data |
-| **A new word in an existing closed list** (`rel`, `emphasis`, `entrance`, `provider`) | **No — not yet.** A deployed client rejects the object for a value outside the list (§23.2, second row) | The object, and so the block, is lost — the same failure mode as before this section, for words instead of keys |
+| **A new word in an existing closed list on an OPTIONAL key** (`emphasis`, `entrance`, `radius`, `halo`) | **Yes.** Decided in v3.6; this row used to say "not yet" | The field as if absent, by the key's own fallback; the word reported as ignored |
+| **A new word in an existing closed list on a REQUIRED key** (`rel`, `provider`, `negotiation`, `shape`, `by`) | **No**, for the object that uses it — and only for that object | The field becomes missing and the object fails saying so. Other objects in the block are unaffected where the block's own rules allow it (a `links[]` entry is dropped alone; a `typography.body` takes the theme with it) |
 | A new required key, a removed key, a key whose meaning changes | **No.** §6.4 applies | Breaking; `uadp_version` bump |
 
-The fourth row is the open question this section leaves deliberately. The argument for making a new word on an *optional* key non-fatal — "as if absent", by the key's own fallback, reported like a key — is the same argument as for keys, and §22.7 already promises that a closed word list "can grow by one name through versioning". The argument against is that it widens the rule from "a thing I have never heard of" to "a value I do not accept", and a required key (`rel`, `provider`, `negotiation`) has no absence to fall to, so the rule would have to differ by key. This section keeps every unknown word fatal, says so, and records that **adding a word to a closed list is, today, a change that breaks deployed clients and must be treated as one**. The decision belongs to whichever version first needs to add a word.
+**The decision, and why it went this way.** As first written this section left the word case open and recorded that adding a word was breaking. It is not, any more. The argument that settled it is that a word is the same regression one step in: `emphasis: "secondary"` costs a deployed client exactly what `emphasis` itself cost it — the object, and with it the block — and a protocol that cannot grow a closed list without a flag day has the same adoption problem §23 was written to fix, in a slightly smaller box. §22.7 had already promised that a closed word list "can grow by one name through versioning"; a vocabulary where that promise costs every deployed client its menu was not keeping it.
+
+The objection — that this widens the rule from "a name I have never heard of" to "a value I do not accept" — is answered by *how* a word is read past rather than by a second rule. A client removes the FIELD that carried the word and parses again, and the schema decides what that means:
+
+- on an **optional** key the field is now absent, and absence is specified for every optional key in this document. A client that has never heard of `secondary` draws a plain entry — which is precisely what it would draw for a publisher who said nothing, and precisely what §22.4 already tells it to draw for a treatment it does not have.
+- on a **required** key the field is now missing, and the object fails for the reason it should: there is no reading of a `rel` or a `negotiation` the client does not understand, and a client that guessed one would be inventing a destination. The failure says "missing", which is true after the removal and is the honest sentence.
+
+So the rule is one rule — remove what you do not recognise, then let the schema speak — and it differs by key only in the way the schema already differs by key. Nothing here is a reason to prefer required keys to optional ones when growing a list: **a vocabulary that wants to grow a closed list SHOULD grow it on an optional key**, and this document's own lists are built that way wherever the absence of the field has a meaning.
+
+What has not changed: a word outside the list is still an ERROR for a publisher (§23.1, second row), reported by `lintBlock` with the field, the word it got and the words it has. `secondery` is a typo, it is caught where it is authored, and nothing about field tolerance makes it less loud there.
 
 
 ### 23.8  The reference implementation
@@ -2467,9 +2486,19 @@ The fourth row is the open question this section leaves deliberately. The argume
 
 - `closed(shape)` builds every object in the three vocabularies: the declared keys plus `$comment`, strict. It is the statement of the vocabulary and is made once. A test holds that every object reachable from `NavigationSchema`, `ServiceThemeSchema`, `LanguagesSchema`, `I18nOverlaySchema`, `TranslationSchema` and `LinkSchema` is built with it, so the publisher's lint cannot go quietly blind to one object.
 - `lintBlock(schema, document)` is the publisher's reader: the schema as authored. It returns the verdict, every issue, and the unknown keys picked out by name and place, so that a tool can say "`nodes[3].short_lable` is not a field" rather than "invalid". This repo runs it over its own manifest in CI.
-- `readBlock(schema, document)` is the client's reader. It parses with the same schema; takes every "unrecognised key" issue; removes exactly those keys from a copy of the document; parses again; and returns the result of the second parse together with the list of what it removed. Whatever the second parse says is final: that is how §23.2 stays fatal without any rule being written twice. It never throws and never mutates the document it was handed.
-- `packages/uadp-core/tests/compat.test.ts` holds the property generically. It takes the reference manifest, injects a key no vocabulary will ever name — with values including a URL, CSS and a script-shaped string — into *every* closed object the document has, and checks that the block reads equal to the clean block, that the injected keys and only those are reported, that none of their values appears in the data or in the report, and that the same document fails lint with exactly those keys named. It does not mention `short_label` or `emphasis` anywhere in that test; a separate test reads today's manifest with the pre-v3.4 and pre-v3.5 schemas and holds that the map and the menu survive, as the narrative. A test naming today's keys would pass forever while the property broke for the next one.
+- `readBlock(schema, document)` is the client's reader. It parses with the same schema; takes every "unrecognised key" issue and every "invalid enum value" issue; removes exactly those keys, and the fields that carried those words, from a copy of the document; parses again; and returns the result of the second parse together with the list of what it removed. Whatever the second parse says is final: that is how §23.2 stays fatal, and how an unknown word on a required key fails as a missing key, without any rule being written twice. It never throws and never mutates the document it was handed. A word is quoted in the report only when it matches `^[a-z0-9_-]{1,24}$` (§23.5); a value that is not word-shaped — a URL, a stylesheet, a sentence — is reported as a field and never quoted.
+- `packages/uadp-core/tests/compat.test.ts` holds the property generically, for keys and for words. It takes the reference manifest and injects a key no vocabulary will ever name — with values including a URL, CSS and a script-shaped string — into *every* closed object the document has; and, in a second walk driven by the schemas rather than by a list of field names, a word no list will ever have into *every* closed list the document can carry. It checks that the block reads equal to the clean block, that an unknown word reads equal to the same document with that FIELD deleted, that the injected names and only those are reported, that no unknown key's value appears in the data or in the report, that an unknown word on a required key fails as a missing key, and that the same documents fail lint. It does not mention `short_label`, `emphasis`, `entrance` or `rel` anywhere in those walks; a separate test reads today's manifest with the pre-v3.4 and pre-v3.5 schemas and holds that the map and the menu survive, as the narrative. A test enumerating today's fields would pass forever while the property broke for the next one — which is exactly how this bug class survived two additions.
 
-**Consumers.** The readers in `packages/uadp-renderer` (`navigation-model.ts`, `service-theme.ts`) and `packages/astral-gateway` (`service-manifest.ts`, `service-languages.ts`) that call a vocabulary schema's `safeParse` directly are, until they move to `readBlock`, still at the earlier policy for that block. The schema did not change — a client that keeps calling it strictly keeps the fatality. Moving a call site is one line, plus carrying `ignored` to wherever that client reports.
+**Consumers.** Every reader in this repo that reads one of these vocabularies now reads it with `readBlock`:
+
+| Where | What it reads | What it does with `ignored` |
+| --- | --- | --- |
+| `packages/uadp-renderer/src/lib/navigation-model.ts` | `navigation`, `i18n`, and each `links[]` entry | `ServiceMenu.ignored`, paths prefixed with the block |
+| `packages/uadp-renderer/src/lib/service-theme.ts` | `ai_hints.rendering.theme` | `ServiceThemeReport.ignored`, as paths |
+| `packages/astral-gateway/src/agent/service-languages.ts` | `languages` | One `console.info` per read: "this client does not read: …" |
+| `packages/astral-gateway/src/agent/service-manifest.ts` | `languages`, for the content languages it forwards | Nothing — the line above is said over the same bytes, once |
+| `apps/desktop/src/lib/declared-ignored.ts` | the blocks a panel is holding | The inspector's "read past by this version of Astral", under what the service declared |
+
+A reader that keeps calling a schema's `safeParse` directly keeps the fatality: the schema did not change, and it is still exactly what a publisher's lint needs.
 
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —

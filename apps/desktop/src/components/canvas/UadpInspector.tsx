@@ -2,6 +2,7 @@ import { type Component, Show, For, createSignal, createMemo } from 'solid-js';
 import type { DataItem, FloatingPanel } from '../../store/data';
 import { defaultConfigs, resolveComponent, UnknownComponent } from '@astral/uadp-renderer';
 import { BASE_FIELDS, MAX_CHARS, MAX_LINES, parseJsonLine, toCappedLines } from '../../lib/uadp-json';
+import { declaredIgnored } from '../../lib/declared-ignored';
 import { t } from '../../i18n';
 
 /**
@@ -225,6 +226,19 @@ export const UadpInspector: Component<Props> = (props) => {
     return Object.keys(cleaned).length > 0 ? cleaned : null;
   });
 
+  /**
+   * What this build did not read in what the service declared (§23.5).
+   *
+   * Shown in section 2 because it belongs beside the declaration it is about,
+   * and phrased as a fact about ASTRAL — "this client does not read X" —
+   * because that is the only thing a reader can honestly say here. A key from
+   * a vocabulary newer than this build and a typo in a manifest are
+   * indistinguishable from the reading chair; only the publisher's own lint
+   * can tell them apart, and a publisher who used a newer field correctly must
+   * not be shown as having done something wrong.
+   */
+  const ignored = createMemo<string[]>(() => declaredIgnored(props.panel));
+
   const config = createMemo(() => {
     const type = item()?.uadpType ?? 'uadp:unknown';
     return defaultConfigs[type] ?? defaultConfigs['uadp:unknown'];
@@ -416,6 +430,45 @@ export const UadpInspector: Component<Props> = (props) => {
                   }
                 >
                   <JsonBlock value={declared()} />
+                </Show>
+
+                {/* Nothing at all when this build read every key and every
+                    word — which is the normal case, and the quiet one. */}
+                <Show when={ignored().length > 0}>
+                  <div>
+                    <BlockLabel text={t('inspector.declared.ignored')} />
+                    <div
+                      style={{
+                        'font-size': 'var(--font-caption)',
+                        'line-height': '1.6',
+                        color: 'var(--text-muted)',
+                        'margin-bottom': '6px',
+                      }}
+                    >
+                      {t('inspector.declared.ignored_note')}
+                    </div>
+                    <div
+                      class="mono"
+                      style={{
+                        display: 'flex',
+                        'flex-direction': 'column',
+                        gap: '2px',
+                        background: 'var(--surface-1)',
+                        border: '1px solid var(--border-subtle)',
+                        'border-radius': '8px',
+                        padding: '8px 10px',
+                        'font-size': '10.5px',
+                        'line-height': '1.55',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <For each={ignored()}>
+                        {(path) => (
+                          <div style={{ 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>{path}</div>
+                        )}
+                      </For>
+                    </div>
+                  </div>
                 </Show>
               </Section>
 

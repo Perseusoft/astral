@@ -870,6 +870,9 @@ export default {
   'inspector.declared.title': 'Renderizado, declarado por el servicio',
   'inspector.declared.subtitle': 'Los ai_hints que este servicio publica en su manifiesto.',
   'inspector.declared.empty': 'Este servicio no declaró hints de renderizado.',
+  'inspector.declared.ignored': 'Lo que esta versión de Astral no lee',
+  'inspector.declared.ignored_note':
+    'Esta versión no lee estas claves, así que renderizó los bloques sin ellas. Puede que pertenezcan a una versión del protocolo más nueva que la que conoce este cliente. Nada de esto es un fallo del servicio.',
   'inspector.used.title': 'Renderizado, usado hoy por Astral',
   'inspector.used.subtitle': 'El ComponentConfig integrado para {type}.',
   'inspector.used.fallback': 'No hay ningún renderizador registrado para este tipo, así que Astral usó la configuración de reserva.',

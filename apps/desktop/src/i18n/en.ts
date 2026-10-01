@@ -894,6 +894,9 @@ export default {
   'inspector.declared.title': 'Rendering, declared by the service',
   'inspector.declared.subtitle': 'The ai_hints this service publishes in its manifest.',
   'inspector.declared.empty': 'This service declared no rendering hints.',
+  'inspector.declared.ignored': 'Read past by this version of Astral',
+  'inspector.declared.ignored_note':
+    'This build does not read these keys, so it rendered the blocks without them. They may belong to a newer version of the protocol than this client knows. Nothing here is a problem with the service.',
   'inspector.used.title': 'Rendering, used by Astral today',
   'inspector.used.subtitle': 'The built-in ComponentConfig for {type}.',
   'inspector.used.fallback': 'No renderer is registered for this type, so Astral used the fallback config.',

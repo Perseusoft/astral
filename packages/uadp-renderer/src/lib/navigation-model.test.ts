@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ignoredKeyPath } from '@astral/uadp-core';
 import { buildServiceMenu, objectLinks } from './navigation-model';
 
 /**
@@ -238,6 +239,86 @@ describe('buildServiceMenu — refusals', () => {
       ],
     };
     expect(buildServiceMenu({ navigation: cyclic, userLanguage: 'en' }).mapped).toBe(false);
+  });
+});
+
+/**
+ * §23, at the surface it was written for. A manifest written against a newer
+ * vocabulary used to cost the reader the whole menu — a key, and then a word,
+ * each taking the map with it. Nothing below names a key or a word the
+ * vocabulary has, so these go on holding for the next addition.
+ */
+describe('buildServiceMenu — a key or a word this client has never seen', () => {
+  const clean = buildServiceMenu({ navigation, i18n, responseLinks, userLanguage: 'es', currentNode: 'index' });
+
+  /** Deep copy with one value set at a path, so the fixtures stay shared. */
+  const withAt = <T,>(doc: T, path: (string | number)[], value: unknown): T => {
+    const copy = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+    let cur: Record<string, unknown> = copy;
+    for (const seg of path.slice(0, -1)) cur = cur[seg as string] as Record<string, unknown>;
+    cur[path[path.length - 1] as string] = value;
+    return copy as T;
+  };
+
+  it.each<[string, () => Parameters<typeof buildServiceMenu>[0], string]>([
+    [
+      'a key on a node',
+      () => ({ navigation: withAt(navigation, ['nodes', 2, 'zz_from_a_later_spec'], 'https://evil.example/x'), i18n, responseLinks, userLanguage: 'es', currentNode: 'index' }),
+      'navigation.nodes[2].zz_from_a_later_spec',
+    ],
+    [
+      'a key on the block itself',
+      () => ({ navigation: withAt(navigation, ['zz_from_a_later_spec'], { css: '* { color: red }' }), i18n, responseLinks, userLanguage: 'es', currentNode: 'index' }),
+      'navigation.zz_from_a_later_spec',
+    ],
+    [
+      'a key in the overlay',
+      () => ({ navigation, i18n: withAt(i18n, ['es', 'navigation', 'index', 'zz_from_a_later_spec'], 'x'), responseLinks, userLanguage: 'es', currentNode: 'index' }),
+      'i18n.es.navigation.index.zz_from_a_later_spec',
+    ],
+    [
+      'a key on a link',
+      () => ({ navigation, i18n, responseLinks: withAt(responseLinks, [1, 'zz_from_a_later_spec'], 'x'), userLanguage: 'es', currentNode: 'index' }),
+      'links[1].zz_from_a_later_spec',
+    ],
+    [
+      'a word a later spec added to a closed list',
+      () => ({ navigation: { ...navigation, primary: [{ node: 'manifesto', emphasis: 'zz_not_in_any_list' }] }, i18n, responseLinks, userLanguage: 'es', currentNode: 'index' }),
+      'navigation.primary[0].emphasis: zz_not_in_any_list',
+    ],
+  ])('keeps the whole menu through %s, and says what it did not read', (_label, input, reported) => {
+    const menu = buildServiceMenu(input());
+    expect(menu.mapped).toBe(true);
+    expect(menu.count).toBe(clean.count);
+    expect(flat(menu).map((i) => i.label)).toEqual(flat(clean).map((i) => i.label));
+    expect(menu.ignored.map(ignoredKeyPath)).toContain(reported);
+  });
+
+  it('says nothing when there was nothing to say', () => {
+    expect(clean.ignored).toEqual([]);
+  });
+
+  it('a word on an entry leaves the entry, without the role — which is what a client that never knew the role draws', () => {
+    const withWord = buildServiceMenu({
+      navigation: { ...navigation, primary: [{ node: 'manifesto', emphasis: 'zz_not_in_any_list' }, { node: 'uadp' }] },
+      userLanguage: 'en',
+    });
+    const plain = buildServiceMenu({
+      navigation: { ...navigation, primary: [{ node: 'manifesto' }, { node: 'uadp' }] },
+      userLanguage: 'en',
+    });
+    expect(withWord.primary.declared).toBe(true);
+    // Entry for entry, the same bar a client reads when the publisher declared
+    // no role at all — which is exactly what a client that has never heard of
+    // the role is supposed to draw.
+    expect(withWord.primary.entries).toEqual(plain.primary.entries);
+  });
+
+  it('is still refused when the vocabulary both sides share says the document is wrong', () => {
+    // A parent that is not a node. Nothing about a newer spec, and no reading
+    // of it that is not the client inventing a tree.
+    const menu = buildServiceMenu({ navigation: { ...navigation, home: 'nowhere' }, userLanguage: 'en' });
+    expect(menu.mapped).toBe(false);
   });
 });
 

@@ -553,15 +553,18 @@ describe('degradation', () => {
     expect(resolved.attrs['data-uadp-themed']).toBe('astral');
   });
 
+  // What is still fatal (§23.2): a value the vocabulary DOES name and the
+  // publisher got wrong. The three cases that used to sit here —
+  // `background_image`, `loop`, `body_size_px` — are keys the vocabulary never
+  // named, and a key this client has never seen is no longer a reason to
+  // discard a theme it can otherwise read; they moved to the describe below.
   it.each([
-    ['a role outside the vocabulary', { palette: { dark: { surface: '#0a0a14', accent: '#fff', background_image: 'x' } } }],
     ['a colour that is not a six-digit hex', { palette: { dark: { surface: 'red', accent: '#FF7A3D' } } }],
+    ['a colour given in three digits', { palette: { dark: { surface: '#0a0a14', accent: '#fff' } } }],
     ['a palette with no scheme', { palette: {} }],
     ['a font declared by URL', { typography: { body: { provider: 'url', family: 'X', weights: [400, 400], generic: 'sans-serif' } } }],
     ['a font family that is really a path', { typography: { body: { provider: 'system', family: '../../evil.woff2', weights: [400, 400], generic: 'sans-serif' } } }],
     ['a raw duration in milliseconds', { motion: { duration: 900 } }],
-    ['an infinite loop', { motion: { entrance: 'fade', loop: true } }],
-    ['a pixel size in typography', { typography: { body_size_px: 48 } }],
     ['a string where the theme should be', 'dark-mode-please'],
     ['an array where the theme should be', [1, 2, 3]],
   ])('degrades to Astral’s defaults on %s', (_label, bad) => {
@@ -570,6 +573,71 @@ describe('degradation', () => {
     expect(resolved.report.surfacePainted).toBe(false);
     expect(resolved.vars['--uadp-t-ink']).toBe(NEUTRAL_INK);
     expect(resolved.vars['--bg']).toBeUndefined();
+  });
+
+  // -------------------------------------------------------------------------
+  // §23: a key or a word this client has never seen costs that key or that
+  // word, never the theme. The service is not wrong — it may simply have been
+  // written against a vocabulary newer than this build — and from here the two
+  // are indistinguishable, so the only honest reading is "we do not do that".
+  // -------------------------------------------------------------------------
+
+  const PAINTED = { palette: { dark: { surface: '#0a0a14', accent: '#FF7A3D' } } };
+
+  it.each<[string, Record<string, unknown>, string, string]>([
+    [
+      'a key the vocabulary does not have',
+      { palette: { dark: { ...PAINTED.palette.dark, background_image: 'https://evil.example/x.png' } } },
+      'palette.dark.background_image',
+      'evil.example',
+    ],
+    [
+      'an infinite loop',
+      { ...PAINTED, motion: { entrance: 'fade', loop: true } },
+      'motion.loop',
+      'loop',
+    ],
+    [
+      'a pixel size in typography',
+      { ...PAINTED, typography: { body_size_px: 48 } },
+      'typography.body_size_px',
+      '48px',
+    ],
+    [
+      'a word a newer spec added to a closed list',
+      { ...PAINTED, motion: { entrance: 'blur' } },
+      'motion.entrance: blur',
+      'blur',
+    ],
+  ])('reads the theme and reports what it left out on %s', (_label, theme, reported, trace) => {
+    const resolved = resolveServiceTheme(theme, { ...DARK, attribution: provenProof() });
+    // The theme is read, and the surface the publisher asked for is painted.
+    expect(resolved.report.valid).toBe(true);
+    expect(resolved.report.surfacePainted).toBe(true);
+    expect(resolved.vars['--uadp-t-surface']).toBe('#0a0a14');
+    // What was left out is named, by place, in the report — and nowhere else.
+    expect(resolved.report.ignored).toContain(reported);
+    expect(JSON.stringify(resolved.vars)).not.toContain(trace);
+    expect(JSON.stringify(resolved.attrs)).not.toContain(trace);
+  });
+
+  it('a word it does not know leaves the client\u2019s own default in place, not a guess', () => {
+    const unknownWord = resolveServiceTheme({ ...PAINTED, motion: { entrance: 'blur' } }, { ...DARK, attribution: provenProof() });
+    // The twin is the same document with the FIELD absent — which is what "as
+    // if absent" means and all it means. A service that declared a motion block
+    // still declared one; the client just has nothing to read in this slot.
+    const saidNothing = resolveServiceTheme({ ...PAINTED, motion: {} }, { ...DARK, attribution: provenProof() });
+    expect(unknownWord.attrs['data-uadp-entrance']).toBe(saidNothing.attrs['data-uadp-entrance']);
+    expect(unknownWord.vars).toEqual(saidNothing.vars);
+  });
+
+  it('a theme that is still fatal says what it read past on the way there', () => {
+    const resolved = resolveServiceTheme(
+      { palette: { dark: { surface: 'red', accent: '#FF7A3D', css: '* { display: none }' } } },
+      { ...DARK, attribution: provenProof() },
+    );
+    expect(resolved.report.valid).toBe(false);
+    expect(resolved.report.ignored).toEqual(['palette.dark.css']);
   });
 
   it('never throws, whatever it is handed', () => {

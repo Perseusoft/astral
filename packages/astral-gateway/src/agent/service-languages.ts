@@ -19,7 +19,7 @@
  * to translate, never a silent claim that they got what they asked for.
  */
 
-import { LanguagesSchema, type Languages } from "@astral/uadp-core";
+import { LanguagesSchema, ignoredKeyPath, readBlock, type Languages } from "@astral/uadp-core";
 import { assumedLanguages } from "./content-language.js";
 import {
   clearServiceManifestCache,
@@ -85,12 +85,24 @@ export function languageInfoFromManifest(
  */
 export function readLanguages(manifest: Record<string, unknown>): ServiceLanguageInfo {
   const elevated = manifest.security_tier === "elevated";
-  const parsed = LanguagesSchema.safeParse(manifest.languages);
-  if (parsed.success) return { languages: parsed.data, declared: true, elevated };
+  // `readBlock`, not the schema directly (§23.1): this gateway is a client in
+  // the field, and a manifest written against a newer vocabulary than this
+  // build knows must cost the service the key it added, not its languages.
+  // Falling to the §19.11 assumption over an unrecognised key would send every
+  // request for that service out asking for English.
+  const parsed = readBlock(LanguagesSchema, manifest.languages);
+  const ignored = parsed.ignored.map((k) => `languages.${ignoredKeyPath(k)}`);
+  if (ignored.length > 0) {
+    // A fact about this client, said as one — §23.5. Not an error about the
+    // service: from here a field a newer spec added and a publisher's typo are
+    // the same thing, and only the publisher's lint can tell them apart.
+    console.info(`[content-language] this client does not read: ${ignored.join(", ")}`);
+  }
+  if (parsed.ok) return { languages: parsed.data, declared: true, elevated };
 
   if (manifest.languages !== undefined) {
     console.warn(
-      `[content-language] ignoring an invalid languages block: ${parsed.error.issues
+      `[content-language] ignoring an invalid languages block: ${parsed.issues
         .map((i) => `${i.path.join(".")} ${i.message}`)
         .join("; ")}`
     );
