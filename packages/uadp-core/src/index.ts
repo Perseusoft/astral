@@ -249,6 +249,11 @@ export type {
   ResolvedField,
 } from './language';
 
+// Forward compatibility — one vocabulary, two readers (§23)
+export { closed, readBlock, lintBlock, ignoredKeyPath, READ_PASSES_MAX } from './compat';
+
+export type { IgnoredKey, BlockReading, BlockLint } from './compat';
+
 // Manifest types
 export {
   AiHintsSchema,

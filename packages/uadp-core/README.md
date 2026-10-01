@@ -292,6 +292,24 @@ Incluye:
 - `AuthConfig` — webauthn/oauth2/api_key/national_eid
 - `RealtimeConfig` — SSE/WebSocket/polling
 
+### Compatibilidad hacia delante (`compat.ts`)
+
+Un vocabulario, dos lectores (UADP_Flexibility.md §23). Todos los objetos de `navigation`, `theme`, `languages`, `i18n` y `translation` son **cerrados** (`closed()`): las claves que nombra la spec más `$comment`. Lo que cambia es quién lee:
+
+```typescript
+import { readBlock, lintBlock, NavigationSchema } from '@astral/uadp-core';
+
+// Un cliente en campo: una clave que no conoce se descarta y se registra; el bloque sobrevive.
+const r = readBlock(NavigationSchema, manifest.navigation);
+if (r.ok) render(r.data, r.ignored); // r.ignored: [{ path: ['nodes', 3], key: 'short_lable' }]
+
+// Quien publica un manifest: una clave fuera del vocabulario es un error, con nombre y sitio.
+const lint = lintBlock(NavigationSchema, manifest.navigation);
+if (!lint.ok) fail(lint.unknown); // "nodes[3].short_lable no es un campo"
+```
+
+`readBlock` nunca lanza, nunca muta el documento, y sigue rechazando lo que ningún lector puede leer: un tipo incorrecto en una clave conocida, un suelo superado, una regla cruzada rota. La clave ignorada no llega a `data` ni su valor al informe (§23.4).
+
 ### ComponentConfig (`component-config.ts`)
 
 Configuracion del usuario para personalizar el rendering. JSON puro, serializable, sincronizable entre dispositivos.

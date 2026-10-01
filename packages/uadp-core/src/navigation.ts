@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { closed } from './compat';
 import { LangTagSchema, LANGUAGE_FLOOR } from './language';
 
 // ---------------------------------------------------------------------------
@@ -17,13 +18,13 @@ import { LangTagSchema, LANGUAGE_FLOOR } from './language';
 // two cannot disagree about what exists or what it is named. One entry of it
 // may be the publisher's CALL TO ACTION (§22): the thing the menu most wants
 // pressed, named as a role and never as a treatment, and at most one of them.
-// Every object is `.strict()`; `$comment` is the one tolerated extra.
+//
+// Every object is `closed()`: the keys named here plus `$comment`. That is
+// the vocabulary, stated once. A publisher lints against it as written
+// (`lintBlock`); a client in the field reads it with `readBlock`, which drops
+// and reports a key it has never seen rather than losing the block to it
+// (§23). Nothing in this file decides how tolerant a reader is.
 // ---------------------------------------------------------------------------
-
-/** Build a closed object: declared keys plus an optional `$comment`, nothing else. */
-function closed<T extends z.ZodRawShape>(shape: T) {
-  return z.object({ $comment: z.string().optional(), ...shape }).strict();
-}
 
 // ---------------------------------------------------------------------------
 // NAVIGATION_FLOOR — the numbers the spec fixes and every client enforces

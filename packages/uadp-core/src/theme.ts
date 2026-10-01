@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { closed } from './compat';
 
 // ---------------------------------------------------------------------------
 // Service Theme — a service's visual identity, declared in a closed vocabulary
@@ -9,15 +10,12 @@ import { z } from 'zod';
 // The client renders it faithfully where it can and measurably safely where
 // it cannot. Nothing here is CSS: no URLs the client follows, no free-form
 // strings that reach a stylesheet, no numbers the client applies without
-// clamping. Every object is `.strict()` so that an escape hatch cannot be
-// smuggled in as an extra key. `$comment` is the one tolerated extra, because
-// this repo's manifests annotate themselves with it.
+// clamping. Every object is `closed()` so that an escape hatch cannot be
+// smuggled in as an extra key: a key the vocabulary does not name never
+// reaches the renderer — `lintBlock` refuses it for a publisher, `readBlock`
+// drops it and reports it for a client (§23). `$comment` is the one tolerated
+// extra, because this repo's manifests annotate themselves with it.
 // ---------------------------------------------------------------------------
-
-/** Build a closed object: declared keys plus an optional `$comment`, nothing else. */
-function closed<T extends z.ZodRawShape>(shape: T) {
-  return z.object({ $comment: z.string().optional(), ...shape }).strict();
-}
 
 // ---------------------------------------------------------------------------
 // THEME_FLOOR — the numbers the spec fixes and every client enforces

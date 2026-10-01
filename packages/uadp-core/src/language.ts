@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { closed } from './compat';
 
 // ---------------------------------------------------------------------------
 // Content language — which languages a service serves, how a client asks for
@@ -11,13 +12,10 @@ import { z } from 'zod';
 // carry: the manifest's declaration of what exists, the object-level `lang`
 // that survives once the JSON has left the HTTP response, the provenance of a
 // machine translation, and the closed rule for which fields a translator may
-// touch. Every object is `.strict()`; `$comment` is the one tolerated extra.
+// touch. Every object is `closed()`: `$comment` is the one tolerated extra,
+// and a key the vocabulary does not name is a lint error for a publisher and
+// an ignored, reported key for a client (`readBlock`, §23).
 // ---------------------------------------------------------------------------
-
-/** Build a closed object: declared keys plus an optional `$comment`, nothing else. */
-function closed<T extends z.ZodRawShape>(shape: T) {
-  return z.object({ $comment: z.string().optional(), ...shape }).strict();
-}
 
 // ---------------------------------------------------------------------------
 // Language tags — a BCP 47 subset
