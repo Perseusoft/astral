@@ -12,6 +12,7 @@ import { demoMode } from '../../store/demoMode';
 import { agentStatus } from '../../store/agent-status';
 import { createDeferredVisibility } from '../../lib/deferred-visibility';
 import { isTauri } from '../../lib/platform';
+import { TALK_MODE_ENABLED } from '../../lib/features';
 
 const Canvas: Component = () => {
   const visiblePanels = () => dataStore.panels.filter(p => !p.hidden);
@@ -156,7 +157,12 @@ const EmptyCanvas: Component = () => (
       <AstralMark size={96} />
     </div>
     <h1 style={{ "font-size": 'var(--font-display)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "letter-spacing": '0.02em' }}>{t('canvas.hello')}</h1>
-    <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '240px', "text-align": 'center', "line-height": '1.6' }}>{t('canvas.subtitle')}</p>
+    {/* The default subtitle offers the user two ways in — type, or press the
+        mic. With talk mode withheld there is no mic button to press, so the
+        sentence would be instructing them to use a control that is not on
+        screen. The shorter wording is the same sentence minus the half that
+        stopped being true; both stay translated. */}
+    <p style={{ "font-size": 'var(--font-small)', color: 'var(--text-muted)', "max-width": '240px', "text-align": 'center', "line-height": '1.6' }}>{TALK_MODE_ENABLED ? t('canvas.subtitle') : t('canvas.subtitle.typed')}</p>
   </div>
 );
 

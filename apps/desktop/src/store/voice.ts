@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { listen } from '@tauri-apps/api/event';
 import { createEdgeTTS, type TTSHandle } from '../lib/tts';
 import { defaultTtsVoice, languageDef, stopOnLanguageChange } from './language';
+import { TALK_MODE_ENABLED } from '../lib/features';
 import { t } from '../i18n';
 
 /**
@@ -12,6 +13,12 @@ import { t } from '../i18n';
  * response is read back via TTS. STT is the browser's Web Speech API (free,
  * real-time). TTS today is Edge TTS via the gateway (free); the provider is
  * behind a selection so a paid provider (OpenRouter/Gemini) can be added later.
+ *
+ * Talk mode is withheld from this release behind `TALK_MODE_ENABLED` — see
+ * `lib/features.ts` for what that restores and why it is off. Everything below
+ * the "Speaking" divider is NOT talk mode: `speak()` and `stopSpeaking()` are
+ * this app's single owner of speech, and read-aloud in a panel goes through
+ * them. The gate stops short of that line on purpose.
  */
 
 export type VoiceProvider = 'edge';
@@ -36,8 +43,29 @@ function writeLS(key: string, value: string): void {
 // Talk mode is intentionally NOT persisted across launches: an always-on mic
 // that survives a restart with no user gesture is both surprising and a
 // permission trap. The key is cleared on boot so an old `true` can't linger.
-const [talkMode, setTalkModeSignal] = createSignal<boolean>(false);
-writeLS(LS_TALK, 'false');
+const [talkModeSignal, setTalkModeSignal] = createSignal<boolean>(false);
+if (TALK_MODE_ENABLED) {
+  writeLS(LS_TALK, 'false');
+} else {
+  // The feature is off, so the preference does not exist in this build — a
+  // leftover `astral:talk-mode` from an earlier one is deleted rather than
+  // overwritten with `false`. Writing `false` would leave a key that reads
+  // like a live setting to the next person who greps for it, and this project
+  // has twice shipped state that outlived the feature that wrote it.
+  try { localStorage.removeItem(LS_TALK); } catch { /* storage unavailable */ }
+}
+
+/**
+ * Whether the hands-free loop is active.
+ *
+ * Gated at the read, not only at the write, so that there is exactly one way
+ * for talk mode to be on and `TALK_MODE_ENABLED` dominates it. Every consumer
+ * — the input bar's echo guard, the restart-on-language-change effect, the
+ * utterance queue, the `agent:response` bridge below — asks this function, so
+ * a stale `true` arriving from anywhere (a persisted value, a future deep
+ * link, a test) still cannot start the loop.
+ */
+const talkMode = (): boolean => TALK_MODE_ENABLED && talkModeSignal();
 
 /** The hardcoded default older builds wrote to LS_VOICE. Not a user choice —
  *  it must not outrank the voice-language preference. */
@@ -63,6 +91,9 @@ const [voiceProvider, setVoiceProviderSignal] = createSignal<VoiceProvider>(
 const voiceId = (): string => voiceOverride() ?? defaultTtsVoice();
 
 export function setTalkMode(on: boolean) {
+  // Refused while the feature is withheld. `talkMode()` would mask a stored
+  // `true` anyway; refusing here means nothing writes the key either.
+  if (!TALK_MODE_ENABLED) return;
   setTalkModeSignal(on);
   writeLS(LS_TALK, String(on));
   if (!on) stopSpeaking();
@@ -286,6 +317,12 @@ let initialized = false;
 export function initVoiceBridge() {
   if (initialized) return;
   initialized = true;
+  // Nothing to bridge while talk mode is withheld: this listener exists only
+  // to read the agent's reply back out loud, which is the loop's second half.
+  // Not attaching it at all is one less Tauri subscription per launch, and it
+  // keeps "who can make this app speak on its own" at zero for this release.
+  // Read-aloud is unaffected — it calls `speak()` directly from the panel.
+  if (!TALK_MODE_ENABLED) return;
   listen<{ text?: string; type?: string }>('agent:response', (e) => {
     if (!talkMode()) return;
     // `type: 'components'` payloads carry no prose — nothing to read out.

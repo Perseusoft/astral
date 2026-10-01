@@ -6,6 +6,7 @@ import { dataStore } from '../../store/data';
 import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
+import { TALK_MODE_ENABLED } from '../../lib/features';
 import { agentSendText, agentSetModel } from '../../lib/commands';
 import { searchMode, setMode } from '../../store/search-mode';
 import { demoMode } from '../../store/demoMode';
@@ -146,7 +147,13 @@ const InputBar: Component = () => {
   // as long as talk mode is still on. When talk mode goes off the mic must
   // stop here too — otherwise anything that turns it off outside the toggle
   // leaves a hot mic feeding the manual-dictation branch of onFinal.
+  //
+  // This effect belongs to the loop and to nothing else, so it does not run
+  // while the loop is withheld: its `!talkMode()` branch stops the recognizer,
+  // and with the feature off that branch would be permanently armed against
+  // any other reason the mic might be open.
   createEffect(() => {
+    if (!TALK_MODE_ENABLED) return;
     if (!talkMode()) {
       if (speech.isListening()) speech.stop();
       return;
@@ -192,8 +199,16 @@ const InputBar: Component = () => {
     if (talkMode() && !isSpeaking()) speech.restart();
   });
 
-  /** Toggle hands-free talk mode: greets, starts listening, speaks replies. */
+  /**
+   * Toggle hands-free talk mode: greets, starts listening, speaks replies.
+   *
+   * Its only caller is the mic button, which is not rendered while
+   * `TALK_MODE_ENABLED` is false. The guard is here as well so that the loop
+   * cannot be started by a caller added later — a shortcut, a menu item, a
+   * test — without the constant being flipped first.
+   */
   const onTalkToggle = () => {
+    if (!TALK_MODE_ENABLED) return;
     if (!speech.isSupported) {
       setVoiceNotice(t('voice.notice.unsupported'));
       return;
@@ -668,7 +683,12 @@ const InputBar: Component = () => {
         )}
       </Show>
 
-      {/* Main input container */}
+      {/* Main input container.
+
+          `input-talking-*` below are the loop's two resting states and belong
+          to it alone — `talkMode()` is gated on TALK_MODE_ENABLED, so neither
+          class is reachable while the feature is withheld and the pill keeps
+          its ordinary idle / processing / searching appearance. */}
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -1320,7 +1340,13 @@ const InputBar: Component = () => {
         </Show>
 
         {/* Voice status — waveform plus what the loop is actually doing, so the
-            user can tell listening from speaking from "held until I'm free". */}
+            user can tell listening from speaking from "held until I'm free".
+
+            `speech.isListening()` is deliberately left ungated: it is the
+            recognizer's own state and would be the right condition for plain
+            dictation too, which this strip would serve unchanged. Only the
+            talk-mode half of the condition is gated, so with the feature off
+            the strip is simply never reached — nothing opens the mic. */}
         <Show when={speech.isListening() || (talkMode() && (isSpeaking() || queuedUtterance()))}>
           <div style={{
             display: 'flex', 'align-items': 'center', gap: '6px',
@@ -1368,47 +1394,57 @@ const InputBar: Component = () => {
         {/* Right side buttons */}
         <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
           {/* Single voice button — toggles hands-free talk mode (STT in, TTS out).
-              Active = accent fill; pulses while Astral is listening or speaking. */}
-          <button
-            onClick={onTalkToggle}
-            aria-label={talkMode() ? t('voice.talk.aria_off') : t('voice.talk.aria_on')}
-            aria-pressed={talkMode()}
-            title={
-              !speech.isSupported
-                ? t('voice.title.unsupported')
-                : speech.error()
-                ? t('voice.title.error', { detail: speech.error() ?? '' })
-                : talkMode()
-                ? t('voice.title.on', { lang: speechLang() })
-                : t('voice.title.off', { lang: speechLang() })
-            }
-            class={talkMode() && (speech.isListening() || isSpeaking()) ? 'mic-listening' : ''}
-            style={{
-              width: '40px', height: '40px', 'border-radius': '50%',
-              display: 'flex', 'align-items': 'center', 'justify-content': 'center',
-              background: talkMode() ? 'var(--accent)' : 'transparent',
-              // Same ink on the same fill as the send button and the dialog above.
-              color: talkMode() ? '#0a0a14' : (speech.error() ? '#ef4444' : 'var(--text-secondary)'),
-              border: talkMode() ? '1px solid var(--accent)' : '1px solid transparent',
-              cursor: 'pointer',
-              opacity: speech.isSupported ? '1' : '0.45',
-              // Deliberately clickable even when unsupported: `pointer-events:
-              // none` also killed the tooltip, so the one explanation the user
-              // could have gotten never rendered. Now the click explains itself.
-              'pointer-events': 'auto',
-              transition: 'all 0.2s ease',
-              'flex-shrink': '0',
-            }}
-            onMouseEnter={(e) => { if (speech.isSupported && !talkMode()) { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; } }}
-            onMouseLeave={(e) => { if (!talkMode()) { e.currentTarget.style.color = speech.error() ? '#ef4444' : 'var(--text-secondary)'; e.currentTarget.style.background = 'transparent'; } }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="9" y="2" width="6" height="11" rx="3"/>
-              <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
-              <line x1="12" y1="19" x2="12" y2="22"/>
-            </svg>
-          </button>
+              Active = accent fill; pulses while Astral is listening or speaking.
+
+              Withheld for this release (see lib/features.ts). It is removed
+              from the row rather than disabled: a mic that is visibly there
+              and does nothing is a worse answer than no mic, and the row is a
+              flex line with a gap, so the send button simply becomes the only
+              control and the field takes back the width. Nothing here is
+              deleted — flipping TALK_MODE_ENABLED brings the button back
+              exactly as it was, labels and all. */}
+          <Show when={TALK_MODE_ENABLED}>
+            <button
+              onClick={onTalkToggle}
+              aria-label={talkMode() ? t('voice.talk.aria_off') : t('voice.talk.aria_on')}
+              aria-pressed={talkMode()}
+              title={
+                !speech.isSupported
+                  ? t('voice.title.unsupported')
+                  : speech.error()
+                  ? t('voice.title.error', { detail: speech.error() ?? '' })
+                  : talkMode()
+                  ? t('voice.title.on', { lang: speechLang() })
+                  : t('voice.title.off', { lang: speechLang() })
+              }
+              class={talkMode() && (speech.isListening() || isSpeaking()) ? 'mic-listening' : ''}
+              style={{
+                width: '40px', height: '40px', 'border-radius': '50%',
+                display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+                background: talkMode() ? 'var(--accent)' : 'transparent',
+                // Same ink on the same fill as the send button and the dialog above.
+                color: talkMode() ? '#0a0a14' : (speech.error() ? '#ef4444' : 'var(--text-secondary)'),
+                border: talkMode() ? '1px solid var(--accent)' : '1px solid transparent',
+                cursor: 'pointer',
+                opacity: speech.isSupported ? '1' : '0.45',
+                // Deliberately clickable even when unsupported: `pointer-events:
+                // none` also killed the tooltip, so the one explanation the user
+                // could have gotten never rendered. Now the click explains itself.
+                'pointer-events': 'auto',
+                transition: 'all 0.2s ease',
+                'flex-shrink': '0',
+              }}
+              onMouseEnter={(e) => { if (speech.isSupported && !talkMode()) { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; } }}
+              onMouseLeave={(e) => { if (!talkMode()) { e.currentTarget.style.color = speech.error() ? '#ef4444' : 'var(--text-secondary)'; e.currentTarget.style.background = 'transparent'; } }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="11" rx="3"/>
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="22"/>
+              </svg>
+            </button>
+          </Show>
 
           {/* Send button — inherits the active mode's accent color so the
               chip → send visual connection is obvious. UADP = orange,

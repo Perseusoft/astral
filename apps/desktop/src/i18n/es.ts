@@ -220,7 +220,12 @@ export default {
 
   // ── Lienzo ────────────────────────────────────────────────────────────
   'canvas.hello': 'Hola.',
+  // Dos subtítulos, uno por cada estado de TALK_MODE_ENABLED (lib/features.ts).
+  // El primero menciona el botón del micrófono: solo puede mostrarse cuando
+  // ese botón está en pantalla. `.typed` es el texto para una versión que
+  // deja fuera el modo conversacional.
   'canvas.subtitle': 'Dime qué quieres ver o activa el micrófono.',
+  'canvas.subtitle.typed': 'Dime qué quieres ver.',
 
   // ── Panel flotante ────────────────────────────────────────────────────
   'panel.balance': 'Saldo total',
