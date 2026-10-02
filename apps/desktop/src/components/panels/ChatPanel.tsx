@@ -10,6 +10,8 @@ import ThoughtTrace from '../chat/ThoughtTrace';
 import { asContentLanguageReport } from '../../lib/content-language';
 import { serviceMapFrom } from '../../lib/service-map';
 import { formatNumber } from '../../lib/format-locale';
+import { agentErrorTone, parseAgentError, turnReachedTransport } from '../../lib/agent-error';
+import { InfoIcon } from '../../lib/icons';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -376,15 +378,58 @@ const ChatPanel: Component<Props> = (props) => {
     });
     unlisteners.push(u6);
 
-    const u4 = await listen<string>('agent:error', (e) => {
-      // Mark any active phases as error
+    /* A turn that ended without an answer.
+
+       This is the surface the user actually reads, so it is the one that decides
+       whether a transient network condition looks like a broken product. It used
+       to render every payload as `Error: …`, including the sentence Rust sends
+       when discovery reached no UADP service at all — so the shipped v0.1.2
+       answer to "could you reach anything?" was the word "Error" followed by a
+       calm explanation, which is two different claims in one bubble.
+
+       Two registers now. A turn that never reached a transport and came with the
+       agent's own words shows them as a notice, verbatim: Rust already wrote and
+       localised that sentence, and re-wrapping it in frontend copy would either
+       translate it twice or shout over it. Anything else keeps `error.prefixed`,
+       because a failure that reads gently is a failure the reader will not
+       report. `lib/agent-error.ts` holds the test for which — including what it
+       can and cannot know from a payload that carries no severity. */
+    const u4 = await listen('agent:error', (e) => {
       const id = streamMsgId();
+      const report = parseAgentError(e.payload);
+      const phases = id
+        ? chatStore.messages.find((m) => m.id === id)?.phases
+        : undefined;
+      const tone = agentErrorTone(report, {
+        reachedTransport: turnReachedTransport(phases),
+      });
+
       if (id) {
         chatStore.finalizePhases(id);
-        // Replace last active phase with error indicator
-        pushPhase('fetch', t('phase.error'), e.payload, 'error');
+        // A red `fetch` step is a claim that a fetch happened. For a notice none
+        // did — the trace keeps the steps it really saw and stops there.
+        if (tone === 'error') {
+          pushPhase('fetch', t('phase.error'), report.detail, 'error');
+        }
       }
-      chatStore.addMessage('assistant', t('error.prefixed', { detail: String(e.payload) }));
+
+      const text = tone === 'notice' && report.detail
+        ? report.detail
+        : report.detail
+        ? t('error.prefixed', { detail: report.detail })
+        : t('error.generic');
+
+      // The turn's own bubble, if it is still waiting to be filled. Appending a
+      // second message instead left the empty placeholder on screen underneath
+      // its thought trace — a blank bubble that reads as an answer still on its
+      // way, directly above the sentence saying none is coming.
+      const pending = id ? chatStore.messages.find((m) => m.id === id) : undefined;
+      if (id && pending && !pending.content) {
+        chatStore.updateMessage(id, text);
+        chatStore.setVariant(id, tone === 'notice' ? 'notice' : undefined);
+      } else {
+        chatStore.addMessage('assistant', text, tone === 'notice' ? 'notice' : undefined);
+      }
       setStreaming(false); setStreamMsgId(null);
     });
     unlisteners.push(u4);
@@ -604,6 +649,15 @@ const ChatPanel: Component<Props> = (props) => {
           <For each={chatStore.messages}>
             {(msg, idx) => {
               const isUser = msg.role === 'user';
+              /* Astral talking about itself, not answering. Today: a turn that
+                 could not reach any data service. Quieter than an answer and
+                 quieter still than a failure — transparent instead of a filled
+                 bubble, a dashed edge, and a round info mark rather than the
+                 triangle this app reserves for things that broke. The wording is
+                 untouched: it arrives already written and already localised from
+                 `ReplyLanguage::services_unreachable_reply()`, and the job here
+                 is only to stop shouting over it. */
+              const isNotice = () => msg.variant === 'notice';
               const isStreaming = () => streaming() && streamMsgId() === msg.id;
               const isEmpty = () => !msg.content;
               const isNew = () => idx() >= renderedCount() - 2; // Last 2 messages are "new"
@@ -656,31 +710,51 @@ const ChatPanel: Component<Props> = (props) => {
 
                     <div
                       class={`${isStreaming() ? 'streaming-cursor' : ''}${!isUser && !bubbleEntered() ? ' message-entering' : ''}`}
+                      role={isNotice() ? 'status' : undefined}
                       style={{
                         padding: isEmpty() ? '10px 14px' : '8px 12px',
                         "font-size": 'var(--font-caption)',
                         "line-height": '1.6',
                         "word-break": 'break-word',
                         "white-space": 'pre-wrap',
+                        display: isNotice() ? 'flex' : undefined,
+                        "align-items": isNotice() ? 'flex-start' : undefined,
+                        gap: isNotice() ? '7px' : undefined,
                         background: isUser
                           ? 'rgba(255,122,61,0.12)'
+                          : isNotice()
+                          ? 'transparent'
                           : isStreaming()
                           ? 'rgba(255,255,255,0.05)'
                           : 'var(--surface-1)',
                         color: isUser ? 'var(--text-primary)' : 'var(--text-secondary)',
                         border: isUser
                           ? '1px solid rgba(255,122,61,0.2)'
+                          : isNotice()
+                          ? '1px dashed var(--border-default)'
                           : isStreaming()
                           ? '1px solid rgba(255,122,61,0.15)'
                           : '1px solid var(--border-subtle)',
                         "border-radius": isUser ? '12px 12px 2px 12px' : '2px 12px 12px 12px',
-                        "box-shadow": isStreaming()
+                        "box-shadow": isNotice()
+                          ? 'none'
+                          : isStreaming()
                           ? '0 0 12px rgba(255,122,61,0.08)'
                           : '0 1px 3px rgba(0,0,0,0.1)',
                         transition: 'border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease',
                       }}
                     >
-                      {msg.content || ''}
+                      <Show when={isNotice()}>
+                        <InfoIcon
+                          size={13}
+                          style={{ color: 'var(--text-muted)', "margin-top": '3px' }}
+                        />
+                      </Show>
+                      {/* Wrapped in its own box only for the notice, which lays
+                          its icon and sentence out as a row. */}
+                      {isNotice()
+                        ? <span style={{ "min-width": '0' }}>{msg.content}</span>
+                        : (msg.content || '')}
                       {/* Thinking/building indicator — only shown when there are no phases yet */}
                       <Show when={isEmpty() && !isUser && (!msg.phases || msg.phases.length === 0)}>
                         <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
