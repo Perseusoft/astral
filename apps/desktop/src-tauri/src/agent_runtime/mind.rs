@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 use tauri::Emitter;
 use crate::sentinel::SentinelClient;
@@ -302,6 +303,33 @@ struct ServiceRegistry {
     services: HashMap<String, UadpServiceEntry>,
 }
 
+/// What `uadp_registry.json` holds.
+///
+/// A separate type from the live [`ServiceRegistry`] because the file needs one
+/// thing the in-memory copy has no use for: when it was written. Reference
+/// manifests are cached now, and a cache with no age is a cache that can never
+/// be refused.
+///
+/// Wire-compatible in both directions with the shape that shipped. A file
+/// written before this type existed is just `{"services":{…}}`, which still
+/// deserializes — `cached_at` defaults to `None` — and an older binary reading
+/// a file written by this one ignores the extra key. Nothing has to be migrated.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct PersistedRegistry {
+    services: HashMap<String, UadpServiceEntry>,
+    /// Unix seconds at which Astral last confirmed a manifest in this file.
+    ///
+    /// One stamp for the whole file rather than one per entry: the only
+    /// question it has to answer is "is this cache too old to route against",
+    /// and the round that writes it reached the host, so every reference entry
+    /// in it is from that round or was re-read since. The imprecision is that a
+    /// single forced refresh re-stamps entries it did not re-read; that buys a
+    /// few days of extra life for a manifest in the worst case, and costs a
+    /// field on every entry to avoid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cached_at: Option<u64>,
+}
+
 #[allow(dead_code)]
 impl ServiceRegistry {
     /// Find services whose keywords match the user input (word-boundary matching).
@@ -367,6 +395,46 @@ const COSMOS_SERVICES: &[(&str, u16)] = &[
     ("lyra", 4009), ("vortex", 4010), ("beacon", 4011), ("compass", 4012),
     ("flame", 4013), ("atlas", 4014),
 ];
+
+/// How long a single manifest probe may take before the service counts as
+/// unreachable.
+///
+/// Explicit rather than inherited from the shared client's 30 s, and both bounds
+/// are real. Too short and a cold host — TLS handshake plus a process that has
+/// not served a request in an hour — loses all fourteen reference services at
+/// once, which is the failure this module shipped with. Too long and the first
+/// question of the session is held for half a minute behind a host that is never
+/// going to answer, because discovery sits on the turn's critical path.
+///
+/// Ten seconds is the compromise, and it is affordable now that a round which
+/// reached nothing is retried on a later turn instead of latching for the life
+/// of the process.
+const MANIFEST_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long to wait before probing again after a round where nothing answered,
+/// indexed by consecutive failed rounds. The last entry is the ceiling.
+///
+/// Rounds are driven by turns, not by a timer, so this is a floor on retry cost
+/// rather than a schedule — nothing is probed unless the user asks something.
+/// The first two entries are zero on purpose: someone who has just been told
+/// Astral could not reach anything and types again is asking us to try again,
+/// and making them wait would be answering a question they did not ask. From
+/// there it backs off, so a host that has been down for a while is not probed
+/// fourteen times per message.
+const DISCOVERY_RETRY_BACKOFF: &[Duration] = &[
+    Duration::ZERO,
+    Duration::ZERO,
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+];
+
+/// How long a cached reference manifest may still be routed against.
+///
+/// A fortnight-old contract is worse than an honest "nothing is reachable", and
+/// a week is comfortably longer than any outage a user would wait out without
+/// relaunching.
+const CACHED_MANIFEST_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Astral's own landing page, which publishes a UADP manifest describing the
 /// product: what Astral is, how UADP works, what Astral can do and where to
@@ -494,6 +562,56 @@ struct UadpAuth {
     expires_at: u64,
 }
 
+/// What discovery has concluded so far this run.
+///
+/// This was a `bool`, and a `bool` could only say "a round has happened". The
+/// round that happens while the host is stalling reaches nothing, so the latch
+/// fired on a failure: the registry stayed empty, every later message was
+/// classified as conversation, and Astral spent the rest of the process being a
+/// chatbot. One bad minute at launch cost the whole session, silently.
+#[derive(Debug, Default)]
+struct DiscoveryState {
+    /// Set once a round actually reached a service.
+    ///
+    /// Measured by what the probes returned, never by the size of the registry.
+    /// The registry can be non-empty from the on-disk cache alone, and settling
+    /// on that would mean a cold start never went to the network at all.
+    settled: bool,
+    /// Whether the on-disk cache has been read into the registry. Once, not
+    /// once per retry — a retry is about the network, not the disk.
+    cache_loaded: bool,
+    /// Consecutive rounds that reached nothing.
+    failures: usize,
+    /// When the last round that reached nothing finished.
+    last_failure: Option<Instant>,
+}
+
+impl DiscoveryState {
+    /// Whether enough time has passed since the last empty round to try again.
+    fn may_retry(&self) -> bool {
+        let Some(last) = self.last_failure else {
+            return true;
+        };
+        let step = self.failures.min(DISCOVERY_RETRY_BACKOFF.len() - 1);
+        last.elapsed() >= DISCOVERY_RETRY_BACKOFF[step]
+    }
+}
+
+/// Where a discovery round looks, in a test.
+///
+/// Same reasoning as [`AstralMind::gateway_override`]: `UADP_BASE_URL` and
+/// `ASTRAL_LANDING_URL` are process-wide, so a test that sets them races every
+/// other test in the binary — including the ones that assert what happens when
+/// they are unset, where a lost race would send a unit test at production.
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+struct DiscoveryTargets {
+    /// The reference services to probe, as `(registry id, base url)`.
+    reference: Vec<(String, String)>,
+    /// The external origins to probe, replacing [`bootstrap_origins`].
+    bootstrap: Vec<String>,
+}
+
 /// The LLM's decision about how to handle a user message.
 #[derive(Debug, Default)]
 struct LlmPlan {
@@ -507,12 +625,42 @@ struct LlmPlan {
     plan_usage: Option<serde_json::Value>,
 }
 
+/// What a turn resolved to, once discovery has had its say.
+///
+/// The first variant is why this type exists. An empty catalog and a greeting
+/// both used to come out of the router as `LlmPlan { is_conversation: true }`,
+/// so a user whose network had eaten every manifest probe got a cheerful "I can
+/// help you find news…" in reply to a data question, with nothing anywhere to
+/// say that Astral had not reached a single service. Two states that mean
+/// opposite things must not share a representation.
+#[derive(Debug)]
+enum TurnRoute {
+    /// The catalog is empty: discovery reached nothing and no cache rescued it.
+    /// Not small talk, and not the user's fault — they are owed that sentence.
+    NothingReachable,
+    /// The router read the message as a greeting or small talk.
+    SmallTalk,
+    /// The router found no service for a message that was not small talk.
+    NoServiceMatched,
+    /// Query these services with this query.
+    Data {
+        services: Vec<String>,
+        query: String,
+        plan_usage: Option<serde_json::Value>,
+    },
+}
+
 pub struct AstralMind {
     #[allow(dead_code)]
     config: MindConfig,
     http: reqwest::Client,
     registry: Arc<RwLock<ServiceRegistry>>,
-    discovered: Arc<RwLock<bool>>,
+    /// What discovery has concluded, behind a `Mutex` rather than an `RwLock`
+    /// because the interesting operation is "decide whether to probe, then
+    /// probe" and that has to be one step. Two turns arriving together used to
+    /// both read `false` and both probe fourteen services; now the second waits
+    /// and finds the first one's answer.
+    discovery: Arc<tokio::sync::Mutex<DiscoveryState>>,
     registry_path: Option<std::path::PathBuf>,
     auth: Arc<RwLock<UadpAuth>>,
     model_override: Arc<RwLock<Option<String>>>,
@@ -540,6 +688,9 @@ pub struct AstralMind {
     /// through this field instead, and nothing outside `cfg(test)` can set it.
     #[cfg(test)]
     gateway_override: Option<String>,
+    /// Test-only discovery targets. See [`DiscoveryTargets`].
+    #[cfg(test)]
+    discovery_override: Option<DiscoveryTargets>,
 }
 
 #[allow(dead_code)]
@@ -561,7 +712,7 @@ impl AstralMind {
             config,
             http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap(),
             registry: Arc::new(RwLock::new(ServiceRegistry::default())),
-            discovered: Arc::new(RwLock::new(false)),
+            discovery: Arc::new(tokio::sync::Mutex::new(DiscoveryState::default())),
             registry_path,
             auth: Arc::new(RwLock::new(UadpAuth { email: auth_email, ..Default::default() })),
             model_override: Arc::new(RwLock::new(None)),
@@ -570,56 +721,117 @@ impl AstralMind {
             marks: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(test)]
             gateway_override: None,
+            #[cfg(test)]
+            discovery_override: None,
         }
     }
 
     // ── Registry persistence ────────────────────────────────────────────
 
-    /// Load previously discovered external services from disk.
+    /// Seconds since the unix epoch, or zero if the clock is before it.
+    ///
+    /// `map_or` rather than `unwrap`: a pre-1970 clock is absurd, but library
+    /// code does not get to panic on a promise the type system is not making.
+    fn unix_now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs())
+    }
+
+    /// Seed the registry from the last discovery round that reached the network.
+    ///
+    /// Reference services are cached now, and that is the change: they used to
+    /// be rebuilt from scratch at every launch, so a launch that could not reach
+    /// the host started with nothing — fourteen services gone over one bad
+    /// minute, and with them any chance of routing a question. A manifest is a
+    /// contract rather than content, which makes it exactly the kind of document
+    /// it is safe to serve from a cache.
+    ///
+    /// The staleness argument runs the other way too, and the age stamp is the
+    /// answer to it. The cache is only ever *read* at startup, and the first
+    /// round that reaches the host overwrites every entry it returns, so a
+    /// service that genuinely changed is corrected within one launch — and
+    /// within one turn if the user presses reload, which is what
+    /// `refresh_manifests` is for. What is left is a service that changed while
+    /// it was unreachable, and past [`CACHED_MANIFEST_MAX_AGE`] those entries
+    /// are dropped: the user is then told nothing is reachable, which is true,
+    /// rather than routed against a contract from a fortnight ago.
+    ///
+    /// External services are not age-checked. They are there because the user
+    /// asked for them by name, their origins are not the one host that failed,
+    /// and dropping them would regress the only thing that used to survive a
+    /// restart at all.
     async fn load_registry(&self) {
         let Some(ref path) = self.registry_path else { return };
         if !path.exists() { return; }
 
-        match tokio::fs::read_to_string(path).await {
-            Ok(json) => {
-                if let Ok(saved) = serde_json::from_str::<ServiceRegistry>(&json) {
-                    let external_count = saved.services.values()
-                        .filter(|s| s.source == ServiceSource::External)
-                        .count();
-                    if external_count > 0 {
-                        let mut reg = self.registry.write().await;
-                        for (id, svc) in saved.services {
-                            if svc.source == ServiceSource::External {
-                                reg.services.insert(id, svc);
-                            }
-                        }
-                        tracing::debug!("[mind] loaded {} external services from registry", external_count);
+        let json = match tokio::fs::read_to_string(path).await {
+            Ok(json) => json,
+            Err(e) => {
+                tracing::debug!("[mind] failed to load registry: {}", e);
+                return;
+            }
+        };
+        let Ok(saved) = serde_json::from_str::<PersistedRegistry>(&json) else {
+            tracing::debug!("[mind] registry on disk did not parse — starting from nothing");
+            return;
+        };
+
+        // An unstamped file predates reference caching, so it holds external
+        // services only and the question never comes up.
+        let age = saved.cached_at.map(|at| Self::unix_now().saturating_sub(at));
+        let reference_usable = age.is_some_and(|age| age <= CACHED_MANIFEST_MAX_AGE.as_secs());
+
+        let (mut reference, mut external, mut expired) = (0_usize, 0_usize, 0_usize);
+        {
+            let mut reg = self.registry.write().await;
+            for (id, svc) in saved.services {
+                match &svc.source {
+                    ServiceSource::External => {
+                        external += 1;
+                        reg.services.insert(id, svc);
                     }
+                    ServiceSource::Cosmos if reference_usable => {
+                        reference += 1;
+                        reg.services.insert(id, svc);
+                    }
+                    ServiceSource::Cosmos => expired += 1,
                 }
             }
-            Err(e) => tracing::debug!("[mind] failed to load registry: {}", e),
         }
+
+        tracing::debug!(
+            "[mind] registry cache: {} reference + {} external restored, {} reference dropped as stale (age {:?}s)",
+            reference, external, expired, age
+        );
     }
 
-    /// Save registry to disk (only external services — Cosmos is always re-discovered).
+    /// Write the registry to disk, so the next launch has something to route
+    /// with before the network has answered.
+    ///
+    /// Everything goes in now, reference services included. An empty registry
+    /// never does: a round that reached nothing must not be allowed to overwrite
+    /// the cache that would have rescued it. And because only a round that
+    /// actually read a manifest gets here, the stamp cannot renew its own
+    /// freshness by failing — a cache ages out exactly as fast as the outage
+    /// lasts.
     async fn save_registry(&self) {
         let Some(ref path) = self.registry_path else { return };
 
-        let reg = self.registry.read().await;
-        let external_only = ServiceRegistry {
-            services: reg.services.iter()
-                .filter(|(_, v)| v.source == ServiceSource::External)
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+        let snapshot = {
+            let reg = self.registry.read().await;
+            if reg.services.is_empty() { return; }
+            PersistedRegistry {
+                services: reg.services.clone(),
+                cached_at: Some(Self::unix_now()),
+            }
         };
-
-        if external_only.services.is_empty() { return; }
 
         if let Some(parent) = path.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
 
-        match serde_json::to_string_pretty(&external_only) {
+        match serde_json::to_string_pretty(&snapshot) {
             Ok(json) => {
                 if let Err(e) = tokio::fs::write(path, json).await {
                     tracing::debug!("[mind] failed to save registry: {}", e);
@@ -740,11 +952,20 @@ impl AstralMind {
 
     /// Probe a base URL for a UADP manifest at `/.well-known/uadp.json`.
     /// Returns the parsed manifest if found, None otherwise.
+    ///
+    /// The one place a manifest is fetched. Discovery used to inline its own
+    /// copy of this twice over, which is how the reference probe ended up
+    /// without the status check this has — a 503 carrying a JSON error body was
+    /// parsed as a manifest — and how it ended up on the shared client's 30 s
+    /// timeout while the bootstrap probe used 5 s. One function, one
+    /// [`MANIFEST_PROBE_TIMEOUT`], one answer to "is this a UADP service".
     async fn probe_uadp(&self, base_url: &str) -> Option<serde_json::Value> {
         let manifest_url = format!("{}/.well-known/uadp.json", base_url.trim_end_matches('/'));
         tracing::debug!("[discovery] probing {}", manifest_url);
 
-        let resp = self.http.get(&manifest_url).send().await.ok()?;
+        let resp = self.http.get(&manifest_url)
+            .timeout(MANIFEST_PROBE_TIMEOUT)
+            .send().await.ok()?;
         if !resp.status().is_success() {
             tracing::debug!("[discovery] {} → {}", manifest_url, resp.status());
             return None;
@@ -979,75 +1200,93 @@ impl AstralMind {
         }
     }
 
-    /// Discover Cosmos services and load external registry on startup.
+    /// The reference services this run probes, as `(registry id, base url)`.
+    fn reference_targets(&self) -> Vec<(String, String)> {
+        #[cfg(test)]
+        {
+            if let Some(ref targets) = self.discovery_override {
+                return targets.reference.clone();
+            }
+        }
+        COSMOS_SERVICES
+            .iter()
+            .map(|&(id, port)| (id.to_string(), service_base_url(id, port)))
+            .collect()
+    }
+
+    /// The external origins this run probes at startup.
+    fn bootstrap_targets(&self) -> Vec<String> {
+        #[cfg(test)]
+        {
+            if let Some(ref targets) = self.discovery_override {
+                return targets.bootstrap.clone();
+            }
+        }
+        bootstrap_origins()
+    }
+
+    /// Discover UADP services: the reference catalog plus the bootstrap origins,
+    /// seeded from the on-disk cache.
+    ///
+    /// Called at the top of every turn, and free after the first round that
+    /// reached something. A round that reached *nothing* does not count as a
+    /// completed discovery — that was the bug. It leaves the state unsettled so
+    /// a later turn tries again, with [`DISCOVERY_RETRY_BACKOFF`] keeping a host
+    /// that is genuinely down from being probed fourteen times per message.
+    ///
+    /// Nothing here ever blocks on a retry it has decided not to make: when the
+    /// backoff has not elapsed this returns immediately, so a turn that could be
+    /// answered out of the cache pays no network cost for the host's outage.
     async fn ensure_discovered(&self) {
-        let done = *self.discovered.read().await;
-        if done { return; }
+        let mut state = self.discovery.lock().await;
+        if state.settled || !state.may_retry() {
+            return;
+        }
 
-        tracing::debug!("[mind] discovering UADP services...");
+        if !state.cache_loaded {
+            self.load_registry().await;
+            state.cache_loaded = true;
+        }
 
-        // Load previously discovered external services
-        self.load_registry().await;
+        tracing::debug!("[mind] discovering UADP services (attempt {})...", state.failures + 1);
 
-        // Probe all Cosmos services in parallel
-        let futs: Vec<_> = COSMOS_SERVICES.iter().map(|&(id, port)| {
-            let c = self.http.clone();
-            async move {
-                let base_url = service_base_url(id, port);
-                let url = format!("{}/.well-known/uadp.json", base_url);
-                let resp = c.get(&url).send().await.ok()?;
-                let manifest: serde_json::Value = resp.json().await.ok()?;
-                let entry = Self::parse_manifest(id, &base_url, &manifest, ServiceSource::Cosmos);
-                Some(entry)
-            }
-        }).collect();
+        let reference = self.reference_targets().into_iter().map(|(id, base_url)| async move {
+            let manifest = self.probe_uadp(&base_url).await?;
+            Some(Self::parse_manifest(&id, &base_url, &manifest, ServiceSource::Cosmos))
+        });
 
-        // Probe the external origins that are not served under UADP_BASE_URL —
-        // today that is Astral's own landing page, which answers "what is
-        // Astral", "how does UADP work" and "download Astral" over UADP.
+        // The external origins that are not served under UADP_BASE_URL — today
+        // that is Astral's own landing page, which answers "what is Astral",
+        // "how does UADP work" and "download Astral" over UADP.
         //
-        // Best-effort on purpose: every failure path returns None, so an
-        // unreachable site, a non-200, a body that is not JSON or a manifest
-        // without category/endpoints all just mean "no entry this launch". A
-        // landing page being down is not a reason for the browser not to open.
-        let ext_futs: Vec<_> = bootstrap_origins().into_iter().map(|origin| {
-            let c = self.http.clone();
-            async move {
-                let url = format!("{}/.well-known/uadp.json", origin);
-                let resp = c.get(&url)
-                    .timeout(std::time::Duration::from_secs(5))
-                    .send().await.ok()?;
-                if !resp.status().is_success() {
-                    tracing::debug!("[bootstrap] {} → {}", url, resp.status());
-                    return None;
-                }
-                let manifest: serde_json::Value = resp.json().await.ok()?;
-                if manifest.get("category").is_none() && manifest.get("endpoints").is_none() {
-                    tracing::debug!("[bootstrap] {} → invalid manifest (no category/endpoints)", url);
-                    return None;
-                }
-                let id = resolve_external_service_id(&manifest, &domain_slug(&origin));
-                Some(Self::parse_manifest(&id, &origin, &manifest, ServiceSource::External))
-            }
-        }).collect();
+        // Best-effort, like the rest: an unreachable site, a non-200, a body
+        // that is not JSON or a manifest without category/endpoints all mean
+        // "no entry from this probe". A landing page being down is not a reason
+        // for the browser not to open.
+        let bootstrap = self.bootstrap_targets().into_iter().map(|origin| async move {
+            let manifest = self.probe_uadp(&origin).await?;
+            let id = resolve_external_service_id(&manifest, &domain_slug(&origin));
+            Some(Self::parse_manifest(&id, &origin, &manifest, ServiceSource::External))
+        });
 
-        let (results, ext_results) = futures::future::join(
-            futures::future::join_all(futs),
-            futures::future::join_all(ext_futs),
+        let (reference, bootstrap) = futures::future::join(
+            futures::future::join_all(reference),
+            futures::future::join_all(bootstrap),
         ).await;
 
-        let mut bootstrapped = false;
+        let reference: Vec<UadpServiceEntry> = reference.into_iter().flatten().collect();
+        let bootstrap: Vec<UadpServiceEntry> = bootstrap.into_iter().flatten().collect();
+        let reached = reference.len() + bootstrap.len();
+
         {
             let mut reg = self.registry.write().await;
-            let mut count = 0;
-            for entry in results.into_iter().flatten() {
+            for entry in reference {
                 tracing::debug!("[registry] + {} ({}) — {} keywords, {} endpoints",
                     entry.id, entry.category, entry.keywords.len(), entry.endpoints.len());
                 reg.services.insert(entry.id.clone(), entry);
-                count += 1;
             }
 
-            for entry in ext_results.into_iter().flatten() {
+            for entry in bootstrap {
                 tracing::debug!("[registry] + {} ({}) via bootstrap {} — {} keywords, {} endpoints",
                     entry.id, entry.category, entry.base_url, entry.keywords.len(), entry.endpoints.len());
                 // Drop any stale entry for the same origin under a different
@@ -1057,19 +1296,33 @@ impl AstralMind {
                 // give the router a coin to flip.
                 reg.services.retain(|id, svc| svc.base_url != entry.base_url || *id == entry.id);
                 reg.services.insert(entry.id.clone(), entry);
-                bootstrapped = true;
             }
-
-            let external_count = reg.services.values().filter(|s| s.source == ServiceSource::External).count();
-            tracing::debug!("[mind] registry: {} cosmos + {} external services", count, external_count);
         }
 
-        *self.discovered.write().await = true;
-
-        // Persist so the entry survives a launch where the site is unreachable.
-        if bootstrapped {
-            self.save_registry().await;
+        if reached == 0 {
+            state.failures += 1;
+            state.last_failure = Some(Instant::now());
+            let catalog = self.registry.read().await.services.len();
+            tracing::warn!(
+                "[mind] discovery round {} reached no UADP service — {} cached service(s) to route with, \
+                 retrying on a later turn",
+                state.failures, catalog
+            );
+            return;
         }
+
+        state.settled = true;
+        state.failures = 0;
+        state.last_failure = None;
+
+        let reg = self.registry.read().await;
+        let external = reg.services.values().filter(|s| s.source == ServiceSource::External).count();
+        tracing::debug!("[mind] registry: {} services ({} external), {} reached this round",
+            reg.services.len(), external, reached);
+        drop(reg);
+
+        // Persist so the next launch can route before the network answers.
+        self.save_registry().await;
     }
 
     /// Probe a domain and register it if it has a valid UADP manifest.
@@ -1173,7 +1426,7 @@ impl AstralMind {
             .flatten()
             .collect();
 
-        let mut refreshed_external = false;
+        let mut refreshed = false;
         {
             let mut reg = self.registry.write().await;
             for entry in entries {
@@ -1182,14 +1435,18 @@ impl AstralMind {
                     entry.id,
                     entry.endpoints.len()
                 );
-                refreshed_external |= entry.source == ServiceSource::External;
+                refreshed = true;
                 reg.services.insert(entry.id.clone(), entry);
             }
         }
 
         // Keep the on-disk copy in step — it is what the next launch reads, and
         // leaving it stale would make the refresh last exactly one session.
-        if refreshed_external {
+        // Reference services included: they are cached across launches now, so
+        // "external only" would have left the forced re-read of a reference
+        // manifest undone on disk, and the next launch would have served the
+        // document the user had just told us was out of date.
+        if refreshed {
             self.save_registry().await;
         }
     }
@@ -1239,12 +1496,14 @@ impl AstralMind {
 
     async fn ask_llm_for_plan(&self, user_input: &str) -> LlmPlan {
 
-        // Build service catalog from discovered manifests
+        // Build service catalog from discovered manifests.
+        //
+        // An empty catalog cannot reach here: `route_turn` answers that case
+        // itself, as `TurnRoute::NothingReachable`. It used to be answered here,
+        // by returning `is_conversation: true` — which is how an empty registry
+        // turned every message for the rest of the process into small talk.
         let catalog = {
             let reg = self.registry.read().await;
-            if reg.services.is_empty() {
-                return LlmPlan { is_conversation: true, ..Default::default() };
-            }
             reg.services.values().map(|svc| {
                 let persona = svc.hints.get("description")
                     .and_then(|v| v.as_str())
@@ -1821,8 +2080,72 @@ impl AstralMind {
             return self.process_web_search(&query, &input.content, language, &app).await;
         }
 
-        self.ensure_discovered().await;
+        let (services, query, plan_usage) = match self.route_turn(&input.content).await {
+            TurnRoute::NothingReachable => {
+                return self.report_nothing_reachable(language, &app);
+            }
+            TurnRoute::SmallTalk => {
+                let history_ctx = self.get_history_context().await;
+                return self
+                    .process_conversation_with_history(&input.content, &history_ctx, language, &app)
+                    .await;
+            }
+            TurnRoute::NoServiceMatched => {
+                return self.process_conversation(&input.content, language, &app).await;
+            }
+            TurnRoute::Data { services, query, plan_usage } => (services, query, plan_usage),
+        };
+
+        // Only now is a token worth fetching: the turn is going to call a
+        // service. Done after routing rather than before so a turn with nothing
+        // to reach does not first wait on an auth round trip to the same host
+        // that just failed to answer a manifest probe.
         self.ensure_auth().await;
+
+        // A reload asked for the contract again, not just the content. Done
+        // here rather than before the routing call so it costs the manifests of
+        // the services this turn actually needs, and no others.
+        if refresh_manifests {
+            self.refresh_manifests(&services).await;
+        }
+
+        // Resolve service IDs to entries
+        let services = self.resolve_services(&services).await;
+
+        if services.is_empty() {
+            return self.process_conversation(&input.content, language, &app).await;
+        }
+
+        self.process_matched_services(
+            &services,
+            &query,
+            &input.content,
+            language,
+            &app,
+            plan_usage,
+        )
+        .await
+    }
+
+    /// Decide what a turn is, before anything is emitted.
+    ///
+    /// Split out of [`process`] so the decision can be asserted on without a
+    /// `tauri::AppHandle`. That is not a cosmetic split: the regression worth
+    /// preventing here is a *silent* one — a data question answered as small
+    /// talk — and a test can only state that if "what this turn was" is a value
+    /// it can read rather than an event it has to intercept.
+    ///
+    /// [`process`]: AstralMind::process
+    async fn route_turn(&self, user_input: &str) -> TurnRoute {
+        self.ensure_discovered().await;
+
+        // An empty catalog is its own answer. Nothing was reachable and nothing
+        // was cached, so there is no service to route to and no honest way to
+        // call the message small talk — the router is not even given the chance
+        // to say so, because with no catalog to choose from it always did.
+        if self.registry.read().await.services.is_empty() {
+            return TurnRoute::NothingReachable;
+        }
 
         // ── LLM-driven routing ─────────────────────────────────────────
         // Instead of hardcoded keyword matching, give the LLM the full
@@ -1833,45 +2156,44 @@ impl AstralMind {
         //
         // One cheap Haiku call replaces: is_conversational(), match_services(),
         // extract_query(), compute_relevance(), category_keywords(), stop_words.
-
-        let plan = self.ask_llm_for_plan(&input.content).await;
+        let plan = self.ask_llm_for_plan(user_input).await;
         tracing::info!("[mind] LLM plan: {:?}", plan);
 
         if plan.is_conversation {
-            let history_ctx = self.get_history_context().await;
-            return self
-                .process_conversation_with_history(&input.content, &history_ctx, language, &app)
-                .await;
+            return TurnRoute::SmallTalk;
         }
-
         if plan.services.is_empty() {
-            // LLM couldn't find relevant services — conversational response
-            return self.process_conversation(&input.content, language, &app).await;
+            return TurnRoute::NoServiceMatched;
         }
-
-        // A reload asked for the contract again, not just the content. Done
-        // here rather than before the routing call so it costs the manifests of
-        // the services this turn actually needs, and no others.
-        if refresh_manifests {
-            self.refresh_manifests(&plan.services).await;
+        TurnRoute::Data {
+            services: plan.services,
+            query: plan.query,
+            plan_usage: plan.plan_usage,
         }
+    }
 
-        // Resolve service IDs to entries
-        let services = self.resolve_services(&plan.services).await;
-
-        if services.is_empty() {
-            return self.process_conversation(&input.content, language, &app).await;
-        }
-
-        self.process_matched_services(
-            &services,
-            &plan.query,
-            &input.content,
-            language,
-            &app,
-            plan.plan_usage,
-        )
-        .await
+    /// Tell the user that nothing answered.
+    ///
+    /// The whole point of the change, and the reason it is a fixed sentence
+    /// rather than a model call: the model is reached over the same network that
+    /// just failed, so asking it to explain the failure would either hang or
+    /// come back as the same cheerful improvisation this exists to replace.
+    ///
+    /// Goes out on `agent:error` as a bare string. Both halves are deliberate.
+    /// `agent:error` is the channel the chat surface, the input bar and the
+    /// canvas already listen on, and it is the one that ends a turn rather than
+    /// completing it — a reader who gets this must not be left thinking Astral
+    /// answered. A string is the shape `packages/astral-mind`'s bridge and the
+    /// chat panel already declare, so the sentence reaches the user with no
+    /// frontend change at all.
+    fn report_nothing_reachable(
+        &self,
+        language: ReplyLanguage,
+        app: &tauri::AppHandle,
+    ) -> Result<(), MindError> {
+        tracing::warn!("[mind] no UADP service in the catalog — reporting the turn as unreachable");
+        let _ = app.emit("agent:error", language.services_unreachable_reply());
+        Ok(())
     }
 
     /// Process services that matched the user query — call them in parallel, emit results.
@@ -3710,11 +4032,22 @@ mod discovery_tests {
         (format!("http://{addr}"), hits)
     }
 
+    /// A mind with no on-disk registry.
+    ///
+    /// `None` rather than the path `AstralMind::new` computes, which is the real
+    /// user data directory. A discovery round or a forced refresh *writes* there
+    /// now that reference manifests are cached, and a unit test must neither
+    /// leave a file in the developer's profile nor read one — a catalog cached by
+    /// a local dev run would otherwise be allowed to decide whether a test about
+    /// an unreachable host passes. Tests that are about the file opt in by
+    /// setting `registry_path` to a temporary one.
     fn a_mind() -> AstralMind {
-        AstralMind::new(
+        let mut mind = AstralMind::new(
             MindConfig::from_env(),
             SentinelClient::new("http://127.0.0.1:1", "test-device"),
-        )
+        );
+        mind.registry_path = None;
+        mind
     }
 
     /// The node ids a registry entry currently knows about.
@@ -3865,6 +4198,436 @@ mod discovery_tests {
         let survivors = mind.resolve_services(&["svc".to_string()]).await;
         assert_eq!(survivors.len(), 1, "the service must not vanish from the catalog");
         assert_eq!(known_nodes(&survivors[0]), vec!["index".to_string()]);
+    }
+
+
+    // ── The round that reached nothing ───────────────────────────────────
+
+    /// A manifest service that can be switched between answering and refusing,
+    /// and counts every request either way.
+    ///
+    /// The switch is the subject. The host this was reported against stalled for
+    /// about a minute and then served a 200, and there is no probe timeout that
+    /// survives that — only a retry does. So a test has to be able to fail a
+    /// whole round and then let a later one through, and the count is what
+    /// testifies that the later round actually went to the network instead of
+    /// being refused by a latch.
+    ///
+    /// Refusal is a 503 rather than a dropped connection on purpose: it is also
+    /// the case the reference probe used to get wrong, parsing an error body as a
+    /// manifest because it never looked at the status.
+    async fn flaky_manifest_service(
+        document: serde_json::Value,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds a loopback port");
+        let addr = listener.local_addr().expect("has a local address");
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let serving = Arc::new(std::sync::atomic::AtomicBool::new(true));
+
+        let counted = Arc::clone(&hits);
+        let up = Arc::clone(&serving);
+        let body = document.to_string();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let response = if up.load(std::sync::atomic::Ordering::SeqCst) {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\
+                     Connection: close\r\n\r\n"
+                        .to_string()
+                };
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+        });
+
+        (format!("http://{addr}"), hits, serving)
+    }
+
+    /// A mind whose discovery round probes exactly these reference services and
+    /// no bootstrap origins. See [`DiscoveryTargets`] for why this is a field
+    /// rather than `UADP_BASE_URL`.
+    fn a_mind_discovering(reference: &[(&str, &str)]) -> AstralMind {
+        AstralMind {
+            discovery_override: Some(DiscoveryTargets {
+                reference: reference
+                    .iter()
+                    .map(|&(id, base)| (id.to_string(), base.to_string()))
+                    .collect(),
+                bootstrap: Vec::new(),
+            }),
+            ..a_mind()
+        }
+    }
+
+    /// A registry file of its own, under the system temp directory.
+    fn a_temp_registry_path(tag: &str) -> std::path::PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("astral-{tag}-{unique}"))
+            .join("uadp_registry.json")
+    }
+
+    /// Rewrite a saved registry's age stamp as if the file had been written
+    /// `seconds` ago.
+    fn backdate_registry(path: &std::path::Path, seconds: u64) {
+        let raw = std::fs::read_to_string(path).expect("the registry was written");
+        let mut saved: serde_json::Value = serde_json::from_str(&raw).expect("it is JSON");
+        let stamp = saved["cached_at"].as_u64().expect("a saved file is stamped");
+        saved["cached_at"] = serde_json::json!(stamp.saturating_sub(seconds));
+        std::fs::write(path, saved.to_string()).expect("the registry is writable");
+    }
+
+    /// The failure mode that shipped, from the outside.
+    ///
+    /// One round where the host refused everything used to end discovery for the
+    /// life of the process: the latch was a `bool` that only knew a round had
+    /// happened, not whether it had found anything. From then on the catalog was
+    /// empty, and an empty catalog made every message small talk.
+    ///
+    /// Two claims, and the request count carries both. The first round leaves
+    /// nothing in the catalog *and* does not settle; the round after it goes back
+    /// to the network, which it could only do if nothing had latched.
+    #[tokio::test]
+    async fn a_round_that_reached_nothing_does_not_latch_and_a_later_turn_gets_in() {
+        let (base_url, hits, serving) = flaky_manifest_service(manifest_with_id("nova")).await;
+        let asked = || hits.load(std::sync::atomic::Ordering::SeqCst);
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+
+        let mind = a_mind_discovering(&[("nova", &base_url)]);
+
+        mind.ensure_discovered().await;
+        assert_eq!(asked(), 1, "the first round must actually probe");
+        assert!(
+            mind.registry.read().await.services.is_empty(),
+            "a round the host refused must leave the catalog empty, not half-built"
+        );
+        assert!(
+            !mind.discovery.lock().await.settled,
+            "a round that reached nothing is not a completed discovery"
+        );
+
+        // The host comes back, as the reported one did about a minute later.
+        serving.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        mind.ensure_discovered().await;
+        assert_eq!(asked(), 2, "a later turn must probe again rather than trust the latch");
+        assert!(
+            mind.registry.read().await.services.contains_key("nova"),
+            "the service that came back must be in the catalog"
+        );
+        assert!(mind.discovery.lock().await.settled);
+    }
+
+    /// **The regression this must prevent**, stated the way the user met it.
+    ///
+    /// They asked for news. Every manifest probe had timed out a moment earlier,
+    /// so the catalog was empty — and an empty catalog returned
+    /// `is_conversation: true` from the router, which is the same value a
+    /// greeting returns. The reply was a friendly offer to help find some news,
+    /// written by a model that had reached no service and was not going to try
+    /// again. Nothing anywhere in the product said so.
+    ///
+    /// The route is now a different value, which is also the proof that no model
+    /// was consulted: the only path to the router runs past this check.
+    #[tokio::test]
+    async fn a_question_asked_while_nothing_is_reachable_is_not_mistaken_for_small_talk() {
+        let (base_url, _hits, serving) = flaky_manifest_service(manifest_with_id("herald")).await;
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mind = a_mind_discovering(&[("herald", &base_url)]);
+
+        let route = mind.route_turn("show me the latest news about AI").await;
+
+        assert!(
+            matches!(route, TurnRoute::NothingReachable),
+            "a data question during an outage must not be routed as conversation — got {route:?}"
+        );
+
+        // And the turn still answers. Fixed copy rather than a model call, for
+        // the same reason the route never reaches the router: the model is at
+        // the far end of the network that just failed.
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            assert!(
+                !language.services_unreachable_reply().is_empty(),
+                "{} has nothing to say about an outage",
+                language.code()
+            );
+        }
+    }
+
+    /// Small talk is still small talk. The new state is about the catalog, not
+    /// about the message, so a greeting still has to come back as conversation —
+    /// otherwise the fix would have traded one indistinguishable pair for
+    /// another.
+    ///
+    /// Asserted through `is_conversational`, the keyword classifier the router
+    /// falls back to, rather than through `route_turn`: reaching the router means
+    /// a live LLM call, and a unit test does not get to depend on a model's mood
+    /// or on whether the developer running it has a key.
+    #[test]
+    fn a_greeting_is_still_read_as_small_talk() {
+        for greeting in ["hola", "hey there", "thanks!", "how are you"] {
+            assert!(
+                AstralMind::is_conversational(greeting),
+                "{greeting:?} should read as small talk"
+            );
+        }
+        assert!(!AstralMind::is_conversational("show me the latest news about AI"));
+    }
+
+    /// A working session must not pay for the fix. Once a round has reached a
+    /// service the latch does its original job: the next message is answered out
+    /// of the registry and no manifest is fetched again.
+    #[tokio::test]
+    async fn a_round_that_reached_a_service_still_latches() {
+        let (base_url, hits, _serving) = flaky_manifest_service(manifest_with_id("nova")).await;
+        let mind = a_mind_discovering(&[("nova", &base_url)]);
+
+        mind.ensure_discovered().await;
+        mind.ensure_discovered().await;
+        mind.ensure_discovered().await;
+
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a session that is working must not re-probe on every message"
+        );
+    }
+
+    /// Repeated failures back off. Two rounds go through immediately — someone
+    /// who has just been told nothing was reachable and types again is asking us
+    /// to try again — and the ones after that are held, so a host that is down is
+    /// not probed once per service per message for as long as they keep typing.
+    #[tokio::test]
+    async fn a_host_that_keeps_refusing_is_not_probed_on_every_single_turn() {
+        let (base_url, hits, serving) = flaky_manifest_service(manifest_with_id("nova")).await;
+        let asked = || hits.load(std::sync::atomic::Ordering::SeqCst);
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mind = a_mind_discovering(&[("nova", &base_url)]);
+
+        mind.ensure_discovered().await;
+        mind.ensure_discovered().await;
+        assert_eq!(asked(), 2, "the first retry is free, on purpose");
+
+        for _ in 0..5 {
+            mind.ensure_discovered().await;
+        }
+        assert_eq!(asked(), 2, "past the second failure the backoff has to hold");
+
+        // Holding is not blocking: every one of those turns returned, which is
+        // what lets them go on to answer honestly instead of hanging.
+        assert_eq!(mind.discovery.lock().await.failures, 2);
+    }
+
+    /// Why the cache exists, as a sequence of launches.
+    ///
+    /// Launch one reaches the host and writes the catalog. Launch two cannot
+    /// reach anything — the cold start that used to begin from nothing and cost
+    /// the user fourteen services over one bad minute — and routes out of the
+    /// file instead. Launch three reads the same file a fortnight later and
+    /// refuses it, because a contract that old is worse than an honest "nothing
+    /// is reachable".
+    #[tokio::test]
+    async fn the_catalog_survives_a_restart_and_is_refused_once_it_is_too_old() {
+        let path = a_temp_registry_path("registry-lifecycle");
+        let (base_url, _hits, serving) = flaky_manifest_service(manifest_with_id("nova")).await;
+        let targets = [("nova", base_url.as_str())];
+
+        // Launch one: the host answers.
+        let first = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        first.ensure_discovered().await;
+        assert!(path.exists(), "a round that reached a service must write the catalog");
+        assert!(first.registry.read().await.services.contains_key("nova"));
+
+        // Launch two: the host is down. This is the start that used to be fatal
+        // for the whole session.
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let second = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        second.ensure_discovered().await;
+        assert!(
+            second.registry.read().await.services.contains_key("nova"),
+            "a cold start during an outage must still have a catalog to route with"
+        );
+        assert!(
+            !second.discovery.lock().await.settled,
+            "routing out of the cache is not a reason to stop trying the network"
+        );
+
+        // Launch three: the same file, dated past the window.
+        backdate_registry(&path, CACHED_MANIFEST_MAX_AGE.as_secs() + 60);
+        let third = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        assert!(
+            matches!(
+                third.route_turn("show me the latest news about AI").await,
+                TurnRoute::NothingReachable
+            ),
+            "a fortnight-old contract is not a catalog — the user is owed the honest answer"
+        );
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// A failed round must not overwrite the cache that would have rescued it,
+    /// and must not re-stamp it either. Those are the same rule — only a round
+    /// that actually read a manifest may touch the file — and without it a stale
+    /// cache would renew its own freshness by failing, and live forever.
+    #[tokio::test]
+    async fn a_round_that_reached_nothing_leaves_the_cache_exactly_as_it_found_it() {
+        let path = a_temp_registry_path("registry-untouched");
+        let (base_url, _hits, serving) = flaky_manifest_service(manifest_with_id("nova")).await;
+        let targets = [("nova", base_url.as_str())];
+
+        let good = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        good.ensure_discovered().await;
+        let written = std::fs::read_to_string(&path).expect("the catalog was written");
+
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let bad = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        bad.ensure_discovered().await;
+
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the catalog is still there"),
+            written,
+            "a round that reached nothing rewrote the cache"
+        );
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// An empty registry is never written, whatever asks. The same protection one
+    /// level down from the discovery round, where `register_domain` and the
+    /// forced refresh also reach it.
+    #[tokio::test]
+    async fn an_empty_catalog_is_never_written_over_a_good_one() {
+        let path = a_temp_registry_path("registry-empty");
+        let mind = AstralMind { registry_path: Some(path.clone()), ..a_mind() };
+
+        mind.save_registry().await;
+
+        assert!(!path.exists(), "nothing to save is not the same as a catalog of nothing");
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The staleness rule applies to the reference catalog and nothing else.
+    ///
+    /// An external service is in the file because the user asked for it by name,
+    /// it does not live on the one host that went down, and it was the only thing
+    /// that survived a restart before any of this. Expiring it would be a
+    /// regression dressed up as a cache policy.
+    #[tokio::test]
+    async fn an_expired_cache_drops_the_reference_catalog_and_keeps_what_the_user_added() {
+        let path = a_temp_registry_path("registry-expiry");
+        std::fs::create_dir_all(path.parent().expect("has a parent")).expect("temp dir");
+
+        let mut services = HashMap::new();
+        services.insert(
+            "nova".to_string(),
+            AstralMind::parse_manifest(
+                "nova",
+                "http://127.0.0.1:1",
+                &manifest_with_id("nova"),
+                ServiceSource::Cosmos,
+            ),
+        );
+        services.insert(
+            "astral".to_string(),
+            AstralMind::parse_manifest(
+                "astral",
+                "https://astral.perseusoft.tech",
+                &manifest_with_id("astral"),
+                ServiceSource::External,
+            ),
+        );
+        let stale = PersistedRegistry {
+            services,
+            cached_at: Some(
+                AstralMind::unix_now().saturating_sub(CACHED_MANIFEST_MAX_AGE.as_secs() + 60),
+            ),
+        };
+        std::fs::write(&path, serde_json::to_string(&stale).expect("serializes"))
+            .expect("temp file is writable");
+
+        let mind = AstralMind { registry_path: Some(path.clone()), ..a_mind() };
+        mind.load_registry().await;
+
+        {
+            let reg = mind.registry.read().await;
+            assert!(!reg.services.contains_key("nova"), "a stale reference manifest must not be served");
+            assert!(reg.services.contains_key("astral"), "the user's own service must survive");
+        }
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The file v0.1.2 wrote still loads. It carries no age stamp — it predates
+    /// reference caching — and it holds external services only, which are not
+    /// age-checked, so there is nothing to migrate and nothing to lose.
+    #[tokio::test]
+    async fn a_registry_file_written_before_the_cache_still_loads() {
+        let path = a_temp_registry_path("registry-legacy");
+        std::fs::create_dir_all(path.parent().expect("has a parent")).expect("temp dir");
+
+        let entry = AstralMind::parse_manifest(
+            "astral",
+            "https://astral.perseusoft.tech",
+            &manifest_with_id("astral"),
+            ServiceSource::External,
+        );
+        let as_v012 = serde_json::json!({ "services": { "astral": entry } });
+        std::fs::write(&path, as_v012.to_string()).expect("temp file is writable");
+
+        let mind = AstralMind { registry_path: Some(path.clone()), ..a_mind() };
+        mind.load_registry().await;
+
+        assert!(mind.registry.read().await.services.contains_key("astral"));
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The probe timeout is bounded by the turn it sits on.
+    ///
+    /// Discovery runs before the first answer, so whatever this is, the user
+    /// waits it out. The shared client's 30 s — which the reference probe
+    /// inherited — is half a minute of nothing in front of a host that is never
+    /// going to reply, and the 5 s the bootstrap probe used is thin for a cold
+    /// TLS handshake. Both bounds are asserted so a future edit has to argue with
+    /// them rather than drift past them.
+    #[test]
+    fn a_manifest_probe_is_bounded_by_the_turn_it_is_on() {
+        assert!(MANIFEST_PROBE_TIMEOUT >= Duration::from_secs(8), "too thin for a cold host");
+        assert!(MANIFEST_PROBE_TIMEOUT <= Duration::from_secs(12), "too long to hold a turn");
+        // The backoff ceiling has to outlast a probe round, or a retry would be
+        // due before the round that is still running had finished.
+        assert!(DISCOVERY_RETRY_BACKOFF.last().expect("a ceiling") > &MANIFEST_PROBE_TIMEOUT);
     }
 
     // ── §20.3: the brand mark ────────────────────────────────────────────
