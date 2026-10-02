@@ -1,0 +1,11 @@
+# `bun test` auto-loads this package's `.env`, which on any host that has
+# deployed the gateway contains a real GATEWAY_API_KEY — and that one variable
+# turns 56 passing tests red with `401 missing X-Gateway-Sig`, on a host where
+# nothing in those paths changed. `tests/setup.ts` clears the variables that
+# change behaviour and that no test sets for itself. See the comment in that
+# file for the full list and the reasoning.
+#
+# Preload applies to every `bun test` invocation, including a single file, which
+# is the case that misled us.
+[test]
+preload = ["./tests/setup.ts"]

@@ -1,6 +1,13 @@
 /**
  * Turning a presented header into "may this install spend money?".
  *
+ * WHERE THE EXEMPT SET LIVES: not here. Which routes require a credential is
+ * decided by `OPEN_PATHS` / `requiresInstallCredential` in
+ * `middleware/quota.ts`, deliberately the same predicate that decides which
+ * routes are metered — "may spend money" and "must say who you are" have to be
+ * one set of routes. So grepping this directory for `/v1/mark/resolve` finds
+ * nothing and proves nothing; `tests/v1-open-paths.test.ts` is the guard.
+ *
  * Two questions, asked in this order:
  *   1. Did this gateway mint that token, and is it still inside its lifetime?
  *      (`install/token.ts` — signature, issuer, type, expiry.)
