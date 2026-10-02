@@ -28,8 +28,11 @@ import { LANGUAGE_FLOOR, LangTagSchema, primarySubtag } from "@astral/uadp-core"
 import {
   ANONYMOUS,
   BAD_SIGNATURE,
+  INSTALL_ONLY,
+  INSTALL_REFUSED,
   INTERNAL_ERROR,
   OPTIONAL_JWT,
+  PAID_UNAUTHORIZED,
   QUOTA_EXHAUSTED,
   RATE_LIMITED,
   SIGNED,
@@ -305,10 +308,15 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           "The main loop: tool-calling over the UADP service surface (`mode: \"uadp\"`, " +
           "the default) or over web search (`mode: \"web\"`). Returns the assistant " +
           "turn plus the UADP objects it gathered and the plan it followed.\n\n" +
-          "**Auth is optional.** A valid JWT raises the per-minute limit and takes " +
+          "**User auth is optional.** A valid JWT raises the per-minute limit and takes " +
           "the request off the free-tier daily allowance; without one the request is " +
           "served anonymously against the operator's budget. It is never rejected " +
           "for lacking a token.\n\n" +
+          "**The install credential is not the same question.** Under " +
+          "`GATEWAY_INSTALL_MODE=required` this route refuses a caller with no " +
+          "`X-Astral-Install` (401), because it spends money; under the default " +
+          "`optional` it does not. That credential identifies the *install*, not the " +
+          "user, and is what makes the spend revocable.\n\n" +
           "Costs tokens, so it is metered: admission reserves pessimistically " +
           "against the monthly ceiling before any provider is contacted.\n\n" +
           "A long message with no recognised service keyword can be refused with 422 " +
@@ -316,6 +324,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         ...OPTIONAL_JWT,
         responses: {
           200: { description: "The assistant turn, gathered UADP objects, and the plan." },
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           422: {
             description: "Refused as off-topic. `{ error: \"off_topic\", message }`.",
@@ -349,6 +358,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         ...OPTIONAL_JWT,
         responses: {
           200: { description: "`{ content, model, provider, usage }`." },
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           422: { description: "Refused as off-topic." },
           429: RATE_LIMITED,
@@ -393,6 +403,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           200: sseResponse(
             "Token stream. `X-LLM-Provider` and `X-LLM-Model` name what answered."
           ),
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           422: { description: "Refused as off-topic." },
           429: RATE_LIMITED,
@@ -517,7 +528,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
             "Markdown (or chart JSON) token stream. `X-LLM-Provider`, `X-LLM-Model`, " +
               "`X-Astral-Action` and `X-Astral-Search` describe what produced it."
           ),
-          401: BAD_SIGNATURE,
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           429: RATE_LIMITED,
           500: INTERNAL_ERROR,
@@ -728,23 +739,29 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           "new spec or an explanation. Internally a two-step loop: the model may " +
           "emit `{\"needs_search\":\"…\"}`, in which case the gateway runs the search " +
           "and calls it again with the results.\n\n" +
-          "**Anonymous, and it reaches a paid provider.** Unlike its neighbours " +
-          "`/v1/agent/action` and `/v1/agent/readability`, this route does *not* " +
-          "check `X-Gateway-Sig` — there is no credential of any kind. It is metered " +
-          "(it is a POST that is not on the quota exemption list) and rate limited, " +
-          "so the daily device allowance and the monthly dollar ceiling are the whole " +
-          "of the defence. Along with `POST /v1/llm` this is the cheapest way to " +
-          "spend the operator's budget without identifying yourself.\n\n" +
+          "**It reaches a paid provider, and it is still the thinnest-guarded route " +
+          "here.** Unlike its neighbours `/v1/agent/action` and " +
+          "`/v1/agent/readability` it does *not* check `X-Gateway-Sig` — which costs " +
+          "little, since that header is friction rather than a credential and is " +
+          "skipped entirely without `GATEWAY_API_KEY`. What it does carry, as of the " +
+          "install change, is the same identity requirement as every other paid path: " +
+          "under `GATEWAY_INSTALL_MODE=required` a caller with no `X-Astral-Install` " +
+          "gets 401 here too. In the default `optional` mode it is still served " +
+          "anonymously, which is why `{}` remains a documented alternative below.\n\n" +
+          "Metered like the rest (it is a POST that is not on the quota exemption " +
+          "list), so the per-install daily allowance, the per-address ceiling and the " +
+          "monthly dollar ceiling apply.\n\n" +
           "`current_spec` is `t.Any()`: the chart spec is passed through to the model " +
           "as JSON and never inspected, so there is genuinely no shape to document. " +
           "The empty schema below is accurate, not missing.",
-        ...ANONYMOUS,
+        ...INSTALL_ONLY,
         responses: {
           200: {
             description:
               "`{ success: true, data, provider, model }`, or `{ success: false, error, raw }` " +
               "when the model returned no parseable JSON. Both are 200.",
           },
+          401: INSTALL_REFUSED,
           402: QUOTA_EXHAUSTED,
           429: RATE_LIMITED,
           500: INTERNAL_ERROR,
@@ -881,7 +898,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
               "`from`/`to` are not BCP-47 tags, `objects` held no UADP object, or the " +
               "`service_id` is unknown.",
           },
-          401: BAD_SIGNATURE,
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           403: {
             description:

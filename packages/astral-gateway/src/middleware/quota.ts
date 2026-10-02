@@ -1,11 +1,16 @@
 /**
- * Free-tier spend quota — admission control for cost-bearing routes.
+ * Free-tier identity and spend quota — admission control for cost-bearing routes.
  *
  * Runs BEFORE any handler, so no LLM provider is ever contacted for a request
- * that is over quota. Order of checks is cheapest-first:
+ * that is over quota or unidentified. Order of checks is cheapest-first:
  *
+ *   0. Install credential (signature + one primary-key SELECT), so the request
+ *      is attributable to an install this gateway enrolled — and so a revoked
+ *      one stops here. See the two-phase note below.
  *   1. Global monthly budget (one indexed SELECT + one conditional UPDATE).
- *   2. Per-device daily allowance (one conditional UPDATE).
+ *   2. Per-install (or per-device) daily allowance (one conditional UPDATE).
+ *   3. Per-address daily ceiling (one conditional UPDATE), so minting extra
+ *      installs behind one address does not multiply step 2.
  *
  * Both reject with HTTP 402 and the exact body the desktop client expects:
  *   {"error":"quota_exhausted","scope":"global"|"device",
@@ -30,6 +35,26 @@
  * `.use()`d into another instance — the hook simply never runs and the route
  * is unprotected with no error anywhere. That exact bug was found and fixed in
  * rate-limit.ts; do not "clean up" the scope argument here.
+ *
+ * ── Why the install check is split across two hooks ──────────────────────
+ *
+ * Verifying the credential is asynchronous (`jose`), and admission must stay
+ * synchronous: it ends in `enterMeter()`, which is `AsyncLocalStorage.enterWith`,
+ * and `enterWith` called after an `await` inside a hook does NOT reach the route
+ * handler. That was measured on this stack, not assumed — a hook that awaited
+ * first and then entered produced `getStore() === undefined` in the handler,
+ * which would silently take every deep call site off the free-tier policy.
+ *
+ * So verification happens in `onRequest` (asynchronous, and global by
+ * construction because it fires before routing, so it covers routes mounted on
+ * the parent app too) and parks its verdict on a WeakMap keyed by the Request.
+ * The synchronous `onBeforeHandle` then reads the verdict, refuses or proceeds,
+ * and calls `enterMeter` with no `await` anywhere above it.
+ *
+ * Refusing in `onBeforeHandle` rather than short-circuiting `onRequest` is also
+ * deliberate: a `Response` returned from `onRequest` skips the CORS plugin's
+ * response headers, and a browser client would then see an opaque network error
+ * instead of a readable 401 telling it to enrol.
  */
 
 import { Elysia } from "elysia";
@@ -43,7 +68,20 @@ import {
   quotaBody,
   type RequestMeter,
 } from "../metering/meter.js";
-import { headerBag, resolveDeviceKey } from "../metering/identity.js";
+import {
+  clientIp,
+  headerBag,
+  ipDailyKey,
+  resolveDeviceKey,
+  resolveQuotaKey,
+} from "../metering/identity.js";
+import {
+  installInvalidBody,
+  installRequiredBody,
+  resolveInstallCredential,
+  type InstallOutcome,
+} from "../install/credential.js";
+import { installSettings } from "../install/settings.js";
 
 /**
  * Live reservations, so they can be refunded when the request finishes.
@@ -108,6 +146,17 @@ function settleMeter(meter: RequestMeter): void {
  *                                        user their free allowance is gone; it
  *                                        is bounded by the per-IP rate limit,
  *                                        which is the control that fits.
+ *   - /v1/install/*                   — enrolment and rotation. Demanding a
+ *                                        credential to obtain a credential is a
+ *                                        closed loop; these have their own
+ *                                        durable per-IP and gateway-wide daily
+ *                                        allowances in routes/install.ts.
+ *
+ * This set therefore defines "paid path" for the install requirement too: the
+ * routes that may spend money are exactly the ones that are metered, so the two
+ * controls can never disagree about which those are. The two fetch-only POSTs
+ * above stay open deliberately — a brand mark is not worth a credential, and
+ * requiring one would blank logos on the client that has not shipped enrolment.
  */
 const EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/health",
@@ -117,6 +166,10 @@ const EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/tts/voices",
   "/v1/agent/readability",
   "/v1/mark/resolve",
+  "/v1/install/enroll",
+  "/v1/install/refresh",
+  "/v1/install/revoke",
+  "/v1/install/restore",
 ]);
 
 function isMeteredRequest(request: Request): boolean {
@@ -124,7 +177,23 @@ function isMeteredRequest(request: Request): boolean {
   return !EXEMPT_PATHS.has(new URL(request.url).pathname);
 }
 
+/**
+ * Verdicts from the asynchronous `onRequest` phase, read by the synchronous
+ * admission hook. WeakMap so a dropped connection cannot leak, exactly as
+ * `liveMeters` above.
+ */
+const installOutcomes = new WeakMap<Request, InstallOutcome>();
+
 export const quotaGuard = new Elysia({ name: "gateway-quota" })
+  // ─── Identity (async; before routing) ─────────────────────────────────
+  // See the header note: this cannot live in the admission hook because that
+  // hook must stay synchronous all the way down to `enterMeter`.
+  .onRequest(async ({ request }: { request: Request }) => {
+    if (!isMeteredRequest(request)) return;
+    if (installSettings().mode === "off") return;
+    installOutcomes.set(request, await resolveInstallCredential(headerBag(request)));
+  })
+
   // ─── Admission ────────────────────────────────────────────────────────
   .onBeforeHandle(
     { as: "global" },
@@ -138,11 +207,39 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
 
       const headers = headerBag(request);
       const fallbackHost = new URL(request.url).hostname;
-      // A missing or malformed X-Astral-Device-Id falls back to the IP key, so
-      // dropping the header is not a route to unlimited free use.
-      const device = resolveDeviceKey(headers, fallbackHost);
-
+      const settings = installSettings();
       const store = getMeteringStore();
+
+      // ── 0. Install credential ─────────────────────────────────────────
+      // A missing verdict on a metered path means the identity hook did not
+      // run. Treated as "nothing presented", which fails closed in `required`
+      // mode and changes nothing in the others.
+      const outcome: InstallOutcome =
+        settings.mode === "off"
+          ? { kind: "absent" }
+          : installOutcomes.get(request) ?? { kind: "absent" };
+
+      // Something was presented and it is not usable: refused in every mode
+      // except `off`. Tolerating a forgery — or a revoked install — would make
+      // the whole mechanism decorative, and no honest client ever sends one.
+      if (outcome.kind === "invalid") {
+        set.status = 401;
+        return installInvalidBody(outcome.reason);
+      }
+
+      // Nothing presented. `required` refuses; `optional` is the staging state
+      // that keeps the shipped desktop working until it learns to enrol.
+      if (outcome.kind === "absent" && settings.mode === "required") {
+        set.status = 401;
+        return installRequiredBody();
+      }
+
+      const installId = outcome.kind === "valid" ? outcome.installId : undefined;
+
+      // An install the gateway issued outranks the device header for metering.
+      // With neither, a missing or malformed X-Astral-Device-Id falls back to
+      // the IP key, so dropping the header is not a route to unlimited free use.
+      const device = resolveQuotaKey(headers, fallbackHost, installId);
 
       // ── 1. Global monthly budget ──────────────────────────────────────
       // Reserve atomically. If this pushes the month past the ceiling the
@@ -159,14 +256,23 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
         reservedMicros = reserve;
       }
 
-      // ── 2. Per-device daily allowance ─────────────────────────────────
-      // Operator devices in GATEWAY_UNMETERED_DEVICE_IDS skip this allowance
+      // ── 2. Per-install (or per-device) daily allowance ────────────────
+      // Operator machines in GATEWAY_UNMETERED_DEVICE_IDS skip this allowance
       // ONLY. The global reservation above still applies to them, so a leaked
-      // device id costs an unfair share of the month, never an unbounded bill.
+      // id costs an unfair share of the month, never an unbounded bill.
+      //
+      // The exemption is still read from the DEVICE header, and now also accepts
+      // an install id — both are UUID v4, and an operator who enrols the normal
+      // way should not lose the exemption just because the client started
+      // sending a credential.
+      const headerDevice = resolveDeviceKey(headers, fallbackHost);
+      const unmeteredIds = config.metering.unmeteredDeviceIds;
       const unmetered =
-        device.kind === "device" &&
-        config.metering.unmeteredDeviceIds.has(device.key.slice("dev:".length));
+        (headerDevice.kind === "device" &&
+          unmeteredIds.has(headerDevice.key.slice("dev:".length))) ||
+        (installId !== undefined && unmeteredIds.has(installId.toLowerCase()));
 
+      let dailyConsumed = false;
       if (!unmetered && config.metering.deviceDailyLimit > 0) {
         const consumed = store.tryConsumeDevice(device.key, config.metering.deviceDailyLimit);
         if (!consumed.ok) {
@@ -175,10 +281,50 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
           set.status = 402;
           return quotaBody("device");
         }
+        dailyConsumed = true;
+      }
+
+      // ── 3. Per-address daily ceiling ──────────────────────────────────
+      // Step 2 is per identity, and identities are cheap: enrolment is open, so
+      // five installs behind one address would otherwise carry five times the
+      // allowance. This charges the address as well, which is what makes the
+      // per-IP enrolment limit mean something.
+      //
+      // Deliberately generous (default 60 = three installs' worth) because it is
+      // the one control that can hit innocents: a shared NAT or a carrier-grade
+      // one puts real users in the same bucket. Set GATEWAY_IP_DAILY_LIMIT=0 to
+      // turn it off where that matters more than the abuse it bounds.
+      //
+      // Skipped for authenticated and operator callers, neither of which is the
+      // free tier this bounds.
+      if (!unmetered && freeTier && config.metering.ipDailyLimit > 0) {
+        const ipKey = ipDailyKey(clientIp(headers, fallbackHost));
+        const consumed = store.tryConsumeDevice(ipKey, config.metering.ipDailyLimit);
+        if (!consumed.ok) {
+          if (reservedMicros > 0) store.releaseSpend(reservedMicros);
+          // The step above already took one of this install's own requests for a
+          // call that will not happen. Give it back, or an address at its
+          // ceiling would quietly drain every install behind it.
+          if (dailyConsumed) store.releaseDevice(device.key);
+          set.status = 402;
+          return quotaBody("ip");
+        }
+      }
+
+      // Attribution: the operator's `/v1/install/recent` readout is only useful
+      // if "which install is spending this" is recorded as it happens.
+      if (installId) {
+        try {
+          store.touchInstall(installId);
+        } catch (e) {
+          // Bookkeeping, not admission. Never fail a paid request over it.
+          console.warn("[install] could not record activity:", e);
+        }
       }
 
       const meter: RequestMeter = {
         deviceKey: device.key,
+        ...(installId ? { installId } : {}),
         freeTier,
         reservedMicros,
         spentMicros: 0,

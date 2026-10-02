@@ -12,7 +12,7 @@ import { chatRateLimit } from "../middleware/rate-limit.js";
 import { quotaGuard } from "../middleware/quota.js";
 import {
   ANONYMOUS,
-  BAD_SIGNATURE,
+  PAID_UNAUTHORIZED,
   QUOTA_EXHAUSTED,
   RATE_LIMITED,
   SIGNED,
@@ -97,8 +97,10 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
           "\"Read aloud\" uses. No provider key is involved and no LLM is called, so " +
           "this contributes nothing to the month's dollar total — the admission " +
           "reservation is refunded at settle.\n\n" +
-          "It still consumes the per-device daily allowance, because it spends the " +
-          "operator's bandwidth and Edge quota and is trivially scriptable.\n\n" +
+          "It still consumes the per-install daily allowance, because it spends the " +
+          "operator's bandwidth and Edge quota and is trivially scriptable — and for " +
+          "the same reason it is behind the install credential like every other metered " +
+          "POST, refused with 401 under `GATEWAY_INSTALL_MODE=required`.\n\n" +
           "Signed in the same friction-only, conditional sense as the other " +
           "cost-bearing POSTs.",
         ...SIGNED,
@@ -109,7 +111,7 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
               "`Cache-Control: no-store`.",
             content: { "audio/mpeg": {} },
           },
-          401: BAD_SIGNATURE,
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           429: RATE_LIMITED,
           502: { description: "Edge TTS failed. `{ error }`." },

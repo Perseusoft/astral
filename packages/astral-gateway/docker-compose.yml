@@ -22,7 +22,19 @@ services:
       # Set here rather than only in .env because `environment:` wins over
       # `env_file:`, so a stale GATEWAY_METERING_DB in .env cannot quietly move
       # the database back off the volume.
+      #
+      # The same file now also holds the INSTALL REGISTRY — which installs the
+      # gateway has issued credentials to, and which of them are revoked. Losing
+      # it therefore un-enrols every client (they re-enrol on the next call, so
+      # nobody is locked out) and, more importantly, undoes every revocation.
+      # Another reason the volume below is not optional.
       - GATEWAY_METERING_DB=/var/lib/astral-gateway/metering.sqlite
+      # Identity on the paid paths. Left at `optional` deliberately: a valid
+      # credential is honoured and metered to its install, an absent one still
+      # falls back to the old device/IP keying, and a forged one is refused. Flip
+      # to `required` once the desktop build in users' hands enrols — doing it
+      # sooner 401s every live client.
+      - GATEWAY_INSTALL_MODE=optional
     volumes:
       # The DIRECTORY, not the single file: SQLite runs in WAL mode and keeps
       # `metering.sqlite-wal` and `metering.sqlite-shm` alongside the database.

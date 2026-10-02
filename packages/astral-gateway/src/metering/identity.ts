@@ -24,12 +24,16 @@ const UUID_V4 =
 
 export const DEVICE_ID_HEADER = "x-astral-device-id";
 
-export type DeviceKeyKind = "device" | "anonymous";
+export type DeviceKeyKind = "install" | "device" | "anonymous";
 
 export interface DeviceKey {
   /** Storage key for `device_usage.device_key`. */
   key: string;
-  /** `device` when a well-formed UUID v4 was supplied, else `anonymous`. */
+  /**
+   * `install` when a gateway-issued credential was presented and accepted,
+   * `device` when only a well-formed UUID v4 device header was, else
+   * `anonymous`.
+   */
   kind: DeviceKeyKind;
 }
 
@@ -64,6 +68,53 @@ export function resolveDeviceKey(
   }
   return { key: `ip:${clientIp(headers, fallback)}`, kind: "anonymous" };
 }
+
+/**
+ * Resolve the quota key, preferring an install the gateway itself enrolled.
+ *
+ * Order of preference, and why:
+ *   1. `inst:<uuid>` — the install credential. The gateway issued it, the
+ *      registry can revoke it, and it cannot be minted by editing a header.
+ *      This is the only one of the three that is attributable.
+ *   2. `dev:<uuid>`  — the legacy device header. Kept so a client that predates
+ *      install support still gets its own bucket rather than sharing an IP's.
+ *   3. `ip:<addr>`   — nothing usable was presented.
+ *
+ * `installId` is passed in already verified (signature, expiry, and the registry
+ * check for revocation) — this function does no trusting of its own.
+ */
+export function resolveQuotaKey(
+  headers: Record<string, string | undefined>,
+  fallback: string,
+  installId?: string
+): DeviceKey {
+  if (installId) return { key: installQuotaKey(installId), kind: "install" };
+  return resolveDeviceKey(headers, fallback);
+}
+
+/** Daily-allowance key for an enrolled install. */
+export function installQuotaKey(installId: string): string {
+  return `inst:${installId.toLowerCase()}`;
+}
+
+/**
+ * Daily-allowance key for an IP, charged IN ADDITION to the install's own.
+ *
+ * Deliberately a different prefix from the `ip:` fallback above. If both used
+ * `ip:`, a caller with no device header would be charged twice to one counter
+ * and would silently get half the allowance it was promised.
+ */
+export function ipDailyKey(ip: string): string {
+  return `ipd:${ip}`;
+}
+
+/** Per-IP enrolment counter — how many new installs one address may mint a day. */
+export function enrolIpKey(ip: string): string {
+  return `enrol:ip:${ip}`;
+}
+
+/** Gateway-wide enrolment counter, so the install population cannot explode. */
+export const ENROL_GLOBAL_KEY = "enrol:global";
 
 /** Normalise an Elysia/Fetch `Request` into the lower-cased header bag. */
 export function headerBag(request: Request): Record<string, string | undefined> {

@@ -18,6 +18,14 @@
  * operator reading their own docs and concluding a route is protected when it
  * is not. So:
  *
+ *   - `installCredential` is issued BY THIS GATEWAY and is the only thing on a
+ *     paid route that identifies the caller. It establishes *which install* is
+ *     spending, so abuse is bounded per install and revocable. It does not
+ *     establish that the caller is Astral — enrolment is open by design, and the
+ *     scheme's own description says so and prices it. Whether it is required is
+ *     an operator setting (`GATEWAY_INSTALL_MODE`), so routes list both postures.
+ *   - `adminToken` is real authentication: the secret lives only on the gateway
+ *     host. Routes that need it answer 404 when none is configured.
  *   - `userJwt` is real authentication, and it is OPTIONAL on every route that
  *     accepts it. A request without it is served anonymously.
  *   - `gatewaySignature` is NOT authentication. It is an HMAC over a timestamp
@@ -43,6 +51,7 @@ import { config } from "../config.js";
 
 export const TAG = {
   health: "health",
+  install: "install",
   chat: "chat",
   llm: "llm",
   agent: "agent",
@@ -58,18 +67,29 @@ const tags: OpenAPIV3.TagObject[] = [
     description: "Liveness. Never rate limited, never metered, no credentials.",
   },
   {
+    name: TAG.install,
+    description:
+      "Enrolment: the gateway issues a credential to an install and can withdraw " +
+      "it. Enrolment is open (rate-limited, recorded) because the alternative is " +
+      "a signup wall that stops nobody — so this buys attribution and " +
+      "revocation, not proof that the caller is Astral.",
+  },
+  {
     name: TAG.chat,
     description:
       "The agentic loop. A JWT is accepted but never required; without one the " +
-      "caller is served on the operator's free tier and counts against it.",
+      "caller is served on the operator's free tier and counts against it. An " +
+      "install credential is required when the operator set " +
+      "`GATEWAY_INSTALL_MODE=required`.",
   },
   {
     name: TAG.llm,
     description:
-      "Direct LLM proxy over the operator's own provider keys. **Anonymous.** " +
-      "The only controls are a per-IP rate limit, a per-device daily allowance " +
-      "and the global monthly spend ceiling — there is no credential that " +
-      "identifies the caller.",
+      "Direct LLM proxy over the operator's own provider keys. No user " +
+      "authentication; what identifies the caller is the install credential " +
+      "(`X-Astral-Install`), which the gateway itself issued and can revoke. " +
+      "Alongside it: a per-IP rate limit, a per-install and per-IP daily " +
+      "allowance, and the global monthly spend ceiling.",
   },
   {
     name: TAG.agent,
@@ -86,8 +106,9 @@ const tags: OpenAPIV3.TagObject[] = [
   {
     name: TAG.quota,
     description:
-      "Where the operator and the client stand against the monthly budget. " +
-      "Deliberately readable after the budget is spent.",
+      "Where the client stands against its own allowance — and, for the operator " +
+      "only, against the monthly budget. Deliberately readable after the budget " +
+      "is spent.",
   },
   {
     name: TAG.marks,
@@ -128,6 +149,45 @@ const securitySchemes: Record<string, OpenAPIV3.SecuritySchemeObject> = {
       "`GATEWAY_API_KEY` is unset, so on a gateway without that variable the " +
       "routes below accept requests with no header at all.",
   },
+  installCredential: {
+    type: "apiKey",
+    in: "header",
+    name: "X-Astral-Install",
+    description:
+      "HS256 JWT **the gateway issued to itself** at `POST /v1/install/enroll`, " +
+      "signed with a key derived from `JWT_SECRET` (`HMAC(JWT_SECRET, " +
+      "\"astral-install-credential-v1\")`) so it is neither usable as, nor " +
+      "satisfiable by, a Sentinel user JWT. Default lifetime 30 days, rotated at " +
+      "`POST /v1/install/refresh`.\n\n" +
+      "**What it proves:** that this gateway minted a credential for this install " +
+      "id, that the id is not revoked, and therefore which install to charge and " +
+      "which one to cut off. Every paid request re-checks the registry, so " +
+      "revocation is immediate rather than effective at the next expiry.\n\n" +
+      "**What it does not prove:** that the caller is Astral. Enrolment is open — " +
+      "limited to `GATEWAY_ENROLL_PER_IP_DAY` per address per UTC day (default 5) " +
+      "and `GATEWAY_ENROLL_GLOBAL_DAY` gateway-wide, and recorded against a hash " +
+      "of the enrolling address, but open. A determined attacker can enrol; what " +
+      "it costs them is proxies and time, on the order of 60 IP-days to exhaust a " +
+      "$40 month. This is deliberate: anything shipped inside the client binary " +
+      "that claimed to prove \"I am Astral\" would ship to the attacker too.\n\n" +
+      "Enforcement depends on `GATEWAY_INSTALL_MODE`: `required` refuses paid " +
+      "paths without it, `optional` (the default) honours a valid one and falls " +
+      "back to device/IP keying when it is absent — but still refuses one that is " +
+      "present and unusable — and `off` ignores it.",
+  },
+  adminToken: {
+    type: "apiKey",
+    in: "header",
+    name: "X-Astral-Admin-Token",
+    description:
+      "`GATEWAY_ADMIN_TOKEN`, the operator's own secret. Unlike " +
+      "`X-Gateway-Sig` this one never ships in a client binary, so it is real " +
+      "authentication. Accepted as `X-Astral-Admin-Token` or as a Bearer token.\n\n" +
+      "When no `GATEWAY_ADMIN_TOKEN` is configured the routes that require it " +
+      "answer **404**, exactly as an unknown path would, so an operator who never " +
+      "set one has published nothing. Revocation is still possible without it, " +
+      "via `scripts/install-admin.ts` against the metering database.",
+  },
   deviceId: {
     type: "apiKey",
     in: "header",
@@ -136,7 +196,9 @@ const securitySchemes: Record<string, OpenAPIV3.SecuritySchemeObject> = {
       "UUID v4 identifying the calling device, used only to count its daily " +
       "free-tier allowance. Client-supplied and therefore forgeable; omitting " +
       "or rotating it falls back to an IP-derived key, so it is not a route to " +
-      "unlimited free use. Not a credential and never treated as one.",
+      "unlimited free use. Not a credential and never treated as one — it is " +
+      "superseded for metering by `X-Astral-Install` whenever that is present, " +
+      "and kept only so clients that predate enrolment keep their own bucket.",
   },
 };
 
@@ -149,17 +211,52 @@ export const ANONYMOUS = {
   security: [] as OpenAPIV3.SecurityRequirementObject[],
 } as const;
 
-/** A JWT is accepted; without one the request is served anonymously. */
+/**
+ * A JWT is accepted; without one the request is served anonymously.
+ *
+ * The install credential appears here too because these are paid routes: under
+ * `GATEWAY_INSTALL_MODE=required` the leading `{}` stops being an accepted
+ * alternative. Which of the two postures is live is an operator setting, not a
+ * property of the route, so both are listed and the scheme description says
+ * which is which.
+ */
 export const OPTIONAL_JWT = {
-  security: [{}, { userJwt: [] }, { userJwt: [], deviceId: [] }] as OpenAPIV3.SecurityRequirementObject[],
+  security: [
+    {},
+    { installCredential: [] },
+    { userJwt: [] },
+    { userJwt: [], installCredential: [] },
+    { userJwt: [], deviceId: [] },
+  ] as OpenAPIV3.SecurityRequirementObject[],
 } as const;
 
 /**
  * Carries the HMAC header — which is friction, not authentication, and is a
- * no-op when the operator set no `GATEWAY_API_KEY`. The leading `{}` says so.
+ * no-op when the operator set no `GATEWAY_API_KEY` — and, on the paid routes,
+ * the install credential. The leading `{}` is accurate only in the default
+ * `optional` mode.
  */
 export const SIGNED = {
-  security: [{}, { gatewaySignature: [] }] as OpenAPIV3.SecurityRequirementObject[],
+  security: [
+    {},
+    { gatewaySignature: [] },
+    { installCredential: [] },
+    { gatewaySignature: [], installCredential: [] },
+  ] as OpenAPIV3.SecurityRequirementObject[],
+} as const;
+
+/**
+ * Paid, and carries the install credential but NOT the HMAC — the posture of
+ * `/v1/agent/chart-modify`, which never called `validateSignature` and still
+ * does not. The leading `{}` is accurate only in the default `optional` mode.
+ */
+export const INSTALL_ONLY = {
+  security: [{}, { installCredential: [] }] as OpenAPIV3.SecurityRequirementObject[],
+} as const;
+
+/** Operator-only. There is no anonymous alternative, so no `{}` entry. */
+export const ADMIN_ONLY = {
+  security: [{ adminToken: [] }] as OpenAPIV3.SecurityRequirementObject[],
 } as const;
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -172,9 +269,9 @@ export const SIGNED = {
  */
 export const QUOTA_EXHAUSTED: OpenAPIV3.ResponseObject = {
   description:
-    "Free-tier allowance is gone — either the month's global budget or this " +
-    "device's daily count. 402 rather than 429 so a client can tell " +
-    "\"you are out\" from \"you are too fast\".",
+    "Free-tier allowance is gone — the month's global budget, this install's " +
+    "daily count, or this network's daily count. 402 rather than 429 so a client " +
+    "can tell \"you are out\" from \"you are too fast\".",
   content: {
     "application/json": {
       schema: {
@@ -182,7 +279,15 @@ export const QUOTA_EXHAUSTED: OpenAPIV3.ResponseObject = {
         required: ["error", "scope", "message", "byok_hint"],
         properties: {
           error: { type: "string", enum: ["quota_exhausted"] },
-          scope: { type: "string", enum: ["global", "device"] },
+          scope: {
+            type: "string",
+            enum: ["global", "device", "ip"],
+            description:
+              "`device` covers the per-install and per-device-header allowance (one " +
+              "name, because it is the same counter under a different key). `ip` is " +
+              "the per-address daily ceiling, which exists so that minting several " +
+              "installs behind one address does not multiply the allowance.",
+          },
           message: { type: "string" },
           byok_hint: { type: "boolean", enum: [true] },
         },
@@ -205,6 +310,109 @@ export const RATE_LIMITED: OpenAPIV3.ResponseObject = {
           error: { type: "string" },
           message: { type: "string" },
           retry_after: { type: "integer", description: "Seconds until the window resets." },
+        },
+      },
+    },
+  },
+};
+
+/**
+ * 401 from the install check in `middleware/quota.ts`. Like the 402 above, this
+ * body is a contract: the client switches on `error` and on `retry`.
+ */
+export const INSTALL_REFUSED: OpenAPIV3.ResponseObject = {
+  description:
+    "No usable install credential. `install_required` means none was sent and " +
+    "`GATEWAY_INSTALL_MODE=required`; `install_invalid` means one was sent and is " +
+    "not usable, and `reason` says which kind. `retry: \"enrol\"` tells the client " +
+    "to enrol once and retry once; `retry: \"never\"` (only for `revoked`) tells it " +
+    "to stop and offer BYOK instead. A client that loops on `never` is a bug.",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["error", "message", "retry", "enroll"],
+        properties: {
+          error: { type: "string", enum: ["install_required", "install_invalid"] },
+          reason: {
+            type: "string",
+            enum: ["malformed", "bad_signature", "expired", "wrong_type", "unknown", "revoked"],
+            description: "Present on `install_invalid` only.",
+          },
+          message: { type: "string" },
+          retry: { type: "string", enum: ["enrol", "never"] },
+          enroll: {
+            type: "object",
+            required: ["endpoint", "header"],
+            properties: {
+              endpoint: { type: "string", enum: ["/v1/install/enroll"] },
+              header: { type: "string", enum: ["X-Astral-Install"] },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+/**
+ * The 401 a paid route can answer with, which now has two causes.
+ *
+ * One entry rather than two because HTTP gives a route one 401: the install
+ * refusals from `middleware/quota.ts` and the signature refusal from
+ * `validateSignature` arrive under the same status and a client has to read
+ * `error` to tell them apart.
+ */
+export const PAID_UNAUTHORIZED: OpenAPIV3.ResponseObject = {
+  description:
+    "Either no usable install credential (`install_required` / `install_invalid`, " +
+    "see the `X-Astral-Install` scheme — these carry `retry` and `enroll`), or a " +
+    "bad `X-Gateway-Sig` on a gateway that has `GATEWAY_API_KEY` set (a bare " +
+    "`{ error }`). Read `error` to tell them apart; only the install refusals are " +
+    "actionable, by enrolling.",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["error"],
+        properties: {
+          error: {
+            type: "string",
+            description:
+              "`install_required`, `install_invalid`, or a signature message from the " +
+              "root error handler.",
+          },
+          reason: {
+            type: "string",
+            enum: ["malformed", "bad_signature", "expired", "wrong_type", "unknown", "revoked"],
+            description: "`install_invalid` only.",
+          },
+          message: { type: "string" },
+          retry: { type: "string", enum: ["enrol", "never"] },
+          enroll: { type: "object", description: "Where and how to enrol." },
+        },
+      },
+    },
+  },
+};
+
+/** 429 from `POST /v1/install/enroll`. */
+export const ENROLL_LIMITED: OpenAPIV3.ResponseObject = {
+  description:
+    "Enrolment allowance spent: `scope: \"ip\"` for this address's daily share, " +
+    "`scope: \"global\"` for the gateway's. Both reset at midnight UTC, which is " +
+    "what `retry_after` counts down to. The client must not retry in a loop — the " +
+    "honest answer to the user is BYOK.",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["error", "scope", "message", "retry_after"],
+        properties: {
+          error: { type: "string", enum: ["enroll_rate_limited"] },
+          scope: { type: "string", enum: ["ip", "global"] },
+          message: { type: "string" },
+          retry_after: { type: "integer", description: "Seconds until midnight UTC." },
         },
       },
     },
@@ -256,36 +464,56 @@ route, not a gap in the document.
 
 ## Read the auth posture per route, not once
 
-There is no single answer. Three mechanisms appear, and only one of them is
-authentication:
+There is no single answer. Five mechanisms appear, and they are worth very
+different amounts:
 
 | Mechanism | What it is | Where |
 |---|---|---|
-| \`Authorization: Bearer <jwt>\` | Real auth, and **optional** — no token means anonymous, not rejected | the \`/v1/chat\` surface |
-| \`X-Gateway-Sig\` | HMAC friction, **not auth** — the secret ships in the client binary, and the check is skipped entirely when \`GATEWAY_API_KEY\` is unset | the cost- and fetch-bearing POSTs |
-| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\`, \`/v1/llm\`, \`/v1/agent/chart-modify\`, the listing GETs, \`GET /v1/mark/{key}\` |
+| \`X-Astral-Install\` | A credential **this gateway issued** at \`/v1/install/enroll\`. Identifies which install to charge and which one to revoke. Does **not** prove the caller is Astral — enrolment is open | every paid path, enforced per \`GATEWAY_INSTALL_MODE\` |
+| \`Authorization: Bearer <jwt>\` | Real user auth, and **optional** — no token means anonymous, not rejected | the \`/v1/chat\` surface |
+| \`X-Astral-Admin-Token\` | The operator's own secret, never shipped in a client — real auth | revoke, restore, recent, and the money figures in \`/v1/quota\` |
+| \`X-Gateway-Sig\` | HMAC friction, **not auth** — the secret ships in the client binary, and the check is skipped entirely when \`GATEWAY_API_KEY\` is unset | the cost- and fetch-bearing POSTs, and enrolment |
+| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\` (redacted), the listing GETs, \`GET /v1/mark/{key}\`, \`/v1/agent/readability\`, \`/v1/mark/resolve\` |
 
-## What actually limits spend
+## What limits spend, and what identity did and did not buy
 
-Not credentials. \`POST /v1/llm\` and \`POST /v1/agent/chart-modify\` reach a
-paid provider on the operator's key with no credential of any kind. What stands
-between them and the bill is:
+Identity is new here and its claim is narrow: **every call that spends money is
+attributable to an install the gateway enrolled, and can be cut off on its own.**
+Before this, \`POST /v1/llm\` and \`POST /v1/agent/chart-modify\` answered a POST
+with no headers at all, and abuse was anonymous and therefore unstoppable short
+of lowering the ceiling for everybody.
 
-1. a per-IP request limit per minute (\`GATEWAY_LLM_RATE_LIMIT\`, default 20),
-2. a per-device daily allowance (\`GATEWAY_DEVICE_DAILY_LIMIT\`, default 20),
-   keyed on a forgeable header that falls back to the caller's IP,
-3. a hard monthly dollar ceiling (\`GATEWAY_MONTHLY_BUDGET_USD\`, default 40),
+What it is **not** is proof of who is calling. Enrolment takes one unauthenticated
+POST. It is limited to \`GATEWAY_ENROLL_PER_IP_DAY\` installs per address per UTC
+day (default 5) and \`GATEWAY_ENROLL_GLOBAL_DAY\` gateway-wide, and each
+enrolment is recorded against a keyed hash of its address — but a determined
+attacker with a proxy pool can enrol, and the honest price of exhausting a $40
+month is on the order of 60 IP-days. Nothing in this gateway can do better while
+the client is software a stranger can download: a secret shipped in the binary
+proves nothing about who holds it.
+
+So the controls, in the order a request meets them:
+
+1. the install credential (\`GATEWAY_INSTALL_MODE\`), which decides **whose**
+   allowance is being spent and whether that install is still welcome,
+2. a per-IP request limit per minute (\`GATEWAY_LLM_RATE_LIMIT\`, default 20),
+3. a per-install daily allowance (\`GATEWAY_DEVICE_DAILY_LIMIT\`, default 20) and
+   a per-address daily ceiling (\`GATEWAY_IP_DAILY_LIMIT\`, default 60) charged
+   together, so extra installs behind one address do not multiply the allowance,
+4. a hard monthly dollar ceiling (\`GATEWAY_MONTHLY_BUDGET_USD\`, default 40),
    charged pessimistically at admission and reconciled at settle.
 
-Item 3 is the only one that bounds money. Items 1 and 2 bound rate.
+Item 4 is still the only one that bounds money. Items 2 and 3 bound rate, and
+item 1 bounds *who*.
 
 ## Why this page is off by default
 
-Because of the paragraph above. A published description of an anonymous proxy
-over a paid key is an invitation, so the reference is served only when
-\`GATEWAY_OPENAPI=1\`, and in production only when
-\`GATEWAY_OPENAPI_TOKEN\` is also set — enabling it there without a token is a
-boot failure, not a warning.
+Because of the paragraphs above, and because \`GATEWAY_INSTALL_MODE\` defaults to
+\`optional\` — which means an absent credential is still served while the desktop
+client catches up. A published description of a paid proxy, and of exactly how to
+enrol for it, is an invitation. So the reference is served only when
+\`GATEWAY_OPENAPI=1\`, and in production only when \`GATEWAY_OPENAPI_TOKEN\` is
+also set — enabling it there without a token is a boot failure, not a warning.
 `.trim();
 
 export const openapiDocumentation = {

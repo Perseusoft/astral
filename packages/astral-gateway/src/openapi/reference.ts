@@ -4,15 +4,17 @@
  * ── Why this is not simply mounted ────────────────────────────────────────
  *
  * `POST /v1/llm` and `POST /v1/agent/chart-modify` reach a paid LLM provider on
- * the operator's own key with no credential of any kind. Nothing identifies the
- * caller; a per-IP rate limit, a forgeable per-device counter and a monthly
- * dollar ceiling are the whole of the defence. That is a deliberate free tier,
- * and it is survivable partly because finding it takes effort.
+ * the operator's own key. They now require an install credential the gateway
+ * issued — but only when the operator set `GATEWAY_INSTALL_MODE=required`, and
+ * the default is `optional` so a client predating enrolment keeps working. Even
+ * at `required`, enrolment is one open POST: the credential makes spend
+ * attributable and revocable, it does not make it unreachable.
  *
- * A rendered reference removes the effort. It names the route, the exact body
- * shape, the field limits, and states in the open that no credential is needed.
- * Publishing that by default would be handing out a map to someone else's
- * wallet, so:
+ * So the free tier is still a free tier, and it is survivable partly because
+ * finding it takes effort. A rendered reference removes the effort: it names the
+ * routes, the exact body shapes, the field limits, the enrolment endpoint, and
+ * states in the open what each control is worth. Publishing that by default
+ * would be handing out a map to someone else's wallet, so:
  *
  *   - `GATEWAY_OPENAPI` unset (the default) ⇒ the routes do not exist. Not 403,
  *     not an empty page: nothing is registered, so the paths 404 like any other
@@ -101,7 +103,8 @@ export function resolveReferenceSettings(
   if (enabled && env.NODE_ENV === "production" && !token) {
     throw new Error(
       "GATEWAY_OPENAPI=1 in production requires GATEWAY_OPENAPI_TOKEN (32+ chars). " +
-        "The reference describes an anonymous LLM proxy running on your paid key; " +
+        "The reference describes a paid LLM proxy on your own provider key, and the "
+        + "one open endpoint that enrols for it; " +
         "it must not be readable by whoever finds the URL. Generate one with: " +
         "node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\""
     );

@@ -1,9 +1,17 @@
 /**
  * Durable spend + quota store for the free (keyless) gateway tier.
  *
- * Two concerns, one SQLite file:
+ * Three concerns, one SQLite file:
  *   1. `monthly_spend`  — accumulated real USD cost for the current UTC month.
- *   2. `device_usage`   — request count per device key per UTC day.
+ *   2. `device_usage`   — request count per quota key per UTC day. The key is a
+ *                         plain string, so the same atomic counter serves
+ *                         per-install, per-device, per-IP and per-day-enrolment
+ *                         allowances without a second mechanism.
+ *   3. `installs`       — one row per install the gateway has issued a
+ *                         credential to, and whether it is still welcome.
+ *                         This is the authority on revocation: the credential
+ *                         is only bearer proof of an id, and every paid request
+ *                         asks this table whether that id may still spend.
  *
  * Money is stored as INTEGER micro-USD (1 USD = 1_000_000 micros), never as
  * REAL. Float accumulation over tens of thousands of sub-cent increments
@@ -98,6 +106,28 @@ export interface MonthSnapshot {
   spentUsd: number;
 }
 
+/** What `createInstall` needs. Everything but the id is for the operator's eyes. */
+export interface NewInstall {
+  installId: string;
+  /** Hash of the enrolling IP — never the address itself. */
+  createdIpHash?: string;
+  /** Self-reported client string, e.g. `astral-desktop/0.4.1 macos`. Untrusted. */
+  client?: string;
+}
+
+/** A row of `installs`, in SQLite's own column names. */
+export interface InstallRow {
+  install_id: string;
+  created_at: number;
+  created_ip_hash: string;
+  client: string;
+  token_issued_at: number;
+  last_seen_at: number;
+  request_count: number;
+  revoked_at: number | null;
+  revoked_reason: string | null;
+}
+
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
 
 export class MeteringStore {
@@ -144,6 +174,38 @@ export class MeteringStore {
     // Lookups are always (device_key, day) — served by the primary key — but
     // the cleanup sweep scans by day alone, so it gets its own index.
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_device_usage_day ON device_usage(day);`);
+
+    /*
+     * One row per enrolled install.
+     *
+     * `created_ip_hash` is a hash, never the address. The operator's real need
+     * is "did these forty installs come from one place?", which a stable hash
+     * answers; keeping the address itself would mean this file holds personal
+     * data for a question nobody asks. The hashing happens in the caller so this
+     * module stays free of config (it needs a secret salt) — see
+     * `routes/install.ts`.
+     *
+     * Revoked rows are never pruned. Dropping one would turn its live
+     * credential from "revoked" back into "unknown" — both are refused, so it
+     * would still be safe, but the operator would lose the record of why.
+     */
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS installs (
+        install_id      TEXT    PRIMARY KEY,
+        created_at      INTEGER NOT NULL,
+        created_ip_hash TEXT    NOT NULL DEFAULT '',
+        client          TEXT    NOT NULL DEFAULT '',
+        token_issued_at INTEGER NOT NULL DEFAULT 0,
+        last_seen_at    INTEGER NOT NULL DEFAULT 0,
+        request_count   INTEGER NOT NULL DEFAULT 0,
+        revoked_at      INTEGER,
+        revoked_reason  TEXT
+      );
+    `);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_installs_created ON installs(created_at);`);
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_installs_ip_hash ON installs(created_ip_hash);`
+    );
 
     if (opts.autoCleanup !== false) {
       this.cleanupTimer = setInterval(() => {
@@ -287,6 +349,148 @@ export class MeteringStore {
 
     if (row) return { ok: true, count: row.count };
     return { ok: false, count: this.deviceCount(deviceKey, now) };
+  }
+
+  /**
+   * Give one unit of a daily allowance back.
+   *
+   * Needed because admission consumes several counters in sequence and a later
+   * one can still refuse: without this, a request stopped by the per-address
+   * ceiling would silently burn one of the user's own daily requests. Floored at
+   * zero, so a stray refund cannot manufacture allowance.
+   */
+  releaseDevice(deviceKey: string, now: Date = new Date()): number {
+    const row = this.db
+      .query<{ count: number }, [number, string, string]>(
+        `UPDATE device_usage
+            SET count = MAX(0, count - 1), updated_at = ?
+          WHERE device_key = ? AND day = ?
+        RETURNING count`
+      )
+      .get(Date.now(), deviceKey, utcDay(now));
+    return row?.count ?? 0;
+  }
+
+  /* ── Installs ────────────────────────────────────────────────────── */
+
+  /**
+   * Record a newly enrolled install.
+   *
+   * `INSERT OR IGNORE` rather than a plain INSERT only so a retried enrolment
+   * with a re-used id cannot 500; ids come from the gateway's own CSPRNG, so a
+   * collision is not a real case.
+   */
+  createInstall(row: NewInstall, now: Date = new Date()): void {
+    const ts = now.getTime();
+    this.db
+      .query(
+        `INSERT OR IGNORE INTO installs
+           (install_id, created_at, created_ip_hash, client, token_issued_at, last_seen_at, request_count)
+         VALUES (?, ?, ?, ?, ?, ?, 0)`
+      )
+      .run(row.installId, ts, row.createdIpHash ?? "", row.client ?? "", ts, ts);
+  }
+
+  /** The install row, or null when the gateway has no record of that id. */
+  getInstall(installId: string): InstallRow | null {
+    const row = this.db
+      .query<InstallRow, [string]>(
+        `SELECT install_id, created_at, created_ip_hash, client, token_issued_at,
+                last_seen_at, request_count, revoked_at, revoked_reason
+           FROM installs WHERE install_id = ?`
+      )
+      .get(installId);
+    return row ?? null;
+  }
+
+  /** Note that this install just made a paid request. */
+  touchInstall(installId: string, now: Date = new Date()): void {
+    this.db
+      .query(
+        `UPDATE installs
+            SET last_seen_at = ?, request_count = request_count + 1
+          WHERE install_id = ?`
+      )
+      .run(now.getTime(), installId);
+  }
+
+  /** Record a freshly rotated credential. */
+  noteTokenIssued(installId: string, now: Date = new Date()): void {
+    this.db
+      .query("UPDATE installs SET token_issued_at = ? WHERE install_id = ?")
+      .run(now.getTime(), installId);
+  }
+
+  /**
+   * Cut this install off. Idempotent, and returns false for an id the gateway
+   * never issued — so the operator can tell "done" from "you typed it wrong".
+   *
+   * `revoked_at` is only set on the first call, so the record keeps the moment
+   * the decision was actually made.
+   */
+  revokeInstall(installId: string, reason: string, now: Date = new Date()): boolean {
+    const row = this.db
+      .query<{ install_id: string }, [number, string, string]>(
+        `UPDATE installs
+            SET revoked_at = COALESCE(revoked_at, ?), revoked_reason = COALESCE(revoked_reason, ?)
+          WHERE install_id = ?
+        RETURNING install_id`
+      )
+      .get(now.getTime(), reason, installId);
+    return row !== null;
+  }
+
+  /** Undo a revocation, for the case where the operator cut off the wrong id. */
+  restoreInstall(installId: string): boolean {
+    const row = this.db
+      .query<{ install_id: string }, [string]>(
+        `UPDATE installs SET revoked_at = NULL, revoked_reason = NULL
+          WHERE install_id = ? RETURNING install_id`
+      )
+      .get(installId);
+    return row !== null;
+  }
+
+  /**
+   * Busiest installs first, so the operator looking for an abuser finds it at
+   * the top rather than paging through a month of quiet ones.
+   */
+  recentInstalls(limit = 50): InstallRow[] {
+    const bounded = Math.max(1, Math.min(500, Math.floor(limit)));
+    return this.db
+      .query<InstallRow, [number]>(
+        `SELECT install_id, created_at, created_ip_hash, client, token_issued_at,
+                last_seen_at, request_count, revoked_at, revoked_reason
+           FROM installs
+          ORDER BY request_count DESC, created_at DESC
+          LIMIT ?`
+      )
+      .all(bounded);
+  }
+
+  /** How many installs exist, and how many of those are cut off. */
+  installCounts(): { total: number; revoked: number } {
+    const row = this.db
+      .query<{ total: number; revoked: number }, []>(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN revoked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS revoked
+           FROM installs`
+      )
+      .get();
+    return { total: row?.total ?? 0, revoked: row?.revoked ?? 0 };
+  }
+
+  /**
+   * Drop installs that were never used again and whose credential is long dead.
+   * Revoked rows stay (see the schema comment); anything still in use is kept by
+   * the `last_seen_at` guard.
+   */
+  cleanupStaleInstalls(olderThanMs: number, now: Date = new Date()): number {
+    const cutoff = now.getTime() - Math.max(0, olderThanMs);
+    const res = this.db
+      .query("DELETE FROM installs WHERE revoked_at IS NULL AND last_seen_at < ? AND created_at < ?")
+      .run(cutoff, cutoff);
+    return Number(res.changes ?? 0);
   }
 
   /* ── Maintenance ─────────────────────────────────────────────────── */

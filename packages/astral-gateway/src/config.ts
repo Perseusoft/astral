@@ -111,6 +111,26 @@ if (isNaN(deviceDailyLimit) || deviceDailyLimit < 0) {
 }
 
 /**
+ * Per-ADDRESS requests per UTC day, charged on top of the per-install one.
+ * Default 60 (three installs' worth of the 20/day above).
+ *
+ * This exists because enrolment is open: an install credential makes spend
+ * attributable and revocable, but it does not make identities expensive. Without
+ * an address-level ceiling, minting `GATEWAY_ENROLL_PER_IP_DAY` installs behind
+ * one IP would multiply the daily allowance by exactly that factor and the
+ * enrolment limit would mean nothing.
+ *
+ * It is the one control here that can hit innocents — a shared office NAT, or a
+ * carrier-grade one in front of a city — so the default is generous and 0 turns
+ * it off. The free tier is a demo with BYOK as the stated escape hatch, which is
+ * what makes erring toward the limit tolerable at all.
+ */
+const ipDailyLimit = parseInt(process.env.GATEWAY_IP_DAILY_LIMIT ?? "60", 10);
+if (isNaN(ipDailyLimit) || ipDailyLimit < 0) {
+  throw new Error("GATEWAY_IP_DAILY_LIMIT must be a non-negative integer");
+}
+
+/**
  * Output-token cap for free-tier requests. Lower than GATEWAY_LLM_MAX_TOKENS
  * (2000) because output tokens are the expensive half of every bill and the
  * free tier exists to demo UADP rendering, not to write essays.
@@ -200,8 +220,10 @@ export const config = {
   metering: {
     /** Hard monthly ceiling in USD for the whole free tier. */
     monthlyBudgetUsd,
-    /** Requests per device per UTC day. */
+    /** Requests per install (or per device header) per UTC day. */
     deviceDailyLimit,
+    /** Requests per client address per UTC day, charged alongside the above. */
+    ipDailyLimit,
     /** Device ids exempt from the daily quota. NOT exempt from the monthly ceiling. */
     unmeteredDeviceIds,
     /** Output-token cap applied to free-tier (unauthenticated) requests. */

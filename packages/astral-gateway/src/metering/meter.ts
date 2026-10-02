@@ -72,8 +72,14 @@ export function reserveMicros(): number {
  * ──────────────────────────────────────────────────────────────────── */
 
 export interface RequestMeter {
-  /** `dev:<uuid>` or `ip:<addr>`. */
+  /** `inst:<uuid>`, `dev:<uuid>` or `ip:<addr>`. */
   deviceKey: string;
+  /**
+   * The enrolled install this request belongs to, when it presented a credential
+   * the gateway issued. Absent for a caller that presented none (which only
+   * happens while `GATEWAY_INSTALL_MODE` is `optional` or `off`).
+   */
+  installId?: string;
   /** True when the caller presented no valid JWT — i.e. the free tier. */
   freeTier: boolean;
   /** Micro-USD held on the month for this request; refunded on settle. */
@@ -226,21 +232,34 @@ export function recordLlmCost(sample: UsageSample): number {
  * Ceiling enforcement
  * ──────────────────────────────────────────────────────────────────── */
 
+/**
+ * `scope` is for the client's logs and the operator's eyes; the client renders
+ * `message` and `byok_hint`. A third value was added when the per-address
+ * ceiling arrived, which is safe precisely because nothing branches on it.
+ */
+export type QuotaScope = "global" | "device" | "ip";
+
 export interface QuotaExhausted {
   error: "quota_exhausted";
-  scope: "global" | "device";
+  scope: QuotaScope;
   message: string;
   byok_hint: true;
 }
 
-export function quotaBody(scope: "global" | "device"): QuotaExhausted {
+const QUOTA_MESSAGE: Record<QuotaScope, string> = {
+  global:
+    "Astral's free monthly allowance is spent. Add your own OpenRouter key in Settings to keep chatting — it goes straight to OpenRouter and is never sent to us.",
+  device:
+    "You've used up today's free requests on this device. They reset at midnight UTC, or add your own OpenRouter key in Settings for unlimited use.",
+  // Worded for the honest common case: a shared network, not an accusation.
+  ip: "Today's free requests from this network are used up. They reset at midnight UTC, or add your own OpenRouter key in Settings for unlimited use.",
+};
+
+export function quotaBody(scope: QuotaScope): QuotaExhausted {
   return {
     error: "quota_exhausted",
     scope,
-    message:
-      scope === "global"
-        ? "Astral's free monthly allowance is spent. Add your own OpenRouter key in Settings to keep chatting — it goes straight to OpenRouter and is never sent to us."
-        : "You've used up today's free requests on this device. They reset at midnight UTC, or add your own OpenRouter key in Settings for unlimited use.",
+    message: QUOTA_MESSAGE[scope],
     byok_hint: true,
   };
 }
@@ -251,7 +270,7 @@ export interface QuotaError extends Error {
   quotaBody: QuotaExhausted;
 }
 
-export function quotaError(scope: "global" | "device"): QuotaError {
+export function quotaError(scope: QuotaScope): QuotaError {
   return Object.assign(new Error("quota_exhausted"), {
     status: 402,
     quotaBody: quotaBody(scope),
@@ -280,13 +299,26 @@ export function assertBudgetAvailable(): void {
 
 export interface QuotaSnapshot {
   month: string;
-  spend_usd: number;
-  budget_usd: number;
-  percent_used: number;
+  /** Month-to-date spend. Operator only — omitted for everyone else. */
+  spend_usd?: number;
+  /** The ceiling. Operator only. */
+  budget_usd?: number;
+  /** Percentage of the ceiling used. Operator only. */
+  percent_used?: number;
+  /**
+   * Whether the global allowance is gone. Always present: this is what a client
+   * needs in order to warn a user before a 402 arrives mid-sentence, and it
+   * reveals a boolean rather than the operator's bank balance.
+   */
   exhausted: boolean;
+  /** True when the three money fields above are present. */
+  budget_visible: boolean;
   device: {
-    /** `device` when a valid X-Astral-Device-Id was sent, else `anonymous`. */
-    id_kind: "device" | "anonymous";
+    /**
+     * `install` when a gateway-issued credential was presented, `device` when
+     * only a valid X-Astral-Device-Id was, else `anonymous`.
+     */
+    id_kind: "install" | "device" | "anonymous";
     used_today: number;
     daily_limit: number;
     remaining: number;
@@ -294,9 +326,20 @@ export interface QuotaSnapshot {
   byok_hint: true;
 }
 
+/**
+ * The quota readout.
+ *
+ * `includeSpend` is the operator's admin token, nothing else. The route is
+ * deliberately open — reading your own remaining allowance has to keep working
+ * after you have run out — but how much of the operator's money has been spent
+ * this month is not the caller's business, and leaving it readable told an
+ * attacker exactly how much of the budget was left to drain and whether their
+ * last burst had landed.
+ */
 export function quotaSnapshot(
   deviceKey: string,
-  idKind: "device" | "anonymous"
+  idKind: "install" | "device" | "anonymous",
+  includeSpend = false
 ): QuotaSnapshot {
   const s = getMeteringStore();
   const month = s.monthSnapshot();
@@ -306,11 +349,16 @@ export function quotaSnapshot(
 
   return {
     month: month.month,
-    spend_usd: Number(month.spentUsd.toFixed(6)),
-    budget_usd: microsToUsd(ceiling),
-    percent_used:
-      ceiling > 0 ? Number(((month.spentMicros / ceiling) * 100).toFixed(2)) : 0,
+    ...(includeSpend
+      ? {
+          spend_usd: Number(month.spentUsd.toFixed(6)),
+          budget_usd: microsToUsd(ceiling),
+          percent_used:
+            ceiling > 0 ? Number(((month.spentMicros / ceiling) * 100).toFixed(2)) : 0,
+        }
+      : {}),
     exhausted: ceiling > 0 && month.spentMicros >= ceiling,
+    budget_visible: includeSpend,
     device: {
       id_kind: idKind,
       used_today: used,
