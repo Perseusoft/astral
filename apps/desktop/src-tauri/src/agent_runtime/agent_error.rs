@@ -119,6 +119,16 @@ pub enum AgentErrorKind {
     /// had searched: the model filled the silence from its own memory and the
     /// user had no way to tell the difference.
     WebSearchUnavailable,
+    /// The turn was a real question — the router said so explicitly — and no
+    /// service in the catalog can serve it: the ids the router named are not in
+    /// the registry, keyword matching found nothing, and no service offers a
+    /// search endpoint to try blind.
+    ///
+    /// Distinct from [`Self::ServicesUnreachable`], which is "the catalog is
+    /// empty". Here the catalog is populated and answering; it simply does not
+    /// cover what was asked. Before this existed the condition was answered as
+    /// small talk, which is the one thing it certainly was not.
+    NoServiceCanAnswer,
 }
 
 impl AgentErrorKind {
@@ -139,6 +149,15 @@ impl AgentErrorKind {
             // said calmly. What it must NOT be is silent, which is what it was
             // when this condition came out as an ordinary chat reply.
             Self::WebSearchUnavailable => AgentErrorSeverity::Notice,
+            // A notice, and the choice is worth stating because this is the one
+            // kind where nothing failed. The services answered, the model
+            // answered, and the honest result is that Astral has no service for
+            // this question — the user asked something reasonable of a catalog
+            // that does not cover it. Said as an error it would read as a bug
+            // report the user cannot act on; said as a notice it reads as the
+            // fact it is. What it must never again be is a cheerful reply, which
+            // is what "none of these ids resolved" used to produce.
+            Self::NoServiceCanAnswer => AgentErrorSeverity::Notice,
         }
     }
 }
@@ -196,6 +215,17 @@ impl AgentError {
     #[must_use]
     pub fn web_search_unavailable(message: impl Into<Cow<'static, str>>) -> Self {
         Self::new(AgentErrorKind::WebSearchUnavailable, message)
+    }
+
+    /// The question was real and no service in the catalog can serve it.
+    ///
+    /// A fixed localised sentence like the outage above, for a different reason:
+    /// the model could be reached here, and asking it to word this would hand the
+    /// explanation back to the component that cannot see the catalog. That is the
+    /// improvisation this payload exists to replace.
+    #[must_use]
+    pub fn no_service_can_answer(language: ReplyLanguage) -> Self {
+        Self::new(AgentErrorKind::NoServiceCanAnswer, language.no_service_can_answer_reply())
     }
 }
 
@@ -311,6 +341,35 @@ mod tests {
             assert_eq!(json["message"], serde_json::json!(reason));
             assert_eq!(json["kind"], serde_json::json!("web_search_unavailable"));
             assert_eq!(json["severity"], serde_json::json!("notice"));
+        }
+    }
+
+    /// **The gap this closes.** A routing miss — the router names service ids the
+    /// registry does not have — used to be laundered into small talk: the lookup
+    /// returned nothing, nothing was logged, and the turn was answered as a
+    /// greeting even though the router had said `conversation: false`. It is its
+    /// own kind now, said calmly, and it carries the sentence that says nothing
+    /// was searched.
+    #[test]
+    fn a_question_no_service_covers_is_its_own_kind_and_carries_its_own_words() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::no_service_can_answer(language);
+
+            assert_eq!(payload.kind, AgentErrorKind::NoServiceCanAnswer);
+            assert_ne!(
+                payload.kind,
+                AgentErrorKind::ServicesUnreachable,
+                "a catalog that does not cover the question is not an empty catalog"
+            );
+            assert_eq!(payload.severity, AgentErrorSeverity::Notice);
+            assert_eq!(payload.message, language.no_service_can_answer_reply());
+            assert_ne!(
+                payload.message,
+                language.services_unreachable_reply(),
+                "{}: this must not borrow the outage's words — they promise a retry \
+                 that will not help",
+                language.code()
+            );
         }
     }
 

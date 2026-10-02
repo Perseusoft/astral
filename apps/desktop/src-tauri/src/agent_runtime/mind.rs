@@ -628,12 +628,22 @@ struct LlmPlan {
 
 /// What a turn resolved to, once discovery has had its say.
 ///
-/// The first variant is why this type exists. An empty catalog and a greeting
-/// both used to come out of the router as `LlmPlan { is_conversation: true }`,
-/// so a user whose network had eaten every manifest probe got a cheerful "I can
-/// help you find news…" in reply to a data question, with nothing anywhere to
-/// say that Astral had not reached a single service. Two states that mean
-/// opposite things must not share a representation.
+/// This type exists because states that mean opposite things kept sharing a
+/// representation, and every time they did the user got a chat reply to a data
+/// question.
+///
+/// First it was the empty catalog: an outage and a greeting both came out of the
+/// router as `LlmPlan { is_conversation: true }`, so a user whose network had
+/// eaten every manifest probe got a cheerful "I can help you find news…" with
+/// nothing anywhere to say that Astral had not reached a single service.
+///
+/// Then it was the routing miss, which survived that fix. The router answered
+/// `{"conversation":false,"services":["videos"],…}` — it knew the message was not
+/// small talk, and it named an id the registry does not have. The lookup dropped
+/// it, the service list came back empty, and `process` read an empty list as "no
+/// service matched" and answered as conversation. A failed lookup is not a
+/// conversational turn, so it is no longer allowed to arrive as one: resolution
+/// happens here, where its failure has a name of its own.
 #[derive(Debug)]
 enum TurnRoute {
     /// The catalog is empty: discovery reached nothing and no cache rescued it.
@@ -641,9 +651,18 @@ enum TurnRoute {
     NothingReachable,
     /// The router read the message as a greeting or small talk.
     SmallTalk,
-    /// The router found no service for a message that was not small talk.
-    NoServiceMatched,
+    /// The message was a real question and nothing in the catalog can serve it:
+    /// the ids the router named are not in the registry, keyword matching found
+    /// nothing either, and no service offers a search endpoint to try blind.
+    ///
+    /// The honest end of a turn, and a rare one — it takes a populated catalog
+    /// that covers none of what was asked. It is still not conversation.
+    NothingCanServe,
     /// Query these services with this query.
+    ///
+    /// Every id in `services` was present in the registry when this was built.
+    /// That is the invariant the miss above exists to protect: a list that
+    /// resolves to nothing must never leave this type as `Data`.
     Data {
         services: Vec<String>,
         query: String,
@@ -1461,8 +1480,16 @@ impl AstralMind {
 
     /// The registry entries behind a plan's service ids — the cached read that
     /// every ordinary turn makes, and the half a forced refresh is defined
-    /// against. Ids with no entry are dropped: the LLM names services from the
-    /// catalog, but nothing guarantees it names only those.
+    /// against.
+    ///
+    /// Ids with no entry are still dropped, but this is no longer where that
+    /// matters. It used to be handed the router's answer raw, and the router names
+    /// services from the catalog without anything guaranteeing it names only
+    /// those — so an invented id was dropped here, in silence, and the empty list
+    /// that came out was read downstream as "nothing matched" and answered as
+    /// chat. `route_turn` now does that comparison itself, loudly, and only hands
+    /// on ids it found. What is left here is a lookup whose failure means a
+    /// concurrent eviction, and the caller reports that rather than chatting.
     async fn resolve_services(&self, ids: &[String]) -> Vec<UadpServiceEntry> {
         let reg = self.registry.read().await;
         ids.iter()
@@ -1555,11 +1582,31 @@ impl AstralMind {
     /// on in tests without an LLM call — the service catalog, history and user
     /// message are the only interpolated parts.
     ///
+    /// **These rules name service ids the catalog may not contain.** `stream`,
+    /// `herald`, `lyra`, `nova`, `market`, `echo`, `orbit`, `atlas`, `beacon`,
+    /// `zinc`, `compass`, `flame` and `astral` all appear below as examples, and
+    /// they are the reference deployment's ids rather than a promise about this
+    /// run's registry. Checked against the live gateway: with the full catalog the
+    /// deployed free-tier model (`meta-llama/llama-3.3-70b-instruct`) routes
+    /// "videos about macbook pro" to `stream` every time — but with a partially
+    /// discovered catalog that does *not* include `stream`, it answers `stream`
+    /// anyway, because the rules taught it that id. The reply is well-formed, says
+    /// `conversation: false`, and names a service that is not there.
+    ///
+    /// Hence the first rule: the catalog is the only source of ids, and the
+    /// examples are illustrations. It measurably helps — on a catalog of `nova`,
+    /// `market` and `astral` the same question moved from `stream` (absent) to
+    /// `market` (present) — and it does not close the hole: on a catalog of
+    /// `astral` alone the model still answers `stream`. A prompt cannot be the
+    /// fix, which is why `route_turn` treats an unresolvable answer as a routing
+    /// miss rather than as conversation.
+    ///
     /// Not a format string: braces here are literal.
     const ROUTING_RULES: &'static str = "\
         Reply ONLY with JSON, no markdown:\n\
         {\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}\n\n\
         Rules:\n\
+        - CRITICAL: every id in \"services\" MUST be copied from the \"Available UADP services\" list above. The ids named in the rules and examples below are illustrative: if one of them is not in that list, it does not exist for this request. Never invent an id and never use a content-type word ('videos', 'news', 'music') as an id. If nothing in the list fits well, pick the closest service that IS listed.\n\
         - \"query\" = ONLY the topic/subject, lowercase. NEVER include format/content-type words — these name WHAT KIND of content, not a topic: videos, articles, music, photos, posts, news, emails, tweets, tweet, messages, chats, shop, shopping, store, products, deals, feed, playlist, playlists, transactions, balance, rides, orders, food, calendar, inbox.\n\
         - If the user names a content-type word but NO actual subject/entity after it (e.g. 'tweets', 'shop', 'my feed', 'news'), that is a BROWSE request, not a search — ALWAYS use query:'latest'. Only use a real query when a SPECIFIC topic/person/product/artist/place is named.\n\
         - Examples: 'quiero ver videos de macbook pro' → query:'macbook pro' | 'show me news about AI' → query:'AI' | 'busca canciones de bad bunny' → query:'bad bunny'\n\
@@ -1660,11 +1707,11 @@ impl AstralMind {
         }
     }
 
-    /// Fallback plan when no Anthropic key is available — uses basic keyword matching.
+    /// Fallback plan when the router's answer could not be parsed — uses basic
+    /// keyword matching.
     async fn fallback_plan(&self, input: &str) -> LlmPlan {
         let query = Self::extract_query(input);
-        let reg = self.registry.read().await;
-        let matched: Vec<String> = reg.match_services(input).iter().map(|s| s.id.clone()).collect();
+        let matched = self.keyword_services(input).await;
 
         if matched.is_empty() && Self::is_conversational(input) {
             return LlmPlan { is_conversation: true, ..Default::default() };
@@ -1674,16 +1721,56 @@ impl AstralMind {
             is_conversation: false,
             services: if matched.is_empty() {
                 // Cross-service search fallback
-                reg.services.values()
-                    .filter(|s| s.search.is_some())
-                    .map(|s| s.id.clone())
-                    .collect()
+                self.searchable_services().await
             } else {
                 matched
             },
             query,
             plan_usage: None,
         }
+    }
+
+    /// The services whose manifest keywords match the raw input.
+    ///
+    /// Reads the registry, so every id it returns resolves by construction —
+    /// which is the property that makes it usable as a salvage for a router that
+    /// named ids this registry does not have.
+    async fn keyword_services(&self, input: &str) -> Vec<String> {
+        let reg = self.registry.read().await;
+        reg.match_services(input).iter().map(|svc| svc.id.clone()).collect()
+    }
+
+    /// Every service that declares a search endpoint — the cross-service search,
+    /// used when there is a real question and nothing more specific to aim it at.
+    async fn searchable_services(&self) -> Vec<String> {
+        let reg = self.registry.read().await;
+        reg.services
+            .values()
+            .filter(|svc| svc.search.is_some())
+            .map(|svc| svc.id.clone())
+            .collect()
+    }
+
+    /// Which services to try when the router's own answer named nothing this
+    /// registry has.
+    ///
+    /// The same two steps `fallback_plan` takes, and deliberately not that whole
+    /// function: `fallback_plan` can also answer "this was small talk", and it
+    /// decides that with [`Self::is_conversational`], a keyword list. Letting a
+    /// keyword list overrule a router that has just looked at the catalog, the
+    /// history and the message and said `conversation: false` would put the
+    /// original bug back — a data question answered as a greeting — only with a
+    /// weaker classifier making the call. The router owns that decision; this owns
+    /// only the service list.
+    ///
+    /// Empty means genuinely nothing: no keyword match and not one service in the
+    /// catalog that can be searched.
+    async fn salvage_services(&self, user_input: &str) -> Vec<String> {
+        let matched = self.keyword_services(user_input).await;
+        if !matched.is_empty() {
+            return matched;
+        }
+        self.searchable_services().await
     }
 
     // ── Data extraction helpers ──────────────────────────────────────────
@@ -2176,8 +2263,8 @@ impl AstralMind {
                     .process_conversation_with_history(&input.content, &history_ctx, language, &app)
                     .await;
             }
-            TurnRoute::NoServiceMatched => {
-                return self.process_conversation(&input.content, language, &app).await;
+            TurnRoute::NothingCanServe => {
+                return self.report_nothing_can_serve(language, &app);
             }
             TurnRoute::Data { services, query, plan_usage } => (services, query, plan_usage),
         };
@@ -2195,11 +2282,26 @@ impl AstralMind {
             self.refresh_manifests(&services).await;
         }
 
-        // Resolve service IDs to entries
+        // Resolve service IDs to entries.
+        //
+        // A pure lookup by now: `route_turn` only emits ids it found in the
+        // registry, so this cannot shrink the list for the reason it used to.
+        // The guard stays because the registry is shared and another turn's
+        // discovery round can evict an entry between the two reads — and when
+        // that happens the turn ends by saying so. What it must never do again
+        // is fall through to a conversational reply, which is how a failed
+        // lookup came to be answered as small talk. There is now exactly one
+        // conversational path in this file and only `TurnRoute::SmallTalk`
+        // reaches it: `process_conversation`, the second one this used to call,
+        // is gone precisely so that it cannot be reached from here again.
         let services = self.resolve_services(&services).await;
 
         if services.is_empty() {
-            return self.process_conversation(&input.content, language, &app).await;
+            tracing::warn!(
+                "[mind] every routed service vanished from the registry between routing \
+                 and lookup — reporting the turn rather than answering it as chat"
+            );
+            return self.report_nothing_can_serve(language, &app);
         }
 
         self.process_matched_services(
@@ -2248,12 +2350,82 @@ impl AstralMind {
         if plan.is_conversation {
             return TurnRoute::SmallTalk;
         }
-        if plan.services.is_empty() {
-            return TurnRoute::NoServiceMatched;
+
+        // What the router named, split by whether this registry has it.
+        //
+        // The split is the fix. The ids used to be carried on to
+        // `resolve_services`, which drops the ones it cannot find — so a plan
+        // naming only unknown ids arrived downstream as an empty list,
+        // indistinguishable from a router that had named nothing, and was
+        // answered as small talk. Both halves are now visible at the point where
+        // the decision is made.
+        let (known, unknown): (Vec<String>, Vec<String>) = {
+            let reg = self.registry.read().await;
+            plan.services.into_iter().partition(|id| reg.services.contains_key(id))
+        };
+
+        // Loud on purpose, and a `warn` rather than a `debug`. This is the line
+        // whose absence turned a lookup failure into three days of looking: the
+        // router was doing its job, the catalog simply did not contain what it
+        // named, and nothing anywhere said so. Both lists travel — the ids it
+        // named are only meaningful next to the ids it could have named.
+        if !unknown.is_empty() {
+            let catalog: Vec<String> = {
+                let reg = self.registry.read().await;
+                reg.services.keys().cloned().collect()
+            };
+            tracing::warn!(
+                "[mind] router named {} service id(s) this catalog does not have: {:?} \
+                 (resolved: {:?}, catalog: {:?})",
+                unknown.len(),
+                unknown,
+                known,
+                catalog
+            );
         }
+
+        if !known.is_empty() {
+            return TurnRoute::Data {
+                services: known,
+                query: plan.query,
+                plan_usage: plan.plan_usage,
+            };
+        }
+
+        // A routing miss: the router said this was answerable and named nothing
+        // this registry can answer with — either ids that are not here, or no ids
+        // at all.
+        //
+        // Salvaged rather than abandoned, because the pieces to salvage it were
+        // already sitting next to the failure. `fallback_plan`'s keyword matching
+        // runs over the registry itself, so it can only ever name ids that exist;
+        // when it matches nothing, every service that declares a search endpoint
+        // is asked instead. The user asked a real question and we hold services
+        // that may answer it — trying them is better than telling them we gave
+        // up, and much better than the chat reply this used to produce.
+        //
+        // The router's `query` is kept. The ids were the only part that failed;
+        // the query ("macbook pro" out of "videos about macbook pro") is the part
+        // the model got right, and re-deriving it from the raw input with
+        // `extract_query` would throw that away.
+        let salvaged = self.salvage_services(user_input).await;
+        if salvaged.is_empty() {
+            tracing::warn!(
+                "[mind] routing miss and nothing to salvage with — no keyword match and \
+                 no searchable service in a catalog of {} — reporting the turn as unanswerable",
+                self.registry.read().await.services.len()
+            );
+            return TurnRoute::NothingCanServe;
+        }
+
+        tracing::info!("[mind] routing miss salvaged onto {:?}", salvaged);
         TurnRoute::Data {
-            services: plan.services,
-            query: plan.query,
+            services: salvaged,
+            query: if plan.query.trim().is_empty() {
+                Self::extract_query(user_input)
+            } else {
+                plan.query
+            },
             plan_usage: plan.plan_usage,
         }
     }
@@ -2287,6 +2459,29 @@ impl AstralMind {
     ) -> Result<(), MindError> {
         tracing::warn!("[mind] no UADP service in the catalog — reporting the turn as unreachable");
         let _ = app.emit("agent:error", AgentError::services_unreachable(language));
+        Ok(())
+    }
+
+    /// Tell the user that the question was understood and no service can serve it.
+    ///
+    /// The other half of [`report_nothing_reachable`], and the end of the path
+    /// this change is about. Same channel and same reasons: `agent:error` ends a
+    /// turn rather than completing it, so a reader is not left believing Astral
+    /// answered — which is exactly what they were left believing when a routing
+    /// miss came back as a friendly chat reply about panels that did not exist.
+    ///
+    /// Fixed copy again, for a different reason than the outage: here the model is
+    /// perfectly reachable, and that is the problem. Asked to explain why no
+    /// service covered the question, it would answer from its own idea of what
+    /// Astral has — which is where the invented panels came from.
+    ///
+    /// [`report_nothing_reachable`]: AstralMind::report_nothing_reachable
+    fn report_nothing_can_serve(
+        &self,
+        language: ReplyLanguage,
+        app: &tauri::AppHandle,
+    ) -> Result<(), MindError> {
+        let _ = app.emit("agent:error", AgentError::no_service_can_answer(language));
         Ok(())
     }
 
@@ -2773,6 +2968,18 @@ impl AstralMind {
     /// gateway, which both declares and executes them — see
     /// [`Self::WEB_SEARCH_PATH`].
     async fn call_openrouter(&self, model: &str, system: &str, user_msg: &str, temperature: Option<f32>) -> (String, Option<serde_json::Value>) {
+        // A mind pointed at a loopback stub talks to the stub and to nothing
+        // else. The BYOK attempt below reads the developer's own keychain, so
+        // without this a test that exercises the router would send the prompt to
+        // whatever real provider key happens to be stored on the machine running
+        // `cargo test` — a live API call, billed, from a unit test, and a
+        // different answer on every machine. `gateway_override` is only ever set
+        // by a test (see the field), so this cannot affect a shipped build.
+        #[cfg(test)]
+        if self.gateway_override.is_some() {
+            return self.call_astral_gateway(system, user_msg, temperature).await;
+        }
+
         let mut body = serde_json::json!({
             "model": model,
             "messages": [
@@ -2939,7 +3146,13 @@ impl AstralMind {
         user_msg: &str,
         temperature: Option<f32>,
     ) -> (String, Option<serde_json::Value>) {
-        let url = format!("{}/v1/llm", Self::gateway_base_url());
+        // `self.gateway_url()`, not `Self::gateway_base_url()`: the free tier is
+        // one gateway, and this was the only caller reading the address straight
+        // off the env var. In production the two are the same value; under test
+        // they were not, which left the router — the one path that matters most
+        // here — unaddressable by the loopback stub every other gateway call
+        // already honours.
+        let url = format!("{}/v1/llm", self.gateway_url());
 
         let mut body = serde_json::json!({
             "system": system,
@@ -3310,40 +3523,6 @@ impl AstralMind {
         }
 
         false
-    }
-
-    /// Process a conversational input — go straight to LLM without service matching.
-    async fn process_conversation(
-        &self,
-        content: &str,
-        language: ReplyLanguage,
-        app: &tauri::AppHandle,
-    ) -> Result<(), MindError> {
-        let registry_summary = {
-            let reg = self.registry.read().await;
-            let svc_list: Vec<String> = reg.services.values()
-                .map(|s| format!("{} ({})", s.name, s.category))
-                .collect();
-            if svc_list.is_empty() {
-                "No services connected yet.".to_string()
-            } else {
-                format!("Connected services: {}", svc_list.join(", "))
-            }
-        };
-
-        let system = format!(
-            "{}\n\n{}\n\n\
-             When greeting users, introduce yourself as Astral and mention 2-3 things you can do. \
-             Vary your greetings — never repeat the same one. \
-             When users ask what you can do, list your capabilities with enthusiasm.\n\
-             If the user seems to want data but you're not sure which service, suggest options.",
-            Self::persona_base(language), registry_summary
-        );
-
-        let (response, usage) = self.call_byok_openrouter(&system, content).await;
-
-        self.emit_response_with_usage(&response, usage, app);
-        Ok(())
     }
 
     /// Get recent conversation history as context string
@@ -4694,9 +4873,10 @@ mod discovery_tests {
     /// another.
     ///
     /// Asserted through `is_conversational`, the keyword classifier the router
-    /// falls back to, rather than through `route_turn`: reaching the router means
-    /// a live LLM call, and a unit test does not get to depend on a model's mood
-    /// or on whether the developer running it has a key.
+    /// falls back to. It is no longer the only way to state this — the routing
+    /// tests below put a stub router behind `route_turn` and assert the whole
+    /// path — but it is still the cheapest way to pin the classifier itself,
+    /// which `fallback_plan` leans on when the router's answer will not parse.
     #[test]
     fn a_greeting_is_still_read_as_small_talk() {
         for greeting in ["hola", "hey there", "thanks!", "how are you"] {
@@ -4706,6 +4886,427 @@ mod discovery_tests {
             );
         }
         assert!(!AstralMind::is_conversational("show me the latest news about AI"));
+    }
+
+    // ── The routing miss ─────────────────────────────────────────────────
+    //
+    // What these are about, from the outside: the user asked for "videos about
+    // macbook pro" and got a friendly chat reply that invented panels.
+    //
+    // The router was not the problem. Checked against the live gateway, the
+    // deployed free-tier model answers `{"conversation":false,"services":
+    // ["stream"],"query":"macbook pro"}` — it knows this is not small talk. What
+    // broke is what happened next: on a catalog that does not contain `stream`
+    // (a partial discovery round, which the live gateway reproduces faithfully —
+    // the id comes from the routing rules' own examples, not from the catalog),
+    // the lookup dropped every id it was given, the service list came back
+    // empty, and an empty list was read as "nothing matched" and answered as
+    // conversation. A failed lookup had been laundered into a greeting, with no
+    // log anywhere to say so.
+    //
+    // These run the real `route_turn` against a stub router, which is possible
+    // now that `call_astral_gateway` honours `gateway_override` and
+    // `call_openrouter` refuses to reach a real provider from a test.
+
+    /// A searchable service, with the keywords its manifest implies.
+    ///
+    /// `domain_tags` are the primary keyword source, so they are what decides
+    /// whether the keyword salvage can reach this service.
+    fn a_searchable_service(
+        service_id: &str,
+        category: &str,
+        domain_tags: &[&str],
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "service_id": service_id,
+            "name": service_id,
+            "category": category,
+            "endpoints": [
+                { "path": "/uadp/v1/search", "method": "GET", "params": [{ "name": "q" }] },
+            ],
+            "search": { "endpoint": "/uadp/v1/search", "param": "q", "domain_tags": domain_tags },
+        })
+    }
+
+    /// A service with a feed and no search block — reachable, routable by
+    /// keyword, and no use at all to a cross-service search.
+    fn a_service_that_cannot_be_searched(service_id: &str, category: &str) -> serde_json::Value {
+        serde_json::json!({
+            "service_id": service_id,
+            "name": service_id,
+            "category": category,
+            "endpoints": [{ "path": "/uadp/v1/feed", "method": "GET" }],
+        })
+    }
+
+    /// What the gateway hands back for a routing call: `/v1/llm`'s envelope with
+    /// the router's JSON as its `content`, exactly as the real route returns it.
+    fn a_router_answering(plan: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({ "content": plan.to_string(), "model": "stub-router" })
+    }
+
+    /// A mind whose catalog is built from these loopback manifest stubs and
+    /// whose router answers through this loopback gateway stub.
+    fn a_mind_routing(reference: &[(&str, &str)], gateway: &str) -> AstralMind {
+        AstralMind {
+            discovery_override: Some(DiscoveryTargets {
+                reference: reference
+                    .iter()
+                    .map(|&(id, base)| (id.to_string(), base.to_string()))
+                    .collect(),
+                bootstrap: Vec::new(),
+            }),
+            ..a_mind_talking_to(gateway)
+        }
+    }
+
+    /// The services a route decided to query, or an explanation of what it
+    /// decided instead. Keeps the assertions about the thing under test rather
+    /// than about `matches!` shapes.
+    fn routed_services(route: &TurnRoute) -> Vec<String> {
+        match route {
+            TurnRoute::Data { services, .. } => {
+                let mut sorted = services.clone();
+                sorted.sort();
+                sorted
+            }
+            other => panic!("expected a data turn, got {other:?}"),
+        }
+    }
+
+    /// **The regression this exists to prevent**, and the silent one: a data
+    /// question answered as small talk.
+    ///
+    /// The router names an id that is not in the catalog — `videos`, a content
+    /// type rather than a service, which is what the reported turn got. Nothing
+    /// resolves. That must not become a conversational turn, and the keyword
+    /// salvage must find the service that can actually answer: `stream` declares
+    /// the `video` domain tag, so the word "videos" reaches it.
+    ///
+    /// The second service in the catalog is the control. It is searchable too, so
+    /// if the salvage had skipped straight to the cross-service search it would
+    /// appear here — and the assertion is that it does not, i.e. the keyword match
+    /// is what chose.
+    #[tokio::test]
+    async fn a_router_answer_naming_only_unknown_ids_is_not_answered_as_small_talk() {
+        let (video, _) =
+            counting_manifest_service(a_searchable_service("stream", "uadp:video", &["video"]))
+                .await;
+        let (money, _) = counting_manifest_service(a_searchable_service(
+            "orbit",
+            "uadp:finance",
+            &["banking", "transactions"],
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["videos"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video), ("orbit", &money)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro").await;
+
+        assert!(
+            !matches!(route, TurnRoute::SmallTalk),
+            "the router said conversation:false — an id it named that the registry \
+             does not have must not overrule that. Got {route:?}"
+        );
+        assert_eq!(
+            routed_services(&route),
+            ["stream"],
+            "the miss must be salvaged onto the service whose own manifest keywords \
+             match the question, not onto every searchable service"
+        );
+        let TurnRoute::Data { query, .. } = &route else { unreachable!() };
+        assert_eq!(
+            query, "macbook pro",
+            "the ids were the only part that failed — the router's query is the part \
+             it got right and must survive the salvage"
+        );
+    }
+
+    /// The other half of the salvage: nothing the user typed matches any
+    /// service's keywords, so every service that can be searched is asked.
+    ///
+    /// Still not conversation. The user asked a real question and we hold a
+    /// service that might answer it; asking it is better than telling them we
+    /// gave up, and far better than the chat reply this path used to produce.
+    #[tokio::test]
+    async fn a_miss_no_keyword_can_catch_falls_through_to_the_cross_service_search() {
+        let (news, _) = counting_manifest_service(a_searchable_service(
+            "herald",
+            "uadp:news",
+            &["politics", "economy"],
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["videos", "clips"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("herald", &news)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro").await;
+
+        assert_eq!(
+            routed_services(&route),
+            ["herald"],
+            "with no keyword match, a service that declares a search endpoint must \
+             still be tried — got {route:?}"
+        );
+    }
+
+    /// A greeting is still small talk, through the whole path this time: the
+    /// router says `conversation: true` and the turn is conversation.
+    ///
+    /// The point of the pair with the test above. The fix must separate a routing
+    /// miss from small talk without making small talk unreachable — otherwise it
+    /// would have traded one indistinguishable pair for another, and every "hola"
+    /// would arrive as a failed data request.
+    #[tokio::test]
+    async fn a_genuine_greeting_still_routes_to_conversation() {
+        let (video, _) =
+            counting_manifest_service(a_searchable_service("stream", "uadp:video", &["video"]))
+                .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": true,
+            "services": [],
+            "query": "",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video)], &gateway);
+
+        let route = mind.route_turn("hola").await;
+
+        assert!(
+            matches!(route, TurnRoute::SmallTalk),
+            "a greeting the router called conversation must stay conversation — got {route:?}"
+        );
+    }
+
+    /// The ordinary turn, unchanged: the router names a real id and that is the
+    /// service queried.
+    ///
+    /// The control for the salvage. "videos about macbook pro" keyword-matches
+    /// `stream`, so if the salvage ran at all it would show up here — the
+    /// assertion that only `herald` is queried is the proof that a resolved answer
+    /// is used verbatim and nothing second-guesses the router.
+    #[tokio::test]
+    async fn a_router_answer_naming_a_real_id_still_routes_straight_to_it() {
+        let (video, _) =
+            counting_manifest_service(a_searchable_service("stream", "uadp:video", &["video"]))
+                .await;
+        let (news, _) = counting_manifest_service(a_searchable_service(
+            "herald",
+            "uadp:news",
+            &["politics"],
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["herald"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video), ("herald", &news)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro").await;
+
+        assert_eq!(
+            routed_services(&route),
+            ["herald"],
+            "a resolved answer is the router's to make — the keyword salvage must not \
+             run beside it. Got {route:?}"
+        );
+    }
+
+    /// When nothing can serve the turn, the user is told — not chatted at.
+    ///
+    /// The catalog here is populated and answering, so this is not the outage
+    /// case: one service, reachable, whose keywords do not match the question and
+    /// which declares no search endpoint to try blind. There is genuinely nothing
+    /// to query, and the honest end of the turn is to say so.
+    ///
+    /// `report_nothing_can_serve` needs a `tauri::AppHandle`, so what is asserted
+    /// is the value it hands to `app.emit` — the sentence the user reads plus the
+    /// `notice` that keeps it from being shouted. The same shape the outage test
+    /// above pins, for the same reason.
+    #[tokio::test]
+    async fn a_turn_nothing_can_serve_is_reported_rather_than_answered_as_chat() {
+        use crate::agent_runtime::agent_error::{AgentErrorKind, AgentErrorSeverity};
+
+        let (news, _) =
+            counting_manifest_service(a_service_that_cannot_be_searched("herald", "uadp:news"))
+                .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["videos"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("herald", &news)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro").await;
+
+        assert!(
+            matches!(route, TurnRoute::NothingCanServe),
+            "a question no service covers is a dead end, not small talk — got {route:?}"
+        );
+        assert!(
+            !mind.registry.read().await.services.is_empty(),
+            "and not the outage either: the catalog is populated, it simply does not \
+             cover the question"
+        );
+
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::no_service_can_answer(language);
+
+            assert_eq!(payload.kind, AgentErrorKind::NoServiceCanAnswer);
+            assert_eq!(payload.severity, AgentErrorSeverity::Notice);
+            assert_eq!(
+                payload.message,
+                language.no_service_can_answer_reply(),
+                "{} must carry its own localised sentence",
+                language.code()
+            );
+            assert_ne!(
+                payload.message,
+                language.services_unreachable_reply(),
+                "{}: this must not promise a retry that will not help",
+                language.code()
+            );
+        }
+    }
+
+    /// The same claim against the real thing, and the reason it is `#[ignore]`d.
+    ///
+    /// Everything above stubs the router, which is what makes those tests
+    /// deterministic and also what they cannot prove: that the live free-tier
+    /// model, on the live catalog, produces an answer this code now survives.
+    /// This one talks to the production gateway and the production UADP services,
+    /// so it is opt-in:
+    ///
+    /// ```text
+    /// cargo test -p astral-desktop -- --ignored --nocapture the_live_router
+    /// ```
+    ///
+    /// It spends two calls of the operator-funded allowance per run, which is the
+    /// other reason it does not run by default.
+    ///
+    /// **The condition it reproduces.** The catalog is deliberately partial — two
+    /// real services, neither of them the video one — because that is the state
+    /// the reported turn was in, and the state in which the deployed
+    /// `meta-llama/llama-3.3-70b-instruct` names a service that is not there: the
+    /// routing rules teach it `stream`, `herald`, `lyra` and the rest as examples,
+    /// and it will name one whether or not the catalog lists it. Observed
+    /// repeatedly before this change: `{"conversation":false,"services":
+    /// ["stream"],"query":"macbook pro"}` against a catalog of `nova`, `market` and
+    /// `astral`. Every id dropped, and the turn came back as small talk.
+    ///
+    /// What is asserted is the user-visible claim and nothing finer: the turn
+    /// reaches a service. Whether the router now names a listed id (the prompt
+    /// rule often gets it there) or still names an absent one and the salvage
+    /// catches it, the question gets answered with data — and the two states this
+    /// change separates, small talk and a dead end, are both failures here.
+    #[tokio::test]
+    #[ignore = "talks to the production gateway and spends the free allowance"]
+    async fn the_live_router_misses_and_the_turn_still_reaches_a_service() {
+        let question = "videos about macbook pro";
+
+        // The free tier is metered per installation, so a live run should be
+        // billed to the machine making it: an exported `ASTRAL_DEVICE_ID` is
+        // honoured, and only when there is none does this fall back to the id the
+        // stubbed tests pin. Set either way, because resolving it for real reads
+        // the OS keychain and macOS stops the run on a consent dialog.
+        let device = std::env::var(crate::device::DEVICE_ID_ENV)
+            .ok()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| "00000000-0000-4000-8000-000000000000".to_string());
+        std::env::set_var(crate::device::DEVICE_ID_ENV, device);
+
+        // A partial catalog on purpose: no video service, which is what makes the
+        // live model reach for an id the registry does not have.
+        let mind = AstralMind {
+            gateway_override: Some(AstralMind::gateway_base_url()),
+            discovery_override: Some(DiscoveryTargets {
+                reference: [
+                    ("nova", "https://uadp.perseusoft.tech/nova"),
+                    ("market", "https://uadp.perseusoft.tech/market"),
+                ]
+                .iter()
+                .map(|&(id, base)| (id.to_string(), base.to_string()))
+                .collect(),
+                bootstrap: Vec::new(),
+            }),
+            ..a_mind()
+        };
+
+        // The catalog has to exist before the router is asked: it is what the
+        // prompt is built from, and `ask_llm_for_plan` does not discover on its
+        // own — only `route_turn` does.
+        mind.ensure_discovered().await;
+        let catalog: Vec<String> =
+            mind.registry.read().await.services.keys().cloned().collect();
+        eprintln!("[live] catalog: {catalog:?}");
+        assert!(!catalog.is_empty(), "the production UADP services did not answer");
+
+        let plan = mind.ask_llm_for_plan(question).await;
+        eprintln!("[live] router answered: {plan:?}");
+        assert!(
+            plan.plan_usage.is_some(),
+            "no usage came back, so the gateway did not actually answer (quota, outage \
+             or a body that would not parse) — this run proves nothing: {plan:?}"
+        );
+        assert!(
+            !plan.is_conversation,
+            "the live router read a data question as small talk, which is a routing \
+             problem this change does not address: {plan:?}"
+        );
+
+        let route = mind.route_turn(question).await;
+        eprintln!("[live] routed to: {route:?}");
+        assert!(
+            matches!(route, TurnRoute::Data { .. }),
+            "a real question against a reachable catalog must reach a service — \
+             got {route:?}"
+        );
+    }
+
+    /// What the router is actually shown, read off the wire.
+    ///
+    /// The catalog is the only place the real ids appear — the routing rules name
+    /// `stream`, `herald`, `lyra` and the rest as examples, and a weak model will
+    /// copy one of those whether or not it is available. So two things have to be
+    /// true of every routing request: the catalog lists the ids by name, and the
+    /// rules say the catalog is the only place to take them from.
+    #[tokio::test]
+    async fn the_router_is_shown_the_catalog_ids_and_told_to_use_only_those() {
+        let (video, _) =
+            counting_manifest_service(a_searchable_service("stream", "uadp:video", &["video"]))
+                .await;
+        let (gateway, _hits, requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["stream"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video)], &gateway);
+
+        let _ = mind.route_turn("videos about macbook pro").await;
+
+        let body = request_body(&requests, 0);
+        let prompt = body["user"].as_str().expect("the routing prompt travels as `user`");
+        assert!(
+            prompt.contains("- id:stream"),
+            "the catalog must name the id the model is expected to copy — got: {prompt}"
+        );
+        assert!(
+            prompt.contains("MUST be copied from the \"Available UADP services\" list above"),
+            "and must say that list is the only source of ids"
+        );
     }
 
     /// A working session must not pay for the fix. Once a round has reached a
@@ -5895,6 +6496,34 @@ mod routing_prompt_tests {
             !prompt.contains("or questions about Astral itself"),
             "the rule that routed Astral questions to chat must be gone"
         );
+    }
+
+    /// The rules teach the model ids (`stream`, `herald`, `lyra`, …) that belong
+    /// to the reference deployment rather than to this run's registry, and a
+    /// weak model will happily name one that is not in the catalog — verified
+    /// against the live gateway on a partial catalog. So the rules have to say,
+    /// before any example, that the catalog is the only source of ids.
+    ///
+    /// Guarded here because the examples are what make the rule necessary: an edit
+    /// that adds another illustrative id while dropping this line would quietly
+    /// raise the miss rate again.
+    #[test]
+    fn the_router_is_told_the_catalog_is_the_only_source_of_service_ids() {
+        let prompt = AstralMind::ROUTING_RULES;
+
+        assert!(
+            prompt.contains("MUST be copied from the \"Available UADP services\" list above"),
+            "the rules must point at the catalog as the only source of ids"
+        );
+        assert!(
+            prompt.contains("illustrative"),
+            "the rules must say their own example ids may not exist for this request"
+        );
+        // The instruction has to arrive before the examples that make it
+        // necessary, or it is advice about text the model has already copied.
+        let rule = prompt.find("MUST be copied").expect("the rule is present");
+        let example = prompt.find("stream=video").expect("the examples are present");
+        assert!(rule < example, "the catalog rule must precede the example ids");
     }
 
     /// The reply is parsed with `serde_json::from_str` against English keys —
