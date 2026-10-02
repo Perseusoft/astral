@@ -6,7 +6,9 @@ import { llmRoutes } from "./routes/llm.js";
 import { ttsRoutes } from "./routes/tts.js";
 import { quotaRoutes } from "./routes/quota.js";
 import { markRoutes } from "./routes/mark.js";
+import { healthRoutes } from "./routes/health.js";
 import { getMeteringStore } from "./metering/meter.js";
+import { referenceBootLine, referenceRoutes } from "./openapi/reference.js";
 
 const app = new Elysia()
   // ─── Global middleware ──────────────────────────────────────────────────
@@ -67,11 +69,14 @@ const app = new Elysia()
   .use(markRoutes)
 
   // ─── Health check ─────────────────────────────────────────────────────
-  .get("/health", () => ({
-    status: "ok",
-    service: "astral-gateway",
-    version: "0.1.0",
-  }))
+  .use(healthRoutes)
+
+  // ─── API reference ────────────────────────────────────────────────────
+  // Mounted LAST on purpose: the OpenAPI document is generated from this app's
+  // route table, so anything registered after this line would be invisible in
+  // it. Registers nothing at all unless GATEWAY_OPENAPI=1 — see
+  // openapi/reference.ts for why the default is off.
+  .use(referenceRoutes)
 
   // ─── Start ────────────────────────────────────────────────────────────
   .listen(config.port);
@@ -84,10 +89,11 @@ console.log(
   `[metering] month-to-date $${meteringStore.monthSnapshot().spentUsd.toFixed(4)} / ` +
     `$${config.metering.monthlyBudgetUsd} · device limit ${config.metering.deviceDailyLimit}/day`
 );
+console.log(referenceBootLine());
 
 console.log(`
   ╔══════════════════════════════════════════════╗
-  ║         astral-gateway v0.1.0                ║
+  ║         astral-gateway v${config.version}                ║
   ║         http://localhost:${config.port}               ║
   ║                                              ║
   ║  Chat:    POST /v1/chat                      ║

@@ -22,6 +22,14 @@ import { providerCatalog } from "../llm/model-catalog.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
 import { quotaGuard } from "../middleware/quota.js";
 import { clampMaxTokens } from "../metering/meter.js";
+import {
+  BAD_SIGNATURE,
+  INTERNAL_ERROR,
+  QUOTA_EXHAUSTED,
+  RATE_LIMITED,
+  SIGNED,
+  TAG,
+} from "../openapi/document.js";
 
 // ─── Per-IP rate limit for /v1/llm (defense-in-depth) ─────────────────────
 const LLM_WINDOW_MS = 60_000;
@@ -113,16 +121,78 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
         raw_blocks: result.raw_blocks,
       };
     },
-    { body: llmBody }
+    {
+      body: llmBody,
+      detail: {
+        tags: [TAG.llm],
+        summary: "One completion on the operator's provider key",
+        description:
+          "A thin, universal proxy: system prompt, user prompt, optional provider and " +
+          "model, optional tool definitions. This is the desktop client's main " +
+          "free-tier path — a user with no BYOK key sends every LLM call here rather " +
+          "than to `/v1/chat`.\n\n" +
+          "**There is no authentication on this route, and it spends real money.** " +
+          "No JWT is read, no identity is established, and the `X-Gateway-Sig` header " +
+          "is a timestamp HMAC whose secret ships inside every distributed Tauri " +
+          "binary — friction, not a credential — *and* it is skipped entirely when " +
+          "the operator set no `GATEWAY_API_KEY`, which is the state of the deployed " +
+          "gateway. A POST with no headers at all gets a real completion.\n\n" +
+          "What stands between that and the bill, in the order it is checked:\n\n" +
+          "1. `GATEWAY_LLM_RATE_LIMIT` requests per IP per minute (default 20), " +
+          "   keyed on the **last** `X-Forwarded-For` entry so the first cannot be " +
+          "   spoofed.\n" +
+          "2. `GATEWAY_DEVICE_DAILY_LIMIT` requests per device per UTC day " +
+          "   (default 20), keyed on a client-supplied header that falls back to the " +
+          "   caller's IP.\n" +
+          "3. `GATEWAY_MONTHLY_BUDGET_USD` (default 40) — the only control that " +
+          "   bounds dollars rather than rate. Charged pessimistically at admission " +
+          "   and reconciled when the request settles.\n\n" +
+          "`max_tokens` accepts up to 4096, but free-tier callers are clamped down to " +
+          "`GATEWAY_FREE_MAX_TOKENS` (default 800). Clamping only lowers the cap; the " +
+          "prompt is never rewritten and the response shape never changes.",
+        ...SIGNED,
+        responses: {
+          200: {
+            description: "`{ content, model, provider, usage, raw_blocks }`.",
+          },
+          401: BAD_SIGNATURE,
+          402: QUOTA_EXHAUSTED,
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
   )
 
   // ─── Provider info (rate-limited; HMAC optional) ──────────────────────
-  .get("/llm/providers", async ({ headers, request }) => {
-    const h = headers as Record<string, string | undefined>;
-    enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
-    await validateSignature(h);
-    return getProviders();
-  })
+  .get(
+    "/llm/providers",
+    async ({ headers, request }) => {
+      const h = headers as Record<string, string | undefined>;
+      enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
+      await validateSignature(h);
+      return getProviders();
+    },
+    {
+      detail: {
+        tags: [TAG.llm],
+        summary: "Which providers this gateway can reach",
+        description:
+          "Introspection only — no provider is contacted and nothing is spent, so the " +
+          "route is exempt from quota. It still consumes the `/v1/llm` per-IP minute " +
+          "budget, since it shares that limiter with the completion route.\n\n" +
+          "Signed in the same conditional, friction-only sense as `POST /v1/llm`: " +
+          "anonymous whenever `GATEWAY_API_KEY` is unset.",
+        ...SIGNED,
+        responses: {
+          200: { description: "The provider chain as the runtime sees it." },
+          401: BAD_SIGNATURE,
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
+  )
 
   // ─── Model catalogue for the BYOK picker ──────────────────────────────
   // The settings panel used to fetch openrouter.ai directly from the webview,
@@ -143,5 +213,28 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
       await validateSignature(h);
       return providerCatalog(query.provider);
     },
-    { query: t.Object({ provider: t.String({ minLength: 1, maxLength: 32 }) }) }
+    {
+      query: t.Object({ provider: t.String({ minLength: 1, maxLength: 32 }) }),
+      detail: {
+        tags: [TAG.llm],
+        summary: "Public model catalogue for the BYOK picker",
+        description:
+          "The settings panel used to fetch openrouter.ai straight from the webview, " +
+          "which told OpenRouter that this user opened this menu, from their own IP, " +
+          "and depended on someone else's CORS policy staying permissive. The gateway " +
+          "asks once per half hour and every client shares the answer.\n\n" +
+          "`provider` selects from a closed map of public catalogues and never becomes " +
+          "part of a URL. An unknown value returns an **empty list, not an error** — a " +
+          "provider with no public catalogue is the normal case, and the client falls " +
+          "back to its curated list.",
+        ...SIGNED,
+        responses: {
+          200: { description: "The provider's public models, or an empty list." },
+          401: BAD_SIGNATURE,
+          422: { description: "`provider` missing or outside 1–32 characters." },
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
   );

@@ -19,6 +19,7 @@
     "@ai-sdk/xai": "^3.0.83",
     "@astral/uadp-core": "workspace:*",
     "@elysiajs/cors": "^1.2.0",
+    "@elysiajs/openapi": "1.4.16",
     "@mozilla/readability": "^0.6.0",
     "@openrouter/ai-sdk-provider": "^2.8.0",
     "ai": "^6.0.168",
@@ -31,6 +32,7 @@
   },
   "devDependencies": {
     "bun-types": "latest",
+    "openapi-types": "^12.1.3",
     "typescript": "^5.7.0"
   }
 }

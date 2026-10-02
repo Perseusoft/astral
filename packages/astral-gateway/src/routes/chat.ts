@@ -25,6 +25,17 @@ import { serviceUrl } from "../agent/executor.js";
 import { serviceLanguageInfo } from "../agent/service-languages.js";
 import { translateFields, type UadpObjectLike } from "../agent/translate-fields.js";
 import { LANGUAGE_FLOOR, LangTagSchema, primarySubtag } from "@astral/uadp-core";
+import {
+  ANONYMOUS,
+  BAD_SIGNATURE,
+  INTERNAL_ERROR,
+  OPTIONAL_JWT,
+  QUOTA_EXHAUSTED,
+  RATE_LIMITED,
+  SIGNED,
+  sseResponse,
+  TAG,
+} from "../openapi/document.js";
 
 const messageSchema = t.Object({
   role: t.Union([t.Literal("user"), t.Literal("assistant")]),
@@ -249,9 +260,27 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .use(topicFilter)
 
   // ─── Public provider list (aliased ids only, no internal names) ──
-  .get("/chat/providers", () => ({
-    providers: describeChainPublic(config.providers),
-  }))
+  .get(
+    "/chat/providers",
+    () => ({
+      providers: describeChainPublic(config.providers),
+    }),
+    {
+      detail: {
+        tags: [TAG.chat],
+        summary: "List the configured provider chain",
+        description:
+          "Aliased provider ids in the order they will be tried, with no internal " +
+          "names, endpoints or keys (`describeChainPublic` is the filter). " +
+          "Anonymous, exempt from the rate limiter and from quota — it reaches no " +
+          "provider and costs nothing to serve.",
+        ...ANONYMOUS,
+        responses: {
+          200: { description: "`{ providers: [{ id, … }] }`, in fallback order." },
+        },
+      },
+    }
+  )
 
   // ─── Agentic chat (LLM decides what services to call) ────────────────
   .post(
@@ -267,7 +296,35 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       );
       return result;
     },
-    { body: chatBody }
+    {
+      body: chatBody,
+      detail: {
+        tags: [TAG.chat, TAG.agent],
+        summary: "Agentic chat — the LLM decides which UADP services to call",
+        description:
+          "The main loop: tool-calling over the UADP service surface (`mode: \"uadp\"`, " +
+          "the default) or over web search (`mode: \"web\"`). Returns the assistant " +
+          "turn plus the UADP objects it gathered and the plan it followed.\n\n" +
+          "**Auth is optional.** A valid JWT raises the per-minute limit and takes " +
+          "the request off the free-tier daily allowance; without one the request is " +
+          "served anonymously against the operator's budget. It is never rejected " +
+          "for lacking a token.\n\n" +
+          "Costs tokens, so it is metered: admission reserves pessimistically " +
+          "against the monthly ceiling before any provider is contacted.\n\n" +
+          "A long message with no recognised service keyword can be refused with 422 " +
+          "by `middleware/topic-filter.ts`.",
+        ...OPTIONAL_JWT,
+        responses: {
+          200: { description: "The assistant turn, gathered UADP objects, and the plan." },
+          402: QUOTA_EXHAUSTED,
+          422: {
+            description: "Refused as off-topic. `{ error: \"off_topic\", message }`.",
+          },
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
   )
 
   // ─── Simple chat (no tool use, just LLM) ──────────────────────────────
@@ -277,7 +334,28 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       const result = await chatCompletion({ messages: body.messages });
       return result;
     },
-    { body: chatBody }
+    {
+      body: chatBody,
+      detail: {
+        tags: [TAG.chat],
+        summary: "Chat with no tool use",
+        description:
+          "One completion over the message history. Shares `chatBody` with " +
+          "`/v1/chat`, so the schema below advertises `mode`, `provider`, " +
+          "`demoMode`, `content_language` and `refresh_manifest` — **this handler " +
+          "reads none of them**. Only `messages` has an effect here. That is an " +
+          "artefact of the shared schema rather than a contract; do not build " +
+          "against the extra fields.",
+        ...OPTIONAL_JWT,
+        responses: {
+          200: { description: "`{ content, model, provider, usage }`." },
+          402: QUOTA_EXHAUSTED,
+          422: { description: "Refused as off-topic." },
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
   )
 
   // ─── Streaming chat (SSE) ─────────────────────────────────────────────
@@ -299,7 +377,29 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         },
       });
     },
-    { body: chatBody }
+    {
+      body: chatBody,
+      detail: {
+        tags: [TAG.chat],
+        summary: "Streaming chat (SSE), no tool use",
+        description:
+          "Same handler shape as `/v1/chat/simple` but the completion is streamed as " +
+          "`text/event-stream`. The chosen provider and model come back in " +
+          "`X-LLM-Provider` and `X-LLM-Model` headers, because the body is a token " +
+          "stream with no room for them.\n\n" +
+          "As with `/v1/chat/simple`, only `messages` is read from the body.",
+        ...OPTIONAL_JWT,
+        responses: {
+          200: sseResponse(
+            "Token stream. `X-LLM-Provider` and `X-LLM-Model` name what answered."
+          ),
+          402: QUOTA_EXHAUSTED,
+          422: { description: "Refused as off-topic." },
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
   )
 
   // ─── Agentic component action ─────────────────────────────────────────
@@ -392,7 +492,38 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         },
       });
     },
-    { body: actionBody }
+    {
+      body: actionBody,
+      detail: {
+        tags: [TAG.agent],
+        summary: "Synthesise over supplied items (SSE)",
+        description:
+          "Pure synthesis — no tool use, no service calls. The caller hands over up " +
+          "to 8 title+body blobs and names an action; the result streams back as " +
+          "markdown (or, for `chart`, as a chart JSON spec).\n\n" +
+          "`ask` is the one action that may reach the network: a cheap triage " +
+          "completion over the question and the source *titles* decides whether to " +
+          "run up to three web searches, and the queries it chose are echoed in " +
+          "`X-Astral-Search`. Every source body is scrubbed of fence delimiters " +
+          "before it enters a prompt.\n\n" +
+          "`language` is the language the synthesis is *written* in, not the target " +
+          "for `translate` — for that action the user names the target themselves " +
+          "and this value is only the fallback.\n\n" +
+          "Carries `X-Gateway-Sig`, which is friction and not authentication, and is " +
+          "not checked at all when the operator set no `GATEWAY_API_KEY`.",
+        ...SIGNED,
+        responses: {
+          200: sseResponse(
+            "Markdown (or chart JSON) token stream. `X-LLM-Provider`, `X-LLM-Model`, " +
+              "`X-Astral-Action` and `X-Astral-Search` describe what produced it."
+          ),
+          401: BAD_SIGNATURE,
+          402: QUOTA_EXHAUSTED,
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
   )
 
   // ─── Readability: transform a URL into uadp:article for agentic viewing ──
@@ -432,6 +563,35 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         url: t.String({ minLength: 10, maxLength: 2048 }),
         html: t.Optional(t.String({ maxLength: 5_000_000 })),
       }),
+      detail: {
+        tags: [TAG.agent],
+        summary: "Turn a page into a uadp:article",
+        description:
+          "Two modes. Send `html` with `url` and the gateway only parses — the " +
+          "client already fetched, from the user's own machine with real browser " +
+          "headers, which is the preferred path because it defeats less bot " +
+          "detection. Send `url` alone and **the gateway fetches it**, from the " +
+          "gateway's IP.\n\n" +
+          "That second mode is why this route is signed: it spends the gateway's " +
+          "network position rather than its tokens. The signature is friction, not " +
+          "authentication; `agent/url-guard.ts` is what actually constrains the " +
+          "destination.\n\n" +
+          "Exempt from quota (no provider is contacted) but still rate limited, " +
+          "because fetching a caller-named URL is worth bounding per IP.\n\n" +
+          "Extraction failure is a **200 with `success: false`**, not an HTTP error — " +
+          "a page that will not parse is an ordinary outcome here.",
+        ...SIGNED,
+        responses: {
+          200: {
+            description:
+              "`{ success: true, data: <uadp:article> }`, or `{ success: false, error }` " +
+              "when extraction failed. Both are 200.",
+          },
+          401: BAD_SIGNATURE,
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
     }
   )
 
@@ -560,6 +720,36 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         )),
         provider: t.Optional(t.String({ maxLength: 32 })),
       }),
+      detail: {
+        tags: [TAG.agent],
+        summary: "Iterate on a chart spec in natural language",
+        description:
+          "Takes the current chart and a request about it, and answers with either a " +
+          "new spec or an explanation. Internally a two-step loop: the model may " +
+          "emit `{\"needs_search\":\"…\"}`, in which case the gateway runs the search " +
+          "and calls it again with the results.\n\n" +
+          "**Anonymous, and it reaches a paid provider.** Unlike its neighbours " +
+          "`/v1/agent/action` and `/v1/agent/readability`, this route does *not* " +
+          "check `X-Gateway-Sig` — there is no credential of any kind. It is metered " +
+          "(it is a POST that is not on the quota exemption list) and rate limited, " +
+          "so the daily device allowance and the monthly dollar ceiling are the whole " +
+          "of the defence. Along with `POST /v1/llm` this is the cheapest way to " +
+          "spend the operator's budget without identifying yourself.\n\n" +
+          "`current_spec` is `t.Any()`: the chart spec is passed through to the model " +
+          "as JSON and never inspected, so there is genuinely no shape to document. " +
+          "The empty schema below is accurate, not missing.",
+        ...ANONYMOUS,
+        responses: {
+          200: {
+            description:
+              "`{ success: true, data, provider, model }`, or `{ success: false, error, raw }` " +
+              "when the model returned no parseable JSON. Both are 200.",
+          },
+          402: QUOTA_EXHAUSTED,
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
     }
   )
 
@@ -661,5 +851,46 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         /** The user authorised sending this elevated-tier service's content to a model. */
         authorize_elevated: t.Optional(t.Boolean()),
       }),
+      detail: {
+        tags: [TAG.language, TAG.agent],
+        summary: "Translate UADP objects the user already has on screen",
+        description:
+          "The consent half of §19.8's `translate_content: \"ask\"`. The inline path " +
+          "in the agent loop translates only under `\"always\"`; `\"ask\"` marks the " +
+          "content, the user clicks, and that click lands here — one cheap call " +
+          "instead of replaying the turn.\n\n" +
+          "`objects` is an array of UADP objects (`t.Any()` per element, filtered at " +
+          "runtime to those carrying a `uadp_type`). They come back **mutated in " +
+          "place**: prose replaced, each one stamped with `lang` and `translation`, " +
+          "or untouched where the translation did not land.\n\n" +
+          "Three refusals worth knowing: `from` and `to` must be BCP-47 tags or it is " +
+          "a 400; same-language pairs return the objects unchanged with " +
+          "`skipped: \"not_needed\"` rather than paying a model to do nothing; and a " +
+          "service the manifest marks elevated-tier (banking, government) is a 403 " +
+          "until the caller sets `authorize_elevated: true`, because sending that " +
+          "content to a remote model needs the user's own per-service decision.\n\n" +
+          "Signed, and metered like every other paid POST.",
+        ...SIGNED,
+        responses: {
+          200: {
+            description:
+              "`{ objects, translation: { translated, candidates, cached, engine?, failed?, skipped? } }`.",
+          },
+          400: {
+            description:
+              "`from`/`to` are not BCP-47 tags, `objects` held no UADP object, or the " +
+              "`service_id` is unknown.",
+          },
+          401: BAD_SIGNATURE,
+          402: QUOTA_EXHAUSTED,
+          403: {
+            description:
+              "`{ error: \"elevated_service\", message }` — the service carries " +
+              "elevated-tier content and the caller did not set `authorize_elevated`.",
+          },
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
     }
   );
