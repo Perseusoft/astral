@@ -123,7 +123,15 @@ function settleMeter(meter: RequestMeter): void {
 }
 
 /**
- * Routes that must never consume quota, checked explicitly by path.
+ * THE OPEN SET — the paths that neither consume quota nor require an install
+ * credential, named here once and asserted directly by
+ * `tests/v1-open-paths.test.ts`.
+ *
+ * Stated as a list rather than left to be inferred from a predicate, because the
+ * cost of getting it wrong is not an error anywhere: narrowing it silently turns
+ * `POST /v1/mark/resolve` into a 401 and every branded panel in the client
+ * quietly falls back to a monogram. If you add a route here, or remove one, the
+ * test above fails until the intent is restated — which is the point.
  *
  * `{ as: "global" }` is required for the hook to run at all once the plugin is
  * `.use()`d into a route group — but "global" also means the hook propagates
@@ -158,7 +166,7 @@ function settleMeter(meter: RequestMeter): void {
  * above stay open deliberately — a brand mark is not worth a credential, and
  * requiring one would blank logos on the client that has not shipped enrolment.
  */
-const EXEMPT_PATHS: ReadonlySet<string> = new Set([
+export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/health",
   "/v1/quota",
   "/v1/chat/providers",
@@ -172,10 +180,26 @@ const EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/install/restore",
 ]);
 
-function isMeteredRequest(request: Request): boolean {
+/**
+ * Does this request spend the operator's money (or Edge's quota)?
+ *
+ * Only POSTs can, and everything in `OPEN_PATHS` cannot. Exported so a test can
+ * ask the question directly instead of inferring the answer from an HTTP status.
+ */
+export function isMeteredRequest(request: Request): boolean {
   if (request.method !== "POST") return false;
-  return !EXEMPT_PATHS.has(new URL(request.url).pathname);
+  return !OPEN_PATHS.has(new URL(request.url).pathname);
 }
+
+/**
+ * Does this request need an install credential?
+ *
+ * Deliberately the SAME predicate as `isMeteredRequest`, not a parallel list:
+ * "may spend money" and "must say who you are" have to be the same set of
+ * routes, and two lists would eventually disagree. This alias exists so call
+ * sites and tests can say which of the two questions they are asking.
+ */
+export const requiresInstallCredential = isMeteredRequest;
 
 /**
  * Verdicts from the asynchronous `onRequest` phase, read by the synchronous
