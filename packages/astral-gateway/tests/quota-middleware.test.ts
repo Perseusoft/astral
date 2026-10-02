@@ -286,19 +286,32 @@ describe("global monthly budget — 402 contract", () => {
 /* ────────────────────────────────────────────────────────────────── */
 
 describe("GET /v1/quota", () => {
+  /** The money figures are operator-only, so this suite has to be the operator. */
+  const ADMIN_TOKEN = "quota-test-admin-token-0123456789abcdef";
+
   it("reports month spend, ceiling, percentage and device allowance", async () => {
     await post(DEVICE_A); // consume one of the three daily requests
     await settle(); // let the reservation be refunded before measuring
     getMeteringStore().addSpend(budgetMicros() / 4); // 25%
 
-    const res = await app.handle(
-      new Request("http://localhost/v1/quota", {
-        headers: { "x-astral-device-id": DEVICE_A },
-      })
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as any;
+    process.env.GATEWAY_ADMIN_TOKEN = ADMIN_TOKEN;
+    let body: any;
+    try {
+      const res = await app.handle(
+        new Request("http://localhost/v1/quota", {
+          headers: {
+            "x-astral-device-id": DEVICE_A,
+            "x-astral-admin-token": ADMIN_TOKEN,
+          },
+        })
+      );
+      expect(res.status).toBe(200);
+      body = await res.json();
+    } finally {
+      delete process.env.GATEWAY_ADMIN_TOKEN;
+    }
 
+    expect(body.budget_visible).toBe(true);
     expect(body.budget_usd).toBe(1000);
     expect(body.spend_usd).toBe(250);
     expect(body.percent_used).toBe(25);
@@ -308,6 +321,27 @@ describe("GET /v1/quota", () => {
     expect(body.device.daily_limit).toBe(3);
     expect(body.device.remaining).toBe(2);
     expect(body.byok_hint).toBe(true);
+  });
+
+  it("withholds the money figures from a caller who is not the operator", async () => {
+    getMeteringStore().addSpend(budgetMicros() / 4);
+
+    const res = await app.handle(
+      new Request("http://localhost/v1/quota", {
+        headers: { "x-astral-device-id": DEVICE_A },
+      })
+    );
+    const body = (await res.json()) as any;
+
+    // An open readout of how much budget is left to drain serves exactly one
+    // kind of caller, and it is not the user.
+    expect(body.budget_visible).toBe(false);
+    expect(body.spend_usd).toBeUndefined();
+    expect(body.budget_usd).toBeUndefined();
+    expect(body.percent_used).toBeUndefined();
+    // What a client actually needs still comes back.
+    expect(body.exhausted).toBe(false);
+    expect(body.device.daily_limit).toBe(3);
   });
 
   it("keeps answering after the budget is exhausted", async () => {

@@ -55,6 +55,7 @@ const { ttsRoutes } = await import("../src/routes/tts.js");
 const { quotaRoutes } = await import("../src/routes/quota.js");
 const { markRoutes } = await import("../src/routes/mark.js");
 const { healthRoutes } = await import("../src/routes/health.js");
+const { installRoutes } = await import("../src/routes/install.js");
 
 const TOKEN = "0123456789abcdef0123456789abcdef0123456789";
 
@@ -65,6 +66,7 @@ const TOKEN = "0123456789abcdef0123456789abcdef0123456789";
  */
 function gateway(env: Record<string, string | undefined>) {
   return new Elysia()
+    .use(installRoutes)
     .use(chatRoutes)
     .use(llmRoutes)
     .use(ttsRoutes)
@@ -218,6 +220,11 @@ describe("the generated document", () => {
   /** Every route the gateway actually serves, as a reader should find it. */
   const EXPECTED = [
     "/health",
+    "/v1/install/enroll",
+    "/v1/install/refresh",
+    "/v1/install/revoke",
+    "/v1/install/restore",
+    "/v1/install/recent",
     "/v1/chat",
     "/v1/chat/simple",
     "/v1/chat/stream",
@@ -322,10 +329,6 @@ describe("the auth posture, stated per route", () => {
       ["/v1/chat/providers", "get"],
       ["/v1/tts/voices", "get"],
       ["/v1/mark/{key}", "get"],
-      // The one that costs money with no credential at all. If a later change
-      // puts a signature on this route, this assertion is the reminder to say so
-      // here too.
-      ["/v1/agent/chart-modify", "post"],
     ];
     for (const [path, method] of anonymous) {
       expect(paths[path][method].security, `${path} should be documented anonymous`).toEqual([]);
@@ -375,9 +378,80 @@ describe("the auth posture, stated per route", () => {
     expect(sig).toMatch(/GATEWAY_API_KEY/);
   });
 
-  it("warns, in the document itself, that /v1/llm spends money for anyone", async () => {
+  it("warns, in the document itself, that /v1/llm spends money", async () => {
     const { info, paths } = await spec();
-    expect(paths["/v1/llm"].post.description).toMatch(/no authentication on this route/i);
-    expect(info.description).toMatch(/anonymous/i);
+    const llm = paths["/v1/llm"].post.description ?? "";
+    expect(llm).toMatch(/spends real money/i);
+    // The credential it does carry must be named along with what it is worth.
+    expect(llm).toMatch(/X-Astral-Install/);
+    expect(info.description).toMatch(/only one that bounds money/i);
+  });
+
+  /* ──────────────────────────────────────────────────────────────────────
+   * The install credential, described as what it is
+   * ────────────────────────────────────────────────────────────────────── */
+
+  it("names the install credential on every paid route", async () => {
+    const { paths } = await spec();
+    const paid: [string, string][] = [
+      ["/v1/llm", "post"],
+      ["/v1/chat", "post"],
+      ["/v1/chat/simple", "post"],
+      ["/v1/chat/stream", "post"],
+      ["/v1/tts", "post"],
+      ["/v1/uadp/translate", "post"],
+      ["/v1/agent/action", "post"],
+      ["/v1/agent/chart-modify", "post"],
+    ];
+    for (const [path, method] of paid) {
+      const security = paths[path][method].security!;
+      expect(
+        security.some((s) => "installCredential" in s),
+        `${path} must name the install credential`
+      ).toBe(true);
+      // The default mode still serves a caller without one, and the document
+      // must not claim otherwise while that is true.
+      expect(security[0], `${path} must keep the no-credential alternative`).toEqual({});
+    }
+  });
+
+  it("does not overclaim what enrolment proves", async () => {
+    const schemes = (await spec()).components!.securitySchemes!;
+    const install = schemes.installCredential.description ?? "";
+
+    // The claim.
+    expect(install).toMatch(/issued to itself|the gateway issued/i);
+    expect(install).toMatch(/revok/i);
+    // The limit, stated in the same breath — this is the sentence that keeps the
+    // reference honest for the operator reading it.
+    expect(install).toMatch(/does not prove/i);
+    expect(install).toMatch(/enrolment is open|can enrol/i);
+    // And the price, rather than a vague reassurance.
+    expect(install).toMatch(/IP-days/);
+  });
+
+  it("marks the operator routes as operator-only, with no anonymous alternative", async () => {
+    const { paths } = await spec();
+    for (const [path, method] of [
+      ["/v1/install/revoke", "post"],
+      ["/v1/install/restore", "post"],
+      ["/v1/install/recent", "get"],
+    ] as [string, string][]) {
+      const security = paths[path][method].security!;
+      expect(security).toEqual([{ adminToken: [] }]);
+    }
+  });
+
+  it("says the admin token is real auth, unlike the shipped HMAC", async () => {
+    const schemes = (await spec()).components!.securitySchemes!;
+    const admin = schemes.adminToken.description ?? "";
+    expect(admin).toMatch(/never ships in a client/i);
+    expect(admin).toMatch(/404/);
+  });
+
+  it("documents enrolment as reachable without a credential", async () => {
+    const { paths } = await spec();
+    // It cannot be its own prerequisite, and the document should show that.
+    expect(paths["/v1/install/enroll"].post.security![0]).toEqual({});
   });
 });

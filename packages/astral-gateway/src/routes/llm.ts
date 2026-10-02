@@ -1,19 +1,26 @@
 /**
  * /v1/llm — Universal LLM proxy endpoint.
  *
- * Security model (defense-in-depth, NOT real auth):
- *   1. Rate limiting per IP (the real control — caps abuse from any client).
- *   2. CORS allow-list (blocks browser calls from untrusted origins).
- *   3. Optional HMAC challenge-response via X-Gateway-Sig when GATEWAY_API_KEY
+ * Security model, in descending order of what it is actually worth:
+ *   1. The install credential (X-Astral-Install), enforced by the quota guard
+ *      mounted below. The gateway issued it, so this route's spend is
+ *      attributable to one install and that install can be revoked on its own.
+ *      It does NOT prove the caller is Astral — enrolment is open, see
+ *      routes/install.ts for what that costs an attacker.
+ *   2. The monthly dollar ceiling, which is the only control that bounds money.
+ *   3. Rate limiting per IP, and the per-install/per-address daily allowances.
+ *   4. CORS allow-list (blocks browser calls from untrusted origins).
+ *   5. Optional HMAC challenge-response via X-Gateway-Sig when GATEWAY_API_KEY
  *      is set. This is anti-bot — it forces an attacker to reverse-engineer
  *      the signing scheme, but since the shared secret lives inside every
  *      distributed Tauri binary, a determined attacker can extract it.
  *      Treat it as friction, not auth.
  *
- * TODO: once the Tauri client has a Sentinel-issued user JWT, gate this route
- * behind authMiddleware (like /v1/chat) and drop the HMAC.
+ * A Sentinel-issued *user* JWT is accepted on the /v1/chat surface and raises
+ * limits there; it is deliberately not required here, because the free tier has
+ * to work for someone who has just downloaded the app.
  *
- * Header: X-Gateway-Sig: <timestamp>.<hmac_hex>
+ * Headers: X-Astral-Install: <jwt>   X-Gateway-Sig: <timestamp>.<hmac_hex>
  */
 
 import { Elysia, t } from "elysia";
@@ -25,6 +32,7 @@ import { clampMaxTokens } from "../metering/meter.js";
 import {
   BAD_SIGNATURE,
   INTERNAL_ERROR,
+  PAID_UNAUTHORIZED,
   QUOTA_EXHAUSTED,
   RATE_LIMITED,
   SIGNED,
@@ -131,20 +139,33 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
           "model, optional tool definitions. This is the desktop client's main " +
           "free-tier path — a user with no BYOK key sends every LLM call here rather " +
           "than to `/v1/chat`.\n\n" +
-          "**There is no authentication on this route, and it spends real money.** " +
-          "No JWT is read, no identity is established, and the `X-Gateway-Sig` header " +
-          "is a timestamp HMAC whose secret ships inside every distributed Tauri " +
-          "binary — friction, not a credential — *and* it is skipped entirely when " +
-          "the operator set no `GATEWAY_API_KEY`, which is the state of the deployed " +
-          "gateway. A POST with no headers at all gets a real completion.\n\n" +
-          "What stands between that and the bill, in the order it is checked:\n\n" +
-          "1. `GATEWAY_LLM_RATE_LIMIT` requests per IP per minute (default 20), " +
+          "**It spends real money, and there is no *user* authentication on it.** No " +
+          "JWT is read. What identifies the caller is `X-Astral-Install`, a credential " +
+          "this gateway issued at `/v1/install/enroll`: it says which install to " +
+          "charge and lets the operator revoke that one install, which is what abuse " +
+          "response needs. It does **not** say the caller is Astral — enrolment is one " +
+          "open POST, limited per address and per day, and a determined attacker with " +
+          "proxies can enrol. The honest price of draining a $40 month is on the order " +
+          "of 60 IP-days.\n\n" +
+          "Whether it is demanded is an operator setting: under " +
+          "`GATEWAY_INSTALL_MODE=required` a call without a credential is 401; under " +
+          "the default `optional` it is still served, which is the state that keeps a " +
+          "client predating enrolment working.\n\n" +
+          "`X-Gateway-Sig` is a timestamp HMAC whose secret ships inside every " +
+          "distributed Tauri binary — friction, not a credential — *and* it is " +
+          "skipped entirely when the operator set no `GATEWAY_API_KEY`, which is the " +
+          "state of the deployed gateway.\n\n" +
+          "What stands between this route and the bill, in the order it is checked:\n\n" +
+          "1. the install credential, per `GATEWAY_INSTALL_MODE` — identity, not a " +
+          "   limit, but it is what makes the limits below attributable and the " +
+          "   abuser revocable.\n" +
+          "2. `GATEWAY_LLM_RATE_LIMIT` requests per IP per minute (default 20), " +
           "   keyed on the **last** `X-Forwarded-For` entry so the first cannot be " +
           "   spoofed.\n" +
-          "2. `GATEWAY_DEVICE_DAILY_LIMIT` requests per device per UTC day " +
-          "   (default 20), keyed on a client-supplied header that falls back to the " +
-          "   caller's IP.\n" +
-          "3. `GATEWAY_MONTHLY_BUDGET_USD` (default 40) — the only control that " +
+          "3. `GATEWAY_DEVICE_DAILY_LIMIT` per install per UTC day (default 20) and " +
+          "   `GATEWAY_IP_DAILY_LIMIT` per address per UTC day (default 60), charged " +
+          "   together so extra installs behind one address buy no extra allowance.\n" +
+          "4. `GATEWAY_MONTHLY_BUDGET_USD` (default 40) — still the only control that " +
           "   bounds dollars rather than rate. Charged pessimistically at admission " +
           "   and reconciled when the request settles.\n\n" +
           "`max_tokens` accepts up to 4096, but free-tier callers are clamped down to " +
@@ -155,7 +176,7 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
           200: {
             description: "`{ content, model, provider, usage, raw_blocks }`.",
           },
-          401: BAD_SIGNATURE,
+          401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,
           429: RATE_LIMITED,
           500: INTERNAL_ERROR,
