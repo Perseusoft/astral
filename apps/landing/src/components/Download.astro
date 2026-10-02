@@ -36,8 +36,10 @@ import Download from "./Download.tsx";
       <Download client:load />
     </div>
 
-    <!-- Unsigned-binary disclaimer -->
-    <div class="reveal mt-14 rounded-2xl border border-[#FFB84D]/20 bg-gradient-to-br from-[#FFB84D]/[0.04] to-transparent p-6 sm:p-8">
+    <!-- Unsigned-binary disclaimer. The short version now lives inside the
+         Download island, right under the button; this is the long version for
+         the reader who wants to know what com.apple.quarantine actually is. -->
+    <div id="install-notes" class="reveal mt-14 scroll-mt-24 rounded-2xl border border-[#FFB84D]/20 bg-gradient-to-br from-[#FFB84D]/[0.04] to-transparent p-6 sm:p-8">
       <div class="flex items-start gap-4">
         <div class="flex-shrink-0 mt-0.5">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-[#FFB84D]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -62,7 +64,7 @@ import Download from "./Download.tsx";
     </div>
 
     <!-- Bypass instructions -->
-    <details class="reveal mt-4 group rounded-xl border border-white/[0.06] bg-white/[0.015] open:bg-white/[0.025] transition-colors">
+    <details id="install-notes-detail" class="reveal mt-4 group rounded-xl border border-white/[0.06] bg-white/[0.015] open:bg-white/[0.025] transition-colors">
       <summary class="flex items-center justify-between cursor-pointer px-6 py-4 list-none">
         <span class="text-sm font-medium text-gray-300 group-hover:text-white transition">
           How to bypass the OS warning
@@ -116,3 +118,22 @@ import Download from "./Download.tsx";
     </details>
   </div>
 </section>
+
+<script>
+  // The install note under the download button links here. Scrolling to the
+  // explanation is only half the answer — open the per-platform commands too,
+  // so the reader lands on an expanded block instead of a closed summary.
+  const detail = document.getElementById("install-notes-detail");
+  if (detail instanceof HTMLDetailsElement) {
+    const open = () => {
+      detail.open = true;
+    };
+    if (location.hash === "#install-notes") open();
+    window.addEventListener("hashchange", () => {
+      if (location.hash === "#install-notes") open();
+    });
+    document.querySelectorAll('a[href="#install-notes"]').forEach((a) => {
+      a.addEventListener("click", open);
+    });
+  }
+</script>
