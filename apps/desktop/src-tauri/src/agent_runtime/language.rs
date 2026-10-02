@@ -142,6 +142,37 @@ impl ReplyLanguage {
         }
     }
 
+    /// What the user is told when discovery reached no UADP service at all.
+    ///
+    /// Hardcoded rather than written by the model, and that is the point: the
+    /// model is reached over the same network that just failed. Before this
+    /// existed, an empty service catalog was classified as small talk, so a
+    /// question about the news came back as a friendly offer to find some —
+    /// composed with no data, from a process that had not reached a single
+    /// service and had stopped trying. The user concluded the product did not
+    /// work, which was a fair reading of the only evidence they were given.
+    ///
+    /// Deliberately calm and deliberately specific. This is a transient network
+    /// condition, so it names what failed (reaching the services, not
+    /// understanding the question), says the attempt will be repeated, and does
+    /// not ask the user to fix anything or imply they broke it.
+    #[must_use]
+    pub const fn services_unreachable_reply(self) -> &'static str {
+        match self {
+            Self::English => {
+                "I couldn't reach any of your data services just now, so I have nothing to \
+                 answer this with yet — the connection to them timed out rather than coming \
+                 back empty. Your question is fine; ask it again and I'll retry the connection."
+            }
+            Self::Spanish => {
+                "Ahora mismo no he podido conectar con ninguno de tus servicios de datos, así \
+                 que todavía no tengo con qué responder: la conexión se agotó, no es que no \
+                 hubiera resultados. Tu pregunta está bien; vuelve a enviarla y lo intento de \
+                 nuevo."
+            }
+        }
+    }
+
     /// Localised copy for the one hardcoded user-facing fallback in the web
     /// search path. Everything else the user reads comes from the model.
     #[must_use]
@@ -233,5 +264,31 @@ mod tests {
             assert!(lang.reply_instruction().contains("proper nouns"));
             assert!(!lang.web_search_empty_reply().is_empty());
         }
+    }
+
+    /// Every language can say that nothing was reachable, and says something
+    /// different from "I searched and found nothing".
+    ///
+    /// Those two were the same state for the user before this existed, and they
+    /// are not the same state: one means the services answered and had nothing,
+    /// the other means Astral never got to ask. A language that fell back to
+    /// English here, or reused the empty-results copy, would put the bug back.
+    #[test]
+    fn every_language_can_say_that_nothing_was_reachable() {
+        for lang in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let outage = lang.services_unreachable_reply();
+            assert!(!outage.is_empty(), "{} says nothing about an outage", lang.code());
+            assert_ne!(
+                outage,
+                lang.web_search_empty_reply(),
+                "an unreachable service is not the same as an empty result set"
+            );
+        }
+        // Not the same sentence in both languages — i.e. the Spanish arm was
+        // actually written, rather than left pointing at the English one.
+        assert_ne!(
+            ReplyLanguage::English.services_unreachable_reply(),
+            ReplyLanguage::Spanish.services_unreachable_reply()
+        );
     }
 }
