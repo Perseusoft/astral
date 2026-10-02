@@ -12,6 +12,7 @@ use tauri::Emitter;
 use crate::sentinel::SentinelClient;
 use llm_client::{LlmClient, LlmError, Provider};
 use uadp_client::{EndpointPath, LangTag, LanguageOutcome, Languages};
+use super::agent_error::AgentError;
 use super::language::ReplyLanguage;
 use super::MindError;
 
@@ -2179,20 +2180,28 @@ impl AstralMind {
     /// just failed, so asking it to explain the failure would either hang or
     /// come back as the same cheerful improvisation this exists to replace.
     ///
-    /// Goes out on `agent:error` as a bare string. Both halves are deliberate.
-    /// `agent:error` is the channel the chat surface, the input bar and the
-    /// canvas already listen on, and it is the one that ends a turn rather than
+    /// Goes out on `agent:error`, the channel the chat surface, the input bar and
+    /// the canvas already listen on, and the one that ends a turn rather than
     /// completing it — a reader who gets this must not be left thinking Astral
-    /// answered. A string is the shape `packages/astral-mind`'s bridge and the
-    /// chat panel already declare, so the sentence reaches the user with no
-    /// frontend change at all.
+    /// answered.
+    ///
+    /// It carries [`AgentError::services_unreachable`] rather than the bare
+    /// sentence it used to, because the sentence alone said nothing about how
+    /// loudly to say it and the frontend had to guess from how far the turn had
+    /// got. The guess happened to be right; the point is that it was a guess. See
+    /// [`super::agent_error`] for the shape and for what was checked on the
+    /// listeners that still expect a string.
+    ///
+    /// The payload is built outside this method, which is the only part a test can
+    /// reach: `app.emit` needs a `tauri::AppHandle`, so what is asserted is the
+    /// value handed to it.
     fn report_nothing_reachable(
         &self,
         language: ReplyLanguage,
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         tracing::warn!("[mind] no UADP service in the catalog — reporting the turn as unreachable");
-        let _ = app.emit("agent:error", language.services_unreachable_reply());
+        let _ = app.emit("agent:error", AgentError::services_unreachable(language));
         Ok(())
     }
 
@@ -4351,6 +4360,8 @@ mod discovery_tests {
     /// was consulted: the only path to the router runs past this check.
     #[tokio::test]
     async fn a_question_asked_while_nothing_is_reachable_is_not_mistaken_for_small_talk() {
+        use crate::agent_runtime::agent_error::AgentErrorSeverity;
+
         let (base_url, _hits, serving) = flaky_manifest_service(manifest_with_id("herald")).await;
         serving.store(false, std::sync::atomic::Ordering::SeqCst);
         let mind = a_mind_discovering(&[("herald", &base_url)]);
@@ -4362,12 +4373,31 @@ mod discovery_tests {
             "a data question during an outage must not be routed as conversation — got {route:?}"
         );
 
-        // And the turn still answers. Fixed copy rather than a model call, for
-        // the same reason the route never reaches the router: the model is at
-        // the far end of the network that just failed.
+        // And the turn still answers — in words, and in a stated voice. Fixed
+        // copy rather than a model call, for the same reason the route never
+        // reaches the router: the model is at the far end of the network that
+        // just failed. `report_nothing_reachable` needs a `tauri::AppHandle` and
+        // so cannot be called here, but the value it hands to `app.emit` is this
+        // one, and that is the part worth pinning: the sentence the user reads
+        // plus the `notice` that stops it being shouted.
         for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::services_unreachable(language);
+
+            assert_eq!(
+                payload.severity,
+                AgentErrorSeverity::Notice,
+                "{} must declare the outage a notice rather than leave the frontend \
+                 to infer it from how far the turn got",
+                language.code()
+            );
+            assert_eq!(
+                payload.message,
+                language.services_unreachable_reply(),
+                "{} must carry its own localised sentence",
+                language.code()
+            );
             assert!(
-                !language.services_unreachable_reply().is_empty(),
+                !payload.message.is_empty(),
                 "{} has nothing to say about an outage",
                 language.code()
             );
