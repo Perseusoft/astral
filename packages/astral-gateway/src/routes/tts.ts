@@ -10,6 +10,14 @@ import { synthesizeEdgeTTS, EDGE_VOICES, DEFAULT_VOICE } from "../llm/edge-tts.j
 import { validateSignature } from "../middleware/gateway-sig.js";
 import { chatRateLimit } from "../middleware/rate-limit.js";
 import { quotaGuard } from "../middleware/quota.js";
+import {
+  ANONYMOUS,
+  BAD_SIGNATURE,
+  QUOTA_EXHAUSTED,
+  RATE_LIMITED,
+  SIGNED,
+  TAG,
+} from "../openapi/document.js";
 
 const ttsBody = t.Object({
   text: t.String({ minLength: 1, maxLength: 8000 }),
@@ -27,10 +35,26 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
   .use(quotaGuard)
 
   // ─── List available neural voices ──────────────────────────────
-  .get("/tts/voices", () => ({
-    voices: Object.entries(EDGE_VOICES).map(([id, meta]) => ({ id, ...meta })),
-    default: DEFAULT_VOICE,
-  }))
+  .get(
+    "/tts/voices",
+    () => ({
+      voices: Object.entries(EDGE_VOICES).map(([id, meta]) => ({ id, ...meta })),
+      default: DEFAULT_VOICE,
+    }),
+    {
+      detail: {
+        tags: [TAG.tts],
+        summary: "List the available neural voices",
+        description:
+          "A static table plus the default voice id. Anonymous, exempt from the rate " +
+          "limiter and from quota — nothing is synthesised and no network call is made.",
+        ...ANONYMOUS,
+        responses: {
+          200: { description: "`{ voices: [{ id, … }], default }`." },
+        },
+      },
+    }
+  )
 
   // ─── Synthesize audio (MP3) ─────────────────────────────────────
   // Returns audio/mpeg bytes. Clients play via HTMLAudioElement with
@@ -63,5 +87,33 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
         return { error: e?.message ?? "TTS failed" };
       }
     },
-    { body: ttsBody }
+    {
+      body: ttsBody,
+      detail: {
+        tags: [TAG.tts],
+        summary: "Synthesise speech (MP3)",
+        description:
+          "Returns `audio/mpeg` bytes over the same WebSocket endpoint Edge's " +
+          "\"Read aloud\" uses. No provider key is involved and no LLM is called, so " +
+          "this contributes nothing to the month's dollar total — the admission " +
+          "reservation is refunded at settle.\n\n" +
+          "It still consumes the per-device daily allowance, because it spends the " +
+          "operator's bandwidth and Edge quota and is trivially scriptable.\n\n" +
+          "Signed in the same friction-only, conditional sense as the other " +
+          "cost-bearing POSTs.",
+        ...SIGNED,
+        responses: {
+          200: {
+            description:
+              "MP3 bytes. `X-TTS-Engine` and `X-TTS-Voice` name what produced them; " +
+              "`Cache-Control: no-store`.",
+            content: { "audio/mpeg": {} },
+          },
+          401: BAD_SIGNATURE,
+          402: QUOTA_EXHAUSTED,
+          429: RATE_LIMITED,
+          502: { description: "Edge TTS failed. `{ error }`." },
+        },
+      },
+    }
   );

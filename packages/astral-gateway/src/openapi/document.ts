@@ -1,0 +1,303 @@
+/**
+ * The parts of the OpenAPI document that cannot be derived from the code.
+ *
+ * Everything about the SHAPE of a request — fields, types, lengths, which are
+ * required — is generated from the `t.Object(...)` schema already attached to
+ * each route, so it cannot drift from what the server validates. This file
+ * holds only what no schema can state: who this gateway is, which security
+ * mechanisms exist, and what each one is actually worth.
+ *
+ * The per-route prose lives next to each route in `src/routes/*.ts`, in its
+ * `detail` block, for the same reason: a description sitting beside the handler
+ * it describes stands a chance of being updated with it.
+ *
+ * ── Why the security schemes are described the way they are ───────────────
+ *
+ * The gateway's auth posture is NOT uniform, and pretending otherwise is the
+ * one failure mode that would make this reference worse than no reference: an
+ * operator reading their own docs and concluding a route is protected when it
+ * is not. So:
+ *
+ *   - `userJwt` is real authentication, and it is OPTIONAL on every route that
+ *     accepts it. A request without it is served anonymously.
+ *   - `gatewaySignature` is NOT authentication. It is an HMAC over a timestamp
+ *     with a secret that ships inside every distributed Tauri binary, so
+ *     anyone holding the client holds the key. It raises the cost of writing a
+ *     bot; it does not establish who is calling. It is also a no-op whenever
+ *     `GATEWAY_API_KEY` is unset, which is the state of the deployed gateway.
+ *   - `deviceId` is a client-supplied identifier used for quota accounting. It
+ *     is forgeable by construction and nothing trusts it beyond counting.
+ *
+ * Each operation therefore declares `security` the OpenAPI way round: a `{}`
+ * entry in the list means "no credentials is an accepted alternative", and an
+ * empty list means "there is nothing to send". Both are statements of fact,
+ * machine-readable, and they come from the same place as the prose.
+ */
+
+import type { OpenAPIV3 } from "openapi-types";
+import { config } from "../config.js";
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Tags — one per functional surface, in the order a reader should meet them
+ * ──────────────────────────────────────────────────────────────────────── */
+
+export const TAG = {
+  health: "health",
+  chat: "chat",
+  llm: "llm",
+  agent: "agent",
+  language: "language",
+  tts: "tts",
+  quota: "quota",
+  marks: "marks",
+} as const;
+
+const tags: OpenAPIV3.TagObject[] = [
+  {
+    name: TAG.health,
+    description: "Liveness. Never rate limited, never metered, no credentials.",
+  },
+  {
+    name: TAG.chat,
+    description:
+      "The agentic loop. A JWT is accepted but never required; without one the " +
+      "caller is served on the operator's free tier and counts against it.",
+  },
+  {
+    name: TAG.llm,
+    description:
+      "Direct LLM proxy over the operator's own provider keys. **Anonymous.** " +
+      "The only controls are a per-IP rate limit, a per-device daily allowance " +
+      "and the global monthly spend ceiling — there is no credential that " +
+      "identifies the caller.",
+  },
+  {
+    name: TAG.agent,
+    description:
+      "Synthesis and extraction over content the caller supplies. Two of these " +
+      "spend the gateway's network position (they fetch a URL the caller names) " +
+      "rather than its tokens.",
+  },
+  {
+    name: TAG.language,
+    description: "Content-language negotiation and the consent half of translation (§19).",
+  },
+  { name: TAG.tts, description: "Text-to-speech over Microsoft Edge neural voices." },
+  {
+    name: TAG.quota,
+    description:
+      "Where the operator and the client stand against the monthly budget. " +
+      "Deliberately readable after the budget is spent.",
+  },
+  {
+    name: TAG.marks,
+    description: "Brand-mark proxy (§20.3): one route resolves a mark, one serves it.",
+  },
+];
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Security schemes
+ * ──────────────────────────────────────────────────────────────────────── */
+
+const securitySchemes: Record<string, OpenAPIV3.SecuritySchemeObject> = {
+  userJwt: {
+    type: "http",
+    scheme: "bearer",
+    bearerFormat: "JWT",
+    description:
+      "HS256 JWT issued by `astral-sentinel`, verified against the shared " +
+      "`JWT_SECRET`. **Optional on every route that lists it** — an absent or " +
+      "invalid token is not an error, it downgrades the request to anonymous " +
+      "(`middleware/auth.ts` returns `{ authenticated: false }` rather than " +
+      "rejecting). Presenting a valid one raises the per-minute rate limit and " +
+      "takes the request off the free-tier daily allowance; it does not take it " +
+      "off the monthly spend ceiling.",
+  },
+  gatewaySignature: {
+    type: "apiKey",
+    in: "header",
+    name: "X-Gateway-Sig",
+    description:
+      "`<unix_ms>.<hmac_sha256_hex(GATEWAY_API_KEY, unix_ms)>`, valid for 30 " +
+      "seconds.\n\n" +
+      "**This is not authentication.** The signing secret ships inside every " +
+      "distributed Tauri binary, so possession of the client is possession of " +
+      "the key, and the header says nothing about who is calling. Treat it as " +
+      "friction that makes a naive bot do some work.\n\n" +
+      "It is also conditional: `validateSignature` returns immediately when " +
+      "`GATEWAY_API_KEY` is unset, so on a gateway without that variable the " +
+      "routes below accept requests with no header at all.",
+  },
+  deviceId: {
+    type: "apiKey",
+    in: "header",
+    name: "X-Astral-Device-Id",
+    description:
+      "UUID v4 identifying the calling device, used only to count its daily " +
+      "free-tier allowance. Client-supplied and therefore forgeable; omitting " +
+      "or rotating it falls back to an IP-derived key, so it is not a route to " +
+      "unlimited free use. Not a credential and never treated as one.",
+  },
+};
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Reusable `detail` fragments — the auth posture, stated once each
+ * ──────────────────────────────────────────────────────────────────────── */
+
+/** No credential exists for this route. Anyone who can reach it can call it. */
+export const ANONYMOUS = {
+  security: [] as OpenAPIV3.SecurityRequirementObject[],
+} as const;
+
+/** A JWT is accepted; without one the request is served anonymously. */
+export const OPTIONAL_JWT = {
+  security: [{}, { userJwt: [] }, { userJwt: [], deviceId: [] }] as OpenAPIV3.SecurityRequirementObject[],
+} as const;
+
+/**
+ * Carries the HMAC header — which is friction, not authentication, and is a
+ * no-op when the operator set no `GATEWAY_API_KEY`. The leading `{}` says so.
+ */
+export const SIGNED = {
+  security: [{}, { gatewaySignature: [] }] as OpenAPIV3.SecurityRequirementObject[],
+} as const;
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Reusable responses — the shapes that are genuinely fixed contracts
+ * ──────────────────────────────────────────────────────────────────────── */
+
+/**
+ * 402 from `middleware/quota.ts`. This body is a contract the desktop client
+ * parses, which is why it is written out rather than left as prose.
+ */
+export const QUOTA_EXHAUSTED: OpenAPIV3.ResponseObject = {
+  description:
+    "Free-tier allowance is gone — either the month's global budget or this " +
+    "device's daily count. 402 rather than 429 so a client can tell " +
+    "\"you are out\" from \"you are too fast\".",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["error", "scope", "message", "byok_hint"],
+        properties: {
+          error: { type: "string", enum: ["quota_exhausted"] },
+          scope: { type: "string", enum: ["global", "device"] },
+          message: { type: "string" },
+          byok_hint: { type: "boolean", enum: [true] },
+        },
+      },
+    },
+  },
+};
+
+/** 429 from `middleware/rate-limit.ts` (chat surface) or the `/v1/llm` limiter. */
+export const RATE_LIMITED: OpenAPIV3.ResponseObject = {
+  description:
+    "Per-minute ceiling exceeded. The chat surface answers with the body below " +
+    "and `X-RateLimit-*` headers; `/v1/llm` answers with the generic " +
+    "`{ error }` shape from the root error handler.",
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        properties: {
+          error: { type: "string" },
+          message: { type: "string" },
+          retry_after: { type: "integer", description: "Seconds until the window resets." },
+        },
+      },
+    },
+  },
+};
+
+/** 401 from `validateSignature`, reachable only when `GATEWAY_API_KEY` is set. */
+export const BAD_SIGNATURE: OpenAPIV3.ResponseObject = {
+  description:
+    "`X-Gateway-Sig` missing, malformed, older than 30s, or not matching. " +
+    "Unreachable on a gateway with no `GATEWAY_API_KEY`.",
+  content: {
+    "application/json": {
+      schema: { type: "object", properties: { error: { type: "string" } } },
+    },
+  },
+};
+
+/** The root `onError` shape, which every unhandled failure collapses to. */
+export const INTERNAL_ERROR: OpenAPIV3.ResponseObject = {
+  description: "Unhandled failure. The root error handler returns `{ error: message }`.",
+  content: {
+    "application/json": {
+      schema: { type: "object", properties: { error: { type: "string" } } },
+    },
+  },
+};
+
+/**
+ * Server-sent events. No schema: the body is a token stream, and the event
+ * framing is whatever the provider adapter emits.
+ */
+export function sseResponse(description: string): OpenAPIV3.ResponseObject {
+  return { description, content: { "text/event-stream": {} } };
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+ * The document
+ * ──────────────────────────────────────────────────────────────────────── */
+
+const DESCRIPTION = `
+Internal HTTP reference for **astral-gateway** — the agent runtime and LLM
+proxy the Astral desktop client talks to.
+
+This page is generated from the Elysia route definitions, so every request
+shape below is the shape the server validates. Where a route accepts an
+unconstrained value you will see an empty schema: that is the truth about the
+route, not a gap in the document.
+
+## Read the auth posture per route, not once
+
+There is no single answer. Three mechanisms appear, and only one of them is
+authentication:
+
+| Mechanism | What it is | Where |
+|---|---|---|
+| \`Authorization: Bearer <jwt>\` | Real auth, and **optional** — no token means anonymous, not rejected | the \`/v1/chat\` surface |
+| \`X-Gateway-Sig\` | HMAC friction, **not auth** — the secret ships in the client binary, and the check is skipped entirely when \`GATEWAY_API_KEY\` is unset | the cost- and fetch-bearing POSTs |
+| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\`, \`/v1/llm\`, \`/v1/agent/chart-modify\`, the listing GETs, \`GET /v1/mark/{key}\` |
+
+## What actually limits spend
+
+Not credentials. \`POST /v1/llm\` and \`POST /v1/agent/chart-modify\` reach a
+paid provider on the operator's key with no credential of any kind. What stands
+between them and the bill is:
+
+1. a per-IP request limit per minute (\`GATEWAY_LLM_RATE_LIMIT\`, default 20),
+2. a per-device daily allowance (\`GATEWAY_DEVICE_DAILY_LIMIT\`, default 20),
+   keyed on a forgeable header that falls back to the caller's IP,
+3. a hard monthly dollar ceiling (\`GATEWAY_MONTHLY_BUDGET_USD\`, default 40),
+   charged pessimistically at admission and reconciled at settle.
+
+Item 3 is the only one that bounds money. Items 1 and 2 bound rate.
+
+## Why this page is off by default
+
+Because of the paragraph above. A published description of an anonymous proxy
+over a paid key is an invitation, so the reference is served only when
+\`GATEWAY_OPENAPI=1\`, and in production only when
+\`GATEWAY_OPENAPI_TOKEN\` is also set — enabling it there without a token is a
+boot failure, not a warning.
+`.trim();
+
+export const openapiDocumentation = {
+  info: {
+    title: "astral-gateway",
+    version: config.version,
+    description: DESCRIPTION,
+  },
+  servers: [
+    ...(config.publicUrl ? [{ url: config.publicUrl, description: "This deployment" }] : []),
+    { url: `http://localhost:${config.port}`, description: "Local dev" },
+  ],
+  tags,
+  components: { securitySchemes },
+} satisfies Partial<OpenAPIV3.Document>;

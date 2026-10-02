@@ -160,6 +160,16 @@ if (providerChain.length === 0 && process.env.NODE_ENV === "production") {
 export const config = {
   port,
 
+  /**
+   * The version this gateway reports for itself.
+   *
+   * One constant because three places quote it — `/health`, the boot banner and
+   * the OpenAPI document's `info.version` — and they were already disagreeing
+   * with package.json. A reference that states a version the running server
+   * does not is a small lie that costs a long debugging session.
+   */
+  version: "0.1.0",
+
   /** LLM provider chain (Gemini → NVIDIA → …). Evaluated in order with fallback. */
   providers: providerChain,
 
