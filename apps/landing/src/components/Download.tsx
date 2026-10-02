@@ -1,4 +1,4 @@
-import { createSignal, createMemo, onMount, Show, For } from "solid-js";
+import { createSignal, createMemo, onCleanup, onMount, Show, For } from "solid-js";
 
 const FALLBACK_VERSION = "v0.1.0-alpha.1";
 const MANIFEST_URL = "https://downloads.perseusoft.tech/astral-releases/latest.json";
@@ -27,6 +27,71 @@ const PLATFORMS: Platform[] = [
   { key: "linux_appimage",label: "Linux · AppImage",      ext: "APPIMAGE", fileSuffix: "linux.AppImage" },
   { key: "linux_deb",     label: "Linux · Debian/Ubuntu", ext: "DEB",      fileSuffix: "linux.deb" },
 ];
+
+/**
+ * What the OS does the first time you open each build, and the exact command
+ * that gets past it. Same data UADP already carries per download object
+ * (`ext.astral.install_hint` in public/uadp/v1/downloads.json): the agentic
+ * surface shows the hint on the download card, so the HTML page shows it on
+ * the download button instead of only in a block below the fold.
+ *
+ * Commands are verbatim — never paraphrase them. The two macOS remedies are
+ * NOT interchangeable: `xattr -d ...dmg` is the preventive one for someone
+ * who has just downloaded and not opened anything yet (the step a reader of
+ * this note is actually at), `sudo xattr -cr /Applications/Astral.app` is the
+ * repair for someone already stuck on "cannot be verified".
+ */
+interface InstallNote {
+  /** What the OS will do, stated plainly. */
+  headline: string;
+  /** Label above the command, naming when to run it. */
+  commandLabel?: string;
+  /** Exact command, copyable. */
+  command?: string;
+  /** Click path, for platforms where the fix is not a command. */
+  clickPath?: string;
+  /** The other remedy, for the reader who is one step further along. */
+  secondary?: { text: string; command: string };
+}
+
+// Both Macs get the same note: Gatekeeper does not care about the arch.
+const MACOS_NOTE: InstallNote = {
+  headline:
+    "macOS flags every download with com.apple.quarantine, so Gatekeeper will refuse the first open. The build is unsigned, not broken.",
+  commandLabel: "Run this before you open the .dmg",
+  command: "xattr -d com.apple.quarantine ~/Downloads/Astral_*.dmg",
+  secondary: {
+    text: "Already moved it to Applications?",
+    command: "sudo xattr -cr /Applications/Astral.app",
+  },
+};
+
+const INSTALL_NOTES: Record<Os, InstallNote> = {
+  macos_arm: MACOS_NOTE,
+  macos_intel: MACOS_NOTE,
+  windows: {
+    headline:
+      "SmartScreen will say \u201cWindows protected your PC\u201d. The installer carries no Microsoft signature, so Windows has nothing to check it against.",
+    commandLabel: "On that dialog",
+    clickPath: "More info \u2192 Run anyway",
+  },
+  linux_appimage: {
+    headline: "No OS warning on Linux. The AppImage only needs its executable bit.",
+    commandLabel: "After downloading",
+    command: "chmod +x Astral_*.AppImage && ./Astral_*.AppImage",
+  },
+  linux_deb: {
+    headline: "No OS warning on Linux. Install the package with dpkg.",
+    commandLabel: "After downloading",
+    command: "sudo dpkg -i Astral_*.deb",
+  },
+  // Detection failed, so there is no primary button and every platform is a
+  // chip below this note. Point at one and the note becomes that platform's.
+  unknown: {
+    headline:
+      "Pre-alpha builds ship unsigned: macOS Gatekeeper and Windows SmartScreen will warn you the first time you open Astral. Pick a platform below and this note shows the exact command for it.",
+  },
+};
 
 function fallbackManifest(): Manifest {
   const v = FALLBACK_VERSION;
@@ -81,10 +146,93 @@ async function refineMacArchitecture(current: Os): Promise<Os> {
   return current;
 }
 
+/**
+ * The whole point of this note is a command somebody has to run, so it must be
+ * one tap away from the clipboard. `navigator.clipboard` is unavailable on
+ * insecure origins and in old Safari; the textarea path keeps those working.
+ */
+function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  return new Promise((resolve, reject) => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      resolve();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function CommandLine(props: { command: string; compact?: boolean }) {
+  const [copied, setCopied] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const copy = () => {
+    copyText(props.command)
+      .then(() => {
+        setCopied(true);
+        clearTimeout(timer);
+        timer = setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {
+        // Clipboard denied — the command is on screen and selectable anyway.
+      });
+  };
+
+  onCleanup(() => clearTimeout(timer));
+
+  return (
+    <div
+      class="flex items-stretch gap-2 rounded-lg border border-white/[0.07] bg-[#0a0a14]/80"
+      classList={{ "mt-1.5": props.compact, "mt-2": !props.compact }}
+    >
+      <code
+        class="flex-1 min-w-0 overflow-x-auto px-3 py-2 font-mono text-[#00C9DB] break-words whitespace-pre-wrap sm:whitespace-pre sm:break-normal [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        classList={{ "text-[11px]": props.compact, "text-xs": !props.compact }}
+      >
+        {props.command}
+      </code>
+      <button
+        type="button"
+        onClick={copy}
+        class="flex flex-shrink-0 items-center gap-1.5 rounded-r-lg border-l border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
+        aria-label={copied() ? "Command copied" : `Copy command: ${props.command}`}
+      >
+        <Show
+          when={copied()}
+          fallback={
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          }
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#00C9DB]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        </Show>
+        <span class="hidden sm:inline">{copied() ? "Copied" : "Copy"}</span>
+      </button>
+    </div>
+  );
+}
+
 export default function Download() {
   const [manifest, setManifest] = createSignal<Manifest>(fallbackManifest());
   const [os, setOs] = createSignal<Os>("unknown");
   const [fetched, setFetched] = createSignal(false);
+  // Which platform the install note is talking about. Defaults to the detected
+  // one; pointing at or tabbing to another platform swaps the note to it, so
+  // nobody has to say what their OS is twice.
+  const [previewed, setPreviewed] = createSignal<Os | null>(null);
 
   onMount(() => {
     const initial = detectOsSync();
@@ -115,6 +263,12 @@ export default function Download() {
     return PLATFORMS.filter((x) => x !== p);
   });
 
+  const noteOs = createMemo<Os>(() => previewed() ?? os());
+  const note = createMemo<InstallNote>(() => INSTALL_NOTES[noteOs()]);
+  const noteLabel = createMemo<string>(
+    () => PLATFORMS.find((p) => p.key === noteOs())?.label ?? "every platform",
+  );
+
   const urlFor = (p: Platform): string => {
     const m = manifest();
     const file = m.assets[p.key] ?? `Astral_${m.version}_${p.fileSuffix}`;
@@ -140,6 +294,8 @@ export default function Download() {
             href={urlFor(p())}
             class="group inline-flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-10 py-5 text-lg font-bold text-[#0a0a14] shadow-2xl shadow-[#FF7A3D]/40 transition-all duration-300 hover:shadow-[#FF7A3D]/60 hover:scale-[1.03] hover:-translate-y-0.5"
             download=""
+            onPointerEnter={() => setPreviewed(null)}
+            onFocusIn={() => setPreviewed(null)}
           >
             <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -157,14 +313,79 @@ export default function Download() {
         <p class="text-sm text-gray-400">Pick your platform:</p>
       </Show>
 
+      {/* First-open note. Lives between the big button and the platform chips
+          on purpose: the thing it warns about happens one click from here, and
+          it used to sit 56px below that click. */}
+      {/* The min-height is the tallest note (macOS, which carries two
+          commands). Without it, pointing at a chip would resize this box and
+          slide the chips out from under the cursor. Desktop only: there is no
+          hover on touch, so narrow viewports reserve nothing. */}
+      <div class="w-full max-w-xl sm:min-h-[272px]">
+        <div
+          class="rounded-xl border border-[#FFB84D]/15 bg-[#FFB84D]/[0.025] px-4 py-3.5 sm:px-5 sm:py-4"
+          aria-live="polite"
+        >
+          <div class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#FFB84D]/90">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <span>First open on {noteLabel()}</span>
+          </div>
+
+          <p class="mt-2 text-[13px] leading-relaxed text-gray-400">{note().headline}</p>
+
+          <Show when={note().commandLabel}>
+            {(label) => (
+              <p class="mt-3 text-[11px] font-medium uppercase tracking-wider text-gray-500">
+                {label()}
+              </p>
+            )}
+          </Show>
+          <Show when={note().command}>{(cmd) => <CommandLine command={cmd()} />}</Show>
+          <Show when={note().clickPath}>
+            {(path) => (
+              <p class="mt-2 rounded-lg border border-white/[0.07] bg-[#0a0a14]/80 px-3 py-2 text-xs font-medium text-gray-200">
+                {path()}
+              </p>
+            )}
+          </Show>
+
+          <Show when={note().secondary}>
+            {(sec) => (
+              <div class="mt-3">
+                <p class="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+                  {sec().text}
+                </p>
+                <CommandLine command={sec().command} compact />
+              </div>
+            )}
+          </Show>
+
+          <a
+            href="#install-notes"
+            class="mt-3 inline-block text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition-colors hover:text-[#FFB84D]"
+          >
+            Why it is unsigned, and the notes for every platform&nbsp;&darr;
+          </a>
+        </div>
+      </div>
+
       {/* Other platforms */}
-      <div class="flex flex-wrap items-center justify-center gap-3">
+      <div
+        class="flex flex-wrap items-center justify-center gap-3"
+        onPointerLeave={() => setPreviewed(null)}
+        onFocusOut={() => setPreviewed(null)}
+      >
         <For each={others()}>
           {(p) => (
             <a
               href={urlFor(p)}
               class="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-5 py-2.5 text-sm font-medium text-gray-300 transition-all duration-200 hover:border-[#00C9DB]/35 hover:bg-[#00C9DB]/[0.06] hover:text-[#00C9DB]"
               download=""
+              onPointerEnter={() => setPreviewed(p.key)}
+              onFocusIn={() => setPreviewed(p.key)}
             >
               <span>{p.label}</span>
               <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-gray-500">.{p.ext}</span>
