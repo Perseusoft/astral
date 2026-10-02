@@ -651,6 +651,92 @@ enum TurnRoute {
     },
 }
 
+/// What a web-mode turn got back, once the gateway had run the search.
+///
+/// Built from `POST /v1/chat`'s answer (`agent/agent.ts`'s `AgentResponse`) and
+/// nothing else. The two fields that matter are separate on purpose: `results`
+/// is what was found and `text` is what was said about it, and the whole bug this
+/// type exists to end was the second arriving without the first.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct WebAnswer {
+    /// The model's prose. May be empty — the panels are the answer, the prose is
+    /// the gloss on it.
+    text: String,
+    /// The `uadp:web_result` objects the gateway's DuckDuckGo executor produced,
+    /// passed through as they arrived rather than rebuilt here.
+    results: Vec<serde_json::Value>,
+    /// Whether a web search actually ran this turn. `false` with an empty
+    /// `results` means the model answered without searching; `true` with an empty
+    /// `results` means it searched and the web had nothing. Those are different
+    /// things to tell a user.
+    searched: bool,
+    /// The queries the gateway searched for, as it reported them.
+    queries: Vec<String>,
+    /// Tokens, model and provider, as the gateway accounted for them.
+    usage: Option<serde_json::Value>,
+}
+
+impl WebAnswer {
+    /// The words the user reads for this answer.
+    ///
+    /// Three outcomes, and the point of the type is that they cannot be confused:
+    /// the model's own prose when it wrote some; "I searched and found nothing"
+    /// when a search ran and the web was empty; and the gateway's "replied without
+    /// any text" when it neither searched nor spoke — which is not an empty result
+    /// set and must not borrow that sentence.
+    ///
+    /// A fourth outcome, "the search could not be run", never reaches here: it is
+    /// a [`WebSearchFailure`] and goes out on `agent:error` instead, because there
+    /// is no answer to word.
+    fn reply(self, language: ReplyLanguage) -> String {
+        if !self.text.is_empty() {
+            return self.text;
+        }
+        if self.searched {
+            return language.web_search_empty_reply().to_string();
+        }
+        AstralMind::GATEWAY_EMPTY_MSG.to_string()
+    }
+}
+
+/// Why a web-mode turn never got to search.
+///
+/// Every variant means the same thing to the reply — nothing was searched, so
+/// there is nothing to synthesise and the model must not be asked to try — and a
+/// different thing to the user, which is why the sentence differs per variant
+/// while the [`AgentErrorKind`] does not.
+///
+/// [`AgentErrorKind`]: super::agent_error::AgentErrorKind
+#[derive(Debug, PartialEq, Eq)]
+enum WebSearchFailure {
+    /// The gateway did not answer, answered with a status that is not a result,
+    /// or answered with a body that is not the contract. Transient; retrying is
+    /// the remedy.
+    Unreachable,
+    /// 402 — the free allowance for operator-funded calls is spent. Waiting does
+    /// not help; the gateway's own sentence says what does.
+    QuotaExhausted(String),
+    /// 429 — too many requests, briefly. Waiting is exactly what helps.
+    RateLimited,
+}
+
+impl WebSearchFailure {
+    /// The words the user reads, in their language where the copy is localised.
+    ///
+    /// Quota and rate-limit wording is English-only here because it is the
+    /// gateway's own, shared with every other path that can hit those two
+    /// statuses; only the condition this module introduced is translated.
+    fn message(self, language: ReplyLanguage) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Unreachable => {
+                std::borrow::Cow::Borrowed(language.web_search_unavailable_reply())
+            }
+            Self::QuotaExhausted(sentence) => std::borrow::Cow::Owned(sentence),
+            Self::RateLimited => std::borrow::Cow::Borrowed(AstralMind::RATE_LIMITED_MSG),
+        }
+    }
+}
+
 pub struct AstralMind {
     #[allow(dead_code)]
     config: MindConfig,
@@ -1546,7 +1632,6 @@ impl AstralMind {
             super::llm::models::DEFAULT_MODEL,
             "You route user requests to UADP services. Reply with ONLY valid JSON.",
             &prompt,
-            None,
             Some(0.1),
         ).await;
 
@@ -2540,7 +2625,7 @@ impl AstralMind {
 
         // Call LLM with usage tracking
         let persona = self.build_persona(language).await;
-        let (llm_response, usage) = self.call_byok_openrouter(&persona, &summary_prompt, None).await;
+        let (llm_response, usage) = self.call_byok_openrouter(&persona, &summary_prompt).await;
 
         let uadp_elapsed_ms = uadp_start.elapsed().as_millis();
         let services_called: Vec<&str> = services.iter().map(|s| s.id.as_str()).collect();
@@ -2650,7 +2735,7 @@ impl AstralMind {
     /// the user's reply language must not reach it.
     async fn call_llm_with_persona(&self, prompt: &str) -> String {
         let persona = self.build_persona(ReplyLanguage::English).await;
-        let (text, _usage) = self.call_byok_openrouter(&persona, prompt, None).await;
+        let (text, _usage) = self.call_byok_openrouter(&persona, prompt).await;
         text
     }
 
@@ -2662,12 +2747,12 @@ impl AstralMind {
     /// Astral gateway's free metered tier (see `call_astral_gateway`).
     ///
     /// Returns (response_text, usage_json).
-    async fn call_byok_openrouter(&self, system: &str, user_msg: &str, tools: Option<serde_json::Value>) -> (String, Option<serde_json::Value>) {
+    async fn call_byok_openrouter(&self, system: &str, user_msg: &str) -> (String, Option<serde_json::Value>) {
         let model = self.model_override.read().await.clone()
             .unwrap_or_else(|| super::llm::models::DEFAULT_MODEL.to_string());
         // No temperature override — let the conversational model's default
         // sampling apply, so replies don't feel robotic/repetitive.
-        self.call_openrouter(&model, system, user_msg, tools, None).await
+        self.call_openrouter(&model, system, user_msg, None).await
     }
 
     /// Call OpenRouter with an explicit model — used for routing/classification
@@ -2675,11 +2760,19 @@ impl AstralMind {
     /// model the user picked (which may be a weaker or "-latest" alias model).
     /// `temperature`: pass a low value (e.g. 0.1) for classification/routing
     /// calls that need consistent, repeatable output; `None` for conversational replies.
-    async fn call_openrouter(&self, model: &str, system: &str, user_msg: &str, tools: Option<serde_json::Value>, temperature: Option<f32>) -> (String, Option<serde_json::Value>) {
-        // Kept before `tools` is moved into the body so the free-tier fallback
-        // can forward the exact same tool definitions to the gateway.
-        let tools_for_fallback = tools.clone();
-
+    ///
+    /// **No tool declarations travel through here, and there is no parameter for
+    /// one.** This is a text-in/text-out call: it reads `choices[0].message.content`
+    /// and nothing else, so a `tool_calls` answer would be silently dropped —
+    /// there is no tool-execution path anywhere in this crate to run one. A `tools`
+    /// argument used to exist and web mode was its only caller; what it carried was
+    /// Anthropic's `web_search_20250305`, which no provider in the gateway's chain
+    /// implements, so the model answered the question from memory and the user was
+    /// told about panels that did not exist. An argument that can only ever produce
+    /// silence is how that happened, so it is gone. Tool loops belong on the
+    /// gateway, which both declares and executes them — see
+    /// [`Self::WEB_SEARCH_PATH`].
+    async fn call_openrouter(&self, model: &str, system: &str, user_msg: &str, temperature: Option<f32>) -> (String, Option<serde_json::Value>) {
         let mut body = serde_json::json!({
             "model": model,
             "messages": [
@@ -2694,10 +2787,6 @@ impl AstralMind {
 
         if let Some(temp) = temperature {
             body["temperature"] = serde_json::json!(temp);
-        }
-
-        if let Some(t) = tools {
-            body["tools"] = t;
         }
 
         tracing::info!("[mind] → openrouter ({}): {}...", model, &user_msg[..user_msg.len().min(80)]);
@@ -2768,7 +2857,7 @@ impl AstralMind {
                     ),
                 }
                 let (text, usage) = self
-                    .call_astral_gateway(system, user_msg, tools_for_fallback, temperature)
+                    .call_astral_gateway(system, user_msg, temperature)
                     .await;
                 (text, Self::note_byok_fallback(usage, &e))
             }
@@ -2834,13 +2923,20 @@ impl AstralMind {
     /// `model` is deliberately omitted: the user has no key, so the gateway
     /// picks from its own provider chain.
     ///
+    /// `tools` likewise: `llmBody` accepts them, but this route executes nothing
+    /// — it forwards the declaration to one provider and returns the text, so the
+    /// caller would have to run the tool and no caller here can. Web mode used to
+    /// send one anyway, and because the shape it sent was Anthropic's rather than
+    /// OpenAI's, the gateway's own tool conversion threw on it and answered 503 —
+    /// a search that could not even be attempted. The route that runs tools is
+    /// `/v1/chat`; see [`Self::WEB_SEARCH_PATH`].
+    ///
     /// Returns (response_text, usage_json) exactly like the BYOK path, and
     /// never returns an empty string.
     async fn call_astral_gateway(
         &self,
         system: &str,
         user_msg: &str,
-        tools: Option<serde_json::Value>,
         temperature: Option<f32>,
     ) -> (String, Option<serde_json::Value>) {
         let url = format!("{}/v1/llm", Self::gateway_base_url());
@@ -2852,10 +2948,6 @@ impl AstralMind {
 
         if let Some(temp) = temperature {
             body["temperature"] = serde_json::json!(temp);
-        }
-
-        if let Some(t) = tools {
-            body["tools"] = t;
         }
 
         // `chars().take()` rather than byte slicing: a user message can end
@@ -3248,7 +3340,7 @@ impl AstralMind {
             Self::persona_base(language), registry_summary
         );
 
-        let (response, usage) = self.call_byok_openrouter(&system, content, None).await;
+        let (response, usage) = self.call_byok_openrouter(&system, content).await;
 
         self.emit_response_with_usage(&response, usage, app);
         Ok(())
@@ -3296,7 +3388,6 @@ impl AstralMind {
             super::llm::models::DEFAULT_MODEL,
             "You extract search queries. Reply with ONLY the keywords, nothing else.",
             &prompt,
-            None,
             Some(0.1),
         ).await;
         let cleaned = result.trim().trim_matches('"').trim_matches('`').to_string();
@@ -3341,17 +3432,261 @@ impl AstralMind {
             Self::persona_base(language), registry_summary, history_block
         );
 
-        let (response, usage) = self.call_byok_openrouter(&system, content, None).await;
+        let (response, usage) = self.call_byok_openrouter(&system, content).await;
 
         self.emit_response_with_usage(&response, usage, app);
         Ok(())
     }
 
-    // ── Web search (gateway web_search tool) ─────────────────────────────
+    // ── Web search (the gateway's own `web_search` tool) ──────────────────
 
-    /// Process a web search query using the gateway's web_search tool.
-    /// All LLM calls go through the gateway — no direct Anthropic key needed on the client.
-    /// We track every token to compare against UADP's structured JSON approach.
+    /// Where the gateway runs the web-search tool loop: `POST /v1/chat` with
+    /// `mode: "web"`.
+    ///
+    /// **Not `/v1/llm`.** That route is a raw completion proxy: it forwards
+    /// whatever `tools` it is handed to one provider and hands the text back, so
+    /// whoever called it owns executing any tool the model asks for. Nobody did.
+    /// Web mode declared a tool of `type: "web_search_20250305"` — Anthropic's
+    /// *server-side* search — and the deployed chain is OpenRouter serving
+    /// `meta-llama/llama-3.3-70b-instruct`, which has no such thing. So the tool
+    /// was never callable, the model answered from its own memory wearing the
+    /// Astral persona, and a user who asked for videos about a MacBook Pro was
+    /// sent to "your YouTube panel" and "your Vimeo panel": panels that did not
+    /// exist, describing a search that never happened.
+    ///
+    /// `/v1/chat` is the route that owns the loop (`packages/astral-gateway/src/
+    /// agent/agent.ts`). It declares `web_search` as a plain function tool,
+    /// executes the call itself against DuckDuckGo (`agent/web-executor.ts`) and
+    /// returns the results next to the prose. Nothing in that depends on which
+    /// provider is configured — a function tool is the one shape every provider in
+    /// the chain understands, and the route forces `tool_choice: "required"` on the
+    /// first iteration when the message carries a data intent, so a chatty model
+    /// cannot narrate a search instead of running one.
+    const WEB_SEARCH_PATH: &'static str = "/v1/chat";
+
+    /// The envelope `agent/web-executor.ts` puts its results in. Items inside are
+    /// `uadp:web_result`; this is the type of the result set itself, and finding it
+    /// in the answer is how this side knows a search actually ran.
+    const WEB_SEARCH_RESULT_TYPE: &'static str = "uadp:web_search";
+
+    /// The service id the gateway files a web search under, in the same
+    /// `data: ServiceResult[]` array a UADP turn uses.
+    const WEB_SEARCH_SERVICE_ID: &'static str = "web";
+
+    /// Longest user message the chat route accepts (`chatBody`'s `maxLength` in
+    /// `routes/chat.ts`).
+    ///
+    /// Clamped here rather than discovered as a 400, because a 400 would reach the
+    /// user as "nothing was searched" when the truth is that too much was sent.
+    const WEB_SEARCH_MAX_INPUT_CHARS: usize = 16_000;
+
+    /// The request body, exactly as the gateway's `chatBody` schema declares it:
+    /// `messages` of `user`/`assistant` turns, plus `mode`.
+    ///
+    /// Two things about the shape are worth stating, because both are consequences
+    /// of the gateway's contract rather than choices made here.
+    ///
+    /// **No tool declaration travels.** The gateway owns the tool list for this
+    /// route (`buildTools("web", …)`); a client that sent one would be back to
+    /// naming a capability it cannot know the far end has, which is the whole
+    /// defect. `mode: "web"` is the entire request for a web search.
+    ///
+    /// **The language directive arrives as a turn, not as a system prompt.**
+    /// `/v1/chat` installs its own system prompt and drops any `system` role, so
+    /// the only way to carry the user's Settings language is inside the
+    /// conversation. It goes first, acknowledged, so that the *last* user message
+    /// is still the real question — the route reads that one to decide intent, and
+    /// burying the query under an English instruction would change what it decides.
+    /// A `language` field on `chatBody`, fed to the route's existing
+    /// `outputLanguageDirective`, would be the better contract; see the handover
+    /// note on this change.
+    fn web_search_request(message: &str, language: ReplyLanguage) -> serde_json::Value {
+        let message: String = message.chars().take(Self::WEB_SEARCH_MAX_INPUT_CHARS).collect();
+        serde_json::json!({
+            "mode": "web",
+            "messages": [
+                { "role": "user", "content": language.reply_instruction() },
+                { "role": "assistant", "content": "Understood." },
+                { "role": "user", "content": message },
+            ],
+        })
+    }
+
+    /// Ask the gateway to search, and hand back what it found.
+    ///
+    /// Every outcome is either results or a named reason there are none. What it
+    /// must never do is come back with prose and no search, which is what the old
+    /// path did on every single turn.
+    async fn ask_gateway_to_search(
+        &self,
+        message: &str,
+        language: ReplyLanguage,
+    ) -> Result<WebAnswer, WebSearchFailure> {
+        let url = format!("{}{}", self.gateway_url(), Self::WEB_SEARCH_PATH);
+        let body = Self::web_search_request(message, language);
+
+        let mut request = self
+            .http
+            .post(&url)
+            .header(DEVICE_ID_HEADER, crate::device::device_id());
+
+        // Attached for the same reason the mark path attaches it: the guard is a
+        // no-op wherever `GATEWAY_API_KEY` is unset — which is production today —
+        // and a caller that works because a check is switched off is a caller that
+        // breaks on the day someone switches it on.
+        if let Some(signature) = crate::commands::gateway::sign() {
+            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
+        }
+
+        tracing::info!(
+            "[mind:web] → {} (mode=web): {}...",
+            url,
+            message.chars().take(80).collect::<String>()
+        );
+
+        let response = match request.json(&body).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!("[mind:web] gateway unreachable, nothing searched: {}", e);
+                return Err(WebSearchFailure::Unreachable);
+            }
+        };
+
+        let status = response.status().as_u16();
+
+        // 402 — the operator-funded allowance is spent. Waiting does not help, so
+        // the gateway's own sentence (which names what does) is what travels.
+        if status == 402 {
+            let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+            tracing::warn!(
+                "[mind:web] gateway quota exhausted (scope: {}), nothing searched",
+                payload["scope"].as_str().unwrap_or("unknown")
+            );
+            return Err(WebSearchFailure::QuotaExhausted(Self::quota_exhausted_message(&payload)));
+        }
+
+        if status == 429 {
+            tracing::warn!("[mind:web] gateway rate-limited, nothing searched");
+            return Err(WebSearchFailure::RateLimited);
+        }
+
+        if !(200..300).contains(&status) {
+            let detail = response.text().await.unwrap_or_default();
+            tracing::error!(
+                "[mind:web] gateway HTTP {}, nothing searched: {}",
+                status,
+                detail.chars().take(200).collect::<String>()
+            );
+            return Err(WebSearchFailure::Unreachable);
+        }
+
+        let raw = match response.json::<serde_json::Value>().await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("[mind:web] gateway sent an unreadable body: {}", e);
+                return Err(WebSearchFailure::Unreachable);
+            }
+        };
+
+        Ok(Self::read_web_answer(&raw, message))
+    }
+
+    /// Read `/v1/chat`'s answer into [`WebAnswer`].
+    ///
+    /// The results are passed through as the gateway produced them, not rebuilt:
+    /// `web-executor.ts` already emits `uadp:web_result` objects with `label`,
+    /// `url`, `snippet` and `source_domain`, and the renderer reads exactly those.
+    /// Rebuilding them here is how the old path came to re-add a
+    /// `google.com/s2/favicons` URL per result — ten third-party requests
+    /// announcing a search the user had only just typed — which the gateway had
+    /// deliberately removed. Not adding it back does not close that hole on its
+    /// own: `packages/uadp-renderer/src/components/WebResult.tsx` synthesises the
+    /// same Google URL when the field is absent. What it does mean is that no code
+    /// in this crate constructs it.
+    ///
+    /// An item with no `url` is dropped: a result the user cannot open is not a
+    /// result, and the renderer would show a dead row.
+    fn read_web_answer(raw: &serde_json::Value, fallback_query: &str) -> WebAnswer {
+        let mut answer = WebAnswer {
+            text: raw["content"].as_str().unwrap_or_default().trim().to_string(),
+            ..WebAnswer::default()
+        };
+
+        for entry in raw["data"].as_array().into_iter().flatten() {
+            let data = &entry["data"];
+            let is_search = data["type"].as_str() == Some(Self::WEB_SEARCH_RESULT_TYPE)
+                || entry["serviceId"].as_str() == Some(Self::WEB_SEARCH_SERVICE_ID);
+            if !is_search {
+                // `visualize` files its own chart result in the same array. It is
+                // not a search and must not be counted as one.
+                continue;
+            }
+
+            // The search ran. Whether it found anything is the next question, and a
+            // separate one.
+            answer.searched = true;
+
+            if let Some(query) = data["query"].as_str().map(str::trim).filter(|q| !q.is_empty()) {
+                if !answer.queries.iter().any(|seen| seen == query) {
+                    answer.queries.push(query.to_string());
+                }
+            }
+
+            let items = data["items"].as_array().into_iter().flatten();
+            answer.results.extend(
+                items
+                    .filter(|item| {
+                        item["url"].as_str().is_some_and(|url| !url.trim().is_empty())
+                    })
+                    .cloned(),
+            );
+        }
+
+        // The gateway reports the query it searched for; this is only reached when
+        // it searched without saying what for.
+        if answer.searched && answer.queries.is_empty() {
+            answer.queries.push(fallback_query.to_string());
+        }
+
+        answer.usage = raw.get("usage").map(|usage| {
+            let input_tokens = usage["prompt_tokens"].as_u64().unwrap_or(0);
+            let output_tokens = usage["completion_tokens"].as_u64().unwrap_or(0);
+            let total = usage["total_tokens"]
+                .as_u64()
+                .unwrap_or(input_tokens + output_tokens);
+            serde_json::json!({
+                "prompt_tokens": input_tokens,
+                "completion_tokens": output_tokens,
+                "total_tokens": total,
+                // The route is operator-funded whatever the user's BYOK state —
+                // see the note in `process_web_search`.
+                "cost_usd": 0.0,
+                "tier": "astral_free",
+                "model": raw["model"].as_str().unwrap_or("astral-gateway"),
+                "provider": raw["provider"].as_str().unwrap_or("astral-gateway"),
+            })
+        });
+
+        answer
+    }
+
+    /// Run one web-mode turn.
+    ///
+    /// The search is the gateway's to run (see [`Self::WEB_SEARCH_PATH`]); this
+    /// decides what the user is told about it, and the three outcomes are kept
+    /// apart because they were not before:
+    ///
+    /// - **results** — they go out as panels, and the prose is the gloss on them;
+    /// - **a search that found nothing** — said as that, from localised copy;
+    /// - **a search that could not be run** — said as *that*, on `agent:error`
+    ///   with [`AgentError::web_search_unavailable`], and with no reply composed.
+    ///   This is the one the old path could not express: it asked the model for an
+    ///   answer regardless, and got a confident one.
+    ///
+    /// One consequence worth stating: this route is funded by the operator even
+    /// for a user who has stored their own OpenRouter key, because the tool loop
+    /// and the search live on the gateway and there is no route that returns
+    /// search results alone. BYOK still covers every other turn.
     async fn process_web_search(
         &self,
         query: &str,
@@ -3361,7 +3696,11 @@ impl AstralMind {
     ) -> Result<(), MindError> {
         let start = std::time::Instant::now();
 
-        // Tell frontend we're searching
+        // `chatBody` requires a non-empty message; an empty turn falls back to the
+        // extracted query, which has its own non-empty fallback.
+        let message = if user_input.trim().is_empty() { query } else { user_input };
+
+        // Tell the frontend we're searching.
         let _ = app.emit(
             "agent:searching",
             serde_json::json!({
@@ -3370,99 +3709,43 @@ impl AstralMind {
             }),
         );
 
-        let system = format!(
-            "{}\n\n\
-             You are in WEB SEARCH mode. Use the web_search tool to find real information.\n\
-             Search thoroughly, then synthesize what you found.\n\
-             Always cite sources with their domain names.\n\
-             Search in whatever language is most likely to surface good sources, then write the answer in your reply language.",
-            Self::persona_base(language)
-        );
-
-        let tools = serde_json::json!([
-            {
-                "type": "web_search_20250305",
-                "name": "web_search",
-                "max_uses": 5
+        let answer = match self.ask_gateway_to_search(message, language).await {
+            Ok(answer) => answer,
+            Err(failure) => {
+                // Said, not chatted. The severity travels in the payload rather
+                // than being inferred from how far the turn got: `agent:searching`
+                // has already gone out, so a reader working it out from the thought
+                // trace would call this a failure and shout it, when it is a calm
+                // "nothing was searched, ask again".
+                let _ = app.emit(
+                    "agent:error",
+                    AgentError::web_search_unavailable(failure.message(language)),
+                );
+                return Ok(());
             }
-        ]);
-
-        tracing::info!("[mind:web] → gateway web_search query: {}", user_input);
-
-        let (response_text_raw, gateway_usage) = self.call_byok_openrouter(&system, user_input, Some(tools)).await;
-
-        let elapsed_ms = start.elapsed().as_millis();
-
-        // Parse gateway response — may embed web_results in usage or as structured content
-        // The gateway normalises the tool result back to a plain text + optional web_results array.
-        let response_json: serde_json::Value = serde_json::from_str(&response_text_raw).unwrap_or_default();
-
-        let mut web_results: Vec<serde_json::Value> = Vec::new();
-        let mut search_queries_used: Vec<String> = Vec::new();
-        let mut pages_crawled = 0u64;
-
-        // If the gateway returns structured JSON with web_results, use that.
-        // Otherwise treat the entire response as the text reply.
-        let mut response_text = if let Some(text) = response_json["content"].as_str() {
-            text.to_string()
-        } else {
-            response_text_raw.clone()
         };
 
-        if let Some(results) = response_json["web_results"].as_array() {
-            for item in results {
-                let title = item["title"].as_str().unwrap_or("").to_string();
-                let url = item["url"].as_str().unwrap_or("").to_string();
-                let snippet = item["snippet"].as_str().unwrap_or("").to_string();
-                let domain = url::Url::parse(&url)
-                    .map(|u| u.host_str().unwrap_or("").replace("www.", ""))
-                    .unwrap_or_default();
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default().as_secs();
-                if !title.is_empty() {
-                    pages_crawled += 1;
-                    web_results.push(serde_json::json!({
-                        "uadp_type": "uadp:web_result",
-                        "id": format!("web-{}-{}", web_results.len(), ts),
-                        "ts": ts,
-                        "label": title,
-                        "title": title,
-                        "url": url,
-                        "snippet": snippet,
-                        "source_domain": domain,
-                        "favicon_url": format!(
-                            "https://www.google.com/s2/favicons?domain={}&sz=32",
-                            domain
-                        ),
-                    }));
-                }
-            }
-        }
-
-        if let Some(queries) = response_json["search_queries"].as_array() {
-            search_queries_used = queries.iter()
-                .filter_map(|q| q.as_str().map(String::from))
-                .collect();
-        } else {
-            search_queries_used.push(query.to_string());
-        }
-
+        let elapsed_ms = start.elapsed().as_millis();
         tracing::info!(
-            "[mind:web] {} results, {} searches ({:?}), {}ms",
-            web_results.len(), search_queries_used.len(), search_queries_used, elapsed_ms
+            "[mind:web] {} results from {} search(es) {:?}, searched={}, {}ms",
+            answer.results.len(),
+            answer.queries.len(),
+            answer.queries,
+            answer.searched,
+            elapsed_ms
         );
 
-        // Emit web results as data panels (so the user can see them)
-        if !web_results.is_empty() {
+        // Emit the results as data panels, so what the user reads has something
+        // behind it they can check.
+        if !answer.results.is_empty() {
             let _ = app.emit(
                 "agent:action_result",
                 serde_json::json!({
                     "results": [{
                         "action": "web_search",
-                        "service": "web",
+                        "service": Self::WEB_SEARCH_SERVICE_ID,
                         "success": true,
-                        "data": { "items": &web_results },
+                        "data": { "items": &answer.results },
                         "hints": {
                             "category": "web",
                             "rendering": {
@@ -3475,19 +3758,20 @@ impl AstralMind {
             );
         }
 
-        // Build usage JSON — merge gateway usage with web search metrics
-        let mut final_usage = gateway_usage.unwrap_or_else(|| serde_json::json!({}));
-        final_usage["search_mode"] = serde_json::json!("web");
-        final_usage["response_time_ms"] = serde_json::json!(elapsed_ms);
-        final_usage["result_count"] = serde_json::json!(web_results.len());
-        final_usage["search_queries"] = serde_json::json!(search_queries_used);
-        final_usage["pages_crawled"] = serde_json::json!(pages_crawled);
+        let mut usage = answer.usage.clone().unwrap_or_else(|| serde_json::json!({}));
+        usage["search_mode"] = serde_json::json!("web");
+        usage["response_time_ms"] = serde_json::json!(elapsed_ms);
+        usage["result_count"] = serde_json::json!(answer.results.len());
+        usage["search_queries"] = serde_json::json!(answer.queries);
+        // No `pages_crawled`: the gateway reads a result list, it does not crawl
+        // the pages in it. The old path set it to the result count, so every turn
+        // claimed to have read ten articles it had never opened.
 
-        if response_text.is_empty() {
-            response_text = language.web_search_empty_reply().to_string();
+        if !answer.searched {
+            tracing::warn!("[mind:web] the gateway answered without searching");
         }
 
-        self.emit_response_with_usage(&response_text, Some(final_usage), app);
+        self.emit_response_with_usage(&answer.reply(language), Some(usage), app);
         Ok(())
     }
 
@@ -5695,5 +5979,544 @@ mod gateway_tests {
 
         std::env::remove_var("ASTRAL_GATEWAY_URL");
         assert_eq!(AstralMind::gateway_base_url(), DEFAULT_GATEWAY_URL);
+    }
+}
+
+/// What a web-mode turn asks the gateway for, and what it tells the user when the
+/// asking fails.
+///
+/// **The bug these are about.** Web mode used to ask whichever provider was
+/// configured for a tool of `type: "web_search_20250305"` — Anthropic's
+/// server-side search — while the deployed chain was OpenRouter serving
+/// `meta-llama/llama-3.3-70b-instruct`. The tool was never callable, so no search
+/// ever ran, and because the model was asked for a reply anyway it produced one
+/// from its own memory: a user who asked for videos about a MacBook Pro was told
+/// to look at "your YouTube panel" and "your Vimeo panel". Neither panel existed.
+///
+/// So these assert the two halves of the repair: the request names no capability
+/// of any particular model, and a turn that could not search says so instead of
+/// answering.
+#[cfg(test)]
+mod web_search_tests {
+    use super::*;
+    use crate::agent_runtime::agent_error::{AgentErrorKind, AgentErrorSeverity};
+
+    /// A realistic `/v1/chat` answer in web mode, as `agent/agent.ts` builds it:
+    /// prose, plus the search results in `data` as `ServiceResult`s.
+    fn gateway_answer_with(items: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "content": "Found a few good ones.",
+            "model": "meta-llama/llama-3.3-70b-instruct",
+            "provider": "openrouter",
+            "data": [{
+                "serviceId": "web",
+                "success": true,
+                "data": {
+                    "items": items,
+                    "type": "uadp:web_search",
+                    "query": "videos about macbook pro",
+                    "response_time_ms": 412,
+                },
+            }],
+            "usage": { "prompt_tokens": 900, "completion_tokens": 120, "total_tokens": 1020 },
+            "response_time_ms": 2100,
+        })
+    }
+
+    /// One result in the shape `agent/web-executor.ts` emits — note what is NOT on
+    /// it: no `favicon_url`. The gateway removed that deliberately (a search used
+    /// to tell a third party all ten domains the user was about to consider), and
+    /// this side must not add it back.
+    fn a_result(url: &str) -> serde_json::Value {
+        serde_json::json!({
+            "uadp_type": "uadp:web_result",
+            "id": "web-0-1759000000",
+            "ts": 1_759_000_000,
+            "label": "MacBook Pro M5 review",
+            "title": "MacBook Pro M5 review",
+            "url": url,
+            "snippet": "Hands on with the new chip.",
+            "source_domain": "theverge.com",
+        })
+    }
+
+    /// A gateway that answers one fixed `(status, body)` and keeps every request it
+    /// was sent, verbatim.
+    ///
+    /// Verbatim matters here more than usual: the claim being tested is about a
+    /// field that must be *absent* from the request, and only the server can
+    /// witness an absence.
+    async fn gateway_answering(
+        status: u16,
+        body: serde_json::Value,
+    ) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds a loopback port");
+        let addr = listener.local_addr().expect("has a local address");
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let recorded = Arc::clone(&requests);
+        let payload = body.to_string();
+        let reason = match status {
+            200 => "OK",
+            402 => "Payment Required",
+            429 => "Too Many Requests",
+            _ => "Internal Server Error",
+        };
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+
+                // Read until the declared body has arrived: a client may write the
+                // headers and the JSON separately, and a single `read` would record
+                // half a contract and assert against it.
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while let Ok(read) = socket.read(&mut chunk).await {
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((head, sent)) = text.split_once("\r\n\r\n") {
+                        let declared = head
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if sent.len() >= declared {
+                            break;
+                        }
+                    }
+                }
+                recorded
+                    .lock()
+                    .expect("no test panics holding this lock")
+                    .push(String::from_utf8_lossy(&request).into_owned());
+
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+        });
+
+        (format!("http://{addr}"), requests)
+    }
+
+    /// An address nothing is listening on — the honest version of "the gateway is
+    /// down", obtained by binding a port and dropping it rather than by guessing
+    /// one.
+    async fn a_gateway_that_is_not_there() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds a loopback port");
+        let addr = listener.local_addr().expect("has a local address");
+        drop(listener);
+        format!("http://{addr}")
+    }
+
+    /// A mind addressing the stub. `ASTRAL_GATEWAY_URL` is process-wide and
+    /// therefore untouchable from a test (see `AstralMind::gateway_override`), and
+    /// the device id is pinned because resolving it for real reads the OS keychain
+    /// — under `cargo test` macOS answers that with a consent dialog and the run
+    /// stops dead with no failure to read.
+    fn a_mind_talking_to(gateway: &str) -> AstralMind {
+        std::env::set_var(
+            crate::device::DEVICE_ID_ENV,
+            "00000000-0000-4000-8000-000000000000",
+        );
+        let mut mind = AstralMind::new(
+            MindConfig::from_env(),
+            SentinelClient::new("http://127.0.0.1:1", "test-device"),
+        );
+        mind.registry_path = None;
+        mind.gateway_override = Some(gateway.to_string());
+        mind
+    }
+
+    /// The nth request the stub received, split into its request line, its headers
+    /// and its JSON body.
+    fn nth_request(
+        requests: &Arc<std::sync::Mutex<Vec<String>>>,
+        nth: usize,
+    ) -> (String, serde_json::Value) {
+        let raw = requests.lock().expect("no test panics holding this lock")[nth].clone();
+        let (head, body) = raw.split_once("\r\n\r\n").expect("a request with a body");
+        (
+            head.to_string(),
+            serde_json::from_str(body).expect("the body is JSON"),
+        )
+    }
+
+    // ── What travels ──────────────────────────────────────────────────────
+
+    /// The route that runs the tool loop is the one that gets asked, the user's
+    /// question is what it is asked about, and **no tool declaration travels at
+    /// all**.
+    ///
+    /// That last clause is the fix. A client that names a tool is a client
+    /// asserting something about the far end's model, and the assertion was wrong:
+    /// `web_search_20250305` exists only on Anthropic's own API. The gateway owns
+    /// the tool list for `/v1/chat` (`buildTools("web", …)`), declares `web_search`
+    /// as a plain function tool and executes it itself, so `mode: "web"` is the
+    /// entire request.
+    #[tokio::test]
+    async fn a_web_turn_asks_the_route_that_searches_and_declares_no_tool_of_its_own() {
+        let (gateway, requests) =
+            gateway_answering(200, gateway_answer_with(serde_json::json!([a_result("https://theverge.com/a")]))).await;
+        let mind = a_mind_talking_to(&gateway);
+
+        let answer = mind
+            .ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English)
+            .await
+            .expect("the stub answered");
+        assert!(answer.searched);
+
+        let (head, body) = nth_request(&requests, 0);
+        assert!(
+            head.starts_with("POST /v1/chat "),
+            "the search must go to the route that runs the tool loop: {head}"
+        );
+        assert!(
+            head.to_lowercase().contains("x-astral-device-id:"),
+            "a cost-bearing call is attributable to an installation: {head}"
+        );
+        assert_eq!(body["mode"], "web", "web mode is the entire request");
+
+        // Nothing about any provider's built-in capabilities.
+        assert!(
+            body.get("tools").is_none(),
+            "the client must not declare tools; the gateway owns the list: {body}"
+        );
+        let raw = requests.lock().expect("no test panics holding this lock")[0].clone();
+        for native in ["web_search_20250305", "max_uses", "input_schema"] {
+            assert!(
+                !raw.contains(native),
+                "'{native}' is Anthropic-shaped and must not be on the wire: {raw}"
+            );
+        }
+
+        // The question the user asked, as the last user turn — which is the one
+        // the gateway reads to decide intent.
+        let messages = body["messages"].as_array().expect("messages travel");
+        let last = messages.last().expect("at least one message");
+        assert_eq!(last["role"], "user");
+        assert_eq!(last["content"], "videos about macbook pro");
+    }
+
+    /// The Settings language still reaches a web turn.
+    ///
+    /// `/v1/chat` installs its own system prompt and drops any `system` role, so
+    /// the directive can only travel inside the conversation. It goes first, with
+    /// an acknowledgement after it, so the user's question is still the last user
+    /// message: were the directive appended to the question instead, the gateway's
+    /// intent check would be reading English boilerplate mixed into the query.
+    #[tokio::test]
+    async fn the_settings_language_travels_without_displacing_the_question() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let (gateway, requests) =
+                gateway_answering(200, gateway_answer_with(serde_json::json!([]))).await;
+            let mind = a_mind_talking_to(&gateway);
+
+            let _ = mind.ask_gateway_to_search("¿qué hay de nuevo?", language).await;
+
+            let (_, body) = nth_request(&requests, 0);
+            let messages = body["messages"].as_array().expect("messages travel");
+            assert_eq!(messages[0]["role"], "user");
+            assert_eq!(
+                messages[0]["content"],
+                serde_json::json!(language.reply_instruction()),
+                "{} must state its own language rule",
+                language.code()
+            );
+            assert_eq!(messages[1]["role"], "assistant", "the rule is acknowledged");
+            assert_eq!(
+                messages.last().expect("a question")["content"],
+                "¿qué hay de nuevo?",
+                "the question stays the last user turn"
+            );
+            // No system role: the route drops it, and a client that sent one would
+            // be relying on it being read.
+            assert!(
+                messages.iter().all(|m| m["role"] != "system"),
+                "the chat route accepts user/assistant turns only"
+            );
+        }
+    }
+
+    /// A message longer than the route accepts is clamped here rather than
+    /// discovered as a 400 — a 400 would reach the user as "nothing was searched",
+    /// which would be true and for the wrong reason.
+    #[test]
+    fn an_overlong_message_is_clamped_to_what_the_route_accepts() {
+        let shouted = "a".repeat(AstralMind::WEB_SEARCH_MAX_INPUT_CHARS + 500);
+        let body = AstralMind::web_search_request(&shouted, ReplyLanguage::English);
+        let sent = body["messages"].as_array().expect("messages")[2]["content"]
+            .as_str()
+            .expect("a string");
+        assert_eq!(sent.chars().count(), AstralMind::WEB_SEARCH_MAX_INPUT_CHARS);
+    }
+
+    // ── What comes back ───────────────────────────────────────────────────
+
+    /// Results arrive as results. They are passed through exactly as the gateway's
+    /// DuckDuckGo executor produced them: the old path rebuilt each item and
+    /// re-added a `google.com/s2/favicons` URL the gateway had removed on purpose,
+    /// so one search told Google all ten domains the user was about to consider.
+    /// The renderer still reconstructs that URL when the field is missing
+    /// (`WebResult.tsx`), which is its own fix in its own package — this asserts
+    /// only that nothing on the Rust side puts it there.
+    #[tokio::test]
+    async fn the_results_arrive_as_results_rather_than_as_prose() {
+        let (gateway, _requests) = gateway_answering(
+            200,
+            gateway_answer_with(serde_json::json!([
+                a_result("https://theverge.com/a"),
+                a_result("https://arstechnica.com/b"),
+            ])),
+        )
+        .await;
+        let mind = a_mind_talking_to(&gateway);
+
+        let answer = mind
+            .ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English)
+            .await
+            .expect("the stub answered");
+
+        assert!(answer.searched, "a search ran");
+        assert_eq!(answer.results.len(), 2);
+        assert_eq!(answer.results[0]["url"], "https://theverge.com/a");
+        assert_eq!(answer.results[0]["source_domain"], "theverge.com");
+        assert_eq!(answer.results[0]["uadp_type"], "uadp:web_result");
+        assert!(
+            answer.results[0].get("favicon_url").is_none(),
+            "a result list must not fan out to a third party per row"
+        );
+        assert_eq!(answer.queries, vec!["videos about macbook pro".to_string()]);
+        assert_eq!(answer.text, "Found a few good ones.");
+
+        let usage = answer.usage.expect("the gateway accounts for the turn");
+        assert_eq!(usage["total_tokens"], 1020);
+        assert_eq!(usage["model"], "meta-llama/llama-3.3-70b-instruct");
+        assert_eq!(usage["provider"], "openrouter");
+        assert_eq!(usage["cost_usd"], 0.0, "this route is operator-funded");
+    }
+
+    /// A row with no link is not a result: the renderer would draw something the
+    /// user cannot open, and the count would claim a result that is not one.
+    #[test]
+    fn a_result_with_no_link_is_not_counted_as_a_result() {
+        let answer = AstralMind::read_web_answer(
+            &gateway_answer_with(serde_json::json!([
+                a_result("https://theverge.com/a"),
+                serde_json::json!({ "label": "No link here", "url": "  " }),
+                serde_json::json!({ "label": "None at all" }),
+            ])),
+            "macbook pro",
+        );
+        assert!(answer.searched);
+        assert_eq!(answer.results.len(), 1);
+    }
+
+    /// `visualize` files a chart in the same `data` array. It is not a search, and
+    /// counting it as one would let a chart turn claim it had searched the web.
+    #[test]
+    fn a_chart_in_the_same_array_is_not_a_search() {
+        let raw = serde_json::json!({
+            "content": "Here's the chart.",
+            "data": [{ "serviceId": "chart", "success": true, "data": { "type": "uadp:chart" } }],
+            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
+        });
+        let answer = AstralMind::read_web_answer(&raw, "bitcoin vs gold");
+        assert!(!answer.searched);
+        assert!(answer.results.is_empty());
+        assert!(answer.queries.is_empty());
+    }
+
+    /// **The distinction the user was missing.** A search that ran and found
+    /// nothing is an answer; a model that answered without searching is not the
+    /// same event and must not borrow its words.
+    #[test]
+    fn searching_and_finding_nothing_is_not_the_same_as_never_searching() {
+        let searched_and_empty = AstralMind::read_web_answer(
+            &serde_json::json!({
+                "content": "",
+                "data": [{
+                    "serviceId": "web",
+                    "success": false,
+                    "error": "No results found",
+                    "data": { "items": [], "type": "uadp:web_search", "query": "zzxqv" },
+                }],
+            }),
+            "zzxqv",
+        );
+        assert!(searched_and_empty.searched);
+        assert!(searched_and_empty.results.is_empty());
+        assert_eq!(
+            searched_and_empty.reply(ReplyLanguage::English),
+            ReplyLanguage::English.web_search_empty_reply()
+        );
+
+        let never_searched = AstralMind::read_web_answer(
+            &serde_json::json!({ "content": "", "data": [] }),
+            "zzxqv",
+        );
+        assert!(!never_searched.searched);
+        assert_ne!(
+            never_searched.reply(ReplyLanguage::English),
+            ReplyLanguage::English.web_search_empty_reply(),
+            "nothing was searched — that sentence would be a claim about a search"
+        );
+    }
+
+    /// When the model did write prose over real results, that prose is the reply.
+    /// The panels are the evidence; the words are the gloss on them.
+    #[test]
+    fn the_models_own_words_are_the_reply_when_it_wrote_any() {
+        let answer = AstralMind::read_web_answer(
+            &gateway_answer_with(serde_json::json!([a_result("https://theverge.com/a")])),
+            "macbook pro",
+        );
+        assert_eq!(answer.reply(ReplyLanguage::Spanish), "Found a few good ones.");
+    }
+
+    // ── What the user is told when it could not be asked ──────────────────
+
+    /// A gateway that is not there is not an empty web. The old path could not say
+    /// this at all: it asked the model for a reply regardless and got a confident
+    /// one, which is how a turn with zero searches read like a turn with ten.
+    #[tokio::test]
+    async fn a_gateway_that_cannot_be_reached_leaves_the_user_told_not_chatted_at() {
+        let gateway = a_gateway_that_is_not_there().await;
+        let mind = a_mind_talking_to(&gateway);
+
+        let failure = mind
+            .ask_gateway_to_search("videos about macbook pro", ReplyLanguage::Spanish)
+            .await
+            .expect_err("nothing is listening");
+        assert_eq!(failure, WebSearchFailure::Unreachable);
+
+        let payload = AgentError::web_search_unavailable(failure.message(ReplyLanguage::Spanish));
+        assert_eq!(payload.kind, AgentErrorKind::WebSearchUnavailable);
+        assert_eq!(payload.severity, AgentErrorSeverity::Notice);
+        assert_eq!(
+            payload.message,
+            ReplyLanguage::Spanish.web_search_unavailable_reply(),
+            "said in the user's language, and not in the empty-results words"
+        );
+        assert_ne!(payload.message, ReplyLanguage::Spanish.web_search_empty_reply());
+    }
+
+    /// Four ways of not getting a search, each with the sentence the user can act
+    /// on: an exhausted allowance is answered by adding a key, a rate limit by
+    /// waiting, the rest by trying again.
+    #[tokio::test]
+    async fn every_way_of_not_getting_a_search_is_named_rather_than_narrated() {
+        let quota = serde_json::json!({
+            "error": "quota_exhausted",
+            "scope": "device",
+            "message": "Your free Astral messages for today are used up.",
+            "byok_hint": true,
+        });
+
+        let cases = vec![
+            (402, quota.clone(), WebSearchFailure::QuotaExhausted(
+                AstralMind::quota_exhausted_message(&quota),
+            )),
+            (429, serde_json::json!({ "error": "rate_limited" }), WebSearchFailure::RateLimited),
+            (500, serde_json::json!({ "error": "boom" }), WebSearchFailure::Unreachable),
+        ];
+
+        for (status, body, expected) in cases {
+            let (gateway, _requests) = gateway_answering(status, body).await;
+            let mind = a_mind_talking_to(&gateway);
+
+            let failure = match mind
+                .ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English)
+                .await
+            {
+                Ok(answer) => panic!("HTTP {status} must not become an answer: {answer:?}"),
+                Err(failure) => failure,
+            };
+            assert_eq!(failure, expected, "HTTP {status}");
+
+            let words = failure.message(ReplyLanguage::English);
+            assert!(!words.trim().is_empty(), "HTTP {status} said nothing");
+            assert_ne!(
+                words,
+                ReplyLanguage::English.web_search_empty_reply(),
+                "HTTP {status} is not an empty result set"
+            );
+        }
+    }
+
+    /// 402 carries the gateway's own wording, because that is where the remedy is
+    /// written. 429 must never borrow it — waiting fixes a rate limit and buys
+    /// nothing against an exhausted allowance.
+    #[tokio::test]
+    async fn an_exhausted_allowance_and_a_rate_limit_do_not_share_a_sentence() {
+        let quota = serde_json::json!({
+            "error": "quota_exhausted",
+            "scope": "global",
+            "message": "Your free Astral messages for today are used up.",
+            "byok_hint": true,
+        });
+        let (gateway, _requests) = gateway_answering(402, quota).await;
+        let mind = a_mind_talking_to(&gateway);
+
+        let words = mind
+            .ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English)
+            .await
+            .expect_err("402 is not an answer")
+            .message(ReplyLanguage::English)
+            .into_owned();
+
+        assert!(words.starts_with("Your free Astral messages for today are used up."));
+        assert!(words.contains("Settings → API Keys"));
+        assert_ne!(words, AstralMind::RATE_LIMITED_MSG);
+    }
+
+    /// A 200 whose body is not the contract is not a search either. Parsing it as
+    /// "no results" would be the same silence in a different costume.
+    #[tokio::test]
+    async fn a_body_that_is_not_the_contract_is_not_an_empty_result_set() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds a loopback port");
+        let addr = listener.local_addr().expect("has a local address");
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let mut sink = [0u8; 2048];
+            let _ = socket.read(&mut sink).await;
+            let body = "<html>502 from a proxy that never heard of us</html>";
+            let _ = socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+            let _ = socket.flush().await;
+        });
+
+        let mind = a_mind_talking_to(&format!("http://{addr}"));
+        assert_eq!(
+            mind.ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English)
+                .await
+                .expect_err("unreadable is not empty"),
+            WebSearchFailure::Unreachable
+        );
     }
 }

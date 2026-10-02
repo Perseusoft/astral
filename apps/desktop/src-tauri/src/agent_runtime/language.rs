@@ -173,6 +173,40 @@ impl ReplyLanguage {
         }
     }
 
+    /// What the user is told when the web search could not be *run at all* —
+    /// the gateway that performs it did not answer.
+    ///
+    /// The counterpart to [`web_search_empty_reply`], and deliberately a
+    /// different sentence: one says the web was searched and had nothing, this
+    /// one says the web was never searched. They used to be the same event as far
+    /// as the user could tell, because both came out as an ordinary chat reply —
+    /// and when the search silently never happened, the reply was composed from
+    /// the model's own memory and read like an answer.
+    ///
+    /// Hardcoded rather than written by the model, for the same reason as
+    /// [`services_unreachable_reply`]: the model is reached through the very
+    /// gateway that just failed to answer.
+    ///
+    /// [`web_search_empty_reply`]: ReplyLanguage::web_search_empty_reply
+    /// [`services_unreachable_reply`]: ReplyLanguage::services_unreachable_reply
+    #[must_use]
+    pub const fn web_search_unavailable_reply(self) -> &'static str {
+        match self {
+            Self::English => {
+                "I couldn't reach Astral's search service just now, so nothing was actually \
+                 searched — this isn't a web page saying there are no results, it's the search \
+                 never getting sent. I'd rather tell you that than answer from memory. Ask again \
+                 and I'll retry it."
+            }
+            Self::Spanish => {
+                "Ahora mismo no he podido conectar con el servicio de búsqueda de Astral, así que \
+                 no se ha buscado nada: no es que la web no tenga resultados, es que la búsqueda \
+                 no ha llegado a salir. Prefiero decírtelo antes que responder de memoria. \
+                 Vuelve a preguntarme y lo intento de nuevo."
+            }
+        }
+    }
+
     /// Localised copy for the one hardcoded user-facing fallback in the web
     /// search path. Everything else the user reads comes from the model.
     #[must_use]
@@ -289,6 +323,31 @@ mod tests {
         assert_ne!(
             ReplyLanguage::English.services_unreachable_reply(),
             ReplyLanguage::Spanish.services_unreachable_reply()
+        );
+    }
+
+    /// The web path needs the same distinction the UADP path got above: a search
+    /// that ran and found nothing is an answer, a search that never ran is not.
+    /// Both used to reach the user as an ordinary reply, which is how a turn that
+    /// searched nothing came to read like a turn that had.
+    #[test]
+    fn every_language_tells_a_search_that_never_ran_apart_from_one_that_found_nothing() {
+        for lang in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let unavailable = lang.web_search_unavailable_reply();
+            assert!(!unavailable.is_empty(), "{} says nothing", lang.code());
+            assert_ne!(
+                unavailable,
+                lang.web_search_empty_reply(),
+                "{}: 'nothing was searched' must not reuse 'the search found nothing'",
+                lang.code()
+            );
+            // Nor the UADP outage copy: that sentence names the user's own data
+            // services, which have nothing to do with a web search.
+            assert_ne!(unavailable, lang.services_unreachable_reply());
+        }
+        assert_ne!(
+            ReplyLanguage::English.web_search_unavailable_reply(),
+            ReplyLanguage::Spanish.web_search_unavailable_reply()
         );
     }
 }

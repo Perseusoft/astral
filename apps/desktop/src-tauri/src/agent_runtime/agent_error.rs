@@ -99,8 +99,8 @@ pub enum AgentErrorSeverity {
 
 /// Which `agent:error` this is.
 ///
-/// One variant today. The type exists so the *next* one cannot be added without
-/// answering the question this module is about — see [`Self::severity`].
+/// The type exists so the *next* one cannot be added without answering the
+/// question this module is about — see [`Self::severity`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentErrorKind {
@@ -108,6 +108,17 @@ pub enum AgentErrorKind {
     /// answer with. A transient network condition, reported before any transport
     /// was touched.
     ServicesUnreachable,
+    /// A web-mode turn could not ask the gateway to search: it did not answer,
+    /// it answered with a status instead of a result, or the free allowance for
+    /// asking is spent.
+    ///
+    /// Distinct from "we searched and the web had nothing", which is an answer
+    /// and belongs in the reply — see `ReplyLanguage::web_search_empty_reply`.
+    /// Before this existed both ended as an ordinary assistant message, so a
+    /// turn in which nothing at all was searched read exactly like a turn that
+    /// had searched: the model filled the silence from its own memory and the
+    /// user had no way to tell the difference.
+    WebSearchUnavailable,
 }
 
 impl AgentErrorKind {
@@ -122,6 +133,12 @@ impl AgentErrorKind {
     const fn severity(self) -> AgentErrorSeverity {
         match self {
             Self::ServicesUnreachable => AgentErrorSeverity::Notice,
+            // The same event class as the one above, from the other side of the
+            // turn: a far end that did not answer. The question was fine, the
+            // user broke nothing, and retrying is the whole remedy — so it is
+            // said calmly. What it must NOT be is silent, which is what it was
+            // when this condition came out as an ordinary chat reply.
+            Self::WebSearchUnavailable => AgentErrorSeverity::Notice,
         }
     }
 }
@@ -166,6 +183,19 @@ impl AgentError {
     #[must_use]
     pub fn services_unreachable(language: ReplyLanguage) -> Self {
         Self::new(AgentErrorKind::ServicesUnreachable, language.services_unreachable_reply())
+    }
+
+    /// The web search could not be *asked for*: the gateway that runs it did not
+    /// answer, or answered with a status instead of results.
+    ///
+    /// `message` rather than a fixed sentence because the reasons differ in what
+    /// the user can do about them — an exhausted free allowance is answered by
+    /// adding a key, a rate limit by waiting, an unreachable gateway by trying
+    /// again — and only the caller knows which it got. The kind, and so the
+    /// voice, is the same for all of them: nothing was searched.
+    #[must_use]
+    pub fn web_search_unavailable(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(AgentErrorKind::WebSearchUnavailable, message)
     }
 }
 
@@ -243,6 +273,45 @@ mod tests {
         // contract either way. What matters is the set.
         let keys: Vec<&str> = object.keys().map(String::as_str).collect();
         assert_eq!(keys, ["kind", "message", "severity"], "unexpected keys on the wire");
+    }
+
+    /// **The gap this closes.** "We searched and the web had nothing" and "we
+    /// never got to search" used to be the same thing to a web-mode user: both
+    /// arrived as an ordinary assistant message, so a turn that searched nothing
+    /// was indistinguishable from one that did — and the model, asked for a reply
+    /// either way, supplied one from memory.
+    #[test]
+    fn a_search_that_could_not_run_is_its_own_kind_and_is_said_calmly() {
+        let payload = AgentError::web_search_unavailable("nothing was searched");
+
+        assert_eq!(payload.kind, AgentErrorKind::WebSearchUnavailable);
+        assert_ne!(
+            payload.kind,
+            AgentErrorKind::ServicesUnreachable,
+            "a gateway that cannot be asked to search is not the UADP catalog being empty"
+        );
+        assert_eq!(
+            payload.severity,
+            AgentErrorSeverity::Notice,
+            "the far end not answering is a transient condition, reported calmly"
+        );
+    }
+
+    /// The reason travels in the words, because the words are the only part the
+    /// user acts on: waiting helps a rate limit and does nothing for an exhausted
+    /// allowance. The kind stays one, because what happened is one thing.
+    #[test]
+    fn the_reason_a_search_could_not_run_reaches_the_user_verbatim() {
+        for reason in [
+            "You've used up Astral's free allowance for now.",
+            "Astral is handling a lot of requests right now. Wait a moment and try again.",
+        ] {
+            let json = serde_json::to_value(AgentError::web_search_unavailable(reason))
+                .expect("the payload must serialise");
+            assert_eq!(json["message"], serde_json::json!(reason));
+            assert_eq!(json["kind"], serde_json::json!("web_search_unavailable"));
+            assert_eq!(json["severity"], serde_json::json!("notice"));
+        }
     }
 
     /// Severity is the kind's claim, not the caller's preference. Were it a
