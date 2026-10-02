@@ -173,6 +173,46 @@ impl ReplyLanguage {
         }
     }
 
+    /// What the user is told when the turn was a real question and no service in
+    /// the catalog can serve it.
+    ///
+    /// The difference from [`services_unreachable_reply`] is what the user can do
+    /// about it: that one means the services never answered and retrying is the
+    /// whole remedy, this one means they are there and none of them covers what
+    /// was asked. Both used to be the same thing to a reader, because both came
+    /// back as an ordinary chat reply — and this one came back *after* the router
+    /// had explicitly said the message was not small talk, so the reply was a
+    /// friendly improvisation about data nobody had fetched.
+    ///
+    /// Hardcoded rather than written by the model, and for a different reason than
+    /// the two sentences above it: the network is fine here. Asking the model to
+    /// word this would be asking the component that cannot see the catalog to
+    /// explain the catalog, which is exactly the improvisation being removed. It
+    /// names what happened, says nothing was searched, and suggests the one thing
+    /// that actually helps — saying what kind of thing is wanted, since routing is
+    /// by service and the services are typed.
+    ///
+    /// [`services_unreachable_reply`]: ReplyLanguage::services_unreachable_reply
+    #[must_use]
+    pub const fn no_service_can_answer_reply(self) -> &'static str {
+        match self {
+            Self::English => {
+                "I read that as a real question rather than small talk, but none of the data \
+                 services I can reach right now covers it — so nothing was searched, and I'd \
+                 rather say that than answer from memory. Naming the kind of thing you want \
+                 (news, videos, music, messages, transactions) usually gets me to the right \
+                 service."
+            }
+            Self::Spanish => {
+                "Lo he entendido como una pregunta de verdad, no como charla, pero ninguno de \
+                 los servicios de datos que puedo alcanzar ahora mismo cubre eso: no se ha \
+                 buscado nada y prefiero decírtelo antes que responder de memoria. Si dices qué \
+                 tipo de cosa quieres (noticias, vídeos, música, mensajes, movimientos) suelo \
+                 dar con el servicio adecuado."
+            }
+        }
+    }
+
     /// What the user is told when the web search could not be *run at all* —
     /// the gateway that performs it did not answer.
     ///
@@ -323,6 +363,35 @@ mod tests {
         assert_ne!(
             ReplyLanguage::English.services_unreachable_reply(),
             ReplyLanguage::Spanish.services_unreachable_reply()
+        );
+    }
+
+    /// A routing dead-end says something different from an outage, in every
+    /// language.
+    ///
+    /// The two are not interchangeable: "I could not reach your services" invites
+    /// the user to ask again, and would be a lie about a catalog that answered
+    /// perfectly well and simply has nothing on the subject. Reusing either
+    /// sentence here is how a dead-end would go back to reading like a transient
+    /// failure.
+    #[test]
+    fn every_language_can_say_that_no_service_covers_the_question() {
+        for lang in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let dead_end = lang.no_service_can_answer_reply();
+            assert!(!dead_end.is_empty(), "{} says nothing", lang.code());
+            assert_ne!(
+                dead_end,
+                lang.services_unreachable_reply(),
+                "{}: a catalog that cannot cover the question is not a catalog that \
+                 could not be reached",
+                lang.code()
+            );
+            assert_ne!(dead_end, lang.web_search_empty_reply());
+            assert_ne!(dead_end, lang.web_search_unavailable_reply());
+        }
+        assert_ne!(
+            ReplyLanguage::English.no_service_can_answer_reply(),
+            ReplyLanguage::Spanish.no_service_can_answer_reply()
         );
     }
 
