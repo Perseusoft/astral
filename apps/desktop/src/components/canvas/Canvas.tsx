@@ -11,6 +11,7 @@ import { t } from '../../i18n';
 import { demoMode } from '../../store/demoMode';
 import { agentStatus } from '../../store/agent-status';
 import { createDeferredVisibility } from '../../lib/deferred-visibility';
+import { parseAgentError } from '../../lib/agent-error';
 import { isTauri } from '../../lib/platform';
 import { TALK_MODE_ENABLED } from '../../lib/features';
 
@@ -81,11 +82,35 @@ const Canvas: Component = () => {
   // its own, and they are worth more than anything this component could write.
   // The same event FloatingPanel uses to fail a pending reload — a turn aimed
   // at an existing panel is reported there, a turn aimed at a new one here.
+  //
+  // Those words used to be thrown away right here. This listener declared
+  // `{ message?: string }` while Rust emits a bare string, so `e.payload.message`
+  // was always `undefined` and the card fell back to the generic
+  // `agentic.failed` line — the agent said something specific and the one
+  // component built to repeat it said "nothing to render". `parseAgentError`
+  // reads either shape, so whichever the emitter sends, the sentence arrives.
+  //
+  // ## Why the render-turn gate below is left exactly as it is
+  //
+  // The sentence that prompted this fix — "I couldn't reach any of your data
+  // services just now" — is emitted from routing, before any transport is
+  // touched, so `renderTurn()` never arms and this card does not appear for it.
+  // That was examined and kept, not overlooked. The card's whole claim is
+  // "agentic rendering from the UADP protocol" over three steps, and an outage
+  // turn performed none of them; opening it for a turn that never started would
+  // make this component assert the exchange it exists to witness, which is the
+  // one thing the rule above forbids. The chat panel does report the outage, in
+  // the agent's own words, and two surfaces narrating one turn is already one
+  // too many (see `panelOwned`).
+  //
+  // The fix is still worth having regardless of that gate: any `agent:error`
+  // that arrives *after* `agent:searching` — a fetch that broke mid-flight —
+  // does arm the gate, and that card now shows what broke instead of a shrug.
   onMount(() => {
     if (!isTauri()) return;
     const unlisteners: UnlistenFn[] = [];
-    listen<{ message?: string }>('agent:error', (e) => {
-      agentStatus.fail(e.payload?.message);
+    listen('agent:error', (e) => {
+      agentStatus.fail(parseAgentError(e.payload).detail);
     }).then((u) => unlisteners.push(u));
     onCleanup(() => unlisteners.forEach((fn) => fn()));
   });

@@ -38,6 +38,18 @@ export interface ThoughtPhase {
   timestamp: number;
 }
 
+/**
+ * How a message is presented, when it is not an answer.
+ *
+ * `notice` is for the lines Astral writes about itself rather than about the
+ * reader's question — today, the one case where a turn could not reach any data
+ * service. It is a variant rather than a new `role` because it still belongs to
+ * the assistant's side of the conversation and still carries the agent's own
+ * sentence; what changes is only that it is not dressed as an answer and is not
+ * dressed as a crash.
+ */
+export type MessageVariant = 'notice';
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -46,6 +58,8 @@ export interface Message {
   usage?: TokenUsage;
   /** Agentic thought trace — populated from Tauri events during processing. */
   phases?: ThoughtPhase[];
+  /** Absent for ordinary messages — see `MessageVariant`. */
+  variant?: MessageVariant;
 }
 
 export interface ChatState {
@@ -61,11 +75,15 @@ function createChatStore() {
     messages: [],
   });
 
-  function addMessage(role: 'user' | 'assistant', content: string): string {
+  function addMessage(
+    role: 'user' | 'assistant',
+    content: string,
+    variant?: MessageVariant,
+  ): string {
     const id = generateId();
     setState('messages', (prev) => [
       ...prev,
-      { id, role, content, timestamp: Date.now() },
+      { id, role, content, timestamp: Date.now(), ...(variant ? { variant } : {}) },
     ]);
     return id;
   }
@@ -85,6 +103,17 @@ function createChatStore() {
         usage,
       );
     }
+  }
+
+  /**
+   * Change how an existing message is presented.
+   *
+   * Needed because a turn's assistant message is created empty, before anyone
+   * knows whether it will end as an answer or as a notice about not reaching
+   * anything. Pass `undefined` to put a message back to ordinary.
+   */
+  function setVariant(id: string, variant?: MessageVariant): void {
+    setState('messages', (msg) => msg.id === id, 'variant', variant);
   }
 
   /**
@@ -139,6 +168,7 @@ function createChatStore() {
     },
     addMessage,
     updateMessage,
+    setVariant,
     upsertPhase,
     finalizePhases,
     clearMessages,

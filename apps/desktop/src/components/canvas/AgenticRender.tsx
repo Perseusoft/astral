@@ -283,59 +283,68 @@ export interface AgenticTurnFailureProps {
  * Unlike the loading face this one IS interactive, so it takes its pointer
  * events back.
  */
-export const AgenticTurnFailure: Component<AgenticTurnFailureProps> = (props) => (
-  <div
-    class="astral-chrome astral-agentic-card astral-agentic-card-interactive"
-    role="status"
-    aria-live="polite"
-  >
-    <AstralMark size={40} style={{ opacity: '0.55', display: 'block' }} />
-    <div style={{ "text-align": 'center' }}>
-      <div
-        style={{
-          display: 'inline-flex',
-          "align-items": 'center',
-          gap: '7px',
-          "font-size": 'var(--font-body)',
-          "font-weight": 'var(--font-weight-semibold)',
-          color: 'var(--text-primary)',
-        }}
-      >
-        <AlertTriangleIcon size={14} />
-        {t('agentic.failed.title')}
+export const AgenticTurnFailure: Component<AgenticTurnFailureProps> = (props) => {
+  /* `agentic.failed_detail` supplies the full stop after `{detail}`, because the
+     details this was built for are clauses ("herald timed out"). The agent's own
+     sentences are whole sentences and arrive punctuated, so without this the
+     card reads "…lo intento de nuevo.. Nada de tu lienzo ha cambiado." — which
+     only became visible once the canvas stopped dropping the detail. */
+  const clause = () => props.detail?.replace(/[\s.\u2026]+$/u, '') ?? '';
+
+  return (
+    <div
+      class="astral-chrome astral-agentic-card astral-agentic-card-interactive"
+      role="status"
+      aria-live="polite"
+    >
+      <AstralMark size={40} style={{ opacity: '0.55', display: 'block' }} />
+      <div style={{ "text-align": 'center' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            "align-items": 'center',
+            gap: '7px',
+            "font-size": 'var(--font-body)',
+            "font-weight": 'var(--font-weight-semibold)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <AlertTriangleIcon size={14} />
+          {t('agentic.failed.title')}
+        </div>
+        <div
+          style={{
+            "font-size": 'var(--font-small)',
+            color: 'var(--text-secondary)',
+            "margin-top": '5px',
+            "line-height": '1.5',
+          }}
+        >
+          {clause()
+            ? t('agentic.failed_detail', { detail: clause() })
+            : t('agentic.failed')}
+        </div>
       </div>
-      <div
+      <button
+        class="icon-btn"
+        onClick={props.onDismiss}
+        title={t('agentic.failed_dismiss')}
+        aria-label={t('agentic.failed_dismiss')}
         style={{
           "font-size": 'var(--font-small)',
-          color: 'var(--text-secondary)',
-          "margin-top": '5px',
-          "line-height": '1.5',
+          color: 'var(--accent-text)',
+          padding: '5px 12px',
+          width: 'auto',
+          height: 'auto',
+          "border-radius": '6px',
+          border: '1px solid var(--border-default)',
         }}
       >
-        {props.detail
-          ? t('agentic.failed_detail', { detail: props.detail })
-          : t('agentic.failed')}
-      </div>
+        {t('agentic.failed_dismiss')}
+      </button>
     </div>
-    <button
-      class="icon-btn"
-      onClick={props.onDismiss}
-      title={t('agentic.failed_dismiss')}
-      aria-label={t('agentic.failed_dismiss')}
-      style={{
-        "font-size": 'var(--font-small)',
-        color: 'var(--accent-text)',
-        padding: '5px 12px',
-        width: 'auto',
-        height: 'auto',
-        "border-radius": '6px',
-        border: '1px solid var(--border-default)',
-      }}
-    >
-      {t('agentic.failed_dismiss')}
-    </button>
-  </div>
-);
+  );
+};
 
 // ---------------------------------------------------------------------------
 // The in-panel strip — a panel being re-rendered

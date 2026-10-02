@@ -77,6 +77,19 @@ export const AlertTriangleIcon = svg(() => <>
   <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
 </>);
 
+/**
+ * For things the reader should know, not things that went wrong.
+ *
+ * Kept separate from `AlertTriangleIcon` deliberately: a triangle is the shape
+ * this app uses for a failure, and a transient condition — "nothing could be
+ * reached just now, ask again" — is not one. Same muted weight, different
+ * shape, so the difference survives greyscale and colour blindness.
+ */
+export const InfoIcon = svg(() => <>
+  <circle cx="12" cy="12" r="10" />
+  <line x1="12" y1="11" x2="12" y2="16" /><line x1="12" y1="8" x2="12.01" y2="8" />
+</>);
+
 export const CheckIcon = svg(() => <polyline points="20 6 9 17 4 12" />);
 
 export const SparkleIcon = svg(() => <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />);
