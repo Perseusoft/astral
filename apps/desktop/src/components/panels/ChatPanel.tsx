@@ -176,6 +176,12 @@ const ChatPanel: Component<Props> = (props) => {
           return;
         }
 
+        // Copy every field the backend sends and the status line can draw. This
+        // list used to stop at `result_count`, which is why a turn that really
+        // did call two services and run a search showed a bare result count and
+        // no provider badge — and why the badge's absence was read, during this
+        // bug's diagnosis, as "no provider answered" rather than "nobody passed
+        // the field on".
         const pu = e.payload.usage as any;
         const usage = pu ? {
           prompt_tokens: pu.prompt_tokens ?? 0,
@@ -183,9 +189,14 @@ const ChatPanel: Component<Props> = (props) => {
           total_tokens: pu.total_tokens ?? ((pu.prompt_tokens ?? 0) + (pu.completion_tokens ?? 0)),
           cost_usd: pu.cost_usd,
           model: pu.model,
+          provider: pu.provider,
           search_mode: pu.search_mode,
           response_time_ms: pu.response_time_ms,
           result_count: pu.result_count,
+          services_called: pu.services_called,
+          search_queries: pu.search_queries,
+          pages_crawled: pu.pages_crawled,
+          llm_calls: pu.llm_calls,
         } : undefined;
         chatStore.updateMessage(targetId, e.payload.text, usage);
 
@@ -205,7 +216,14 @@ const ChatPanel: Component<Props> = (props) => {
     const u3 = await listen<{ results: any[] }>('agent:action_result', (e) => {
       if (e.payload.results) {
         agentStatus.setFetching();
+        // Two lists, because they answer two different questions. `services` is
+        // who was called (what the usage line reports); `rendered` is who put
+        // something on the canvas. They differ whenever a service answers with
+        // nothing, and the sentence the user reads must only name the second —
+        // "I found 20 results on Herald and Stream" when Stream returned an
+        // empty list is a promise the canvas does not keep.
         const services: string[] = [];
+        const rendered: string[] = [];
         let totalItems = 0;
         for (const r of e.payload.results) {
           if (r.success && r.data) {
@@ -215,7 +233,7 @@ const ChatPanel: Component<Props> = (props) => {
             // so the UADP inspector can show what the service actually declared
             // (the flattening drops `description` and `key_concepts`).
             const hints = { category: r.hints?.category, ...(r.hints?.rendering || {}) };
-            dataStore.addRawData(
+            const landed = dataStore.addRawData(
               svcId,
               r.data,
               hints,
@@ -231,8 +249,14 @@ const ChatPanel: Component<Props> = (props) => {
               serviceMapFrom(r),
             );
             services.push(svcId);
-            const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? [r.data]);
-            totalItems += Array.isArray(items) ? items.length : 1;
+            // Count what the store rendered, not what this file guesses is in the
+            // body. The guess it replaces was `r.data?.items ?? [r.data]` — one
+            // envelope key against the store's list of twenty-two — so a service
+            // answering under any other key was reported as a single result while
+            // the agent's own count said twenty. Nobody can act on a number no
+            // layer agrees with.
+            totalItems += landed.itemCount;
+            if (landed.itemCount > 0) rendered.push(svcId);
           }
         }
 
@@ -268,15 +292,26 @@ const ChatPanel: Component<Props> = (props) => {
           // clause appended to an unterminated sentence, which reads correctly
           // in both.
           const svcList = svcNames.join(t('chat.summary.and'));
+          // The services that actually drew something, for the sentence that
+          // points at panels. Falls back to everyone called only when the
+          // distinction is moot (nothing rendered anywhere), where the next
+          // branch is the one that runs anyway.
+          const renderedList = [...new Set(rendered)]
+            .map(s => s.charAt(0).toUpperCase() + s.slice(1))
+            .join(t('chat.summary.and')) || svcList;
           let summary: string;
           if (totalItems === 0) {
+            // The store rendered nothing, so say so. This used to be reachable
+            // only by accident: the count came from a guess at the body, and a
+            // body whose list sat under an unread key counted as one result —
+            // the turn claimed a find and left the canvas untouched.
             summary = t('chat.summary.none', { services: svcList });
           } else {
             const shape =
               totalItems === 1 ? 'chat.summary.found_one'
               : totalItems > 5 ? 'chat.summary.found_many'
               : 'chat.summary.found';
-            summary = t(shape, { count: String(totalItems), services: svcList });
+            summary = t(shape, { count: String(totalItems), services: renderedList });
 
             // Add contextual suggestions based on services
             if (uniqueSvcs.includes('stream') && !uniqueSvcs.includes('market')) {
@@ -300,6 +335,9 @@ const ChatPanel: Component<Props> = (props) => {
             completion_tokens: Math.ceil(estimatedTokens * 0.7),
             total_tokens: estimatedTokens,
             services_called: uniqueSvcs,
+            // What landed, from the store that landed it — the same number the
+            // sentence above used, so the line and the prose cannot disagree.
+            result_count: totalItems,
           };
 
           chatStore.updateMessage(id, summary, usage);
