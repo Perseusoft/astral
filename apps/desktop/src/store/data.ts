@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { SERVICE_BY_ID } from '@astral/uadp-core';
 import type { ContentLanguageReport } from '../lib/content-language';
 import { readEnvelope } from '../lib/service-navigation';
+import { readItemList } from '../lib/envelope-items';
 
 /**
  * The manifest blocks a panel needs to draw a service's navigation (§18).
@@ -201,6 +202,34 @@ export interface DataState {
   nextZ: number;
 }
 
+/**
+ * What `addRawData` did with a fetch — and, crucially, whether it did nothing.
+ *
+ * This used to return `void`, so the only way a caller could describe the turn
+ * was to re-derive the item count from the raw body with its own, shorter idea of
+ * where the list lives. The two disagreed (see `envelope-items.ts`) and the chat
+ * line therefore promised results no panel ever showed. The store now reports
+ * what it actually rendered, and the chat says that.
+ */
+export interface AddRawDataResult {
+  /** The panel the objects landed in. `null` when nothing was rendered. */
+  panelId: string | null;
+  /** How many objects this fetch put on screen. `0` is a real answer. */
+  itemCount: number;
+  /**
+   * A panel the user had closed to the sidebar (or minimised) was brought back
+   * because this fetch landed in it. See the reuse branch for why.
+   */
+  surfaced: boolean;
+  /**
+   * `'empty'`     — the service answered with no objects; no panel exists for it.
+   * `'created'`   — a new panel was opened.
+   * `'reused'`    — the service's existing panel took the objects.
+   * `'charted'`   — every object was a chart; chart panels were spawned instead.
+   */
+  outcome: 'empty' | 'created' | 'reused' | 'charted';
+}
+
 function createDataStore() {
   const [state, setState] = createStore<DataState>({
     panels: [],
@@ -235,6 +264,10 @@ function createDataStore() {
    *                      Optional, and absent from every call site until a transport
    *                      forwards them; the response envelope's own `links` are read
    *                      from `data` below and need no caller at all.
+   * @returns             what was rendered, so the caller can tell the user. A
+   *                      turn that fetched and drew nothing is reported, never
+   *                      swallowed: the old `void` return let an empty answer
+   *                      disappear with no panel and no sentence about it.
    */
   function addRawData(
     serviceId: string,
@@ -244,9 +277,11 @@ function createDataStore() {
     language?: ContentLanguageReport | null,
     provider?: unknown,
     map?: ServiceMapBlocks,
-  ) {
+  ): AddRawDataResult {
     const items = extractItems(serviceId, data);
-    if (items.length === 0) return;
+    if (items.length === 0) {
+      return { panelId: null, itemCount: 0, surfaced: false, outcome: 'empty' };
+    }
 
     // The envelope, before it is thrown away. `extractItems` reaches past it for
     // `items`, which is how "here is everything else I have" has been arriving
@@ -263,7 +298,7 @@ function createDataStore() {
     }
     // If ALL items are charts, nothing more to do — don't create a data panel.
     if (items.every(i => (i.data as any)?.uadp_type === 'uadp:chart')) {
-      return;
+      return { panelId: null, itemCount: items.length, surfaced: false, outcome: 'charted' };
     }
 
     const renderHints: RenderHints = hints || {};
@@ -276,6 +311,7 @@ function createDataStore() {
     const existing = state.panels.find(
       p => p.serviceId === serviceId && (!p.kind || p.kind === 'data'),
     );
+    let surfaced = false;
     if (existing) {
       const newDataIds = new Set(items.map(i => (i.data as any).id || i.id));
       const kept = existing.items.filter(old => !newDataIds.has((old.data as any).id || old.id));
@@ -304,6 +340,51 @@ function createDataStore() {
       // subtracts — the panel cannot be emptied by a bad refresh.
       setState('panels', p => p.id === existing.id, 'refresh', undefined);
       setState('panels', p => p.id === existing.id, 'refreshedAt', Date.now());
+
+      /* Data that lands in a panel the user cannot see has not been delivered.
+         This is the bug a v0.1.4 user hit: a first-run panel for `astral`,
+         closed to the sidebar on day one, was still the panel this branch found
+         a day later. Three turns of real items merged into it — the store had
+         them, `refreshedAt` moved, the status line counted them — behind
+         `hidden: true`. The canvas stayed on "Hello" and the product looked
+         broken while working perfectly.
+
+         So a reuse that lands items surfaces the panel. The alternative was to
+         open a fresh panel beside the hidden one, and it is worse: it leaves two
+         panels for one service, the sidebar entry the user recognises keeps the
+         stale copy, and panel ids are referenced by sessions and synthesis
+         sources, so identity is worth preserving. The cost is real — a user who
+         deliberately closed this panel sees it return — but they only see it
+         return on a turn they asked for, carrying what they just asked for, and
+         closing it again is one click. An invisible answer costs them the
+         feature.
+
+         Restraint on the z-order: the bump only happens when something actually
+         had to be surfaced, so an ordinary refresh of a visible panel never
+         steals the front from a layout the user arranged. */
+      if (existing.hidden || existing.minimized) {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+        setState('panels', p => p.id === existing.id, produce(p => {
+          p.hidden = false;
+          // Minimised is also "the new items are not readable" — the title bar
+          // is on the canvas but nothing that arrived is. The panel was opened
+          // by this answer, so it opens for it.
+          p.minimized = false;
+          // A panel keeps the coordinates it had when it was put away, and the
+          // window may have shrunk since. Un-hiding it onto empty space past the
+          // right or bottom edge satisfies the flag and not the user, so the
+          // position is clamped far enough in for the header — the thing you
+          // grab, close or reload with — to be reachable. A panel already inside
+          // the window is not moved.
+          p.x = Math.min(Math.max(0, p.x), Math.max(0, vw - 120));
+          p.y = Math.min(Math.max(0, p.y), Math.max(0, vh - 80));
+        }));
+        bringToFront(existing.id);
+        surfaced = true;
+      }
+
+      return { panelId: existing.id, itemCount: items.length, surfaced, outcome: 'reused' };
     } else {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -339,6 +420,7 @@ function createDataStore() {
       };
       setState('panels', prev => [...prev, panel]);
       setState('nextZ', z => z + 1);
+      return { panelId: panel.id, itemCount: items.length, surfaced, outcome: 'created' };
     }
   }
 
@@ -417,7 +499,17 @@ function createDataStore() {
     setState('panels', p => p.id === panelId, 'minimized', m => !m);
   }
 
-  /** Hide from canvas but keep in workspace sidebar for reopening. */
+  /**
+   * Hide from canvas but keep in workspace sidebar for reopening.
+   *
+   * "Hidden" means *for now*, not *for good* — `closePanel` is for good. The
+   * difference matters because this panel stays the one `addRawData` reuses for
+   * its service, so the next answer from that service lands here and brings it
+   * back (see the reuse branch). Hiding is therefore a statement about the
+   * content currently in the panel, not a standing refusal of the service; a
+   * standing refusal has no way to exist while every fetch has to be rendered
+   * somewhere the user can see it.
+   */
   function hidePanel(panelId: string) {
     setState('panels', p => p.id === panelId, produce(p => { p.hidden = true; p.minimized = false; }));
   }
@@ -709,24 +801,23 @@ function createDataStore() {
   };
 }
 
+/**
+ * Turn a response body into the panel's items.
+ *
+ * Which part of the body holds them is not decided here any more: `readItemList`
+ * owns that, and owns it jointly with the Rust agent, because a client that finds
+ * fewer objects than the agent described is how a 20-item newspaper became one
+ * row of envelope metadata under a line claiming twenty results.
+ */
 function extractItems(serviceId: string, data: unknown): DataItem[] {
-  const wrap = (arr: unknown[]): DataItem[] => arr.map((r: any, i) => ({
+  const { objects } = readItemList(data);
+  return objects.map((r: any, i) => ({
     id: `${serviceId}-${Date.now()}-${i}`,
     serviceId,
     uadpType: r?.uadp_type || detectType(r),
     data: r as Record<string, unknown>,
     receivedAt: Date.now(),
   }));
-
-  if (Array.isArray(data)) return wrap(data);
-  if (typeof data === 'object' && data !== null) {
-    const obj = data as Record<string, unknown>;
-    for (const key of ['items', 'posts', 'videos', 'tracks', 'products', 'transactions', 'accounts', 'emails', 'results', 'data', 'content', 'feed']) {
-      if (Array.isArray(obj[key])) return wrap(obj[key] as unknown[]);
-    }
-    return wrap([data]);
-  }
-  return [];
 }
 
 function detectType(d: any): string {
