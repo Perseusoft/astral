@@ -288,6 +288,152 @@ impl UadpServiceEntry {
             .collect();
         (!tags.is_empty()).then_some(tags)
     }
+
+    /// What this service says its own data *is*, read from `quality.data_fidelity`.
+    ///
+    /// `None` means the manifest did not say — either it has never heard of the
+    /// field, or it used a word this client does not know. Both are the same
+    /// answer and both are reported, per §23.7: an unknown word in a closed list
+    /// is dropped and logged, and the service renders as one that declared
+    /// nothing. It is **not** read as a claim either way.
+    ///
+    /// Nothing is parsed out at discovery time and nothing new is persisted: the
+    /// whole `quality` block is already kept verbatim on the entry, so this is a
+    /// read over a field a registry written before this change already contains.
+    /// That is why no `serde(default)` and no cache migration ride along.
+    fn declared_fidelity(&self) -> Option<DataFidelity> {
+        let raw = self.quality.as_ref()?.get("data_fidelity")?.as_str()?;
+        match DataFidelity::from_declaration(raw) {
+            Some(fidelity) => Some(fidelity),
+            None => {
+                tracing::debug!(
+                    "[registry] {} declared quality.data_fidelity '{}', which this client \
+                     does not know — treating the service as having declared nothing",
+                    self.id,
+                    AstralMind::truncate_chars(raw, 32)
+                );
+                None
+            }
+        }
+    }
+
+    /// True when this service's data is demonstration data, so it must not be
+    /// routed to outside Demo Mode.
+    ///
+    /// Two sources, and the order between them is the whole design.
+    ///
+    /// **The manifest wins.** A service that declares `quality.data_fidelity` is
+    /// believed, in both directions. That is the only rule that keeps working for
+    /// a service Astral did not write: a third party publishing synthetic data
+    /// can say so and be withheld, and one of our own reference services that
+    /// starts carrying real scraped content can say *that* and be routed to in
+    /// real mode without a line of Rust changing. See [`DataFidelity`] for why
+    /// the declaration lives in the manifest rather than in a list here.
+    ///
+    /// **Our own reference services are the fallback.** A [`ServiceSource::Cosmos`]
+    /// entry that declares nothing is treated as demonstration data. This is not
+    /// Astral asserting something about a stranger's service: `COSMOS_SERVICES` is
+    /// a hardcoded list of Astral's own demo deployment, already in this file, and
+    /// [`is_reserved_service_id`] already refuses to let anyone else claim those
+    /// names. The fallback's authority stops exactly there — a
+    /// [`ServiceSource::External`] service that declares nothing is routed to in
+    /// both modes, because we have no standing to call a stranger's data fake.
+    ///
+    /// **The fallback only ever asserts "demonstration", never "live".** Which
+    /// direction an unprovable guess fails in matters: withholding a service that
+    /// turned out to be real costs the user one sentence telling them to connect an
+    /// account, while routing to a service we assumed was real and that is serving
+    /// lorem ipsum presents filler to someone who has explicitly asked for only
+    /// their own data. The first is a disappointment; the second is a lie. So
+    /// Astral under-claims, and the remedy for a reference service with real
+    /// content is one field in the manifest of the service that actually knows.
+    fn carries_demonstration_data(&self) -> bool {
+        match self.declared_fidelity() {
+            Some(fidelity) => fidelity == DataFidelity::Synthetic,
+            None => self.source == ServiceSource::Cosmos,
+        }
+    }
+
+    /// Whether this turn may route to this service at all.
+    ///
+    /// Demo Mode on is unconditional: every reachable service is routable, which
+    /// is today's behaviour exactly and the reason the default has to stay on.
+    fn is_routable(&self, demo_mode: bool) -> bool {
+        demo_mode || !self.carries_demonstration_data()
+    }
+}
+
+/// What a service says its content actually is, as declared in its manifest's
+/// `quality` block under `data_fidelity`.
+///
+/// ## Why the service declares this and Astral does not decide it
+///
+/// Demo Mode has to answer one question about every service: is this data the
+/// user's, or is it an exhibit? Three ways to answer it were available and only
+/// one of them survives contact with a service Astral did not write.
+///
+/// - **A list in Rust.** Quick, and wrong in the way that matters: it is Astral
+///   asserting a fact about somebody else's deployment, from a binary that ships
+///   quarterly, about content that changes daily. It also has nothing to say the
+///   moment a third party publishes a UADP manifest, which is the case the
+///   protocol exists for. [`UadpServiceEntry::carries_demonstration_data`] keeps a
+///   deliberately narrow residue of this — our own reference ids, which are
+///   already hardcoded in this file and already reserved to us — and nothing
+///   wider.
+/// - **Inferring it from the content.** Not available: nothing in a manifest says
+///   whether the last scrape ran, and a client that fetched the data to find out
+///   would have to fetch before it could decide whether to fetch.
+/// - **The service declaring it.** What this is. The publisher is the only party
+///   that knows whether its scraper ran, it can say so per release in the
+///   document it already publishes, and a client that has never heard of the
+///   field is unaffected (§23: unknown keys are dropped and reported).
+///
+/// It is declared inside `quality` rather than at the top level because `quality`
+/// is already the block for exactly this class of statement — it carries
+/// `data_source`, `verification` and `content_freshness` today — and is already
+/// kept verbatim on the registry entry, so reading one more field from it costs
+/// no new persisted state and no cache migration.
+///
+/// ## The vocabulary, and what the demo universe has to publish
+///
+/// Two words, because the question is binary and a third ("mixed") would be a
+/// claim no client could act on — a service whose feed is half real cannot be
+/// half-routed to.
+///
+/// What is NOT here is a `source` word. `quality.data_source` already says
+/// *whose* data it is (`first-party`, and the landing manifest publishes exactly
+/// that); this says whether that data is real. They are different questions and
+/// a service answers both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DataFidelity {
+    /// Real content about the real world — scraped, user-owned or published for
+    /// real. Routable in both modes.
+    ///
+    /// The word the demo universe's news service needs: its scraper runs daily
+    /// and its articles are real, so it is the one reference service that should
+    /// survive with Demo Mode off, and the only honest way for Astral to know
+    /// that is for the service to say it.
+    Live,
+    /// Demonstration content: generated, placeholder, or an account that belongs
+    /// to nobody. Withheld when Demo Mode is off.
+    Synthetic,
+}
+
+impl DataFidelity {
+    /// Read a declared word, or `None` for one this client does not know.
+    ///
+    /// Case- and whitespace-insensitive because this is a word out of a remote
+    /// document, and `"Synthetic"` means what `"synthetic"` means. Anything else
+    /// is not guessed at: see §23.7 — an unknown word in a closed list is dropped
+    /// and reported, and the publisher is treated as having said nothing, which is
+    /// the one reading that cannot invent a claim on their behalf.
+    fn from_declaration(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "live" => Some(Self::Live),
+            "synthetic" => Some(Self::Synthetic),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -658,6 +804,19 @@ enum TurnRoute {
     /// The honest end of a turn, and a rare one — it takes a populated catalog
     /// that covers none of what was asked. It is still not conversation.
     NothingCanServe,
+    /// Demo Mode is off and the services that could have served this turn are the
+    /// ones it withholds: they declare demonstration data, so they were never in
+    /// the catalog the router saw.
+    ///
+    /// Separated from [`Self::NothingCanServe`] because the two differ in the only
+    /// thing a user can act on. That one means Astral holds no service for the
+    /// subject; this one means it holds one and is not using it, by the user's own
+    /// setting. Collapsing them would answer "where is my bank balance?" with
+    /// "Astral has no banking service", which is both false and a dead end.
+    ///
+    /// Unreachable with Demo Mode on, by construction: nothing is withheld then,
+    /// so nothing can be withheld *as the reason*.
+    NoConnectedAccount,
     /// Query these services with this query.
     ///
     /// Every id in `services` was present in the registry when this was built.
@@ -754,6 +913,31 @@ impl WebSearchFailure {
             Self::RateLimited => std::borrow::Cow::Borrowed(AstralMind::RATE_LIMITED_MSG),
         }
     }
+}
+
+/// Everything about one turn that is not the input itself.
+///
+/// Three settings, each from a different place in the UI, each already validated
+/// by the command that received it. They are a struct rather than three
+/// parameters because two of them are `bool`s that mean unrelated things, and
+/// `process(input, mode, id, lang, false, true, app)` is a call nobody can check
+/// by reading.
+///
+/// Built at the IPC boundary and consumed whole: nothing here is derived from
+/// anything else, and nothing defaults. A caller that cannot supply a field has
+/// to decide what it means — see `commands::resolve_demo_mode` for the one case
+/// where the decision was not obvious.
+pub struct TurnOptions {
+    /// The language the user's reply is written in, already narrowed to one
+    /// Astral supports.
+    pub language: ReplyLanguage,
+    /// This turn came from a reload, so the manifests behind it should be re-read
+    /// rather than served from the registry. `false` for every ordinary turn.
+    pub refresh_manifests: bool,
+    /// Demo Mode. `true` routes to every reachable service, which is the
+    /// behaviour that shipped; `false` withholds the ones that declare
+    /// demonstration data.
+    pub demo_mode: bool,
 }
 
 pub struct AstralMind {
@@ -1628,17 +1812,29 @@ impl AstralMind {
         - The new message is its OWN request by default. A new generic browse word ('read', 'news', 'show me', 'what do you have', 'more') with NO topic named is a FRESH browse — use query:'latest', even if the previous turn searched for something specific. Do NOT keep re-searching yesterday's topic just because it's the most recent thing in history.\n\
         - Example: history says previous message searched 'oil news' with 0 results, then user just says 'read' → treat as a brand-new generic request: query:'latest', NOT 'oil'.";
 
-    async fn ask_llm_for_plan(&self, user_input: &str) -> LlmPlan {
+    /// Ask the router which services this turn is for.
+    ///
+    /// `demo_mode` decides which services are in the catalog the router is shown,
+    /// and that is the whole reason the flag travels this far. Demo Mode could
+    /// have been a line appended to the prompt — "do not use the demo services" —
+    /// and a line in a prompt is a request, not a gate: the routing rules below
+    /// name `stream`, `herald` and `lyra` as worked examples, so a small model
+    /// asked not to use them will still reach for one, and the turn would then be
+    /// a dead end for a reason the user never asked for. A service that is not in
+    /// the list cannot be named.
+    async fn ask_llm_for_plan(&self, user_input: &str, demo_mode: bool) -> LlmPlan {
 
         // Build service catalog from discovered manifests.
         //
         // An empty catalog cannot reach here: `route_turn` answers that case
-        // itself, as `TurnRoute::NothingReachable`. It used to be answered here,
-        // by returning `is_conversation: true` — which is how an empty registry
-        // turned every message for the rest of the process into small talk.
+        // itself, as `TurnRoute::NothingReachable` or — when Demo Mode is what
+        // emptied it — `TurnRoute::NoConnectedAccount`. It used to be answered
+        // here, by returning `is_conversation: true` — which is how an empty
+        // registry turned every message for the rest of the process into small
+        // talk.
         let catalog = {
             let reg = self.registry.read().await;
-            reg.services.values().map(|svc| {
+            reg.services.values().filter(|svc| svc.is_routable(demo_mode)).map(|svc| {
                 let persona = svc.hints.get("description")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
@@ -1702,16 +1898,20 @@ impl AstralMind {
             }
             Err(e) => {
                 tracing::warn!("[mind] failed to parse LLM plan: {} — response: {}", e, &response[..response.len().min(200)]);
-                self.fallback_plan(user_input).await
+                self.fallback_plan(user_input, demo_mode).await
             }
         }
     }
 
     /// Fallback plan when the router's answer could not be parsed — uses basic
     /// keyword matching.
-    async fn fallback_plan(&self, input: &str) -> LlmPlan {
+    ///
+    /// Takes `demo_mode` because this is a second routing path, not a lesser one:
+    /// an unparseable router answer must not become the way a withheld service
+    /// gets queried anyway.
+    async fn fallback_plan(&self, input: &str, demo_mode: bool) -> LlmPlan {
         let query = Self::extract_query(input);
-        let matched = self.keyword_services(input).await;
+        let matched = self.keyword_services(input, demo_mode).await;
 
         if matched.is_empty() && Self::is_conversational(input) {
             return LlmPlan { is_conversation: true, ..Default::default() };
@@ -1721,7 +1921,7 @@ impl AstralMind {
             is_conversation: false,
             services: if matched.is_empty() {
                 // Cross-service search fallback
-                self.searchable_services().await
+                self.searchable_services(demo_mode).await
             } else {
                 matched
             },
@@ -1734,19 +1934,30 @@ impl AstralMind {
     ///
     /// Reads the registry, so every id it returns resolves by construction —
     /// which is the property that makes it usable as a salvage for a router that
-    /// named ids this registry does not have.
-    async fn keyword_services(&self, input: &str) -> Vec<String> {
+    /// named ids this registry does not have. With `demo_mode` false it returns
+    /// only ids that are also *routable*, so the stronger property holds: every id
+    /// is one this turn is allowed to query.
+    async fn keyword_services(&self, input: &str, demo_mode: bool) -> Vec<String> {
         let reg = self.registry.read().await;
-        reg.match_services(input).iter().map(|svc| svc.id.clone()).collect()
+        reg.match_services(input)
+            .iter()
+            .filter(|svc| svc.is_routable(demo_mode))
+            .map(|svc| svc.id.clone())
+            .collect()
     }
 
     /// Every service that declares a search endpoint — the cross-service search,
     /// used when there is a real question and nothing more specific to aim it at.
-    async fn searchable_services(&self) -> Vec<String> {
+    ///
+    /// Gated too, and this is the one that mattered most: it is the blind fallback
+    /// that fires when nothing else matched, so an ungated version would hand a
+    /// real-mode turn the entire demonstration universe at precisely the moment
+    /// the router had failed to pick anything.
+    async fn searchable_services(&self, demo_mode: bool) -> Vec<String> {
         let reg = self.registry.read().await;
         reg.services
             .values()
-            .filter(|svc| svc.search.is_some())
+            .filter(|svc| svc.search.is_some() && svc.is_routable(demo_mode))
             .map(|svc| svc.id.clone())
             .collect()
     }
@@ -1764,13 +1975,48 @@ impl AstralMind {
     /// only the service list.
     ///
     /// Empty means genuinely nothing: no keyword match and not one service in the
-    /// catalog that can be searched.
-    async fn salvage_services(&self, user_input: &str) -> Vec<String> {
-        let matched = self.keyword_services(user_input).await;
+    /// catalog that can be searched — or, with `demo_mode` false, not one such
+    /// service that this mode allows. Which of those two it was is the question
+    /// [`Self::nothing_to_query`] answers.
+    async fn salvage_services(&self, user_input: &str, demo_mode: bool) -> Vec<String> {
+        let matched = self.keyword_services(user_input, demo_mode).await;
         if !matched.is_empty() {
             return matched;
         }
-        self.searchable_services().await
+        self.searchable_services(demo_mode).await
+    }
+
+    /// Which dead end a turn reached, once it is established that it reached one.
+    ///
+    /// Asks the question the user's next action depends on: *would Demo Mode have
+    /// had something?* It is answered by running the same salvage again with the
+    /// gate open, which is a registry read and no network — cheap enough to spend
+    /// on being right about which sentence someone is shown.
+    ///
+    /// - Yes → the gate is the reason. [`TurnRoute::NoConnectedAccount`], and the
+    ///   user is told that what could have answered was demonstration data.
+    /// - No → the gate is incidental; the catalog genuinely does not cover the
+    ///   subject. [`TurnRoute::NothingCanServe`], exactly as before.
+    ///
+    /// A global "is anything withheld?" flag would have been cheaper and would
+    /// have blamed Demo Mode for every unanswerable question in real mode,
+    /// including the ones no service has ever covered. That is the kind of
+    /// almost-true explanation that teaches users to distrust the next one.
+    async fn nothing_to_query(&self, user_input: &str, demo_mode: bool) -> TurnRoute {
+        if demo_mode {
+            return TurnRoute::NothingCanServe;
+        }
+        let withheld = self.salvage_services(user_input, true).await;
+        if withheld.is_empty() {
+            return TurnRoute::NothingCanServe;
+        }
+        tracing::info!(
+            "[mind] nothing routable with Demo Mode off, but {:?} would have served this \
+             turn — reporting it as nothing connected rather than as a question no \
+             service covers",
+            withheld
+        );
+        TurnRoute::NoConnectedAccount
     }
 
     // ── Data extraction helpers ──────────────────────────────────────────
@@ -2213,7 +2459,8 @@ impl AstralMind {
 
     // ── Main process pipeline ───────────────────────────────────────────
 
-    /// Run one turn.
+    /// Run one turn, with [`TurnOptions`] carrying everything about it that is not
+    /// the input.
     ///
     /// `language` is the language the user picked in Settings; it reaches every
     /// prompt whose output the user reads and none of the prompts that are
@@ -2224,20 +2471,34 @@ impl AstralMind {
     /// again, so the manifests behind it should be re-read rather than served
     /// from the registry. It is `false` for every ordinary turn — see
     /// [`Self::refresh_manifests`] for why the default must stay cached.
+    ///
+    /// `demo_mode` is the Demo Mode toggle from Settings. `true` is today's
+    /// behaviour in full: every reachable service is routable. `false` withholds
+    /// the services that declare demonstration data — see
+    /// [`UadpServiceEntry::carries_demonstration_data`] — from routing, not merely
+    /// from the prompt, which is what makes the toggle do something on this path
+    /// at all. The flag was already crossing to the gateway on the web path and
+    /// had no parameter to arrive in here, so turning Demo Mode off changed
+    /// nothing on the build the user runs.
+    ///
+    /// The three travel in a [`TurnOptions`] rather than as three more positional
+    /// `bool`s and enums. Two adjacent booleans whose meanings are unrelated is a
+    /// call site nobody can read, and the third one was going to be added anyway.
     pub async fn process(
         &self,
         input: super::input::UnifiedInput,
         mode: String,
         _agent_id: String,
-        language: ReplyLanguage,
-        refresh_manifests: bool,
+        options: TurnOptions,
         app: tauri::AppHandle,
     ) -> Result<(), MindError> {
+        let TurnOptions { language, refresh_manifests, demo_mode } = options;
         tracing::debug!(
-            "[mind] input: {} (mode={}, language={})",
+            "[mind] input: {} (mode={}, language={}, demo_mode={})",
             input.content,
             mode,
-            language.code()
+            language.code(),
+            demo_mode
         );
 
         // Save to history
@@ -2253,7 +2514,7 @@ impl AstralMind {
             return self.process_web_search(&query, &input.content, language, &app).await;
         }
 
-        let (services, query, plan_usage) = match self.route_turn(&input.content).await {
+        let (services, query, plan_usage) = match self.route_turn(&input.content, demo_mode).await {
             TurnRoute::NothingReachable => {
                 return self.report_nothing_reachable(language, &app);
             }
@@ -2265,6 +2526,9 @@ impl AstralMind {
             }
             TurnRoute::NothingCanServe => {
                 return self.report_nothing_can_serve(language, &app);
+            }
+            TurnRoute::NoConnectedAccount => {
+                return self.report_no_connected_account(language, &app);
             }
             TurnRoute::Data { services, query, plan_usage } => (services, query, plan_usage),
         };
@@ -2294,9 +2558,28 @@ impl AstralMind {
         // conversational path in this file and only `TurnRoute::SmallTalk`
         // reaches it: `process_conversation`, the second one this used to call,
         // is gone precisely so that it cannot be reached from here again.
-        let services = self.resolve_services(&services).await;
+        //
+        // The mode is applied a second time here, over the entries rather than the
+        // ids. `route_turn` already filtered, so in a correct run this removes
+        // nothing — but it is the last point before a request is built with the
+        // user's bearer on it, and "a demonstration service is never fetched in
+        // real mode" is worth more as an invariant of the transport than as a
+        // property of one routing function. A refresh between routing and lookup
+        // can also replace an entry with a manifest that now declares itself
+        // synthetic, and this is where that is noticed.
+        let resolved = self.resolve_services(&services).await;
+        let withheld_late = resolved.iter().filter(|svc| !svc.is_routable(demo_mode)).count();
+        let services: Vec<UadpServiceEntry> =
+            resolved.into_iter().filter(|svc| svc.is_routable(demo_mode)).collect();
 
         if services.is_empty() {
+            if withheld_late > 0 {
+                tracing::warn!(
+                    "[mind] {withheld_late} routed service(s) became non-routable between \
+                     routing and lookup with Demo Mode off — reporting nothing connected"
+                );
+                return self.report_no_connected_account(language, &app);
+            }
             tracing::warn!(
                 "[mind] every routed service vanished from the registry between routing \
                  and lookup — reporting the turn rather than answering it as chat"
@@ -2323,16 +2606,42 @@ impl AstralMind {
     /// talk — and a test can only state that if "what this turn was" is a value
     /// it can read rather than an event it has to intercept.
     ///
+    /// `demo_mode` is the user's Demo Mode toggle, and it gates this function
+    /// rather than the prompt inside it. Every path out of here that names a
+    /// service — the router's catalog, the keyword salvage, the blind
+    /// cross-service search — is filtered by [`UadpServiceEntry::is_routable`], so
+    /// with Demo Mode off a demonstration service is not something the model is
+    /// asked to avoid, it is something the model is never shown.
+    ///
     /// [`process`]: AstralMind::process
-    async fn route_turn(&self, user_input: &str) -> TurnRoute {
+    async fn route_turn(&self, user_input: &str, demo_mode: bool) -> TurnRoute {
         self.ensure_discovered().await;
 
         // An empty catalog is its own answer. Nothing was reachable and nothing
         // was cached, so there is no service to route to and no honest way to
         // call the message small talk — the router is not even given the chance
         // to say so, because with no catalog to choose from it always did.
-        if self.registry.read().await.services.is_empty() {
-            return TurnRoute::NothingReachable;
+        //
+        // "Empty" now means empty *for this turn*: a registry full of
+        // demonstration services, read with Demo Mode off, has nothing in it to
+        // route to either. The two are told apart because the remedies are
+        // opposite — one asks the user to try again, the other asks them to
+        // connect something or turn the mode back on — and promising a retry to
+        // someone whose services are all there and all withheld would be the
+        // worst of the sentences available.
+        {
+            let reg = self.registry.read().await;
+            if reg.services.is_empty() {
+                return TurnRoute::NothingReachable;
+            }
+            if !reg.services.values().any(|svc| svc.is_routable(demo_mode)) {
+                tracing::info!(
+                    "[mind] all {} reachable service(s) carry demonstration data and Demo \
+                     Mode is off — nothing to route to this turn",
+                    reg.services.len()
+                );
+                return TurnRoute::NoConnectedAccount;
+            }
         }
 
         // ── LLM-driven routing ─────────────────────────────────────────
@@ -2344,35 +2653,59 @@ impl AstralMind {
         //
         // One cheap Haiku call replaces: is_conversational(), match_services(),
         // extract_query(), compute_relevance(), category_keywords(), stop_words.
-        let plan = self.ask_llm_for_plan(user_input).await;
+        let plan = self.ask_llm_for_plan(user_input, demo_mode).await;
         tracing::info!("[mind] LLM plan: {:?}", plan);
 
         if plan.is_conversation {
             return TurnRoute::SmallTalk;
         }
 
-        // What the router named, split by whether this registry has it.
+        // What the router named, split three ways: ids this turn may query, ids
+        // the registry has but this mode withholds, and ids it does not have.
         //
         // The split is the fix. The ids used to be carried on to
         // `resolve_services`, which drops the ones it cannot find — so a plan
         // naming only unknown ids arrived downstream as an empty list,
         // indistinguishable from a router that had named nothing, and was
-        // answered as small talk. Both halves are now visible at the point where
-        // the decision is made.
-        let (known, unknown): (Vec<String>, Vec<String>) = {
+        // answered as small talk. All three groups are now visible at the point
+        // where the decision is made.
+        //
+        // The withheld group is its own group rather than part of `unknown`
+        // because the two are different facts and the log below asserts one of
+        // them: "this catalog does not have that id" would be false about a
+        // service that is sitting in the registry, answering, and deliberately not
+        // being used. With Demo Mode on the group is always empty.
+        let mut known: Vec<String> = Vec::new();
+        let mut withheld: Vec<String> = Vec::new();
+        let mut unknown: Vec<String> = Vec::new();
+        {
             let reg = self.registry.read().await;
-            plan.services.into_iter().partition(|id| reg.services.contains_key(id))
-        };
+            for id in plan.services {
+                match reg.services.get(&id) {
+                    Some(svc) if svc.is_routable(demo_mode) => known.push(id),
+                    Some(_) => withheld.push(id),
+                    None => unknown.push(id),
+                }
+            }
+        }
 
         // Loud on purpose, and a `warn` rather than a `debug`. This is the line
         // whose absence turned a lookup failure into three days of looking: the
         // router was doing its job, the catalog simply did not contain what it
         // named, and nothing anywhere said so. Both lists travel — the ids it
         // named are only meaningful next to the ids it could have named.
+        //
+        // `catalog` is the ids the router was *shown*, not every id the registry
+        // holds, because that is the list the warning is about: a model cannot be
+        // faulted for not naming a service that was withheld from it.
         if !unknown.is_empty() {
             let catalog: Vec<String> = {
                 let reg = self.registry.read().await;
-                reg.services.keys().cloned().collect()
+                reg.services
+                    .values()
+                    .filter(|svc| svc.is_routable(demo_mode))
+                    .map(|svc| svc.id.clone())
+                    .collect()
             };
             tracing::warn!(
                 "[mind] router named {} service id(s) this catalog does not have: {:?} \
@@ -2381,6 +2714,19 @@ impl AstralMind {
                 unknown,
                 known,
                 catalog
+            );
+        }
+
+        // A separate line, and not a warning: nothing went wrong here. The model
+        // named a service that exists and that this mode does not offer — which
+        // with a filtered catalog means it copied an id out of the routing rules'
+        // worked examples rather than out of the list. Worth seeing when working
+        // out why a real-mode turn ended with nothing.
+        if !withheld.is_empty() {
+            tracing::info!(
+                "[mind] router named {:?}, which this catalog has but Demo Mode withholds \
+                 — not querying them",
+                withheld
             );
         }
 
@@ -2408,14 +2754,14 @@ impl AstralMind {
         // the query ("macbook pro" out of "videos about macbook pro") is the part
         // the model got right, and re-deriving it from the raw input with
         // `extract_query` would throw that away.
-        let salvaged = self.salvage_services(user_input).await;
+        let salvaged = self.salvage_services(user_input, demo_mode).await;
         if salvaged.is_empty() {
             tracing::warn!(
                 "[mind] routing miss and nothing to salvage with — no keyword match and \
                  no searchable service in a catalog of {} — reporting the turn as unanswerable",
                 self.registry.read().await.services.len()
             );
-            return TurnRoute::NothingCanServe;
+            return self.nothing_to_query(user_input, demo_mode).await;
         }
 
         tracing::info!("[mind] routing miss salvaged onto {:?}", salvaged);
@@ -2482,6 +2828,35 @@ impl AstralMind {
         app: &tauri::AppHandle,
     ) -> Result<(), MindError> {
         let _ = app.emit("agent:error", AgentError::no_service_can_answer(language));
+        Ok(())
+    }
+
+    /// Tell the user that Demo Mode is off and what could have answered was the
+    /// demonstration data it withholds.
+    ///
+    /// The third report, and the one this change could most easily have skipped.
+    /// Gating routing without it would have produced the quietest possible
+    /// failure: a user switches to real mode, asks for their inbox, and the model
+    /// — handed an empty or near-empty catalog — composes something agreeable
+    /// about data nobody fetched. That is the exact bug the other two reports
+    /// exist to end, re-entering through a setting.
+    ///
+    /// Same channel and same reasoning as its siblings: `agent:error` ends a turn
+    /// rather than completing it, so the reader is not left believing Astral
+    /// answered. Fixed localised copy, because the sentence has to name a Settings
+    /// toggle and the model cannot see Settings.
+    ///
+    /// [`report_nothing_can_serve`]: AstralMind::report_nothing_can_serve
+    fn report_no_connected_account(
+        &self,
+        language: ReplyLanguage,
+        app: &tauri::AppHandle,
+    ) -> Result<(), MindError> {
+        tracing::info!(
+            "[mind] Demo Mode is off and only demonstration services could have served \
+             this turn — reporting it as nothing connected"
+        );
+        let _ = app.emit("agent:error", AgentError::no_connected_account(language));
         Ok(())
     }
 
@@ -3986,6 +4361,17 @@ impl AstralMind {
             "source": serde_json::to_value(&s.source).unwrap_or_default(),
             "endpoints": s.endpoints.len(),
             "keywords": s.keywords,
+            // Whether Demo Mode has to be on for this service to be routed to.
+            //
+            // Additive, and the one thing this list owes the frontend now that the
+            // toggle does something: a settings panel that lists fourteen services
+            // and then answers every question with "connect an account" is telling
+            // the user two contradictory things. Which of these is routable in real
+            // mode is a question only this side can answer — it depends on each
+            // manifest's own declaration — so it is answered here rather than
+            // re-derived from a list of ids in TypeScript, which is the copy that
+            // would drift.
+            "demo_only": s.carries_demonstration_data(),
         })).collect()
     }
 
@@ -4007,6 +4393,15 @@ impl AstralMind {
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
+
+    /// Demo Mode as the product ships it and as every test below but the demo
+    /// ones runs: on. Spelled rather than passed as a bare `true` so a reader can
+    /// tell "this turn is in the demonstration universe" from the dozen other
+    /// booleans in these signatures.
+    const DEMO_ON: bool = true;
+    /// Demo Mode off — the real-data universe, where a service that declares
+    /// demonstration data is not in the catalog at all.
+    const DEMO_OFF: bool = false;
 
     fn manifest_with_id(service_id: &str) -> serde_json::Value {
         serde_json::json!({ "service_id": service_id, "category": "uadp:informational" })
@@ -4829,7 +5224,7 @@ mod discovery_tests {
         serving.store(false, std::sync::atomic::Ordering::SeqCst);
         let mind = a_mind_discovering(&[("herald", &base_url)]);
 
-        let route = mind.route_turn("show me the latest news about AI").await;
+        let route = mind.route_turn("show me the latest news about AI", DEMO_ON).await;
 
         assert!(
             matches!(route, TurnRoute::NothingReachable),
@@ -5006,7 +5401,7 @@ mod discovery_tests {
         .await;
         let mind = a_mind_routing(&[("stream", &video), ("orbit", &money)], &gateway);
 
-        let route = mind.route_turn("videos about macbook pro").await;
+        let route = mind.route_turn("videos about macbook pro", DEMO_ON).await;
 
         assert!(
             !matches!(route, TurnRoute::SmallTalk),
@@ -5049,7 +5444,7 @@ mod discovery_tests {
         .await;
         let mind = a_mind_routing(&[("herald", &news)], &gateway);
 
-        let route = mind.route_turn("videos about macbook pro").await;
+        let route = mind.route_turn("videos about macbook pro", DEMO_ON).await;
 
         assert_eq!(
             routed_services(&route),
@@ -5079,7 +5474,7 @@ mod discovery_tests {
         .await;
         let mind = a_mind_routing(&[("stream", &video)], &gateway);
 
-        let route = mind.route_turn("hola").await;
+        let route = mind.route_turn("hola", DEMO_ON).await;
 
         assert!(
             matches!(route, TurnRoute::SmallTalk),
@@ -5113,7 +5508,7 @@ mod discovery_tests {
         .await;
         let mind = a_mind_routing(&[("stream", &video), ("herald", &news)], &gateway);
 
-        let route = mind.route_turn("videos about macbook pro").await;
+        let route = mind.route_turn("videos about macbook pro", DEMO_ON).await;
 
         assert_eq!(
             routed_services(&route),
@@ -5149,7 +5544,7 @@ mod discovery_tests {
         .await;
         let mind = a_mind_routing(&[("herald", &news)], &gateway);
 
-        let route = mind.route_turn("videos about macbook pro").await;
+        let route = mind.route_turn("videos about macbook pro", DEMO_ON).await;
 
         assert!(
             matches!(route, TurnRoute::NothingCanServe),
@@ -5177,6 +5572,506 @@ mod discovery_tests {
                 language.services_unreachable_reply(),
                 "{}: this must not promise a retry that will not help",
                 language.code()
+            );
+        }
+    }
+
+    // ── Demo Mode as a routing gate ──────────────────────────────────────
+    //
+    // **The gap these close.** Demo Mode is a toggle in Settings whose own
+    // docstring says it withholds the account-scoped services. On the gateway
+    // path it did: `InputBar` sends `demoMode` and `buildTools` filters on it. On
+    // the desktop path — the build a user actually runs — `agent_send_text` had no
+    // parameter for the flag, so it never arrived, and every turn routed to the
+    // fourteen reference services whether the user had turned the mode off or
+    // not. The toggle moved and nothing changed.
+    //
+    // The tests below pin the four things that have to be true now: demo on
+    // behaves exactly as it did; demo off removes a demonstration service from the
+    // catalog the router is *shown*, not merely from its instructions; demo off
+    // with nothing left reports instead of chatting; and a service that declares
+    // real data survives both modes without anyone editing Rust.
+
+    /// Declare `quality.data_fidelity` on a manifest, as a service would.
+    fn declaring_fidelity(mut manifest: serde_json::Value, word: &str) -> serde_json::Value {
+        manifest["quality"] = serde_json::json!({ "data_fidelity": word });
+        manifest
+    }
+
+    /// A reference service that says nothing about its data — the state every
+    /// service in the demo universe is in today, and the one the fallback covers.
+    fn an_undeclared_reference_service(service_id: &str, tags: &[&str]) -> serde_json::Value {
+        a_searchable_service(service_id, "uadp:generic", tags)
+    }
+
+    /// Demo Mode on routes exactly as it did before any of this existed.
+    ///
+    /// The control, and the reason the flag defaults to on: a reference service
+    /// that declares nothing about its data is a perfectly good service to route
+    /// to while the user is in the demonstration universe. If this test ever goes
+    /// red, the gate has stopped being a gate and become a ban.
+    #[tokio::test]
+    async fn demo_mode_on_routes_to_a_demonstration_service_as_it_always_did() {
+        let (video, _) = counting_manifest_service(an_undeclared_reference_service(
+            "stream",
+            &["video", "videos"],
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["stream"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro", DEMO_ON).await;
+
+        assert_eq!(
+            routed_services(&route),
+            ["stream"],
+            "with Demo Mode on the demonstration universe is the whole point — got {route:?}"
+        );
+    }
+
+    /// **The claim that matters: the gate is on the catalog, not on the prompt.**
+    ///
+    /// Read off the wire, like `the_router_is_shown_the_catalog_ids_and_told_to_use
+    /// _only_those`, because the wire is the only place this is observable. A
+    /// prompt-level Demo Mode — "do not use the demo services" appended to the
+    /// instructions — would leave `- id:stream` sitting in the list, and the
+    /// routing rules name `stream`, `herald` and `lyra` as worked examples, so a
+    /// small model will reach for one regardless. What the model cannot do is name
+    /// a service it was never shown.
+    ///
+    /// Two services, which is what makes the assertion sharp: `herald` declares
+    /// `live` and must be in the list, `stream` declares nothing and is a reference
+    /// service, so it must not be. A filter that dropped everything, or nothing,
+    /// passes neither half.
+    #[tokio::test]
+    async fn demo_mode_off_keeps_a_demonstration_service_out_of_the_catalog_the_router_sees() {
+        let (video, _) = counting_manifest_service(an_undeclared_reference_service(
+            "stream",
+            &["video", "videos"],
+        ))
+        .await;
+        let (news, _) = counting_manifest_service(declaring_fidelity(
+            a_searchable_service("herald", "uadp:news", &["news", "articles"]),
+            "live",
+        ))
+        .await;
+        let (gateway, _hits, requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["herald"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video), ("herald", &news)], &gateway);
+
+        let _ = mind.route_turn("videos about macbook pro", DEMO_OFF).await;
+
+        let body = request_body(&requests, 0);
+        let prompt = body["user"].as_str().expect("the routing prompt travels as `user`");
+        assert!(
+            !prompt.contains("- id:stream"),
+            "a demonstration service must be absent from the catalog, not merely \
+             discouraged in it — got: {prompt}"
+        );
+        assert!(
+            prompt.contains("- id:herald"),
+            "and the service that declares real data must still be offered — got: {prompt}"
+        );
+        // Both are in the registry. The filter is per-turn, not a deletion: the
+        // same catalog answers a Demo Mode turn in full.
+        assert_eq!(
+            mind.registry.read().await.services.len(),
+            2,
+            "withholding a service from one turn must not evict it from the registry"
+        );
+    }
+
+    /// A router that names a withheld service does not get to reach it.
+    ///
+    /// The other half of the gate. The catalog filter stops the model being *told*
+    /// about `stream`; this stops it reaching `stream` by naming it anyway — which
+    /// a model that copied the id out of the routing rules' examples will do. The
+    /// turn still lands somewhere useful, because the salvage is gated too and
+    /// finds the one service this mode allows.
+    #[tokio::test]
+    async fn a_router_naming_a_withheld_service_does_not_reach_it() {
+        let (video, _) = counting_manifest_service(an_undeclared_reference_service(
+            "stream",
+            &["video", "videos"],
+        ))
+        .await;
+        let (news, _) = counting_manifest_service(declaring_fidelity(
+            a_searchable_service("herald", "uadp:news", &["news", "articles"]),
+            "live",
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["stream"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video), ("herald", &news)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro", DEMO_OFF).await;
+
+        let routed = routed_services(&route);
+        assert!(
+            !routed.contains(&"stream".to_string()),
+            "the router named a withheld service and the turn followed it — got {routed:?}"
+        );
+        assert_eq!(
+            routed,
+            ["herald"],
+            "the keyword salvage is gated too, so the turn lands on the one service \
+             this mode allows — got {routed:?}"
+        );
+    }
+
+    /// **Demo Mode off with nothing connected reports, rather than chats.**
+    ///
+    /// The consequence of the gate, and the part that had to ship with it. One
+    /// reference service, nothing declared, Demo Mode off: there is nothing to
+    /// route to. Handed an empty catalog, the model would have composed something
+    /// agreeable about an inbox nobody fetched — which is the silent failure the
+    /// other two reports in this file exist to end, re-entering through a setting.
+    ///
+    /// Three claims, and the second is the one that distinguishes a gate from a
+    /// hint: the router is **never asked**. A gateway hit count of zero is proof
+    /// that nothing was negotiated with a model about which services to avoid.
+    ///
+    /// The third is that this is not either of the existing dead ends. The catalog
+    /// is populated and answering, so it is not the outage, and Astral does hold a
+    /// service for the subject, so it is not "no service covers this".
+    #[tokio::test]
+    async fn demo_mode_off_with_only_demonstration_services_reports_rather_than_chats() {
+        use crate::agent_runtime::agent_error::{AgentErrorKind, AgentErrorSeverity};
+
+        let (video, _) = counting_manifest_service(an_undeclared_reference_service(
+            "stream",
+            &["video", "videos"],
+        ))
+        .await;
+        let (gateway, hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["stream"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("stream", &video)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro", DEMO_OFF).await;
+
+        assert!(
+            matches!(route, TurnRoute::NoConnectedAccount),
+            "a real-mode turn with only demonstration services must be reported, not \
+             answered — got {route:?}"
+        );
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the router was asked. With no routable service there is nothing to route, \
+             and paying a model call to be told so is how a gate becomes a hint"
+        );
+        assert!(
+            !mind.registry.read().await.services.is_empty(),
+            "and this is not the outage: the service answered, it is simply not this \
+             mode's to use"
+        );
+
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::no_connected_account(language);
+
+            assert_eq!(payload.kind, AgentErrorKind::NoConnectedAccount);
+            assert_eq!(payload.severity, AgentErrorSeverity::Notice);
+            assert_eq!(payload.message, language.no_connected_account_reply());
+            assert_ne!(
+                payload.message,
+                language.services_unreachable_reply(),
+                "{}: nothing failed, so this must not invite a retry",
+                language.code()
+            );
+            assert_ne!(
+                payload.message,
+                language.no_service_can_answer_reply(),
+                "{}: Astral has a service for this and is withholding it — saying it \
+                 has none would be false",
+                language.code()
+            );
+        }
+    }
+
+    /// **A service that declares real data survives both modes.**
+    ///
+    /// The point of putting the declaration in the manifest. `herald`'s scraper
+    /// runs and its articles are real, and the only party that knows that is
+    /// `herald` — so it says so, and from then on it is routable in real mode with
+    /// no list in Rust to edit and no release to ship. The same assertion run twice
+    /// is the whole contract.
+    #[tokio::test]
+    async fn a_service_that_declares_real_data_is_routable_in_both_modes() {
+        for demo_mode in [DEMO_ON, DEMO_OFF] {
+            let (news, _) = counting_manifest_service(declaring_fidelity(
+                a_searchable_service("herald", "uadp:news", &["news", "articles"]),
+                "live",
+            ))
+            .await;
+            let (gateway, _hits, _requests) =
+                counting_gateway(a_router_answering(serde_json::json!({
+                    "conversation": false,
+                    "services": ["herald"],
+                    "query": "ai",
+                })))
+                .await;
+            let mind = a_mind_routing(&[("herald", &news)], &gateway);
+
+            let route = mind.route_turn("news about ai", demo_mode).await;
+
+            assert_eq!(
+                routed_services(&route),
+                ["herald"],
+                "a service that declares live data must be reachable with demo_mode={demo_mode} \
+                 — got {route:?}"
+            );
+        }
+    }
+
+    /// Small talk stays small talk in real mode.
+    ///
+    /// Worth its own test because the gate runs before the router does: an
+    /// over-eager version that reported "nothing connected" whenever something was
+    /// withheld would answer "hola" with a lecture about connecting a bank
+    /// account. The gate only ever decides which services exist for this turn; what
+    /// the turn *is* remains the router's call.
+    #[tokio::test]
+    async fn a_greeting_in_real_mode_is_still_a_greeting() {
+        let (news, _) = counting_manifest_service(declaring_fidelity(
+            a_searchable_service("herald", "uadp:news", &["news"]),
+            "live",
+        ))
+        .await;
+        let (video, _) = counting_manifest_service(an_undeclared_reference_service(
+            "stream",
+            &["video"],
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(
+            serde_json::json!({ "conversation": true, "services": [], "query": "" }),
+        ))
+        .await;
+        let mind = a_mind_routing(&[("herald", &news), ("stream", &video)], &gateway);
+
+        let route = mind.route_turn("hola", DEMO_OFF).await;
+
+        assert!(
+            matches!(route, TurnRoute::SmallTalk),
+            "withholding a service must not turn a greeting into a dead end — got {route:?}"
+        );
+    }
+
+    /// A question that no service covers is still that, even in real mode.
+    ///
+    /// The distinction [`AstralMind::nothing_to_query`] exists to make. Both
+    /// services here declare real data, so nothing is withheld, so nothing can be
+    /// blamed on Demo Mode — and the user gets the sentence about a catalog that
+    /// does not cover the subject rather than one about connecting an account they
+    /// would not need.
+    #[tokio::test]
+    async fn a_real_mode_question_nothing_covers_is_not_blamed_on_demo_mode() {
+        let (news, _) = counting_manifest_service(declaring_fidelity(
+            a_service_that_cannot_be_searched("herald", "uadp:news"),
+            "live",
+        ))
+        .await;
+        let (gateway, _hits, _requests) = counting_gateway(a_router_answering(serde_json::json!({
+            "conversation": false,
+            "services": ["videos"],
+            "query": "macbook pro",
+        })))
+        .await;
+        let mind = a_mind_routing(&[("herald", &news)], &gateway);
+
+        let route = mind.route_turn("videos about macbook pro", DEMO_OFF).await;
+
+        assert!(
+            matches!(route, TurnRoute::NothingCanServe),
+            "nothing was withheld, so Demo Mode is not the explanation for this dead \
+             end — got {route:?}"
+        );
+    }
+
+    /// Who is believed about what, as a table.
+    ///
+    /// The declaration beats the fallback in both directions, and the fallback's
+    /// authority stops at Astral's own reference ids. The last two rows are the
+    /// ones worth staring at: a stranger's service that says nothing is routable in
+    /// real mode, because Astral has no standing to call someone else's data fake;
+    /// and a stranger's service that says `synthetic` is withheld, because it does.
+    #[test]
+    fn the_manifest_beats_the_fallback_and_the_fallback_stops_at_our_own_services() {
+        let cases: &[(&str, ServiceSource, Option<&str>, bool)] = &[
+            // A reference service that says nothing: demonstration data, by the
+            // fallback. This is every service in the demo universe today.
+            ("undeclared reference", ServiceSource::Cosmos, None, true),
+            // The same service, once it declares the truth about its scraper.
+            ("reference declaring live", ServiceSource::Cosmos, Some("live"), false),
+            // And one that confirms the fallback explicitly.
+            ("reference declaring synthetic", ServiceSource::Cosmos, Some("synthetic"), true),
+            // A third party that says nothing is believed to be real.
+            ("undeclared external", ServiceSource::External, None, false),
+            // A third party that admits to demonstration data is believed too.
+            ("external declaring synthetic", ServiceSource::External, Some("synthetic"), true),
+        ];
+
+        for &(label, ref source, declaration, expected) in cases {
+            let mut manifest = manifest_with_id("svc");
+            if let Some(word) = declaration {
+                manifest = declaring_fidelity(manifest, word);
+            }
+            let entry =
+                AstralMind::parse_manifest("svc", "https://svc.example", &manifest, source.clone());
+
+            assert_eq!(
+                entry.carries_demonstration_data(),
+                expected,
+                "{label}: wrong answer about whether this is demonstration data"
+            );
+            assert!(
+                entry.is_routable(true),
+                "{label}: Demo Mode on routes to everything reachable"
+            );
+            assert_eq!(
+                entry.is_routable(false),
+                !expected,
+                "{label}: real mode must route to exactly the services that are not \
+                 demonstration data"
+            );
+        }
+    }
+
+    /// A word this client does not know is a word it does not act on.
+    ///
+    /// §23.7: an unknown value in a closed list is dropped and reported, and the
+    /// publisher is read as having said nothing — which here means the fallback
+    /// decides. The alternative, treating an unrecognised word as a claim, would
+    /// let a typo (`"reai"`) either expose demonstration data in real mode or
+    /// withhold a real service, depending on which way the guess fell.
+    #[test]
+    fn a_fidelity_word_this_client_does_not_know_is_read_as_no_declaration() {
+        for word in ["real", "fake", "mixed", "LIVE ", "", "   ", "synthetic-ish"] {
+            let manifest = declaring_fidelity(manifest_with_id("svc"), word);
+            let external = AstralMind::parse_manifest(
+                "svc",
+                "https://svc.example",
+                &manifest,
+                ServiceSource::External,
+            );
+            let reference = AstralMind::parse_manifest(
+                "svc",
+                "https://svc.example",
+                &manifest,
+                ServiceSource::Cosmos,
+            );
+
+            // `"LIVE "` is the one word in this list that IS known — trimmed and
+            // lowercased, it is `live`. It is here to prove that the tolerance is
+            // for whitespace and case and not for invention.
+            let known = DataFidelity::from_declaration(word).is_some();
+            assert_eq!(
+                known,
+                word.trim().eq_ignore_ascii_case("live"),
+                "{word:?}: unexpected reading of the declared word"
+            );
+            assert!(
+                !external.carries_demonstration_data(),
+                "{word:?}: a third party's service must not become demonstration data \
+                 because of a word we could not read"
+            );
+            assert_eq!(
+                reference.carries_demonstration_data(),
+                !known,
+                "{word:?}: a reference service falls back to demonstration data unless \
+                 it actually said otherwise"
+            );
+        }
+    }
+
+    /// The service list tells the frontend which entries need Demo Mode.
+    ///
+    /// `uadp_list_services` is what a settings panel draws, and after this change
+    /// the catalog has two halves that behave differently. The alternative to
+    /// sending the answer was a list of demo ids in TypeScript, which is a second
+    /// copy of a judgement that depends on what each manifest declared — so it
+    /// would be wrong the moment a service changed its declaration, and wrong
+    /// silently.
+    #[tokio::test]
+    async fn the_service_list_says_which_entries_need_demo_mode() {
+        let mind = a_mind();
+        {
+            let mut reg = mind.registry.write().await;
+            for (id, source, declaration) in [
+                ("stream", ServiceSource::Cosmos, None),
+                ("herald", ServiceSource::Cosmos, Some("live")),
+                ("astral", ServiceSource::External, None),
+            ] {
+                let mut manifest = manifest_with_id(id);
+                if let Some(word) = declaration {
+                    manifest = declaring_fidelity(manifest, word);
+                }
+                let entry =
+                    AstralMind::parse_manifest(id, "https://svc.example", &manifest, source);
+                reg.services.insert(id.to_string(), entry);
+            }
+        }
+
+        let listed: HashMap<String, bool> = mind
+            .list_services()
+            .await
+            .into_iter()
+            .map(|svc| {
+                let id = svc["id"].as_str().expect("every entry names itself").to_string();
+                let demo_only = svc["demo_only"]
+                    .as_bool()
+                    .unwrap_or_else(|| panic!("{id} did not say whether it needs Demo Mode"));
+                (id, demo_only)
+            })
+            .collect();
+
+        assert_eq!(listed.get("stream"), Some(&true), "an undeclared reference service");
+        assert_eq!(listed.get("herald"), Some(&false), "one that declares real data");
+        assert_eq!(listed.get("astral"), Some(&false), "and a third party's");
+    }
+
+    /// A `quality` block without the field, and no `quality` block at all, are the
+    /// same answer: nothing was declared.
+    ///
+    /// The landing page publishes `quality` with `data_source`, `verification`,
+    /// `content_freshness` and `content_rating` and no `data_fidelity`, so this is
+    /// the shape a real manifest has today — and it must not be mistaken for a
+    /// declaration either way.
+    #[test]
+    fn a_quality_block_that_does_not_mention_fidelity_declares_nothing() {
+        let mut with_other_quality = manifest_with_id("svc");
+        with_other_quality["quality"] = serde_json::json!({
+            "data_source": "first-party",
+            "verification": "maintainer-published",
+        });
+
+        for manifest in [manifest_with_id("svc"), with_other_quality] {
+            let entry = AstralMind::parse_manifest(
+                "svc",
+                "https://svc.example",
+                &manifest,
+                ServiceSource::External,
+            );
+            assert!(entry.declared_fidelity().is_none());
+            assert!(
+                !entry.carries_demonstration_data(),
+                "an external service that declared nothing stays routable in real mode"
             );
         }
     }
@@ -5253,7 +6148,7 @@ mod discovery_tests {
         eprintln!("[live] catalog: {catalog:?}");
         assert!(!catalog.is_empty(), "the production UADP services did not answer");
 
-        let plan = mind.ask_llm_for_plan(question).await;
+        let plan = mind.ask_llm_for_plan(question, DEMO_ON).await;
         eprintln!("[live] router answered: {plan:?}");
         assert!(
             plan.plan_usage.is_some(),
@@ -5266,7 +6161,7 @@ mod discovery_tests {
              problem this change does not address: {plan:?}"
         );
 
-        let route = mind.route_turn(question).await;
+        let route = mind.route_turn(question, DEMO_ON).await;
         eprintln!("[live] routed to: {route:?}");
         assert!(
             matches!(route, TurnRoute::Data { .. }),
@@ -5295,7 +6190,7 @@ mod discovery_tests {
         .await;
         let mind = a_mind_routing(&[("stream", &video)], &gateway);
 
-        let _ = mind.route_turn("videos about macbook pro").await;
+        let _ = mind.route_turn("videos about macbook pro", DEMO_ON).await;
 
         let body = request_body(&requests, 0);
         let prompt = body["user"].as_str().expect("the routing prompt travels as `user`");
@@ -5392,7 +6287,7 @@ mod discovery_tests {
         let third = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
         assert!(
             matches!(
-                third.route_turn("show me the latest news about AI").await,
+                third.route_turn("show me the latest news about AI", DEMO_ON).await,
                 TurnRoute::NothingReachable
             ),
             "a fortnight-old contract is not a catalog — the user is owed the honest answer"

@@ -8,7 +8,7 @@ use tauri::{AppHandle, State};
 use super::input::{ComponentConfigDelta, InputNormalizer};
 use super::language::{ReplyLanguage, MAX_LANGUAGE_LEN};
 use super::llm::models::{supported_models, ModelInfo};
-use super::mind::AstralMind;
+use super::mind::{AstralMind, TurnOptions};
 
 /// Shared agent state managed by Tauri.
 pub struct AgentState {
@@ -74,6 +74,36 @@ fn resolve_language(language: Option<&str>) -> ReplyLanguage {
     ReplyLanguage::from_code(raw)
 }
 
+/// Narrow the caller-supplied Demo Mode flag, defaulting to **on**.
+///
+/// The one parameter in this file whose absent value is `true`, so the reason is
+/// written down rather than inferred.
+///
+/// `None` means a caller that did not send the flag: an older frontend, a test, or
+/// a path that has not been wired yet. Every one of those used to reach a `process`
+/// that routed to the demonstration services unconditionally, because there was no
+/// flag at all — so `true` is "today's behaviour", which is what each of the other
+/// optional parameters here also defaults to.
+///
+/// Defaulting to `false` was the alternative and is worse in the direction that
+/// matters: a frontend that forgot the argument would silently empty the catalog
+/// for every user, and the symptom — "Astral says to connect an account and there
+/// is nothing to connect" — looks like a broken product rather than a missing
+/// argument. Defaulting to `true` fails the other way: a forgotten argument leaves
+/// the product demonstrating itself, which is exactly what the store's own default
+/// (`apps/desktop/src/store/demoMode.ts`, on unless localStorage says otherwise)
+/// already chose for a first run.
+///
+/// Nothing is validated, because a `bool` has no invalid value. Tauri rejects a
+/// non-boolean for this parameter before the command body runs, which lands as
+/// `None`.
+const fn resolve_demo_mode(demo_mode: Option<bool>) -> bool {
+    match demo_mode {
+        Some(explicit) => explicit,
+        None => true,
+    }
+}
+
 /// Reject non-public hostnames to prevent SSRF via UADP discovery.
 fn validate_public_domain(domain: &str) -> Result<(), String> {
     validate_len("domain", domain, MAX_DOMAIN_LEN)?;
@@ -122,20 +152,39 @@ fn validate_public_domain(domain: &str) -> Result<(), String> {
 /// ordinary turn wants; only an explicit `Some(true)` pays for a re-read.
 /// Making it the default would turn one manifest fetch per launch into one per
 /// service per turn, for a document that is a contract and rarely moves.
+///
+/// `demo_mode` is the Settings toggle, arriving as `demoMode` and mapped onto
+/// this parameter the way `agentId` and `refreshManifests` already are. It is
+/// optional for the same ACL reason as the two above, and it is the *only* new
+/// thing crossing for this feature: the flag was already being sent to the
+/// gateway on the web path, and giving it a second transport of its own would
+/// mean two answers to one question. See [`resolve_demo_mode`] for why an absent
+/// value means demo is on.
+///
+/// `clippy::too_many_arguments` is allowed here, and only here, because this
+/// parameter list is not a signature a human chose — it is the IPC contract. Each
+/// name is a key the frontend sends in `invoke`'s payload object, so the usual
+/// remedy (bundle the arguments into a struct) would nest every key one level
+/// deeper and change the call shape on the TypeScript side, and the ACL entry with
+/// it, to satisfy a threshold. `AstralMind::process` behind it takes a
+/// [`TurnOptions`] precisely so that the grouping happens where it costs nothing.
+///
+/// [`TurnOptions`]: super::mind::TurnOptions
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn agent_send_text(
     content: String,
     mode: String,
     agent_id: String,
     language: Option<String>,
     refresh_manifests: Option<bool>,
+    demo_mode: Option<bool>,
     state: State<'_, AgentState>,
     app: AppHandle,
 ) -> Result<(), String> {
     validate_len("content", &content, MAX_CONTENT_LEN)?;
     validate_mode(&mode)?;
     validate_ident("agent_id", &agent_id)?;
-    let language = resolve_language(language.as_deref());
     let input = InputNormalizer::normalize_text(content);
     state
         .mind
@@ -143,8 +192,11 @@ pub async fn agent_send_text(
             input,
             mode,
             agent_id,
-            language,
-            refresh_manifests.unwrap_or(false),
+            TurnOptions {
+                language: resolve_language(language.as_deref()),
+                refresh_manifests: refresh_manifests.unwrap_or(false),
+                demo_mode: resolve_demo_mode(demo_mode),
+            },
             app,
         )
         .await
@@ -157,20 +209,36 @@ pub async fn agent_send_text(
 /// reason: this path also ends in a reply the user reads. It does not take the
 /// manifest refresh — a design delta restyles what is already on screen and has
 /// no page behind it to ask for again.
+///
+/// It *does* take `demo_mode`, which a reading of the name alone would not
+/// predict. A delta is normalised into a sentence and run through the same
+/// `process` as any other turn, routing included, so a caller that could not send
+/// the flag would be a hole in the gate: restyling a panel in real mode would
+/// route with demo on. One optional parameter closes it.
 #[tauri::command]
 pub async fn agent_send_design_delta(
     component_type: String,
     delta: ComponentConfigDelta,
     language: Option<String>,
+    demo_mode: Option<bool>,
     state: State<'_, AgentState>,
     app: AppHandle,
 ) -> Result<(), String> {
     validate_ident("component_type", &component_type)?;
-    let language = resolve_language(language.as_deref());
     let input = InputNormalizer::normalize_design(component_type, delta);
     state
         .mind
-        .process(input, "uadp".into(), "default".into(), language, false, app)
+        .process(
+            input,
+            "uadp".into(),
+            "default".into(),
+            TurnOptions {
+                language: resolve_language(language.as_deref()),
+                refresh_manifests: false,
+                demo_mode: resolve_demo_mode(demo_mode),
+            },
+            app,
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -236,6 +304,25 @@ mod tests {
     fn unsupported_but_well_formed_codes_degrade_instead_of_erroring() {
         assert_eq!(resolve_language(Some("fr")), ReplyLanguage::English);
         assert_eq!(resolve_language(Some("de-AT")), ReplyLanguage::English);
+    }
+
+    /// Demo Mode is only meaningful if an explicit `false` survives the hop.
+    /// That is the whole bug: the flag existed in the store, reached the gateway,
+    /// and had no parameter to arrive in here — so on the desktop path the answer
+    /// to "is demo on?" was always yes, whatever the user had chosen.
+    #[test]
+    fn an_explicit_demo_flag_is_honoured_in_both_directions() {
+        assert!(resolve_demo_mode(Some(true)));
+        assert!(!resolve_demo_mode(Some(false)));
+    }
+
+    /// A caller that does not send the flag gets today's behaviour, not an empty
+    /// catalog. See [`resolve_demo_mode`] — the default is deliberately the
+    /// permissive one, because a forgotten argument must not look to a user like a
+    /// product with nothing in it.
+    #[test]
+    fn an_absent_demo_flag_keeps_the_demonstration_universe() {
+        assert!(resolve_demo_mode(None));
     }
 
     #[test]

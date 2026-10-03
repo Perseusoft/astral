@@ -213,6 +213,55 @@ impl ReplyLanguage {
         }
     }
 
+    /// What the user is told when Demo Mode is off and the only services that
+    /// could have answered are the ones Demo Mode was hiding.
+    ///
+    /// The third dead end, and the one that is nobody's failure. The catalog is
+    /// reachable, the question was understood, and the services that cover it
+    /// declare their data to be demonstration data — so with Demo Mode off they
+    /// were never offered to the router and nothing was searched.
+    ///
+    /// Neither of the two sentences above fits. [`services_unreachable_reply`]
+    /// promises a retry that will succeed and change nothing, because nothing is
+    /// broken. [`no_service_can_answer_reply`] says the catalog does not cover
+    /// the question, when in fact it does — just not with data that is the
+    /// user's. Telling someone "none of my services covers that" about their own
+    /// bank balance would be the same improvisation this family of sentences
+    /// exists to replace, one level up.
+    ///
+    /// So it says the two true things and the two things that help: Astral is
+    /// only looking at real data, there is no account connected for it to read,
+    /// and the remedies are connecting one or going back to the example
+    /// universe. It names Demo Mode as the Settings toggle names it, because the
+    /// only person who ever sees this sentence is someone who switched it off.
+    ///
+    /// Hardcoded rather than written by the model, for the reason
+    /// [`no_service_can_answer_reply`] is: asked to explain why nothing was
+    /// searched, a model that cannot see the catalog answers from its own idea of
+    /// what Astral has.
+    ///
+    /// [`services_unreachable_reply`]: ReplyLanguage::services_unreachable_reply
+    /// [`no_service_can_answer_reply`]: ReplyLanguage::no_service_can_answer_reply
+    #[must_use]
+    pub const fn no_connected_account_reply(self) -> &'static str {
+        match self {
+            Self::English => {
+                "Demo Mode is off, so I only route to services that carry real data — and you \
+                 haven't connected an account yet, so there is nothing of yours for me to read. \
+                 Nothing was searched; I'd rather tell you that than answer from memory. Connect \
+                 an account to see your own data, or turn Demo Mode back on in Settings to \
+                 explore Astral with the example services."
+            }
+            Self::Spanish => {
+                "El Modo Demo está desactivado, así que solo consulto servicios con datos reales, \
+                 y todavía no has conectado ninguna cuenta: no hay nada tuyo que pueda leer. No \
+                 se ha buscado nada y prefiero decírtelo antes que responder de memoria. Conecta \
+                 una cuenta para ver tus propios datos, o vuelve a activar el Modo Demo en \
+                 Ajustes para explorar Astral con los servicios de ejemplo."
+            }
+        }
+    }
+
     /// What the user is told when the web search could not be *run at all* —
     /// the gateway that performs it did not answer.
     ///
@@ -392,6 +441,57 @@ mod tests {
         assert_ne!(
             ReplyLanguage::English.no_service_can_answer_reply(),
             ReplyLanguage::Spanish.no_service_can_answer_reply()
+        );
+    }
+
+    /// The third dead end has its own words in every language, and they are not
+    /// any of the other three.
+    ///
+    /// This is the one where nothing is broken and the catalog does cover the
+    /// question: the services that cover it are demonstration services and Demo
+    /// Mode is off. Borrowing the outage copy would promise a retry that cannot
+    /// help, and borrowing the dead-end copy would tell a user that Astral has no
+    /// service for their own bank balance — which is false and unactionable. The
+    /// sentence has to name the toggle and the remedy, so both are asserted
+    /// rather than left to a future edit.
+    #[test]
+    fn every_language_can_say_that_real_mode_has_nothing_connected() {
+        for lang in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let gated = lang.no_connected_account_reply();
+            assert!(!gated.is_empty(), "{} says nothing", lang.code());
+            assert_ne!(
+                gated,
+                lang.services_unreachable_reply(),
+                "{}: a mode the user chose is not an outage, and must not invite a retry",
+                lang.code()
+            );
+            assert_ne!(
+                gated,
+                lang.no_service_can_answer_reply(),
+                "{}: 'no service covers this' is false here — one does, and its data \
+                 is not the user's",
+                lang.code()
+            );
+            assert_ne!(gated, lang.web_search_empty_reply());
+            assert_ne!(gated, lang.web_search_unavailable_reply());
+            // Both remedies have to be in the words: the only person who reads
+            // this is someone who turned the toggle off, and the sentence is all
+            // they get.
+            let said = gated.to_lowercase();
+            assert!(
+                said.contains("demo"),
+                "{} must name the toggle the user actually moved",
+                lang.code()
+            );
+            assert!(
+                said.contains("account") || said.contains("cuenta"),
+                "{} must name connecting an account as the other way out",
+                lang.code()
+            );
+        }
+        assert_ne!(
+            ReplyLanguage::English.no_connected_account_reply(),
+            ReplyLanguage::Spanish.no_connected_account_reply()
         );
     }
 
