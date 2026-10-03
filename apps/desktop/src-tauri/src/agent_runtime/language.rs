@@ -296,6 +296,67 @@ impl ReplyLanguage {
         }
     }
 
+    /// What the user is told when the services were asked and every one of them
+    /// came back with nothing.
+    ///
+    /// The fourth dead end, and the only one where a request actually went out.
+    /// None of the other three can say this: the services were reachable, the
+    /// catalog did cover the subject, Demo Mode withheld nothing — they simply
+    /// have no item that matches. So the sentence says the request was made and
+    /// came back empty, which is the one thing the user cannot tell from an empty
+    /// canvas.
+    ///
+    /// Hardcoded, and this is the sentence that case was always strongest for. It
+    /// is the exact state in which the model used to be handed a summary reading
+    /// "no matches for 'macbook pro'" together with a prompt instructing it never
+    /// to say it lacked access and to pivot inside the same sentence. There was
+    /// nothing truthful for it to write, so it wrote two video titles and told the
+    /// user to look in the panels.
+    #[must_use]
+    pub const fn nothing_found_reply(self) -> &'static str {
+        match self {
+            Self::English => {
+                "I did search for that — the services answered and none of them had anything \
+                 matching, so there is nothing to show you and nothing for me to summarise. \
+                 I'd rather say that than fill the gap from memory. Try different words, or ask \
+                 for something near it and we can narrow down from there."
+            }
+            Self::Spanish => {
+                "Sí lo he buscado: los servicios han respondido y ninguno tenía nada que \
+                 coincida, así que no hay nada que mostrarte ni nada que pueda resumir. \
+                 Prefiero decírtelo antes que rellenar el hueco de memoria. Prueba con otras \
+                 palabras, o pídeme algo parecido y vamos acotando."
+            }
+        }
+    }
+
+    /// What the user is told when items were fetched and could not be drawn.
+    ///
+    /// The only sentence in this family that is an apology, because it is the only
+    /// one describing Astral failing rather than the world being empty. It names
+    /// what went wrong in terms the user can check against what they see — data
+    /// arrived, the panel did not — and offers the only move that might help,
+    /// which is asking again.
+    ///
+    /// Deliberately does **not** summarise the data. The whole failure is that the
+    /// user cannot see it; narrating it here would reproduce in Astral's own voice
+    /// the exact thing the model was doing wrong.
+    #[must_use]
+    pub const fn results_not_shown_reply(self) -> &'static str {
+        match self {
+            Self::English => {
+                "The services answered with data, and I couldn't get it onto the canvas — so \
+                 there is nothing on screen, and I'm not going to describe results you can't \
+                 see. That's a fault on my side, not yours. Ask again and I'll retry it."
+            }
+            Self::Spanish => {
+                "Los servicios han respondido con datos y no he conseguido llevarlos al lienzo: \
+                 no hay nada en pantalla y no voy a describirte resultados que no puedes ver. \
+                 El fallo es mío, no tuyo. Vuelve a preguntarme y lo intento otra vez."
+            }
+        }
+    }
+
     /// Localised copy for the one hardcoded user-facing fallback in the web
     /// search path. Everything else the user reads comes from the model.
     #[must_use]

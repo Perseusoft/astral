@@ -666,15 +666,57 @@ fn resolve_external_service_id(manifest: &serde_json::Value, fallback_slug: &str
     fallback_slug.to_string()
 }
 
-/// Returns the base URL for a service. Uses UADP_BASE_URL env if set,
-/// otherwise falls back to localhost:port for local dev.
-fn service_base_url(id: &str, port: u16) -> String {
-    if let Ok(base) = std::env::var("UADP_BASE_URL") {
+/// Where the reference UADP services live when nothing says otherwise.
+///
+/// Baked in per profile, the same way `main.rs` bakes the sentinel's. This is
+/// the field that was missing, and the bug it caused was total rather than
+/// partial: `UADP_BASE_URL` is set by the `.env` files `main.rs` loads, none of
+/// which ships inside an installed bundle, so a release build fell through to
+/// `http://localhost:4001`–`4014` and every one of the fourteen reference
+/// services was unreachable. What survived was the single origin that is probed
+/// by absolute URL — Astral's own landing page — so the catalog held one
+/// service and every question, whatever it was about, was routed to the
+/// marketing copy. The user saw "1 service · 140 results" and a confident
+/// answer about videos that had been assembled out of the landing page.
+///
+/// A debug build still defaults to the local cosmos ports: that is what
+/// `pnpm uadp:dev` serves and what the unit tests below assume.
+const DEFAULT_UADP_BASE_URL: Option<&str> =
+    if cfg!(debug_assertions) { None } else { Some("https://uadp.perseusoft.tech") };
+
+/// Returns the base URL for a service.
+///
+/// `UADP_BASE_URL` wins, so a self-hosted deployment or a dev session pointed at
+/// a staging host still overrides everything. Absent, a release build uses
+/// [`DEFAULT_UADP_BASE_URL`] and a debug build the local cosmos port.
+///
+/// `pub(crate)` so `execution::executor` calls this one instead of keeping its
+/// own copy: it had the identical fallback, and a dormant path revived with the
+/// identical hole is how a fixed bug comes back.
+pub(crate) fn service_base_url(id: &str, port: u16) -> String {
+    let configured = std::env::var("UADP_BASE_URL")
+        .ok()
+        .map(|base| base.trim().trim_end_matches('/').to_string())
+        .filter(|base| !base.is_empty())
+        .or_else(|| DEFAULT_UADP_BASE_URL.map(str::to_owned));
+
+    join_service_base(configured.as_deref(), id, port)
+}
+
+/// The URL-building half of [`service_base_url`], with the environment already
+/// read.
+///
+/// Split out so it can be asserted on. `UADP_BASE_URL` is process-wide, so a
+/// test that sets it races every other test in this binary — including the ones
+/// that assert what happens when it is unset, where a lost race sends a unit
+/// test at the production host. Passing the resolved value in costs nothing and
+/// makes the branch testable without that.
+fn join_service_base(base: Option<&str>, id: &str, port: u16) -> String {
+    match base {
         // Production: https://uadp.perseusoft.tech/nova
-        format!("{}/{}", base.trim_end_matches('/'), id)
-    } else {
+        Some(base) => format!("{base}/{id}"),
         // Dev: http://localhost:4001
-        format!("http://localhost:{}", port)
+        None => format!("http://localhost:{port}"),
     }
 }
 
@@ -2484,13 +2526,13 @@ impl AstralMind {
     /// The three travel in a [`TurnOptions`] rather than as three more positional
     /// `bool`s and enums. Two adjacent booleans whose meanings are unrelated is a
     /// call site nobody can read, and the third one was going to be added anyway.
-    pub async fn process(
+    pub async fn process<R: tauri::Runtime>(
         &self,
         input: super::input::UnifiedInput,
         mode: String,
         _agent_id: String,
         options: TurnOptions,
-        app: tauri::AppHandle,
+        app: tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         let TurnOptions { language, refresh_manifests, demo_mode } = options;
         tracing::debug!(
@@ -2798,10 +2840,10 @@ impl AstralMind {
     /// The payload is built outside this method, which is the only part a test can
     /// reach: `app.emit` needs a `tauri::AppHandle`, so what is asserted is the
     /// value handed to it.
-    fn report_nothing_reachable(
+    fn report_nothing_reachable<R: tauri::Runtime>(
         &self,
         language: ReplyLanguage,
-        app: &tauri::AppHandle,
+        app: &tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         tracing::warn!("[mind] no UADP service in the catalog — reporting the turn as unreachable");
         let _ = app.emit("agent:error", AgentError::services_unreachable(language));
@@ -2822,10 +2864,10 @@ impl AstralMind {
     /// Astral has — which is where the invented panels came from.
     ///
     /// [`report_nothing_reachable`]: AstralMind::report_nothing_reachable
-    fn report_nothing_can_serve(
+    fn report_nothing_can_serve<R: tauri::Runtime>(
         &self,
         language: ReplyLanguage,
-        app: &tauri::AppHandle,
+        app: &tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         let _ = app.emit("agent:error", AgentError::no_service_can_answer(language));
         Ok(())
@@ -2847,10 +2889,10 @@ impl AstralMind {
     /// toggle and the model cannot see Settings.
     ///
     /// [`report_nothing_can_serve`]: AstralMind::report_nothing_can_serve
-    fn report_no_connected_account(
+    fn report_no_connected_account<R: tauri::Runtime>(
         &self,
         language: ReplyLanguage,
-        app: &tauri::AppHandle,
+        app: &tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         tracing::info!(
             "[mind] Demo Mode is off and only demonstration services could have served \
@@ -2861,13 +2903,13 @@ impl AstralMind {
     }
 
     /// Process services that matched the user query — call them in parallel, emit results.
-    async fn process_matched_services(
+    async fn process_matched_services<R: tauri::Runtime>(
         &self,
         services: &[UadpServiceEntry],
         query: &str,
         user_input: &str,
         language: ReplyLanguage,
-        app: &tauri::AppHandle,
+        app: &tauri::AppHandle<R>,
         prior_usage: Option<serde_json::Value>,
     ) -> Result<(), MindError> {
         let uadp_start = std::time::Instant::now();
@@ -3046,9 +3088,48 @@ impl AstralMind {
             .filter(|(_, data, _)| Self::count_data_items(data) > 0)
             .map(|(svc, _, _)| svc)
             .collect();
+
+        // Not one service had anything. Said, not composed.
+        //
+        // This is where the turn the user reported went wrong, and it went wrong
+        // before the model was involved: with an empty result set the old path
+        // still built a summary ("no matches for 'macbook pro'"), still called
+        // the LLM, and still handed it a prompt that forbade admitting the
+        // absence and required a pivot inside the same sentence. There was
+        // nothing true to write from, so it wrote two plausible video titles and
+        // told the user to look at panels that were never created. An empty
+        // answer is a fact Astral can state in its own words, and it ends the
+        // turn here rather than filling it.
+        if emitting.is_empty() {
+            tracing::info!(
+                "[mind] {} service(s) answered with no items for '{}' — reporting the turn \
+                 rather than composing a reply",
+                results.len(),
+                query
+            );
+            let _ = app.emit("agent:error", AgentError::nothing_found(language));
+            return Ok(());
+        }
+
         let marks = self.resolve_marks(&emitting).await;
 
-        // Only emit results for services that actually found data
+        // Only emit results for services that actually found data.
+        //
+        // The `Result` is read now rather than discarded. It is the one place
+        // where "items were fetched" and "items were drawn" can come apart, and
+        // the summary below is built from the same items — so an undelivered event
+        // leaves the model narrating, in detail and with real titles, a canvas
+        // that has nothing on it. If the panel cannot be built the user is told
+        // that instead; see `AgentErrorKind::ResultsNotShown`.
+        //
+        // It is worth being exact about what this does not catch, because the
+        // defect it was written alongside is the other half: when the frontend's
+        // `listen()` was refused by the CSP, the emit *succeeded* — there was
+        // simply nobody subscribed — and no value available here distinguishes
+        // that from a delivered event. That half lives in
+        // `tests/shipped_config.rs`, which asserts the policy names Tauri's IPC
+        // origins at all.
+        let mut undelivered: Vec<&str> = Vec::new();
         for (svc, data, outcome) in &results {
             let item_count = Self::count_data_items(data);
             if item_count == 0 { continue; } // Skip empty results — don't open empty panels
@@ -3057,11 +3138,26 @@ impl AstralMind {
 
             tracing::debug!("[mind] emitting {} → {} items", svc.id, item_count);
 
-            let _ = app.emit("agent:action_result", serde_json::json!({
+            if let Err(e) = app.emit("agent:action_result", serde_json::json!({
                 "results": [Self::action_result_payload(
                     svc, data, !has_error, outcome, marks.get(&svc.id).map(String::as_str),
                 )]
-            }));
+            }) ) {
+                tracing::error!(
+                    "[mind] {} fetched {} items and the panel event could not be delivered: {}",
+                    svc.id, item_count, e
+                );
+                undelivered.push(svc.id.as_str());
+            }
+        }
+
+        if !undelivered.is_empty() {
+            tracing::error!(
+                "[mind] reporting the turn as unshown — no panel for: {}",
+                undelivered.join(", ")
+            );
+            let _ = app.emit("agent:error", AgentError::results_not_shown(language));
+            return Ok(());
         }
 
         // Build data-aware summary for LLM
@@ -3178,19 +3274,35 @@ impl AstralMind {
             ""
         };
 
+        // The grounding rule, and why it is stated this bluntly.
+        //
+        // The instruction this replaces said "The data is already shown in visual
+        // panels" and "Never say 'I don't have access' or blame the data", and
+        // required a pivot in the same sentence when a service had no matches.
+        // Each of those is a licence to write past the data: the first asserts a
+        // panel exists whatever happened on the canvas, the second forbids the one
+        // honest thing to say about an empty result, and the third demands
+        // fluency where there is nothing to be fluent about. Handed a feed of
+        // Astral's own landing copy and asked about MacBook Pro videos, the model
+        // did what it was told — it produced "MacBook Pro 16 Review from The
+        // Verge" and "MacBook Pro Unboxing from Unbox Therapy", neither of which
+        // was in the data, and sent the user to panels that did not exist.
+        //
+        // So the list below is the whole contract: every name comes from the list
+        // above it, nothing is added, and panels are never promised. The
+        // wholly-empty case does not reach here at all — it is reported as
+        // `AgentErrorKind::NothingFound` — so what remains is a real result set
+        // that must be described and not embellished.
         let summary_prompt = format!(
-            "The user asked: '{}'{}\n\nHere's what I found from their connected services:\n{}\n\n\
-             {}\
-             Respond as Astral — friendly, warm, enthusiastic. Talk about the specific items found \
-             (mention titles, channel names, amounts, etc.). The data is already shown in visual panels, \
-             so don't list everything — highlight 2-3 interesting finds and suggest what else you could search. \
-             Use conversation context to make relevant suggestions (e.g. if they mentioned buying, suggest prices). \
-             If a service shows 'showing their latest items instead', mention there were no exact matches but \
-             present those latest items naturally. If a service has no matches at all, don't dwell on the miss — \
-             pivot in the SAME sentence to what that service covers or its featured items, and offer ONE concrete \
-             alternative search. Never say 'I don't have access' or blame the data. \
-             Keep it to 2-3 sentences.\n\n{}",
-            user_input, history_block, data_summary, language_notice, language.reply_instruction()
+            "The user asked: '{}'{}\n\nHere is the data the services returned. It is the only \
+             data you have:\n{}\n\n\
+             {}{}\n\n{}",
+            user_input,
+            history_block,
+            data_summary,
+            language_notice,
+            Self::DATA_GROUNDING_RULES,
+            language.reply_instruction()
         );
 
         // Call LLM with usage tracking
@@ -3247,12 +3359,58 @@ impl AstralMind {
     /// a function of the question, which contradicted the explicit setting in
     /// Settings → General. `persona_base` now appends the chosen language
     /// instead; see `agent_runtime::language`.
+    /// What the model is allowed to say about the data it was handed.
+    ///
+    /// A named constant rather than six more lines inside a `format!`, because it
+    /// is the part of that prompt with a correctness property: the reply must
+    /// mention nothing that is not in the summary above it. A test can assert a
+    /// constant; it cannot assert a fragment of an interpolation.
+    ///
+    /// ## What it replaced, and why each line is here
+    ///
+    /// The previous instruction said "The data is already shown in visual panels",
+    /// "Never say 'I don't have access' or blame the data", and required a pivot
+    /// in the SAME sentence when a service had no matches. Each of those is a
+    /// licence to write past the data. The first asserts a panel exists whatever
+    /// is actually on the canvas — and when the CSP was refusing the frontend's
+    /// event listeners, nothing was. The second forbids the one honest thing to
+    /// say about an empty result. The third demands fluency where there is nothing
+    /// to be fluent about.
+    ///
+    /// Handed 140 objects of Astral's own landing copy and asked for MacBook Pro
+    /// videos, a model following those instructions produced "MacBook Pro 16
+    /// Review from The Verge" and "MacBook Pro Unboxing from Unbox Therapy" —
+    /// neither in the data — and told the user to find them in the panels. It was
+    /// not malfunctioning; it was doing as it was told, and there was nothing true
+    /// available for it to say.
+    const DATA_GROUNDING_RULES: &'static str = "\
+        Respond as Astral — friendly, warm, enthusiastic — and keep it to 2-3 sentences.\n\
+        Rules about the data, and they outrank the tone:\n\
+        - Every title, name, channel, amount and number you mention must appear in the list \
+        above. Copy them; do not improve them.\n\
+        - Never add an item that is not listed, even a plausible one, and never name a source, \
+        publisher or channel that is not listed.\n\
+        - Do not tell the user to look at a panel, a card or a screen. You cannot see their \
+        canvas and it may be empty. Talk about the items themselves.\n\
+        - If the listed items do not actually answer what was asked, say so plainly in the first \
+        clause, then say what the services did return. Do not pretend the mismatch away and do \
+        not fill it in.\n\
+        - If a service shows 'showing their latest items instead', say there were no exact \
+        matches and then present those latest items.\n\
+        - If a service has no matches at all, you may say what it covers — using only the words \
+        given for it above — and suggest ONE concrete alternative search.\n\
+        Highlight 2-3 of the listed items rather than all of them, and use the conversation \
+        context for your suggestion.";
+
     const ASTRAL_PERSONA_BASE: &'static str = "\
         You are Astral, the AI agent inside the Astral browser by PerseuSoft. \
         Your name is Astral — always refer to yourself as Astral.\n\
         You are warm, friendly, enthusiastic, and conversational — like a smart friend who knows all the services.\n\
-        IMPORTANT: The user HAS connected accounts on all services. You DO have access to their data via UADP. \
-        Never say 'I don't have access' or 'I can't see your data'. The data is already loaded in the panels.\n\
+        You reach the user's services over UADP, so when data is given to you it is real and you can speak about it \
+        directly rather than hedging about access.\n\
+        IMPORTANT: you may only talk about data that is in the message you were given. Never invent an item, a \
+        title, a channel, a publisher or a number, and never tell the user to look at a panel, card or screen — \
+        you cannot see their canvas and it may be empty. If you were given nothing, say you were given nothing.\n\
         Keep responses to 2-3 sentences. Be specific — mention actual titles, names, and numbers from the data.\n\
         Never say 'Data loaded' or generic robot messages. Be a friend.";
 
@@ -3955,12 +4113,12 @@ impl AstralMind {
     }
 
     /// Process conversation with history context
-    async fn process_conversation_with_history(
+    async fn process_conversation_with_history<R: tauri::Runtime>(
         &self,
         content: &str,
         history: &str,
         language: ReplyLanguage,
-        app: &tauri::AppHandle,
+        app: &tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         let registry_summary = {
             let reg = self.registry.read().await;
@@ -4241,12 +4399,12 @@ impl AstralMind {
     /// for a user who has stored their own OpenRouter key, because the tool loop
     /// and the search live on the gateway and there is no route that returns
     /// search results alone. BYOK still covers every other turn.
-    async fn process_web_search(
+    async fn process_web_search<R: tauri::Runtime>(
         &self,
         query: &str,
         user_input: &str,
         language: ReplyLanguage,
-        app: &tauri::AppHandle,
+        app: &tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         let start = std::time::Instant::now();
 
@@ -4329,11 +4487,11 @@ impl AstralMind {
         Ok(())
     }
 
-    fn emit_response(&self, content: &str, app: &tauri::AppHandle) {
+    fn emit_response<R: tauri::Runtime>(&self, content: &str, app: &tauri::AppHandle<R>) {
         self.emit_response_with_usage(content, None, app);
     }
 
-    fn emit_response_with_usage(&self, content: &str, usage: Option<serde_json::Value>, app: &tauri::AppHandle) {
+    fn emit_response_with_usage<R: tauri::Runtime>(&self, content: &str, usage: Option<serde_json::Value>, app: &tauri::AppHandle<R>) {
         tracing::debug!("response: {}...", Self::truncate_chars(content, 80));
         let _ = app.emit("agent:token", serde_json::json!({"token": "", "done": true}));
         let mut payload = serde_json::json!({"text": content, "modality": "text"});
@@ -7427,6 +7585,165 @@ mod routing_prompt_tests {
     fn the_json_contract_is_unchanged() {
         let prompt = AstralMind::ROUTING_RULES;
         assert!(prompt.contains("{\"conversation\":false,\"services\":[\"stream\"],\"query\":\"macbook pro\"}"));
+    }
+}
+
+/// Where Astral looks for the reference services, and what it is allowed to say
+/// about what it finds there.
+///
+/// Both halves of one failure. A release build with no `UADP_BASE_URL` looked for
+/// fourteen services on `localhost`, found none, kept the one origin probed by
+/// absolute URL — Astral's own landing page — and routed every question to it.
+/// The prompt then turned 140 objects of marketing copy into an answer about
+/// MacBook Pro videos, because it was instructed never to admit an absence.
+#[cfg(test)]
+mod grounding_tests {
+    use super::*;
+
+    /// **The gap this closes.** `UADP_BASE_URL` is read from the `.env` files
+    /// `main.rs` loads, and none of them ships inside an installed bundle. So the
+    /// fallback was not a developer convenience in production — it was the only
+    /// branch taken, and it pointed at ports nothing was listening on.
+    ///
+    /// Verified by running a turn with the variable unset and the registry cache
+    /// moved aside: the catalog came back holding exactly one service, `astral`,
+    /// and `result_count` was 140 — the size of the landing site's own feed, and
+    /// the number in the user's report.
+    #[test]
+    fn a_release_build_knows_where_the_services_are_without_being_told() {
+        if cfg!(debug_assertions) {
+            assert_eq!(
+                DEFAULT_UADP_BASE_URL, None,
+                "a debug build must still default to the local cosmos ports — that is what \
+                 `pnpm uadp:dev` serves and what these tests assume"
+            );
+        } else {
+            assert_eq!(
+                DEFAULT_UADP_BASE_URL,
+                Some("https://uadp.perseusoft.tech"),
+                "a release build has no .env to read, so the production host has to be \
+                 compiled in or the catalog is empty"
+            );
+        }
+    }
+
+    /// The two shapes, with the environment already resolved so no test has to
+    /// write a process-wide variable to assert them.
+    #[test]
+    fn a_resolved_base_names_the_service_and_an_absent_one_falls_back_to_its_port() {
+        assert_eq!(
+            join_service_base(Some("https://uadp.perseusoft.tech"), "nova", 4001),
+            "https://uadp.perseusoft.tech/nova"
+        );
+        assert_eq!(join_service_base(None, "nova", 4001), "http://localhost:4001");
+    }
+
+    /// A trailing slash on the configured host must not produce `//nova`, and an
+    /// empty variable must not produce a URL with no host at all — both are easy
+    /// to set by accident in a deployment file.
+    #[test]
+    fn a_configured_host_is_normalised_before_it_becomes_a_url() {
+        assert_eq!(
+            join_service_base(Some("https://uadp.perseusoft.tech"), "stream", 4006),
+            service_base_url_from("https://uadp.perseusoft.tech/", "stream")
+        );
+        assert_eq!(service_base_url_from("  https://staging.example  ", "stream"), "https://staging.example/stream");
+    }
+
+    /// The normalisation `service_base_url` applies to the variable, isolated from
+    /// the variable itself.
+    fn service_base_url_from(raw: &str, id: &str) -> String {
+        let base = Some(raw.trim().trim_end_matches('/').to_string()).filter(|b| !b.is_empty());
+        join_service_base(base.as_deref(), id, 0)
+    }
+
+    /// **The gap this closes.** The persona asserted "The data is already loaded
+    /// in the panels" on every single turn, and forbade the model from saying it
+    /// lacked access. Both are claims about state the model cannot see, and when
+    /// the canvas was empty they were simply false.
+    #[test]
+    fn the_persona_no_longer_promises_panels_or_forbids_an_honest_answer() {
+        let persona = AstralMind::ASTRAL_PERSONA_BASE;
+
+        assert!(
+            !persona.contains("already loaded in the panels"),
+            "the persona must not claim a panel exists — it cannot see the canvas"
+        );
+        assert!(
+            !persona.contains("Never say 'I don't have access'"),
+            "forbidding the one honest answer about missing data is how the reply got invented"
+        );
+        assert!(
+            persona.contains("only talk about data that is in the message you were given"),
+            "the persona must state the grounding rule, not just drop the old licence"
+        );
+        assert!(
+            persona.contains("Never invent"),
+            "the persona must forbid invention explicitly"
+        );
+    }
+
+    /// The summary prompt's rules, asserted on the constant. Each of these is a
+    /// sentence from the user's report turned into a requirement: no item that is
+    /// not listed, no source that is not listed, and no reference to a panel.
+    #[test]
+    fn the_summary_rules_forbid_inventing_items_and_promising_panels() {
+        let rules = AstralMind::DATA_GROUNDING_RULES;
+
+        assert!(
+            rules.contains("must appear in the list above"),
+            "every name in the reply has to come from the data"
+        );
+        assert!(
+            rules.contains("Never add an item that is not listed, even a plausible one"),
+            "plausibility is exactly what made the invented titles pass unnoticed"
+        );
+        assert!(
+            rules.contains("never name a source, publisher or channel that is not listed"),
+            "'from The Verge' was a publisher nobody fetched"
+        );
+        assert!(
+            rules.contains("Do not tell the user to look at a panel"),
+            "the reply pointed at panels that were never created"
+        );
+
+        // And the three instructions that produced the invention are gone.
+        assert!(
+            !rules.contains("already shown in visual panels"),
+            "the prompt must not assert what is on the canvas"
+        );
+        assert!(
+            !rules.contains("Never say 'I don't have access'"),
+            "this forbade the only truthful reply to an empty result"
+        );
+        assert!(
+            !rules.contains("pivot in the SAME sentence"),
+            "demanding fluency over an empty result set is a demand to improvise"
+        );
+    }
+
+    /// A turn where the services answered with nothing must be reportable rather
+    /// than composable, in both languages.
+    ///
+    /// Asserted on the payload rather than through `process_matched_services`,
+    /// which needs a `tauri::AppHandle` — the same seam the three reports beside it
+    /// use. What this pins is that the condition has words of its own and that
+    /// those words say a search happened, which is the fact an empty canvas cannot
+    /// convey.
+    #[test]
+    fn an_empty_result_set_has_its_own_words_in_both_languages() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::nothing_found(language);
+            let json = serde_json::to_value(&payload).expect("the payload must serialise");
+
+            assert_eq!(json["kind"], serde_json::json!("nothing_found"));
+            assert_eq!(json["severity"], serde_json::json!("notice"));
+            assert!(
+                !payload.message.trim().is_empty(),
+                "{}: a report with no sentence",
+                language.code()
+            );
+        }
     }
 }
 

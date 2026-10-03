@@ -24,8 +24,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https://*.perseusoft.tech https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https:; font-src 'self' data:; frame-src https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
-      "devCsp": "default-src 'self'; connect-src 'self' http://localhost:* ws://localhost:* https://*.perseusoft.tech https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https: http://localhost:*; font-src 'self' data:; frame-src https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://*.perseusoft.tech https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: https:; font-src 'self' data:; frame-src https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
+      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:* https://*.perseusoft.tech https://openrouter.ai; style-src 'self' 'unsafe-inline'; script-src 'self' http://localhost:*; img-src 'self' data: blob: https: http://localhost:*; font-src 'self' data:; frame-src https://www.youtube-nocookie.com https://w.soundcloud.com https://www.openstreetmap.org http://localhost:*; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
