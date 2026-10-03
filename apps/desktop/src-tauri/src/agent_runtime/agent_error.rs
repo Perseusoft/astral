@@ -129,6 +129,26 @@ pub enum AgentErrorKind {
     /// cover what was asked. Before this existed the condition was answered as
     /// small talk, which is the one thing it certainly was not.
     NoServiceCanAnswer,
+    /// Demo Mode is off, and the services that could have answered are exactly
+    /// the ones Demo Mode was hiding: they declare their data to be
+    /// demonstration data, so the router was never shown them.
+    ///
+    /// The third way a turn can end with nothing queried, and the only one that
+    /// is a consequence of a setting rather than of the world. It is told apart
+    /// from the other two by what the user can do:
+    ///
+    /// - [`Self::ServicesUnreachable`] — nothing answered. Ask again.
+    /// - [`Self::NoServiceCanAnswer`] — everything answered and none of it
+    ///   covers the subject. Ask about something Astral has.
+    /// - This one — something covers the subject and its data is not the user's.
+    ///   Connect an account, or go back to the example universe.
+    ///
+    /// Kept separate rather than folded into `NoServiceCanAnswer` because that
+    /// sentence would be false here: it says Astral has no service for the
+    /// question, when Astral has one and is deliberately not using it. A user who
+    /// has just turned Demo Mode off and asks for their balance is owed the
+    /// reason, not a shrug.
+    NoConnectedAccount,
 }
 
 impl AgentErrorKind {
@@ -158,6 +178,13 @@ impl AgentErrorKind {
             // fact it is. What it must never again be is a cheerful reply, which
             // is what "none of these ids resolved" used to produce.
             Self::NoServiceCanAnswer => AgentErrorSeverity::Notice,
+            // A notice, and the clearest case of one in this enum: the user
+            // caused it on purpose by moving a toggle, and both ways out are
+            // theirs to take. An `error` here would present a setting working
+            // exactly as designed as a malfunction — and, worse, would train a
+            // user to read "Demo Mode is off" as "Astral is broken", which is the
+            // reading this whole payload exists to prevent.
+            Self::NoConnectedAccount => AgentErrorSeverity::Notice,
         }
     }
 }
@@ -226,6 +253,20 @@ impl AgentError {
     #[must_use]
     pub fn no_service_can_answer(language: ReplyLanguage) -> Self {
         Self::new(AgentErrorKind::NoServiceCanAnswer, language.no_service_can_answer_reply())
+    }
+
+    /// Demo Mode is off and the only services that could have answered are the
+    /// demonstration ones it withholds.
+    ///
+    /// A fixed localised sentence for the same reason as the dead end above, and
+    /// one more: the sentence has to name a Settings toggle and a remedy, and a
+    /// model asked to explain why it found nothing will not reliably name either.
+    /// Nothing about this condition is per-service, so nothing is interpolated —
+    /// which service was withheld is a log line, not something to tell a user
+    /// whose account is not connected to any of them.
+    #[must_use]
+    pub fn no_connected_account(language: ReplyLanguage) -> Self {
+        Self::new(AgentErrorKind::NoConnectedAccount, language.no_connected_account_reply())
     }
 }
 
@@ -371,6 +412,64 @@ mod tests {
                 language.code()
             );
         }
+    }
+
+    /// **The gap this closes.** Demo Mode's own docstring promised that turning
+    /// it off withholds the account-scoped services, and on the desktop path the
+    /// flag never arrived, so it withheld nothing. Now that it does, the turn it
+    /// empties needs words of its own: a user who switches to real mode and asks
+    /// for their balance must be told that the balance on offer was never theirs,
+    /// not that Astral has no banking service.
+    #[test]
+    fn a_turn_emptied_by_demo_mode_is_its_own_kind_and_says_which_toggle_did_it() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::no_connected_account(language);
+
+            assert_eq!(payload.kind, AgentErrorKind::NoConnectedAccount);
+            assert_ne!(
+                payload.kind,
+                AgentErrorKind::NoServiceCanAnswer,
+                "a service withheld on purpose is not a catalog that lacks one"
+            );
+            assert_ne!(
+                payload.kind,
+                AgentErrorKind::ServicesUnreachable,
+                "a setting the user chose is not an outage"
+            );
+            assert_eq!(payload.severity, AgentErrorSeverity::Notice);
+            assert_eq!(payload.message, language.no_connected_account_reply());
+            assert_ne!(
+                payload.message,
+                language.no_service_can_answer_reply(),
+                "{}: this must not claim Astral has no service for the question — it \
+                 has one, and its data is not the user's",
+                language.code()
+            );
+        }
+    }
+
+    /// **The contract with the frontend** for the new kind, asserted on the wire.
+    ///
+    /// No TypeScript ships with this, and that is a claim worth pinning rather
+    /// than assuming: `parseAgentError` only recognises `services_unreachable` by
+    /// name, and reads every other kind's tone off `severity`. So a `notice` has
+    /// to be on the payload for this to render as one, and the scoping keys have
+    /// to stay absent — a withheld catalog belongs to no panel, and sending
+    /// `panel_id` would make a panel shake over an exchange that never happened.
+    #[test]
+    fn the_new_kind_carries_its_tone_generically_so_no_frontend_change_is_needed() {
+        let json = serde_json::to_value(AgentError::no_connected_account(ReplyLanguage::English))
+            .expect("the payload must serialise");
+        let object = json.as_object().expect("parseAgentError reads an object or a string");
+
+        assert_eq!(object.get("kind"), Some(&serde_json::json!("no_connected_account")));
+        assert_eq!(
+            object.get("severity"),
+            Some(&serde_json::json!("notice")),
+            "a reader that has never heard of this kind takes the voice from `severity`"
+        );
+        let keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["kind", "message", "severity"], "unexpected keys on the wire");
     }
 
     /// Severity is the kind's claim, not the caller's preference. Were it a
