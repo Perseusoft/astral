@@ -18,7 +18,75 @@ use agent_runtime::commands::{
 use agent_runtime::mind::{AstralMind, MindConfig};
 use agent_runtime::AgentState;
 
+/// Start writing this run's log, and say where it went.
+///
+/// ## Why a release build logs at all
+///
+/// This crate is full of `tracing::` calls describing exactly the decisions that
+/// go wrong in the field — which services discovery reached, which ones the
+/// router picked, how many items each returned, whether a panel event went out.
+/// None of them did anything, because nothing ever installed a subscriber: a
+/// `tracing` event with no subscriber is dropped before its arguments are even
+/// formatted. So the one build a user runs was the one build that could not be
+/// read, and diagnosing it meant reproducing it in a harness and hoping the
+/// harness differed in no relevant way.
+///
+/// ## Where, and how much
+///
+/// A file in the app's own data directory, next to the UADP registry, because a
+/// bundled macOS/Windows app has no terminal attached and stderr goes nowhere a
+/// user can find. stderr is kept as well, for `cargo tauri dev`.
+///
+/// One generation is rotated at startup (`astral.log` → `astral.log.1`) rather
+/// than appending forever or truncating outright: a user reporting "it did this
+/// and I restarted it" needs the run before the restart, and nobody needs an
+/// unbounded file.
+///
+/// Default level is `info` for Astral's own crates and `warn` for everything
+/// else, so a log is useful without being a transcript of every HTTP header.
+/// `RUST_LOG` overrides it entirely.
+fn start_logging() -> Option<std::path::PathBuf> {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{fmt, EnvFilter};
+
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        EnvFilter::new("warn,astral_desktop=info,uadp_client=info,llm_client=info")
+    });
+
+    let dir = dirs::data_dir().map(|d| d.join("astral"));
+    let path = dir.as_ref().and_then(|dir| {
+        std::fs::create_dir_all(dir).ok()?;
+        let path = dir.join("astral.log");
+        if path.exists() {
+            let _ = std::fs::rename(&path, dir.join("astral.log.1"));
+        }
+        let file = std::fs::File::create(&path).ok()?;
+        Some((path, file))
+    });
+
+    let registry = tracing_subscriber::registry()
+        .with(filter)
+        .with(fmt::layer().with_target(true));
+
+    match path {
+        Some((path, file)) => {
+            registry.with(fmt::layer().with_ansi(false).with_writer(file)).init();
+            Some(path)
+        }
+        None => {
+            registry.init();
+            None
+        }
+    }
+}
+
 fn main() {
+    // Before anything that logs. `main` itself resolves the sentinel URL and the
+    // device id, and both are worth having in the file when they are the thing
+    // that went wrong.
+    let log_path = start_logging();
+
     // Load .env file for development
     // Try multiple locations: cwd, parent dirs, and the src-tauri dir
     dotenvy::dotenv().ok();
@@ -52,6 +120,18 @@ fn main() {
     let device_id = device::device_id();
 
     let sentinel = sentinel::SentinelClient::new(&sentinel_base, &device_id);
+
+    // The first lines of every log, and the three facts that would have made the
+    // "no panel ever appeared" report readable on sight: which build, where the
+    // services are being looked for, and where this file is.
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        profile = if cfg!(debug_assertions) { "debug" } else { "release" },
+        sentinel = %sentinel_base,
+        uadp_base = %std::env::var("UADP_BASE_URL").unwrap_or_else(|_| "<compiled default>".into()),
+        log = ?log_path,
+        "astral starting"
+    );
 
     // Create the AstralMind orchestrator.
     let mind = AstralMind::new(config, sentinel);

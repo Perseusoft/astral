@@ -89,11 +89,10 @@ pub enum AgentErrorSeverity {
     /// Something that was supposed to work did not. Said as a failure, because a
     /// failure that reads gently is a failure nobody reports.
     ///
-    /// Unconstructed so far: every `agent:error` emitted today is the outage
-    /// below. Kept named anyway, because the point of this enum is that an
-    /// emitter picks one of two words, and that is not a choice if only one of
-    /// them exists.
-    #[allow(dead_code)]
+    /// First constructed by [`AgentErrorKind::ResultsNotShown`]: items were
+    /// fetched and the event that would have drawn them could not be delivered.
+    /// Nothing about that is transient or the user's doing, and it is the one
+    /// condition in this file where the honest word is "broken".
     Error,
 }
 
@@ -149,6 +148,37 @@ pub enum AgentErrorKind {
     /// has just turned Demo Mode off and asks for their balance is owed the
     /// reason, not a shrug.
     NoConnectedAccount,
+    /// Services were reached, they answered, and not one of them had a single
+    /// item for this question. Nothing was fetched, so there is nothing to draw
+    /// and nothing to describe.
+    ///
+    /// The fifth way a turn ends with no data, and the only one where the
+    /// request actually went out. It is its own kind because the other four are
+    /// all about never reaching a service, and because this is the one that used
+    /// to be handed to the model instead: the summary said "no matches for
+    /// 'macbook pro'", the prompt told the model never to say it lacked access
+    /// and to pivot in the same sentence, and the model duly produced two video
+    /// titles and an invitation to look at panels that did not exist. An empty
+    /// result set is a fact, and a fact Astral can state itself.
+    NothingFound,
+    /// Items were fetched and the event that draws them could not be delivered
+    /// to the frontend, so the canvas holds nothing the answer could refer to.
+    ///
+    /// The only kind in this enum that is a failure rather than a notice — see
+    /// [`AgentErrorSeverity::Error`]. It exists because the alternative is what
+    /// shipped: the data summary is built from the same items, so an undelivered
+    /// `agent:action_result` leaves the model describing an empty screen. If the
+    /// panel cannot be built, the user is told rather than reassured.
+    ///
+    /// **What it cannot see.** This is raised when `app.emit` itself fails, and
+    /// that is the narrow half of the problem. The defect this was written
+    /// alongside — a CSP with no `ipc:` source, so the frontend's `listen()` was
+    /// refused and never subscribed — produces a *successful* emit to nobody, and
+    /// Tauri exposes no listener count that would let Rust tell the difference.
+    /// So this closes the case where the send breaks, and the case where the
+    /// receiver is absent is closed by `tests/shipped_config.rs` instead. Neither
+    /// substitutes for the other.
+    ResultsNotShown,
 }
 
 impl AgentErrorKind {
@@ -185,6 +215,17 @@ impl AgentErrorKind {
             // user to read "Demo Mode is off" as "Astral is broken", which is the
             // reading this whole payload exists to prevent.
             Self::NoConnectedAccount => AgentErrorSeverity::Notice,
+            // A notice: the services answered, the question was understood, and
+            // the honest result is that there was nothing to show. Nobody is at
+            // fault and the remedy is another question, so it is said the way the
+            // other dead ends are said. What it must not be is a composed reply,
+            // which is what it was.
+            Self::NothingFound => AgentErrorSeverity::Notice,
+            // The one failure. Everything above describes a turn that correctly
+            // had no data; this one had data and could not put it on screen, so
+            // something that was supposed to work did not, and saying it gently
+            // would be saying it in a voice nobody reports.
+            Self::ResultsNotShown => AgentErrorSeverity::Error,
         }
     }
 }
@@ -267,6 +308,28 @@ impl AgentError {
     #[must_use]
     pub fn no_connected_account(language: ReplyLanguage) -> Self {
         Self::new(AgentErrorKind::NoConnectedAccount, language.no_connected_account_reply())
+    }
+
+    /// The services were asked and none of them had anything.
+    ///
+    /// Fixed localised copy, for the sharpest version of the reason the three
+    /// above give: this is the exact point at which the model used to be handed
+    /// an empty result set and a prompt forbidding it to admit one. Whatever it
+    /// wrote then was invention by construction, because there was nothing else
+    /// for it to write from.
+    #[must_use]
+    pub fn nothing_found(language: ReplyLanguage) -> Self {
+        Self::new(AgentErrorKind::NothingFound, language.nothing_found_reply())
+    }
+
+    /// Items were fetched and could not be put on screen.
+    ///
+    /// The sentence names the condition plainly and does not offer the user a
+    /// remedy, because there isn't one they can take — this is Astral failing,
+    /// and pretending otherwise is how the failure stayed invisible.
+    #[must_use]
+    pub fn results_not_shown(language: ReplyLanguage) -> Self {
+        Self::new(AgentErrorKind::ResultsNotShown, language.results_not_shown_reply())
     }
 }
 
@@ -480,5 +543,121 @@ mod tests {
         let built = AgentError::new(AgentErrorKind::ServicesUnreachable, "anything at all");
 
         assert_eq!(built.severity, AgentErrorKind::ServicesUnreachable.severity());
+    }
+
+    /// **The gap this closes.** An empty result set was the one dead end that
+    /// still went to the model. The summary read "no matches for 'macbook pro'",
+    /// the prompt forbade admitting an absence and demanded a pivot in the same
+    /// sentence, and what came back named two videos that did not exist and told
+    /// the user to look at panels that were never created. There was nothing
+    /// truthful available to write, so the reply could only be invented.
+    #[test]
+    fn a_search_that_found_nothing_is_its_own_kind_and_says_the_search_happened() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::nothing_found(language);
+
+            assert_eq!(payload.kind, AgentErrorKind::NothingFound);
+            assert_eq!(payload.severity, AgentErrorSeverity::Notice);
+            assert_eq!(payload.message, language.nothing_found_reply());
+            assert_ne!(
+                payload.message,
+                language.no_service_can_answer_reply(),
+                "{}: a service that answered with nothing is not a catalog that lacks one — \
+                 this one did search",
+                language.code()
+            );
+            assert_ne!(
+                payload.message,
+                language.services_unreachable_reply(),
+                "{}: this must not promise that retrying will help; the services answered",
+                language.code()
+            );
+        }
+    }
+
+    /// The first and only failure in this enum, and the point of
+    /// [`AgentErrorSeverity::Error`] existing at all. Everything else here
+    /// describes a turn that correctly had nothing; this one had items and could
+    /// not show them, which is Astral breaking.
+    #[test]
+    fn data_that_could_not_be_drawn_is_the_one_kind_said_as_a_failure() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let payload = AgentError::results_not_shown(language);
+
+            assert_eq!(payload.kind, AgentErrorKind::ResultsNotShown);
+            assert_eq!(
+                payload.severity,
+                AgentErrorSeverity::Error,
+                "{}: fetching data and failing to draw it is a malfunction, and a \
+                 malfunction that reads calmly is one nobody reports",
+                language.code()
+            );
+            assert_eq!(payload.message, language.results_not_shown_reply());
+        }
+    }
+
+    /// Both new kinds carry their tone the generic way, which is what lets
+    /// `parseAgentError` — which only recognises `services_unreachable` by name —
+    /// render them correctly with no TypeScript change.
+    #[test]
+    fn the_new_kinds_are_readable_by_a_frontend_that_has_not_heard_of_them() {
+        for (payload, kind, severity) in [
+            (
+                AgentError::nothing_found(ReplyLanguage::English),
+                "nothing_found",
+                "notice",
+            ),
+            (
+                AgentError::results_not_shown(ReplyLanguage::English),
+                "results_not_shown",
+                "error",
+            ),
+        ] {
+            let json = serde_json::to_value(payload).expect("the payload must serialise");
+            let object = json.as_object().expect("parseAgentError reads an object or a string");
+
+            assert_eq!(object.get("kind"), Some(&serde_json::json!(kind)));
+            assert_eq!(object.get("severity"), Some(&serde_json::json!(severity)));
+            assert!(
+                object.get("message").and_then(serde_json::Value::as_str)
+                    .is_some_and(|m| !m.trim().is_empty()),
+                "{kind} declared a tone and then said nothing"
+            );
+            let keys: Vec<&str> = object.keys().map(String::as_str).collect();
+            assert_eq!(keys, ["kind", "message", "severity"], "unexpected keys on the wire");
+        }
+    }
+
+    /// Every kind says something, in every language, and no two kinds share a
+    /// sentence.
+    ///
+    /// The second half is the one worth asserting: these five all mean "this turn
+    /// produced no data", and the whole reason they are five rather than one is
+    /// that what the user can do about them differs. Two of them wearing the same
+    /// words would collapse that distinction back again while every per-kind
+    /// assertion above kept passing.
+    #[test]
+    fn no_two_kinds_borrow_each_others_words() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let messages = [
+                AgentError::services_unreachable(language).message,
+                AgentError::no_service_can_answer(language).message,
+                AgentError::no_connected_account(language).message,
+                AgentError::nothing_found(language).message,
+                AgentError::results_not_shown(language).message,
+            ];
+            for (i, left) in messages.iter().enumerate() {
+                assert!(!left.trim().is_empty(), "{}: a kind with no words", language.code());
+                for right in messages.iter().skip(i + 1) {
+                    assert_ne!(
+                        left,
+                        right,
+                        "{}: two kinds share a sentence, so the distinction between them \
+                         reaches no reader",
+                        language.code()
+                    );
+                }
+            }
+        }
     }
 }

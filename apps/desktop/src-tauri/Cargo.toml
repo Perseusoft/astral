@@ -26,10 +26,23 @@ uadp-client = { path = "../../../crates/uadp-client" }
 agent-runtime = { path = "../../../crates/agent-runtime" }
 dirs = "5.0"
 tracing = "0.1"
+# Without a subscriber every `tracing::` call in this crate compiles to a
+# no-op at runtime, which is how a release build came to make fourteen service
+# requests, route three turns to the wrong service and leave no trace of any of
+# it. `env-filter` so `RUST_LOG` still works for a developer.
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 regex = "1"
 urlencoding = "2"
 url = "2"
 tauri-plugin-opener = "2.5.3"
+
+[dev-dependencies]
+# `test` gives `tauri::test::mock_app`, which is the only way to obtain a real
+# `AppHandle` outside a running app — and therefore the only way to assert what
+# a turn actually emits. Nothing could be asserted about the emit path before
+# this, which is how a turn that fetched 140 items and drew none of them shipped
+# twice. See `tests/live_turn.rs`.
+tauri = { version = "2", features = ["test"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

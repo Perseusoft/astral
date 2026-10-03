@@ -42,14 +42,15 @@ fn service_ports() -> HashMap<&'static str, u16> {
     m
 }
 
-/// Returns base URL for a service. Uses UADP_BASE_URL for production.
-fn service_base_url(id: &str, port: u16) -> String {
-    if let Ok(base) = std::env::var("UADP_BASE_URL") {
-        format!("{}/{}", base.trim_end_matches('/'), id)
-    } else {
-        format!("http://localhost:{}", port)
-    }
-}
+/// Returns base URL for a service.
+///
+/// Delegates to [`crate::agent_runtime::mind::service_base_url`] rather than
+/// repeating it. The copy that used to live here had the same
+/// `UADP_BASE_URL`-or-localhost fallback, which in a release build means
+/// localhost and therefore nothing — and this module's whole justification for
+/// existing while unused is that a dormant path must not be revived with a hole
+/// in it.
+use crate::agent_runtime::mind::service_base_url;
 
 /// Executes actions from an [`IntentPlan`] against UADP/Cosmos services.
 ///
