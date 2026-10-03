@@ -319,8 +319,10 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           "user, and is what makes the spend revocable.\n\n" +
           "Costs tokens, so it is metered: admission reserves pessimistically " +
           "against the monthly ceiling before any provider is contacted.\n\n" +
-          "A long message with no recognised service keyword can be refused with 422 " +
-          "by `middleware/topic-filter.ts`.",
+          "A message of 50 characters or more that names no service *and* reads as a " +
+          "coding or homework request is refused with 422 by " +
+          "`middleware/topic-filter.ts`. A long message that merely lacks a service " +
+          "keyword is not refused.",
         ...OPTIONAL_JWT,
         responses: {
           200: { description: "The assistant turn, gathered UADP objects, and the plan." },
