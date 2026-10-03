@@ -1,6 +1,10 @@
 import { Elysia } from "elysia";
 
-/** Patterns that indicate a clearly off-topic request (strict — only block obvious misuse). */
+/**
+ * Patterns that indicate a clearly off-topic request (strict — only block
+ * obvious misuse). These are consulted only for messages of 50 characters or
+ * more; see `checkTopic`, where the length floor short-circuits ahead of them.
+ */
 const OFF_TOPIC_PATTERNS = [
   /```[\w]*\n/,                                                // code blocks (programming help)
   /\b(homework|essay|write me a story|solve this equation)\b/i,
@@ -20,15 +24,30 @@ const ON_TOPIC_KEYWORDS = [
 ];
 
 /**
- * Checks if a user message is on-topic (about Astral/UADP services).
- * Returns null if allowed, or a rejection message if off-topic.
+ * Returns null if the message is allowed, or a rejection message if not.
  *
- * A message is allowed when:
- *   1. It contains at least one service-specific keyword, OR
- *   2. It is short (under 50 chars) — greetings and simple requests.
- * A message is rejected when:
- *   - It matches an explicit off-topic pattern, OR
- *   - It is long (≥ 200 chars) with no service keyword.
+ * Despite the name, this is not a topicality judge. There is one rejection
+ * band, and all three conditions must hold at once:
+ *
+ *   1. the message is at least 50 characters, AND
+ *   2. it names no service (`ON_TOPIC_KEYWORDS`), AND
+ *   3. it matches an `OFF_TOPIC_PATTERNS` entry.
+ *
+ * Everything else is allowed, including long messages that match nothing — the
+ * system prompt handles those far better than a regex can. The band is a cost
+ * guard rather than a taste judgement: `/v1/chat` serves anonymous traffic
+ * against the operator's budget, so the one abuse worth a middleware is "be my
+ * free coding assistant". Ordinary questions get answered; an agentic browser
+ * with web search that refused to look up the weather would be refusing its own
+ * purpose.
+ *
+ * Note the order, which is the surprising part: the length floor short-circuits
+ * *before* `OFF_TOPIC_PATTERNS` is consulted, so a short message matching a
+ * pattern is still allowed. "Write me a story about dragons" (30 chars) passes;
+ * the same request padded past 50 does not. The floor's only job is to decide
+ * whether the pattern list runs at all — the other two branches return null
+ * regardless. Change the floor and you change the width of the band; see
+ * `tests/topic-filter.test.ts`, which asserts on that boundary.
  */
 export function checkTopic(content: string): string | null {
   const lower = content.toLowerCase();
