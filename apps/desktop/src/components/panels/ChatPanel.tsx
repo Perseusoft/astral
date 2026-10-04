@@ -225,6 +225,12 @@ const ChatPanel: Component<Props> = (props) => {
         const services: string[] = [];
         const rendered: string[] = [];
         let totalItems = 0;
+        // Say how many answers are coming before creating any of them. The store
+        // then splits the canvas between them instead of placing each one blind:
+        // two services answering one question used to land on top of each other,
+        // because the first panel took a width that left the second nowhere to
+        // go and the search gave up rather than making them both narrower.
+        dataStore.beginArrival(e.payload.results.filter((r) => r.success && r.data).length);
         for (const r of e.payload.results) {
           if (r.success && r.data) {
             const svcId = r.service || (typeof r.action === 'string' ? r.action : r.action?.service_id) || 'unknown';
@@ -259,6 +265,9 @@ const ChatPanel: Component<Props> = (props) => {
             if (landed.itemCount > 0) rendered.push(svcId);
           }
         }
+        // The arrival is over: a panel the user opens later is placed on its own
+        // merits, not into a leftover cell from a turn that has finished.
+        dataStore.endArrival();
 
         // Resolve active thought-trace phases
         if (activeFetchPhaseId) {
