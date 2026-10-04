@@ -15,11 +15,17 @@
  * collapse is exactly how foreign content ends up presented as though the user
  * had asked for it.
  *
+ * The states below describe a RESPONSE. They are not a verdict on the objects
+ * inside it: §19.5 gives every object its own `lang`, so `as_requested` can be
+ * perfectly true of a body that is still part English. Anything deciding what to
+ * do about the CONTENT has to look at the objects — see `translationDecision`,
+ * which used to get this wrong.
+ *
  * ## Five states, on the wire as `{ "state": … }`
  *
  * | state           | what happened                                                    | UI |
  * | --------------- | ---------------------------------------------------------------- | -- |
- * | `as_requested`  | the service answered in a language the user asked for            | no mark |
+ * | `as_requested`  | the service answered in a language the user asked for            | no mark for the RESPONSE; each object is still judged on its own `lang` |
  * | `fallback`      | it answered in another language it does declare                  | mark + offer to translate |
  * | `unsupported`   | its manifest never declared the language — knowable before asking | mark + say so once per service |
  * | `unknown`       | we asked and nothing labelled the answer                         | mark as unstated; never claim a language |
@@ -322,6 +328,20 @@ export function classifyContentLanguage(input: {
 }
 
 /**
+ * The language a translation would be FROM, for the response as a whole.
+ *
+ * Null when nothing labelled the answer and the service never declared a default
+ * we can lean on. Exported because the caller needs it BEFORE the decision is
+ * made: it is the envelope language that per-object `lang` inheritance falls back
+ * to (§19.5), so working out which objects still need translating requires it,
+ * and that answer is in turn an input to `translationDecision`. One rule, read
+ * from one place, rather than the same expression written twice and drifting.
+ */
+export function translationSource(outcome: NegotiationOutcome): string | null {
+  return outcome.served ?? (outcome.declared ? outcome.presumed : null);
+}
+
+/**
  * Is a machine translation warranted, and allowed? Returns the reason it is
  * not, so the caller can report it instead of leaving the user with unexplained
  * foreign text.
@@ -333,18 +353,65 @@ export function classifyContentLanguage(input: {
  * one. That is `unknown_source`, and the UI says "the service did not state a
  * language" rather than inventing one.
  *
- * The `not_needed` guard on the primary subtag is a cost stop, not a second
- * negotiation rule. `es-MX` requested against `es` served is a match and never
- * reaches here, but a mislabelling service or an assumed manifest can still put
- * the user's own language in front of a translator, and paying a model to turn
- * Spanish into Spanish is a bug in the bill and in the label.
+ * The `not_needed` guard is a cost stop, not a second negotiation rule. `es-MX`
+ * requested against `es` served is a match, but a mislabelling service or an
+ * assumed manifest can still put the user's own language in front of a
+ * translator, and paying a model to turn Spanish into Spanish is a bug in the
+ * bill and in the label.
+ *
+ * ## Why that stop is not a response-level question
+ *
+ * It used to be, and that was the bug. §19.5 lets every object carry its own
+ * `lang`, so `Content-Language: de` with eight of nineteen objects marked
+ * `lang: "en"` is not a service misbehaving — it is the honest way to say "here
+ * is every German sentence I have, and here is the rest, labelled". A boolean
+ * about the RESPONSE cannot express "translate 8 of 19", so short-circuiting on
+ * `as_requested` did not mean "do not translate the objects that are already in
+ * the target language", it meant "do not look at the objects at all", and the
+ * per-object selection in `translationCandidates` never ran.
+ *
+ * So the cost stop moved to where the objects are. `sources` is the distinct
+ * list of source languages of objects that actually still need translating,
+ * computed by the caller that holds the body (the same `objectLanguage`
+ * resolution `translateFields` uses, so the two cannot disagree about who is a
+ * candidate). Empty means nothing in the body needs a translator and no provider
+ * is paid — the same guarantee as before, now derived from evidence rather than
+ * from a header. Omitted means the caller has no body to look at, and the
+ * envelope-level approximation is used, which is all such a caller can know.
+ *
+ * What stays response-level is everything that genuinely is a property of the
+ * request or the service rather than of one object: the user's mode, the
+ * elevated privacy tier, and whether any source language can be named at all.
+ * Those are checked here, AFTER the need check, so that a body with nothing to
+ * translate is reported as `not_needed` and never as `needs_consent` — asking
+ * the user to approve turning German into German is the same bug wearing a
+ * prompt.
+ *
+ * `not_negotiated` is NOT in the same position as `as_requested`, and is left a
+ * hard stop on purpose. `as_requested` made a claim about the CONTENT ("this is
+ * already in your language") that per-object evidence can refute. With
+ * `not_negotiated` no preference travelled at all: `pref` is null, so there is
+ * no `target`, and nothing in the body can supply one. Looking at the objects
+ * would reveal what languages they are in and still leave us with no language to
+ * translate them INTO — and translating into a guessed target is exactly the
+ * mislabelling this module exists to prevent.
  */
 export function translationDecision(
   outcome: NegotiationOutcome,
   pref: LanguagePreference | null,
-  opts: { elevated?: boolean; elevatedAuthorized?: boolean } = {}
+  opts: {
+    elevated?: boolean;
+    elevatedAuthorized?: boolean;
+    /**
+     * Distinct source languages of the objects that still need translating.
+     * Supplied by the caller that holds the body; `[]` means nothing does.
+     * Omitted when the caller has no body, and then the envelope is all there is
+     * to go on.
+     */
+    sources?: readonly string[];
+  } = {}
 ): { translate: boolean; source: string | null; skipped?: TranslationSkip } {
-  if (!pref || outcome.state === "not_negotiated" || outcome.state === "as_requested") {
+  if (!pref || outcome.state === "not_negotiated") {
     return { translate: false, source: outcome.served, skipped: "not_needed" };
   }
 
@@ -352,13 +419,14 @@ export function translationDecision(
   // is the only evidence left, and it is only evidence when the service actually
   // declared it — a `languages` block we assumed ourselves is our guess, not the
   // service's statement, and we do not stamp a guess as provenance.
-  const source =
-    outcome.served ?? (outcome.declared ? outcome.presumed : null);
+  const source = translationSource(outcome);
   if (source === null) return { translate: false, source: null, skipped: "unknown_source" };
 
-  if (primarySubtag(source) === primarySubtag(pref.target)) {
-    return { translate: false, source, skipped: "not_needed" };
-  }
+  const nothingToDo = opts.sources
+    ? opts.sources.length === 0
+    : primarySubtag(source) === primarySubtag(pref.target);
+  if (nothingToDo) return { translate: false, source, skipped: "not_needed" };
+
   if (pref.translate === "never") return { translate: false, source, skipped: "mode_never" };
   // §19.8, privacy before cost: banking and government content does not go to a
   // remote model on a preference the user set once, for everything.

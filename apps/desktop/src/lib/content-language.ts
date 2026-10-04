@@ -269,10 +269,50 @@ export function reportNotice(
   const served = lang ?? report.served ?? null;
   const mode = report.translation?.skipped;
 
+  /**
+   * This OBJECT is in a language the reader did not ask for, whatever the
+   * response-level state says.
+   *
+   * §19.5 makes `lang` per object and the most specific statement wins, so a
+   * service may honestly answer `Content-Language: de` with some objects still
+   * marked `lang: "en"` — that is the spec's way of saying "here is every German
+   * sentence I have, and here is the rest, labelled". The response matched the
+   * request and `as_requested` is right about the response; it says nothing about
+   * what is inside it. Letting that state silence the badge would present English
+   * as the German the reader asked for, which is the one outcome §19 exists to
+   * prevent.
+   *
+   * Judged against what was actually asked for, so `not_negotiated` stays silent
+   * on its own: with no `requested` there is nothing for the object to be foreign
+   * TO, and inventing a comparison would be the same mislabelling from the other
+   * direction.
+   */
+  const foreignObject =
+    lang !== null &&
+    (report.requested?.length ?? 0) > 0 &&
+    !report.requested!.some((tag) => primary(tag) === primary(lang));
+
   switch (report.state) {
     case 'as_requested':
     case 'not_negotiated':
-      return NO_NOTICE;
+      if (!foreignObject) return NO_NOTICE;
+      // The response matched; THIS object did not. The reader is in exactly the
+      // `fallback` situation — foreign text, in a service that does have their
+      // language — so they get the same mark and the same offer.
+      return {
+        kind: 'foreign',
+        label: t('language.content_in', { language: languageName(served) }),
+        // Not `fallback_tip`: there the whole answer came back in another
+        // language. Here the service answered in the reader's own and has not
+        // translated this one item yet, which is a different fact and would be
+        // a false accusation if worded as the other.
+        tip: t('language.object_foreign_tip', {
+          service_language: languageName(served),
+          your_language: languageName(report.requested?.[0] ?? language()),
+        }),
+        offerTranslation: mode !== 'not_needed' && report.translation?.failed !== 'quota',
+        canShowOriginal: false,
+      };
 
     case 'unknown':
       return {

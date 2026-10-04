@@ -207,6 +207,104 @@ describe('the mark on a translated object', () => {
   });
 });
 
+/* ── Three states, told apart ─────────────────────────────────────────── */
+
+describe('a response that matched the request and is still partly foreign', () => {
+  /**
+   * perseusoft.tech answering `Accept-Language: de` with `Content-Language: de`
+   * over a 58%-complete German catalogue: the response IS German, and eight of
+   * its nineteen objects say `lang: "en"` because that is the truth about them
+   * (§19.5). `as_requested` is right about the response and must not be allowed
+   * to speak for the objects inside it — presenting English as the German the
+   * reader asked for is the one outcome §19 exists to prevent.
+   */
+  const matched = (skipped?: ContentLanguageReport['translation']): ContentLanguageReport => ({
+    state: 'as_requested',
+    requested: ['de'],
+    served: 'de',
+    content_language: 'de',
+    ...(skipped ? { translation: skipped } : {}),
+  });
+
+  const germanObject = { uadp_type: 'uadp:content_section', id: 'de_1', lang: 'de', label: 'Abschnitt 1' };
+  const englishObject = { uadp_type: 'uadp:content_section', id: 'en_1', lang: 'en', label: 'Section 1' };
+  const translatedObject = {
+    uadp_type: 'uadp:content_section',
+    id: 'en_2',
+    lang: 'de',
+    label: 'Abschnitt 2',
+    translation: {
+      from: 'en',
+      by: 'client' as const,
+      engine: 'stub:stub-translator',
+      ts: 1790553600,
+      fields: ['$.label'],
+      original: { '$.label': 'Section 2' },
+    },
+  };
+
+  it('still says nothing about the panel as a whole', () => {
+    // The response-level statement is true and uninteresting: no badge on the
+    // panel strip, exactly as before.
+    expect(reportNotice(matched()).kind).toBe('none');
+  });
+
+  it('says nothing about an object that really is in the reader’s language', () => {
+    expect(objectNotice(germanObject, matched()).kind).toBe('none');
+  });
+
+  it('marks the English object as foreign instead of passing it off as German', () => {
+    setLanguage('en');
+    const notice = objectNotice(englishObject, matched({
+      translated: 8,
+      candidates: 8,
+      cached: 0,
+      skipped: 'needs_consent',
+    }));
+    expect(notice.kind).toBe('foreign');
+    expect(notice.label).toBe('In English');
+    expect(notice.offerTranslation).toBe(true);
+    // The honest sentence: the service DID answer in German, it just has not
+    // translated this item. Not the `fallback` wording, which would accuse it of
+    // having answered in the wrong language.
+    expect(notice.tip).toBe(
+      'This service answered in German, but it has not translated this item yet, so it is in English.',
+    );
+  });
+
+  it('tells the three states apart on one panel', () => {
+    const report = matched({ translated: 0, candidates: 8, cached: 0, skipped: 'mode_never' });
+    // 1. The service's own words, in the reader's language.
+    expect(objectNotice(germanObject, report).kind).toBe('none');
+    // 2. Machine-translated by Astral, with the original one click away.
+    const machine = objectNotice(translatedObject, report);
+    expect(machine.kind).toBe('translated');
+    expect(machine.canShowOriginal).toBe(true);
+    // 3. Left in English, marked, with the reason on the report.
+    expect(objectNotice(englishObject, report).kind).toBe('foreign');
+    expect(translationStatusText(report)).toContain('Translation is off in Settings');
+  });
+
+  it('stays silent when nothing was asked for, because nothing is foreign TO anything', () => {
+    // `not_negotiated` carries no `requested`, so there is no language the object
+    // could be foreign to. Marking it would be mislabelling from the other side.
+    const report: ContentLanguageReport = { state: 'not_negotiated' };
+    expect(objectNotice(englishObject, report).kind).toBe('none');
+    expect(objectNotice(germanObject, report).kind).toBe('none');
+  });
+
+  it('does not mark a regional variant of the language that was asked for', () => {
+    const report: ContentLanguageReport = { state: 'as_requested', requested: ['es'], served: 'es' };
+    const regional = { uadp_type: 'uadp:post', id: 'p', lang: 'es-419', label: 'Hola' };
+    expect(objectNotice(regional, report).kind).toBe('none');
+  });
+
+  it('offers nothing once the gateway has said there was nothing to do', () => {
+    const report = matched({ translated: 0, candidates: 0, cached: 0, skipped: 'not_needed' });
+    expect(objectNotice(englishObject, report).offerTranslation).toBe(false);
+  });
+});
+
 describe('getting back to the service’s own words', () => {
   const panel = {
     uadp_type: 'uadp:knowledge_panel',

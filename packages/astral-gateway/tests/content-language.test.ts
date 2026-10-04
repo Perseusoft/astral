@@ -826,6 +826,369 @@ describe("negotiateResponse", () => {
 });
 
 /* ────────────────────────────────────────────────────────────────────
+ * A response that matched the request and is still partly foreign
+ * ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * The shape that found the bug: perseusoft.tech's own `/uadp/v1/page`.
+ *
+ * Its German, French and Polish catalogues are about 58% complete, so a request
+ * with `Accept-Language: de` is answered `Content-Language: de` — truthfully, the
+ * representation IS German — with nineteen objects of which eight are still
+ * marked `lang: "en"`. §19.5 makes that honest rather than broken: the service is
+ * saying "here is every German sentence I have, and here is the rest, labelled".
+ *
+ * Built at nineteen-and-eight rather than as a two-object toy on purpose. The
+ * defect was a response-level boolean standing in for a per-object decision, and
+ * a boolean is right often enough on two objects to look fine; the counters
+ * (`candidates`, `translated`) are only meaningful against a body big enough for
+ * "8 of 19" to be a different answer from "all" or "none".
+ *
+ * Both halves of the inheritance chain are represented: six German objects say
+ * `lang: "de"` outright and five carry no `lang` at all and inherit the
+ * envelope's. A fix that only reads explicit `lang` would translate those five
+ * German objects into German, which is the same bug spending money.
+ */
+const GERMAN_EXPLICIT = 6;
+const GERMAN_INHERITED = 5;
+const ENGLISH_OBJECTS = 8;
+
+function pageSection(input: {
+  id: string;
+  lang?: string;
+  label: string;
+  heading: string;
+  body_md: string;
+  eyebrow: string;
+}): Record<string, unknown> {
+  return {
+    uadp_type: "uadp:content_section",
+    uadp_version: "1.0",
+    id: input.id,
+    ts: 1790380800,
+    ...(input.lang ? { lang: input.lang } : {}),
+    label: input.label,
+    heading: input.heading,
+    level: 2,
+    body_md: input.body_md,
+    ext: { astral: { page: "index", section: "page", eyebrow: input.eyebrow, icon: "globe" } },
+  };
+}
+
+/** The German half — what the service does have translated. */
+function germanSection(n: number, explicit: boolean): Record<string, unknown> {
+  return pageSection({
+    id: `de_${n}`,
+    ...(explicit ? { lang: "de" } : {}),
+    label: `Abschnitt ${n}`,
+    heading: `Was Astral für Sie tut (${n})`,
+    body_md: `Astral ist ein Browser für Agenten. Abschnitt ${n} erklärt, wie das funktioniert.`,
+    eyebrow: `Übersicht ${n}`,
+  });
+}
+
+/** The 58%-shortfall — present, useful, and honestly labelled as English. */
+function englishSection(n: number): Record<string, unknown> {
+  return pageSection({
+    id: `en_${n}`,
+    lang: "en",
+    label: `Section ${n}`,
+    heading: `What Astral does for you (${n})`,
+    body_md: `Astral is a browser for agents. Section ${n} explains how that works.`,
+    eyebrow: `Overview ${n}`,
+  });
+}
+
+const perseusoftPage: Record<string, unknown> = {
+  type: "uadp:feed",
+  uadp_version: "1.0",
+  service_id: "perseusoft",
+  node: "page",
+  // The envelope agrees with the header: the representation is German.
+  lang: "de",
+  total: GERMAN_EXPLICIT + GERMAN_INHERITED + ENGLISH_OBJECTS,
+  items: [
+    ...Array.from({ length: GERMAN_EXPLICIT }, (_, i) => germanSection(i + 1, true)),
+    ...Array.from({ length: GERMAN_INHERITED }, (_, i) => germanSection(GERMAN_EXPLICIT + i + 1, false)),
+    ...Array.from({ length: ENGLISH_OBJECTS }, (_, i) => englishSection(i + 1)),
+  ],
+};
+
+/** The same service with nothing left untranslated — the cost guarantee's control. */
+const perseusoftPageAllGerman: Record<string, unknown> = {
+  ...perseusoftPage,
+  total: 19,
+  items: Array.from({ length: 19 }, (_, i) => germanSection(i + 1, i % 2 === 0)),
+};
+
+/** A publisher that declares four languages and has them for some endpoints. */
+const multilingual = readLanguages({
+  languages: {
+    default: "en",
+    content: ["en", "de", "fr", "pl"],
+    negotiation: "accept_language",
+    translatable: { "uadp:content_section": ["$.ext.astral.eyebrow"] },
+  },
+});
+
+const multilingualElevated = readLanguages({
+  security_tier: "elevated",
+  languages: {
+    default: "en",
+    content: ["en", "de", "fr", "pl"],
+    negotiation: "accept_language",
+  },
+});
+
+describe("a Content-Language: de body with eight lang: en objects", () => {
+  /** Deterministic and visibly German-ward, so a leaked German input is obvious. */
+  const germanResponder: Responder = (call) =>
+    Response.json({
+      model: call.model,
+      choices: [
+        { message: { content: JSON.stringify(call.payload.map((p) => ({ i: p.i, text: `[de] ${p.text}` }))) } },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 10 },
+    });
+
+  const run = (
+    translate: "never" | "ask" | "always",
+    data: unknown,
+    opts: { info?: typeof multilingual; elevatedAuthorized?: boolean } = {}
+  ) =>
+    negotiateResponse({
+      serviceId: "perseusoft",
+      info: opts.info ?? multilingual,
+      pref: { tags: ["de"], target: "de", translate },
+      data,
+      contentLanguage: "de",
+      acceptLanguage: "de",
+      ...(opts.elevatedAuthorized !== undefined
+        ? { elevatedAuthorized: opts.elevatedAuthorized }
+        : {}),
+    });
+
+  const german = (data: any): any[] => data.items.filter((i: any) => i.id.startsWith("de_"));
+  const english = (data: any): any[] => data.items.filter((i: any) => i.id.startsWith("en_"));
+
+  it("is the shape that found the defect: 19 objects, 8 of them English", () => {
+    const data = fresh(perseusoftPage);
+    expect(collectUadpObjects(data).length).toBe(19);
+    expect(english(data).length).toBe(8);
+    expect(german(data).length).toBe(11);
+    // Both halves of the §19.5 chain: explicit `lang` and inherited.
+    expect(german(data).filter((o) => o.lang === "de").length).toBe(GERMAN_EXPLICIT);
+    expect(german(data).filter((o) => o.lang === undefined).length).toBe(GERMAN_INHERITED);
+    for (const obj of german(data)) expect(objectLanguage(obj, "de")).toBe("de");
+    for (const obj of english(data)) expect(objectLanguage(obj, "de")).toBe("en");
+  });
+
+  it("still reports as_requested — the response DID match the request", async () => {
+    // The state is about the response and it was never wrong. What was wrong was
+    // letting it decide for the objects inside.
+    const report = await run("never", fresh(perseusoftPage));
+    expect(report.state).toBe("as_requested");
+    expect(report.served).toBe("de");
+  });
+
+  it("always: translates the 8 English objects and not one of the 11 German ones", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPage);
+    const before = fresh(perseusoftPage);
+    const report = await run("always", data);
+
+    expect(report.state).toBe("as_requested");
+    expect(report.translation?.candidates).toBe(8);
+    expect(report.translation?.translated).toBe(8);
+    expect(report.translation?.failed).toBeUndefined();
+    expect(report.translation?.engine).toBe("stub:stub-translator");
+
+    // The eight are now German, stamped, with the English recoverable.
+    for (const obj of english(data)) {
+      expect(obj.lang).toBe("de");
+      expect(obj.translation.by).toBe("client");
+      expect(obj.translation.from).toBe("en");
+      expect(obj.label).toStartWith("[de] ");
+      expect(obj.translation.original["$.label"]).toBe(
+        english(before).find((o) => o.id === obj.id).label
+      );
+    }
+
+    // The eleven are untouched, unstamped, and still exactly the service's words.
+    for (const obj of german(data)) {
+      expect(obj.translation).toBeUndefined();
+      const original = german(before).find((o) => o.id === obj.id);
+      expect(obj.label).toBe(original.label);
+      expect(obj.heading).toBe(original.heading);
+      expect(obj.body_md).toBe(original.body_md);
+      expect(obj.lang).toBe(original.lang);
+    }
+  });
+
+  it("never sends a German string to a translator on a German request", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPage);
+    await run("always", data);
+
+    const sent = providerCalls.flatMap((c) => c.payload.map((p) => p.text));
+    expect(sent.length).toBeGreaterThan(0);
+    for (const obj of german(fresh(perseusoftPage))) {
+      expect(sent).not.toContain(obj.label);
+      expect(sent).not.toContain(obj.heading);
+      expect(sent).not.toContain(obj.body_md);
+    }
+    // And the prompt names the right pair: English in, German out.
+    for (const call of providerCalls) {
+      expect(call.system).toContain("English");
+      expect(call.system).toContain("German");
+    }
+  });
+
+  it("never: marks the 8 as foreign, says why, and spends nothing", async () => {
+    const data = fresh(perseusoftPage);
+    const report = await run("never", data);
+    // `mode_never`, NOT `not_needed`: there was something to do and the user's
+    // own setting is why it was not done. Collapsing the two would tell the
+    // reader "nothing to translate" about eight English paragraphs.
+    expect(report.translation?.skipped).toBe("mode_never");
+    expect(report.translation?.translated).toBe(0);
+    expect(providerCalls.length).toBe(0);
+    for (const obj of english(data)) {
+      expect(obj.lang).toBe("en");
+      expect(obj.translation).toBeUndefined();
+    }
+  });
+
+  it("ask: offers rather than acting, and spends nothing", async () => {
+    const data = fresh(perseusoftPage);
+    const report = await run("ask", data);
+    expect(report.translation?.skipped).toBe("needs_consent");
+    expect(providerCalls.length).toBe(0);
+    for (const obj of english(data)) expect(obj.lang).toBe("en");
+  });
+
+  it("keeps the elevated gate in front of the objects it now does translate", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPage);
+    const report = await run("always", data, { info: multilingualElevated });
+    // The whole point of the new path is that it reaches objects the old one
+    // skipped. It must not reach them around a privacy stop.
+    expect(report.translation?.skipped).toBe("elevated_service");
+    expect(report.translation?.translated).toBe(0);
+    expect(providerCalls.length).toBe(0);
+    for (const obj of english(data)) expect(obj.lang).toBe("en");
+  });
+
+  it("translates an elevated service only on the user's own authorisation", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPage);
+    const report = await run("always", data, {
+      info: multilingualElevated,
+      elevatedAuthorized: true,
+    });
+    expect(report.translation?.skipped).toBeUndefined();
+    expect(report.translation?.translated).toBe(8);
+  });
+
+  it("not_needed is still not_needed: an all-German body costs nothing", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPageAllGerman);
+    const report = await run("always", data);
+    expect(report.state).toBe("as_requested");
+    expect(report.translation?.skipped).toBe("not_needed");
+    expect(report.translation?.candidates).toBe(0);
+    // The cost guarantee the old guard existed for, kept.
+    expect(providerCalls.length).toBe(0);
+    expect(data.items.every((o: any) => o.translation === undefined)).toBe(true);
+  });
+
+  it("not_negotiated stays a hard stop even on a mixed body", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPage);
+    const report = await negotiateResponse({
+      serviceId: "perseusoft",
+      info: multilingual,
+      pref: null,
+      data,
+      contentLanguage: "de",
+      acceptLanguage: "",
+    });
+    // Unlike `as_requested`, this is not a refutable claim about the content: no
+    // preference travelled, so there is no target to translate INTO and nothing
+    // in the body can supply one. Looking at the objects would only tell us what
+    // they are, never what the reader wants.
+    expect(report.state).toBe("not_negotiated");
+    expect(report.translation).toBeUndefined();
+    expect(providerCalls.length).toBe(0);
+    expect(english(data).every((o) => o.lang === "en")).toBe(true);
+  });
+
+  it("the consent path survives from === to, which is what the reader clicks", async () => {
+    // `/v1/uadp/translate` is handed `from` straight off the report, so the `ask`
+    // branch arrives here as `from: "de", to: "de"` for this very panel. It used
+    // to refuse the whole batch on that pair and answer `not_needed` — the reader
+    // pressed Translate on eight English paragraphs and nothing happened. The
+    // guard is per object now, and this is the layer it delegates to.
+    respond = germanResponder;
+    const data = fresh(perseusoftPage);
+    const objects = collectUadpObjects(data);
+    const result = await translateFields({
+      serviceId: "perseusoft",
+      objects,
+      from: "de",
+      to: "de",
+      languages: multilingual.languages,
+    });
+    expect(result.candidates).toBe(8);
+    expect(result.translated).toBe(8);
+    for (const obj of german(data)) expect(obj.translation).toBeUndefined();
+    for (const obj of english(data)) expect(obj.translation.from).toBe("en");
+  });
+
+  it("and still refuses a batch in which every object is already in the target", async () => {
+    respond = germanResponder;
+    const data = fresh(perseusoftPageAllGerman);
+    const result = await translateFields({
+      serviceId: "perseusoft",
+      objects: collectUadpObjects(data),
+      from: "de",
+      to: "de",
+      languages: multilingual.languages,
+    });
+    expect(result.candidates).toBe(0);
+    expect(providerCalls.length).toBe(0);
+  });
+
+  it("the per-object selection is what decides, at the decision itself", () => {
+    const outcome = classifyContentLanguage({
+      pref: { tags: ["de"], target: "de", translate: "always" },
+      contentLanguage: "de",
+      languages: multilingual.languages,
+    });
+    const pref = { tags: ["de"], target: "de", translate: "always" as const };
+    expect(outcome.state).toBe("as_requested");
+    // Evidence from the body says eight objects are English → translate.
+    expect(translationDecision(outcome, pref, { sources: ["en"] })).toEqual({
+      translate: true,
+      source: "de",
+    });
+    // Evidence from the body says nothing needs doing → not_needed.
+    expect(translationDecision(outcome, pref, { sources: [] })).toEqual({
+      translate: false,
+      source: "de",
+      skipped: "not_needed",
+    });
+    // No body to look at: the envelope approximation, which is all such a caller
+    // can know, and the behaviour this function had before.
+    expect(translationDecision(outcome, pref)).toEqual({
+      translate: false,
+      source: "de",
+      skipped: "not_needed",
+    });
+  });
+});
+
+/* ────────────────────────────────────────────────────────────────────
  * Accept-Language actually leaves the building
  * ──────────────────────────────────────────────────────────────────── */
 

@@ -263,9 +263,11 @@ const PAID_PATHS: ReadonlyArray<{ path: string; body: unknown }> = [
   { path: "/v1/agent/chart-modify", body: { current_spec: {}, prompt: "add gold" } },
   {
     path: "/v1/uadp/translate",
-    // Same language on purpose: in optional mode this body returns early with
-    // `skipped: "not_needed"` instead of resolving a service manifest over the
-    // network. The subject here is the credential check, not the translator.
+    // Same language on purpose, and the object carries no `lang` of its own, so
+    // it inherits `from` and every object in the batch is already in `to`: in
+    // optional mode this body returns early with `skipped: "not_needed"` instead
+    // of resolving a service manifest over the network. The subject here is the
+    // credential check, not the translator.
     body: {
       service_id: "demo",
       from: "en",

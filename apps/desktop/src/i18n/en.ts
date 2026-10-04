@@ -1070,6 +1070,13 @@ export default {
     'This service does not offer content in {your_language}, so it answered in {service_language}.',
   'language.fallback_tip':
     'This service answered in {service_language} rather than {your_language} for this request.',
+  // §19.5: the response matched the request and this one item did not. Not the
+  // same sentence as `fallback_tip` — there the whole answer came back in
+  // another language; here the service answered in the reader's own and simply
+  // has not translated this part yet, which is a different fact about a
+  // different thing and must not be worded as though the service got it wrong.
+  'language.object_foreign_tip':
+    'This service answered in {your_language}, but it has not translated this item yet, so it is in {service_language}.',
   'language.translated_from': 'Translated from {language}',
   'language.translated_by_astral_tip':
     'Machine-translated from {language} by Astral using {engine}. The service’s own wording is one click away.',

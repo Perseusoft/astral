@@ -1039,6 +1039,8 @@ export default {
     'Este servicio no ofrece contenido en {your_language}, así que ha respondido en {service_language}.',
   'language.fallback_tip':
     'Para esta petición, el servicio ha respondido en {service_language} en lugar de {your_language}.',
+  'language.object_foreign_tip':
+    'El servicio ha respondido en {your_language}, pero aún no ha traducido este elemento, así que está en {service_language}.',
   'language.translated_from': 'Traducido del {language}',
   'language.translated_by_astral_tip':
     'Traducción automática del {language} hecha por Astral con {engine}. El texto original del servicio está a un clic.',

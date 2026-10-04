@@ -24,6 +24,7 @@ import { parseLanguagePreference } from "../agent/content-language.js";
 import { serviceUrl } from "../agent/executor.js";
 import { serviceLanguageInfo } from "../agent/service-languages.js";
 import { translateFields, type UadpObjectLike } from "../agent/translate-fields.js";
+import { objectLanguage } from "../agent/uadp-objects.js";
 import { LANGUAGE_FLOOR, LangTagSchema, primarySubtag } from "@astral/uadp-core";
 import {
   ANONYMOUS,
@@ -793,15 +794,6 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
         set.status = 400;
         return { error: "from and to must be BCP-47 language tags (es, es-419, pt-BR)" };
       }
-      // Paying a model to turn Spanish into Spanish is a bug in the bill and in
-      // the label. The caller derives `from` from a report it may have had to
-      // presume, so the guard lives here too and not only on the client.
-      if (primarySubtag(from) === primarySubtag(to)) {
-        return {
-          objects: body.objects,
-          translation: { translated: 0, candidates: 0, cached: 0, skipped: "not_needed" },
-        };
-      }
 
       const objects = (body.objects as unknown[]).filter(
         (o): o is UadpObjectLike =>
@@ -810,6 +802,25 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
       if (objects.length === 0) {
         set.status = 400;
         return { error: "objects must contain at least one UADP object (with a uadp_type)" };
+      }
+
+      // Paying a model to turn Spanish into Spanish is a bug in the bill and in
+      // the label. The caller derives `from` from a report it may have had to
+      // presume, so the guard lives here too and not only on the client.
+      //
+      // Per OBJECT, though, not per batch. `from` is the envelope language and
+      // §19.5 lets each object override it, so a panel the reader got back as
+      // `Content-Language: de` can still hold objects marked `lang: "en"`. A
+      // batch-level `from === to` refusal is what used to make the Translate
+      // button do nothing for exactly those objects — the reader clicked and got
+      // `not_needed` for a panel that was 8/19 English. The cost stop survives
+      // intact: when every object really is in the target language nothing is
+      // sent, and this costs no manifest fetch to decide.
+      if (objects.every((o) => primarySubtag(objectLanguage(o, from)) === primarySubtag(to))) {
+        return {
+          objects: body.objects,
+          translation: { translated: 0, candidates: 0, cached: 0, skipped: "not_needed" },
+        };
       }
 
       const base = serviceUrl(body.service_id);
@@ -883,8 +894,11 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           "place**: prose replaced, each one stamped with `lang` and `translation`, " +
           "or untouched where the translation did not land.\n\n" +
           "Three refusals worth knowing: `from` and `to` must be BCP-47 tags or it is " +
-          "a 400; same-language pairs return the objects unchanged with " +
-          "`skipped: \"not_needed\"` rather than paying a model to do nothing; and a " +
+          "a 400; a batch in which EVERY object is already in `to` returns the objects " +
+          "unchanged with `skipped: \"not_needed\"` rather than paying a model to do " +
+          "nothing — judged per object, because §19.5 lets an object's own `lang` " +
+          "override `from`, so a `from: \"de\"` batch holding `lang: \"en\"` objects is " +
+          "translated and only the German ones are skipped; and a " +
           "service the manifest marks elevated-tier (banking, government) is a 403 " +
           "until the caller sets `authorize_elevated: true`, because sending that " +
           "content to a remote model needs the user's own per-service decision.\n\n" +

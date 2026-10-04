@@ -34,9 +34,9 @@ import {
 } from '../../lib/service-navigation';
 import { ContentLanguageBadge } from '../../lib/ContentLanguageBadge';
 import {
+  objectNotice,
   reportNotice,
   requestTranslation,
-  translationStamp,
   withOriginalText,
   type ContentLanguageReport,
 } from '../../lib/content-language';
@@ -1155,7 +1155,22 @@ const FloatingPanel: Component<Props> = (props) => {
                   <div style={{ display: 'flex', "flex-direction": 'column', gap: '8px', padding: '8px' }}>
                     <For each={items}>
                       {(item) => {
-                        const stamped = () => translationStamp(item.data) !== null;
+                        /**
+                         * Does this object need a word said about it?
+                         *
+                         * It used to be "does it carry a translation stamp", which
+                         * marked Astral's own translations and nothing else. §19.5
+                         * lets a service answer `Content-Language: de` with some
+                         * objects still `lang: "en"`, and those have no stamp —
+                         * they are the service's own untranslated words — so that
+                         * gate hid the one case where the reader most needs the
+                         * mark AND the offer. `objectNotice` already answers the
+                         * real question (stamp first, then the object's `lang`
+                         * against the report), and the badge draws nothing for
+                         * `none`; this Show only keeps an empty wrapper off screen.
+                         */
+                        const noticed = () =>
+                          objectNotice(item.data, props.panel.language).kind !== 'none';
                         const original = () => showingOriginal().includes(item.id);
                         // Reading the service's own words back is a copy, never a
                         // mutation, so toggling costs nothing and loses nothing.
@@ -1174,11 +1189,25 @@ const FloatingPanel: Component<Props> = (props) => {
                                 a provenance mark inside a themed region would
                                 otherwise be painted by the very service whose
                                 wording it is qualifying. */}
-                            <Show when={stamped()}>
+                            <Show when={noticed()}>
                               <div class="astral-chrome">
                                 <ContentLanguageBadge
                                   item={item.data}
                                   report={props.panel.language}
+                                  serviceName={serviceName()}
+                                  contentLanguages={
+                                    props.panel.contentLanguages ??
+                                    contentLanguagesFromReport(props.panel.language)
+                                  }
+                                  translating={translating()}
+                                  // The offer belongs next to the object that needs
+                                  // it. When the response matched the request there is
+                                  // no panel-level badge to click, so this is the only
+                                  // place the `ask` branch can be reached for an object
+                                  // the service left in another language. One call
+                                  // covers the panel; the gateway skips whatever is
+                                  // already in the target language.
+                                  onTranslate={contentLang() ? translatePanel : undefined}
                                   showingOriginal={original()}
                                   onToggleOriginal={(show) => toggleOriginal(item.id, show)}
                                 />

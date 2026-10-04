@@ -9,8 +9,13 @@
  *      skip the real branch.
  *   2. **Classify.** One of five states, `Content-Language` outranking the
  *      envelope's `lang`, `unknown` never collapsed into success.
- *   3. **Decide.** Mode, privacy tier and "is there anything to translate at
- *      all" — each refusal named.
+ *   3. **Decide.** "Is there anything to translate at all" — asked of the
+ *      OBJECTS, because §19.5 lets each carry its own `lang` and a response that
+ *      matched the request can still be part foreign — then mode and privacy
+ *      tier, which are properties of the request and the service. Each refusal
+ *      named. That order matters: a body with nothing to translate is
+ *      `not_needed` and never `needs_consent`, because asking the user to approve
+ *      turning German into German is a bug wearing a prompt.
  *   4. **Translate, maybe.** In place, whole objects only, stamped with
  *      provenance and the original text. Any failure leaves step 2's payload
  *      untouched and says why.
@@ -24,11 +29,12 @@ import { parseAcceptLanguage } from "@astral/uadp-core";
 import {
   classifyContentLanguage,
   translationDecision,
+  translationSource,
   type ContentLanguageReport,
   type LanguagePreference,
 } from "./content-language.js";
 import type { ServiceLanguageInfo } from "./service-languages.js";
-import { translateFields } from "./translate-fields.js";
+import { translateFields, translationCandidates } from "./translate-fields.js";
 import { collectUadpObjects, responseLanguage, stripClientTranslations } from "./uadp-objects.js";
 
 export interface NegotiateOptions {
@@ -70,11 +76,38 @@ export async function negotiateResponse(opts: NegotiateOptions): Promise<Content
   });
 
   const report: ContentLanguageReport = { ...outcome, accept_language: opts.acceptLanguage };
-  if (outcome.state === "as_requested" || outcome.state === "not_negotiated") return report;
+  // No preference travelled, so there is no target to translate into and nothing
+  // the body could tell us that would supply one (see `translationDecision`).
+  // `as_requested` is deliberately NOT short-circuited here: the response matched
+  // the request, which says nothing about the objects inside it (§19.5).
+  if (outcome.state === "not_negotiated" || !opts.pref) return report;
+
+  // Which objects still need a translator, decided per object. `source` is only
+  // the envelope default that an object without its own `lang` inherits, so this
+  // is where "Content-Language: de with eight English objects" stops being
+  // invisible. Same function `translateFields` will use, so the two cannot
+  // disagree about who is a candidate; it is pure string work over the objects
+  // already in memory, which is nothing next to the provider call it gates.
+  const source = translationSource(outcome);
+  const sources =
+    source === null
+      ? []
+      : [
+          ...new Set(
+            translationCandidates({
+              serviceId: opts.serviceId,
+              objects,
+              from: source,
+              to: opts.pref.target,
+              languages: opts.info.languages,
+            }).map((c) => c.from)
+          ),
+        ];
 
   const decision = translationDecision(outcome, opts.pref, {
     elevated: opts.info.elevated,
     elevatedAuthorized: opts.elevatedAuthorized,
+    sources,
   });
 
   if (!decision.translate || opts.translateEnabled === false || decision.source === null) {
