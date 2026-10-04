@@ -486,6 +486,12 @@ const InputBar: Component = () => {
           lyra: 'media:music', vortex: 'media:vod', beacon: 'communication:email',
           compass: 'transport', flame: 'food:delivery', atlas: 'productivity:calendar',
         };
+        // Same as the Tauri path in `ChatPanel`: the store is told how many
+        // answers this turn has before the first panel is created, so several
+        // services answering one question share the canvas instead of stacking.
+        dataStore.beginArrival(
+          result.data.filter((d: any) => d.success && d.data).length,
+        );
         for (const svcResult of result.data) {
           if (svcResult.success && svcResult.data) {
             dataStore.addRawData(
@@ -517,6 +523,7 @@ const InputBar: Component = () => {
             console.warn(`[astral] Service failed:`, svcResult.serviceId, svcResult);
           }
         }
+        dataStore.endArrival();
       }
     } catch (e: any) {
       console.error('[astral] Gateway error:', e?.message || e, `URL: ${GATEWAY_URL}/v1/chat`);

@@ -4,6 +4,17 @@ import { SERVICE_BY_ID } from '@astral/uadp-core';
 import type { ContentLanguageReport } from '../lib/content-language';
 import { readEnvelope } from '../lib/service-navigation';
 import { readItemList } from '../lib/envelope-items';
+import { canvasSize } from '../lib/canvas-bounds';
+import {
+  fitCell,
+  occupiedBoxes,
+  overlaps,
+  placeOne,
+  planArrival,
+  type PanelRequest,
+  type Rect,
+  type Size,
+} from '../lib/panel-layout';
 
 /**
  * The manifest blocks a panel needs to draw a service's navigation (§18).
@@ -236,6 +247,89 @@ function createDataStore() {
     nextZ: 10,
   });
 
+  /* ── This turn's layout, if the turn said how many panels it has ─────────
+     Deliberately not part of the reactive store: nothing renders it, it lives
+     for the few hundred milliseconds between a transport reading its results
+     and the last panel being created, and a reactive write per panel would make
+     every spawn re-run effects that care about `panels`. */
+  let arrival: { cells: Rect[]; taken: number; clearOfExisting: boolean; plannedAt: number } | null = null;
+
+  /**
+   * A plan is only good for the turn that asked for it.
+   *
+   * If a transport announces four answers and then throws before creating the
+   * fourth panel, the leftover cell must not be handed to an unrelated panel the
+   * user opens two minutes later. Both call sites clear the plan when their loop
+   * ends; this is the belt to that braces, and the number is generous because
+   * `agent:action_result` can arrive in more than one event for one turn.
+   */
+  const ARRIVAL_TTL_MS = 30_000;
+
+  /**
+   * One turn is about to deliver `count` answers — lay them out together.
+   *
+   * This is the whole fix for the demo bug. Panels used to be placed one at a
+   * time by a search that had no idea a second one was coming three lines later,
+   * so two panels that would have fitted side by side at 560px wide were each
+   * given 587 and the second had nowhere to go. Told the count up front, the
+   * layout can split the canvas instead of hunting through it.
+   *
+   * A count of one is not a plan: a lone panel should still look for free space
+   * beside whatever is already on the canvas, which is what `placePanel` does
+   * without one.
+   */
+  function beginArrival(count: number) {
+    if (count < 2) { arrival = null; return; }
+    const canvas = canvasSize();
+    const plan = planArrival(state.panels, count, arrivalRequest(canvas), canvas);
+    arrival = { cells: plan.cells, taken: 0, clearOfExisting: plan.clearOfExisting, plannedAt: Date.now() };
+  }
+
+  /** The turn is over; later panels are on their own again. */
+  function endArrival() {
+    arrival = null;
+  }
+
+  /**
+   * The next cell of this turn's plan, sized for the panel that is taking it.
+   *
+   * Cells can be skipped. A turn's count is how many answers it has, not how
+   * many panels it will create: a service whose panel already exists reuses it,
+   * and `addRawData` may un-hide that panel onto the canvas between the plan
+   * being made and this cell being taken. Handing out a cell that is now
+   * underneath a panel would recreate exactly the overlap this exists to
+   * prevent, so an occupied cell is passed over — but only when the plan was
+   * made over empty space. A plan that deliberately covers older panels (the
+   * canvas had no free band big enough) has to be taken in order, or the arrival
+   * has nowhere left to go.
+   */
+  function takeArrivalCell(req: PanelRequest): Rect | null {
+    if (!arrival) return null;
+    if (Date.now() - arrival.plannedAt > ARRIVAL_TTL_MS) { arrival = null; return null; }
+    const onCanvas = occupiedBoxes(state.panels);
+    while (arrival.taken < arrival.cells.length) {
+      const cell = arrival.cells[arrival.taken++]!;
+      const box = fitCell(cell, req);
+      if (!arrival.clearOfExisting) return box;
+      if (!onCanvas.some(o => overlaps(box, o))) return box;
+    }
+    arrival = null;
+    return null;
+  }
+
+  /**
+   * Where a new panel goes, and how big it is.
+   *
+   * The size comes back out because it can change: a cell can be narrower than
+   * the caller hoped for, and a canvas can be shorter than the height the caller
+   * derived from the viewport. Callers must use the returned box rather than
+   * their own numbers — placing a predetermined size was half of the original
+   * bug.
+   */
+  function placePanel(req: PanelRequest): Rect {
+    return takeArrivalCell(req) ?? placeOne(state.panels, req, canvasSize());
+  }
+
   /**
    * @param hints         flattened rendering hints used by the layout heuristics
    * @param declaredHints the raw `ai_hints` block from the manifest, kept verbatim
@@ -393,7 +487,10 @@ function createDataStore() {
       // resize grip and the right end of every chrome strip with it.
       const defaultW = Math.min(vw - 20, Math.max(360, Math.min(480, Math.round(vw * 0.32))));
       const defaultH = Math.max(320, Math.min(720, Math.round(vh * 0.72)));
-      const pos = findEmptySlot(state.panels, defaultW, defaultH);
+      // The box, not just the corner: when this panel is one of several from the
+      // same turn it is sized to its share of the canvas, which is how two
+      // answers fit side by side at a width where one generous one does not.
+      const box = placePanel({ width: defaultW, height: defaultH, minWidth: 360, minHeight: 320 });
       const panel: FloatingPanel = {
         id: `panel-${serviceId}-${Date.now()}`,
         serviceId,
@@ -411,10 +508,10 @@ function createDataStore() {
         links: envelope.links,
         node: envelope.node,
         refreshedAt: Date.now(),
-        x: pos.x,
-        y: pos.y,
-        width: defaultW,
-        height: defaultH,
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
         minimized: false,
         zIndex: state.nextZ,
       };
@@ -543,9 +640,12 @@ function createDataStore() {
     const w = Math.max(420, Math.min(560, Math.round(vw * 0.36)));
     const h = Math.max(420, Math.min(760, Math.round(vh * 0.78)));
     const source = sourcePanelId ? state.panels.find(p => p.id === sourcePanelId) : undefined;
-    const pos = source
-      ? { x: Math.min(source.x + source.width + 16, vw - w - 20), y: source.y }
-      : findEmptySlot(state.panels, w, h);
+    // A drill-down opens beside the thing it came from, which is worth more than
+    // a tidier position elsewhere — you are reading one object out of a list and
+    // the list should stay where your eye left it.
+    const box = source
+      ? { x: Math.min(source.x + source.width + 16, vw - w - 20), y: source.y, width: w, height: h }
+      : placePanel({ width: w, height: h, minWidth: 420, minHeight: 420 });
     const title = (item.data.title as string)
       ?? (item.data.label as string)
       ?? (item.data.headline as string)
@@ -578,7 +678,7 @@ function createDataStore() {
       navigation: source?.navigation,
       manifestI18n: source?.manifestI18n,
       contentLanguages: source?.contentLanguages,
-      x: pos.x, y: pos.y, width: w, height: h,
+      x: box.x, y: box.y, width: box.width, height: box.height,
       minimized: false,
       zIndex: state.nextZ,
       kind: 'detail',
@@ -597,7 +697,7 @@ function createDataStore() {
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const w = Math.max(420, Math.min(620, Math.round(vw * 0.38)));
     const h = Math.max(420, Math.min(780, Math.round(vh * 0.82)));
-    const pos = findEmptySlot(state.panels, w, h);
+    const box = placePanel({ width: w, height: h, minWidth: 420, minHeight: 420 });
     const label: Record<string, string> = {
       summarize: t('synthesis.summary'), compare: t('synthesis.comparison'),
       join: t('synthesis.combined'), speech: t('action.speech'),
@@ -610,7 +710,7 @@ function createDataStore() {
       title: title ?? `${label[action]} · ${t(sources.length === 1 ? 'synthesis.sources_one' : 'synthesis.sources', { count: String(sources.length) })}`,
       items: sources,
       viewMode: 'list', hints: {},
-      x: pos.x, y: pos.y, width: w, height: h,
+      x: box.x, y: box.y, width: box.width, height: box.height,
       minimized: false,
       zIndex: state.nextZ,
       kind: 'synthesis',
@@ -638,7 +738,7 @@ function createDataStore() {
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const w = Math.max(380, Math.min(500, Math.round(vw * 0.3)));
     const h = Math.max(350, Math.min(600, Math.round(vh * 0.55)));
-    const pos = findEmptySlot(state.panels, w, h);
+    const box = placePanel({ width: w, height: h, minWidth: 380, minHeight: 350 });
     const panel: FloatingPanel = {
       id: `panel-note-${noteId}`,
       serviceId: 'astral',
@@ -651,7 +751,7 @@ function createDataStore() {
         receivedAt: Date.now(),
       }],
       viewMode: 'list', hints: {},
-      x: pos.x, y: pos.y, width: w, height: h,
+      x: box.x, y: box.y, width: box.width, height: box.height,
       minimized: false,
       zIndex: state.nextZ,
       kind: 'note-editor',
@@ -672,14 +772,14 @@ function createDataStore() {
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const w = Math.max(460, Math.min(620, Math.round(vw * 0.38)));
     const h = Math.max(440, Math.min(780, Math.round(vh * 0.78)));
-    const pos = findEmptySlot(state.panels, w, h);
+    const box = placePanel({ width: w, height: h, minWidth: 460, minHeight: 440 });
     const panel: FloatingPanel = {
       id: `panel-chart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       serviceId: 'astral',
       title: `${t('chart.untitled')} · ${d.title ?? t('common.untitled')}`,
       items: [],
       viewMode: 'list', hints: {},
-      x: pos.x, y: pos.y, width: w, height: h,
+      x: box.x, y: box.y, width: box.width, height: box.height,
       minimized: false,
       zIndex: state.nextZ,
       kind: 'synthesis',
@@ -772,6 +872,8 @@ function createDataStore() {
     get panels() { return state.panels; },
     get nextZ() { return state.nextZ; },
     addRawData,
+    beginArrival,
+    endArrival,
     beginRefresh,
     failRefresh,
     clearRefresh,
@@ -832,36 +934,23 @@ function detectType(d: any): string {
   return 'generic';
 }
 
-/** Find an empty slot on the canvas that doesn't overlap existing panels */
-function findEmptySlot(panels: FloatingPanel[], w: number, h: number): { x: number; y: number } {
-  // Canvas area (approximate — leave room for topbar/inputbar/chat sidebar)
-  const canvasW = Math.max(window.innerWidth - 310, 600); // 280 chat + 30 padding
-  const canvasH = Math.max(window.innerHeight - 180, 400); // topbar + inputbar
-  const pad = 16; // gap between panels
-
-  // Try grid positions — scan left-to-right, top-to-bottom
-  for (let y = 10; y + h < canvasH; y += 40) {
-    for (let x = 10; x + w < canvasW; x += 40) {
-      const candidate = { x, y, w, h };
-      const overlaps = panels.some(p => {
-        if (p.minimized) return false;
-        return !(
-          candidate.x + candidate.w + pad < p.x ||
-          p.x + p.width + pad < candidate.x ||
-          candidate.y + candidate.h + pad < p.y ||
-          p.y + p.height + pad < candidate.y
-        );
-      });
-      if (!overlaps) return { x, y };
-    }
-  }
-
-  // Fallback: cascade from last panel
-  const last = panels[panels.length - 1];
-  if (last) {
-    return { x: (last.x + 40) % Math.max(canvasW - w, 100), y: (last.y + 40) % Math.max(canvasH - h, 100) };
-  }
-  return { x: 20, y: 20 };
+/**
+ * The size a turn's panels are planned around.
+ *
+ * Only the stacked fallback reads it — every tiled cell is sized from the canvas,
+ * and each panel is then fitted into its cell with its *own* request, so a
+ * synthesis panel and a service panel in the same row keep their own characters.
+ * The numbers mirror `addRawData`'s own, because a multi-service turn is what
+ * this plans for and service panels are what it creates: a comfortable half of
+ * the canvas, and the 360×320 floor the spawner has always used.
+ */
+function arrivalRequest(canvas: Size): PanelRequest {
+  return {
+    width: Math.min(620, Math.round(canvas.width * 0.5)),
+    height: Math.round(canvas.height * 0.86),
+    minWidth: 360,
+    minHeight: 320,
+  };
 }
 
 /** Use service hints to pick the best view mode — driven by manifest, not hardcoded */
