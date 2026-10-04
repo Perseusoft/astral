@@ -1,4 +1,10 @@
 import { createSignal, createMemo, onCleanup, onMount, Show, For } from "solid-js";
+import {
+  createDownloadClickHandler,
+  type AssetSource,
+  type DownloadClick,
+  type LinkLocation,
+} from "../lib/download-analytics";
 
 const FALLBACK_VERSION = "v0.1.0-alpha.1";
 const MANIFEST_URL = "https://downloads.perseusoft.tech/astral-releases/latest.json";
@@ -269,11 +275,58 @@ export default function Download() {
     () => PLATFORMS.find((p) => p.key === noteOs())?.label ?? "every platform",
   );
 
+  /**
+   * The filename to serve, plus where it came from. The provenance is reported
+   * to analytics: a manifest that is live but missing an asset key is a real
+   * failure mode (the URL is then a guess), and it is indistinguishable from a
+   * healthy download unless the event says so.
+   */
+  const assetFor = (p: Platform): { file: string; source: AssetSource } => {
+    const m = manifest();
+    const listed = m.assets[p.key];
+    if (listed) return { file: listed, source: "manifest" };
+    return { file: `Astral_${m.version}_${p.fileSuffix}`, source: "derived" };
+  };
+
   const urlFor = (p: Platform): string => {
     const m = manifest();
-    const file = m.assets[p.key] ?? `Astral_${m.version}_${p.fileSuffix}`;
-    return `${m.base_url.replace(/\/$/, "")}/${file}`;
+    return `${m.base_url.replace(/\/$/, "")}/${assetFor(p).file}`;
   };
+
+  /** Read at click time, not bind time: the manifest arrives asynchronously. */
+  const downloadDetail = (p: Platform, linkLocation: LinkLocation): DownloadClick => {
+    const m = manifest();
+    const asset = assetFor(p);
+    return {
+      platform: p.key,
+      platformLabel: p.label,
+      version: m.version,
+      // `fetched()` is only set after latest.json parses. Until then the
+      // version on screen — and in the URL — is the hardcoded fallback.
+      versionSource: fetched() ? "manifest" : "fallback",
+      assetSource: asset.source,
+      fileName: asset.file,
+      linkLocation,
+    };
+  };
+
+  /**
+   * `onClick` for a download link. Takes no event, so it cannot cancel or delay
+   * the navigation; see `createDownloadClickHandler` for the guarantees and the
+   * test that holds them.
+   *
+   * `platform` is an accessor, not a value, and that is load-bearing. Solid does
+   * not wrap event-handler expressions in an effect the way it does attributes,
+   * so this call runs once at bind time. Passing `p()` from the primary button
+   * would freeze the platform detected synchronously — and the async
+   * `refineMacArchitecture` step can still change it from `macos_arm` to
+   * `macos_intel` afterwards, which would silently report the wrong build.
+   */
+  const reportDownload = (
+    platform: () => Platform,
+    linkLocation: LinkLocation,
+  ): (() => void) =>
+    createDownloadClickHandler(() => downloadDetail(platform(), linkLocation));
 
   const formatDate = (iso?: string): string => {
     if (!iso) return "";
@@ -294,6 +347,7 @@ export default function Download() {
             href={urlFor(p())}
             class="group inline-flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#FF7A3D] to-[#FFB84D] px-10 py-5 text-lg font-bold text-[#0a0a14] shadow-2xl shadow-[#FF7A3D]/40 transition-all duration-300 hover:shadow-[#FF7A3D]/60 hover:scale-[1.03] hover:-translate-y-0.5"
             download=""
+            onClick={reportDownload(p, "primary_button")}
             onPointerEnter={() => setPreviewed(null)}
             onFocusIn={() => setPreviewed(null)}
           >
@@ -384,6 +438,7 @@ export default function Download() {
               href={urlFor(p)}
               class="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-5 py-2.5 text-sm font-medium text-gray-300 transition-all duration-200 hover:border-[#00C9DB]/35 hover:bg-[#00C9DB]/[0.06] hover:text-[#00C9DB]"
               download=""
+              onClick={reportDownload(() => p, "platform_list")}
               onPointerEnter={() => setPreviewed(p.key)}
               onFocusIn={() => setPreviewed(p.key)}
             >

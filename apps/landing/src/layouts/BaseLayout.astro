@@ -130,9 +130,19 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     {gaId && (
       <>
         <script async src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}></script>
+        {/*
+          `window.gtag =`, not `function gtag()`. Astro's `define:vars` compiles
+          this inline script into an IIFE — `(function(){ const gaId = "..."; ... })()`
+          — so a bare function declaration is function-scoped and never reaches
+          the global object. gtag.js does not define `window.gtag` either (it only
+          consumes `window.dataLayer`), which means `window.gtag` was undefined on
+          every page of this site and no code outside this script could send an
+          event. The explicit assignment is what makes the download event in
+          `src/lib/download-analytics.ts` reachable.
+        */}
         <script is:inline define:vars={{ gaId }}>
           window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
+          window.gtag = function gtag(){window.dataLayer.push(arguments);};
           gtag('js', new Date());
           gtag('config', gaId, { anonymize_ip: true });
         </script>
