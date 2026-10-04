@@ -59,6 +59,61 @@ jobs:
       - run: pnpm type-check
       - run: pnpm test
 
+  # `pnpm test` (vitest) deliberately EXCLUDES packages/astral-gateway and
+  # packages/astral-sentinel: they import `bun:test`, which vitest cannot run.
+  # See the comment in vitest.config.ts. That exclusion was correct and is
+  # staying — but it was added without this job, so for a while the gateway's
+  # 463 tests (install credential, the SSRF URL guard, the rate limiter, the
+  # auth posture: the server's whole security surface) never ran on a pull
+  # request. This job is the other half of that exclusion. Do not remove one
+  # without the other.
+  #
+  # Its own job rather than a step in test-ts, matching test-rust / test-ts /
+  # build-landing: a different runtime (Bun, not Node), it runs in parallel,
+  # and a gateway regression shows up as `test-gateway` in the checks list
+  # instead of hiding inside a Node job.
+  #
+  # astral-sentinel has no test files at all, so there is nothing to run for
+  # it. When it gets some, it gets a step here.
+  test-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Installed with pnpm, not `bun install`: the dependency tree is
+      # pnpm-managed (pnpm-lock.yaml, pnpm-workspace.yaml, and the `workspace:*`
+      # link to @astral/uadp-core). The committed packages/astral-gateway/bun.lock
+      # is not what a working local tree is built from.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # Pinned, like node-version and pnpm's version above: the suite was
+          # verified green on this one. `latest` would let a Bun release break
+          # CI with no change on our side.
+          bun-version: 1.4.2
+
+      - run: pnpm install
+
+      # No env vars are set here, and that is deliberate — never put a real
+      # secret in this file. tests/setup.ts (preloaded via bunfig.toml) supplies
+      # `JWT_SECRET ??= <test value>` and CLEARS the variables that change
+      # behaviour, so the suite is green on a machine with no .env at all —
+      # verified by running it with every .env moved aside. If a test ever needs
+      # a credential to pass, fix the test, don't feed the workflow a secret.
+      #
+      # `bun test` exits 1 on any failing test (verified), so this step fails
+      # the build on its own. Do not pipe it or add `|| true`.
+      - name: Gateway tests (bun)
+        run: bun test
+        working-directory: packages/astral-gateway
+
   build-landing:
     runs-on: ubuntu-latest
     steps:
