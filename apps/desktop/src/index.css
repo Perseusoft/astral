@@ -22,6 +22,30 @@
 @import "@fontsource/jetbrains-mono/600.css";
 
 :root {
+  /* Which scheme this app is painting in, declared for the engine rather than
+     inferred from the OS. Astral has its own theme toggle, so the OS preference
+     is not the answer: a user can run a dark Astral on a light Windows, and
+     `prefers-color-scheme` would tell the engine the wrong thing in exactly
+     that case. This root block IS the dark theme and carries no `data-theme`
+     attribute, so it pairs with the `light` value in the light-theme block
+     below — the same shape every other token in this file already has.
+
+     Unset, the property reads as light, and every part of the UI that the
+     *platform* paints rather than this stylesheet comes out light over dark
+     chrome. The reported case was the provider dropdown in Settings, API
+     Keys: its closed box is author-styled and looked correct, while the
+     opened option list — drawn by the platform, not by CSS — was a white
+     popup with dark text on Windows. Also governs autofill backgrounds, the
+     default selection highlight, and the pickers and spinners of any
+     date/number/color/range input added later.
+
+     `styles/color-scheme.test.ts` asserts the computed value in both themes,
+     so a theme added without its own `color-scheme` fails a test instead of
+     shipping. Deliberately the only declaration needed: `option` colours are
+     not reliably author-styleable on Windows, and setting them there does
+     nothing on macOS and can make the popup worse on Windows. */
+  color-scheme: dark;
+
   /* Exact tokens from design.pen — using rgba() for WebKitGTK compatibility */
   --bg: #0a0a14;
   --surface-1: rgba(255,255,255,0.04);
@@ -92,6 +116,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #f5f5f7;
   --surface-1: rgba(0,0,0,0.03);
   --surface-2: rgba(0,0,0,0.06);
