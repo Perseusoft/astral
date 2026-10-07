@@ -33,6 +33,8 @@ fn main() {
                 "secret_delete",
                 "byok_llm_complete",
                 "byok_llm_has_key",
+                "update_check",
+                "update_install",
                 "agent_send_text",
                 "agent_send_design_delta",
                 "agent_get_models",

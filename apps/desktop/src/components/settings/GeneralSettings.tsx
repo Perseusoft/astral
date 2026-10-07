@@ -16,6 +16,7 @@ import {
   setServiceTheme,
 } from '../../store/render-prefs';
 import { t } from '../../i18n';
+import UpdateRow from './UpdateRow';
 
 /** The card every row in this pane is built out of. */
 const ROW_STYLE = {
@@ -138,6 +139,11 @@ const GeneralSettings: Component = () => {
           {t('settings.general.subtitle')}
         </p>
       </div>
+
+      {/* Version & updates. First because it is the only row here that answers a
+          question rather than offering a choice, and because the dot on the
+          settings button sends people straight to it. */}
+      <UpdateRow />
 
       {/* Language row — segmented picker, same card language as Demo Mode.
           This is the single source of truth: UI copy, speech recognition and TTS. */}

@@ -138,6 +138,11 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // The updater is a plugin in Tauri 2. `plugins.updater` in
+        // tauri.conf.json is read by *this* line and by nothing else: without
+        // it the endpoint, the public key and the whole block are inert, which
+        // is how the configuration came to be complete and the feature absent.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AgentState { mind })
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
@@ -155,6 +160,8 @@ fn main() {
             commands::secret::secret_delete,
             commands::byok::byok_llm_complete,
             commands::byok::byok_llm_has_key,
+            commands::update::update_check,
+            commands::update::update_install,
             agent_send_text,
             agent_send_design_delta,
             agent_get_models,

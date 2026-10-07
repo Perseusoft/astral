@@ -1,0 +1,40 @@
+{
+  "version": "v0.9.9",
+  "date": "2026-10-07T12:34:56Z",
+  "pub_date": "2026-10-07T12:34:56Z",
+  "notes": "feat(updater): check for updates from inside Astral",
+  "base_url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9",
+  "assets": {
+    "macos_arm": "Astral_v0.9.9_aarch64.dmg",
+    "macos_intel": "Astral_v0.9.9_x86_64.dmg",
+    "windows": "Astral_v0.9.9_windows.msi",
+    "linux_appimage": "Astral_v0.9.9_linux.AppImage",
+    "linux_deb": "Astral_v0.9.9_linux.deb"
+  },
+  "platforms": {
+    "darwin-aarch64": {
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_aarch64.app.tar.gz",
+      "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
+    },
+    "darwin-x86_64": {
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_x86_64.app.tar.gz",
+      "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
+    },
+    "windows-x86_64": {
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows.msi.zip",
+      "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
+    },
+    "windows-x86_64-msi": {
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows.msi.zip",
+      "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
+    },
+    "windows-x86_64-nsis": {
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_windows-setup.nsis.zip",
+      "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
+    },
+    "linux-x86_64-appimage": {
+      "url": "https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.AppImage.tar.gz",
+      "signature": "RXhhbXBsZSBzaWduYXR1cmUsIG5vdCBhIHJlYWwgb25lLiBUaGUgcmVhbCBvbmUgaXMgdGhlIGJhc2U2NCBvZiBhIC5zaWcgZmlsZS4="
+    }
+  }
+}

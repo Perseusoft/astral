@@ -281,6 +281,25 @@ export default {
   'settings.demo.on_hint': 'Conectar las cuentas de ejemplo',
   'settings.demo.off_hint': 'Volver solo a herramientas web públicas',
 
+  // ── Ajustes → General → Versión y actualizaciones ─────────────────────
+  'settings.update.title': 'Versión',
+  'settings.update.current': 'Estás usando Astral {version}.',
+  'settings.update.unknown': 'Comprobando qué versión estás usando…',
+  'settings.update.checking': 'Buscando actualizaciones…',
+  'settings.update.up_to_date': 'Es la última versión.',
+  'settings.update.available': 'Astral {version} ya está disponible.',
+  'settings.update.unsupported': 'Esta copia de Astral se actualiza por donde se instaló: tu gestor de paquetes, o una descarga nueva desde la web.',
+  'settings.update.failed': 'No se pudo contactar con el servidor de actualizaciones. Puedes seguir usando Astral; inténtalo más tarde.',
+  'settings.update.check': 'Buscar actualizaciones',
+  'settings.update.check_hint': 'Pregunta al servidor de versiones si existe una más reciente',
+  'settings.update.install': 'Actualizar ahora',
+  'settings.update.install_hint': 'Descarga, verifica e instala {version}, y reinicia Astral',
+  'settings.update.downloading': 'Descargando {progress}…',
+  'settings.update.installing': 'Instalando — Astral se reiniciará…',
+  'settings.update.released': 'Publicada el {date}',
+  'settings.update.restart_note': 'Astral se reinicia solo cuando la actualización está lista.',
+  'topbar.update_available': 'Astral {version} ya está disponible — abre Ajustes para instalarla',
+
   // ── Ajustes → Claves API (BYOK) ───────────────────────────────────────
   'byok.title': 'Claves API (BYOK)',
   'byok.subtitle': 'Usa tus propias claves de proveedores de IA. Astral se salta su pool de servidor y llama directamente al proveedor que elijas.',
