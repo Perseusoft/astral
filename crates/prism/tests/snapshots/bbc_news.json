@@ -6,7 +6,7 @@
   "body_md": "Listen to this article.\n\nI step into the booth with some trepidation. I am about to be subjected to strobe lighting while music plays – as part of a research project trying to understand what makes us truly human.\n\nIt's an experience that brings to mind the test in the science fiction film Bladerunner, designed to distinguish humans from artificially created beings posing as humans.\n\nCould I be a robot from the future and not know it? Would I pass the test?\n\nThe researchers assure me that this is not actually what this experiment is about. The device that they call the \"Dreamachine\", after the… [13278 chars]",
   "derived": {
     "by": "client",
-    "engine": "prism/0.1.5",
+    "engine": "prism/0.1.6",
     "from": "https://www.bbc.com/news/articles/c0k3700zljjo",
     "method": "declared",
     "signals": [
