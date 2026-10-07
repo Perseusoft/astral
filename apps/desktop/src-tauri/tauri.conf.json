@@ -86,7 +86,7 @@
       "endpoints": [
         "https://downloads.perseusoft.tech/astral-releases/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYzQUJFMkI0Q0FGMTExRUQKUldUdEVmSEt0T0tyWThvUW5FYzNJNCttY3NNN1YzbjNqaUE1UXRpbWpEbitzNDlyL05RSzc4R00K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYzQzU5OTMzMDNGMDc0QzUKUldURmRQQURNNW5GOHllNFZ2czdSdnVTVkNaUkdndUppQjlDczRsVnNJRmh6OFE1Nk9UY2pKcHAK",
       "windows": {
         "installMode": "passive"
       }
