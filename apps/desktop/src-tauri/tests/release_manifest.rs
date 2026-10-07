@@ -96,24 +96,46 @@ fn the_publication_date_is_read_from_pub_date() {
 /// Every target this project publishes a build for, and the artifact each one
 /// must resolve to.
 ///
+/// ## These are the names Tauri 2 really produces
+///
+/// v0.1.6 shipped this table with `.msi.zip`, `-setup.nsis.zip` and
+/// `.AppImage.tar.gz` in it, read out of `tauri-bundler`'s
+/// `updater_bundle.rs`. Those are the `"v1Compatible"` shapes. With
+/// `createUpdaterArtifacts: true` Tauri 2 **signs the installers in place** and
+/// produces no archive at all except on macOS, so the release built five
+/// signatures the workflow could not recognise and the validator — correctly —
+/// refused to publish the manifest.
+///
+/// The plugin accepts the native shapes as first-class input: it decides how to
+/// install by sniffing the bytes, not by reading the name.
+/// `Update::extract` (Windows) tries `infer::archive::is_zip`, then
+/// `is_exe`/`is_msi`; `install_appimage` (Linux) tries `infer::archive::is_gz`
+/// and otherwise writes the bytes straight over the running AppImage. The
+/// archive branches are the compatibility path, not the main one.
+///
+/// ## The fallback chain
+///
 /// `Updater::get_urls` looks for `{os}-{arch}-{bundle_type}` first and falls
 /// back to `{os}-{arch}`, so a Windows MSI install tries `windows-x86_64-msi`
-/// then `windows-x86_64`; both are published and both point at the MSI zip,
-/// because the MSI is what we ship.
+/// then `windows-x86_64`; both are published and both name the MSI, because the
+/// MSI is what we ship.
 ///
-/// **`linux-x86_64` is deliberately absent.** A `.deb` install resolves
-/// `linux-x86_64-deb`, misses, and falls back to the bare key. If that key
-/// existed and named the AppImage, the updater would download ~100 MB and then
-/// fail writing to a root-owned `/usr/bin`. Leaving it out turns that into a
-/// clean `TargetsNotFound`, which `commands/update.rs` renders as "this install
-/// is updated by your package manager".
+/// `linux-x86_64-deb` is here because it now works. `bundle_type()` reads a
+/// string the bundler patches into each bundle's *own* copy of the executable —
+/// the Linux leg logs three "Patching ... with bundle type information" lines,
+/// one per package — so a `.deb` install reports `deb`, resolves this key, and
+/// installs through `dpkg -i` behind a polkit prompt. Telling those users their
+/// package manager would handle it was false: nobody packaged Astral for apt,
+/// they downloaded a `.deb` from the website, and nothing would ever have
+/// updated it.
 const PUBLISHED_TARGETS: &[(&str, &str)] = &[
     ("darwin-aarch64", "Astral_v0.9.9_aarch64.app.tar.gz"),
     ("darwin-x86_64", "Astral_v0.9.9_x86_64.app.tar.gz"),
-    ("windows-x86_64", "Astral_v0.9.9_windows.msi.zip"),
-    ("windows-x86_64-msi", "Astral_v0.9.9_windows.msi.zip"),
-    ("windows-x86_64-nsis", "Astral_v0.9.9_windows-setup.nsis.zip"),
-    ("linux-x86_64-appimage", "Astral_v0.9.9_linux.AppImage.tar.gz"),
+    ("windows-x86_64", "Astral_v0.9.9_windows.msi"),
+    ("windows-x86_64-msi", "Astral_v0.9.9_windows.msi"),
+    ("windows-x86_64-nsis", "Astral_v0.9.9_windows-setup.exe"),
+    ("linux-x86_64-appimage", "Astral_v0.9.9_linux.AppImage"),
+    ("linux-x86_64-deb", "Astral_v0.9.9_linux.deb"),
 ];
 
 #[test]
@@ -144,16 +166,61 @@ fn every_published_target_resolves_to_its_artifact_and_a_signature() {
     }
 }
 
-/// See the comment on [`PUBLISHED_TARGETS`]. A bare `linux-x86_64` entry is a
-/// silent trap for `.deb` installs, so its absence is asserted rather than left
-/// to whoever next edits the workflow.
+/// A bare `linux-x86_64` entry remains a silent trap, so its absence is
+/// asserted rather than left to whoever next edits the workflow.
+///
+/// Every Linux install we ship now resolves its own specific key, so the
+/// fallback is only ever reached by something we did not publish — an RPM, an
+/// unknown architecture. Whatever it named would be written over
+/// `self.extract_path`, which for a package install is a root-owned
+/// `/usr/bin/astral`. Absent, that fails before anything is downloaded.
 #[test]
-fn there_is_no_bare_linux_target_for_a_deb_install_to_fall_back_to() {
+fn there_is_no_bare_linux_target_to_fall_back_to() {
     let release = parsed();
     assert!(
         release.download_url("linux-x86_64").is_err(),
-        "`linux-x86_64` must not be published: a .deb install falls back to it after missing \
-         `linux-x86_64-deb`, and would download an AppImage it cannot install over /usr/bin"
+        "`linux-x86_64` must not be published: it is the fallback for installs we do not \
+         publish, and whatever it names gets written over the executable path"
+    );
+}
+
+/// The artifact extension each target must name.
+///
+/// The plugin picks its install path by sniffing the downloaded bytes, so a
+/// swapped pair of entries does not fail — it installs the wrong package type.
+/// A `.deb` URL under `linux-x86_64-appimage` would reach `install_appimage`,
+/// miss `is_gz`, and `fs::write` a Debian package over the user's running
+/// AppImage. This is the check that the manifest's names and its keys agree,
+/// and it is mirrored by the CI validator so a hand-edited manifest meets it
+/// too.
+#[test]
+fn each_target_names_an_artifact_of_the_kind_that_target_installs() {
+    let release = parsed();
+
+    let expected: &[(&str, &str)] = &[
+        ("darwin-aarch64", ".app.tar.gz"),
+        ("darwin-x86_64", ".app.tar.gz"),
+        ("windows-x86_64", ".msi"),
+        ("windows-x86_64-msi", ".msi"),
+        ("windows-x86_64-nsis", "-setup.exe"),
+        ("linux-x86_64-appimage", ".AppImage"),
+        ("linux-x86_64-deb", ".deb"),
+    ];
+
+    for (target, suffix) in expected {
+        let url = release.download_url(target).expect(target);
+        assert!(
+            url.as_str().ends_with(suffix),
+            "`{target}` installs {suffix} artifacts but names {url}"
+        );
+    }
+
+    // And the one confusion that would survive a suffix check done per-entry:
+    // the AppImage and the deb must not be the same object.
+    assert_ne!(
+        release.download_url("linux-x86_64-appimage").unwrap(),
+        release.download_url("linux-x86_64-deb").unwrap(),
+        "the AppImage and the .deb entries must not name the same artifact"
     );
 }
 

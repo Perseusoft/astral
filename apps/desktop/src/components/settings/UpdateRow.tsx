@@ -190,6 +190,16 @@ const UpdateRow: Component = () => {
         </div>
       </Show>
 
+      {/* Only a Linux package install. The plugin runs `dpkg -i` behind a
+          polkit prompt, and that prompt is the most surprising thing about
+          pressing the button — so it is announced before, not discovered
+          after. */}
+      <Show when={offered() && !busy() && status()?.requires_privileges}>
+        <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5' }}>
+          {t('settings.update.privileges_note')}
+        </div>
+      </Show>
+
       {/* The raw failure, under the translated sentence. The sentence tells the
           user what to do; this tells whoever reads the bug report what broke. */}
       <Show when={updateError()}>

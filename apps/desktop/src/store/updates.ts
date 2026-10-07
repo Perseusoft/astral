@@ -45,6 +45,15 @@ export interface UpdateStatus {
   state: UpdateState;
   available: AvailableUpdate | null;
   detail: string | null;
+  /**
+   * Installing will ask for the user's password.
+   *
+   * True only for a Linux `.deb`/`.rpm` install, which the plugin applies with
+   * `dpkg -i`/`rpm -U` through `pkexec`. Said before the button is pressed: a
+   * password box that arrives unannounced from a browser is a thing people are
+   * right to refuse.
+   */
+  requires_privileges: boolean;
 }
 
 /** What the UI is doing, as opposed to what the server said. */
@@ -84,8 +93,8 @@ export { status as updateStatus, phase as updatePhase, progress as updateProgres
  * True when there is a newer version to offer.
  *
  * This is what the topbar's dot reads. `unsupported` and `error` deliberately do
- * not light it: a user whose `.deb` is managed by apt, or whose café wifi ate
- * the request, has nothing to act on and does not need a badge about it.
+ * not light it: a user on an RPM build we do not publish for, or whose café wifi
+ * ate the request, has nothing to act on and does not need a badge about it.
  */
 export const updateAvailable = (): boolean => status()?.state === 'available';
 

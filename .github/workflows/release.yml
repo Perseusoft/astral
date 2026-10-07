@@ -106,9 +106,18 @@ jobs:
           # added and what the in-app updater consumes. A release where this
           # section is empty builds installers fine and silently ships an
           # updater manifest nobody can update from.
-          find target -type f \
-            \( -name "*.app.tar.gz*" -o -name "*.AppImage.tar.gz*" -o -name "*.zip" -o -name "*.sig" \) \
-            2>/dev/null || true
+          #
+          # Every `.sig`, unfiltered. v0.1.6 failed because this step and the
+          # upload below were written against the artifact names in
+          # `tauri-bundler`'s `updater_bundle.rs` — `*.AppImage.tar.gz`,
+          # `*.msi.zip`, `*-setup.nsis.zip`. Those are the `"v1Compatible"`
+          # output. With `createUpdaterArtifacts: true` Tauri 2 signs the
+          # installers where they are and produces no archive at all except on
+          # macOS, so the globs matched nothing and the run found no signatures
+          # it recognised. A list that cannot name a shape wrongly is worth more
+          # here than a precise one.
+          find target -type f -name "*.sig" 2>/dev/null || true
+          find target -type f -name "*.app.tar.gz" 2>/dev/null || true
           echo "=== End ==="
 
       - name: Upload build artifacts
@@ -119,17 +128,26 @@ jobs:
           # Cargo workspace lives at the repo root, so bundles land in
           # ./target/, NOT in apps/desktop/src-tauri/target/.
           #
-          # The second group is the updater's: the archives the in-app updater
-          # downloads, and the `.sig` files that are the only thing standing
-          # between a user and arbitrary code. CI has held
-          # TAURI_SIGNING_PRIVATE_KEY since the first release and produced none
-          # of these, because `bundle.createUpdaterArtifacts` was unset; now
-          # that it is set, they must also be collected or the upload job has
-          # no signatures to put in the manifest.
-          #   macOS   Astral.app.tar.gz          (+ .sig)
-          #   Linux   Astral_*.AppImage.tar.gz   (+ .sig)
-          #   Windows Astral_*.msi.zip           (+ .sig)
-          #           Astral_*-setup.nsis.zip    (+ .sig)
+          # The second group is the updater's. With
+          # `bundle.createUpdaterArtifacts: true`, Tauri 2 **signs the
+          # installers in place** — it does not repackage them. So on Linux and
+          # Windows the updater's archive *is* the installer already collected
+          # above, and the only genuinely new files are:
+          #
+          #   every `*.sig`        the signatures, for all four legs
+          #   `*.app.tar.gz`       macOS: the one platform that does get an archive
+          #   `*-setup.exe`        Windows NSIS: the installer patterns skip .exe
+          #
+          # v0.1.6 collected none of them. It asked for `*.AppImage.tar.gz`,
+          # `*.msi.zip` and `*-setup.nsis.zip`, which are the `"v1Compatible"`
+          # shapes — a Tauri 1 migration path this project has never been on —
+          # and for `*.msi`/`*.AppImage` without their `.sig`. The archives
+          # arrived unsigned, the signatures never arrived, and the upload job
+          # could build `platforms` for macOS alone.
+          #
+          # `*.sig` is deliberately unfiltered: the upload job decides which
+          # signatures it recognises, and a glob here cannot be wrong about a
+          # shape it never names.
           path: |
             target/release/bundle/**/*.dmg
             target/release/bundle/**/*.msi
@@ -139,18 +157,12 @@ jobs:
             target/*/release/bundle/**/*.msi
             target/*/release/bundle/**/*.AppImage
             target/*/release/bundle/**/*.deb
+            target/release/bundle/**/*.sig
+            target/*/release/bundle/**/*.sig
             target/release/bundle/**/*.app.tar.gz
-            target/release/bundle/**/*.app.tar.gz.sig
-            target/release/bundle/**/*.AppImage.tar.gz
-            target/release/bundle/**/*.AppImage.tar.gz.sig
-            target/release/bundle/**/*.zip
-            target/release/bundle/**/*.zip.sig
             target/*/release/bundle/**/*.app.tar.gz
-            target/*/release/bundle/**/*.app.tar.gz.sig
-            target/*/release/bundle/**/*.AppImage.tar.gz
-            target/*/release/bundle/**/*.AppImage.tar.gz.sig
-            target/*/release/bundle/**/*.zip
-            target/*/release/bundle/**/*.zip.sig
+            target/release/bundle/**/*-setup.exe
+            target/*/release/bundle/**/*-setup.exe
 
   upload:
     needs: build
@@ -265,64 +277,116 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
         run: |
-          # The updater's half of the release. Separate from the installer loop
-          # above on purpose: that loop derives a destination name from
-          # `${filename##*.}`, which turns `Astral.app.tar.gz` into `.gz` and
-          # every `.sig` into `.sig`, collapsing four distinct files onto two
-          # object keys. These artifacts need their full compound extensions.
+          # The updater's half of the release.
           #
-          # Nothing here is uploaded to a different bucket or a different
-          # prefix than the installers: one release, one folder.
+          # ## What Tauri 2 actually hands us
+          #
+          # `bundle.createUpdaterArtifacts: true` **signs the installers in
+          # place**. It is not the `"v1Compatible"` mode, which wraps each one
+          # in a `.tar.gz`/`.zip` first; that mode exists to migrate off Tauri 1
+          # and this project has never been on it. So:
+          #
+          #   macOS    Astral.app.tar.gz            + .sig   (the one archive)
+          #   Linux    Astral_X_amd64.AppImage      + .sig
+          #            Astral_X_amd64.deb           + .sig
+          #            Astral-X.x86_64.rpm          + .sig   (signed, not shipped)
+          #   Windows  Astral_X_x64_en-US.msi       + .sig
+          #            Astral_X_x64-setup.exe       + .sig
+          #
+          # The plugin accepts every one of those. It sniffs the bytes rather
+          # than trusting a name: `Update::extract` on Windows tries
+          # `infer::archive::is_zip`, then `is_exe`/`is_msi`;
+          # `install_appimage` on Linux tries `infer::archive::is_gz` and
+          # otherwise writes the bytes straight over the running AppImage. The
+          # archive branches are the compatibility ones.
+          #
+          # ## Why the loop reads signatures, not archives
+          #
+          # "No signature, no entry" was a check before and is now structural:
+          # the iteration is over `*.sig`, so an unsigned artifact cannot
+          # produce a `platforms` entry at all. The validator's required-target
+          # list is what turns that absence into a failed release.
           DEST="astral-releases/${VERSION}"
           BASE="https://downloads.perseusoft.tech/${DEST}"
 
           echo '{}' > /tmp/platforms.json
 
-          while IFS= read -r -d '' f; do
+          while IFS= read -r -d '' sig; do
+            f="${sig%.sig}"
+
             # Which build matrix leg produced it. `artifacts/<name>/...`, so
-            # field 2. Same derivation as the installer loop.
-            parent_dir=$(echo "$f" | cut -d'/' -f2)
+            # field 2 — the same derivation as the installer loop above.
+            parent_dir=$(echo "$sig" | cut -d'/' -f2)
 
+            # Classified before the artifact is required to exist, because the
+            # `.rpm.sig` arrives on its own by design: `*.sig` is collected
+            # unfiltered and `*.rpm` is not collected at all, so the signature
+            # for a package we do not distribute has nothing beside it. Checking
+            # existence first would fail every release on it.
             case "$f" in
-              *.app.tar.gz)      kind="app" ;;
-              *.AppImage.tar.gz) kind="appimage" ;;
-              *-setup.nsis.zip)  kind="nsis" ;;
-              *.msi.zip)         kind="msi" ;;
-              *)                 continue ;;
-            esac
-
-            # The updater target keys this artifact answers to, and the name it
-            # is published under. `Updater::get_urls` tries
-            # `{os}-{arch}-{bundle_type}` and then `{os}-{arch}`, which is why
-            # the MSI archive is registered under both: an installed MSI resolves
-            # the first, anything that cannot name its bundle type resolves the
-            # second.
-            #
-            # There is deliberately no bare `linux-x86_64`. A .deb install misses
-            # `linux-x86_64-deb` and falls back to it; if it existed and named
-            # the AppImage, the updater would download ~100 MB and then fail
-            # writing to a root-owned /usr/bin. Absent, it fails immediately and
-            # the app says "your package manager updates this copy".
-            case "${parent_dir}:${kind}" in
-              astral-macos-aarch64*:app)  dest_name="Astral_${VERSION}_aarch64.app.tar.gz"; targets="darwin-aarch64" ;;
-              astral-macos-x86_64*:app)   dest_name="Astral_${VERSION}_x86_64.app.tar.gz";  targets="darwin-x86_64" ;;
-              astral-linux*:appimage)     dest_name="Astral_${VERSION}_linux.AppImage.tar.gz"; targets="linux-x86_64-appimage" ;;
-              astral-windows*:msi)        dest_name="Astral_${VERSION}_windows.msi.zip";   targets="windows-x86_64 windows-x86_64-msi" ;;
-              astral-windows*:nsis)       dest_name="Astral_${VERSION}_windows-setup.nsis.zip"; targets="windows-x86_64-nsis" ;;
+              *.app.tar.gz) kind="app" ;;
+              *.AppImage)   kind="appimage" ;;
+              *.deb)        kind="deb" ;;
+              *.msi)        kind="msi" ;;
+              *-setup.exe)  kind="nsis" ;;
+              *.rpm)
+                # Signed because `bundle.targets` is "all", but the installer
+                # loop does not upload it and `assets` has no key for it, so no
+                # user can have an RPM install of Astral. A `platforms` entry
+                # for it would be an offer nobody can take.
+                echo "Skipping ${f}: .rpm is built and signed but not distributed."
+                continue
+                ;;
               *)
-                echo "::warning::ignoring unrecognised updater artifact ${f}"
+                echo "::warning::ignoring unrecognised signed artifact ${f}"
                 continue
                 ;;
             esac
 
-            # No signature, no entry. An unsigned archive in `platforms` is an
-            # update every client will download and then refuse, so it fails the
-            # job here instead.
-            if [ ! -f "${f}.sig" ]; then
-              echo "::error::${f} has no ${f}.sig beside it. The build ran without an updater signing key in its env, or the signature was not collected by the upload-artifact step."
+            # Now that it is an artifact we mean to publish, it has to be here.
+            # A signature that outlived the file it signs would otherwise become
+            # a `platforms` entry pointing at nothing we hold.
+            if [ ! -f "$f" ]; then
+              echo "::error::${sig} has no artifact beside it at ${f}. The upload-artifact patterns in the build job collected the signature and not the file it signs."
               exit 1
             fi
 
+            # The updater target keys this artifact answers to, and the name it
+            # is published under.
+            #
+            # `Updater::get_urls` tries `{os}-{arch}-{bundle_type}` and then
+            # `{os}-{arch}`. `bundle_type()` reads a string the bundler patches
+            # into each bundle's own copy of the executable — the Linux leg logs
+            # three separate "Patching ... with bundle type information" lines,
+            # one per package — so a .deb install really does report `deb` and
+            # resolve `linux-x86_64-deb`.
+            #
+            # There is still deliberately no bare `linux-x86_64`. Every Linux
+            # install we ship now resolves its own specific key, so the fallback
+            # is only ever reached by something we did not publish (an RPM, an
+            # unknown arch). If it existed and named the AppImage, the plugin
+            # would hand those bytes to `install_appimage`, which writes them
+            # over `self.extract_path` — `/usr/bin/astral` for a package
+            # install, which is root-owned. Absent, it fails before downloading.
+            case "${parent_dir}:${kind}" in
+              astral-macos-aarch64*:app)  dest_name="Astral_${VERSION}_aarch64.app.tar.gz"; targets="darwin-aarch64" ;;
+              astral-macos-x86_64*:app)   dest_name="Astral_${VERSION}_x86_64.app.tar.gz";  targets="darwin-x86_64" ;;
+              astral-linux*:appimage)     dest_name="Astral_${VERSION}_linux.AppImage";     targets="linux-x86_64-appimage" ;;
+              astral-linux*:deb)          dest_name="Astral_${VERSION}_linux.deb";          targets="linux-x86_64-deb" ;;
+              astral-windows*:msi)        dest_name="Astral_${VERSION}_windows.msi";        targets="windows-x86_64 windows-x86_64-msi" ;;
+              astral-windows*:nsis)       dest_name="Astral_${VERSION}_windows-setup.exe";  targets="windows-x86_64-nsis" ;;
+              *)
+                echo "::warning::ignoring ${f}: no updater target for ${parent_dir}:${kind}"
+                continue
+                ;;
+            esac
+
+            # Uploaded unconditionally, even though the installer loop above
+            # already placed the .msi, .AppImage and .deb under these exact
+            # names. Re-putting identical bytes is idempotent and costs a few
+            # seconds; the alternative is this step trusting the other one's
+            # naming, and a `platforms` URL that is wrong in that way is a 404
+            # delivered to every client at once.
             echo "Uploading updater artifact: ${dest_name}"
             aws s3 cp "$f" "s3://${R2_BUCKET}/${DEST}/${dest_name}" \
               --endpoint-url "${R2_ENDPOINT}" \
@@ -330,24 +394,34 @@ jobs:
 
             # The `.sig` is published too. The manifest carries the signature
             # inline, so the updater never fetches this — it is there so a
-            # release can be verified by hand, with `tauri signer verify`, by
-            # someone who does not trust the manifest.
-            aws s3 cp "${f}.sig" "s3://${R2_BUCKET}/${DEST}/${dest_name}.sig" \
+            # release can be verified by hand by someone who does not trust the
+            # manifest.
+            aws s3 cp "${sig}" "s3://${R2_BUCKET}/${DEST}/${dest_name}.sig" \
               --endpoint-url "${R2_ENDPOINT}" \
               --content-type "text/plain"
+
+            # Prove the object is really there before naming it in a manifest
+            # every installed copy will trust. `aws s3 cp` has been known to
+            # exit 0 through a proxy that dropped the body, and the symptom of
+            # that is indistinguishable from a wrong name.
+            if ! aws s3api head-object \
+                 --bucket "${R2_BUCKET}" --key "${DEST}/${dest_name}" \
+                 --endpoint-url "${R2_ENDPOINT}" >/dev/null; then
+              echo "::error::${DEST}/${dest_name} is not in the bucket after upload. Refusing to put it in the manifest."
+              exit 1
+            fi
 
             for target in $targets; do
               # --rawfile, not $(cat): the signature goes into the JSON as data
               # that jq escapes, never as shell text that bash might expand.
               jq --arg t "$target" \
                  --arg url "${BASE}/${dest_name}" \
-                 --rawfile sig "${f}.sig" \
+                 --rawfile sig "${sig}" \
                  '.[$t] = { url: $url, signature: ($sig | gsub("\\s"; "")) }' \
                  /tmp/platforms.json > /tmp/platforms.next.json
               mv /tmp/platforms.next.json /tmp/platforms.json
             done
-          done < <(find artifacts -type f \
-            \( -name "*.app.tar.gz" -o -name "*.AppImage.tar.gz" -o -name "*.zip" \) -print0)
+          done < <(find artifacts -type f -name "*.sig" -print0)
 
           echo "=== platforms block ==="
           jq 'to_entries | map({ (.key): .value.url }) | add' /tmp/platforms.json
@@ -472,21 +546,34 @@ jobs:
           # it is stranded until the next one.
 
           # The targets `Updater::get_urls` resolves for the installers we
-          # actually distribute. A release missing any of them leaves that
-          # platform unable to update at all.
+          # actually distribute, and the artifact each one must name.
+          #
+          # The suffixes are the new thing, and they close a hole this release
+          # opened. Tauri 2 signs installers in place, so `platforms` now points
+          # at the installers themselves rather than at per-platform archives —
+          # which means two entries can be swapped and still look plausible. The
+          # plugin sniffs the bytes, so a .deb URL sitting under
+          # `linux-x86_64-appimage` would reach `install_appimage`, fail
+          # `is_gz`, and write a Debian package over the user's running
+          # AppImage. Nothing downstream would catch it.
           REQUIRED_TARGETS = {
-              "darwin-aarch64",
-              "darwin-x86_64",
+              "darwin-aarch64": ".app.tar.gz",
+              "darwin-x86_64": ".app.tar.gz",
               # MSI installs resolve `windows-x86_64-msi` first and fall back to
-              # the bare key; both are published and both name the MSI archive.
-              "windows-x86_64",
-              "windows-x86_64-msi",
-              "linux-x86_64-appimage",
+              # the bare key; both are published and both name the MSI.
+              "windows-x86_64": ".msi",
+              "windows-x86_64-msi": ".msi",
+              "linux-x86_64-appimage": ".AppImage",
+              # A .deb install reports `deb` from the bundle-type string the
+              # bundler patches into its own copy of the binary, resolves this
+              # key, and installs through `dpkg -i` behind a polkit prompt.
+              "linux-x86_64-deb": ".deb",
           }
           # Published when the Windows build produced an NSIS installer. Not
           # required: we distribute the MSI, and a missing NSIS entry only means
           # a hand-installed NSIS build cannot self-update.
-          OPTIONAL_TARGETS = {"windows-x86_64-nsis"}
+          OPTIONAL_TARGETS = {"windows-x86_64-nsis": "-setup.exe"}
+          ALL_TARGETS = {**REQUIRED_TARGETS, **OPTIONAL_TARGETS}
 
           pub_date = doc.get("pub_date")
           if pub_date != doc.get("date"):
@@ -508,21 +595,24 @@ jobs:
                   "errors with 'the `url` field was not set on the updater response'."
               )
           else:
-              missing = sorted(REQUIRED_TARGETS - set(platforms))
+              missing = sorted(set(REQUIRED_TARGETS) - set(platforms))
               if missing:
                   problems.append(
                       f"platforms is missing {missing} — those platforms would be stranded "
                       "on their current version until the next release"
                   )
-              unknown = sorted(set(platforms) - REQUIRED_TARGETS - OPTIONAL_TARGETS)
-              if unknown:
-                  problems.append(f"platforms carries unrecognised target(s) {unknown}")
+              # Checked before the generic unknown-target message, which would
+              # otherwise swallow the one case that has a specific explanation.
               if "linux-x86_64" in platforms:
                   problems.append(
-                      "platforms must not carry a bare `linux-x86_64`: a .deb install misses "
-                      "`linux-x86_64-deb` and falls back to it, then downloads an AppImage it "
-                      "cannot install over a root-owned /usr/bin"
+                      "platforms must not carry a bare `linux-x86_64`: it is the fallback for "
+                      "installs we do not publish (an RPM, an unknown arch), and whatever it "
+                      "names gets written over the executable path — root-owned for a package "
+                      "install. Every Linux install we ship resolves its own specific key."
                   )
+              unknown = sorted(set(platforms) - set(ALL_TARGETS) - {"linux-x86_64"})
+              if unknown:
+                  problems.append(f"platforms carries unrecognised target(s) {unknown}")
               for target, entry in platforms.items():
                   if not isinstance(entry, dict):
                       problems.append(f"platform {target!r} is not an object: {entry!r}")
@@ -531,6 +621,14 @@ jobs:
                   if not isinstance(url, str) or not url.startswith(base_url_str + "/"):
                       problems.append(
                           f"platform {target!r} url must sit under {base_url_str!r}: {url!r}"
+                      )
+                  elif target in ALL_TARGETS and not url.endswith(ALL_TARGETS[target]):
+                      # The plugin decides how to install by sniffing the bytes,
+                      # not by reading this name — so a swapped pair installs
+                      # the wrong package type instead of failing.
+                      problems.append(
+                          f"platform {target!r} must name a {ALL_TARGETS[target]} artifact, "
+                          f"not {url.rsplit('/', 1)[-1]!r}"
                       )
                   signature = entry.get("signature")
                   if not isinstance(signature, str) or not signature.strip():

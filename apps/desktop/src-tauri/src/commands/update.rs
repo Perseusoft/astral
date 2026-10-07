@@ -69,9 +69,12 @@ pub enum UpdateState {
     UpToDate,
     /// A newer release exists and carries an artifact for this platform.
     Available,
-    /// This install cannot be updated in place — a `.deb`, or an architecture
-    /// the release does not publish. Not an error: the answer is "use your
-    /// package manager", not "try again".
+    /// This install cannot be updated in place — an RPM, or an architecture the
+    /// release does not publish. Not an error: the answer is "use whatever
+    /// installed this", not "try again".
+    ///
+    /// `.deb` installs are **not** in this bucket. They resolve
+    /// `linux-x86_64-deb` and update through `dpkg -i`.
     Unsupported,
     /// The check itself failed: offline, DNS, a 5xx, an unparseable manifest.
     Error,
@@ -104,6 +107,19 @@ pub struct UpdateStatus {
     pub available: Option<AvailableUpdate>,
     /// Why, for `unsupported` and `error`. Never populated otherwise.
     pub detail: Option<String>,
+    /// Whether installing will ask the user for their password.
+    ///
+    /// True only for a Linux package install. `Update::install_inner` dispatches
+    /// on the bundle type: a `.deb` goes to `install_deb`, which writes the
+    /// package to a temp dir and runs `dpkg -i` through `pkexec` — falling back
+    /// to a zenity/kdialog password box, and then to a terminal `sudo` that a
+    /// windowed app has nowhere to show. Every other platform replaces files the
+    /// user already owns and needs nothing.
+    ///
+    /// Surfaced because the prompt is the single most surprising thing about
+    /// pressing "Update now", and a password box that arrives unannounced from
+    /// a browser is a thing people are right to refuse.
+    pub requires_privileges: bool,
 }
 
 impl UpdateStatus {
@@ -113,8 +129,22 @@ impl UpdateStatus {
             state,
             available: None,
             detail: None,
+            requires_privileges: installing_needs_a_password(),
         }
     }
+}
+
+/// Will `Update::install` need root?
+///
+/// Reads the bundle type the bundler patched into *this* copy of the executable
+/// — it patches each package separately, so a `.deb` build really does report
+/// `Deb` and an AppImage `AppImage`. `None` outside a bundle (a `cargo run`
+/// binary), which needs nothing because it cannot install either.
+fn installing_needs_a_password() -> bool {
+    matches!(
+        tauri::utils::platform::bundle_type(),
+        Some(tauri::utils::config::BundleType::Deb | tauri::utils::config::BundleType::Rpm)
+    )
 }
 
 /// Download progress, as emitted on [`PROGRESS_EVENT`].
@@ -129,7 +159,7 @@ struct DownloadProgress {
 /// Classify a failure from `check()` into a state the UI can render.
 ///
 /// `TargetNotFound` / `TargetsNotFound` mean the manifest parsed and the release
-/// is real, but it publishes nothing this install can apply — a `.deb` build, or
+/// is real, but it publishes nothing this install can apply — an RPM build, or
 /// an architecture the release skipped. That is a different sentence to the user
 /// than "the check failed", so it gets a different state.
 ///
@@ -187,6 +217,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateStatus, String> {
                     date,
                 }),
                 detail: None,
+                requires_privileges: installing_needs_a_password(),
             })
         }
         Ok(None) => {
@@ -201,6 +232,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateStatus, String> {
                 state,
                 available: None,
                 detail: Some(err.to_string()),
+                requires_privileges: installing_needs_a_password(),
             })
         }
     }
@@ -313,20 +345,54 @@ mod tests {
         assert!(json["available"].is_null());
     }
 
-    /// A `.deb` install and an architecture the release skipped both come back
-    /// as `TargetsNotFound`, and both deserve "not supported here" rather than
+    /// The field exists on every state, not just `available` — the UI reads it
+    /// to decide whether to warn before the button is pressed, and that has to
+    /// be true before a check has succeeded.
+    #[test]
+    fn the_privilege_warning_is_reported_on_every_state() {
+        for state in [
+            UpdateState::UpToDate,
+            UpdateState::Available,
+            UpdateState::Unsupported,
+            UpdateState::Error,
+        ] {
+            let json = serde_json::to_value(UpdateStatus::new("0.1.6".into(), state)).unwrap();
+            assert!(
+                json["requires_privileges"].is_boolean(),
+                "requires_privileges must always be present, including for {state:?}"
+            );
+        }
+    }
+
+    /// Only a Linux package install asks for a password. This test runs on
+    /// whatever the developer is on, so it asserts the invariant that holds
+    /// everywhere: a build that is not a `.deb`/`.rpm` never claims it needs
+    /// one. On macOS and Windows `bundle_type()` can never return those.
+    #[test]
+    fn only_a_linux_package_install_claims_it_needs_a_password() {
+        if cfg!(not(target_os = "linux")) {
+            assert!(
+                !installing_needs_a_password(),
+                "only a Linux .deb/.rpm install escalates; this is {}",
+                std::env::consts::OS
+            );
+        }
+    }
+
+    /// An RPM install and an architecture the release skipped both come back as
+    /// `TargetsNotFound`, and both deserve "not supported here" rather than
     /// "something went wrong".
     #[test]
     fn missing_platform_entries_are_unsupported_not_errors() {
         assert_eq!(
             classify(&tauri_plugin_updater::Error::TargetNotFound(
-                "linux-x86_64-deb".into()
+                "linux-x86_64-rpm".into()
             )),
             UpdateState::Unsupported
         );
         assert_eq!(
             classify(&tauri_plugin_updater::Error::TargetsNotFound(vec![
-                "linux-x86_64-deb".into(),
+                "linux-x86_64-rpm".into(),
                 "linux-x86_64".into(),
             ])),
             UpdateState::Unsupported
