@@ -8,4 +8,5 @@ pub mod byok;
 pub mod fetch_url;
 pub mod gateway;
 pub mod ping;
+pub mod prism;
 pub mod secret;

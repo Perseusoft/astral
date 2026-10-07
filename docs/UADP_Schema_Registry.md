@@ -64,6 +64,7 @@ Examples: Google, Bing, DuckDuckGo, Perplexity, Wolfram Alpha, Brave Search, You
 | uadp:knowledge_panel | entity, type, description, facts[], image_url, source_url |
 | uadp:featured_snippet | content, source_url, source_name, type(paragraph|table|list) |
 | uadp:search_suggest | prefix, suggestions[] |
+| uadp:web_page | url, title, description, site_name, domain, image_url — the floor for a page a client derived and could not honestly type further. Only ever carries `derived` (Flexibility §24.5); a service has no reason to publish one |
 
 
 #### Common actions
@@ -669,6 +670,22 @@ As of v0.3, these composable view layouts are available for services to declare 
 
 
 The AI agent activates composable views based on user intent. Each service declares which views are available and under what conditions the AI should consider activating them (via `activate_when` hints).
+
+
+## Derived objects — when a client, not a service, gave an object its type
+
+
+Any type in this registry may arrive **derived**: read by the client off a page that did not publish UADP, from the publisher's own structured data (schema.org JSON-LD, OpenGraph) or from the document's HTML5 shape. Such an object is the same JSON as a published one plus one key, `derived`, which a client can never lose and a service can never forge (`UADP_Flexibility.md` §24). What the open web actually declares, and therefore what is derived deterministically today:
+
+| Registry type | Derived from | Declared by |
+| --- | --- | --- |
+| `uadp:article` | schema.org `Article` and subtypes (`NewsArticle`, `ReportageNewsArticle`, `BlogPosting`…); `og:type=article`; or `<article>`/`<main>` + `<h1>` + paragraphs | news sites, Wikipedia, blogs |
+| `uadp:product` | schema.org `Product` / `ProductGroup` with `offers`; `og:type=product` with `product:price:*` | every Shopify store, most e-commerce (Google Shopping requires it) |
+| `uadp:media_item` (`type: video`) | schema.org `VideoObject`; `og:type=video.*` | YouTube, Vimeo |
+| `uadp:post` | schema.org `SocialMediaPosting` / `DiscussionForumPosting` | Mastodon and the fediverse, some forums |
+| `uadp:web_page` | `<title>`, `<meta>` | every page — the floor |
+
+Not derived, and not guessed at: `uadp:thread` (Discourse declares `QAPage`, which needs a table), recipes, events, job postings, anything a page declares that the table above does not have. Those come back as `uadp:web_page` with the declared type in `derived.signals`.
 
 
 — End of UADP Schema Registry v0.3 —

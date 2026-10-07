@@ -2501,4 +2501,113 @@ What has not changed: a word outside the list is still an ERROR for a publisher 
 
 A reader that keeps calling a schema's `safeParse` directly keeps the fatality: the schema did not change, and it is still exactly what a publisher's lint needs.
 
+## 24.  Derived objects — `derived` (v3.7)
+
+> Normative for any client that turns a page into a UADP object, and for any service that publishes objects it derived from something that was not UADP. Reference implementation: `crates/prism` (Rust) and `DerivedSchema` in `packages/uadp-core/src/derived.ts`.
+
+Until a service publishes UADP, a client that wants a typed object has to read what the service did publish — HTML — and derive one. §5 calls this the scraping layer and promises the user always gets something useful. What §5 did not say is how a client tells the two apart afterwards. An object that a service published and an object that Astral derived from that service's HTML are the same JSON once they are in a panel, in the chat history, in a saved layout, or in a model's context — and they are not the same thing. One is what the service said. The other is what Astral read.
+
+**A transformation must never be able to pass as a publication.** That is the whole of this section, and it is stated as a type rather than a convention: an object this client derives cannot be constructed without the mark below, and the mark cannot be lost by any client that reads this document.
+
+
+### 24.1  The fidelity ladder
+
+Most of the web already publishes structured data. schema.org JSON-LD, OpenGraph, microdata, feeds. For a large share of real pages a faithful UADP object can be derived *deterministically* — no model, no guess, no cost, and the same bytes give the same object. The rungs, from the most trustworthy signal to the least, with where each stops being honest:
+
+| Rung | `derived.method` | What is read | Yields | Where honesty ends |
+| --- | --- | --- | --- | --- |
+| 1 | `declared` | The publisher's own statement: a schema.org entity in JSON-LD (`NewsArticle`, `ProductGroup`, `VideoObject`, `SocialMediaPosting`), or failing that OpenGraph (`og:type` `article` / `video.*` / `product`) | `uadp:article`, `uadp:product`, `uadp:media_item`, `uadp:post` | At the publisher. The mapping is a fixed table from declaration to UADP; it does not check the declaration. A declaration the table does not have (`Recipe`, `QAPage`, `Event`) is **not** rounded to the nearest type — the object is the floor, with the declared type in `signals` |
+| 2 | `structure` | The document's HTML5 shape: `<article>` or `<main>`, an `<h1>`, enough `<p>` | `uadp:article` only | At the shape. HTML5 gives an author exactly those elements to say "this is writing", so reading them is still reading a statement. Scoring `<div>`s by text density, class names or link ratio — what a Readability-style extractor does — is where reading ends and inference begins, and a client that does it marks the result `structure` with a signal naming the extractor, so a reader can weigh it |
+| 3 | `model` | A model reads the page | Anything | At the model. The only rung where a field can be *wrong* rather than *absent*. The last resort, never the first |
+
+Below the ladder is the **floor**, `uadp:web_page` (§24.5): a URL, a title, a description. Every page is at least that; no page is made more than that without evidence from a rung.
+
+Rungs are consulted in order and the first that speaks decides. A page carrying both `json-ld:Recipe` and `og:type=article` is a recipe the client has no table for, not an article: the finer declaration ends the search, because OpenGraph's coarser word for the same page would be a downgrade dressed as a type.
+
+Measured on seventeen real pages fetched on 2026-10-07 (a news story from the BBC, The Guardian and El País; Wikipedia; two Shopify stores; YouTube and Vimeo; a Mastodon post; a Discourse thread; a recipe; a blog with no structured data; the Rust blog; a Hacker News thread; a Reddit bot wall; the first web page; example.com): **9 reached rung 1 typed, 1 reached rung 2 typed, 2 declared a type the table does not have, 5 declared nothing and were not article-shaped.** Ten of twelve typed objects needed no inference of any kind. That ratio is the argument for the design.
+
+
+### 24.2  The block
+
+On the **object**, for the reasons §19.7 gives for `translation`: per response it is lost when objects are mixed (§13) or separated from their feed; in chrome alone it is lost the moment the object leaves the panel — quoted in the chat, read by TTS, saved in a layout.
+
+```json
+{
+  "uadp_type": "uadp:article", "id": "https://www.bbc.com/news/articles/c0k3700zljjo",
+  "ts": 1748219907, "label": "The people who think AI might become conscious",
+  "ext": {}, "lang": "en-GB",
+  "title": "The people who think AI might become conscious",
+  "author": { "id": "name:pallab-ghosh", "display_name": "Pallab Ghosh" },
+  "published_ts": 1748219907, "read_time_s": 574,
+  "source": { "id": "bbc.com", "name": "BBC News", "domain": "bbc.com" },
+  "links": [{ "rel": "canonical", "href": "https://www.bbc.com/news/articles/c0k3700zljjo" }],
+  "derived": {
+    "by": "client",
+    "from": "https://www.bbc.com/news/articles/c0k3700zljjo",
+    "method": "declared",
+    "engine": "prism/0.1.5",
+    "ts": 1791400000,
+    "signals": ["json-ld:ReportageNewsArticle", "og:article", "html:article", "html:h1", "html:time", "link:canonical"]
+  }
+}
+```
+
+| Field | Meaning | Rule |
+| --- | --- | --- |
+| `by` | `client` \| `service` | **Required.** `client` is the software in front of the user. A service MAY emit `service` (it derives objects from non-UADP sources and says so — honest, and kept). A service **MAY NOT** emit `client`: the client strips it on ingest, exactly as for `translation.by` |
+| `from` | The page the object was derived from | **Required.** Absolute `http(s)`. The only link a derived object legitimately points at; `links[rel=canonical]` carries the same URL for the §18 machinery |
+| `method` | `declared` \| `structure` \| `model` | Optional **on the wire**, always written by this client. Absent means "the deriving party did not say, or said a word this client is behind on" — and the client treats the object as derived by an unknown method, never as published (§24.4) |
+| `engine` | Plain name of what did the deriving (`prism/0.1.5`, `mozilla-readability`, a model id) | Never a URL. The same rule and shape as `translation.engine` |
+| `ts` | Unix seconds the page was retrieved | **Required.** Distinct from the object's `ts`, which keeps its type's meaning (published / observed) |
+| `signals` | What was read off the page, decisive signal first: `json-ld:NewsArticle`, `og:article`, `html:article`, `readability` | Tokens matching `^[A-Za-z0-9_.:-]{1,48}$`, at most 24. Never a value from the page — a signal that quoted the page would be a second channel out of it (§23.4). The first signal is why the object has the type it has; the rest say what else was there, so a developer can see why a page became the floor ("it declared `json-ld:Recipe`") without the page |
+| `synthesized` | Base-contract fields filled without evidence — `["$.ts"]` on an article that declared no date | Optional, omitted when empty. A client MUST NOT present a synthesized field as a fact about the page. The object's `ts` on an article, post or media item means "published"; when the page stated none, retrieval time stands in and this says so. On a product or a page `ts` means "as observed" and retrieval time is the fact, not a stand-in |
+
+Consequence for the base contract: one more optional key, `derived`, sibling of `translation`. A service never emits it in the `client` case, so its cost on the wire is zero — the same economy §19.7 claims.
+
+
+### 24.3  What a client does with a derived object
+
+The mark is not decoration. Each rule below is a thing a client would otherwise get wrong:
+
+1. **Never attribute it to a publisher.** No `publisher` header, no brand lockup, no service theme (§17, §20): the service did not publish this and gets neither the credit nor the blame. The panel chrome says what happened — "Derived from bbc.com by Astral" — **outside the area a service paints** (§17.8), with `derived.from` as the link, and TTS says it at least once per response. This is the same visible-label duty §19.7 places on a translation.
+2. **No write-through.** Like, reply, buy, add to cart, follow: a derived object has no UADP endpoint behind it. The actions of its type are not offered; the one action is "open the source". A client that offered `post.like` on a derived `uadp:post` would be promising a thing it cannot do.
+3. **Do not re-derive.** An object that carries `derived` is not refracted again; a client that wants a better reading goes back to `derived.from`, not to the object.
+4. **Weigh by rung.** A `declared` field is as good as the page. A `structure` field is as good as the page's HTML5 hygiene. A `model` field is as good as a model: a client MUST NOT quote a figure — a price, a count, a date — from a `model` object as a fact, and SHOULD say that the object was read by a model wherever it is shown.
+5. **Honour `synthesized`.** A field listed there is a filler the base contract demanded, not a reading from the page. Relative-time formatting of a synthesized `$.ts` says "just now" of a ten-year-old video; the client formats it as retrieval time, or not at all.
+6. **Strip what a service may not say.** `by: "client"` from the wire is removed on ingest (`stripClientDerivations`, twin of `stripClientTranslations`). `by: "service"` is kept and shown — a service that derives and says so is doing the honest thing.
+7. **It is `live`, not a manifest statement.** `quality.data_fidelity` (`live` \| `synthetic`) is a *service's* statement about *its* data in *its* manifest; a derived object has no manifest and is not that service's data. The two axes do not meet: a derived object's content is real-world content (what §7's `live` means), and its *shape* is the client's. Nothing here adds a word to `data_fidelity`, on purpose — the question "is this real" and the question "who gave this its shape" are different questions and a reader must be able to answer both.
+
+
+### 24.4  Degradation — the key is the mark
+
+§23 applies to `derived` as to every closed object: an unknown key is dropped and reported, an unknown word on an optional key costs the word. One rule is added, and it is the reason `method` is optional on the wire while this client always writes it:
+
+> **An object carrying `derived` at all is not a publication, whatever else is wrong with the block.**
+
+A client at the previous schema reading a `method` word it has never seen removes the field and reads a derived object with no method — which §24.2 defines, and which renders as derived by an unknown method. A client whose reading of the block *fails* (a `from` that is not a URL, a `ts` that is not a number) MUST drop the **object**, not the block: the one outcome §24 exists to prevent is an object that loses its mark and keeps its fields. Dropping it loses a card; keeping it unmarked tells a lie. `isDerived()` in `packages/uadp-core` reads the key alone for this reason.
+
+What `uadp:web_page` degrades to is nothing: it is already the floor. A client that does not know the type renders it as it renders any unknown type (§5), and the mark still travels.
+
+
+### 24.5  The floor — `uadp:web_page`
+
+What every page is when nothing on it justifies more. `url`, and optionally `title`, `description`, `site_name`, `domain`, `image_url` — all of them read from `<title>` and `<meta>`, so a floor object's `method` is `declared`: nothing in it was inferred. Only ever produced with `derived`; a service has no reason to publish one. Registered in `UADP_Schema_Registry.md` under category 01.
+
+The floor is a *type*, not an error, because §5 is right that the user always gets something useful. What §5 does not promise, and this section forbids, is a guess: a Hacker News thread with no structured data and no `<article>` is a page, not a `uadp:post`; a Reddit page that served "Prove your humanity" is a page, not a post; a Discourse topic that declared `QAPage` is a page with `json-ld:QAPage` and `json-ld:Question` in its signals, which tells the next version of the table exactly what to add.
+
+
+### 24.6  What is deliberately outside the vocabulary
+
+- **A confidence number.** `0.93` of what? A number nobody can act on is a claim dressed as precision; the rung, the signals and `synthesized` say what a number would pretend to.
+- **Per-field provenance.** Would be honest and is too expensive for §6.1: `synthesized` names the fields that need it, and the rung covers the rest.
+- **The page's text in the mark.** §23.4: the mark carries names and places, never values.
+- **A word in `quality.data_fidelity`.** §24.3, point 7.
+
+
+### 24.7  The reference implementation
+
+`crates/prism` is normative for Astral. `Prism::refract(&Capture) -> Derived` never fails and never returns an unmarked object: `Derived` has no public constructor, every field is private, and its only serialization writes `derived` — a `compile_fail` doctest holds the first property and a serialization test the second. `Prism::refract_all(&[Capture])` is the same over many pages with `rayon`, which is where a thread pool pays (a feed, a result set, a crawl: 4.5× on 170 pages across 10 threads) and where it does not (one page: parsing is 90% of the time and single-threaded; a perfect intra-document split would save 1%). `tests/fixtures/` are seventeen real pages, unedited; `tests/snapshots/` is what prism makes of each.
+
+The gateway's `/v1/agent/readability` route — Mozilla Readability over HTML the desktop fetched — is the `structure` rung read more aggressively, and marks its result `structure` with the signal `readability`. The desktop asks prism first and Readability only when prism's honest answer was the floor.
+
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —

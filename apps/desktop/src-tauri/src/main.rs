@@ -142,6 +142,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
             commands::fetch_url::fetch_url,
+            commands::prism::prism_refract,
             commands::browser::browser_tab_open,
             commands::browser::browser_tab_hide,
             commands::browser::browser_tabs_hide_all,

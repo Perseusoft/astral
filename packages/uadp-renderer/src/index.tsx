@@ -89,6 +89,10 @@ const REGISTRY: Record<string, Component<AstralComponentProps>> = {
   'uadp:booking': OrderComponent,      // bookings render like orders
   // Web search
   'uadp:web_result': WebResultComponent,
+  // The floor for a page the client derived and could not honestly type
+  // further (Flexibility §24.5): a URL, a title, a description — the same
+  // shape a web result has, so the same card draws it.
+  'uadp:web_page': WebResultComponent,
 };
 
 /**

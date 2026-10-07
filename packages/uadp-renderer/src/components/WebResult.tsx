@@ -13,7 +13,8 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
   const title = () => (d().title ?? d().label ?? '') as string;
   const url = () => (d().url ?? '') as string;
   const snippet = () => (d().snippet ?? d().description ?? d().content ?? '') as string;
-  const domain = () => (d().source_domain ?? '') as string;
+  // `source_domain` on a web result; `domain` on a derived `uadp:web_page`.
+  const domain = () => (d().source_domain ?? d().domain ?? '') as string;
   const faviconUrl = () =>
     (d().favicon_url ?? `https://www.google.com/s2/favicons?domain=${domain()}&sz=32`) as string;
 
@@ -74,7 +75,7 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
         e.currentTarget.style.transform = 'translateY(0)';
         e.currentTarget.style.boxShadow = 'none';
       }}
-      data-uadp-type="uadp:web_result"
+      data-uadp-type={(d().uadp_type as string) ?? 'uadp:web_result'}
     >
       {/* Source row */}
       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>

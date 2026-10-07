@@ -1,0 +1,29 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://example.com/",
+    "method": "declared",
+    "signals": [
+      "html:title",
+      "html:lang"
+    ],
+    "ts": 1791400000
+  },
+  "domain": "example.com",
+  "ext": {},
+  "id": "https://example.com/",
+  "label": "Example Domain",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://example.com/",
+      "rel": "canonical"
+    }
+  ],
+  "title": "Example Domain",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "https://example.com/"
+}

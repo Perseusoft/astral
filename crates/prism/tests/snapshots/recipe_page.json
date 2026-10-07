@@ -1,0 +1,40 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://www.bbcgoodfood.com/recipes/white-sourdough",
+    "method": "declared",
+    "signals": [
+      "json-ld:Recipe",
+      "json-ld:BreadcrumbList",
+      "og:article",
+      "html:article",
+      "html:main",
+      "html:h1",
+      "html:time",
+      "html:lang",
+      "meta:description",
+      "link:canonical"
+    ],
+    "ts": 1791400000
+  },
+  "description": "Master the art of how to make sourdough bread with our step-by-step recipe. Learn how to create a starter, levain and the loaf itself with our expert tips.",
+  "domain": "bbcgoodfood.com",
+  "ext": {},
+  "id": "https://www.bbcgoodfood.com/recipes/white-sourdough",
+  "image_url": "https://images.immediate.co.uk/production/volatile/sites/30/2020/08/white-sourdough-a59e971.jpg?resize=440%2C230",
+  "label": "White sourdough",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://www.bbcgoodfood.com/recipes/white-sourdough",
+      "rel": "canonical"
+    }
+  ],
+  "site_name": "Good Food",
+  "title": "White sourdough",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "https://www.bbcgoodfood.com/recipes/white-sourdough"
+}

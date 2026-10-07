@@ -25,7 +25,7 @@
  * service actually sent, marked as being in the language it is actually in.
  */
 
-import { parseAcceptLanguage } from "@astral/uadp-core";
+import { parseAcceptLanguage, stripClientDerivations } from "@astral/uadp-core";
 import {
   classifyContentLanguage,
   translationDecision,
@@ -60,6 +60,15 @@ export async function negotiateResponse(opts: NegotiateOptions): Promise<Content
   if (stripped > 0) {
     console.warn(
       `[content-language] ${opts.serviceId} sent translation.by="client" on ${stripped} object(s); stripped on ingest`
+    );
+  }
+  // Same rule, same reason, for the other client-only provenance word (§24.3):
+  // a service may say it derived an object (`by: "service"`), never that the
+  // user's own client did.
+  const strippedDerived = stripClientDerivations(objects);
+  if (strippedDerived > 0) {
+    console.warn(
+      `[content-language] ${opts.serviceId} sent derived.by="client" on ${strippedDerived} object(s); stripped on ingest`
     );
   }
 

@@ -1,0 +1,33 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/",
+    "method": "declared",
+    "signals": [
+      "html:title",
+      "og:website",
+      "html:lang",
+      "meta:description"
+    ],
+    "ts": 1791400000
+  },
+  "description": "Empowering everyone to build reliable and efficient software.",
+  "domain": "blog.rust-lang.org",
+  "ext": {},
+  "id": "https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/",
+  "image_url": "https://www.rust-lang.org/static/images/rust-social-wide.jpg",
+  "label": "Demoting i686 Windows targets to std-only | Rust Blog",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/",
+      "rel": "canonical"
+    }
+  ],
+  "title": "Demoting i686 Windows targets to std-only | Rust Blog",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/"
+}

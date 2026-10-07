@@ -1,0 +1,28 @@
+[package]
+name = "prism"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Prism — derives typed, marked UADP objects from web pages that do not publish UADP"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The same HTML5 parser `uadp-client` already depends on; one DOM
+# implementation in the workspace, not two.
+scraper = "0.20"
+url = "2"
+# Only the parsers: `datePublished`/`uploadDate` arrive as RFC 3339 and have to
+# become the integer seconds §6.2 requires. No clock — the caller states when
+# the page was retrieved, so a refraction is a pure function and a test is
+# reproducible.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+rayon = "1"
+
+[dev-dependencies]
+# Fixtures are real pages saved gzipped (7 MB raw, 1.4 MB packed).
+flate2 = "1"

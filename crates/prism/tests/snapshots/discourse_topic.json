@@ -1,0 +1,36 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://users.rust-lang.org/t/welcome-to-the-rust-programming-language-users-forum/77411",
+    "method": "declared",
+    "signals": [
+      "json-ld:QAPage",
+      "json-ld:Question",
+      "og:website",
+      "html:lang",
+      "meta:description",
+      "link:canonical"
+    ],
+    "ts": 1791400000
+  },
+  "description": "This forum is for help, discussion, and announcements related to the Rust programming language. Please read our code of conduct before participating. We will remove any posts that are not respectful, constructive, and o…",
+  "domain": "users.rust-lang.org",
+  "ext": {},
+  "id": "https://users.rust-lang.org/t/welcome-to-the-rust-programming-language-users-forum/77411",
+  "image_url": "https://us1.discourse-cdn.com/flex019/uploads/rust_lang/original/2X/8/83e41956eccfd67ad6ff76f15a2c22e58db31d4f.svg",
+  "label": "Welcome to the Rust programming language users forum",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://users.rust-lang.org/t/welcome-to-the-rust-programming-language-users-forum/77411",
+      "rel": "canonical"
+    }
+  ],
+  "site_name": "The Rust Programming Language Forum",
+  "title": "Welcome to the Rust programming language users forum",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "https://users.rust-lang.org/t/welcome-to-the-rust-programming-language-users-forum/77411"
+}

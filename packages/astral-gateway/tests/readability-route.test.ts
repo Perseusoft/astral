@@ -96,4 +96,28 @@ describe("POST /v1/agent/readability", () => {
     expect(body.error).not.toMatch(/Playwright|Both direct fetch/);
     expect(Date.now() - started).toBeLessThan(2000);
   });
+
+  it("marks what it extracted as derived by structure, never as something the site published", async () => {
+    // Flexibility §24: this route is the `structure` rung read aggressively.
+    // Whatever Readability makes of the page must carry the mark, with the
+    // retrieval time flagged as a stand-in for a publication date it never had.
+    const paragraph = "Readability needs a few sentences of real prose before it will call anything an article. ";
+    const html = `<html><body><main><h1>A heading</h1>${`<p>${paragraph.repeat(4)}</p>`.repeat(4)}</main></body></html>`;
+    const res = await chatRoutes.handle(readabilityRequest("https://example.com/story", html));
+    const { success, data } = (await res.json()) as {
+      success: boolean;
+      data?: { uadp_type: string; derived?: Record<string, unknown> };
+    };
+    expect(success).toBe(true);
+    expect(data?.uadp_type).toBe("uadp:article");
+    expect(data?.derived).toEqual({
+      by: "client",
+      from: "https://example.com/story",
+      method: "structure",
+      engine: "mozilla-readability",
+      ts: expect.any(Number),
+      signals: ["readability"],
+      synthesized: ["$.ts"],
+    });
+  });
 });

@@ -1,0 +1,36 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "method": "declared",
+    "signals": [
+      "json-ld:VideoObject",
+      "og:video.other",
+      "og:video",
+      "html:lang",
+      "meta:description",
+      "link:canonical"
+    ],
+    "ts": 1791400000
+  },
+  "description": "The official video for “Never Gonna Give You Up” by Rick Astley. Never: The Autobiography 📚 OUT NOW! Follow this link to get your copy and listen to Rick’s ...",
+  "embed_url": "https://www.youtube.com/embed/dQw4w9WgXcQ",
+  "ext": {},
+  "id": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "label": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "rel": "canonical"
+    }
+  ],
+  "release_ts": 1256453853,
+  "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+  "title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+  "ts": 1256453853,
+  "type": "video",
+  "uadp_type": "uadp:media_item",
+  "uadp_version": "1.0"
+}

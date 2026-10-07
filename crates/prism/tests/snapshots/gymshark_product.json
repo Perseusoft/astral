@@ -1,0 +1,77 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://www.gymshark.com/products/gymshark-crest-hoodie-black-ss22",
+    "method": "declared",
+    "signals": [
+      "json-ld:ProductGroup",
+      "og:website",
+      "html:article",
+      "html:main",
+      "html:h1",
+      "html:lang",
+      "meta:description",
+      "link:canonical"
+    ],
+    "ts": 1791400000
+  },
+  "description": "CONSISTENTLY COMFORTABLE, CASUALLY STYLISHVersatile designs made from soft, durable fabrics mean you can wear Crest anywhere and pair it with anything. So if comfort’s your goal, Crest’s your new go-to. Durable, soft cotton-based fabric Versatile design &amp;amp; colours make it great for gym or rest day Durable embroidered logo lasts through every wear Adjustable drawcord hood Store your stuff with open side pockets Comfortable &amp;amp; warm with soft, brushed back fleece inside SIZE &amp;amp; FIT Slim fit Model is 5&apos;10&quot; and wears size M MATERIALS &amp;amp; CARE 80% Cotton, 20% Recycled Polyester 285gsm SKU: A2A4G-BBBB",
+  "ext": {},
+  "id": "https://www.gymshark.com/products/gymshark-crest-hoodie-black-ss22",
+  "images": [
+    "https://cdn.shopify.com/s/files/1/0156/6146/files/images-A2A4G_BBBB_1.jpg?v=1762966577"
+  ],
+  "in_stock": true,
+  "label": "Crest Hoodie — 40 USD",
+  "lang": "en-US",
+  "links": [
+    {
+      "href": "https://www.gymshark.com/products/gymshark-crest-hoodie-black-ss22",
+      "rel": "canonical"
+    }
+  ],
+  "price": {
+    "currency": "USD",
+    "value": 40.0
+  },
+  "rating": 4.5,
+  "review_count": 703,
+  "tags": [
+    "pullovers"
+  ],
+  "title": "Crest Hoodie",
+  "ts": 1791400000,
+  "uadp_type": "uadp:product",
+  "uadp_version": "1.0",
+  "variants": [
+    {
+      "in_stock": true,
+      "name": "Crest Hoodie",
+      "price": {
+        "currency": "USD",
+        "value": 40.0
+      },
+      "sku": "A2A4G-BBBB"
+    },
+    {
+      "in_stock": true,
+      "name": "Crest Hoodie",
+      "price": {
+        "currency": "USD",
+        "value": 40.0
+      },
+      "sku": "A2A4G-BBBB"
+    },
+    {
+      "in_stock": true,
+      "name": "Crest Hoodie",
+      "price": {
+        "currency": "USD",
+        "value": 40.0
+      },
+      "sku": "A2A4G-BBBB"
+    }
+  ],
+  "variants_total": 7
+}

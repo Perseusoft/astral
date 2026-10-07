@@ -92,11 +92,17 @@ const App: Component = () => {
     // see `store/first-run.ts`.
     void introduceAstral();
 
-    // ── "Read in agentic mode" — transforms a web URL into uadp:article ──
+    // ── "Read in agentic mode" — transforms a web URL into a UADP object ──
     // Strategy: fetch HTML locally via Tauri command (user's machine, Chrome-like
-    // headers, residential IP → passes bot detection), then send the raw HTML
-    // to the gateway for Readability parsing. Falls back to gateway-side fetch
-    // if Tauri invoke is unavailable (playground, web).
+    // headers, residential IP → passes bot detection), then refract it with
+    // `prism` on this machine: what the page DECLARES (JSON-LD, OpenGraph) or is
+    // built like becomes a typed object — article, product, video, post — with
+    // a `derived` mark (§24) and no model involved. Only when prism's honest
+    // answer is the floor (`uadp:web_page`: nothing on the page says what it
+    // is) does the raw HTML go to the gateway for Readability parsing, which
+    // reads the page's shape more aggressively and marks its result the same
+    // way. Falls back to gateway-side fetch if Tauri invoke is unavailable
+    // (playground, web).
     const handleReadAgentic = async (e: Event) => {
       const { url } = (e as CustomEvent).detail;
       if (!url) return;
@@ -119,7 +125,33 @@ const App: Component = () => {
           if (import.meta.env.DEV) console.log(`[agentic] Local fetch unavailable, using gateway:`, (localErr as any)?.message);
         }
 
-        // Step 2: send to gateway for Readability parsing
+        // Step 2: refract on-device. A typed result is the answer; the page
+        // never leaves the machine. The floor falls through to step 3.
+        if (html) {
+          try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            const derived = await invoke<Record<string, unknown>>('prism_refract', { url, html });
+            const uadpType = derived.uadp_type as string;
+            if (import.meta.env.DEV) {
+              const mark = derived.derived as { method?: string; signals?: string[] } | undefined;
+              console.log(`[agentic] prism: ${uadpType} via ${mark?.method} (${(mark?.signals ?? []).slice(0, 3).join(', ')})`);
+            }
+            if (uadpType && uadpType !== 'uadp:web_page') {
+              dataStore.spawnDetailPanel({
+                id: derived.id as string,
+                serviceId: 'prism',
+                uadpType,
+                data: derived,
+                receivedAt: Date.now(),
+              });
+              return;
+            }
+          } catch (prismErr) {
+            if (import.meta.env.DEV) console.log('[agentic] prism unavailable, using gateway:', (prismErr as any)?.message);
+          }
+        }
+
+        // Step 3: send to gateway for Readability parsing
         // Signed like every other gateway route that costs the server
         // something. Here the cost is its network position: `{ url }` with no
         // `html` makes the GATEWAY fetch, and a server that fetches what it is

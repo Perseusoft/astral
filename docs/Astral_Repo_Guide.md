@@ -138,6 +138,7 @@ astral/
 │
 ├── crates/                         # Rust shared crates
 │   ├── uadp-client/                # Core UADP HTTP client (shared desktop+mobile)
+│   ├── prism/                      # HTML → typed, marked UADP objects (JSON-LD / OpenGraph / structure), rayon-parallel
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   ├── client.rs           # HTTP client, token injection

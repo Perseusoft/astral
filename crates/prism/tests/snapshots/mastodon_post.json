@@ -1,0 +1,38 @@
+{
+  "author": {
+    "display_name": "Plushtodon",
+    "handle": "plushtodon@social.epfl.ch",
+    "id": "https://social.epfl.ch/@plushtodon"
+  },
+  "body": "«Vous auriez la même en XXXS?»\n\nhttps://actu.epfl.ch/news/l-epfl-fete-ses-1565-diplomees-et-diplomes-2026/\n\n#Plushtodon #EPFL #Graduate",
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://social.epfl.ch/@plushtodon/117398121619382779",
+    "method": "declared",
+    "signals": [
+      "json-ld:SocialMediaPosting",
+      "og:article",
+      "html:lang",
+      "meta:description"
+    ],
+    "ts": 1791400000
+  },
+  "ext": {},
+  "id": "https://social.epfl.ch/@plushtodon/117398121619382779",
+  "image_url": "https://social.epfl.ch/system/media_attachments/files/117/398/098/376/479/038/original/58b5a877cac4c70e.jpg",
+  "label": "«Vous auriez la même en XXXS?» https://actu.epfl.ch/news/l-epfl-fete-ses-1565-diplomees-et-diplomes-2026/ #Plushtodon #…",
+  "lang": "en",
+  "likes": 20,
+  "links": [
+    {
+      "href": "https://social.epfl.ch/@plushtodon/117398121619382779",
+      "rel": "canonical"
+    }
+  ],
+  "replies_count": 0,
+  "reposts": 3,
+  "ts": 1791353174,
+  "uadp_type": "uadp:post",
+  "uadp_version": "1.0"
+}

@@ -1,0 +1,30 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://news.ycombinator.com/item?id=42823568",
+    "method": "declared",
+    "signals": [
+      "html:title",
+      "html:lang",
+      "link:canonical"
+    ],
+    "ts": 1791400000
+  },
+  "domain": "news.ycombinator.com",
+  "ext": {},
+  "id": "https://news.ycombinator.com/item?id=42823568",
+  "label": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL | Hacker News",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://news.ycombinator.com/item?id=42823568",
+      "rel": "canonical"
+    }
+  ],
+  "title": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL | Hacker News",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "https://news.ycombinator.com/item?id=42823568"
+}
