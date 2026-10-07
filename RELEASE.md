@@ -88,21 +88,69 @@ artifact that was never uploaded. Three things keep the single file honest:
    type — and `release-manifest.test.ts` parses the same file through the
    download page's parser.
 
+### What `createUpdaterArtifacts: true` actually produces
+
+**Tauri 2 signs the installers where they are.** It does not repackage them.
+The only new file is the macOS `.app.tar.gz`; everywhere else the updater's
+download *is* the installer, with a `.sig` next to it:
+
+```
+macOS    Astral.app.tar.gz          + .sig    ← the one archive
+Linux    Astral_X_amd64.AppImage    + .sig
+         Astral_X_amd64.deb         + .sig
+         Astral-X.x86_64.rpm        + .sig    ← signed, not distributed
+Windows  Astral_X_x64_en-US.msi     + .sig
+         Astral_X_x64-setup.exe     + .sig
+```
+
+The `.tar.gz`/`.zip` shapes described in `tauri-bundler`'s
+`updater_bundle.rs` — `*.AppImage.tar.gz`, `*.msi.zip`, `*-setup.nsis.zip` —
+are the **`"v1Compatible"`** output. That mode exists to migrate off Tauri 1 and
+this project has never been on it. v0.1.6 was written against those names, found
+nothing to match, and the validator refused to publish the manifest.
+
+We use the native shapes rather than switching to `"v1Compatible"`, because the
+plugin treats them as first-class: it chooses how to install by **sniffing the
+bytes**, not by reading the name. `Update::extract` on Windows tries
+`infer::archive::is_zip`, then `is_exe`/`is_msi`; `install_appimage` on Linux
+tries `infer::archive::is_gz` and otherwise writes the bytes straight over the
+running AppImage. The archive branches are the compatibility path. Switching
+would also *lose* the `.deb` update path, which only exists because Tauri 2
+signs the `.deb` itself.
+
 ### Which platforms can update in place
 
-| Target key | Artifact | Notes |
+| Target key | Artifact | How it installs |
 |---|---|---|
-| `darwin-aarch64`, `darwin-x86_64` | `Astral_vX.Y.Z_<arch>.app.tar.gz` | Bundle replaced in place, app restarts itself |
-| `windows-x86_64`, `windows-x86_64-msi` | `Astral_vX.Y.Z_windows.msi.zip` | `msiexec /passive`, relaunches |
-| `windows-x86_64-nsis` | `Astral_vX.Y.Z_windows-setup.nsis.zip` | Published when the Windows build produces one |
-| `linux-x86_64-appimage` | `Astral_vX.Y.Z_linux.AppImage.tar.gz` | |
-| **`.deb` installs** | *(none, deliberately)* | Astral says "updated by whatever installed it" |
+| `darwin-aarch64`, `darwin-x86_64` | `Astral_vX.Y.Z_<arch>.app.tar.gz` | Bundle swapped in place, app restarts itself |
+| `windows-x86_64`, `windows-x86_64-msi` | `Astral_vX.Y.Z_windows.msi` | `msiexec /passive`, relaunches |
+| `windows-x86_64-nsis` | `Astral_vX.Y.Z_windows-setup.exe` | NSIS `/P /UPDATE /R`. Optional — we ship the MSI |
+| `linux-x86_64-appimage` | `Astral_vX.Y.Z_linux.AppImage` | Written over the running AppImage |
+| `linux-x86_64-deb` | `Astral_vX.Y.Z_linux.deb` | `dpkg -i` via `pkexec` — **asks for a password** |
+| `.rpm` installs | *(not published)* | We build and sign one, but never upload it |
 
-There is **no bare `linux-x86_64` key**. A `.deb` install resolves
-`linux-x86_64-deb`, misses, and falls back to the bare key; if that key named
-the AppImage, the updater would download ~100 MB and then fail writing to a
-root-owned `/usr/bin`. Its absence turns that into an immediate, honest "not
-supported here". The CI validator rejects a manifest that adds it.
+A `.deb` install updates itself. `bundle_type()` reads a string the bundler
+patches into each package's *own* copy of the executable — the Linux leg logs
+three `Patching … with bundle type information` lines, one per package — so a
+`.deb` really does report `deb` and resolve its own key. Telling those users
+their package manager would handle it was false: nobody packaged Astral for apt,
+they downloaded a `.deb` from this site, and nothing would ever have updated it.
+Settings warns about the password prompt before the button is pressed
+(`UpdateStatus.requires_privileges`). On a machine with no polkit agent the
+plugin falls back to a terminal `sudo` a windowed app cannot show, and the
+install will appear to hang — the one rough edge on this path.
+
+There is still **no bare `linux-x86_64` key**. Every Linux install we ship now
+resolves its own specific key, so the fallback is only ever reached by something
+we did not publish — an RPM, an unknown architecture. Whatever it named would be
+written over the executable path, which for a package install is a root-owned
+`/usr/bin/astral`. Its absence turns that into a failure before anything is
+downloaded. The CI validator rejects a manifest that adds it.
+
+Because `platforms` now points at installers rather than at per-platform
+archives, two entries can be swapped and still look plausible — and the plugin
+would install the wrong package type rather than fail. The validator and
+`release_manifest.rs` both pin the artifact extension each target must name.
 
 ### macOS: notarization and the in-app update
 
@@ -185,14 +233,15 @@ by updating. Say `v0.1.6` then `v0.1.7`:
 
 1. **Before tagging**, confirm `latest.json` is live and well-formed:
    `curl -s https://downloads.perseusoft.tech/astral-releases/latest.json | jq 'keys, (.platforms | keys)'`
-   — expect `assets` *and* `platforms`, the latter with five or six targets.
+   — expect `assets` *and* `platforms`, the latter with six or seven targets.
 2. Tag `v0.1.6`. In the **build** matrix logs, check *List produced bundles*:
    the "Updater artifacts and signatures" section must be non-empty on all four
    legs, and *Finished N updater signature(s)* must appear with no key-mismatch
    warning.
-3. In the **upload** job, *Upload updater artifacts to R2* must list five
-   uploads, and *Verify the release manifest parses* must print the manifest
-   with a populated `platforms`.
+3. In the **upload** job, *Upload updater artifacts to R2* must list six
+   uploads (`.app.tar.gz` ×2, `.msi`, `-setup.exe`, `.AppImage`, `.deb`), one
+   `Skipping … .rpm` line, and *Verify the release manifest parses* must print
+   the manifest with seven `platforms` entries.
 4. Install `v0.1.6` on each platform from the download page. Open Settings →
    General: it must say "You are running Astral 0.1.6. This is the latest
    version."
@@ -204,8 +253,10 @@ by updating. Say `v0.1.6` then `v0.1.7`:
    launch.
 7. Press **Update now**. Watch the progress line, then the restart. Reopen
    Settings: "You are running Astral 0.1.7."
-8. On a `.deb` install, step 6 must instead read "This copy of Astral is
-   updated by whatever installed it" — not an error.
+8. On the `.deb` install, step 7 must show the password-prompt warning, then a
+   polkit dialog, then the new version. On an **RPM** or an unpublished
+   architecture, step 6 must instead read "This copy of Astral is updated by
+   whatever installed it" — not an error.
 
 If step 6 says nothing is available, read `~/.local/share/astral/astral.log`
 (`~/Library/Application Support/astral/astral.log` on macOS) — the check logs

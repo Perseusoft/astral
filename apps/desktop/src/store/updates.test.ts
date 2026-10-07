@@ -26,10 +26,11 @@ import {
 
 function status(partial: Partial<UpdateStatus> = {}): UpdateStatus {
   return {
-    current_version: '0.1.5',
+    current_version: '0.1.6',
     state: 'up_to_date',
     available: null,
     detail: null,
+    requires_privileges: false,
     ...partial,
   };
 }
@@ -67,15 +68,16 @@ describe('checkForUpdate', () => {
 
     await checkForUpdate();
 
-    expect(currentVersion()).toBe('0.1.5');
+    expect(currentVersion()).toBe('0.1.6');
     expect(updateAvailable()).toBe(false);
     expect(updateError()).toBe('dns error: no such host');
   });
 
   it('does not badge the UI for an install it cannot update', async () => {
-    // A .deb resolves `linux-x86_64-deb`, misses, and the manifest publishes no
-    // bare `linux-x86_64` on purpose. There is nothing for the user to press, so
-    // there is nothing to draw their attention to.
+    // An RPM install, or an architecture the release skipped: it resolves its
+    // own key, misses, and the manifest publishes no bare `linux-x86_64` on
+    // purpose. There is nothing for the user to press, so there is nothing to
+    // draw their attention to.
     setUpdateBridge(
       fakeBridge({
         check: async () =>
@@ -251,6 +253,35 @@ describe('installUpdate', () => {
     await installUpdate();
 
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a Linux package install', () => {
+  it('is told it will be asked for a password, before the button is pressed', async () => {
+    // The .deb path runs `dpkg -i` through pkexec. The prompt is the most
+    // surprising thing about pressing "Update now", so the flag has to survive
+    // the trip from Rust and be readable while the offer is still on screen.
+    setUpdateBridge(
+      fakeBridge({
+        check: async () =>
+          status({
+            state: 'available',
+            available: { version: '0.1.7', notes: null, date: null },
+            requires_privileges: true,
+          }),
+      }),
+    );
+
+    await checkForUpdate();
+
+    expect(updateAvailable()).toBe(true);
+    expect(updateStatus()?.requires_privileges).toBe(true);
+  });
+
+  it('says nothing about passwords anywhere else', async () => {
+    setUpdateBridge(fakeBridge());
+    await checkForUpdate();
+    expect(updateStatus()?.requires_privileges).toBe(false);
   });
 });
 

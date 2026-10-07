@@ -298,6 +298,7 @@ export default {
   'settings.update.installing': 'Instalando — Astral se reiniciará…',
   'settings.update.released': 'Publicada el {date}',
   'settings.update.restart_note': 'Astral se reinicia solo cuando la actualización está lista.',
+  'settings.update.privileges_note': 'El sistema te pedirá la contraseña para instalar esta actualización.',
   'topbar.update_available': 'Astral {version} ya está disponible — abre Ajustes para instalarla',
 
   // ── Ajustes → Claves API (BYOK) ───────────────────────────────────────
