@@ -70,9 +70,13 @@
 
 - [ ] `[RUST]` `client.rs`: HTTP client con UADP token en header Authorization
 - [ ] `[RUST]` `client.rs`: lógica de routing: native UADP vs scraping fallback
-- [ ] `[RUST]` `scraping.rs`: integrar `scraper` crate para HTML extraction
-- [ ] `[PROTO]` Escribir `adapters/twitter.yaml`: reglas de extracción del feed
-- [ ] `[RUST]` `scraping.rs`: aplicar reglas YAML y normalizar a `uadp:post`
+- [x] `[RUST]` `crates/prism`: transformación HTML → UADP (JSON-LD / OpenGraph / estructura), paralela con `rayon`, cada objeto marcado con `derived` (Flexibility §24)
+- [x] `[RUST]` `crates/prism`: fixtures de 17 páginas reales + snapshots; 9/17 tipadas por declaración, 1/17 por estructura, 7/17 al suelo (`uadp:web_page`) sin adivinar
+- [x] `[PROTO]` `derived` en el contrato base + `uadp:web_page` en el registro; `DerivedSchema` en `uadp-core`
+- [x] `[RUST]` Comando Tauri `prism_refract(url, html)`; `App.tsx` lo consulta antes del Readability del gateway
+- [ ] `[RUST]` `scraping.rs`: integrar `scraper` crate para HTML extraction — **superseded**: la transformación vive en `prism`; aquí queda la navegación por servicio (fetch + ruta)
+- [ ] `[PROTO]` Escribir `adapters/twitter.yaml`: reglas de extracción del feed — en el modelo de `prism` un adapter es el peldaño `structure` con una señal que nombra el conjunto de reglas
+- [ ] `[RUST]` `scraping.rs`: aplicar reglas YAML y normalizar a `uadp:post` — ídem; `infer_uadp_type` (adivinar el tipo por el nombre del servicio) es exactamente lo que `prism` prohíbe y debe desaparecer
 - [ ] `[RUST]` Comando Tauri: `uadp_fetch` con service + action + params
 - [ ] `[TS]` Hook `useUADPFetch` que llama `uadp_fetch`
 - [ ] `[RUST]` Test: extracción de HTML fijo → `uadp:post[]` correcto

@@ -1,0 +1,155 @@
+[
+  {
+    "name": "bbc_news",
+    "url": "https://www.bbc.com/news/articles/c0k3700zljjo",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 324557,
+    "sha256": "255bc9454e9b9359",
+    "note": "news article; JSON-LD ReportageNewsArticle + og:article"
+  },
+  {
+    "name": "guardian_news",
+    "url": "https://www.theguardian.com/technology/2026/oct/07/openai-mathematical-findings-concerns",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 325032,
+    "sha256": "2be273b3d61defc6",
+    "note": "news article; JSON-LD [NewsArticle, WebPage] + og:article"
+  },
+  {
+    "name": "elpais_news",
+    "url": "https://elpais.com/tecnologia/2026-10-07/de-sheinbaum-a-meloni-las-lideres-mundiales-impulsan-medidas-para-protegerse-de-los-deepfakes-con-ia.html",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 399861,
+    "sha256": "9f9761e3e1b986ce",
+    "note": "Spanish news article; JSON-LD @type array with articleBody; inLanguage es"
+  },
+  {
+    "name": "wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Prism",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 85874,
+    "sha256": "62eccb4e2232926b",
+    "note": "encyclopedia disambiguation page; JSON-LD Article contradicts og:type=website"
+  },
+  {
+    "name": "allbirds_product",
+    "url": "https://www.allbirds.com/products/mens-tree-runners",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 843955,
+    "sha256": "4e1b2cacaebc2fb0",
+    "note": "Shopify product; JSON-LD ProductGroup with 49 variants, aggregateRating in a separate block; og:type=product"
+  },
+  {
+    "name": "gymshark_product",
+    "url": "https://www.gymshark.com/products/gymshark-crest-hoodie-black-ss22",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 2260268,
+    "sha256": "a06ed4bba7d6b491",
+    "note": "Shopify product; JSON-LD ProductGroup; og:type=website (2.2 MB page)"
+  },
+  {
+    "name": "youtube_video",
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 1433697,
+    "sha256": "153c5d8e7e9c22e1",
+    "note": "video page; sparse JSON-LD VideoObject + og:video.other + microdata"
+  },
+  {
+    "name": "vimeo_video",
+    "url": "https://vimeo.com/22439234",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 16193,
+    "sha256": "16d80ae93d09ed01",
+    "note": "video page; no JSON-LD, og:type=video.other only"
+  },
+  {
+    "name": "mastodon_post",
+    "url": "https://social.epfl.ch/@plushtodon/117398121619382779",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 39027,
+    "sha256": "e8af75c5c472c252",
+    "note": "fediverse post; JSON-LD SocialMediaPosting (text is HTML) + og:article; French"
+  },
+  {
+    "name": "discourse_topic",
+    "url": "https://users.rust-lang.org/t/welcome-to-the-rust-programming-language-users-forum/77411",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 160540,
+    "sha256": "05acbab4309184ef",
+    "note": "forum topic; JSON-LD QAPage (declared, no UADP mapping)"
+  },
+  {
+    "name": "recipe_page",
+    "url": "https://www.bbcgoodfood.com/recipes/white-sourdough",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 627246,
+    "sha256": "cc893ff30e76896e",
+    "note": "recipe; JSON-LD Recipe (declared, no UADP mapping) while og:type says article"
+  },
+  {
+    "name": "blog_og_only",
+    "url": "https://overreacted.io/a-complete-guide-to-useeffect/",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 752713,
+    "sha256": "cea1540c493d1c99",
+    "note": "blog post; zero structured data; <main><article><h1> with 252 paragraphs"
+  },
+  {
+    "name": "rust_blog",
+    "url": "https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 10617,
+    "sha256": "f44b1ca5fb39dc14",
+    "note": "blog post; og:type=website, no JSON-LD, no <main>/<article>/<h1>"
+  },
+  {
+    "name": "hn_item",
+    "url": "https://news.ycombinator.com/item?id=42823568",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 1490118,
+    "sha256": "fbb6bc9865bd7605",
+    "note": "forum thread; no structured data, table layout, no <h1>"
+  },
+  {
+    "name": "reddit_post",
+    "url": "https://www.reddit.com/r/rust/comments/1i7m4w2/",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 166973,
+    "sha256": "e201cc45e0b445d4",
+    "note": "bot wall ('Prove your humanity') served instead of the post"
+  },
+  {
+    "name": "cern_first_page",
+    "url": "http://info.cern.ch/hypertext/WWW/TheProject.html",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 2217,
+    "sha256": "d78ac003f36a0ed8",
+    "note": "the first web page; <h1> and one paragraph, nothing declared"
+  },
+  {
+    "name": "example_com",
+    "url": "https://example.com/",
+    "fetched": "2026-10-07",
+    "http_status": 200,
+    "bytes": 577,
+    "sha256": "25ddf2c883e0d195",
+    "note": "placeholder domain; nothing declared"
+  }
+]

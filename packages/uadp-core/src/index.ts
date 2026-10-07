@@ -12,6 +12,7 @@ export {
   UadpSearchResultSchema,
   UadpMediaPostSchema,
   UadpProductSchema,
+  UadpWebPageSchema,
 } from './types';
 
 export type {
@@ -27,7 +28,19 @@ export type {
   UadpSearchResult,
   UadpMediaPost,
   UadpProduct,
+  UadpWebPage,
 } from './types';
+
+// Derived objects — provenance for what the client derived from a page (§24)
+export {
+  DerivedSchema,
+  DerivedMethodSchema,
+  DerivedSignalSchema,
+  DERIVED_FLOOR,
+  isDerived,
+  stripClientDerivations,
+} from './derived';
+export type { Derived, DerivedMethod } from './derived';
 
 // ComponentConfig and related types
 export {

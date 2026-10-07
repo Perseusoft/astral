@@ -445,6 +445,8 @@ During the pre-adoption phase, the Scraping Adapter provides UADP-compatible res
 
 The scraping layer is explicitly temporary and transitional. It exists to prove the UADP model works end-to-end before services adopt the native protocol. The architecture is designed so that switching from scraped to native requires zero changes to the agent or render layer.
 
+The transformation half of this layer — HTML in, typed UADP out — is `crates/prism`. It reads what a page already publishes about itself (schema.org JSON-LD, OpenGraph) before it reads the page's shape, and never a model first; and every object it produces carries `derived` (`UADP_Flexibility.md` §24), so that a transformation can never pass as a publication. The fetch half stays where fetching already is (`fetch_url`, with its SSRF guard). Per-service extraction rules, when they exist, are the `structure` rung with a signal naming the rule set.
+
 
 ### 8.4 User interface model
 

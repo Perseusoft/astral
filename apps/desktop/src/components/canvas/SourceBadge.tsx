@@ -13,6 +13,8 @@ interface Props {
  *
  * - Green pill with shield icon  → native UADP (service implements the protocol)
  * - Amber pill with plug icon    → adapter     (service accessed via YAML scraping rules)
+ * - Violet pill with prism icon  → derived     (the client read this off a page; nobody
+ *                                              published it — Flexibility §24.3, point 1)
  */
 export function SourceBadge(props: Props) {
   return (
@@ -34,18 +36,24 @@ export function SourceBadge(props: Props) {
           background:
             props.source === 'native'
               ? 'rgba(34, 197, 94, 0.12)'
-              : 'rgba(255, 184, 77, 0.14)',
+              : props.source === 'derived'
+                ? 'rgba(167, 139, 250, 0.14)'
+                : 'rgba(255, 184, 77, 0.14)',
           color:
-            props.source === 'native' ? '#22c55e' : '#FFB84D',
+            props.source === 'native' ? '#22c55e' : props.source === 'derived' ? '#a78bfa' : '#FFB84D',
           border:
             props.source === 'native'
               ? '1px solid rgba(34, 197, 94, 0.28)'
-              : '1px solid rgba(255, 184, 77, 0.32)',
+              : props.source === 'derived'
+                ? '1px solid rgba(167, 139, 250, 0.32)'
+                : '1px solid rgba(255, 184, 77, 0.32)',
         }}
         title={
           props.source === 'native'
             ? t('source.native')
-            : t('source.adapter')
+            : props.source === 'derived'
+              ? t('source.derived')
+              : t('source.adapter')
         }
       >
         <Show when={props.source === 'native'}>
@@ -84,6 +92,24 @@ export function SourceBadge(props: Props) {
             <path d="M12 19v3" />
           </svg>
           Adapter
+        </Show>
+        <Show when={props.source === 'derived'}>
+          {/* Prism — light in, spectrum out: the client derived this */}
+          <svg
+            width="9"
+            height="9"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            style={{ 'flex-shrink': '0' }}
+          >
+            <path d="M12 3 3 20h18L12 3z" />
+            <path d="M2 12h3M19 10h3M19 14h3" />
+          </svg>
+          Derived
         </Show>
       </div>
     </Show>

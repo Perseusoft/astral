@@ -1,0 +1,42 @@
+{
+  "body_md": "March 9, 2019\n\nYou wrote a few components with Hooks. Maybe even a small app. You’re mostly satisfied. You’re comfortable with the API and picked up a few tricks along the way. You even made some custom Hooks to extract repetitive logic (300 lines gone!) and showed it off to your colleagues. “Great job”, they said.\n\nBut sometimes when you useEffect, the pieces don’t quite fit together. You have a nagging feeling that you’re missing something. It seems similar to class lifecycles… but is it really? You find yourself asking questions like:\n\n- 🤔 How do I replicate componentDidMount with useEffect… [44464 chars]",
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://overreacted.io/a-complete-guide-to-useeffect/",
+    "method": "structure",
+    "signals": [
+      "html:article",
+      "html:main",
+      "html:h1",
+      "html:lang",
+      "meta:description"
+    ],
+    "synthesized": [
+      "$.ts"
+    ],
+    "ts": 1791400000
+  },
+  "ext": {},
+  "id": "https://overreacted.io/a-complete-guide-to-useeffect/",
+  "image_url": "https://overreacted.io/a-complete-guide-to-useeffect/opengraph-image?5b0b970dfd19bb8c",
+  "label": "A Complete Guide to useEffect",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://overreacted.io/a-complete-guide-to-useeffect/",
+      "rel": "canonical"
+    }
+  ],
+  "read_time_s": 2005,
+  "source": {
+    "domain": "overreacted.io",
+    "id": "overreacted.io",
+    "name": "overreacted.io"
+  },
+  "summary": "Effects are a part of your data flow.",
+  "title": "A Complete Guide to useEffect",
+  "ts": 1791400000,
+  "uadp_type": "uadp:article",
+  "uadp_version": "1.0"
+}

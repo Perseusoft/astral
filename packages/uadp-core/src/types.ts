@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DerivedSchema } from './derived';
 import { LangTagSchema, TranslationSchema } from './language';
 import { LinksSchema, NodeIdSchema } from './navigation';
 
@@ -26,6 +27,11 @@ export const UadpObjectSchema = z.object({
   // come from the wire; `by: "client"` is set by the client and stripped
   // if a service sends it (§19.7).
   translation: TranslationSchema.optional(),
+  // Provenance when the object was DERIVED from a page that did not publish
+  // UADP (prism, readability). Set by the client; `by: "client"` is stripped
+  // if a service sends it. An object carrying this key is not a publication,
+  // and a client renders it as the client's own work (§24).
+  derived: DerivedSchema.optional(),
 });
 
 export type UadpObject = z.infer<typeof UadpObjectSchema>;
@@ -224,3 +230,22 @@ export const UadpProductSchema = UadpObjectSchema.extend({
 });
 
 export type UadpProduct = z.infer<typeof UadpProductSchema>;
+
+// ---------------------------------------------------------------------------
+// uadp:web_page — the floor for derived objects (§24.5)
+//
+// What every page is when nothing on it justifies more: a URL and a title.
+// Only ever produced with `derived`; a service has no reason to publish one.
+// ---------------------------------------------------------------------------
+
+export const UadpWebPageSchema = UadpObjectSchema.extend({
+  uadp_type: z.literal('uadp:web_page'),
+  url: z.string().url(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  site_name: z.string().optional(),
+  domain: z.string().optional(),
+  image_url: z.string().optional(),
+});
+
+export type UadpWebPage = z.infer<typeof UadpWebPageSchema>;

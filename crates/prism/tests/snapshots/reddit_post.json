@@ -1,0 +1,30 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://www.reddit.com/r/rust/comments/1i7m4w2/",
+    "method": "declared",
+    "signals": [
+      "html:title",
+      "html:h1",
+      "html:lang"
+    ],
+    "ts": 1791400000
+  },
+  "domain": "reddit.com",
+  "ext": {},
+  "id": "https://www.reddit.com/r/rust/comments/1i7m4w2/",
+  "label": "Reddit - Prove your humanity",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://www.reddit.com/r/rust/comments/1i7m4w2/",
+      "rel": "canonical"
+    }
+  ],
+  "title": "Reddit - Prove your humanity",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "https://www.reddit.com/r/rust/comments/1i7m4w2/"
+}

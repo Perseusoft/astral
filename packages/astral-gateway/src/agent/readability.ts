@@ -58,6 +58,22 @@ export interface AgenticArticle {
    */
   image?: string;
   fetched_via: "direct" | "browser";
+  /**
+   * The mark every derived object carries (`UADP_Flexibility.md` §24). This
+   * route is the `structure` rung read aggressively — Readability scores the
+   * DOM by text density rather than reading `<article>`/`<h1>` — and says so
+   * with the signal `readability`, so a client can weigh the result against
+   * one prism derived from the page's own declarations.
+   */
+  derived: {
+    by: "client";
+    from: string;
+    method: "structure";
+    engine: "mozilla-readability";
+    ts: number;
+    signals: ["readability"];
+    synthesized: ["$.ts"];
+  };
 }
 
 export async function extractArticle(url: string): Promise<AgenticArticle> {
@@ -168,10 +184,13 @@ function parseArticle(
     /property="og:image"[^>]*content="([^"]+)"/
   )?.[1];
 
+  const now = Math.floor(Date.now() / 1000);
   return {
     uadp_type: "uadp:article",
     id: `web-agentic-${Date.now()}`,
-    ts: Math.floor(Date.now() / 1000),
+    // Readability yields no publication date; this is retrieval time, and
+    // `derived.synthesized` says so.
+    ts: now,
     label: article.title ?? "Untitled",
     title: article.title ?? "Untitled",
     summary: article.excerpt ?? article.textContent.slice(0, 200) + "...",
@@ -183,5 +202,14 @@ function parseArticle(
     read_time_min: readTime,
     image: ogImage ?? undefined,
     fetched_via: fetchedVia,
+    derived: {
+      by: "client",
+      from: url,
+      method: "structure",
+      engine: "mozilla-readability",
+      ts: now,
+      signals: ["readability"],
+      synthesized: ["$.ts"],
+    },
   };
 }

@@ -1,8 +1,18 @@
 //! Scraping adapter for non-UADP services.
 //!
-//! For services that do not yet support the UADP protocol, this adapter
-//! fetches HTML pages and extracts structured data matching UADP schema types.
-//! Extraction rules are defined in YAML adapter files under `adapters/`.
+//! For services that do not yet support the UADP protocol, this adapter is
+//! meant to know *where* a service's pages are (which URL answers which
+//! action) and fetch them. It does not transform them: HTML → UADP lives in
+//! `crates/prism`, which reads what a page declares (JSON-LD, OpenGraph) before
+//! it reads the page's shape, and marks every object it produces with
+//! `derived` (`UADP_Flexibility.md` §24) so a transformation can never pass as
+//! a publication.
+//!
+//! Still a placeholder (M4): there are no `adapters/*.yaml` yet, and
+//! `infer_uadp_type` below — a type guessed from the service's *name* — is the
+//! exact move prism forbids. It stays only because nothing calls `scrape` for
+//! real; when per-service rules arrive they are prism's `structure` rung with
+//! a signal naming the rule set, not a second transformer.
 
 use crate::client::UadpResponse;
 use serde_json::Value;

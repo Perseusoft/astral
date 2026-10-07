@@ -1,0 +1,53 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "https://www.allbirds.com/products/mens-tree-runners",
+    "method": "declared",
+    "signals": [
+      "json-ld:ProductGroup",
+      "og:product",
+      "og:price",
+      "html:main",
+      "html:h1",
+      "html:lang",
+      "meta:description",
+      "link:canonical"
+    ],
+    "ts": 1791400000
+  },
+  "description": "The Allbirds Tree Runner is a breathable and lightweight sneaker made with responsibly sourced eucalyptus tree fiber that feels silky smooth and cool on your skin. These shoes are perfect for everyday casual wear, walking, and warmer weather.",
+  "ext": {},
+  "id": "https://www.allbirds.com/products/mens-tree-runners",
+  "images": [
+    "https://www.allbirds.com/cdn/shop/files/TR3MJBW080_SHOE_LEFT_GLOBAL_MENS_TREE_RUNNER_JET_BLACK_WHITE.png?v=1751165486&width=100",
+    "https://www.allbirds.com/cdn/shop/files/TR3MJBW080_SHOE_LEFT_GLOBAL_MENS_TREE_RUNNER_JET_BLACK_WHITE.png?v=1751165486&width=300",
+    "https://www.allbirds.com/cdn/shop/files/TR3MJBW080_SHOE_LEFT_GLOBAL_MENS_TREE_RUNNER_JET_BLACK_WHITE.png?v=1751165486&width=600",
+    "https://www.allbirds.com/cdn/shop/files/TR3MJBW080_SHOE_LEFT_GLOBAL_MENS_TREE_RUNNER_JET_BLACK_WHITE.png?v=1751165486&width=900"
+  ],
+  "in_stock": true,
+  "label": "Men's Tree Runner — 100 USD",
+  "lang": "en-US",
+  "links": [
+    {
+      "href": "https://www.allbirds.com/products/mens-tree-runners",
+      "rel": "canonical"
+    }
+  ],
+  "price": {
+    "currency": "USD",
+    "value": 100.0
+  },
+  "rating": 4.6,
+  "review_count": 9951,
+  "title": "Men's Tree Runner",
+  "ts": 1791400000,
+  "uadp_type": "uadp:product",
+  "uadp_version": "1.0",
+  "variants": [
+    {},
+    {},
+    {}
+  ],
+  "variants_total": 49
+}

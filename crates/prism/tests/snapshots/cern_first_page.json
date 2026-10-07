@@ -1,0 +1,28 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.5",
+    "from": "http://info.cern.ch/hypertext/WWW/TheProject.html",
+    "method": "declared",
+    "signals": [
+      "html:title",
+      "html:h1"
+    ],
+    "ts": 1791400000
+  },
+  "domain": "info.cern.ch",
+  "ext": {},
+  "id": "http://info.cern.ch/hypertext/WWW/TheProject.html",
+  "label": "The World Wide Web project",
+  "links": [
+    {
+      "href": "http://info.cern.ch/hypertext/WWW/TheProject.html",
+      "rel": "canonical"
+    }
+  ],
+  "title": "The World Wide Web project",
+  "ts": 1791400000,
+  "uadp_type": "uadp:web_page",
+  "uadp_version": "1.0",
+  "url": "http://info.cern.ch/hypertext/WWW/TheProject.html"
+}

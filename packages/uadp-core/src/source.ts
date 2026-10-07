@@ -6,12 +6,20 @@
  * Inference rules (no network call needed):
  *  - serviceId is in SERVICE_IDS  → 'native'   (registered UADP services)
  *  - serviceId is 'astral' or 'webview' → 'unknown' (internal, no badge)
+ *  - serviceId is 'prism' or 'web-agentic' → 'derived' (the client derived it from HTML)
  *  - anything else                → 'adapter'  (external scraping adapter)
  */
 
 import { SERVICE_IDS } from './services';
 
-export type DataSource = 'native' | 'adapter' | 'unknown';
+export type DataSource = 'native' | 'adapter' | 'derived' | 'unknown';
+
+/**
+ * Panels whose objects the CLIENT derived from a page that published no UADP
+ * (Flexibility §24): `prism` on the desktop, the gateway's Readability route.
+ * Neither is a service, native or adapted; the badge says the client did it.
+ */
+const DERIVED_SERVICE_IDS = ['prism', 'web-agentic'] as const;
 
 /**
  * Infer whether a panel's data came from a native UADP service or an
@@ -23,6 +31,8 @@ export type DataSource = 'native' | 'adapter' | 'unknown';
 export function inferDataSource(serviceId: string): DataSource {
   // Internal Astral panels — no badge
   if (serviceId === 'astral' || serviceId === 'webview') return 'unknown';
+  // Derived by the client, not published by anyone
+  if ((DERIVED_SERVICE_IDS as readonly string[]).includes(serviceId)) return 'derived';
   // Registered UADP services — native protocol
   if (SERVICE_IDS.includes(serviceId)) return 'native';
   // Anything else — adapter / scraping

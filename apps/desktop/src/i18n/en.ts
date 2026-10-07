@@ -829,6 +829,7 @@ export default {
   'playground.clear_tip': 'Discard every loaded item',
   'source.native': 'Native UADP — this service implements the protocol directly',
   'source.adapter': 'Adapter — this service is accessed via a scraping adapter',
+  'source.derived': 'Derived — Astral read this off the page; the site did not publish it as UADP',
   'panel.detail': 'Detail',
   'panel.browser': 'Browser',
   'panel.resize': 'Resize panel',
