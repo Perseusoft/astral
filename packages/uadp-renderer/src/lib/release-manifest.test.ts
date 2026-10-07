@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ReleaseManifestError,
@@ -178,5 +179,70 @@ describe('installerUrl', () => {
     mockFetch(() => jsonResponse(validManifest));
     const manifest = await fetchReleaseManifest(MANIFEST_URL);
     expect(installerUrl(manifest, 'linux_deb')).toBeNull();
+  });
+});
+
+/**
+ * One manifest, two consumers.
+ *
+ * `latest.json` answers two different questions from one document: the download
+ * page asks "which installer do I link to", the Tauri updater asks "which
+ * archive do I fetch and what signature covers it". The alternative was a second
+ * file for the updater, which was rejected because two files describing one
+ * release can disagree about it in silence.
+ *
+ * That only works if neither reader trips over the other's keys. The updater's
+ * side is asserted in Rust against the plugin's own deserializer
+ * (`apps/desktop/src-tauri/tests/release_manifest.rs`). This is the download
+ * page's side, and both read the *same* file —
+ * `.github/release-manifest.example.json`, which is the shape the release
+ * workflow builds.
+ */
+describe('the shared release manifest', () => {
+  const fixtureUrl = new URL('../../../../.github/release-manifest.example.json', import.meta.url);
+  const fixture = JSON.parse(readFileSync(fixtureUrl, 'utf8')) as Record<string, unknown>;
+
+  it('carries the updater keys the download page must ignore', () => {
+    // Guards the fixture itself: without these this is not testing the shared
+    // document, it is testing the old one.
+    expect(fixture.platforms).toBeTypeOf('object');
+    expect(fixture.pub_date).toBeTypeOf('string');
+  });
+
+  it('still resolves an installer URL with a platforms block present', async () => {
+    mockFetch(() => jsonResponse(fixture));
+    const manifest = await fetchReleaseManifest(MANIFEST_URL);
+
+    expect(manifest.version).toBe('v0.9.9');
+    expect(installerUrl(manifest, 'macos_arm')).toBe(
+      'https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_aarch64.dmg',
+    );
+    expect(installerUrl(manifest, 'linux_deb')).toBe(
+      'https://downloads.perseusoft.tech/astral-releases/v0.9.9/Astral_v0.9.9_linux.deb',
+    );
+  });
+
+  it('does not mistake a platforms entry for a downloadable asset', async () => {
+    mockFetch(() => jsonResponse(fixture));
+    const manifest = await fetchReleaseManifest(MANIFEST_URL);
+
+    // `assets` is the download page's namespace and `platforms` is the
+    // updater's. A `.app.tar.gz` is not something to put behind a download
+    // button, and nothing here should let it leak into one.
+    expect(Object.keys(manifest.assets).sort()).toEqual([
+      'linux_appimage',
+      'linux_deb',
+      'macos_arm',
+      'macos_intel',
+      'windows',
+    ]);
+    expect(installerUrl(manifest, 'darwin-aarch64')).toBeNull();
+  });
+
+  it('reads the date the download page names, not the one the updater names', async () => {
+    mockFetch(() => jsonResponse(fixture));
+    const manifest = await fetchReleaseManifest(MANIFEST_URL);
+    expect(manifest.date).toBe(fixture.date);
+    expect(fixture.date).toBe(fixture.pub_date);
   });
 });

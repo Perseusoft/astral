@@ -23,6 +23,7 @@ import { introduceAstral } from './store/first-run';
 import { notifOpen, setNotifOpen } from './store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
 import { initVoiceBridge } from './store/voice';
+import { startUpdateWatch } from './store/updates';
 import { t } from './i18n';
 
 // Demo notification fixtures. A store (not a plain array) so opening one can
@@ -65,6 +66,13 @@ const App: Component = () => {
     // the loop is withheld (TALK_MODE_ENABLED in lib/features.ts) — the call
     // stays so the wiring is here, and intact, when it is turned back on.
     initVoiceBridge();
+
+    // The updater's only ambient behaviour: one quiet check a few seconds after
+    // launch, whose entire visible effect is a dot on the settings button. No
+    // dialog — Tauri 2 has no built-in one, and a prompt on every launch is how
+    // people learn to dismiss prompts unread. The offer lives in Settings →
+    // General, beside the version number. A no-op outside a Tauri host.
+    onCleanup(startUpdateWatch());
 
     // Restore chat
     const savedChat = loadSession<{ messages: any[] }>('chat');

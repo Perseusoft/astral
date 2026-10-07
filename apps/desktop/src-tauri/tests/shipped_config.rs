@@ -199,3 +199,225 @@ fn the_capability_and_the_command_allowlist_agree() {
          as a command — a permission for something that is not on the IPC surface"
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The updater
+//
+// Four of these assert things that were already false in a shipped build: the
+// plugin config was complete, signed in CI, and reachable by nothing. A config
+// block is the one artifact where "it looks right" and "it does something" are
+// completely independent, which is why they are read off disk here.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The one manifest both the updater and the download page read.
+///
+/// **This is the single-manifest decision, written down where it can fail.**
+/// `latest.json` serves two consumers with one document: the download page
+/// reads `assets`, the updater reads `platforms`, and each ignores the other's
+/// keys. The alternative — a second file for the updater — was rejected because
+/// the two would describe the same release and could disagree about it silently,
+/// and the failure mode of that disagreement is an update offer pointing at an
+/// artifact that was never uploaded.
+///
+/// Keeping it honest needs exactly this: the updater must not be pointed
+/// anywhere else. If someone adds `latest-updater.json` and repoints the
+/// endpoint, this test fails and says why, so the two-file world cannot be
+/// entered a file at a time.
+const RELEASE_MANIFEST_URL: &str = "https://downloads.perseusoft.tech/astral-releases/latest.json";
+
+fn repo_root() -> PathBuf {
+    src_tauri()
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .expect("apps/desktop/src-tauri must be three levels below the repo root")
+        .to_path_buf()
+}
+
+#[test]
+fn the_updater_reads_the_same_manifest_the_download_page_does() {
+    let config = read_json("tauri.conf.json");
+    let endpoints = config["plugins"]["updater"]["endpoints"]
+        .as_array()
+        .expect("plugins.updater.endpoints must be an array");
+
+    assert_eq!(
+        endpoints.len(),
+        1,
+        "the updater must read exactly one manifest. A second endpoint is a second \
+         description of the same release, and the updater takes whichever answers first"
+    );
+    assert_eq!(
+        endpoints[0].as_str(),
+        Some(RELEASE_MANIFEST_URL),
+        "the updater endpoint must be the manifest the download page already reads"
+    );
+
+    let download_page = std::fs::read_to_string(
+        repo_root().join("apps/landing/src/components/Download.tsx"),
+    )
+    .expect("the landing download component must be readable");
+
+    assert!(
+        download_page.contains(RELEASE_MANIFEST_URL),
+        "apps/landing/src/components/Download.tsx no longer reads {RELEASE_MANIFEST_URL}. \
+         One manifest serves both; if the download page moved, the updater has to move with \
+         it — or the decision to split them has to be made deliberately, not by drift"
+    );
+}
+
+/// **The break that made the signature pointless.** CI has supplied
+/// `TAURI_SIGNING_PRIVATE_KEY` since the first release, but the bundler only
+/// produces the archives it signs when this is on. Without it there are no
+/// `.sig` files, so `platforms` cannot be built, so the manifest has no
+/// `platforms`, so the updater has nothing to parse.
+#[test]
+fn the_bundle_emits_updater_artifacts() {
+    let config = read_json("tauri.conf.json");
+    assert_eq!(
+        config["bundle"]["createUpdaterArtifacts"].as_bool(),
+        Some(true),
+        "bundle.createUpdaterArtifacts must be true, or the build produces no updater \
+         archives and no signatures and the release manifest cannot name any"
+    );
+}
+
+/// `active` and `dialog` are **Tauri 1** keys. The Tauri 2 plugin's `Config`
+/// (`tauri-plugin-updater/src/config.rs`) deserializes neither, and it is not
+/// `deny_unknown_fields`, so both were accepted and thrown away — which is how
+/// `"active": true` sat in this file next to an updater that was not installed.
+///
+/// `dialog` is the one that misleads: there is no built-in update prompt in
+/// Tauri 2. Writing it here does not produce one, and believing it does is how
+/// an app ships with no update UI at all.
+#[test]
+fn the_updater_config_carries_no_tauri_v1_keys() {
+    let config = read_json("tauri.conf.json");
+    let updater = &config["plugins"]["updater"];
+
+    for key in ["active", "dialog"] {
+        assert!(
+            updater[key].is_null(),
+            "plugins.updater.{key} is a Tauri 1 key. The Tauri 2 plugin ignores it in \
+             silence, so writing it here states an intention that nothing carries out"
+        );
+    }
+}
+
+/// The compiled-in public key is the only thing between a user and arbitrary
+/// code, so two things about it are worth a test: that it is a key at all, and
+/// that it is the *public* half.
+///
+/// A secret key pasted here would still be valid base64 and would still make the
+/// build succeed — and would publish the one secret in this project that can
+/// forge an update every installed copy of Astral accepts.
+#[test]
+fn the_updater_public_key_is_a_minisign_public_key() {
+    use std::fmt::Write as _;
+
+    let config = read_json("tauri.conf.json");
+    let pubkey = config["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .expect("plugins.updater.pubkey must be a string");
+
+    // Minimal base64 decode — this test may not take a dependency the crate
+    // does not already expose, and the alphabet here is fixed.
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bits = 0u32;
+    let mut nbits = 0;
+    let mut decoded = String::new();
+    for byte in pubkey.bytes().filter(|b| *b != b'=') {
+        let value = ALPHABET
+            .iter()
+            .position(|c| *c == byte)
+            .unwrap_or_else(|| panic!("pubkey is not base64: unexpected byte {byte:?}"));
+        bits = (bits << 6) | value as u32;
+        nbits += 6;
+        if nbits >= 8 {
+            nbits -= 8;
+            let _ = write!(decoded, "{}", ((bits >> nbits) & 0xFF) as u8 as char);
+        }
+    }
+
+    assert!(
+        decoded.starts_with("untrusted comment:"),
+        "the decoded pubkey is not a minisign key file; it begins {:?}",
+        decoded.chars().take(32).collect::<String>()
+    );
+    assert!(
+        decoded.contains("minisign public key"),
+        "the decoded pubkey does not announce itself as a minisign *public* key"
+    );
+    assert!(
+        !decoded.contains("secret key"),
+        "the private signing key appears to be committed in plugins.updater.pubkey. \
+         That key can sign an update every installed copy of Astral will run. Rotate it \
+         now: generate a new keypair, replace this value, and replace the \
+         TAURI_SIGNING_PRIVATE_KEY secret"
+    );
+}
+
+/// Nothing in the release workflow may put the signing key anywhere but an
+/// `env:` mapping.
+///
+/// The key reaches the runner because the bundler needs it, and a runner that
+/// holds it also writes a public build log. One `echo "$TAURI_SIGNING_PRIVATE_KEY"`
+/// added while debugging a failing release publishes the ability to sign an
+/// update that every installed copy of Astral accepts and runs — strictly worse
+/// than leaking the gateway or R2 credentials, because the public key is
+/// compiled into binaries already in users' hands.
+///
+/// So the rule is mechanical: the name may appear only as the left-hand side of
+/// a `NAME: ${{ secrets.… }}` line.
+#[test]
+fn the_release_workflow_never_echoes_the_signing_key() {
+    let workflow = std::fs::read_to_string(repo_root().join(".github/workflows/release.yml"))
+        .expect(".github/workflows/release.yml must be readable");
+
+    for (number, line) in workflow.lines().enumerate() {
+        if !line.contains("TAURI_SIGNING_PRIVATE_KEY") {
+            continue;
+        }
+        let trimmed = line.trim();
+        // A `#` line is inert twice over: YAML treats it as a comment, and so
+        // does bash inside a `run:` body. Naming the variable in a comment is
+        // how the reason it is here gets written down, which is worth more than
+        // the absolutism.
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let is_env_binding = (trimmed.starts_with("TAURI_SIGNING_PRIVATE_KEY:")
+            || trimmed.starts_with("TAURI_SIGNING_PRIVATE_KEY_PASSWORD:"))
+            && trimmed.contains("${{ secrets.");
+        assert!(
+            is_env_binding,
+            ".github/workflows/release.yml line {} mentions the updater signing key \
+             outside an `env:` binding:\n    {trimmed}\n\
+             The key may only be handed to the bundler as `NAME: ${{{{ secrets.… }}}}`. \
+             Anywhere else — a `run:` body, an `echo`, an `if:` — risks printing it into \
+             a public build log.",
+            number + 1
+        );
+    }
+}
+
+/// **The break at the centre of all of this.** `plugins.updater` was complete —
+/// `endpoints`, a real minisign `pubkey`, and CI feeding the matching private
+/// key to the bundler — and the plugin was never installed, so the whole block
+/// was read by nothing.
+///
+/// There is a second reason to pin it: `UpdaterExt::updater_builder` resolves
+/// the plugin's state with `self.state::<UpdaterState>()`, which **panics** when
+/// the plugin is absent. `commands/update.rs` returns a `Result` for every
+/// failure it can see, and this is the one it cannot — so the registration is
+/// asserted instead.
+#[test]
+fn the_updater_plugin_is_actually_registered() {
+    let main_rs = std::fs::read_to_string(src_tauri().join("src/main.rs")).expect("main.rs");
+    assert!(
+        main_rs.contains("tauri_plugin_updater::Builder::new().build()"),
+        "main.rs must register the updater plugin. In Tauri 2 the updater *is* a plugin: \
+         without this line `plugins.updater` in tauri.conf.json configures nothing, and \
+         `app.updater_builder()` panics on the missing plugin state"
+    );
+}

@@ -101,6 +101,14 @@ jobs:
           find target -type f \
             \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.exe" \) \
             2>/dev/null || true
+          echo "=== Updater artifacts and signatures ==="
+          # Separate because these are what `bundle.createUpdaterArtifacts`
+          # added and what the in-app updater consumes. A release where this
+          # section is empty builds installers fine and silently ships an
+          # updater manifest nobody can update from.
+          find target -type f \
+            \( -name "*.app.tar.gz*" -o -name "*.AppImage.tar.gz*" -o -name "*.zip" -o -name "*.sig" \) \
+            2>/dev/null || true
           echo "=== End ==="
 
       - name: Upload build artifacts
@@ -110,6 +118,18 @@ jobs:
           if-no-files-found: error
           # Cargo workspace lives at the repo root, so bundles land in
           # ./target/, NOT in apps/desktop/src-tauri/target/.
+          #
+          # The second group is the updater's: the archives the in-app updater
+          # downloads, and the `.sig` files that are the only thing standing
+          # between a user and arbitrary code. CI has held
+          # TAURI_SIGNING_PRIVATE_KEY since the first release and produced none
+          # of these, because `bundle.createUpdaterArtifacts` was unset; now
+          # that it is set, they must also be collected or the upload job has
+          # no signatures to put in the manifest.
+          #   macOS   Astral.app.tar.gz          (+ .sig)
+          #   Linux   Astral_*.AppImage.tar.gz   (+ .sig)
+          #   Windows Astral_*.msi.zip           (+ .sig)
+          #           Astral_*-setup.nsis.zip    (+ .sig)
           path: |
             target/release/bundle/**/*.dmg
             target/release/bundle/**/*.msi
@@ -119,6 +139,18 @@ jobs:
             target/*/release/bundle/**/*.msi
             target/*/release/bundle/**/*.AppImage
             target/*/release/bundle/**/*.deb
+            target/release/bundle/**/*.app.tar.gz
+            target/release/bundle/**/*.app.tar.gz.sig
+            target/release/bundle/**/*.AppImage.tar.gz
+            target/release/bundle/**/*.AppImage.tar.gz.sig
+            target/release/bundle/**/*.zip
+            target/release/bundle/**/*.zip.sig
+            target/*/release/bundle/**/*.app.tar.gz
+            target/*/release/bundle/**/*.app.tar.gz.sig
+            target/*/release/bundle/**/*.AppImage.tar.gz
+            target/*/release/bundle/**/*.AppImage.tar.gz.sig
+            target/*/release/bundle/**/*.zip
+            target/*/release/bundle/**/*.zip.sig
 
   upload:
     needs: build
@@ -224,6 +256,102 @@ jobs:
 
           echo "=== Installers uploaded ==="
 
+      - name: Upload updater artifacts to R2 and resolve the platforms block
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          # The updater's half of the release. Separate from the installer loop
+          # above on purpose: that loop derives a destination name from
+          # `${filename##*.}`, which turns `Astral.app.tar.gz` into `.gz` and
+          # every `.sig` into `.sig`, collapsing four distinct files onto two
+          # object keys. These artifacts need their full compound extensions.
+          #
+          # Nothing here is uploaded to a different bucket or a different
+          # prefix than the installers: one release, one folder.
+          DEST="astral-releases/${VERSION}"
+          BASE="https://downloads.perseusoft.tech/${DEST}"
+
+          echo '{}' > /tmp/platforms.json
+
+          while IFS= read -r -d '' f; do
+            # Which build matrix leg produced it. `artifacts/<name>/...`, so
+            # field 2. Same derivation as the installer loop.
+            parent_dir=$(echo "$f" | cut -d'/' -f2)
+
+            case "$f" in
+              *.app.tar.gz)      kind="app" ;;
+              *.AppImage.tar.gz) kind="appimage" ;;
+              *-setup.nsis.zip)  kind="nsis" ;;
+              *.msi.zip)         kind="msi" ;;
+              *)                 continue ;;
+            esac
+
+            # The updater target keys this artifact answers to, and the name it
+            # is published under. `Updater::get_urls` tries
+            # `{os}-{arch}-{bundle_type}` and then `{os}-{arch}`, which is why
+            # the MSI archive is registered under both: an installed MSI resolves
+            # the first, anything that cannot name its bundle type resolves the
+            # second.
+            #
+            # There is deliberately no bare `linux-x86_64`. A .deb install misses
+            # `linux-x86_64-deb` and falls back to it; if it existed and named
+            # the AppImage, the updater would download ~100 MB and then fail
+            # writing to a root-owned /usr/bin. Absent, it fails immediately and
+            # the app says "your package manager updates this copy".
+            case "${parent_dir}:${kind}" in
+              astral-macos-aarch64*:app)  dest_name="Astral_${VERSION}_aarch64.app.tar.gz"; targets="darwin-aarch64" ;;
+              astral-macos-x86_64*:app)   dest_name="Astral_${VERSION}_x86_64.app.tar.gz";  targets="darwin-x86_64" ;;
+              astral-linux*:appimage)     dest_name="Astral_${VERSION}_linux.AppImage.tar.gz"; targets="linux-x86_64-appimage" ;;
+              astral-windows*:msi)        dest_name="Astral_${VERSION}_windows.msi.zip";   targets="windows-x86_64 windows-x86_64-msi" ;;
+              astral-windows*:nsis)       dest_name="Astral_${VERSION}_windows-setup.nsis.zip"; targets="windows-x86_64-nsis" ;;
+              *)
+                echo "::warning::ignoring unrecognised updater artifact ${f}"
+                continue
+                ;;
+            esac
+
+            # No signature, no entry. An unsigned archive in `platforms` is an
+            # update every client will download and then refuse, so it fails the
+            # job here instead.
+            if [ ! -f "${f}.sig" ]; then
+              echo "::error::${f} has no ${f}.sig beside it. The build ran without an updater signing key in its env, or the signature was not collected by the upload-artifact step."
+              exit 1
+            fi
+
+            echo "Uploading updater artifact: ${dest_name}"
+            aws s3 cp "$f" "s3://${R2_BUCKET}/${DEST}/${dest_name}" \
+              --endpoint-url "${R2_ENDPOINT}" \
+              --content-type "application/octet-stream"
+
+            # The `.sig` is published too. The manifest carries the signature
+            # inline, so the updater never fetches this — it is there so a
+            # release can be verified by hand, with `tauri signer verify`, by
+            # someone who does not trust the manifest.
+            aws s3 cp "${f}.sig" "s3://${R2_BUCKET}/${DEST}/${dest_name}.sig" \
+              --endpoint-url "${R2_ENDPOINT}" \
+              --content-type "text/plain"
+
+            for target in $targets; do
+              # --rawfile, not $(cat): the signature goes into the JSON as data
+              # that jq escapes, never as shell text that bash might expand.
+              jq --arg t "$target" \
+                 --arg url "${BASE}/${dest_name}" \
+                 --rawfile sig "${f}.sig" \
+                 '.[$t] = { url: $url, signature: ($sig | gsub("\\s"; "")) }' \
+                 /tmp/platforms.json > /tmp/platforms.next.json
+              mv /tmp/platforms.next.json /tmp/platforms.json
+            done
+          done < <(find artifacts -type f \
+            \( -name "*.app.tar.gz" -o -name "*.AppImage.tar.gz" -o -name "*.zip" \) -print0)
+
+          echo "=== platforms block ==="
+          jq 'to_entries | map({ (.key): .value.url }) | add' /tmp/platforms.json
+
       - name: Build the release manifest
         shell: bash
         run: |
@@ -233,6 +361,22 @@ jobs:
           # file unparseable for every client. Every value here goes in through
           # --arg or is interpolated inside the jq program, so jq is the one
           # deciding how it is escaped.
+          #
+          # ONE manifest, TWO consumers. The download page reads `version`,
+          # `date`, `notes`, `base_url` and `assets`; the Tauri updater reads
+          # `version`, `pub_date`, `notes` and `platforms`. Neither parser is
+          # strict about the other's keys — `tauri-plugin-updater`'s
+          # `InnerRemoteRelease` is not `deny_unknown_fields`, and
+          # `release-manifest.ts` copies only the fields it names — so one
+          # document serves both and cannot describe two different releases.
+          # A second file would have been simpler to write and impossible to
+          # keep honest. `.github/release-manifest.example.json` is the shape
+          # this produces, and it is parsed by both readers in CI tests.
+          #
+          # `pub_date` duplicates `date` because the two readers disagree about
+          # the key name and only one of them is ours to change. The updater
+          # rejects the whole document if `pub_date` is not RFC 3339, which is
+          # why it is `date -u` output and never anything hand-formatted.
           #
           # `notes` is the subject line of the release commit and nothing more.
           # The client renders it in a download panel
@@ -248,11 +392,13 @@ jobs:
             --arg version "$VERSION" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg notes_raw "$RELEASE_NOTES_RAW" \
+            --slurpfile platforms /tmp/platforms.json \
             '(($notes_raw | split("\n") | (.[0] // "") | sub("\r$"; "")
                           | .[0:160] | sub("^\\s+"; "") | sub("\\s+$"; ""))) as $subject
              | {
                  version: $version,
                  date: $date,
+                 pub_date: $date,
                  notes: (if $subject == "" then $version else $subject end),
                  base_url: "https://downloads.perseusoft.tech/astral-releases/\($version)",
                  assets: {
@@ -261,7 +407,8 @@ jobs:
                    windows: "Astral_\($version)_windows.msi",
                    linux_appimage: "Astral_\($version)_linux.AppImage",
                    linux_deb: "Astral_\($version)_linux.deb"
-                 }
+                 },
+                 platforms: $platforms[0]
                }' > /tmp/latest.json
 
           echo "=== latest.json as written ==="
@@ -278,6 +425,7 @@ jobs:
           # should not also be the judge. Inline because this job never checks
           # the repository out.
           python3 - /tmp/latest.json <<'PY'
+          import datetime
           import json
           import sys
 
@@ -296,6 +444,8 @@ jobs:
           base_url = doc.get("base_url")
           if not isinstance(base_url, str) or not base_url.startswith("https://"):
               problems.append(f"base_url is not an https URL: {base_url!r}")
+          base_url_str = base_url if isinstance(base_url, str) else ""
+          base_url_str = base_url_str.rstrip("/")
           notes = doc.get("notes")
           if not isinstance(notes, str) or not notes.strip() or "\n" in notes:
               problems.append(f"notes is not a non-empty single line: {notes!r}")
@@ -308,6 +458,90 @@ jobs:
                   # has to be a bare filename or the URL it builds is wrong.
                   if not isinstance(value, str) or not value.strip() or "/" in value:
                       problems.append(f"asset {key!r} is not a bare filename: {value!r}")
+
+          # ── The updater's half of the same document ──────────────────────
+          #
+          # This is the gate that keeps ONE manifest honest. Without it the
+          # download half can keep passing while the updater half is missing,
+          # empty, or pointing at an artifact the upload step never produced —
+          # and the symptom on a user's machine is silence: an updater that
+          # errors on the endpoint reports nothing and never updates again.
+          #
+          # Strict on purpose. A release that cannot be updated *from* is worse
+          # than a release that is a day late, because every copy installed from
+          # it is stranded until the next one.
+
+          # The targets `Updater::get_urls` resolves for the installers we
+          # actually distribute. A release missing any of them leaves that
+          # platform unable to update at all.
+          REQUIRED_TARGETS = {
+              "darwin-aarch64",
+              "darwin-x86_64",
+              # MSI installs resolve `windows-x86_64-msi` first and fall back to
+              # the bare key; both are published and both name the MSI archive.
+              "windows-x86_64",
+              "windows-x86_64-msi",
+              "linux-x86_64-appimage",
+          }
+          # Published when the Windows build produced an NSIS installer. Not
+          # required: we distribute the MSI, and a missing NSIS entry only means
+          # a hand-installed NSIS build cannot self-update.
+          OPTIONAL_TARGETS = {"windows-x86_64-nsis"}
+
+          pub_date = doc.get("pub_date")
+          if pub_date != doc.get("date"):
+              problems.append(
+                  f"pub_date {pub_date!r} and date {doc.get('date')!r} must name the same instant"
+              )
+          try:
+              # What the updater does with it. A `pub_date` it cannot parse makes
+              # it reject the entire manifest, not just the date.
+              datetime.datetime.fromisoformat(str(pub_date).replace("Z", "+00:00"))
+          except Exception:
+              problems.append(f"pub_date is not RFC 3339: {pub_date!r}")
+
+          platforms = doc.get("platforms")
+          if not isinstance(platforms, dict) or not platforms:
+              problems.append(
+                  "platforms is missing or empty — the in-app updater cannot parse this "
+                  "manifest at all. It falls through to the single-platform shape and "
+                  "errors with 'the `url` field was not set on the updater response'."
+              )
+          else:
+              missing = sorted(REQUIRED_TARGETS - set(platforms))
+              if missing:
+                  problems.append(
+                      f"platforms is missing {missing} — those platforms would be stranded "
+                      "on their current version until the next release"
+                  )
+              unknown = sorted(set(platforms) - REQUIRED_TARGETS - OPTIONAL_TARGETS)
+              if unknown:
+                  problems.append(f"platforms carries unrecognised target(s) {unknown}")
+              if "linux-x86_64" in platforms:
+                  problems.append(
+                      "platforms must not carry a bare `linux-x86_64`: a .deb install misses "
+                      "`linux-x86_64-deb` and falls back to it, then downloads an AppImage it "
+                      "cannot install over a root-owned /usr/bin"
+                  )
+              for target, entry in platforms.items():
+                  if not isinstance(entry, dict):
+                      problems.append(f"platform {target!r} is not an object: {entry!r}")
+                      continue
+                  url = entry.get("url")
+                  if not isinstance(url, str) or not url.startswith(base_url_str + "/"):
+                      problems.append(
+                          f"platform {target!r} url must sit under {base_url_str!r}: {url!r}"
+                      )
+                  signature = entry.get("signature")
+                  if not isinstance(signature, str) or not signature.strip():
+                      problems.append(
+                          f"platform {target!r} has no signature — every client would download "
+                          "the update and then refuse it"
+                      )
+                  elif any(c.isspace() for c in signature):
+                      # The signature is the base64 of a .sig file. Whitespace in
+                      # it means the file was spliced in rather than read.
+                      problems.append(f"platform {target!r} signature contains whitespace")
 
           if problems:
               for problem in problems:

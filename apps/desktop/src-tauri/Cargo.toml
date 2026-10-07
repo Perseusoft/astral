@@ -35,6 +35,16 @@ regex = "1"
 urlencoding = "2"
 url = "2"
 tauri-plugin-opener = "2.5.3"
+# In-app updates. In Tauri 2 the updater is a plugin: a `plugins.updater` block
+# in tauri.conf.json without this dependency configures nothing, which is the
+# state this repository was in from the day the block was written. The plugin is
+# used from Rust only (`commands/update.rs`) — the webview is never handed the
+# download URL or the signature.
+tauri-plugin-updater = "2"
+# Only to format the `pub_date` the updater already parsed back into RFC 3339
+# for the webview. `tauri-plugin-updater` hands it over as a `time::OffsetDateTime`
+# and does not re-export the crate.
+time = { version = "0.3", features = ["formatting"] }
 
 [dev-dependencies]
 # `test` gives `tauri::test::mock_app`, which is the only way to obtain a real

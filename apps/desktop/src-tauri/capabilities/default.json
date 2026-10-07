@@ -32,6 +32,8 @@
     "allow-secret-delete",
     "allow-byok-llm-complete",
     "allow-byok-llm-has-key",
+    "allow-update-check",
+    "allow-update-install",
     "allow-agent-send-text",
     "allow-agent-send-design-delta",
     "allow-agent-get-models",

@@ -290,6 +290,29 @@ export default {
   'settings.demo.on_hint': 'Connect the example accounts',
   'settings.demo.off_hint': 'Go back to public web tools only',
 
+  // ââ Settings â General â Version & updates ââââââââââââââââââââââââââââ
+  // No dialog on launch, by choice and by constraint: Tauri 2 has no built-in
+  // update prompt, and a modal every time you open an app is how people learn
+  // to dismiss modals. The offer lives here, beside the version number, where
+  // "what am I running and is there a newer one" is one glance.
+  'settings.update.title': 'Version',
+  'settings.update.current': 'You are running Astral {version}.',
+  'settings.update.unknown': 'Checking which version you are running…',
+  'settings.update.checking': 'Checking for updates…',
+  'settings.update.up_to_date': 'This is the latest version.',
+  'settings.update.available': 'Astral {version} is available.',
+  'settings.update.unsupported': 'This copy of Astral is updated by whatever installed it — your package manager, or a fresh download from the website.',
+  'settings.update.failed': 'Could not reach the update server. You can keep using Astral; try again later.',
+  'settings.update.check': 'Check for updates',
+  'settings.update.check_hint': 'Ask the release server whether a newer version exists',
+  'settings.update.install': 'Update now',
+  'settings.update.install_hint': 'Download, verify and install {version}, then restart Astral',
+  'settings.update.downloading': 'Downloading {progress}…',
+  'settings.update.installing': 'Installing — Astral will restart…',
+  'settings.update.released': 'Released {date}',
+  'settings.update.restart_note': 'Astral restarts itself once the update is in place.',
+  'topbar.update_available': 'Astral {version} is available — open Settings to install it',
+
   // ── Settings → API Keys (BYOK) ────────────────────────────────────────
   'byok.title': 'API Keys (BYOK)',
   'byok.subtitle': 'Bring your own LLM provider keys. Astral bypasses its server-side pool and calls your chosen provider directly.',
