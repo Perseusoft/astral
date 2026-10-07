@@ -12,6 +12,7 @@ import { serviceMapFrom } from '../../lib/service-map';
 import { formatNumber } from '../../lib/format-locale';
 import { agentErrorTone, parseAgentError, turnReachedTransport } from '../../lib/agent-error';
 import { InfoIcon } from '../../lib/icons';
+import { readUsagePayload } from '../../lib/usage-payload';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -176,29 +177,9 @@ const ChatPanel: Component<Props> = (props) => {
           return;
         }
 
-        // Copy every field the backend sends and the status line can draw. This
-        // list used to stop at `result_count`, which is why a turn that really
-        // did call two services and run a search showed a bare result count and
-        // no provider badge — and why the badge's absence was read, during this
-        // bug's diagnosis, as "no provider answered" rather than "nobody passed
-        // the field on".
-        const pu = e.payload.usage as any;
-        const usage = pu ? {
-          prompt_tokens: pu.prompt_tokens ?? 0,
-          completion_tokens: pu.completion_tokens ?? 0,
-          total_tokens: pu.total_tokens ?? ((pu.prompt_tokens ?? 0) + (pu.completion_tokens ?? 0)),
-          cost_usd: pu.cost_usd,
-          model: pu.model,
-          provider: pu.provider,
-          search_mode: pu.search_mode,
-          response_time_ms: pu.response_time_ms,
-          result_count: pu.result_count,
-          services_called: pu.services_called,
-          search_queries: pu.search_queries,
-          pages_crawled: pu.pages_crawled,
-          llm_calls: pu.llm_calls,
-        } : undefined;
-        chatStore.updateMessage(targetId, e.payload.text, usage);
+        // Every field the backend sends and the status line can draw — see
+        // `readUsagePayload`, which is where the list lives and is tested.
+        chatStore.updateMessage(targetId, e.payload.text, readUsagePayload(e.payload.usage));
 
         // Synthesize phase: mark done and collapse trace
         pushPhase('synthesize', t('phase.synthesize'), undefined, 'done');
@@ -859,6 +840,34 @@ const ChatPanel: Component<Props> = (props) => {
                               </>
                             );
                           })()}
+                        </Show>
+                        {/* The model the user picked, when it is not the one
+                            above. Astral never substitutes a model quietly:
+                            this is the line that stops "Openrouter ·
+                            meta-llama/llama-3.3-70b-instruct" from reading as
+                            the DeepSeek the user chose. */}
+                        <Show when={msg.usage!.requested_model}>
+                          {(requested) => (
+                            <span
+                              title={t('chat.usage.substituted_tip', {
+                                chosen: requested(),
+                                actual: msg.usage!.model ?? t('common.other'),
+                              })}
+                              style={{
+                                display: 'inline-flex', "align-items": 'center', gap: '3px',
+                                padding: '1px 6px', "border-radius": '4px',
+                                background: 'rgba(226,75,74,0.15)',
+                                color: '#e2555a',
+                                border: '1px solid rgba(226,75,74,0.3)',
+                                "font-weight": '600', "font-size": '8.5px',
+                                "letter-spacing": '0.03em',
+                                "margin-right": '4px',
+                                cursor: 'help',
+                              }}
+                            >
+                              {t('chat.usage.substituted', { model: requested() })}
+                            </span>
+                          )}
                         </Show>
                         {t('chat.usage.tokens', { count: formatNumber(msg.usage!.total_tokens) })}
                         <Show when={msg.usage!.cost_usd !== undefined && msg.usage!.cost_usd! > 0}>

@@ -16,6 +16,15 @@ interface ProviderMeta {
   name: string;
   /** i18n key for the one-line description. */
   descKey: string;
+  /**
+   * The model the "Test" button pings — and nothing else.
+   *
+   * Not the model any chat turn uses. That is the user's pick from the model
+   * picker, or the mind's own default. Worth stating because OpenRouter's
+   * entry here is `meta-llama/llama-3.3-70b-instruct`, which is also what the
+   * Astral gateway's own OpenRouter provider is configured with, so a status
+   * line reading that model looks like it came from this table and did not.
+   */
   defaultModel: string;
   docsUrl: string;
 }

@@ -6,6 +6,18 @@ export interface TokenUsage {
   total_tokens: number;
   cost_usd?: number;
   model?: string;
+  /**
+   * The model the user picked, present only when it is NOT the one that
+   * answered — set by Rust (`mark_model_not_used` in `agent_runtime/mind.rs`).
+   *
+   * Web turns run on Astral's own tier, which uses its own chain and cannot be
+   * sent a BYOK model id; so does a turn whose BYOK key could not be read.
+   * Both answer with a model the user did not choose, and both must say so:
+   * reading "Llama" where you picked DeepSeek is indistinguishable from
+   * reading a label you do not recognise, and the user ends up forming an
+   * opinion of DeepSeek from Llama's answers.
+   */
+  requested_model?: string;
   /** Public-aliased provider id from the gateway (e.g. "gemini", "turbo"). */
   provider?: string;
   services_called?: string[];

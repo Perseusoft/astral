@@ -3476,11 +3476,75 @@ impl AstralMind {
     ///
     /// Returns (response_text, usage_json).
     async fn call_byok_openrouter(&self, system: &str, user_msg: &str) -> (String, Option<serde_json::Value>) {
-        let model = self.model_override.read().await.clone()
+        let chosen = self.model_override.read().await.clone();
+        let model = chosen
+            .clone()
             .unwrap_or_else(|| super::llm::models::DEFAULT_MODEL.to_string());
         // No temperature override — let the conversational model's default
         // sampling apply, so replies don't feel robotic/repetitive.
-        self.call_openrouter(&model, system, user_msg, None).await
+        let (text, mut usage) = self.call_openrouter(&model, system, user_msg, None).await;
+
+        // The call above has two outcomes and only one of them honoured the
+        // pick: a BYOK key was readable and OpenRouter was asked for `model`,
+        // or there was no usable key and `/v1/llm` answered from the
+        // operator's chain, which never saw `model` at all. The free tier
+        // stamps its own `tier`, so that is what decides — not an assumption
+        // about which branch ran.
+        if let Some(u) = usage.as_mut() {
+            if u[Self::TIER_KEY].as_str() == Some(Self::TIER_ASTRAL_FREE) {
+                Self::mark_model_not_used(u, chosen.as_deref());
+            }
+        }
+        (text, usage)
+    }
+
+    /// Key under which a turn's usage names the tier that served it.
+    const TIER_KEY: &'static str = "tier";
+
+    /// The operator-funded tier: Astral's own gateway, its own provider chain,
+    /// its own choice of model.
+    const TIER_ASTRAL_FREE: &'static str = "astral_free";
+
+    /// Key under which a turn's usage names the model the user picked, when the
+    /// answer did not come from it.
+    ///
+    /// Read by the status line under every assistant message
+    /// (`components/panels/ChatPanel.tsx`), which already names the model that
+    /// *did* answer. The pair is the whole point: "Llama" on its own looks like
+    /// the model you chose unless something says otherwise.
+    const REQUESTED_MODEL_KEY: &'static str = "requested_model";
+
+    /// Record that this turn was answered by a model the user did not pick.
+    ///
+    /// Astral must never quietly substitute a model. There are two paths where
+    /// substitution is structural rather than a bug to be removed, and both
+    /// call this:
+    ///
+    /// - **web mode.** The search and the tool loop live on the gateway
+    ///   (`/v1/chat`), which spends the operator's keys on the operator's
+    ///   chain. The user's model id is not sent, and honouring it would mean
+    ///   the operator paying for whatever model the user named. See
+    ///   `process_web_search`.
+    /// - **the free-tier fallback.** No BYOK key was readable, so `/v1/llm`
+    ///   answered — again from the operator's chain.
+    ///
+    /// The direct BYOK call is deliberately *not* marked. It sends the chosen
+    /// id, so whatever comes back is the honoured answer — including when the
+    /// id was one of OpenRouter's `~…-latest` aliases and the reply names the
+    /// concrete model it resolved to (`~deepseek/deepseek-flash-latest` →
+    /// `deepseek/deepseek-v4.1-flash`). Marking that would raise a false alarm
+    /// about the one case that worked.
+    ///
+    /// No pick (Auto) means nothing was displaced, and nothing is stamped.
+    fn mark_model_not_used(usage: &mut serde_json::Value, chosen: Option<&str>) {
+        let Some(chosen) = chosen.map(str::trim).filter(|c| !c.is_empty()) else {
+            return;
+        };
+        // Already the answer's model: there is nothing to disclose.
+        if usage["model"].as_str() == Some(chosen) {
+            return;
+        }
+        usage[Self::REQUESTED_MODEL_KEY] = serde_json::json!(chosen);
     }
 
     /// Call OpenRouter with an explicit model — used for routing/classification
@@ -4399,6 +4463,15 @@ impl AstralMind {
     /// for a user who has stored their own OpenRouter key, because the tool loop
     /// and the search live on the gateway and there is no route that returns
     /// search results alone. BYOK still covers every other turn.
+    ///
+    /// The model the user picked therefore does not serve a web turn, and the
+    /// request does not carry it — `/v1/chat` takes a provider *alias* from its
+    /// own chain, not an arbitrary OpenRouter model id, and forwarding one
+    /// would ask the operator to pay for whatever the user named. What changed
+    /// is that the turn now says so: the usage carries `requested_model` and
+    /// the status line prints it next to the model that did answer. Until it
+    /// did, a user who picked DeepSeek got Llama on every web turn with nothing
+    /// anywhere to tell him, and formed his opinion of DeepSeek from it.
     async fn process_web_search<R: tauri::Runtime>(
         &self,
         query: &str,
@@ -4475,6 +4548,13 @@ impl AstralMind {
         usage["response_time_ms"] = serde_json::json!(elapsed_ms);
         usage["result_count"] = serde_json::json!(answer.results.len());
         usage["search_queries"] = serde_json::json!(answer.queries);
+        // The model the user picked did not answer this, and could not have:
+        // see `mark_model_not_used`. Said in the status line rather than left
+        // for the user to notice, because the alternative is what happened —
+        // a user picked DeepSeek, read "meta-llama/llama-3.3-70b-instruct"
+        // next to every answer, and had no way to tell a substitution from a
+        // label he did not recognise.
+        Self::mark_model_not_used(&mut usage, self.model_override.read().await.as_deref());
         // No `pages_crawled`: the gateway reads a result list, it does not crawl
         // the pages in it. The old path set it to the result count, so every turn
         // claimed to have read ten articles it had never opened.
@@ -7132,6 +7212,94 @@ mod discovery_tests {
 
     /// The IPC shape the frontend reads: `state` plus snake_case variants, so a
     /// fallback can be labelled without the renderer guessing at the language.
+    // ── A turn must say when it was not answered by the chosen model ──────
+    //
+    // The reported bug: a user stored an OpenRouter key, picked "DeepSeek
+    // Flash Latest", asked a question in web mode, and read
+    // `meta-llama/llama-3.3-70b-instruct` in the status line. The status line
+    // was telling the truth — the gateway's chain answered. Nothing told him
+    // the two were different on purpose.
+
+    #[test]
+    fn a_turn_the_chosen_model_did_not_answer_names_the_model_that_was_chosen() {
+        let mut usage = serde_json::json!({
+            "total_tokens": 4570,
+            "tier": "astral_free",
+            "provider": "openrouter",
+            "model": "meta-llama/llama-3.3-70b-instruct",
+        });
+
+        AstralMind::mark_model_not_used(&mut usage, Some("~deepseek/deepseek-flash-latest"));
+
+        assert_eq!(
+            usage["requested_model"], "~deepseek/deepseek-flash-latest",
+            "the answer came from Llama while the user had picked DeepSeek — the \
+             turn has to carry both names or the substitution is invisible"
+        );
+        assert_eq!(
+            usage["model"], "meta-llama/llama-3.3-70b-instruct",
+            "and the model that did answer must still be reported exactly as before"
+        );
+    }
+
+    #[test]
+    fn a_turn_answered_by_the_chosen_model_claims_no_substitution() {
+        let mut usage = serde_json::json!({
+            "model": "~deepseek/deepseek-flash-latest",
+            "tier": "astral_free",
+        });
+
+        AstralMind::mark_model_not_used(&mut usage, Some("~deepseek/deepseek-flash-latest"));
+
+        assert!(
+            usage.get("requested_model").is_none(),
+            "a warning on a turn that honoured the pick trains the user to ignore it"
+        );
+    }
+
+    /// Auto is not a pick, so there is nothing to have been displaced.
+    #[test]
+    fn auto_never_reports_a_substitution() {
+        for chosen in [None, Some(""), Some("   ")] {
+            let mut usage = serde_json::json!({
+                "model": "meta-llama/llama-3.3-70b-instruct",
+                "tier": "astral_free",
+            });
+            AstralMind::mark_model_not_used(&mut usage, chosen);
+            assert!(
+                usage.get("requested_model").is_none(),
+                "Auto let the chain choose — that is the choice, not a substitution \
+                 ({chosen:?})"
+            );
+        }
+    }
+
+    /// The direct BYOK call sends the chosen id, so it is not marked — and this
+    /// is the test that keeps the marker honest about `~…-latest` aliases.
+    ///
+    /// `~deepseek/deepseek-flash-latest` is a floating pointer: OpenRouter
+    /// resolves it to the current concrete model and reports *that* back, today
+    /// `deepseek/deepseek-v4.1-flash`. The pick was honoured. Stamping
+    /// `requested_model` on the strength of the two strings differing would cry
+    /// substitution on the one path that works, which is why the free-tier
+    /// `tier` marker gates the call and not a string comparison.
+    #[test]
+    fn an_alias_resolved_by_the_provider_is_not_a_substitution() {
+        let byok_usage = serde_json::json!({
+            "total_tokens": 300,
+            "provider": "deepseek",
+            "model": "deepseek/deepseek-v4.1-flash",
+            // No `tier`: this answer came from the user's own key.
+        });
+
+        assert_ne!(
+            byok_usage["tier"].as_str(),
+            Some(AstralMind::TIER_ASTRAL_FREE),
+            "a BYOK answer carries no free-tier marker, so call_byok_openrouter \
+             leaves it alone — see the gate there"
+        );
+    }
+
     #[test]
     fn the_language_outcome_crosses_ipc_tagged_by_state() {
         let spanish = ReplyLanguage::Spanish

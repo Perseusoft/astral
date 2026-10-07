@@ -250,6 +250,18 @@ pub async fn agent_get_models() -> Vec<ModelInfo> {
 }
 
 /// Change the active LLM model for an agent. An empty `model` resets to the default (Auto).
+///
+/// **The `Err` is not advisory.** A caller that fires this and forgets is a
+/// picker showing a tick next to a model the mind never accepted — which is
+/// exactly how a user came to spend a session believing they were talking to
+/// DeepSeek. The frontend awaits the result and only then commits the
+/// selection; see `applyModelSwitch` in `apps/desktop/src/lib/model-switch.ts`.
+///
+/// The id goes through [`llm_client::validate_model_id`] rather than
+/// `validate_ident`, which is the narrower alphabet used for agent ids and
+/// language tags. A model id is not an identifier of ours — it is whatever the
+/// provider's catalogue calls the model, and OpenRouter's catalogue includes a
+/// `~vendor/model-latest` alias namespace that `validate_ident` rejects.
 #[tauri::command]
 pub async fn agent_set_model(
     agent_id: String,
@@ -258,11 +270,11 @@ pub async fn agent_set_model(
 ) -> Result<(), String> {
     validate_ident("agent_id", &agent_id)?;
     let _ = agent_id; // reserved for per-agent model selection
-    if model.is_empty() {
+    if model.trim().is_empty() {
         state.mind.clear_model().await;
     } else {
-        validate_ident("model", &model)?;
-        state.mind.set_model(model).await;
+        let model = llm_client::validate_model_id(&model)?;
+        state.mind.set_model(model.to_owned()).await;
     }
     Ok(())
 }
@@ -288,6 +300,32 @@ pub async fn uadp_list_services(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model id is the provider's name for a model, not an identifier of
+    /// ours, and `agent_set_model` must validate it as such.
+    ///
+    /// This pins the reason the command does not use `validate_ident`: that
+    /// alphabet — correct for an agent id or a BCP-47 tag — rejects `~`, and
+    /// `~deepseek/deepseek-flash-latest` is a live OpenRouter id the model
+    /// picker fetches from the catalogue and offers to the user. Picking it
+    /// returned `Err` from this command, the frontend logged it to the console,
+    /// the tick stayed where the user put it, and every answer came from the
+    /// default model instead.
+    #[test]
+    fn a_model_id_is_validated_as_a_model_id_not_as_an_identifier() {
+        let picked = "~deepseek/deepseek-flash-latest";
+        assert_eq!(
+            llm_client::validate_model_id(picked),
+            Ok(picked),
+            "the picker offers this id, so the command that receives it must accept it"
+        );
+        assert!(
+            validate_ident("model", picked).is_err(),
+            "if this ever passes, the two validators have converged and the \
+             dedicated one can go — until then, swapping back to validate_ident \
+             silently un-fixes the DeepSeek bug"
+        );
+    }
 
     #[test]
     fn a_supported_code_is_honoured() {

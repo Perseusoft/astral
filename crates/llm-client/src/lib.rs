@@ -113,6 +113,56 @@ impl Provider {
     }
 }
 
+/// The longest model id this crate will carry to a provider.
+pub const MAX_MODEL_ID_LEN: usize = 128;
+
+/// Accept a model id, or say why it is not one.
+///
+/// Model ids are vendor slugs — `meta-llama/llama-3.3-70b-instruct`,
+/// `gpt-4o-mini`, `claude-3-5-sonnet-20241022`, `qwen/qwen3-32b:free`,
+/// `~deepseek/deepseek-flash-latest`. The value is interpolated into a request
+/// made with the user's own credential, so anything outside that alphabet is
+/// refused rather than reasoned about.
+///
+/// **One alphabet, in one place, because there are two doors a model id comes
+/// through and they disagreed.** The BYOK "Test" probe allowed
+/// `alnum - _ . : /`; the chat model picker's `agent_set_model` allowed the
+/// same set. Neither allowed `~`, which is OpenRouter's namespace for a
+/// floating alias that always points at a vendor's current model of a tier —
+/// `~deepseek/deepseek-flash-latest` resolves to `deepseek/deepseek-v4.1-flash`,
+/// and eighteen catalogue entries are named that way, including every
+/// `*-latest` pointer for Claude, Gemini, GPT, Grok and Kimi. Those are real,
+/// routable ids that the picker fetches from OpenRouter's live `/v1/models` and
+/// shows to the user. Picking one used to be refused at the IPC boundary while
+/// the picker went on showing it ticked, so every turn was answered by the
+/// default model instead and the user was never told.
+///
+/// Returns the trimmed id on success — callers should use the returned slice
+/// rather than their own copy, so the trim is not lost.
+pub fn validate_model_id(raw: &str) -> Result<&str, String> {
+    let model = raw.trim();
+
+    if model.is_empty() {
+        return Err("a model id is required".into());
+    }
+    if model.len() > MAX_MODEL_ID_LEN {
+        return Err("model id is too long".into());
+    }
+    if !model
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/' | '~'))
+    {
+        return Err("model id contains invalid characters".into());
+    }
+    // `/` and `.` are both legitimate in a model id, so the alphabet above
+    // cannot exclude `..` on its own. No provider has ever named a model with
+    // it, and this value is interpolated into a URL-adjacent request body.
+    if model.contains("..") {
+        return Err("model id contains invalid characters".into());
+    }
+    Ok(model)
+}
+
 /// Reusable HTTP client for all LLM providers.
 ///
 /// One instance should be shared for the lifetime of the application so the
@@ -222,6 +272,60 @@ mod tests {
         assert_eq!("anthropic".parse::<Provider>().unwrap(), Provider::Anthropic);
         assert_eq!("nvidia".parse::<Provider>().unwrap(), Provider::Nvidia);
         assert_eq!("ollama".parse::<Provider>().unwrap(), Provider::Ollama);
+    }
+
+    /// Every shape the catalogue actually contains, including the one that was
+    /// refused.
+    ///
+    /// `~deepseek/deepseek-flash-latest` is the id a user picked and never got:
+    /// a live OpenRouter alias for "the current DeepSeek Flash", valid to send
+    /// and routable. The `~` namespace is eighteen entries wide and covers the
+    /// `*-latest` pointers for every major vendor, so refusing it refused the
+    /// most natural thing to pick.
+    #[test]
+    fn a_real_model_id_is_accepted_unchanged() {
+        for id in [
+            "meta-llama/llama-3.3-70b-instruct",
+            "gpt-4o-mini",
+            "claude-3-5-sonnet-20241022",
+            "qwen/qwen3-32b:free",
+            "~deepseek/deepseek-flash-latest",
+            "~anthropic/claude-sonnet-latest",
+            "~google/gemini-flash-latest",
+            "~x-ai/grok-latest",
+            "deepseek/deepseek-v4.1-flash",
+        ] {
+            assert_eq!(validate_model_id(id), Ok(id), "a valid id was refused: {id}");
+        }
+    }
+
+    #[test]
+    fn surrounding_whitespace_is_trimmed_rather_than_sent() {
+        assert_eq!(
+            validate_model_id("  ~deepseek/deepseek-flash-latest \n"),
+            Ok("~deepseek/deepseek-flash-latest")
+        );
+    }
+
+    #[test]
+    fn a_missing_or_unusable_model_id_is_refused() {
+        for id in [
+            "",
+            "   ",
+            // Shapes that are trying to be something other than a model id.
+            "gpt-4o\nX-Admin: true",
+            "gpt-4o?key=leak",
+            "../../etc/passwd",
+            "~/../etc/passwd",
+            "gpt 4o",
+            "gpt-4o;rm -rf /",
+        ] {
+            assert!(
+                validate_model_id(id).is_err(),
+                "should have been refused: {id:?}"
+            );
+        }
+        assert!(validate_model_id(&"a".repeat(MAX_MODEL_ID_LEN + 1)).is_err());
     }
 
     #[test]
