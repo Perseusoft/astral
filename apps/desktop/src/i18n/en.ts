@@ -103,6 +103,10 @@ export default {
   'input.model.tooltip': 'Model: {model} — click to change',
   'input.model.auto': 'Auto',
   'input.model.auto_fallback': 'Auto (fallback)',
+  // A model the backend would not accept. Names the model, says nothing took
+  // effect, and carries the reason verbatim — the user is the only one who can
+  // pick a different one.
+  'input.model.refused': 'Astral could not switch to {model} ({id}) — {reason}. Still using the previous model.',
   'input.model.switch_title': 'Switch to {model}?',
   'input.model.switch_desc': 'Your current conversation stays by default. Choose to keep it or start a clean chat with the new model.',
   'input.model.keep': 'Keep conversation',
@@ -168,6 +172,12 @@ export default {
   'chat.try_asking': 'Try asking',
   'chat.usage.tok': '{count} tok',
   'chat.usage.tokens': '{count} tokens',
+  // Shown next to the model that answered when it is NOT the model the user
+  // picked. Deliberately blunt and deliberately short: it sits in a 9px footer
+  // and its whole job is to stop the reader attributing this answer to their
+  // own choice.
+  'chat.usage.substituted': 'not {model}',
+  'chat.usage.substituted_tip': 'You picked {chosen}, but this turn was answered by {actual}. Web searches and the free tier run on Astral\'s own models — your key and your chosen model are used for every other turn.',
   'chat.usage.services_one': '1 service',
   'chat.usage.services': '{count} services',
   'chat.usage.results_one': '1 result',

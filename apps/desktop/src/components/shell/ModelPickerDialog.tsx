@@ -3,6 +3,7 @@ import { Dynamic, Portal } from 'solid-js/web';
 import { logoForVendor } from '../../lib/provider-logos';
 import { providerBadge } from '../../lib/provider-icon';
 import { labelForProvider } from '../../lib/model-labels';
+import { vendorOf } from '../../lib/model-vendor';
 import { t } from '../../i18n';
 
 export interface PickableModel {
@@ -19,9 +20,6 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-function vendorOf(id: string): string {
-  return (id.split('/')[0] || '').toLowerCase();
-}
 function prettyVendor(v: string): string {
   const map: Record<string, string> = {
     openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', 'meta-llama': 'Meta',

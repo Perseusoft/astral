@@ -16,47 +16,20 @@ fn client() -> &'static LlmClient {
     CLIENT.get_or_init(LlmClient::default)
 }
 
-/// The longest model id this command will pass to a provider.
-const MAX_MODEL_LEN: usize = 128;
-
 /// Tokens the key-test probe is allowed to burn. Enough for a provider to
 /// answer at all, not enough to be worth stealing the call for.
 const PROBE_MAX_TOKENS: u32 = 5;
 
 /// Accept a caller-supplied model id, or refuse it.
 ///
-/// Model ids are vendor slugs — `meta-llama/llama-3.3-70b-instruct`,
-/// `gpt-4o-mini`, `claude-3-5-sonnet-20241022`. Anything outside that alphabet
-/// is not a model id, and this value is interpolated into a request made with
-/// the user's own credential.
+/// The alphabet itself lives in [`llm_client::validate_model_id`], shared with
+/// `agent_set_model` — the other door a model id comes through. They used to
+/// carry a copy each, which is how one of them came to refuse a whole
+/// namespace of real OpenRouter ids that the other would have had to refuse
+/// too.
 fn validated_model(body: &Value) -> Result<String, String> {
-    let model = body
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default();
-
-    if model.is_empty() {
-        return Err("a model id is required".into());
-    }
-    if model.len() > MAX_MODEL_LEN {
-        return Err("model id is too long".into());
-    }
-    if !model
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
-    {
-        return Err("model id contains invalid characters".into());
-    }
-    // `/` and `.` are both legitimate in a model id
-    // (`meta-llama/llama-3.3-70b-instruct`), so the alphabet above cannot
-    // exclude `..` on its own. No provider has ever named a model with it, and
-    // this value is interpolated into a URL-adjacent request body, so it is
-    // refused rather than reasoned about.
-    if model.contains("..") {
-        return Err("model id contains invalid characters".into());
-    }
-    Ok(model.to_owned())
+    let model = body.get("model").and_then(Value::as_str).unwrap_or_default();
+    llm_client::validate_model_id(model).map(str::to_owned)
 }
 
 /// The request body this command will actually send, built here rather than
@@ -122,6 +95,10 @@ mod tests {
             "gpt-4o-mini",
             "claude-3-5-sonnet-20241022",
             "qwen/qwen3-32b:free",
+            // OpenRouter's floating-alias namespace. The "Test" button has to
+            // accept it for the same reason the picker does: it is what the
+            // catalogue calls the model.
+            "~deepseek/deepseek-flash-latest",
         ] {
             assert_eq!(validated_model(&json!({ "model": id })).as_deref(), Ok(id));
         }
@@ -135,7 +112,7 @@ mod tests {
             json!({ "model": "   " }),
             json!({ "model": 7 }),
             json!({ "model": ["gpt-4o"] }),
-            json!({ "model": "a".repeat(MAX_MODEL_LEN + 1) }),
+            json!({ "model": "a".repeat(llm_client::MAX_MODEL_ID_LEN + 1) }),
             // Shapes that are trying to be something other than a model id.
             json!({ "model": "gpt-4o\nX-Admin: true" }),
             json!({ "model": "gpt-4o?key=leak" }),

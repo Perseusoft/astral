@@ -5,11 +5,12 @@ import { CheckIcon } from '../../lib/icons';
 import { Dynamic } from 'solid-js/web';
 import { logoForVendor } from '../../lib/provider-logos';
 import { providerBadge } from '../../lib/provider-icon';
+import { vendorOf } from '../../lib/model-vendor';
 import { t } from '../../i18n';
 
 /** Round brand mark for a model id — real logo when known, else colored initial. */
 const ModelMark: Component<{ id: string }> = (props) => {
-  const vendor = () => (props.id.split('/')[0] || '').toLowerCase();
+  const vendor = () => vendorOf(props.id);
   const logo = () => logoForVendor(vendor());
   const badge = () => providerBadge(props.id);
   return (

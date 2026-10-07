@@ -8,6 +8,7 @@ import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { TALK_MODE_ENABLED } from '../../lib/features';
 import { agentSendText, agentSetModel } from '../../lib/commands';
+import { applyModelSwitch } from '../../lib/model-switch';
 import { searchMode, setMode } from '../../store/search-mode';
 import { demoMode } from '../../store/demoMode';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
@@ -44,17 +45,36 @@ const InputBar: Component = () => {
   const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
   /** When set, a model switch is pending user confirmation about the conversation context. */
   const [pendingModel, setPendingModel] = createSignal<{ id: string } | null>(null);
+  /** A model the backend refused. Shown, never only logged — see model-switch.ts. */
+  const [modelNotice, setModelNotice] = createSignal<string | null>(null);
 
   /** Apply a model switch; when `fresh`, wipe the whole workspace for a clean slate:
-   *  chat messages AND the canvas result panels (which are the visible session). */
-  function applyModelSwitch(id: string, fresh: boolean) {
-    if (fresh) {
-      chatStore.clearMessages();
-      dataStore.clear();
-    }
-    setModelChoice(id);
-    if (isTauri()) agentSetModel(id).catch((e) => console.error('[astral] agentSetModel failed:', e));
-    setPendingModel(null);
+   *  chat messages AND the canvas result panels (which are the visible session).
+   *
+   *  The ordering and the refusal handling live in `lib/model-switch.ts`; this
+   *  only supplies the surfaces. Nothing visible changes until Rust has
+   *  accepted the id. */
+  function switchModel(id: string, fresh: boolean) {
+    setModelNotice(null);
+    void applyModelSwitch(id, fresh, {
+      isTauri,
+      setModel: agentSetModel,
+      commit: setModelChoice,
+      clearSession: () => {
+        chatStore.clearMessages();
+        dataStore.clear();
+      },
+      onRefused: ({ id: refused, reason }) => {
+        console.error('[astral] agentSetModel refused:', refused, reason);
+        setModelNotice(
+          t('input.model.refused', {
+            model: displayModels().find((p) => p.id === refused)?.name ?? refused,
+            id: refused,
+            reason,
+          }),
+        );
+      },
+    }).finally(() => setPendingModel(null));
   }
   const [modePickerOpen, setModePickerOpen] = createSignal(false);
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
@@ -472,6 +492,17 @@ const InputBar: Component = () => {
           services_called: result.data?.filter((d: any) => d.success).map((d: any) => d.serviceId) ?? [],
           model: result.model,
           provider: result.provider,
+          // Same rule as the Tauri path (`mark_model_not_used` in
+          // `agent_runtime/mind.rs`): if the turn was not served by what the
+          // user picked, the status line says which model they picked as well
+          // as which one answered. The gateway 400s on a provider it does not
+          // have — that lands in the `!res.ok` branch above — but a provider in
+          // cooldown is NOT an error there: `callChatCompletion` falls through
+          // to the rest of the chain, answers, and reports the provider that
+          // really served it. That is the silent substitution on this path.
+          ...(choice && result.provider && result.provider !== choice
+            ? { requested_model: choice }
+            : {}),
           response_time_ms: result.response_time_ms,
           search_mode: mode as 'uadp' | 'web',
         } : undefined;
@@ -675,6 +706,58 @@ const InputBar: Component = () => {
             <span style={{ flex: '1' }}>{notice()}</span>
             <button
               onClick={() => setVoiceNotice(null)}
+              title={t('voice.notice.dismiss')}
+              aria-label={t('voice.notice.dismiss')}
+              style={{
+                background: 'none', border: 'none', cursor: 'pointer', padding: '0',
+                color: 'var(--text-muted)', display: 'flex', "flex-shrink": '0',
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
+      </Show>
+
+      {/* Model notice — a model the backend would not accept. Said here rather
+          than logged, because the alternative is a tick next to a model that
+          is not answering and a status line the user has no reason to doubt. */}
+      <Show when={modelNotice()}>
+        {(notice) => (
+          <div
+            role="alert"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              bottom: 'calc(100% + 10px)',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              "max-width": '560px',
+              display: 'flex',
+              "align-items": 'flex-start',
+              gap: '10px',
+              padding: '10px 12px',
+              "border-radius": '10px',
+              background: 'rgba(239,68,68,0.12)',
+              border: '1px solid rgba(239,68,68,0.35)',
+              color: 'var(--text-primary)',
+              "font-size": 'var(--font-caption)',
+              "line-height": '1.45',
+              "backdrop-filter": 'blur(12px)',
+              "z-index": '1003',
+              cursor: 'default',
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444"
+              stroke-width="2" stroke-linecap="round" style={{ "flex-shrink": '0', "margin-top": '1px' }}>
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 8v4M12 16h.01" />
+            </svg>
+            <span style={{ flex: '1' }}>{notice()}</span>
+            <button
+              onClick={() => setModelNotice(null)}
               title={t('voice.notice.dismiss')}
               aria-label={t('voice.notice.dismiss')}
               style={{
@@ -942,7 +1025,7 @@ const InputBar: Component = () => {
               if (id !== modelChoice() && chatStore.messages.length > 0) {
                 setPendingModel({ id });
               } else {
-                applyModelSwitch(id, false);
+                switchModel(id, false);
               }
             }}
           />
@@ -986,7 +1069,7 @@ const InputBar: Component = () => {
                       </div>
                       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
                         <button
-                          onClick={() => applyModelSwitch(pm().id, false)}
+                          onClick={() => switchModel(pm().id, false)}
                           title={t('input.model.keep_tip')}
                           style={{
                             display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',
@@ -1010,7 +1093,7 @@ const InputBar: Component = () => {
                           </span>
                         </button>
                         <button
-                          onClick={() => applyModelSwitch(pm().id, true)}
+                          onClick={() => switchModel(pm().id, true)}
                           title={t('input.model.fresh_tip')}
                           style={{
                             display: 'flex', 'align-items': 'center', gap: '10px', 'text-align': 'left',

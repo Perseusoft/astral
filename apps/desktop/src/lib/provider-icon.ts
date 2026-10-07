@@ -1,3 +1,5 @@
+import { vendorOf } from './model-vendor';
+
 /**
  * Small colored letter badge for an OpenRouter model id (e.g. "openai/gpt-4o-mini"),
  * used in the compact model picker pill instead of the full model name.
@@ -32,7 +34,7 @@ function hashColor(seed: string): string {
 }
 
 export function providerBadge(modelId: string): ProviderBadge {
-  const vendor = modelId.split('/')[0]?.toLowerCase() ?? '';
+  const vendor = vendorOf(modelId);
   if (KNOWN[vendor]) return KNOWN[vendor];
   return { letter: vendor.charAt(0).toUpperCase() || '?', color: hashColor(vendor || '?') };
 }
