@@ -23,6 +23,18 @@ object AstralDimens {
     /** Inside a panel, between its border and its content. */
     val panelPadding = 14.dp
 
+    /**
+     * `--shadow-panel` from `index.css`, as elevation.
+     *
+     * The CSS is `0 8px 32px rgba(0,0,0,0.12)` light and `0.5` alpha dark; 8dp
+     * is its y-offset and the value Compose's elevation curve puts closest to
+     * that spread. It is not decoration: it and the border are the only things
+     * separating a light-theme panel from the canvas, because in light mode
+     * `panelBg` composites to exactly `bg` (see Color.kt). Without it a panel
+     * in light mode is an outline with nothing behind it.
+     */
+    val panelElevation = 8.dp
+
     val panelCorner = 14.dp
     val controlCorner = 10.dp
 

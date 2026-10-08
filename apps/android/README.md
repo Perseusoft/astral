@@ -195,6 +195,16 @@ Dos roles que no son intercambiables:
 
 Ningún valor único cumple ambos suelos. Por eso hay dos tokens.
 
+Un token no se puede portar: `--panel-blur`
+(`blur(24px) saturate(140%)`). Compose no tiene un backdrop filter equivalente
+aquí, y es lo que *paga* la translucidez de `--panel-bg`. Portar el alfa sin el
+blur no da cristal, da sangrado: con tres paneles apilados en un móvil de 360dp
+las tres cabeceras se leían unas a través de otras. Así que en Android
+`panelBg` es opaco —el mismo rgb del CSS, sin el alfa que el blur compraba— y
+`--shadow-panel` sí está portado (`AstralDimens.panelElevation`), porque en
+tema claro el borde y la sombra son lo *único* que separa un panel del lienzo:
+`rgba(245,245,247,0.94)` sobre `--bg` compone exactamente `#f5f5f7`.
+
 Sigue al sistema (`isSystemInDarkTheme()`), y `AstralTheme` lo toma como
 parámetro para que el toggle propio de Astral se enchufe sin tocar nada más.
 Material You / color dinámico está deliberadamente **desactivado**: repintaría

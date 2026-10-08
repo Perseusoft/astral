@@ -62,9 +62,13 @@ val AstralDarkColors = AstralColors(
     bg = Color(0xFF0A0A14),
     surface1 = Color.White.copy(alpha = 0.04f),
     surface2 = Color.White.copy(alpha = 0.07f),
-    // The CSS calls this out: surface1 at 4% white bleeds when panels overlap,
-    // so a panel gets its own effectively-opaque dark glass.
-    panelBg = Color(0xEB0E0A18),
+    // Opaque, where the CSS is 92%. The desktop buys that translucency with
+    // `--panel-blur: blur(24px) saturate(140%)`, a backdrop filter Compose has
+    // no equivalent for here; ported without it, the alpha is not glass, it is
+    // just bleed. Running the stacked fallback on a 360dp phone showed three
+    // panel headers reading through one another. The colour is the CSS's own
+    // rgb base, so nothing was re-picked — only the alpha the blur paid for.
+    panelBg = Color(0xFF0E0A18),
     borderSubtle = Color.White.copy(alpha = 0.06f),
     borderDefault = Color.White.copy(alpha = 0.10f),
     textPrimary = Color.White,
@@ -93,7 +97,11 @@ val AstralLightColors = AstralColors(
     bg = Color(0xFFF5F5F7),
     surface1 = Color.Black.copy(alpha = 0.03f),
     surface2 = Color.Black.copy(alpha = 0.06f),
-    panelBg = Color(0xF0F5F5F7),
+    // rgba(245,245,247,0.94) over --bg (#f5f5f7) composites to exactly
+    // #f5f5f7, so the desktop's light panel really is the canvas colour and is
+    // separated from it by border, blur and shadow alone. Here the blur is
+    // gone, which is why `--shadow-panel` is ported too (AstralDimens.panelElevation).
+    panelBg = Color(0xFFF5F5F7),
     borderSubtle = Color.Black.copy(alpha = 0.06f),
     borderDefault = Color.Black.copy(alpha = 0.12f),
     textPrimary = Color.Black.copy(alpha = 0.87f),

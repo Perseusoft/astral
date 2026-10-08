@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +60,7 @@ fun UadpPanel(
     val colors = AstralTheme.colors
     Column(
         modifier = modifier
+            .shadow(AstralDimens.panelElevation, RoundedCornerShape(AstralDimens.panelCorner))
             .clip(RoundedCornerShape(AstralDimens.panelCorner))
             .background(colors.panelBg)
             .border(1.dp, colors.borderDefault, RoundedCornerShape(AstralDimens.panelCorner)),
@@ -204,6 +206,7 @@ fun EmptyPane(modifier: Modifier = Modifier, hint: String) {
     val colors = AstralTheme.colors
     Box(
         modifier = modifier
+            .shadow(AstralDimens.panelElevation, RoundedCornerShape(AstralDimens.panelCorner))
             .clip(RoundedCornerShape(AstralDimens.panelCorner))
             .border(1.dp, colors.borderSubtle, RoundedCornerShape(AstralDimens.panelCorner))
             .padding(AstralDimens.panelPadding),
