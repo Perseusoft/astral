@@ -1,0 +1,7 @@
+module astral_coreFFI {
+    header "astral_coreFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}

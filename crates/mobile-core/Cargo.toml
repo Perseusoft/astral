@@ -1,0 +1,47 @@
+[package]
+name = "astral-mobile-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Astral's shared core for the native iOS and Android apps — UADP, prism and the responsive layout contract, behind generated Swift and Kotlin bindings"
+
+[lib]
+# Swift imports `AstralCore`; Android loads `libastral_core.so`. One name, so
+# neither platform has to remember a different one.
+name = "astral_core"
+# `lib` so the workspace can test it as ordinary Rust, `staticlib` for the iOS
+# XCFramework, `cdylib` for the Android `.so`.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+# The binding generator. Off by default so `clap` never enters an iOS or
+# Android build — the generator runs on the developer's machine, not the phone.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.32"
+prism = { path = "../prism" }
+# Protocol only. `default-features = false` drops reqwest and with it the whole
+# TLS stack: on this side of the app the platform's own HTTP client carries the
+# bytes. See `transport`.
+uadp-client = { path = "../uadp-client", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url = "2"
+# Async foreign traits: UniFFI needs the trait object-safe across an await,
+# which `async-trait` is the standard way to get on stable Rust.
+async-trait = "0.1"
+
+[dev-dependencies]
+# A two-line executor so the async paths can be driven in a unit test. Not a
+# runtime: this crate ships none, deliberately (see `lib.rs`).
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
