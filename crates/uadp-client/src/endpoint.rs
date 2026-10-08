@@ -31,7 +31,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
-pub use reqwest::Url;
+// The same type `reqwest::Url` re-exports, named at its source. An origin
+// check is protocol, not transport: it has to hold on a platform whose HTTP
+// client is URLSession or OkHttp just as it holds on reqwest.
+pub use url::Url;
 
 /// Longest endpoint path accepted, matching `NAVIGATION_FLOOR.href_chars_max`
 /// in `packages/uadp-core`.

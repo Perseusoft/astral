@@ -7,8 +7,6 @@ use crate::endpoint::{self, EndpointError, EndpointPath, Url};
 use crate::language::{LangTag, CONTENT_LANGUAGES_MAX};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::sync::RwLock;
 
 /// Errors that can occur during manifest operations.
 #[derive(Debug, thiserror::Error)]
@@ -196,75 +194,111 @@ impl Manifest {
     }
 }
 
-/// Cache for fetched manifests, keyed by service domain.
-pub struct ManifestCache {
-    cache: Arc<RwLock<HashMap<String, Manifest>>>,
-    http: reqwest::Client,
-}
+/// The reqwest-backed manifest cache.
+///
+/// Behind `http`: it is the only part of this module that performs I/O, and a
+/// caller that brings its own transport (`crates/mobile-core`) still needs
+/// every type above it.
+#[cfg(feature = "http")]
+mod cache {
+    use super::{Manifest, ManifestError};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
 
-impl ManifestCache {
-    /// Create a new empty manifest cache.
-    pub fn new() -> Self {
-        Self {
-            cache: Arc::new(RwLock::new(HashMap::new())),
-            http: reqwest::Client::new(),
-        }
+    /// Cache for fetched manifests, keyed by service domain.
+    pub struct ManifestCache {
+        cache: Arc<RwLock<HashMap<String, Manifest>>>,
+        http: reqwest::Client,
     }
 
-    /// Build the request for a manifest.
-    ///
-    /// Deliberately carries **no** `Accept-Language`: the manifest is a
-    /// contract, not content (§19.4). Negotiating it would mean two copies of
-    /// one contract — able to disagree about an endpoint or a safety rule — and
-    /// would force a client that needs the agent's English map *and* the user's
-    /// translated labels to fetch it twice. The translated user-facing strings
-    /// travel inside the same document, in the `i18n` overlay.
-    fn manifest_request(&self, url: &str) -> reqwest::RequestBuilder {
-        self.http.get(url)
-    }
-
-    /// Get a manifest from cache, or fetch it from the service's well-known URL.
-    pub async fn get_or_fetch(&self, service_domain: &str) -> Result<Manifest, ManifestError> {
-        // Check cache first
-        {
-            let cache = self.cache.read().await;
-            if let Some(manifest) = cache.get(service_domain) {
-                return Ok(manifest.clone());
+    impl ManifestCache {
+        /// Create a new empty manifest cache.
+        pub fn new() -> Self {
+            Self {
+                cache: Arc::new(RwLock::new(HashMap::new())),
+                http: reqwest::Client::new(),
             }
         }
 
-        // Fetch from well-known URL
-        let url = format!("https://{}/.well-known/uadp.json", service_domain);
-        let manifest = self
-            .manifest_request(&url)
-            .send()
-            .await
-            .map_err(|e| ManifestError::Fetch(e.to_string()))?
-            .json::<Manifest>()
-            .await
-            .map_err(|e| ManifestError::Parse(e.to_string()))?;
-
-        // Store in cache
-        {
-            let mut cache = self.cache.write().await;
-            cache.insert(service_domain.to_string(), manifest.clone());
+        /// Build the request for a manifest.
+        ///
+        /// Deliberately carries **no** `Accept-Language`: the manifest is a
+        /// contract, not content (§19.4). Negotiating it would mean two copies of
+        /// one contract — able to disagree about an endpoint or a safety rule — and
+        /// would force a client that needs the agent's English map *and* the user's
+        /// translated labels to fetch it twice. The translated user-facing strings
+        /// travel inside the same document, in the `i18n` overlay.
+        fn manifest_request(&self, url: &str) -> reqwest::RequestBuilder {
+            self.http.get(url)
         }
 
-        Ok(manifest)
+        /// Get a manifest from cache, or fetch it from the service's well-known URL.
+        pub async fn get_or_fetch(&self, service_domain: &str) -> Result<Manifest, ManifestError> {
+            // Check cache first
+            {
+                let cache = self.cache.read().await;
+                if let Some(manifest) = cache.get(service_domain) {
+                    return Ok(manifest.clone());
+                }
+            }
+
+            // Fetch from well-known URL
+            let url = format!("https://{}/.well-known/uadp.json", service_domain);
+            let manifest = self
+                .manifest_request(&url)
+                .send()
+                .await
+                .map_err(|e| ManifestError::Fetch(e.to_string()))?
+                .json::<Manifest>()
+                .await
+                .map_err(|e| ManifestError::Parse(e.to_string()))?;
+
+            // Store in cache
+            {
+                let mut cache = self.cache.write().await;
+                cache.insert(service_domain.to_string(), manifest.clone());
+            }
+
+            Ok(manifest)
+        }
+
+        /// Insert a manifest directly into the cache (useful for testing).
+        pub async fn insert(&self, domain: &str, manifest: Manifest) {
+            let mut cache = self.cache.write().await;
+            cache.insert(domain.to_string(), manifest);
+        }
     }
 
-    /// Insert a manifest directly into the cache (useful for testing).
-    pub async fn insert(&self, domain: &str, manifest: Manifest) {
-        let mut cache = self.cache.write().await;
-        cache.insert(domain.to_string(), manifest);
+    impl Default for ManifestCache {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::ManifestCache;
+
+        /// The manifest is a contract, not content (§19.4) — it is never
+        /// negotiated.
+        #[test]
+        fn the_manifest_request_carries_no_accept_language() {
+            let cache = ManifestCache::new();
+            let request = cache
+                .manifest_request("https://test.example.com/.well-known/uadp.json")
+                .build()
+                .expect("request builds");
+            assert!(request
+                .headers()
+                .get(reqwest::header::ACCEPT_LANGUAGE)
+                .is_none());
+        }
     }
 }
 
-impl Default for ManifestCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[cfg(feature = "http")]
+pub use cache::ManifestCache;
 
 #[cfg(test)]
 mod tests {
@@ -431,17 +465,4 @@ mod tests {
         assert!(manifest.default_language().is_none());
     }
 
-    /// The manifest is a contract, not content (§19.4) — it is never negotiated.
-    #[test]
-    fn the_manifest_request_carries_no_accept_language() {
-        let cache = ManifestCache::new();
-        let request = cache
-            .manifest_request("https://test.example.com/.well-known/uadp.json")
-            .build()
-            .expect("request builds");
-        assert!(request
-            .headers()
-            .get(reqwest::header::ACCEPT_LANGUAGE)
-            .is_none());
-    }
 }

@@ -1,0 +1,4 @@
+# Compiled artefacts. The *generated source* next to them is committed on
+# purpose — see ../README.md — but a 34 MB static library is not.
+android/jniLibs/
+ios/

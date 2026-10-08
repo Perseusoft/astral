@@ -8,10 +8,28 @@ homepage.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[features]
+default = ["http"]
+# The reqwest-backed transport: `UadpClient`, `ScrapingAdapter`, `ManifestCache`.
+#
+# Split out so the protocol can be used without a transport. `crates/mobile-core`
+# ships no TLS stack of its own — on Android that would mean OpenSSL or aws-lc
+# cross-compiled against the NDK, and on both platforms it would mean ignoring
+# the system trust store, the proxy settings and (on Android) the Network
+# Security Config that the OS HTTP client already honours. The platform carries
+# the bytes; this crate stays the single definition of the *contract*:
+# `Manifest`, `EndpointPath`, origin resolution and language negotiation are all
+# in the default-off-safe half, so there is exactly one implementation of them
+# whichever side does the I/O.
+http = ["dep:reqwest", "dep:tokio", "dep:scraper"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
 thiserror.workspace = true
-reqwest.workspace = true
-scraper = "0.20"
+# The URL type `reqwest::Url` is a re-export of. Named directly so `endpoint`
+# can hand out a parsed URL without pulling an HTTP client in behind it.
+url = "2"
+tokio = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+scraper = { version = "0.20", optional = true }

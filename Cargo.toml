@@ -8,6 +8,7 @@ members = [
     "crates/agent-runtime",
     "crates/llm-client",
     "crates/prism",
+    "crates/mobile-core",
 ]
 
 [workspace.package]
