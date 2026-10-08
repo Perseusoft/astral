@@ -97,8 +97,8 @@ object LayoutPlanner {
      * eaten the feature.
      *
      * Hence the rule: **navigation never costs a column.** A drawer is used
-     * only where it is free, which works out to roughly 1370dp and up — a
-     * tablet in landscape or a desktop-mode window. Nobody chose 1370; it is
+     * only where it is free, which works out to exactly 1372dp and up — a
+     * tablet in landscape or a desktop-mode window. Nobody chose 1372; it is
      * what `3 * 360 + 2 * 16 + 240 + 2 * EDGE` comes to, and it will move on its
      * own if [PanelLayout.MIN_COLUMN_WIDTH] ever does.
      *

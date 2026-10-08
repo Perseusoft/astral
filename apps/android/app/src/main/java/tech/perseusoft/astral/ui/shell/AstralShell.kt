@@ -2,6 +2,8 @@ package tech.perseusoft.astral.ui.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -302,6 +306,15 @@ private fun Composer(
             textStyle = MaterialTheme.typography.bodyLarge,
             shape = RoundedCornerShape(AstralDimens.controlCorner),
             singleLine = true,
+            // Without these the on-screen keyboard shows a newline key that a
+            // single-line field swallows, and the prompt can only be sent by
+            // reaching for the arrow. Running the app is how this was found:
+            // typing a prompt and pressing enter did nothing at all.
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = ImeAction.Send,
+            ),
+            keyboardActions = KeyboardActions(onSend = { onSubmit() }),
         )
         if (isBusy) {
             // Occupies the button's exact footprint so the composer does not
