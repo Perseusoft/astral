@@ -1,0 +1,74 @@
+# The Xcode project, as a manifest.
+#
+# `Astral.xcodeproj` is generated from this file and is NOT committed — see
+# README.md for the reasoning. Regenerate with `make project`.
+#
+# Deliberately small: the app target holds the entry point, the Info.plist and
+# the signing settings, and everything else comes from the local Swift package
+# in this same directory.
+name: Astral
+options:
+  bundleIdPrefix: tech.perseusoft.astral
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Strict concurrency, because the core is an actor and the boundary to Rust
+    # will be crossed from several tasks at once.
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  Astral:
+    path: .
+
+targets:
+  Astral:
+    type: application
+    platform: iOS
+    # iPhone and iPad from one target. Dropping iPad here is the other way to
+    # lose Slide Over, Split View and Stage Manager.
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: App/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: tech.perseusoft.astral
+        PRODUCT_NAME: Astral
+        CODE_SIGN_STYLE: Automatic
+        # Dark and light both follow the system. There is deliberately no
+        # UIUserInterfaceStyle pin here: the in-app override lives in
+        # AstralAppearance and defaults to .system.
+    sources:
+      - path: App
+    dependencies:
+      - package: Astral
+        product: AstralAppShell
+      - package: Astral
+        product: AstralCore
+
+  AstralTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Astral
+      - package: Astral
+        product: AstralLayout
+
+schemes:
+  Astral:
+    build:
+      targets:
+        Astral: all
+        AstralTests: [test]
+    test:
+      targets:
+        - AstralTests
+      gatherCoverageData: true
