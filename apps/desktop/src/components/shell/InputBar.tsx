@@ -32,6 +32,7 @@ interface GatewayProvider {
 }
 
 import { selectionStore, setActionBarHidden } from '../../store/selection';
+import { createTextDropTarget } from '../../lib/text-drag';
 import { runAgentAction } from '../../lib/agent-action';
 import { declaredHintsFrom } from '../../lib/declared-hints';
 import { serviceMapFrom } from '../../lib/service-map';
@@ -636,13 +637,27 @@ const InputBar: Component = () => {
     }
   }
 
-  const isActive = () => focused() || hovered() || processing();
+  /** Dragged text can be dropped on the bar as well as on the chat sidebar. */
+  const [dropOver, setDropOver] = createSignal(false);
+  const inputDrop = createTextDropTarget(setDropOver);
+
+  const isActive = () => focused() || hovered() || processing() || dropOver();
   const hasText = () => value().trim().length > 0;
 
   return (
     <div
       class="astral-input-row"
       onClick={() => inputRef?.focus()}
+      /* The second drop target for dragged text. The chat sidebar is the obvious
+         one, but it can be closed (`chatMode` 'hidden' / 'bubble') and the input
+         bar never is — and the bar is where the attachment chip appears, so
+         dropping on the thing that will show the result is the shorter gesture.
+         Both land in the same place: `selectionStore`, as context for the next
+         question. See `lib/text-drag.ts`. */
+      onDragEnter={inputDrop.onDragEnter}
+      onDragOver={inputDrop.onDragOver}
+      onDragLeave={inputDrop.onDragLeave}
+      onDrop={inputDrop.onDrop}
       style={{
         "flex-shrink": '0',
         display: 'flex',
@@ -666,6 +681,38 @@ const InputBar: Component = () => {
         transition: 'all 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
         filter: isActive() ? 'blur(20px)' : 'blur(15px)',
       }} />
+
+      {/* Dragging text over the bar. One line, above the pill, in the same place
+          the voice notice uses — and it names the outcome ("ask about this")
+          rather than the mechanism, because the mechanism is not the part the
+          user is deciding about mid-drag. */}
+      <Show when={dropOver()}>
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            bottom: 'calc(100% + 10px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'flex',
+            "align-items": 'center',
+            gap: '6px',
+            padding: '6px 12px',
+            background: 'rgba(14,10,24,0.92)',
+            border: '1px solid rgba(255,122,61,0.45)',
+            "border-radius": '999px',
+            "backdrop-filter": 'blur(10px)',
+            "pointer-events": 'none',
+            "white-space": 'nowrap',
+            animation: 'actionbar-in 140ms ease',
+          }}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="2" stroke-linecap="round">
+            <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />
+          </svg>
+          <span style={{ "font-size": '11px', "font-weight": '600', color: '#FF7A3D' }}>{t('chat.drop.title')}</span>
+        </div>
+      </Show>
 
       {/* Voice notice — talk mode must never fail silently. Anything that
           prevents the loop from running (no speech API, denied mic, dead

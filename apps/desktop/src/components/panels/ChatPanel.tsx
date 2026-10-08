@@ -13,6 +13,7 @@ import { formatNumber } from '../../lib/format-locale';
 import { agentErrorTone, parseAgentError, turnReachedTransport } from '../../lib/agent-error';
 import { InfoIcon } from '../../lib/icons';
 import { readUsagePayload } from '../../lib/usage-payload';
+import { createTextDropTarget } from '../../lib/text-drag';
 
 interface Props {
   mode: 'sidebar' | 'bubble';
@@ -520,8 +521,19 @@ const ChatPanel: Component<Props> = (props) => {
     setTimeout(() => setRenderedCount(len), 10);
   });
 
+  /* Text dragged out of a panel lands here. What that does and why it is not
+     "paste it into the input" is argued in `lib/text-drag.ts`; in one line, the
+     text becomes context for the next question rather than the question itself. */
+  const [dropOver, setDropOver] = createSignal(false);
+  const drop = createTextDropTarget(setDropOver);
+
   return (
-    <div class="astral-chat-panel" data-tour="chat" style={{
+    <div class="astral-chat-panel" data-tour="chat"
+      onDragEnter={drop.onDragEnter}
+      onDragOver={drop.onDragOver}
+      onDragLeave={drop.onDragLeave}
+      onDrop={drop.onDrop}
+      style={{
       width: `${chatWidth()}px`,
       "flex-shrink": '0',
       display: 'flex',
@@ -536,6 +548,40 @@ const ChatPanel: Component<Props> = (props) => {
       "z-index": '1000',
       animation: 'chat-slide-in 300ms cubic-bezier(0.22, 1, 0.36, 1)',
     }}>
+      {/* Dragging text over the chat. Says what the drop will do, not just that a
+          drop is possible — "attached as context" is a different promise from
+          "pasted", and the user has to be able to tell which one they are about
+          to get before they let go. */}
+      <Show when={dropOver()}>
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: '0',
+            "z-index": '50',
+            display: 'flex',
+            "align-items": 'center',
+            "justify-content": 'center',
+            padding: '20px',
+            background: 'rgba(14,10,24,0.72)',
+            border: '2px dashed rgba(255,122,61,0.7)',
+            "backdrop-filter": 'blur(4px)',
+            "pointer-events": 'none',
+            animation: 'actionbar-in 140ms ease',
+          }}
+        >
+          <div style={{ display: 'flex', "flex-direction": 'column', "align-items": 'center', gap: '8px', "text-align": 'center' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FF7A3D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8" />
+            </svg>
+            <span style={{ "font-size": '12px', "font-weight": '600', color: '#FF7A3D' }}>{t('chat.drop.title')}</span>
+            <span style={{ "font-size": '10.5px', color: 'var(--text-secondary)', "max-width": '190px', "line-height": '1.5' }}>
+              {t('chat.drop.hint')}
+            </span>
+          </div>
+        </div>
+      </Show>
+
       {/* Resize handle — drag the left edge to widen the sidebar (desktop only) */}
       <div
         class={`astral-chat-resize-handle ${isResizing() ? 'dragging' : ''}`}

@@ -14,6 +14,9 @@ import { createDeferredVisibility } from '../../lib/deferred-visibility';
 import { parseAgentError } from '../../lib/agent-error';
 import { isTauri } from '../../lib/platform';
 import { TALK_MODE_ENABLED } from '../../lib/features';
+import { snapPreview } from '../../store/arrangement';
+import { undoLayout } from '../../lib/arrange-actions';
+import { installTextDragSource } from '../../lib/text-drag';
 
 const Canvas: Component = () => {
   const visiblePanels = () => dataStore.panels.filter(p => !p.hidden);
@@ -106,6 +109,37 @@ const Canvas: Component = () => {
   // The fix is still worth having regardless of that gate: any `agent:error`
   // that arrives *after* `agent:searching` — a fetch that broke mid-flight —
   // does arm the gate, and that card now shows what broke instead of a shrug.
+  /* ── Arrangement: the two things that belong to the canvas, not to a panel ──
+     The snap preview is drawn here because the panel being dragged must not draw
+     it: a panel's box is `overflow: hidden`, and the preview is a region of the
+     *canvas* that happens to be where that panel is going.
+
+     Undo is here because it is a canvas-level operation — an arrangement moved
+     several panels and "put it back" is about all of them. It is one level and
+     covers only arrange/snap; the reasoning for that boundary is in
+     `store/arrangement.ts`.
+
+     The guard on the event target is not optional. Cmd-Z inside the chat input
+     is the user asking to undo their typing, and stealing it to rearrange the
+     canvas would be the single most annoying thing in this changeset. */
+  onMount(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      if (e.key.toLowerCase() !== 'z') return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, [contenteditable="true"]')) return;
+      if (undoLayout()) e.preventDefault();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    // Annotates the WebView's own text drags with their source panel — see
+    // `lib/text-drag.ts` for why this is a document listener and not a prop.
+    const detachDragSource = installTextDragSource();
+    onCleanup(() => {
+      document.removeEventListener('keydown', onKeyDown);
+      detachDragSource();
+    });
+  });
+
   onMount(() => {
     if (!isTauri()) return;
     const unlisteners: UnlistenFn[] = [];
@@ -122,6 +156,32 @@ const Canvas: Component = () => {
       height: '100%',
       overflow: 'hidden',
     }}>
+      {/* Snap preview — the region a dragged panel is proposing to fill.
+          Below every panel and above the canvas, and pointer-transparent, so the
+          drag it belongs to is unaffected by it. It shows the exact rectangle the
+          panel will take, computed by the same `snapRect` that will place it, so
+          what is previewed is what lands. */}
+      <Show when={snapPreview()}>
+        {(preview) => (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: `${preview().rect.x}px`,
+              top: `${preview().rect.y}px`,
+              width: `${preview().rect.width}px`,
+              height: `${preview().rect.height}px`,
+              "border-radius": '10px',
+              border: '2px dashed rgba(255,122,61,0.75)',
+              background: 'rgba(255,122,61,0.10)',
+              "box-shadow": 'inset 0 0 40px rgba(255,122,61,0.08)',
+              "pointer-events": 'none',
+              "z-index": '1',
+              transition: 'left 120ms ease, top 120ms ease, width 120ms ease, height 120ms ease',
+            }}
+          />
+        )}
+      </Show>
       <Show when={hasPanels()} fallback={demoMode() ? <EmptyCanvas /> : <EmptyCanvasNonDemo />}>
         <For each={visiblePanels()}>
           {(panel) => <FloatingPanel panel={panel} />}

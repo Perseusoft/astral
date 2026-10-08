@@ -534,6 +534,40 @@ export default {
   'panel.clear_filter': 'Borrar el texto del filtro',
   'panel.ask_astral_tip': 'Haz una búsqueda nueva en vez de filtrar',
 
+  // ── Organizar el lienzo (el menú del botón verde del panel) ───────────
+  // Mismo vocabulario que macOS en español, porque es donde el usuario lo
+  // aprendió. Los items de «Rellenar y organizar» dividen todo el lienzo; los de
+  // «Mover y redimensionar» solo mueven el panel desde el que se abrió el menú.
+  'arrange.menu': 'Organizar',
+  'arrange.menu_tip': 'Divide el lienzo, o manda este panel a un lado',
+  'arrange.group.move': 'Mover y redimensionar',
+  'arrange.group.fill': 'Rellenar y organizar',
+  'arrange.group.undo': 'Último cambio',
+  'arrange.undo': 'Deshacer organización',
+  'arrange.unavailable': 'No hay espacio suficiente a este tamaño de ventana',
+  'arrange.target.left': 'Mitad izquierda',
+  'arrange.target.right': 'Mitad derecha',
+  'arrange.target.top': 'Mitad superior',
+  'arrange.target.bottom': 'Mitad inferior',
+  'arrange.target.top_left': 'Arriba a la izquierda',
+  'arrange.target.top_right': 'Arriba a la derecha',
+  'arrange.target.bottom_left': 'Abajo a la izquierda',
+  'arrange.target.bottom_right': 'Abajo a la derecha',
+  'arrange.target.fill': 'Rellenar el lienzo',
+  'arrange.target.left_third': 'Tercio izquierdo',
+  'arrange.target.centre_third': 'Tercio central',
+  'arrange.target.right_third': 'Tercio derecho',
+  'arrange.layout.fill': 'Un panel',
+  'arrange.layout.two_up': 'Dos en paralelo',
+  'arrange.layout.stacked_two': 'Dos apilados',
+  'arrange.layout.three_up': 'Tres en paralelo',
+  'arrange.layout.focus_left': 'Uno grande, dos pequeños',
+  'arrange.layout.quadrants': 'Cuatro cuartos',
+
+  // ── Arrastrar texto al chat ───────────────────────────────────────────
+  'chat.drop.title': 'Pregúntale a Astral sobre esto',
+  'chat.drop.hint': 'El texto que sueltes queda como contexto — luego escribe tu pregunta',
+
   // ── Panel web restaurado de una sesión anterior ───────────────────────
   // El iframe que los dibujaba ya no existe y nada crea uno nuevo, así que
   // estas cuatro líneas son para un panel guardado por una versión anterior.

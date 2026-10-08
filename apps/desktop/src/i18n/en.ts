@@ -556,6 +556,40 @@ export default {
   'panel.clear_filter': 'Clear the filter text',
   'panel.ask_astral_tip': 'Run a fresh search instead of filtering',
 
+  // ── Arranging the canvas (the panel's green-button menu) ──────────────
+  // Deliberately the same vocabulary macOS uses, because that is where users
+  // learned it. "Fill & Arrange" items divide the whole canvas; "Move & Resize"
+  // items move only the panel the menu was opened on.
+  'arrange.menu': 'Arrange',
+  'arrange.menu_tip': 'Divide the canvas, or send this panel to one side',
+  'arrange.group.move': 'Move & Resize',
+  'arrange.group.fill': 'Fill & Arrange',
+  'arrange.group.undo': 'Last change',
+  'arrange.undo': 'Undo arrangement',
+  'arrange.unavailable': 'Not enough room at this window size',
+  'arrange.target.left': 'Left Half',
+  'arrange.target.right': 'Right Half',
+  'arrange.target.top': 'Top Half',
+  'arrange.target.bottom': 'Bottom Half',
+  'arrange.target.top_left': 'Top Left',
+  'arrange.target.top_right': 'Top Right',
+  'arrange.target.bottom_left': 'Bottom Left',
+  'arrange.target.bottom_right': 'Bottom Right',
+  'arrange.target.fill': 'Fill Canvas',
+  'arrange.target.left_third': 'Left Third',
+  'arrange.target.centre_third': 'Centre Third',
+  'arrange.target.right_third': 'Right Third',
+  'arrange.layout.fill': 'One Panel',
+  'arrange.layout.two_up': 'Two Side by Side',
+  'arrange.layout.stacked_two': 'Two Stacked',
+  'arrange.layout.three_up': 'Three Side by Side',
+  'arrange.layout.focus_left': 'One Large, Two Small',
+  'arrange.layout.quadrants': 'Four Quarters',
+
+  // ── Dragging text into the chat ───────────────────────────────────────
+  'chat.drop.title': 'Ask Astral about this',
+  'chat.drop.hint': 'Dropped text is kept as context — then type your question',
+
   // ── A web panel restored from an older session ────────────────────────
   // The iframe that drew these is gone and nothing creates one any more, so
   // these four lines exist for a panel a previous build saved. An empty frame
