@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window background, from the `bg` token in `:root` in apps/desktop/src/index.css. -->
+    <color name="astral_bg">#0A0A14</color>
+    <color name="astral_accent">#FF7A3D</color>
+</resources>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Declared so the launcher and the Play large-screen checks know this app
+         is not a phone app being tolerated on a tablet. Without it some OEMs
+         letterbox the window, and a letterboxed window is a window whose
+         measurement is a lie. -->
+    <application
+        android:name=".AstralApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Astral">
+
+        <!-- Opts into the full range of window sizes on OEMs that otherwise
+             restrict apps to a phone-shaped window. -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_USER_ASPECT_RATIO_OVERRIDE"
+            android:value="false" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:resizeableActivity="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Astral"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection|fontScale">
+            <!-- configChanges is the half of fold-survival that stops the
+                 activity being destroyed in the first place. Unfolding a device
+                 changes screenSize, smallestScreenSize and screenLayout; a
+                 desktop-mode dock changes density; rotating changes
+                 orientation. Listing them all means Compose remeasures and the
+                 user keeps their scroll position, their half-typed prompt and
+                 their panels.
+
+                 It is NOT the whole answer, and treating it as such is the
+                 common mistake: a locale change, a dark-mode switch or process
+                 death still recreates the activity. The other half is
+                 AstralViewModel, which outlives the activity instance. Both,
+                 always. See AstralViewModel's KDoc. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
