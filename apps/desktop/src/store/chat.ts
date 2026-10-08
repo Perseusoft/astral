@@ -10,15 +10,35 @@ export interface TokenUsage {
    * The model the user picked, present only when it is NOT the one that
    * answered — set by Rust (`mark_model_not_used` in `agent_runtime/mind.rs`).
    *
-   * Web turns run on Astral's own tier, which uses its own chain and cannot be
-   * sent a BYOK model id; so does a turn whose BYOK key could not be read.
-   * Both answer with a model the user did not choose, and both must say so:
-   * reading "Llama" where you picked DeepSeek is indistinguishable from
+   * What reaches here now is narrower than it was, because the cause is. A web
+   * turn on a stored BYOK key runs on the model the user picked, on this
+   * device; what is left is the operator-funded free tier — a user with no key,
+   * or a key that could not be read — which answers from its own chain and must
+   * say so. Reading "Llama" where you picked DeepSeek is indistinguishable from
    * reading a label you do not recognise, and the user ends up forming an
    * opinion of DeepSeek from Llama's answers.
    */
   requested_model?: string;
-  /** Public-aliased provider id from the gateway (e.g. "gemini", "turbo"). */
+  /**
+   * Why BYOK was bypassed on a turn the user expected it on.
+   *
+   * One value today, `"keychain_unavailable"` — the key could not be read from
+   * this machine. Distinct from having no key at all, which is not a bypass of
+   * anything and carries nothing.
+   *
+   * Written by Rust (`note_byok_fallback`) since the fallback was first made
+   * non-silent, and read by nobody until now: the status line had no branch for
+   * it, so the disclosure existed on the wire and nowhere a user could see it.
+   * That is the same defect as a `tier` nobody emitted, in the opposite
+   * direction.
+   */
+  byok_fallback?: string;
+  /**
+   * Who served the answer. The gateway's aliased provider id on an
+   * operator-tier turn ("gemini", "turbo", "openrouter"); the model's own
+   * vendor on a BYOK turn ("deepseek"), because on that path the question the
+   * badge has to answer is whose model this was.
+   */
   provider?: string;
   services_called?: string[];
   search_mode?: 'uadp' | 'web';

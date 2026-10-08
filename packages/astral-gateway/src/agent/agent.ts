@@ -12,6 +12,7 @@ import type { LanguagePreference } from "./content-language.js";
 import { executeWebSearch } from "./web-executor.js";
 import { executeVisualize } from "./visualize.js";
 import { clampMaxTokens, isFreeTierRequest } from "../metering/meter.js";
+import { OPERATOR_TIER, type OperatorTier } from "../metering/tier.js";
 
 export interface AgentMessage {
   role: "user" | "assistant";
@@ -31,6 +32,17 @@ export interface AgentResponse {
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   /** Total wall-clock time for the agent loop in milliseconds. */
   response_time_ms: number;
+  /**
+   * Whose model wrote `content`. Always the operator's on this route: the loop
+   * spends the gateway's provider keys and `forceProvider` selects from the
+   * gateway's own chain, never an arbitrary model id a client named.
+   *
+   * The desktop prints the picked model under every answer, so a turn it could
+   * not honour has to say so — see metering/tier.ts for the whole argument.
+   * Non-optional on purpose: a new exit path from this function cannot forget
+   * it without failing to compile.
+   */
+  tier: OperatorTier;
 }
 
 export interface AgentOptions {
@@ -173,6 +185,7 @@ Hard rules in REAL mode:
         data: allData,
         usage: totalUsage,
         response_time_ms: Date.now() - startTime,
+        tier: OPERATOR_TIER,
       };
     }
 
@@ -267,6 +280,7 @@ Hard rules in REAL mode:
     data: allData,
     usage: totalUsage,
     response_time_ms: Date.now() - startTime,
+    tier: OPERATOR_TIER,
   };
 }
 

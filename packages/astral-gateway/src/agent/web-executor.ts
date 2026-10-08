@@ -103,3 +103,85 @@ function parseResults(html: string): Record<string, unknown>[] {
 
   return items;
 }
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Search as a tool, not as a brain
+ * ──────────────────────────────────────────────────────────────────────── */
+
+/** What `POST /v1/web/search` answers with. */
+export interface WebSearchOnlyResult {
+  /** The query that was run, echoed so the caller can label the turn. */
+  query: string;
+  /**
+   * Whether a search was actually performed. `true` with an empty `items` means
+   * the web had nothing; `false` means the search itself did not happen. Those
+   * are different things to tell a user and the client words them differently.
+   */
+  searched: boolean;
+  /** `uadp:web_result` objects, exactly as `executeWebSearch` produced them. */
+  items: Record<string, unknown>[];
+  response_time_ms: number;
+  /** Present only when `searched` is false. Never a stack trace. */
+  error?: string;
+}
+
+/**
+ * Run one search and return the results, with no model involved.
+ *
+ * ## Why this exists
+ *
+ * Web mode on the desktop used to be `POST /v1/chat` with `mode: "web"`: the
+ * gateway searched AND reasoned, on the operator's provider keys. That made the
+ * user's model pick unhonourable on every web turn — forwarding an arbitrary
+ * OpenRouter model id would have asked the operator to pay for whatever model
+ * the user named — so a user who had configured BYOK precisely so that *he*
+ * paid got the operator's Llama instead, twice, and reported it as Astral
+ * ignoring his choice.
+ *
+ * Splitting the search off fixes that without the key ever leaving the user's
+ * machine. A DuckDuckGo HTML scrape costs the operator a single fetch and no
+ * tokens at all, so the gateway can keep serving it to everyone; the reasoning
+ * moves to the device, where the key already lives (`crates/llm-client` reads
+ * it from the OS keychain per call and never returns it). The gateway serves
+ * the results, the user's model does the thinking, and the status line names
+ * the model that actually answered.
+ *
+ * ## Injectable executor
+ *
+ * `exec` defaults to the real scraper and is overridden only by tests — the
+ * shape of this response is a contract with Rust (`AstralMind::read_web_only`)
+ * and asserting it must not require a live DuckDuckGo request.
+ */
+export async function webSearchOnly(
+  query: string,
+  exec: (q: string) => Promise<ServiceResult> = executeWebSearch
+): Promise<WebSearchOnlyResult> {
+  const startTime = Date.now();
+  const trimmed = query.trim();
+
+  try {
+    const result = await exec(trimmed);
+    const data = (result.data ?? {}) as { items?: unknown };
+    const items = Array.isArray(data.items) ? (data.items as Record<string, unknown>[]) : [];
+    // `searched: true` even when `items` is empty. `executeWebSearch` reports
+    // `success: false` for a zero-result page, which is not the same event as a
+    // search that could not run — conflating them is how "the web has nothing
+    // about that" came out as "I could not search", and vice versa.
+    return {
+      query: trimmed,
+      searched: true,
+      items,
+      response_time_ms: Date.now() - startTime,
+    };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.warn("[web-search] nothing searched for %o: %s", trimmed, message);
+    return {
+      query: trimmed,
+      searched: false,
+      items: [],
+      response_time_ms: Date.now() - startTime,
+      error: "search_unavailable",
+    };
+  }
+}

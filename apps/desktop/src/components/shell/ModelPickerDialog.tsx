@@ -1,7 +1,6 @@
 import { type Component, For, Show, createSignal, createMemo } from 'solid-js';
 import { Dynamic, Portal } from 'solid-js/web';
-import { logoForVendor } from '../../lib/provider-logos';
-import { providerBadge } from '../../lib/provider-icon';
+import { providerMark } from '../../lib/provider-mark';
 import { labelForProvider } from '../../lib/model-labels';
 import { vendorOf } from '../../lib/model-vendor';
 import { t } from '../../i18n';
@@ -31,18 +30,16 @@ function prettyVendor(v: string): string {
 
 /** Small round brand mark — real logo when known, else a colored initial. */
 const Mark: Component<{ id: string; size?: number }> = (props) => {
-  const vendor = () => vendorOf(props.id);
-  const logo = () => logoForVendor(vendor());
-  const badge = () => providerBadge(props.id);
+  const mark = () => providerMark(props.id);
   const s = () => props.size ?? 26;
   return (
     <span style={{
       display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center',
       width: `${s()}px`, height: `${s()}px`, 'border-radius': '8px', 'flex-shrink': '0',
-      background: logo()?.color ?? badge().color, color: '#fff',
+      background: mark().color, color: '#fff',
       'font-size': `${Math.round(s() * 0.42)}px`, 'font-weight': '700',
     }}>
-      <Show when={logo()} fallback={badge().letter}>
+      <Show when={mark().logo} fallback={mark().badge.letter}>
         {(l) => <Dynamic component={l().Icon} size={Math.round(s() * 0.6)} />}
       </Show>
     </span>

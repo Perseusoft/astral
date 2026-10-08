@@ -357,6 +357,54 @@ impl ReplyLanguage {
         }
     }
 
+    /// What the user is told when the search found pages and *their own model*
+    /// would not answer about them.
+    ///
+    /// Reached only on a BYOK web turn: a key was in the keychain when the turn
+    /// started and the provider then refused the request — out of credit, rate
+    /// limited, a key that has been revoked, a model id the account cannot
+    /// reach.
+    ///
+    /// ## Why this is not a fallback to the operator's model
+    ///
+    /// Because falling back is the bug. The entire defect this path exists to
+    /// fix is an answer arriving from a model the user did not pick, and
+    /// "quietly use ours when theirs says no" reproduces it exactly, on the
+    /// turn where it is least visible — the user would see a plausible answer
+    /// and a model name they did not choose, which is what they have already
+    /// complained about twice.
+    ///
+    /// Failing the *whole* turn would be worse than either: the search did run,
+    /// the pages are real, and they are already on the canvas. So the panels
+    /// stay and this sentence replaces the prose. The user keeps the results,
+    /// learns that their own provider refused, and is told the two things that
+    /// might fix it.
+    ///
+    /// The model id is interpolated because the user picked it by name and
+    /// "your model" would send them hunting for which one that was. The
+    /// provider's own error text is NOT interpolated: it is a remote string and
+    /// it goes to the log.
+    #[must_use]
+    pub fn byok_model_refused_reply(self, model: &str) -> String {
+        match self {
+            Self::English => format!(
+                "The search ran and the results are on your canvas — what did not happen is the \
+                 write-up: your own provider refused the request for {model}, so there was \
+                 nothing of yours to answer with. I am not going to quietly answer on a model \
+                 you did not pick, which is why there is no summary here. Check that key's \
+                 credit and limits, or choose another model, and ask again."
+            ),
+            Self::Spanish => format!(
+                "La búsqueda se ha hecho y tienes los resultados en el lienzo; lo que no ha \
+                 salido es el resumen: tu propio proveedor ha rechazado la petición de {model}, \
+                 así que no había nada tuyo con lo que responder. No voy a contestarte en \
+                 silencio con un modelo que no has elegido, y por eso aquí no hay resumen. \
+                 Revisa el saldo y los límites de esa clave, o elige otro modelo, y vuelve a \
+                 preguntarme."
+            ),
+        }
+    }
+
     /// Localised copy for the one hardcoded user-facing fallback in the web
     /// search path. Everything else the user reads comes from the model.
     #[must_use]

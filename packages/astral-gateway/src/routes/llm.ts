@@ -29,6 +29,7 @@ import { providerCatalog } from "../llm/model-catalog.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
 import { quotaGuard } from "../middleware/quota.js";
 import { clampMaxTokens } from "../metering/meter.js";
+import { OPERATOR_TIER } from "../metering/tier.js";
 import {
   BAD_SIGNATURE,
   INTERNAL_ERROR,
@@ -127,6 +128,11 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
         provider: result.provider,
         usage: result.usage,
         raw_blocks: result.raw_blocks,
+        // Whose model answered. This route has exactly one answer to that
+        // question — the operator's — and it is the one the client cannot
+        // derive: `model` and `provider` name whatever the chain served, not
+        // whose key paid for it. See metering/tier.ts.
+        tier: OPERATOR_TIER,
       };
     },
     {
@@ -174,7 +180,11 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
         ...SIGNED,
         responses: {
           200: {
-            description: "`{ content, model, provider, usage, raw_blocks }`.",
+            description:
+              "`{ content, model, provider, usage, raw_blocks, tier }`. `tier` is always " +
+              "`\"astral_free\"` here: the answer came from the operator's chain, not from " +
+              "any model the caller picked, and the client prints that next to the model " +
+              "name.",
           },
           401: PAID_UNAUTHORIZED,
           402: QUOTA_EXHAUSTED,

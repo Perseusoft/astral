@@ -177,7 +177,9 @@ export default {
   // and its whole job is to stop the reader attributing this answer to their
   // own choice.
   'chat.usage.substituted': 'not {model}',
-  'chat.usage.substituted_tip': 'You picked {chosen}, but this turn was answered by {actual}. Web searches and the free tier run on Astral\'s own models — your key and your chosen model are used for every other turn.',
+  'chat.usage.substituted_tip': 'You picked {chosen}, but this turn was answered by {actual}. Astral\'s free tier runs on Astral\'s own models; add your own provider key in Settings → API Keys and every turn, web searches included, runs on the model you picked.',
+  'chat.usage.byok_fallback': 'keychain',
+  'chat.usage.byok_fallback_tip': 'Your own provider key could not be read from this machine\'s keychain, so Astral answered on its free tier instead. Nothing is wrong with the key itself — the keychain was unavailable (a locked login keyring, or a Linux session with no secret service).',
   'chat.usage.services_one': '1 service',
   'chat.usage.services': '{count} services',
   'chat.usage.results_one': '1 result',

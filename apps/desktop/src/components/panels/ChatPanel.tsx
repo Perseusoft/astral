@@ -915,6 +915,29 @@ const ChatPanel: Component<Props> = (props) => {
                             </span>
                           )}
                         </Show>
+                        {/* Why the pick was bypassed, when there is a reason
+                            beyond "no key stored". Rust has stamped this since
+                            the keychain fallback stopped being silent and
+                            nothing drew it, so the disclosure lived on the wire
+                            and on no screen. */}
+                        <Show when={msg.usage!.byok_fallback}>
+                          <span
+                            title={t('chat.usage.byok_fallback_tip')}
+                            style={{
+                              display: 'inline-flex', "align-items": 'center', gap: '3px',
+                              padding: '1px 6px', "border-radius": '4px',
+                              background: 'rgba(245,158,11,0.15)',
+                              color: '#f59e0b',
+                              border: '1px solid rgba(245,158,11,0.3)',
+                              "font-weight": '600', "font-size": '8.5px',
+                              "letter-spacing": '0.03em',
+                              "margin-right": '4px',
+                              cursor: 'help',
+                            }}
+                          >
+                            {t('chat.usage.byok_fallback')}
+                          </span>
+                        </Show>
                         {t('chat.usage.tokens', { count: formatNumber(msg.usage!.total_tokens) })}
                         <Show when={msg.usage!.cost_usd !== undefined && msg.usage!.cost_usd! > 0}>
                           {` \u00B7 $${msg.usage!.cost_usd!.toFixed(6)}`}

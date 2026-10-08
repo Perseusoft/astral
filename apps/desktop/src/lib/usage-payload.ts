@@ -14,6 +14,13 @@ import type { TokenUsage } from '../store/chat';
  * restores exactly the condition this whole change exists to remove: a status
  * line naming a model the user did not pick, with nothing to say so.
  *
+ * `byok_fallback` was exactly that condition, found while fixing it: Rust has
+ * stamped it since the keychain fallback was made non-silent, and this list
+ * never named it, so "your own key could not be read and Astral answered on its
+ * own tier" was on the wire and on no screen. A field written on one side and
+ * read on neither is the same bug as a field read on one side and written on
+ * neither.
+ *
  * Lives outside the component so that list is testable. A field added to the
  * Rust side and forgotten here is invisible in the UI and has no failing test
  * to announce it, which is how it goes unnoticed for a release.
@@ -32,6 +39,7 @@ export function readUsagePayload(raw: unknown): TokenUsage | undefined {
     cost_usd: num(u.cost_usd),
     model: str(u.model),
     requested_model: str(u.requested_model),
+    byok_fallback: str(u.byok_fallback),
     provider: str(u.provider),
     search_mode: u.search_mode === 'uadp' || u.search_mode === 'web' ? u.search_mode : undefined,
     response_time_ms: num(u.response_time_ms),

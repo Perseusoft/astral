@@ -56,6 +56,48 @@ describe('readUsagePayload', () => {
     expect(usage?.requested_model).toBeUndefined();
   });
 
+  /**
+   * The web turn this change produces for a user with a key: the user's own
+   * model answered, so the status line names it and claims nothing.
+   */
+  it('carries a BYOK web turn with the model that answered and no substitution', () => {
+    const usage = readUsagePayload({
+      prompt_tokens: 1800,
+      completion_tokens: 140,
+      total_tokens: 1940,
+      cost_usd: 0.000231,
+      model: 'deepseek/deepseek-v4.1-flash',
+      provider: 'deepseek',
+      search_mode: 'web',
+      response_time_ms: 4800,
+      result_count: 10,
+      search_queries: ['macbook pro'],
+    });
+
+    expect(usage?.model).toBe('deepseek/deepseek-v4.1-flash');
+    expect(usage?.provider).toBe('deepseek');
+    expect(usage?.requested_model, 'nothing was displaced').toBeUndefined();
+    expect(usage?.byok_fallback).toBeUndefined();
+    expect(usage?.cost_usd, 'the user is the one paying now').toBeGreaterThan(0);
+  });
+
+  /**
+   * Written by Rust since the keychain fallback stopped being silent, and read
+   * by nobody until this change — so the disclosure was on the wire and on no
+   * screen, which is the same defect as a field read on one side and written on
+   * neither.
+   */
+  it('carries the reason BYOK was bypassed, which used to be dropped here', () => {
+    const usage = readUsagePayload({
+      prompt_tokens: 10,
+      completion_tokens: 5,
+      model: 'meta-llama/llama-3.3-70b-instruct',
+      byok_fallback: 'keychain_unavailable',
+    });
+
+    expect(usage?.byok_fallback).toBe('keychain_unavailable');
+  });
+
   it('derives the total when the backend sent only the parts', () => {
     expect(readUsagePayload({ prompt_tokens: 10, completion_tokens: 5 })?.total_tokens).toBe(15);
   });

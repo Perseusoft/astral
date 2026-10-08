@@ -18,8 +18,7 @@ import ModelPickerDialog from './ModelPickerDialog';
 import { visibleModels } from '../../store/openrouter-models';
 import { exampleQueries } from '../../lib/example-queries';
 import { labelForProvider } from '../../lib/model-labels';
-import { providerBadge } from '../../lib/provider-icon';
-import { logoForVendor } from '../../lib/provider-logos';
+import { providerMark } from '../../lib/provider-mark';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
 import { asContentLanguageReport, contentLanguageRequest } from '../../lib/content-language';
 import { translateContent } from '../../store/content-language';
@@ -1037,18 +1036,22 @@ const InputBar: Component = () => {
               fallback={<span class="pill-label">{t('input.model.auto')}</span>}
             >
               {(choice) => {
-                const vendor = () => choice().split('/')[0] ?? '';
-                const logo = () => logoForVendor(vendor());
-                const badge = () => providerBadge(choice());
+                // One resolver, shared with ModelPickerDialog. It used to be
+                // `choice().split('/')[0]` here, which turns the OpenRouter
+                // alias `~deepseek/deepseek-flash-latest` into a vendor called
+                // `~deepseek` — no logo, so the input bar drew a blue "D" while
+                // the picker two inches away drew the DeepSeek mark. See
+                // lib/provider-mark.ts.
+                const mark = () => providerMark(choice());
                 return (
                   <span style={{
                     display: 'inline-flex', "align-items": 'center', "justify-content": 'center',
                     width: '16px', height: '16px', "border-radius": '50%',
-                    background: logo()?.color ?? badge().color, color: '#fff',
+                    background: mark().color, color: '#fff',
                     "font-size": '9px', "font-weight": '700', "line-height": '1',
                     "flex-shrink": '0',
                   }}>
-                    <Show when={logo()} fallback={badge().letter}>
+                    <Show when={mark().logo} fallback={mark().badge.letter}>
                       {(l) => <Dynamic component={l().Icon} size={10} />}
                     </Show>
                   </span>

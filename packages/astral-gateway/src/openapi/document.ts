@@ -473,7 +473,7 @@ different amounts:
 | \`Authorization: Bearer <jwt>\` | Real user auth, and **optional** — no token means anonymous, not rejected | the \`/v1/chat\` surface |
 | \`X-Astral-Admin-Token\` | The operator's own secret, never shipped in a client — real auth | revoke, restore, recent, and the money figures in \`/v1/quota\` |
 | \`X-Gateway-Sig\` | HMAC friction, **not auth** — the secret ships in the client binary, and the check is skipped entirely when \`GATEWAY_API_KEY\` is unset | the cost- and fetch-bearing POSTs, and enrolment |
-| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\` (redacted), the listing GETs, \`GET /v1/mark/{key}\`, \`/v1/agent/readability\`, \`/v1/mark/resolve\` |
+| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\` (redacted), the listing GETs, \`GET /v1/mark/{key}\`, \`/v1/agent/readability\`, \`/v1/mark/resolve\`, \`/v1/web/search\` |
 
 ## What limits spend, and what identity did and did not buy
 
