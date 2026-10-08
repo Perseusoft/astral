@@ -1,0 +1,11 @@
+# The Xcode project is GENERATED, not committed. Run `make project` (or
+# `xcodegen generate`) to produce it from project.yml. See README.md, "Why the
+# project file is not in the repository".
+Astral.xcodeproj/
+
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserdatad
+xcuserdata/
+.DS_Store
