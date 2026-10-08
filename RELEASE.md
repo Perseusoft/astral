@@ -12,6 +12,61 @@ The CI workflow (`.github/workflows/release.yml`) detects any `v*` tag, builds `
 
 Pre-release versions (tags containing a hyphen, e.g. `v0.2.0-beta.1`) are automatically marked as pre-release on GitHub.
 
+## The gateway ships before the desktop, and the release checks it
+
+A desktop build calls the gateway by route name. The two halves ship through
+different pipelines, and only one of them can be fixed afterwards: a gateway is
+one redeploy, an installed build is on someone's machine until they update it.
+
+So a build released against a gateway that does not yet have a route it calls
+404s on that feature for every user, forever. `POST /v1/web/search` is the
+case that happened: the BYOK web-mode change added it to both halves, the client
+words a non-2xx from it as "nothing was searched", and a desktop build released
+first would have been a browser that silently stopped searching the web with no
+error naming the gateway anywhere.
+
+The release now refuses to publish in that situation.
+
+| Piece | Where |
+|---|---|
+| The gate | `.github/workflows/release.yml` — job `gateway-contract`, re-run in `upload` before the first R2 write |
+| What must be served, and how it may be probed | `scripts/gateway-contract.mjs` |
+| The routes the client actually calls | `scripts/gateway-client-routes.mjs` — scanned out of the client, not typed by hand |
+| The pin that keeps those two in step | `scripts/gateway-contract.test.mjs` (runs in `pnpm test`) |
+
+Run it yourself at any time — it reads production and costs nothing:
+
+```bash
+node scripts/check-gateway-contract.mjs                       # the real production gateway
+node scripts/check-gateway-contract.mjs --base-url http://localhost:4030
+node scripts/check-gateway-contract.mjs --drill               # watch the gate fail, on purpose
+```
+
+**When it fails, the fix is always the same order**: deploy the gateway
+(`.github/workflows/deploy-gateway.yml`), confirm the route answers, re-run the
+release. Never the other way round.
+
+### What this does not cover
+
+- **An older installed build against a newer gateway.** The other direction of
+  the same problem, and nothing protects it today: a user on v0.1.7 keeps
+  calling whatever routes v0.1.7 was compiled with, so removing or renaming a
+  gateway route breaks every copy already in the field. The rule that follows
+  from that is a gateway one: routes are additive, and an old route stays
+  mounted until nobody is running a build that calls it. A release gate cannot
+  enforce it. A capability handshake — the gateway publishes what it serves, the
+  client checks at startup and degrades with a sentence instead of a silence —
+  would cover both directions, and is the larger change this gate was chosen
+  over.
+- **Whether a handler is correct.** Ten of the eleven probes prove only that
+  something is mounted at the path (an empty POST body, refused by the route's
+  own schema, reaching no provider). Proving more means paying for a model on
+  every tag. `/v1/web/search` is the exception and is probed for real, because
+  it is a search fetch and zero tokens.
+- **A route assembled from pieces.** The scanner reads a path written as a
+  literal after the gateway base. `` `${base}/v1/${kind}/action` `` would be
+  invisible to it, and the contract would have to name that route by hand.
+
 ## Unsigned builds — user bypass instructions
 
 Builds are currently unsigned. Users need a one-time bypass:
