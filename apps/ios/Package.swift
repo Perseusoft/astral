@@ -29,7 +29,7 @@ let package = Package(
         .library(name: "AstralAppShell", targets: ["AstralAppShell"]),
         .library(name: "AstralUI", targets: ["AstralUI"]),
         .library(name: "AstralLayout", targets: ["AstralLayout"]),
-        .library(name: "AstralCore", targets: ["AstralCore"]),
+        .library(name: "AstralContracts", targets: ["AstralContracts"]),
         .executable(name: "astral-layout-check", targets: ["astral-layout-check"]),
     ],
     targets: [
@@ -43,8 +43,8 @@ let package = Package(
         // The interface to the shared Rust core, plus the stub that stands in
         // until the generated bindings land.
         .target(
-            name: "AstralCore",
-            path: "Sources/AstralCore"
+            name: "AstralContracts",
+            path: "Sources/AstralContracts"
         ),
         // SwiftUI views, all of them stateless: a view here is a function of
         // the environment and its bindings, and declares no `@State`,
@@ -60,7 +60,7 @@ let package = Package(
         // `@Binding` and `@Observable` are all fine.)
         .target(
             name: "AstralUI",
-            dependencies: ["AstralLayout", "AstralCore"],
+            dependencies: ["AstralLayout", "AstralContracts"],
             path: "Sources/AstralUI"
         ),
         // The app shell: the two views that own state, and nothing else. Small
@@ -68,7 +68,7 @@ let package = Package(
         // verify — see README, "What is verified".
         .target(
             name: "AstralAppShell",
-            dependencies: ["AstralUI", "AstralLayout", "AstralCore"],
+            dependencies: ["AstralUI", "AstralLayout", "AstralContracts"],
             path: "Sources/AstralAppShell"
         ),
         // The expectation table, as a library so two runners can share it.
@@ -86,7 +86,7 @@ let package = Package(
         // Runner two: Xcode's Test action, and CI with a full Xcode.
         .testTarget(
             name: "AstralLayoutTests",
-            dependencies: ["AstralLayout", "AstralLayoutChecks", "AstralCore"],
+            dependencies: ["AstralLayout", "AstralLayoutChecks", "AstralContracts"],
             path: "Tests/AstralLayoutTests"
         ),
     ]

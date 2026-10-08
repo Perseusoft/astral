@@ -99,7 +99,7 @@ public enum SourceInvariants {
     ///
     /// `AstralLayoutChecks` is excluded because it is the checker, and a checker
     /// has to name what it forbids. Nothing in it ships in the app.
-    static let scannedTargets = ["AstralLayout", "AstralCore", "AstralUI"]
+    static let scannedTargets = ["AstralLayout", "AstralContracts", "AstralUI"]
 
     /// Scan every Swift source in ``scannedTargets`` for ``forbiddenSymbols``,
     /// ignoring comments — the rule is about code, and the comments explain the

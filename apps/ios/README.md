@@ -7,10 +7,23 @@ This is scaffolding: it builds, the responsive architecture is real and tested,
 and the data is stubbed.
 
 ```bash
-make            # list every command
-make verify     # compile the layout engine and run all 15 layout checks — no Xcode needed
-make open       # generate Astral.xcodeproj and open it — needs Xcode + xcodegen
+make              # list every command
+make verify       # the layout engine + all 15 checks — no Xcode needed
+make test         # 21 XCTest cases
+make run          # build, install and launch on a simulator
+make verify-core  # run the Swift <-> Rust layout contract check on a simulator
 ```
+
+> **If Xcode commands say "requires Xcode" —** `xcode-select -p` reports what is
+> *selected*, not what is *installed*. A machine can have `/Applications/Xcode.app`
+> and still be pointed at CommandLineTools. Selecting it needs `sudo`; pointing at
+> it does not:
+> ```bash
+> export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+> ```
+> The `Makefile` does this for you when Xcode.app exists. This cost a full
+> rebuild of the project's architecture around a constraint that was not real —
+> see "What is verified".
 
 ---
 
@@ -331,64 +344,219 @@ benefit, below.
 
 ---
 
-## What is verified, and what is not
+## What is verified
 
-Measured on this machine, not assumed.
-
-**This machine has the Swift 6.4 toolchain but *not* full Xcode:**
-`xcode-select -p` is `/Library/Developer/CommandLineTools`, there is no
-`iPhoneOS.sdk`, `xcodebuild` refuses to run, and there are zero simulators.
-Xcode is a ~10GB App Store install and not something a build script should decide
-to fetch.
-
-### Verified by running it
+Everything below was executed on this machine. Xcode 27, iOS 27 SDK, simulators.
 
 | | |
 |---|---|
-| `AstralLayout` compiles | ✅ `swift build` |
-| `AstralCore` + `StubCore` compile | ✅ `swift build`, Swift 6 strict concurrency |
-| `AstralUI` — every view — **type-checks** | ✅ `swift build --target AstralUI`, zero warnings |
-| All 15 layout checks | ✅ **15/15 pass** via `swift run astral-layout-check` |
-| Constant parity with the desktop TypeScript | ✅ one of those 15 |
-| No device checks in the sources | ✅ one of those 15 |
-| `AstralAppShell` + previews + `App/` **parse** | ✅ `swiftc -parse`, clean (syntax only — see below) |
-| `App/Info.plist` is well formed | ✅ `plutil -lint` |
+| `AstralLayout`, `AstralContracts`, `AstralUI` compile | ✅ Swift 6, complete concurrency, zero warnings |
+| 15 layout checks, 31 window cases, 8 properties | ✅ **15/15** — `swift run astral-layout-check` |
+| The same table under XCTest | ✅ **21 tests, 0 failures** — `swift test` |
+| Constant parity with the desktop TypeScript | ✅ a check that reads the `.ts` |
+| No device checks in the sources | ✅ a check that greps them |
+| **The app, built as an iOS `.app`** | ✅ `xcodebuild` — **BUILD SUCCEEDED** |
+| **The app, running on a simulator** | ✅ iPhone 17 and iPad Pro 13", light and dark |
+| **The app shell and the 14 previews** | ✅ type-check (they are in the built target) |
+| **Swift ↔ Rust layout contract** | ✅ **20/20 agree** — `make verify-core`, on a simulator |
+| The real core wired in end to end | ✅ launches and runs with `-astral-real-core` |
 
-The 15 checks cover 31 window/panel-count combinations plus 8 properties,
-including a Stage Manager drag evaluated at 1,201 widths × 3 panel counts × 2
-sidebar states.
+### What rendering found that nothing else could
 
-### Not verified, and exactly why
+Three defects survived a clean compile, 15 passing layout checks and 21 passing
+tests, and died to a screenshot:
+
+1. **The stub banner was an `.overlay`**, so it floated on top of the first line
+   of the transcript. Correct arithmetic, correct types, wrong picture.
+2. **Panels were not clipped to their cells.** A panel with more rows than its
+   cell is tall overflowed into the grid row below and drew over the panel living
+   there — a failed "Inbox" panel landed on top of a timeline. The layout
+   assertions pass either way, because the *arithmetic* was right; only the
+   compositing was wrong. The code comment claiming cells clip had been there
+   since the first commit and was simply not true.
+3. **Dynamic Type at `.accessibility5`** — verified by eye rather than by
+   arithmetic: header, field rows and composer all restack, nothing truncates.
+
+Two more died to actually running the tests: `XCTAssertFalse(try await …)` does
+not compile (`XCTAssert*` takes an autoclosure, which cannot be `async`), and
+`PanelFailure` had no public initialiser.
+
+### Screenshots
+
+`make demo` reproduces these.
 
 | | |
 |---|---|
-| The app as an **`.app` on a simulator** | ❌ no `iPhoneOS.sdk`, no simulators, `xcodebuild` unavailable. **No iOS build was run and none is claimed.** |
-| `AstralAppShell` (2 files) — **type**-checking | ❌ `@State`, `@AppStorage` and `@FocusState` are **macros** in this SDK, and their plugin `libSwiftUIMacros.dylib` ships inside Xcode, not the toolchain. They parse clean, but nothing checked the types. |
-| The previews (14 of them) — type-checking | ❌ same reason: `#Preview` needs `PreviewsMacros`. They parse clean. |
-| `swift test` | ❌ XCTest also ships inside Xcode. The **same expectation table** is run by the executable above, so the assertions themselves are not unexercised — only this runner is. |
-| Anything visual | ❌ nothing has been rendered. Colour values are transcribed and arithmetically correct; whether the result *looks* right is unseen. |
+| iPhone 17, 402×874pt | 1 column at 382pt — exactly `402 − 20` of edge inset |
+| iPad Pro 13", portrait | 2 columns, sidebar collapsed, panels clipped to their cells |
+| iPad Pro 13", `.accessibility5` | sidebar gone, 1 full-width column, everything restacked |
 
-So: the responsive engine — the point of this work — is real, executed, asserted
-code. The SwiftUI layer is compiler-checked but has never been rendered, and the
-two-file app shell and the previews have not been compiled at all.
+### Still not verified
 
-To close the gap, on a machine with Xcode:
+| | |
+|---|---|
+| A physical device | only simulators were available |
+| Stage Manager and Slide Over **by hand** | asserted at 1,201 widths in code, and the whole engine is width-driven, but no one has dragged a real window |
+| VoiceOver read aloud | labels are set and reviewed; the speech was not heard |
+| Anything against a live UADP service | the fixture hosts do not resolve; transport and policy are the core's and are unit-tested there |
+
+---
+
+## The shared Rust core is wired up
+
+`crates/mobile-core` (branch `feat/mobile-core`) now exists. **This branch is
+rebased onto it**, and `Bridge/` holds the integration: a `URLSession` transport,
+a Keychain vault, and `MobileCoreAdapter` conforming to the protocol the views
+were written against.
 
 ```bash
-brew install xcodegen
-cd apps/ios
-make test        # the XCTest runner over the same table
-make build-sim   # xcodebuild against a simulator
-make open        # and look at the 14 previews
+(cd ../../crates/mobile-core && ./generate-bindings.sh ios)   # the xcframework is gitignored
+make verify-core
 ```
 
-### Next
+### Did "one conforming type and no view changes" hold?
 
-1. Build on a machine with Xcode and walk the previews, especially the two
-   accessibility ones.
-2. Swap `StubCore` for the real bindings — one conforming type, one line in
-   `App/AstralApp.swift`.
-3. Type-specific renderers per UADP schema (`uadp:post`, `uadp:transaction`, …).
-   The generic row degrades gracefully in the meantime, which is what the
-   protocol asks for.
+**The views, yes.** Not one view changed. `UADPObject`, `UADPResponse` and
+`UADPManifest` survived unaltered, because the core returns JSON and these were
+already JSON-shaped.
+
+**The protocol, no — in five places.** Recorded because a prediction that was
+only half right is worth more written down than quietly patched:
+
+1. **`connectedServices()` has no counterpart.** The core answers
+   `serviceInfo(service:)` for one service and has no enumerate-all — correctly,
+   since which services a user connected is app state. The adapter keeps the list
+   and fans out.
+2. **`UadpAnswer.itemsJson` is `[String]`.** The core does not model every UADP
+   schema; decoding is the app's job. The right split, and more work than the
+   stub implied.
+3. **`RefractedObject` is an opaque handle, not a record.** No initialiser, and
+   `json()` is its only field accessor — so content and provenance are the same
+   read and a derived object cannot be passed on as though it were declared.
+   `derive(from:)` had assumed a constructible struct. **The core is right and
+   the protocol was wrong.**
+4. **Secrets are synchronous.** Harmless, but drift.
+5. **`runAgent` has no counterpart and should not.** The core has no agent loop
+   by design. It stays on the stub until the gateway is wired, and the app's
+   "stub data" banner still tells the truth.
+
+### Two integration hazards worth knowing about
+
+- **The module name collided with the generated class name.** UniFFI generates
+  `class AstralCore`; this app's contracts module was also called `AstralCore`.
+  Inside the app target the class shadows the module, making the protocol
+  unreachable and the generated file fail with *"'AstralCore' inherits from
+  itself"*. The generated name is not ours to change, so **the module is now
+  `AstralContracts`**. Anything else binding this core will hit the same wall.
+- **The generated Swift does not compile in Swift 6 language mode.**
+  `uniffiTraitInterfaceCallAsync` passes an escaping closure as a `sending`
+  parameter — an error, not a tunable warning, and unavoidable for anyone
+  implementing `HttpTransport` (an async protocol written in Swift, called from
+  Rust). Rather than drop the app to Swift 5, the generated file lives in its own
+  `MobileCoreBindings` framework target at `SWIFT_VERSION: 5.0`; everything
+  Astral wrote stays Swift 6 with complete concurrency checking. **This is
+  upstream codegen to fix**; when it is, delete that target.
+
+### Two layout engines, and why that is now safe
+
+`crates/mobile-core/src/layout.rs` implements the same contract this package
+does. Three implementations of one rule — TypeScript, Rust, Swift — is three
+chances to drift, and drift here is invisible: each keeps passing its own tests
+while the surfaces stop agreeing.
+
+So they are pinned to each other, two different ways:
+
+- `SourceInvariants.constantsMatchTheDesktop()` **reads** the TypeScript and
+  compares the six constants.
+- `LayoutContractCheck` **runs** the Rust engine and the Swift one against the
+  same nine viewports and compares columns and widths. **20/20 agree**, verified
+  on a simulator.
+
+They agree because they are the same arithmetic, not because they were tuned to
+match. Worth noting what each engine knows that the other does not, since that is
+where a future divergence would be legitimate rather than a bug: Rust models
+**folds** (hinge regions, forbidden bands) and Material-style window classes;
+Swift models **Dynamic Type scaling** and the `NavigationSplitView` sidebar
+threshold, which are iOS concerns the core should not carry.
+
+If iOS ever needs more than capacity and column width from the layout, the right
+move is to adopt `planLayout` as the source of truth and keep the Swift layer as
+the iOS-specific overlay. Today the overlap is small enough that the contract
+check is cheaper than the indirection.
+
+### Foldables, revisited
+
+Unchanged, and now with evidence: the Rust core carries real fold support
+(`Fold`, `FoldPosture`, `Plan.regions`, `Plan.forbidden`) and **iOS passes
+`fold: nil` because Apple ships no folding device and there is no posture API to
+read one from.** That code is for `apps/android/`. iPadOS's analogous problem is
+Stage Manager, handled as an arbitrarily resizable window throughout.
+
+---
+
+## Why the project file is not in the repository
+
+**Decision: a Swift package holds all the code; `Astral.xcodeproj` is generated
+from `project.yml` by XcodeGen and is gitignored.**
+
+**Re-examined after Xcode turned out to be available, and kept — but one of the
+three original reasons has to be withdrawn.**
+
+What I argued before was partly a rationalisation of a constraint: "most work
+needs no project at all" was true when no project could be opened. It is weaker
+now. The project is also no longer nearly empty — it has two targets, an
+xcframework dependency and a deliberate Swift-version exception.
+
+What survives, and is stronger than before:
+
+- **Merge pain.** `project.pbxproj` is a blob where two people adding a file on
+  different branches conflict unresolvably. With two targets and framework
+  references that churn is larger than it was, not smaller. Three agents are
+  working in this repo right now.
+- **A manifest can explain itself.** `project.yml` carries the comment saying
+  *why* `MobileCoreBindings` is pinned to Swift 5 and when to delete it. That
+  reasoning is the single most important thing in the build configuration and
+  there is nowhere to put it in a pbxproj. This is the argument that actually
+  decides it, and I did not have it the first time — it only appeared once the
+  build had a non-obvious setting in it.
+- **Discovery is answered by experience, not assertion.** `make project` printed
+  the `brew install xcodegen` line; one command later it worked.
+
+A committed `.xcodeproj` would be defensible if the project were elaborate and
+rarely changed. It is neither.
+
+---
+
+## Layout
+
+```
+apps/ios/
+  Package.swift            all the platform-independent code
+  project.yml              the Xcode targets, as a commented manifest (generated, gitignored)
+  Makefile                 start here
+  App/                     entry point + Info.plist
+  Bridge/                  the shared Rust core: transport, keychain, adapter, contract check
+  Sources/
+    AstralLayout/          pure arithmetic. No SwiftUI, no UIKit. Fully tested.
+    AstralContracts/       the protocol to the Rust core, plus StubCore
+    AstralUI/              SwiftUI views, all stateless
+    AstralAppShell/        the two views that own state, plus the previews
+    AstralLayoutChecks/    the expectation table, shared by both test runners
+  Tools/LayoutCheck/       `swift run astral-layout-check` — a runner needing no Xcode
+  Tests/AstralLayoutTests/ XCTest over the same table
+```
+
+`AstralUI` views are **stateless**: each is a function of `@Environment` and its
+bindings. `AstralAppShell` owns the state. `Bridge/` is in the app target rather
+than the package because it needs the xcframework, and a SwiftPM `binaryTarget`
+pointing at a generated artefact would break `swift build` on any checkout that
+had not run `generate-bindings.sh`.
+
+## Next
+
+1. Replace the remaining stub: `runAgent` is the only method still fixtures, and
+   it belongs to the gateway rather than the core.
+2. Type-specific renderers per UADP schema. The generic row degrades gracefully
+   meanwhile, which is what the protocol asks for.
+3. Drive Stage Manager and Slide Over by hand on a real iPad.
 4. Passkey sign-in through `identity-broker`.

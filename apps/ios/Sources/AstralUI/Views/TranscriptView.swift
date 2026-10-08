@@ -1,5 +1,5 @@
 import SwiftUI
-import AstralCore
+import AstralContracts
 
 /// The agent's planning steps and prose.
 ///

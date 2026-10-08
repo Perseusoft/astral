@@ -1,5 +1,5 @@
 import SwiftUI
-import AstralCore
+import AstralContracts
 import AstralLayout
 
 /// One panel: a service's answer, a failure, or a service still being called.

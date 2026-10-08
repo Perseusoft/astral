@@ -1,5 +1,5 @@
 import XCTest
-import AstralCore
+import AstralContracts
 
 /// The stub is what every view currently renders, so its shape is worth
 /// asserting: when the real core lands, these are the behaviours it has to
@@ -53,11 +53,19 @@ final class StubCoreTests: XCTestCase {
     /// a key the user supplies can never come back into Swift.
     func testSecretsAreWriteOnly() async throws {
         let core = StubCore(simulatesLatency: false)
-        XCTAssertFalse(try await core.hasSecret(scope: "byok", key: "groq"))
+        // Awaited into locals rather than inlined: `XCTAssert*` takes an
+        // autoclosure, which cannot be `async`, and inlining it is a compile
+        // error rather than a silently skipped assertion.
+        let beforeStoring = try await core.hasSecret(scope: "byok", key: "groq")
+        XCTAssertFalse(beforeStoring)
+
         try await core.storeSecret(scope: "byok", key: "groq", value: "sk-test")
-        XCTAssertTrue(try await core.hasSecret(scope: "byok", key: "groq"))
+        let afterStoring = try await core.hasSecret(scope: "byok", key: "groq")
+        XCTAssertTrue(afterStoring)
+
         try await core.deleteSecret(scope: "byok", key: "groq")
-        XCTAssertFalse(try await core.hasSecret(scope: "byok", key: "groq"))
+        let afterDeleting = try await core.hasSecret(scope: "byok", key: "groq")
+        XCTAssertFalse(afterDeleting)
     }
 
     /// A site with no manifest is `nil`, not an error — it is the common case and

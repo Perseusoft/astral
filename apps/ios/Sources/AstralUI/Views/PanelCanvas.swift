@@ -1,5 +1,5 @@
 import SwiftUI
-import AstralCore
+import AstralContracts
 import AstralLayout
 
 /// What one cell of the canvas holds.
@@ -84,7 +84,17 @@ public struct PanelCanvas: View {
             ) {
                 ForEach(items) { item in
                     PanelView(item: item, width: decision.panelWidth)
-                        .frame(width: decision.columnWidth, height: decision.rowHeight, alignment: .top)
+                        // Clipped to its cell, and centred in it — the desktop's
+                        // `fitCell`. Without the clip a panel with more rows than
+                        // its cell is tall overflows into the grid row below and
+                        // is drawn over the panel that lives there. No layout
+                        // assertion can see that (the arithmetic is right either
+                        // way) and no type checker can see it; it took one
+                        // screenshot on a simulator, where a failed panel landed
+                        // on top of a timeline.
+                        .frame(width: decision.panelWidth, height: decision.rowHeight, alignment: .top)
+                        .clipShape(RoundedRectangle(cornerRadius: AstralSpacing.panelCornerRadius))
+                        .frame(width: decision.columnWidth, alignment: .center)
                 }
             }
         case .scrolling:

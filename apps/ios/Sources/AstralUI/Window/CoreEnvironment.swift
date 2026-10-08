@@ -1,5 +1,5 @@
 import SwiftUI
-import AstralCore
+import AstralContracts
 
 private struct AstralCoreKey: EnvironmentKey {
     /// The stub, with no latency, so a preview renders immediately.

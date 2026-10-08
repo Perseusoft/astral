@@ -1,5 +1,6 @@
+import Foundation
 import SwiftUI
-import AstralCore
+import AstralContracts
 import AstralLayout
 import AstralUI
 
@@ -39,7 +40,27 @@ public struct AstralRootView: View {
                     // one.
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .task { session = AgentSession(core: core) }
+                        .task {
+                            let new = AgentSession(core: core)
+                            // A launch argument that opens the app mid-turn, so a
+                            // UI test or a screenshot run gets panels on screen
+                            // without driving the keyboard. The panel canvas is
+                            // the part worth looking at and it is unreachable
+                            // from a cold launch otherwise.
+                            //
+                            //   xcrun simctl launch <device> tech.perseusoft.astral \
+                            //       -astral-seed-demo-turn
+                            //
+                            // DEBUG only: it must not be reachable in a release
+                            // build, where it would let anything that can start
+                            // the app put words in the user's transcript.
+                            #if DEBUG
+                            if ProcessInfo.processInfo.arguments.contains("-astral-seed-demo-turn") {
+                                new.send("what did I spend this week, and what did I miss")
+                            }
+                            #endif
+                            session = new
+                        }
                 }
             }
             .astralTheme()
@@ -107,6 +128,12 @@ struct CanvasScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // In the layout flow rather than an `.overlay`. As an overlay it
+            // floated on top of the first line of the transcript — invisible to
+            // the compiler and to every layout assertion, and obvious the
+            // instant it was rendered on a simulator.
+            StubBanner()
+
             if !session.turns.isEmpty || !session.planSteps.isEmpty {
                 TranscriptView(
                     turns: session.turns.suffix(2),
@@ -147,7 +174,6 @@ struct CanvasScreen: View {
             )
             .safeAreaPadding(.bottom)
         }
-        .overlay(alignment: .top) { StubBanner() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

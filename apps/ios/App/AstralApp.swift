@@ -1,5 +1,8 @@
+import Foundation
+import MobileCoreBindings
 import SwiftUI
-import AstralCore
+import AstralUI
+import AstralContracts
 import AstralAppShell
 
 /// The app entry point, and the one place the core implementation is chosen.
@@ -13,10 +16,19 @@ import AstralAppShell
 /// the Xcode app target. Everything else is in the Swift package next to it.
 @main
 struct AstralApp: App {
+    private static var arguments: Set<String> { Set(ProcessInfo.processInfo.arguments) }
+
     var body: some Scene {
         WindowGroup {
-            AstralRootView()
-                .astralCore(StubCore())
+            if Self.arguments.contains("-astral-verify-core") {
+                // Proves the Swift/Rust boundary executes, and that the Swift
+                // and Rust layout engines still agree. See LayoutContractCheck.
+                CoreContractView().astralTheme()
+            } else if Self.arguments.contains("-astral-real-core") {
+                AstralRootView().astralCore(MobileCoreAdapter())
+            } else {
+                AstralRootView().astralCore(StubCore())
+            }
         }
     }
 }

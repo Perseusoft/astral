@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import AstralCore
+import AstralContracts
 
 /// One panel's worth of failure, kept rather than thrown.
 ///
@@ -10,6 +10,11 @@ public struct PanelFailure: Sendable, Hashable, Identifiable {
     public let id = UUID()
     public let service: String?
     public let message: String
+
+    public init(service: String?, message: String) {
+        self.service = service
+        self.message = message
+    }
 }
 
 /// The state of the conversation, and the only thing that talks to the core.

@@ -1,5 +1,5 @@
 import SwiftUI
-import AstralCore
+import AstralContracts
 import AstralLayout
 
 /// The services the user has connected.

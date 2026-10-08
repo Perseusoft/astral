@@ -21,7 +21,6 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     # Strict concurrency, because the core is an actor and the boundary to Rust
     # will be crossed from several tasks at once.
-    SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
@@ -36,6 +35,7 @@ targets:
     # lose Slide Over, Split View and Stage Manager.
     settings:
       base:
+        SWIFT_STRICT_CONCURRENCY: complete
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: App/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: tech.perseusoft.astral
@@ -46,11 +46,53 @@ targets:
         # AstralAppearance and defaults to .system.
     sources:
       - path: App
+      # The bridge to the shared Rust core. It lives in the app target rather
+      # than the Swift package because it needs the xcframework, and a SwiftPM
+      # binaryTarget pointing at a generated artefact would make `swift build`
+      # fail on any checkout that has not run generate-bindings.sh yet.
+      - path: Bridge
     dependencies:
+      - target: MobileCoreBindings
       - package: Astral
         product: AstralAppShell
       - package: Astral
-        product: AstralCore
+        product: AstralContracts
+      - package: Astral
+        product: AstralUI
+      - package: Astral
+        product: AstralLayout
+
+  # The vendored UniFFI output, in a module of its own.
+  #
+  # It is here rather than in the app target for one reason: it does not compile
+  # in Swift 6 language mode. `uniffiTraitInterfaceCallAsync` passes an escaping
+  # closure as a `sending` parameter, which Swift 6 rejects outright — not a
+  # warning that `SWIFT_STRICT_CONCURRENCY` can tune, an error. Any app
+  # implementing `HttpTransport` (an async protocol written in Swift and called
+  # from Rust) will hit it.
+  #
+  # Compiling it into the app target would mean dropping the whole app to Swift 5
+  # to accommodate a vendored file. A separate module at `SWIFT_VERSION: 5.0`
+  # confines the exception to the generated code, and everything Astral wrote —
+  # the package and the bridge — stays Swift 6 with complete concurrency
+  # checking. When the codegen is Swift 6 clean upstream this target can be
+  # deleted and its one source folder moved back.
+  MobileCoreBindings:
+    type: framework
+    platform: iOS
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: tech.perseusoft.astral.mobilecorebindings
+        DEFINES_MODULE: YES
+        GENERATE_INFOPLIST_FILE: YES
+    sources:
+      - path: ../../crates/mobile-core/bindings/swift
+    dependencies:
+      # Built by `crates/mobile-core/generate-bindings.sh ios` and gitignored —
+      # a 34 MB static library is not a repository artefact.
+      - framework: ../../crates/mobile-core/bindings/ios/AstralCoreFFI.xcframework
+        embed: false
 
   AstralTests:
     type: bundle.unit-test

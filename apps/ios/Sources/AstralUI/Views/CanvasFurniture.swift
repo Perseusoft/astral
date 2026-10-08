@@ -1,13 +1,15 @@
 import SwiftUI
-import AstralCore
+import AstralContracts
 import AstralLayout
 
 /// What the canvas says before anything has been asked.
-struct EmptyCanvas: View {
+public struct EmptyCanvas: View {
+    public init() {}
+
     @Environment(\.astralColors) private var colors
     @Environment(\.windowMetrics) private var window
 
-    var body: some View {
+    public var body: some View {
         VStack(spacing: AstralSpacing.md) {
             Text("Ask for something")
                 .font(AstralFont.display)
@@ -32,11 +34,13 @@ struct EmptyCanvas: View {
 /// because the fastest way to find a layout bug on a device you do not have is
 /// to have the user read you this line. It is also the quickest way to see
 /// Stage Manager working: drag the window and watch the numbers move.
-struct LayoutReadout: View {
+public struct LayoutReadout: View {
+    public init() {}
+
     @Environment(\.astralColors) private var colors
     @Environment(\.windowMetrics) private var window
 
-    var body: some View {
+    public var body: some View {
         let decision = LayoutPlanner.plan(panelCount: 2, in: window)
         VStack(spacing: 2) {
             Text("\(Int(window.size.width))x\(Int(window.size.height))pt window")
@@ -56,10 +60,12 @@ struct LayoutReadout: View {
 }
 
 /// Says, on screen, that the data is fixtures.
-struct StubBanner: View {
+public struct StubBanner: View {
+    public init() {}
+
     @Environment(\.astralColors) private var colors
 
-    var body: some View {
+    public var body: some View {
         if StubCore.isStub {
             Text("Stub data — the shared core is not wired up yet")
                 .font(AstralFont.caption)

@@ -1,6 +1,6 @@
 #if DEBUG
 import SwiftUI
-import AstralCore
+import AstralContracts
 import AstralLayout
 import AstralUI
 
