@@ -239,6 +239,7 @@ describe("the generated document", () => {
     "/v1/agent/action",
     "/v1/agent/readability",
     "/v1/agent/chart-modify",
+    "/v1/web/search",
     "/v1/mark/resolve",
     "/v1/mark/{key}",
   ];
@@ -270,6 +271,7 @@ describe("the generated document", () => {
       "/v1/agent/readability": ["url", "html"],
       "/v1/agent/chart-modify": ["current_spec", "prompt"],
       "/v1/mark/resolve": ["service_id", "base_url", "mark_path", "hints_version"],
+      "/v1/web/search": ["query"],
     };
 
     const { paths } = await spec();
@@ -357,6 +359,7 @@ describe("the auth posture, stated per route", () => {
       ["/v1/uadp/translate", "post"],
       ["/v1/agent/action", "post"],
       ["/v1/agent/readability", "post"],
+      ["/v1/web/search", "post"],
       ["/v1/mark/resolve", "post"],
     ];
     for (const [path, method] of signed) {

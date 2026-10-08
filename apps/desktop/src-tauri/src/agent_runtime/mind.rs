@@ -919,6 +919,86 @@ impl WebAnswer {
     }
 }
 
+/// What the OS keychain says about the user's own OpenRouter key.
+///
+/// Three states, not two, because the third one changes what the user is owed.
+/// A key that is absent means the free tier is the product they chose; a
+/// keychain that cannot be read means they may well have stored one and we
+/// could not see it, which is worth saying out loud. Collapsing the two is how
+/// a BYOK user's prompt came to be sent to the operator's providers with
+/// nothing on screen to mention it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByokKey {
+    /// A key is stored for OpenRouter. The user pays, and their pick is live.
+    Present,
+    /// No key is stored. The operator-funded free tier is the product.
+    Absent,
+    /// The keychain itself could not be read — no Secret Service on a headless
+    /// Linux session, a locked login keyring. Indistinguishable from `Absent`
+    /// in what we can do about it, distinguishable in what we say.
+    Unreadable,
+}
+
+/// Who does the reasoning on a web-mode turn.
+///
+/// ## The decision this type exists to make explicit
+///
+/// Web mode has two halves — find pages, then say something true about them —
+/// and they were welded together on the gateway (`POST /v1/chat`, `mode:
+/// "web"`). That gateway spends the *operator's* provider keys, so it cannot be
+/// handed an arbitrary OpenRouter model id: doing so would ask PerseuSoft to
+/// pay for whatever model the user named. The consequence was that a user who
+/// had configured his own key, and picked DeepSeek, got
+/// `meta-llama/llama-3.3-70b-instruct` under every web answer, and said so
+/// twice before anyone looked.
+///
+/// The fix is not to send his key to the server — his key never leaves the OS
+/// keychain, and that constraint is not negotiable — it is to stop the server
+/// doing the thinking. The search is a tool: `POST /v1/web/search` returns ten
+/// `uadp:web_result` objects for the cost of one DuckDuckGo fetch and no tokens
+/// at all. With the results in hand, the device can reason over them with the
+/// user's own key, which is where the key already is.
+///
+/// So: **a user with a key reasons on their own model; a user without one gets
+/// the operator's, disclosed.** Both halves of that matter. The free tier is a
+/// real feature and keeps the better search path — the gateway's agentic loop,
+/// which can refine a query and search again — because that path is already
+/// paid for and taking it away would be a regression for the users with the
+/// least.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WebBrain {
+    /// Reason here, with the user's key, on this model id.
+    ///
+    /// The id is resolved, never `None`: "Auto" means Astral chooses, and
+    /// Astral choosing on a key the user supplied still spends the user's
+    /// money, so it resolves to [`DEFAULT_MODEL`] rather than to the operator's
+    /// chain. Auto is a choice about *which* model, not about whose bill.
+    ///
+    /// [`DEFAULT_MODEL`]: super::llm::models::DEFAULT_MODEL
+    OwnModel { model: String },
+    /// Reason on the gateway, on the operator's chain and the operator's bill.
+    ///
+    /// `keychain_unavailable` is true when a key might exist and could not be
+    /// read. It travels so the turn can say why it went this way; it does not
+    /// change the route, because a headless Linux box fails that lookup for
+    /// every user including the ones who never had a key, and refusing them the
+    /// free tier over it would be a worse answer than taking it.
+    OperatorTier { keychain_unavailable: bool },
+}
+
+/// The result list from `POST /v1/web/search` — pages, and nobody's prose.
+#[derive(Debug, Default, Clone)]
+struct WebResults {
+    /// The query the gateway reports having run.
+    query: String,
+    /// Whether a search actually happened. `true` with an empty `items` is "the
+    /// web had nothing"; `false` is "the search did not run", and they are
+    /// different sentences.
+    searched: bool,
+    /// `uadp:web_result` objects, passed through as the gateway produced them.
+    items: Vec<serde_json::Value>,
+}
+
 /// Why a web-mode turn never got to search.
 ///
 /// Every variant means the same thing to the reply — nothing was searched, so
@@ -3503,7 +3583,34 @@ impl AstralMind {
 
     /// The operator-funded tier: Astral's own gateway, its own provider chain,
     /// its own choice of model.
+    ///
+    /// The same string as `OPERATOR_TIER` in
+    /// `packages/astral-gateway/src/metering/tier.ts`, and both ends are now
+    /// pinned to it by a test. They were not: this constant was read here and
+    /// the gateway had never written a `tier` field, so the value was
+    /// synthesised on this side and compared against itself. That holds exactly
+    /// until a third operator-funded route appears, and then it is silent by
+    /// construction — which is the failure mode, not the mechanism.
     const TIER_ASTRAL_FREE: &'static str = "astral_free";
+
+    /// The tier a gateway response declares, or the operator tier when it
+    /// declares none.
+    ///
+    /// Read from the body, because the server is the only party that knows
+    /// whose key paid. The fallback is not a shrug: the two routes this is
+    /// called for — `/v1/llm` and `/v1/chat` — are operator-funded by
+    /// construction, and a desktop build newer than the deployed gateway must
+    /// not lose the disclosure during the window between the two deploys. What
+    /// the fallback is *not* is the source of truth; see
+    /// `tests/v1-operator-tier.test.ts`, which fails if the gateway stops
+    /// emitting the field.
+    fn tier_of(raw: &serde_json::Value) -> &str {
+        raw[Self::TIER_KEY]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .unwrap_or(Self::TIER_ASTRAL_FREE)
+    }
 
     /// Key under which a turn's usage names the model the user picked, when the
     /// answer did not come from it.
@@ -3577,57 +3684,8 @@ impl AstralMind {
             return self.call_astral_gateway(system, user_msg, temperature).await;
         }
 
-        let mut body = serde_json::json!({
-            "model": model,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user_msg }
-            ],
-            "max_tokens": 300,
-            // Guarantees OpenRouter includes the real per-request dollar cost
-            // in usage.cost regardless of account-level defaults.
-            "usage": { "include": true }
-        });
-
-        if let Some(temp) = temperature {
-            body["temperature"] = serde_json::json!(temp);
-        }
-
-        tracing::info!("[mind] → openrouter ({}): {}...", model, &user_msg[..user_msg.len().min(80)]);
-
-        match self.llm.complete(Provider::OpenRouter, body).await {
-            Ok(raw) => {
-                let content = raw["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
-                let returned_model = raw["model"].as_str().unwrap_or(model).to_string();
-                let provider = returned_model.split('/').next().unwrap_or("openrouter").to_string();
-
-                let usage = raw.get("usage").map(|u| {
-                    let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
-                    let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
-                    let total = u["total_tokens"].as_u64().unwrap_or(input_tokens + output_tokens);
-                    // OpenRouter reports the real per-request dollar cost in usage.cost.
-                    let cost = u["cost"].as_f64().unwrap_or(0.0);
-
-                    tracing::info!(
-                        "[mind] ← {} ({}): {} in + {} out = {} tokens (${:.6})",
-                        provider, returned_model, input_tokens, output_tokens, total, cost
-                    );
-
-                    serde_json::json!({
-                        "prompt_tokens": input_tokens,
-                        "completion_tokens": output_tokens,
-                        "total_tokens": total,
-                        "cost_usd": cost,
-                        "model": returned_model
-                    })
-                });
-
-                if content.is_empty() {
-                    return ("I found some results! Check the panels.".to_string(), usage);
-                }
-
-                (content, usage)
-            }
+        match self.openrouter_turn(model, system, user_msg, temperature).await {
+            Ok(answer) => answer,
             // No usable BYOK key — fall back to Astral's free metered tier
             // through the operator's gateway. The user can still chat; the
             // gateway answers 402 once their allowance is spent.
@@ -3649,6 +3707,13 @@ impl AstralMind {
             // account. What changes is that it stops being silent: the turn's
             // usage carries `byok_fallback`, so the frontend can say the answer
             // came from the operator's tier and why.
+            //
+            // Web mode does NOT share this policy, and the difference is
+            // deliberate — see `web_turn_on_own_model`. There, a key that was
+            // present at the start of the turn and then refused the request is
+            // reported as a refusal rather than quietly replaced, because the
+            // whole defect being fixed is an answer arriving from a model the
+            // user did not choose.
             Err(e @ (LlmError::MissingKey(_) | LlmError::Keychain(_))) => {
                 match &e {
                     LlmError::MissingKey(provider) => tracing::info!(
@@ -3671,6 +3736,129 @@ impl AstralMind {
             }
         }
     }
+
+    /// One OpenRouter request with the user's own key, with the failure handed
+    /// back instead of worded.
+    ///
+    /// Extracted from [`Self::call_openrouter`] because two callers need the
+    /// same request and must answer a failure differently. `call_openrouter`
+    /// turns a missing key into the operator's free tier, which is right for
+    /// every ordinary turn. Web mode cannot do that — it has already decided to
+    /// reason on the user's model and announced nothing to the contrary — so it
+    /// needs to see `LlmError` and say what happened. See
+    /// [`Self::web_turn_on_own_model`].
+    ///
+    /// `Ok(usage)` is `None` only when the provider returned no usage block.
+    /// `usage["model"]` is the id OpenRouter reports having served, which for a
+    /// `~…-latest` alias is the concrete model it resolved to — that is the
+    /// string the status line prints, and printing the resolved id rather than
+    /// the alias is correct: it is what answered.
+    async fn openrouter_turn(
+        &self,
+        model: &str,
+        system: &str,
+        user_msg: &str,
+        temperature: Option<f32>,
+    ) -> Result<(String, Option<serde_json::Value>), LlmError> {
+        // Same containment as `call_openrouter`'s: a test must never reach the
+        // developer's keychain or a billed endpoint. The web path cannot get
+        // here under test anyway (`byok_key` reports `Absent` whenever a stub
+        // gateway is configured), and this is the belt to that braces.
+        #[cfg(test)]
+        if self.gateway_override.is_some() {
+            return Err(LlmError::MissingKey("openrouter".to_string()));
+        }
+
+        let mut body = serde_json::json!({
+            "model": model,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user_msg }
+            ],
+            "max_tokens": 300,
+            // Guarantees OpenRouter includes the real per-request dollar cost
+            // in usage.cost regardless of account-level defaults.
+            "usage": { "include": true }
+        });
+
+        if let Some(temp) = temperature {
+            body["temperature"] = serde_json::json!(temp);
+        }
+
+        tracing::info!("[mind] → openrouter ({}): {}...", model, &user_msg[..user_msg.len().min(80)]);
+
+        let raw = self.llm.complete(Provider::OpenRouter, body).await?;
+
+        let content = raw["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+        let usage = Self::openrouter_usage(&raw, model);
+
+        if content.is_empty() {
+            return Ok(("I found some results! Check the panels.".to_string(), usage));
+        }
+
+        Ok((content, usage))
+    }
+
+    /// The usage block for an answer from the user's own key.
+    ///
+    /// Pure, and separated from the request so the one property this whole
+    /// change is judged on can be asserted: **the status line names the model
+    /// that actually answered.** That is the only reason the reported bug was
+    /// ever found, and it has to survive on the path that fixes it too.
+    ///
+    /// Three decisions worth stating.
+    ///
+    /// `model` is the id OpenRouter reports having *served*, not the one it was
+    /// asked for. For a floating alias the two differ by design —
+    /// `~deepseek/deepseek-flash-latest` resolves to
+    /// `deepseek/deepseek-v4.1-flash` — and the resolved id is the true answer
+    /// to "what replied to me".
+    ///
+    /// `provider` is the model's own vendor, not `"openrouter"`. On this path
+    /// the question the badge exists to answer is whose model this was, and
+    /// "Deepseek · deepseek/deepseek-v4.1-flash" answers it where "Openrouter ·
+    /// …" is the very label the user could not read anything into. It is also
+    /// what makes the chip appear at all: the status line draws the model only
+    /// inside a `Show when={provider}`, and this block used to carry no
+    /// `provider` whatsoever — so every BYOK turn named no model at all, and
+    /// the only turns that named one were the operator's.
+    ///
+    /// No `tier`: the operator's chain had no part in this. `mark_model_not_used`
+    /// keys on that absence, so inventing one here would make Astral announce a
+    /// substitution on the turn it just honoured.
+    fn openrouter_usage(raw: &serde_json::Value, asked_for: &str) -> Option<serde_json::Value> {
+        let returned_model = raw["model"].as_str().unwrap_or(asked_for).to_string();
+        let provider = returned_model
+            .split('/')
+            .next()
+            .filter(|p| !p.is_empty())
+            .unwrap_or("openrouter")
+            .trim_start_matches('~')
+            .to_string();
+
+        raw.get("usage").map(|u| {
+            let input_tokens = u["prompt_tokens"].as_u64().unwrap_or(0);
+            let output_tokens = u["completion_tokens"].as_u64().unwrap_or(0);
+            let total = u["total_tokens"].as_u64().unwrap_or(input_tokens + output_tokens);
+            // OpenRouter reports the real per-request dollar cost in usage.cost.
+            let cost = u["cost"].as_f64().unwrap_or(0.0);
+
+            tracing::info!(
+                "[mind] ← {} ({}): {} in + {} out = {} tokens (${:.6})",
+                provider, returned_model, input_tokens, output_tokens, total, cost
+            );
+
+            serde_json::json!({
+                "prompt_tokens": input_tokens,
+                "completion_tokens": output_tokens,
+                "total_tokens": total,
+                "cost_usd": cost,
+                "model": returned_model,
+                "provider": provider,
+            })
+        })
+    }
+
 
     /// The value of `usage.byok_fallback` when the keychain could not be read.
     ///
@@ -3850,7 +4038,7 @@ impl AstralMind {
                 // The free tier is funded by the operator — no user-visible cost.
                 "cost_usd": 0.0,
                 "model": model,
-                "tier": "astral_free",
+                "tier": Self::tier_of(&raw),
             })
         });
 
@@ -4437,7 +4625,7 @@ impl AstralMind {
                 // The route is operator-funded whatever the user's BYOK state —
                 // see the note in `process_web_search`.
                 "cost_usd": 0.0,
-                "tier": "astral_free",
+                "tier": Self::tier_of(raw),
                 "model": raw["model"].as_str().unwrap_or("astral-gateway"),
                 "provider": raw["provider"].as_str().unwrap_or("astral-gateway"),
             })
@@ -4446,11 +4634,290 @@ impl AstralMind {
         answer
     }
 
+    /// The system prompt for the on-device query planner. A machine contract,
+    /// so it is pinned to English whatever language the reply will be in.
+    const WEB_QUERY_SYSTEM: &'static str =
+        "You turn a user's message into one web search query. Reply with ONLY the query.";
+
+    /// Longest reply this crate will accept as a search query.
+    ///
+    /// A planner that starts explaining itself has not produced a query, and
+    /// using the explanation as one would search the web for the model's own
+    /// prose. Over this, the keyword fallback is used instead.
+    const WEB_QUERY_MAX_CHARS: usize = 120;
+
+    /// Ask for a search query, in the user's own words.
+    ///
+    /// ## Why the BYOK path cannot just use [`Self::extract_query`]
+    ///
+    /// That function is a stop-word filter with an English list. For "videos
+    /// about the new macbook pro" it yields "macbook pro", which is fine; for
+    /// "quiero ver análisis del nuevo macbook pro" it yields "quiero ver
+    /// análisis del nuevo macbook pro" minus nothing, because none of those are
+    /// in the list — and the user who reported this bug writes in Spanish. The
+    /// operator path never had that problem: the gateway's loop asks a model to
+    /// pick the query. Taking that away from the BYOK path would hand the user
+    /// their chosen model and a worse search, which is not a fix.
+    ///
+    /// So the planner moves on-device too, onto the same key and the same
+    /// model. It costs a second short call on the user's account; the operator
+    /// path spends two or more on the operator's.
+    ///
+    /// ## This is a planned search, not a loop
+    ///
+    /// One query, one search, one synthesis. The model is not given tools and
+    /// cannot ask for another search after seeing the results — there is no
+    /// tool executor in this crate. Fixed depth, stated as such.
+    ///
+    /// Never fails: anything unusable falls back to [`Self::extract_query`],
+    /// which is what every pre-BYOK web turn used to send.
+    async fn plan_web_query(&self, model: &str, user_input: &str) -> String {
+        let fallback = Self::extract_query(user_input);
+        let history = self.get_history_context().await;
+        let prompt = Self::web_query_prompt(user_input, &history);
+
+        // Low temperature: this is a contract, not a conversation. Same
+        // treatment as the routing prompt.
+        let Ok((reply, _)) = self
+            .openrouter_turn(model, Self::WEB_QUERY_SYSTEM, &prompt, Some(0.1))
+            .await
+        else {
+            tracing::info!("[mind:web:byok] query planning unavailable, using keywords");
+            return fallback;
+        };
+
+        match Self::read_planned_query(&reply) {
+            Some(query) => {
+                tracing::info!("[mind:web:byok] planned query '{}' from '{}'", query, user_input);
+                query
+            }
+            None => fallback,
+        }
+    }
+
+    /// The planner's prompt.
+    ///
+    /// Two rules carry the weight. **Keep the user's language**, because the
+    /// pages worth finding for a Spanish question are usually Spanish pages and
+    /// an English translation of the query quietly changes the answer. **Reply
+    /// with the query alone**, because the reply is used as a string and an
+    /// apologetic sentence would be searched for verbatim.
+    fn web_query_prompt(user_input: &str, history: &str) -> String {
+        let history_block = if history.is_empty() {
+            String::new()
+        } else {
+            format!("Previous messages:\n{history}\n\n")
+        };
+        format!(
+            "{}User message: \"{}\"\n\n\
+             Write the web search query that finds what they are asking for. Rules:\n\
+             - Keep the user's own language. Do not translate it.\n\
+             - Fix obvious typos.\n\
+             - Drop conversational filler ('I want to see', 'can you find me').\n\
+             - 2 to 8 words.\n\
+             - Use the previous messages only to resolve what 'it' or 'that' refers to.\n\
+             Reply with ONLY the query. No quotes, no explanation, no punctuation at the end.",
+            history_block, user_input
+        )
+    }
+
+    /// Read a planner reply as a query, or decide it is not one.
+    ///
+    /// Rejects the empty answer and the essay. A model that replied with a
+    /// paragraph did not answer the question asked, and searching the web for
+    /// the paragraph is worse than searching for the user's own keywords.
+    fn read_planned_query(reply: &str) -> Option<String> {
+        let cleaned = reply
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('`')
+            .trim()
+            .to_string();
+
+        if cleaned.is_empty() || cleaned.chars().count() > Self::WEB_QUERY_MAX_CHARS {
+            return None;
+        }
+        Some(cleaned)
+    }
+
+    /// Where the gateway runs a search and returns the pages, with no model
+    /// attached.
+    ///
+    /// Contract, held identical on both sides
+    /// (`packages/astral-gateway/src/routes/chat.ts`):
+    ///
+    /// ```text
+    /// POST /v1/web/search
+    /// body:  { query }
+    /// 200:   { query, searched: true,  items: [uadp:web_result], response_time_ms }
+    /// 200:   { query, searched: false, items: [], error: "search_unavailable" }
+    /// ```
+    ///
+    /// This is the half of web mode that is a *tool*. It costs the operator one
+    /// DuckDuckGo HTML fetch and no tokens whatsoever, which is what makes it
+    /// servable to everyone while the reasoning moves to whoever can pay for
+    /// it. It carries no `tier` and must not: no model of anyone's wrote any of
+    /// it, and a `tier` on a result list would make the status line announce a
+    /// substitution on the one web turn where the user's own model answers.
+    const WEB_RESULTS_PATH: &'static str = "/v1/web/search";
+
+    /// Longest query the search route accepts (`t.String({ maxLength: 512 })`).
+    ///
+    /// Clamped here rather than discovered as a 422, because a 422 would reach
+    /// the user as "nothing was searched" when the truth is that too much was
+    /// sent.
+    const WEB_RESULTS_MAX_QUERY_CHARS: usize = 512;
+
+    /// Ask the gateway for search results, and nothing else.
+    ///
+    /// Every outcome is either pages or a named reason there are none. The
+    /// statuses are read exactly as [`Self::ask_gateway_to_search`] reads them,
+    /// so a quota or rate-limit answer reaches the user in the same words
+    /// whichever half of web mode hit it.
+    async fn ask_gateway_for_results(&self, query: &str) -> Result<WebResults, WebSearchFailure> {
+        let url = format!("{}{}", self.gateway_url(), Self::WEB_RESULTS_PATH);
+        let query: String = query
+            .trim()
+            .chars()
+            .take(Self::WEB_RESULTS_MAX_QUERY_CHARS)
+            .collect();
+
+        let mut request = self
+            .http
+            .post(&url)
+            .header(DEVICE_ID_HEADER, crate::device::device_id());
+
+        // Attached for the same reason every other gateway call attaches it: the
+        // guard is a no-op wherever `GATEWAY_API_KEY` is unset — which is
+        // production today — and a caller that works because a check is
+        // switched off is a caller that breaks on the day someone switches it
+        // on, with nobody connecting the two.
+        if let Some(signature) = crate::commands::gateway::sign() {
+            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
+        }
+
+        tracing::info!("[mind:web] → {} (search only): {}", url, query);
+
+        let response = match request.json(&serde_json::json!({ "query": query })).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!("[mind:web] gateway unreachable, nothing searched: {}", e);
+                return Err(WebSearchFailure::Unreachable);
+            }
+        };
+
+        let status = response.status().as_u16();
+
+        if status == 402 {
+            let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+            tracing::warn!(
+                "[mind:web] gateway quota exhausted (scope: {}), nothing searched",
+                payload["scope"].as_str().unwrap_or("unknown")
+            );
+            return Err(WebSearchFailure::QuotaExhausted(Self::quota_exhausted_message(&payload)));
+        }
+
+        if status == 429 {
+            tracing::warn!("[mind:web] gateway rate-limited, nothing searched");
+            return Err(WebSearchFailure::RateLimited);
+        }
+
+        if !(200..300).contains(&status) {
+            let detail = response.text().await.unwrap_or_default();
+            tracing::error!(
+                "[mind:web] gateway HTTP {} on the search route, nothing searched: {}",
+                status,
+                detail.chars().take(200).collect::<String>()
+            );
+            return Err(WebSearchFailure::Unreachable);
+        }
+
+        let raw = match response.json::<serde_json::Value>().await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("[mind:web] gateway sent an unreadable search body: {}", e);
+                return Err(WebSearchFailure::Unreachable);
+            }
+        };
+
+        Ok(Self::read_web_only(&raw, &query))
+    }
+
+    /// Read `/v1/web/search`'s answer.
+    ///
+    /// `searched: false` is a failure of the search, not an empty web, and it
+    /// is reported as such — the caller words the two differently and the
+    /// gateway is explicit about which happened, so this does not have to
+    /// guess.
+    ///
+    /// An item with no `url` is dropped: a result the user cannot open is not a
+    /// result, and the renderer would draw a dead row. Everything else is
+    /// passed through as the gateway produced it rather than rebuilt — the
+    /// objects are already `uadp:web_result` with `label`, `url`, `snippet` and
+    /// `source_domain`, which is exactly what the renderer reads.
+    fn read_web_only(raw: &serde_json::Value, fallback_query: &str) -> WebResults {
+        let query = raw["query"]
+            .as_str()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .unwrap_or(fallback_query)
+            .to_string();
+
+        if raw["searched"].as_bool() != Some(true) {
+            return WebResults { query, searched: false, items: Vec::new() };
+        }
+
+        let items = raw["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["url"].as_str().is_some_and(|url| !url.trim().is_empty()))
+            .cloned()
+            .collect();
+
+        WebResults { query, searched: true, items }
+    }
+
     /// Run one web-mode turn.
     ///
-    /// The search is the gateway's to run (see [`Self::WEB_SEARCH_PATH`]); this
-    /// decides what the user is told about it, and the three outcomes are kept
-    /// apart because they were not before:
+    /// ## The routing decision, which is the whole point of this function
+    ///
+    /// Web mode has two halves — find pages, then say something true about them
+    /// — and they used to be welded together on the gateway. The gateway spends
+    /// the operator's provider keys, so it could not be handed the model id the
+    /// user picked; the consequence was that a user who had configured BYOK
+    /// *specifically so that he paid* read `meta-llama/llama-3.3-70b-instruct`
+    /// under every web answer while the picker showed DeepSeek ticked, and
+    /// reported it twice.
+    ///
+    /// So the halves are separated. The gateway serves the search
+    /// ([`Self::WEB_RESULTS_PATH`] — a DuckDuckGo fetch, no tokens, nobody's
+    /// model) and whoever can pay does the reasoning:
+    ///
+    /// - **a key in the keychain** → [`Self::web_turn_on_own_model`]. The
+    ///   user's model answers, on the user's account, from this device. The key
+    ///   never leaves the OS keychain — `crates/llm-client` reads it per call
+    ///   and the gateway is not in the request at all.
+    /// - **no key** → [`Self::web_turn_on_operator_tier`]. The operator's
+    ///   agentic loop, exactly as before, with the substitution disclosed.
+    ///
+    /// ## What has NOT moved on-device
+    ///
+    /// The loop. The gateway's `mode: "web"` path can decide to search again
+    /// with a better query, and nothing in this crate can run a tool call —
+    /// there is no tool-execution path here and `openrouter_turn` reads
+    /// `choices[0].message.content` and nothing else. What moved is the final
+    /// synthesis over one search. That is a real improvement for the user who
+    /// asked for it and it is not the same thing as an on-device agent; saying
+    /// otherwise would be the kind of claim this codebase keeps having to
+    /// retract. A second iteration would need a tool executor in Rust, and that
+    /// is the next change, not this one.
+    ///
+    /// ## The three outcomes, kept apart
     ///
     /// - **results** — they go out as panels, and the prose is the gloss on them;
     /// - **a search that found nothing** — said as that, from localised copy;
@@ -4458,25 +4925,265 @@ impl AstralMind {
     ///   with [`AgentError::web_search_unavailable`], and with no reply composed.
     ///   This is the one the old path could not express: it asked the model for an
     ///   answer regardless, and got a confident one.
-    ///
-    /// One consequence worth stating: this route is funded by the operator even
-    /// for a user who has stored their own OpenRouter key, because the tool loop
-    /// and the search live on the gateway and there is no route that returns
-    /// search results alone. BYOK still covers every other turn.
-    ///
-    /// The model the user picked therefore does not serve a web turn, and the
-    /// request does not carry it — `/v1/chat` takes a provider *alias* from its
-    /// own chain, not an arbitrary OpenRouter model id, and forwarding one
-    /// would ask the operator to pay for whatever the user named. What changed
-    /// is that the turn now says so: the usage carries `requested_model` and
-    /// the status line prints it next to the model that did answer. Until it
-    /// did, a user who picked DeepSeek got Llama on every web turn with nothing
-    /// anywhere to tell him, and formed his opinion of DeepSeek from it.
     async fn process_web_search<R: tauri::Runtime>(
         &self,
         query: &str,
         user_input: &str,
         language: ReplyLanguage,
+        app: &tauri::AppHandle<R>,
+    ) -> Result<(), MindError> {
+        let chosen = self.model_override.read().await.clone();
+        let brain = Self::decide_web_brain(self.byok_key().await, chosen.as_deref());
+
+        match brain {
+            WebBrain::OwnModel { model } => {
+                self.web_turn_on_own_model(&model, query, user_input, language, app)
+                    .await
+            }
+            WebBrain::OperatorTier { keychain_unavailable } => {
+                self.web_turn_on_operator_tier(
+                    query,
+                    user_input,
+                    language,
+                    chosen.as_deref(),
+                    keychain_unavailable,
+                    app,
+                )
+                .await
+            }
+        }
+    }
+
+    /// Who reasons over this turn's search results.
+    ///
+    /// Pure, and separated from the keychain probe on purpose: the four cases
+    /// below are the product decision, and a decision nobody can test is a
+    /// decision nobody can review. See `tests::web_brain_*`.
+    ///
+    /// | key | picker | who answers |
+    /// |---|---|---|
+    /// | present | a model | that model, user's account |
+    /// | present | Auto | [`DEFAULT_MODEL`], user's account |
+    /// | absent | either | the operator's chain, disclosed |
+    /// | unreadable | either | the operator's chain, disclosed, with a reason |
+    ///
+    /// The Auto row is the one worth arguing about. "Auto" could mean "let
+    /// Astral pick, and let Astral pay" — but a user who has gone to Settings
+    /// and pasted an OpenRouter key has said which account this app spends on,
+    /// and nothing about leaving the model picker alone retracts that. Auto is
+    /// a choice about *which model*, not about *whose bill*, so it resolves to
+    /// Astral's default model on the user's own key. Nothing is displaced, so
+    /// nothing is disclosed — the status line simply names the model that
+    /// answered, which is all it ever needed to do.
+    ///
+    /// [`DEFAULT_MODEL`]: super::llm::models::DEFAULT_MODEL
+    fn decide_web_brain(key: ByokKey, chosen: Option<&str>) -> WebBrain {
+        match key {
+            ByokKey::Present => WebBrain::OwnModel {
+                model: chosen
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or(super::llm::models::DEFAULT_MODEL)
+                    .to_string(),
+            },
+            ByokKey::Absent => WebBrain::OperatorTier { keychain_unavailable: false },
+            ByokKey::Unreadable => WebBrain::OperatorTier { keychain_unavailable: true },
+        }
+    }
+
+    /// Ask the OS keychain whether the user has their own OpenRouter key.
+    ///
+    /// A presence probe and nothing else: `SecretStore::get` returns the
+    /// secret, this returns whether there was one, and the value is dropped
+    /// inside this function. Nothing about the key reaches the caller, the
+    /// frontend, or a log line.
+    ///
+    /// Asked *before* the turn is routed rather than discovered from a
+    /// `MissingKey` error halfway through, because the answer decides which of
+    /// two different requests to make. Doing it the other way round means
+    /// starting the operator's agentic loop and then wishing you hadn't.
+    async fn byok_key(&self) -> ByokKey {
+        // A test must never read the developer's own keychain: on a machine
+        // with a real OpenRouter key stored, every web-mode test would route
+        // to a billed live API call with the developer's credential. A stub
+        // gateway is only ever configured by a test (see `gateway_override`),
+        // so this cannot affect a shipped build. The on-device branch is
+        // covered by `decide_web_brain` and the prompt/usage builders, which
+        // are pure.
+        #[cfg(test)]
+        if self.gateway_override.is_some() {
+            return ByokKey::Absent;
+        }
+
+        match identity_broker::SecretStore::get("byok", Provider::OpenRouter.as_str()) {
+            Ok(Some(_)) => ByokKey::Present,
+            Ok(None) => ByokKey::Absent,
+            Err(e) => {
+                tracing::warn!(
+                    "[mind:web] keychain unreadable ({}) — routing this turn to the operator tier",
+                    e
+                );
+                ByokKey::Unreadable
+            }
+        }
+    }
+
+    /// A web turn the user's own model answers.
+    ///
+    /// Two requests, in this order, and the order is the design: the gateway is
+    /// asked for pages, then the user's model is asked about those pages. The
+    /// second request goes straight to OpenRouter from this process with the
+    /// key read out of the OS keychain for the duration of the call. The
+    /// gateway is not in it, sees none of it, and could not be given the key
+    /// even by mistake.
+    ///
+    /// The three ways this ends:
+    ///
+    /// - **the search failed** → `agent:error`, no prose, same as the operator
+    ///   path. Nothing was found, so there is nothing to word.
+    /// - **the search found nothing** → the panels are empty and the localised
+    ///   "searched, found nothing" sentence goes out *without* calling the
+    ///   model. Paying the user's account to have a model say "there was
+    ///   nothing" about an empty list is both a cost and an invitation to
+    ///   invent.
+    /// - **the user's provider refused** → the panels stay and the prose says
+    ///   so, by model name. It does **not** fall back to the operator's model;
+    ///   [`ReplyLanguage::byok_model_refused_reply`] carries the argument.
+    async fn web_turn_on_own_model<R: tauri::Runtime>(
+        &self,
+        model: &str,
+        query: &str,
+        user_input: &str,
+        language: ReplyLanguage,
+        app: &tauri::AppHandle<R>,
+    ) -> Result<(), MindError> {
+        let start = std::time::Instant::now();
+        let message = if user_input.trim().is_empty() { query } else { user_input };
+
+        // The query the user's own model would search for, not the one an
+        // English stop-word list leaves behind. See `plan_web_query`; `query`
+        // is that fallback and is what this returns if the planner cannot be
+        // reached.
+        let planned = self.plan_web_query(model, message).await;
+
+        let _ = app.emit(
+            "agent:searching",
+            serde_json::json!({ "services": ["web"], "query": &planned }),
+        );
+
+        let found = match self.ask_gateway_for_results(&planned).await {
+            Ok(found) => found,
+            Err(failure) => {
+                let _ = app.emit(
+                    "agent:error",
+                    AgentError::web_search_unavailable(failure.message(language)),
+                );
+                return Ok(());
+            }
+        };
+
+        // A search that did not run is not an empty web, and this path must not
+        // borrow the other's sentence. The gateway says which happened, so
+        // there is nothing to infer: `searched: false` goes out on
+        // `agent:error` exactly like an unreachable gateway, because from the
+        // user's side it is the same event — nothing was searched.
+        if !found.searched {
+            tracing::warn!("[mind:web:byok] the gateway answered without searching");
+            let _ = app.emit(
+                "agent:error",
+                AgentError::web_search_unavailable(
+                    WebSearchFailure::Unreachable.message(language),
+                ),
+            );
+            return Ok(());
+        }
+
+        self.emit_web_results(&found.items, app);
+
+        let queries = vec![found.query.clone()];
+
+        if found.items.is_empty() {
+            tracing::info!("[mind:web:byok] searched {:?}, nothing found", found.query);
+            let usage = Self::web_usage(
+                None,
+                start.elapsed().as_millis(),
+                &queries,
+                0,
+            );
+            self.emit_response_with_usage(language.web_search_empty_reply(), Some(usage), app);
+            return Ok(());
+        }
+
+        let persona = self.build_persona(language).await;
+        let history = self.get_history_context().await;
+        let prompt = Self::web_synthesis_prompt(message, &history, &found.items, language);
+
+        // No temperature override, same as every other conversational call:
+        // the user picked this model and its own sampling is part of what they
+        // picked.
+        match self.openrouter_turn(model, &persona, &prompt, None).await {
+            Ok((text, model_usage)) => {
+                let usage = Self::web_usage(
+                    model_usage,
+                    start.elapsed().as_millis(),
+                    &queries,
+                    found.items.len(),
+                );
+                tracing::info!(
+                    "[mind:web:byok] {} results, answered by {}",
+                    found.items.len(),
+                    usage["model"].as_str().unwrap_or(model)
+                );
+                self.emit_response_with_usage(&text, Some(usage), app);
+                Ok(())
+            }
+            Err(e) => {
+                // The provider's own words go to the log and no further: it is a
+                // remote string, and the user needs the actionable sentence
+                // rather than a vendor error code.
+                tracing::error!(
+                    "[mind:web:byok] {} refused the request, no summary composed: {}",
+                    model,
+                    e
+                );
+                let usage = Self::web_usage(
+                    None,
+                    start.elapsed().as_millis(),
+                    &queries,
+                    found.items.len(),
+                );
+                self.emit_response_with_usage(
+                    &language.byok_model_refused_reply(model),
+                    Some(usage),
+                    app,
+                );
+                Ok(())
+            }
+        }
+    }
+
+    /// A web turn the operator's gateway answers, for a user with no key.
+    ///
+    /// Unchanged from what shipped, and deliberately so: this path keeps the
+    /// gateway's agentic loop, which can refine a query and search again. The
+    /// free tier is a real feature and the users on it are the ones with the
+    /// least; taking the better search away from them to make the two paths
+    /// symmetrical would be a regression dressed as tidiness.
+    ///
+    /// What it owes the user is the disclosure, and that is what changed. The
+    /// turn carries `tier` (now stated by the gateway, read here) and
+    /// `requested_model` whenever the picker named something the operator's
+    /// chain did not serve, so the status line reads
+    /// "Openrouter · meta-llama/llama-3.3-70b-instruct · not
+    /// ~deepseek/deepseek-flash-latest" instead of leaving the user to guess
+    /// whether a label he did not recognise was his own choice.
+    async fn web_turn_on_operator_tier<R: tauri::Runtime>(
+        &self,
+        query: &str,
+        user_input: &str,
+        language: ReplyLanguage,
+        chosen: Option<&str>,
+        keychain_unavailable: bool,
         app: &tauri::AppHandle<R>,
     ) -> Result<(), MindError> {
         let start = std::time::Instant::now();
@@ -4522,42 +5229,26 @@ impl AstralMind {
 
         // Emit the results as data panels, so what the user reads has something
         // behind it they can check.
-        if !answer.results.is_empty() {
-            let _ = app.emit(
-                "agent:action_result",
-                serde_json::json!({
-                    "results": [{
-                        "action": "web_search",
-                        "service": Self::WEB_SEARCH_SERVICE_ID,
-                        "success": true,
-                        "data": { "items": &answer.results },
-                        "hints": {
-                            "category": "web",
-                            "rendering": {
-                                "layout": "list",
-                                "default_view": "list"
-                            }
-                        }
-                    }]
-                }),
-            );
-        }
+        self.emit_web_results(&answer.results, app);
 
-        let mut usage = answer.usage.clone().unwrap_or_else(|| serde_json::json!({}));
-        usage["search_mode"] = serde_json::json!("web");
-        usage["response_time_ms"] = serde_json::json!(elapsed_ms);
-        usage["result_count"] = serde_json::json!(answer.results.len());
-        usage["search_queries"] = serde_json::json!(answer.queries);
-        // The model the user picked did not answer this, and could not have:
-        // see `mark_model_not_used`. Said in the status line rather than left
-        // for the user to notice, because the alternative is what happened —
-        // a user picked DeepSeek, read "meta-llama/llama-3.3-70b-instruct"
-        // next to every answer, and had no way to tell a substitution from a
-        // label he did not recognise.
-        Self::mark_model_not_used(&mut usage, self.model_override.read().await.as_deref());
-        // No `pages_crawled`: the gateway reads a result list, it does not crawl
-        // the pages in it. The old path set it to the result count, so every turn
-        // claimed to have read ten articles it had never opened.
+        let mut usage = Self::web_usage(
+            answer.usage.clone(),
+            elapsed_ms,
+            &answer.queries,
+            answer.results.len(),
+        );
+        // The model the user picked did not answer this, and on this path could
+        // not have: see `mark_model_not_used`. Said in the status line rather
+        // than left for the user to notice, because the alternative is what
+        // happened — a user picked DeepSeek, read
+        // "meta-llama/llama-3.3-70b-instruct" next to every answer, and had no
+        // way to tell a substitution from a label he did not recognise.
+        Self::mark_model_not_used(&mut usage, chosen);
+        if keychain_unavailable {
+            // The user may well have a key; we could not read the keychain. The
+            // same marker the ordinary BYOK fallback uses, for the same reason.
+            usage["byok_fallback"] = serde_json::json!(Self::BYOK_FALLBACK_KEYCHAIN);
+        }
 
         if !answer.searched {
             tracing::warn!("[mind:web] the gateway answered without searching");
@@ -4565,6 +5256,123 @@ impl AstralMind {
 
         self.emit_response_with_usage(&answer.reply(language), Some(usage), app);
         Ok(())
+    }
+
+    /// Put a web result list on the canvas.
+    ///
+    /// Shared by both web paths so the panels are identical whoever did the
+    /// reasoning. An empty list emits nothing at all: a panel with no rows
+    /// reads as a failed render rather than as an empty web.
+    fn emit_web_results<R: tauri::Runtime>(
+        &self,
+        items: &[serde_json::Value],
+        app: &tauri::AppHandle<R>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let _ = app.emit(
+            "agent:action_result",
+            serde_json::json!({
+                "results": [{
+                    "action": "web_search",
+                    "service": Self::WEB_SEARCH_SERVICE_ID,
+                    "success": true,
+                    "data": { "items": items },
+                    "hints": {
+                        "category": "web",
+                        "rendering": {
+                            "layout": "list",
+                            "default_view": "list"
+                        }
+                    }
+                }]
+            }),
+        );
+    }
+
+    /// The status-line facts for a web turn, on top of whatever the answering
+    /// model reported.
+    ///
+    /// `base` is the usage from whoever answered — OpenRouter on the BYOK path,
+    /// the gateway on the operator path — and it is what carries `model`,
+    /// `provider`, the token counts and the real cost. **Nothing here
+    /// overwrites `model`.** That field is the only reason this bug was ever
+    /// found: the status line names the model that actually answered, and a
+    /// turn where that is the user's DeepSeek must read `deepseek/...`, a turn
+    /// where it is the operator's Llama must read `meta-llama/...`, and neither
+    /// may be relabelled to look like the other.
+    ///
+    /// No `pages_crawled`: a result list is read, not crawled. The old path set
+    /// it to the result count, so every turn claimed to have opened ten
+    /// articles it had never fetched.
+    fn web_usage(
+        base: Option<serde_json::Value>,
+        elapsed_ms: u128,
+        queries: &[String],
+        result_count: usize,
+    ) -> serde_json::Value {
+        let mut usage = base.unwrap_or_else(|| serde_json::json!({}));
+        usage["search_mode"] = serde_json::json!("web");
+        usage["response_time_ms"] = serde_json::json!(elapsed_ms);
+        usage["result_count"] = serde_json::json!(result_count);
+        usage["search_queries"] = serde_json::json!(queries);
+        usage
+    }
+
+    /// The prompt that turns a result list into two or three true sentences.
+    ///
+    /// Built from the same [`Self::DATA_GROUNDING_RULES`] the UADP path uses,
+    /// and for the same reason: handed a list and an instruction to be helpful,
+    /// a model will name a publisher that is not in it. Every title, snippet
+    /// and domain the model is allowed to mention is in the block above the
+    /// rules, and the rules say so in as many words.
+    ///
+    /// Each result is rendered as title / domain / snippet and nothing else.
+    /// The URL is deliberately absent: the model has no reason to quote one,
+    /// the panels carry the links, and a URL in the prompt is a string a model
+    /// will cheerfully recombine into one that does not exist.
+    fn web_synthesis_prompt(
+        user_input: &str,
+        history: &str,
+        items: &[serde_json::Value],
+        language: ReplyLanguage,
+    ) -> String {
+        let mut list = String::new();
+        for (i, item) in items.iter().enumerate() {
+            let title = item["label"]
+                .as_str()
+                .or_else(|| item["title"].as_str())
+                .unwrap_or("(untitled)")
+                .trim();
+            let domain = item["source_domain"].as_str().unwrap_or("").trim();
+            let snippet = item["snippet"].as_str().unwrap_or("").trim();
+            list.push_str(&format!("{}. {}", i + 1, Self::truncate_chars(title, 200)));
+            if !domain.is_empty() {
+                list.push_str(&format!(" — {domain}"));
+            }
+            list.push('\n');
+            if !snippet.is_empty() {
+                list.push_str(&format!("   {}\n", Self::truncate_chars(snippet, 400)));
+            }
+        }
+
+        let history_block = if history.is_empty() {
+            String::new()
+        } else {
+            format!("\n\nConversation context (previous messages):\n{history}")
+        };
+
+        format!(
+            "The user asked: '{}'{}\n\nHere are the web results that came back. They are the \
+             only pages you have, and you have not opened any of them — you have these \
+             titles, domains and snippets:\n{}\n\n{}\n{}",
+            user_input,
+            history_block,
+            list,
+            Self::DATA_GROUNDING_RULES,
+            language.reply_instruction()
+        )
     }
 
     fn emit_response<R: tauri::Runtime>(&self, content: &str, app: &tauri::AppHandle<R>) {
@@ -8527,5 +9335,594 @@ mod web_search_tests {
                 .expect_err("unreadable is not empty"),
             WebSearchFailure::Unreachable
         );
+    }
+
+    // ── Who reasons over a web turn ───────────────────────────────────────
+    //
+    // The reported bug, twice: "aún pide llama a pesar que tengo seleccionado
+    // deepseek." A user with a BYOK OpenRouter key, DeepSeek ticked in the
+    // picker, asked in WEB mode, and read `meta-llama/llama-3.3-70b-instruct`.
+    //
+    // The four cases below ARE the product decision. They are asserted on a
+    // pure function because a decision nobody can test is a decision nobody
+    // can review — and because the real input is the OS keychain, which a unit
+    // test must never touch (a developer with a real key stored would have
+    // every run of this file make a billed live API call on their credential).
+
+    /// A key and a pick: the user's model answers, on the user's account. This
+    /// is the bug, fixed.
+    #[test]
+    fn a_key_and_a_pick_reason_on_the_users_own_model() {
+        assert_eq!(
+            AstralMind::decide_web_brain(
+                ByokKey::Present,
+                Some("~deepseek/deepseek-flash-latest")
+            ),
+            WebBrain::OwnModel { model: "~deepseek/deepseek-flash-latest".to_string() },
+            "the user supplied the key and named the model — there is nobody else's \
+             bill to protect and nothing to substitute"
+        );
+    }
+
+    /// Auto with a key is still the user's bill.
+    ///
+    /// The argument, because this is the row that is a judgement call: a user
+    /// who has pasted an OpenRouter key into Settings has said which account
+    /// this app spends on, and leaving the model picker alone does not retract
+    /// that. Auto chooses a *model*, not a payer. So it resolves to Astral's
+    /// default model on the user's own key — and nothing is displaced, so
+    /// nothing is disclosed.
+    #[test]
+    fn auto_with_a_key_means_astral_picks_the_model_and_the_user_still_pays() {
+        for chosen in [None, Some(""), Some("   ")] {
+            assert_eq!(
+                AstralMind::decide_web_brain(ByokKey::Present, chosen),
+                WebBrain::OwnModel {
+                    model: crate::agent_runtime::llm::models::DEFAULT_MODEL.to_string()
+                },
+                "Auto ({chosen:?}) must not quietly move the turn onto the operator's \
+                 chain — the key says whose account this is"
+            );
+        }
+    }
+
+    /// No key: the free tier, which is a real feature and must keep working.
+    #[test]
+    fn no_key_keeps_the_operator_funded_free_tier() {
+        for chosen in [None, Some("~deepseek/deepseek-flash-latest")] {
+            assert_eq!(
+                AstralMind::decide_web_brain(ByokKey::Absent, chosen),
+                WebBrain::OperatorTier { keychain_unavailable: false },
+                "a user with no key of their own gets the operator's model — the \
+                 honest answer there, and it is still disclosed ({chosen:?})"
+            );
+        }
+    }
+
+    /// A keychain that cannot be read routes to the operator *and says so*.
+    ///
+    /// Not a hard failure: a headless Linux session with no Secret Service
+    /// fails this lookup for every user, including the ones who never had a
+    /// key, and denying them the free tier over it would be a worse answer.
+    /// What it must not be is silent — a user who DID store a key is having
+    /// their prompt sent to the operator's providers.
+    #[test]
+    fn an_unreadable_keychain_falls_back_and_carries_the_reason() {
+        assert_eq!(
+            AstralMind::decide_web_brain(ByokKey::Unreadable, Some("deepseek/deepseek-chat")),
+            WebBrain::OperatorTier { keychain_unavailable: true }
+        );
+    }
+
+    // ── The tier is read from the body, not from our own handwriting ──────
+
+    /// **The dead-code defect.** `call_byok_openrouter` discloses a
+    /// substitution only when the turn's usage says the operator's tier served
+    /// it — and that field had never been written by anybody but this crate.
+    /// A constant read on one side and never emitted on the other is not a
+    /// mechanism; it is a coincidence, and the first operator-funded path added
+    /// without noticing is silent by construction.
+    ///
+    /// So this asserts the value TRAVELS: the stub states it, the usage carries
+    /// it, and the disclosure follows from it. The gateway half is pinned in
+    /// `packages/astral-gateway/tests/v1-operator-tier.test.ts`, which fails if
+    /// `/v1/llm` or `/v1/chat` stops emitting the field.
+    #[tokio::test]
+    async fn the_tier_the_gateway_states_is_the_tier_the_turn_carries() {
+        let (gateway, _) = gateway_answering(
+            200,
+            serde_json::json!({
+                "content": "The operator's chain answered.",
+                "model": "meta-llama/llama-3.3-70b-instruct",
+                "usage": { "prompt_tokens": 900, "completion_tokens": 120, "total_tokens": 1020 },
+                // Emitted by the server. This is the half that did not exist.
+                "tier": "astral_free",
+            }),
+        )
+        .await;
+        let mind = a_mind_talking_to(&gateway);
+        mind.set_model("~deepseek/deepseek-flash-latest".to_string()).await;
+
+        let (_, usage) = mind.call_byok_openrouter("persona", "hola").await;
+        let usage = usage.expect("the stub reported usage");
+
+        assert_eq!(usage["tier"], "astral_free", "the field the server stated");
+        assert_eq!(
+            usage["requested_model"], "~deepseek/deepseek-flash-latest",
+            "and because it travelled, the status line can say the pick was not honoured"
+        );
+    }
+
+    /// A tier the gateway names that is NOT the operator's claims no
+    /// substitution.
+    ///
+    /// This is what proves the value is read rather than assumed. If this crate
+    /// were still synthesising `astral_free` for everything that came back from
+    /// the gateway, a turn labelled otherwise would still be stamped — and the
+    /// test would fail here.
+    #[tokio::test]
+    async fn a_tier_that_is_not_the_operators_claims_no_substitution() {
+        let (gateway, _) = gateway_answering(
+            200,
+            serde_json::json!({
+                "content": "Answered elsewhere.",
+                "model": "deepseek/deepseek-v4.1-flash",
+                "usage": { "prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20 },
+                "tier": "some_future_tier_that_is_not_ours",
+            }),
+        )
+        .await;
+        let mind = a_mind_talking_to(&gateway);
+        mind.set_model("~deepseek/deepseek-flash-latest".to_string()).await;
+
+        let (_, usage) = mind.call_byok_openrouter("persona", "hola").await;
+        let usage = usage.expect("the stub reported usage");
+
+        assert_eq!(usage["tier"], "some_future_tier_that_is_not_ours");
+        assert!(
+            usage.get("requested_model").is_none(),
+            "the disclosure must follow the tier the server stated, not an \
+             assumption about which route we think we called"
+        );
+    }
+
+    /// A gateway older than this build still gets the disclosure.
+    ///
+    /// `tier_of` falls back to the operator tier when the body is silent, which
+    /// is correct for the only two routes it is called for — both are
+    /// operator-funded by construction — and is what keeps the chip working in
+    /// the window between a desktop release and a gateway deploy. The fallback
+    /// is not the source of truth; the gateway test is.
+    #[test]
+    fn a_silent_body_is_read_as_the_operator_tier_rather_than_as_nothing() {
+        for body in [
+            serde_json::json!({}),
+            serde_json::json!({ "tier": "" }),
+            serde_json::json!({ "tier": "   " }),
+            serde_json::json!({ "tier": 7 }),
+        ] {
+            assert_eq!(AstralMind::tier_of(&body), AstralMind::TIER_ASTRAL_FREE, "{body}");
+        }
+        assert_eq!(
+            AstralMind::tier_of(&serde_json::json!({ "tier": "astral_free" })),
+            "astral_free"
+        );
+    }
+
+    // ── The search, asked for on its own ──────────────────────────────────
+
+    /// A `/v1/web/search` answer, as `webSearchOnly` in
+    /// `packages/astral-gateway/src/agent/web-executor.ts` builds it.
+    fn search_only_answer(items: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "query": "videos about macbook pro",
+            "searched": true,
+            "items": items,
+            "response_time_ms": 412,
+        })
+    }
+
+    /// The BYOK path asks for pages and nothing else: the search route, the
+    /// query, and no `mode`, no `messages`, no model id.
+    ///
+    /// No model id is the point. The gateway must not be handed one — it spends
+    /// the operator's keys and would be asked to pay for whatever the user
+    /// named — and the way to be sure is for the server to witness its absence.
+    #[tokio::test]
+    async fn the_search_half_asks_for_results_and_sends_no_model_at_all() {
+        let (gateway, requests) = gateway_answering(
+            200,
+            search_only_answer(serde_json::json!([a_result("https://theverge.com/a")])),
+        )
+        .await;
+        let mind = a_mind_talking_to(&gateway);
+
+        let found = mind
+            .ask_gateway_for_results("videos about macbook pro")
+            .await
+            .expect("the stub answered");
+        assert!(found.searched);
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.query, "videos about macbook pro");
+
+        let (head, body) = nth_request(&requests, 0);
+        assert!(
+            head.starts_with("POST /v1/web/search "),
+            "the results half must go to the route that costs no tokens: {head}"
+        );
+        assert!(
+            head.to_lowercase().contains("x-astral-device-id:"),
+            "still attributable to an installation: {head}"
+        );
+        assert_eq!(body, serde_json::json!({ "query": "videos about macbook pro" }));
+        assert!(body.get("model").is_none(), "no model id may travel: {body}");
+        assert!(body.get("messages").is_none(), "no conversation travels: {body}");
+    }
+
+    /// Nothing found and nothing searched stay different facts.
+    #[tokio::test]
+    async fn an_empty_page_and_an_unrun_search_are_not_the_same_answer() {
+        let (empty, _) = gateway_answering(200, search_only_answer(serde_json::json!([]))).await;
+        let found = a_mind_talking_to(&empty)
+            .ask_gateway_for_results("nothing matches this")
+            .await
+            .expect("a 200 is an answer");
+        assert!(found.searched, "the search ran; the web had nothing");
+        assert!(found.items.is_empty());
+
+        let (unrun, _) = gateway_answering(
+            200,
+            serde_json::json!({
+                "query": "anything",
+                "searched": false,
+                "items": [],
+                "error": "search_unavailable",
+            }),
+        )
+        .await;
+        let found = a_mind_talking_to(&unrun)
+            .ask_gateway_for_results("anything")
+            .await
+            .expect("still a 200");
+        assert!(!found.searched, "the search did not run, which is a different sentence");
+    }
+
+    /// A result the user cannot open is not a result.
+    #[test]
+    fn a_result_with_no_url_is_dropped_rather_than_drawn_as_a_dead_row() {
+        let raw = search_only_answer(serde_json::json!([
+            a_result("https://theverge.com/a"),
+            serde_json::json!({ "label": "No link", "url": "   " }),
+            serde_json::json!({ "label": "No url field at all" }),
+        ]));
+        let found = AstralMind::read_web_only(&raw, "fallback");
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0]["url"], "https://theverge.com/a");
+    }
+
+    /// Quota and rate limiting reach the user in the same words whichever half
+    /// of web mode hit them.
+    #[tokio::test]
+    async fn the_search_half_maps_the_same_statuses_to_the_same_failures() {
+        let (quota, _) = gateway_answering(
+            402,
+            serde_json::json!({ "error": "quota_exhausted", "scope": "device" }),
+        )
+        .await;
+        assert!(matches!(
+            a_mind_talking_to(&quota)
+                .ask_gateway_for_results("anything")
+                .await
+                .expect_err("402 is not an answer"),
+            WebSearchFailure::QuotaExhausted(_)
+        ));
+
+        let (limited, _) = gateway_answering(429, serde_json::json!({})).await;
+        assert_eq!(
+            a_mind_talking_to(&limited)
+                .ask_gateway_for_results("anything")
+                .await
+                .expect_err("429 is not an answer"),
+            WebSearchFailure::RateLimited
+        );
+
+        let absent = a_gateway_that_is_not_there().await;
+        assert_eq!(
+            a_mind_talking_to(&absent)
+                .ask_gateway_for_results("anything")
+                .await
+                .expect_err("a dead gateway is not an empty web"),
+            WebSearchFailure::Unreachable
+        );
+    }
+
+    // ── What the user's own model is asked, and what the turn reports ──────
+
+    /// The on-device prompt is grounded on the list and on nothing else.
+    ///
+    /// Same rules as the UADP path, for the same reason: handed ten titles and
+    /// told to be helpful, a model names a publisher that is not there. This
+    /// codebase has the receipt — "MacBook Pro Unboxing from Unbox Therapy",
+    /// from a feed of Astral's own landing copy.
+    #[test]
+    fn the_on_device_prompt_carries_the_results_and_the_grounding_rules() {
+        let items = vec![a_result("https://theverge.com/a")];
+        let prompt = AstralMind::web_synthesis_prompt(
+            "videos about macbook pro",
+            "",
+            &items,
+            ReplyLanguage::Spanish,
+        );
+
+        assert!(prompt.contains("videos about macbook pro"), "the question travels");
+        assert!(prompt.contains("MacBook Pro M5 review"), "the title travels");
+        assert!(prompt.contains("theverge.com"), "the domain travels");
+        assert!(prompt.contains("Hands on with the new chip."), "the snippet travels");
+        assert!(
+            prompt.contains(AstralMind::DATA_GROUNDING_RULES),
+            "the rules that keep it from inventing a publisher must be in the prompt"
+        );
+        assert!(
+            prompt.contains(ReplyLanguage::Spanish.reply_instruction()),
+            "a Spanish turn must be answered in Spanish on this path too"
+        );
+        // The model has not opened any of these pages, and the prompt says so
+        // rather than leaving it to be assumed.
+        assert!(prompt.contains("you have not opened any of them"));
+        // No URLs: the panels carry the links, and a URL in a prompt is a
+        // string a model will recombine into one that does not exist.
+        assert!(
+            !prompt.contains("https://theverge.com/a"),
+            "the link belongs to the panel, not to the prompt: {prompt}"
+        );
+    }
+
+    /// An empty history adds no empty "context" heading to argue with.
+    #[test]
+    fn the_on_device_prompt_omits_the_history_block_when_there_is_no_history() {
+        let items = vec![a_result("https://theverge.com/a")];
+        let without =
+            AstralMind::web_synthesis_prompt("q", "", &items, ReplyLanguage::English);
+        assert!(!without.contains("Conversation context"));
+
+        let with = AstralMind::web_synthesis_prompt(
+            "q",
+            "user: earlier thing",
+            &items,
+            ReplyLanguage::English,
+        );
+        assert!(with.contains("Conversation context"));
+        assert!(with.contains("earlier thing"));
+    }
+
+    /// **The property the whole change is judged on.** The status line names
+    /// the model that actually answered, and the web-turn bookkeeping never
+    /// relabels it.
+    ///
+    /// On the BYOK path that model is the user's, so `model` is whatever
+    /// OpenRouter reported serving and there is no `requested_model` to show:
+    /// nothing was displaced. A `~…-latest` alias resolving to a concrete id is
+    /// the pick being honoured, not a substitution, which is why this asserts
+    /// the resolved id survives untouched.
+    #[test]
+    fn a_byok_web_turn_reports_the_model_that_answered_and_claims_no_substitution() {
+        // Exactly the shape `openrouter_turn` returns.
+        let model_usage = serde_json::json!({
+            "prompt_tokens": 1800,
+            "completion_tokens": 140,
+            "total_tokens": 1940,
+            "cost_usd": 0.000_231,
+            "model": "deepseek/deepseek-v4.1-flash",
+            "provider": "deepseek",
+        });
+
+        let usage = AstralMind::web_usage(
+            Some(model_usage),
+            4_800,
+            &["videos about macbook pro".to_string()],
+            10,
+        );
+
+        assert_eq!(usage["model"], "deepseek/deepseek-v4.1-flash");
+        assert_eq!(usage["provider"], "deepseek");
+        assert_eq!(usage["search_mode"], "web");
+        assert_eq!(usage["result_count"], 10);
+        assert_eq!(usage["search_queries"], serde_json::json!(["videos about macbook pro"]));
+        assert_eq!(usage["total_tokens"], 1940);
+        assert!(
+            usage.get("requested_model").is_none(),
+            "the user's own model answered — a substitution warning here would be a lie"
+        );
+        assert!(
+            usage.get("tier").is_none(),
+            "the operator's tier did not serve this turn and must not be claimed"
+        );
+        // The real cost reaches the status line, because the user is the one
+        // paying it now.
+        assert!(usage["cost_usd"].as_f64().expect("a cost") > 0.0);
+    }
+
+    /// A turn whose model refused reports zero tokens and no model, not a
+    /// confident answer from somewhere else.
+    #[test]
+    fn a_refused_byok_turn_keeps_the_results_and_names_no_model() {
+        let usage = AstralMind::web_usage(None, 2_100, &["q".to_string()], 10);
+        assert_eq!(usage["result_count"], 10, "the pages were found and are on screen");
+        assert!(usage.get("model").is_none(), "nothing answered, so nothing is named");
+        assert!(usage.get("tier").is_none(), "and the operator did not step in");
+    }
+
+    /// The sentence a refusal produces, in both languages, says the three
+    /// things it has to say: the search worked, the user's own provider
+    /// refused, and no other model answered in its place.
+    #[test]
+    fn the_refusal_sentence_names_the_model_and_promises_no_quiet_substitute() {
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            let words = language.byok_model_refused_reply("~deepseek/deepseek-flash-latest");
+            assert!(
+                words.contains("~deepseek/deepseek-flash-latest"),
+                "the user picked it by name: {words}"
+            );
+            assert_ne!(words, language.web_search_empty_reply());
+            assert_ne!(words, language.web_search_unavailable_reply());
+            assert!(!words.is_empty());
+        }
+        // Spanish is not a copy of English.
+        assert_ne!(
+            ReplyLanguage::English.byok_model_refused_reply("m"),
+            ReplyLanguage::Spanish.byok_model_refused_reply("m")
+        );
+    }
+
+    /// **The property the whole change is judged on, at the source.** The
+    /// status line names the model that actually answered.
+    ///
+    /// A BYOK answer used to carry no `provider`, and the status line draws the
+    /// model only inside a `Show when={provider}` — so every turn on the user's
+    /// own key named no model at all, and the only turns that named one were the
+    /// operator's. "Openrouter · meta-llama/llama-3.3-70b-instruct" was
+    /// therefore the ONLY model label the user had ever seen, which is a large
+    /// part of why the substitution read as Astral's considered choice.
+    #[test]
+    fn an_answer_from_the_users_own_key_names_the_model_and_the_vendor() {
+        // Asked for the alias; OpenRouter reports the concrete model it
+        // resolved to, and that is what answered.
+        let raw = serde_json::json!({
+            "model": "deepseek/deepseek-v4.1-flash",
+            "usage": { "prompt_tokens": 1800, "completion_tokens": 140, "cost": 0.000_231 },
+        });
+
+        let usage = AstralMind::openrouter_usage(&raw, "~deepseek/deepseek-flash-latest")
+            .expect("the provider reported usage");
+
+        assert_eq!(usage["model"], "deepseek/deepseek-v4.1-flash");
+        assert_eq!(
+            usage["provider"], "deepseek",
+            "the badge has to say whose model this was — \"Openrouter\" is the label              the user could read nothing into"
+        );
+        assert_eq!(usage["total_tokens"], 1940, "derived when the provider sends only the parts");
+        assert_eq!(usage["cost_usd"], 0.000_231);
+        assert!(
+            usage.get("tier").is_none(),
+            "the operator's chain had no part in this, and mark_model_not_used keys              on that absence"
+        );
+    }
+
+    /// A vendorless id and a tilde that reached the returned field both still
+    /// produce a readable badge rather than an empty one.
+    #[test]
+    fn a_model_id_without_a_vendor_still_produces_a_badge() {
+        for (returned, expected) in [
+            ("gpt-4o-mini", "gpt-4o-mini"),
+            ("~anthropic/claude-sonnet-latest", "anthropic"),
+        ] {
+            let raw = serde_json::json!({
+                "model": returned,
+                "usage": { "prompt_tokens": 1, "completion_tokens": 1 },
+            });
+            let usage = AstralMind::openrouter_usage(&raw, "whatever").expect("usage");
+            assert_eq!(usage["provider"], expected, "{returned}");
+            assert_eq!(usage["model"], returned);
+        }
+    }
+
+    /// A provider that reported no usage block reports no usage, rather than a
+    /// fabricated one that would render as a free turn.
+    #[test]
+    fn no_usage_block_means_no_usage() {
+        assert!(AstralMind::openrouter_usage(
+            &serde_json::json!({ "model": "deepseek/deepseek-chat" }),
+            "deepseek/deepseek-chat"
+        )
+        .is_none());
+    }
+
+    // ── The search query, planned on the user's own model ─────────────────
+
+    /// The planner's prompt keeps the user's language, and that is not a nicety.
+    ///
+    /// The free tier's query comes from the gateway's loop, which asks a model.
+    /// The keyword fallback this path would otherwise use is a stop-word filter
+    /// with an English list: "I want to see reviews of the new macbook pro"
+    /// reduces to "reviews macbook pro", and "quiero ver análisis del nuevo
+    /// macbook pro" reduces to itself, because none of those words are in the
+    /// list. The user who reported this bug writes in Spanish. Handing him his
+    /// chosen model and a worse search would not be a fix.
+    #[test]
+    fn the_query_planner_is_told_to_keep_the_users_language_and_answer_with_the_query_alone() {
+        let prompt = AstralMind::web_query_prompt("quiero análisis del macbook pro", "");
+
+        assert!(prompt.contains("quiero análisis del macbook pro"), "the message travels");
+        assert!(prompt.contains("Keep the user's own language. Do not translate it."));
+        assert!(prompt.contains("Reply with ONLY the query"));
+        assert!(!prompt.contains("Previous messages"), "no history, no heading");
+
+        let with_history =
+            AstralMind::web_query_prompt("and the 16 inch one?", "- macbook pro reviews");
+        assert!(with_history.contains("Previous messages"));
+        assert!(with_history.contains("macbook pro reviews"));
+    }
+
+    /// A planner reply is used as a search string, so what counts as one is
+    /// decided here rather than by whatever the model felt like saying.
+    #[test]
+    fn a_planner_reply_is_read_as_a_query_or_rejected_outright() {
+        assert_eq!(
+            AstralMind::read_planned_query("  \"macbook pro m5 análisis\" \n"),
+            Some("macbook pro m5 análisis".to_string()),
+            "quotes and whitespace are the model's punctuation, not the query"
+        );
+        assert_eq!(
+            AstralMind::read_planned_query("macbook pro m5\nHope that helps!"),
+            Some("macbook pro m5".to_string()),
+            "a model that adds a sign-off still produced a query on the first line"
+        );
+        assert_eq!(AstralMind::read_planned_query("   "), None);
+        assert_eq!(AstralMind::read_planned_query(""), None);
+        // An essay is not a query. Searching the web for the model's own prose
+        // is worse than searching for the user's keywords.
+        assert_eq!(AstralMind::read_planned_query(&"x".repeat(200)), None);
+    }
+
+    /// The fallback is the behaviour every pre-BYOK web turn had, so a planner
+    /// that cannot be reached costs search quality and never the turn.
+    #[test]
+    fn the_keyword_fallback_still_produces_something_searchable() {
+        assert_eq!(
+            AstralMind::extract_query("i want to see videos about the new macbook pro"),
+            "macbook pro"
+        );
+        // And never an empty string, which the route would refuse at 422.
+        assert_eq!(AstralMind::extract_query("show me"), "latest");
+        assert!(!AstralMind::extract_query("").is_empty());
+    }
+
+    /// A search that did not run and a web with nothing in it are different
+    /// events on this path too.
+    ///
+    /// The whole family of web-mode copy exists because they were once the same
+    /// sentence, and the BYOK path must not quietly reintroduce the conflation
+    /// by treating `searched: false` as an empty result set.
+    #[test]
+    fn an_unrun_search_does_not_borrow_the_empty_results_sentence() {
+        let unrun = AstralMind::read_web_only(
+            &serde_json::json!({
+                "query": "anything",
+                "searched": false,
+                "items": [],
+                "error": "search_unavailable",
+            }),
+            "fallback",
+        );
+        assert!(!unrun.searched);
+
+        // The sentence it leads to is the "nothing was searched" one, which is
+        // deliberately not the "the web had nothing" one.
+        for language in [ReplyLanguage::English, ReplyLanguage::Spanish] {
+            assert_ne!(
+                WebSearchFailure::Unreachable.message(language),
+                language.web_search_empty_reply()
+            );
+        }
     }
 }

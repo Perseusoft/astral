@@ -154,6 +154,14 @@ function settleMeter(meter: RequestMeter): void {
  *                                        user their free allowance is gone; it
  *                                        is bounded by the per-IP rate limit,
  *                                        which is the control that fits.
+ *   - /v1/web/search                  — a POST that scrapes one DuckDuckGo HTML
+ *                                        page and reaches no provider. It is the
+ *                                        search half of web mode, split out so
+ *                                        the reasoning half can run on the
+ *                                        user's own key; metering it would
+ *                                        charge the free allowance for a turn
+ *                                        the operator's models take no part in.
+ *                                        Bounded by the per-IP chat limiter.
  *   - /v1/install/*                   — enrolment and rotation. Demanding a
  *                                        credential to obtain a credential is a
  *                                        closed loop; these have their own
@@ -162,9 +170,12 @@ function settleMeter(meter: RequestMeter): void {
  *
  * This set therefore defines "paid path" for the install requirement too: the
  * routes that may spend money are exactly the ones that are metered, so the two
- * controls can never disagree about which those are. The two fetch-only POSTs
+ * controls can never disagree about which those are. The three fetch-only POSTs
  * above stay open deliberately — a brand mark is not worth a credential, and
  * requiring one would blank logos on the client that has not shipped enrolment.
+ * The same reasoning covers the search: the client that calls it sends no
+ * credential today, and refusing it would take web mode away from every user
+ * rather than from an abuser.
  */
 export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/health",
@@ -174,6 +185,7 @@ export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/v1/tts/voices",
   "/v1/agent/readability",
   "/v1/mark/resolve",
+  "/v1/web/search",
   "/v1/install/enroll",
   "/v1/install/refresh",
   "/v1/install/revoke",

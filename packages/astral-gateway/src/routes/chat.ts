@@ -7,6 +7,7 @@ import { agentChat } from "../agent/agent.js";
 import { chatCompletion, chatCompletionStream } from "../llm/proxy.js";
 import { callChatCompletionStream, describeChainPublic } from "../llm/providers.js";
 import { extractArticle, parseArticleFromHtml } from "../agent/readability.js";
+import { webSearchOnly } from "../agent/web-executor.js";
 import { config } from "../config.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
 import {
@@ -602,6 +603,66 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
               "when extraction failed. Both are 200.",
           },
           401: BAD_SIGNATURE,
+          429: RATE_LIMITED,
+          500: INTERNAL_ERROR,
+        },
+      },
+    }
+  )
+
+  // ─── Web search, with nobody's model attached ─────────────────────────
+  //
+  // The search half of web mode, served on its own so the thinking half can run
+  // on the user's machine with the user's own key. See `webSearchOnly` for why
+  // that split exists; the short version is that a user with a BYOK key asked
+  // for DeepSeek, got the operator's Llama on every web turn, and was right to
+  // call that a bug.
+  //
+  // Costs no tokens — it is a DuckDuckGo HTML fetch — so it is exempt from
+  // quota (listed in `OPEN_PATHS`) and carries no `tier`: no model of anyone's
+  // wrote any of this, and stamping the operator's tier on a result list would
+  // make the client announce a substitution that never happened.
+  //
+  // Signed for the same reason `/agent/readability` is: it spends the gateway's
+  // NETWORK POSITION, not its tokens. Friction rather than authentication, and
+  // the per-IP chat limiter above is what actually bounds it.
+  .post(
+    "/web/search",
+    async ({ body, headers }) => {
+      await validateSignature(headers);
+      return webSearchOnly(body.query);
+    },
+    {
+      body: t.Object({
+        query: t.String({ minLength: 1, maxLength: 512 }),
+      }),
+      detail: {
+        tags: [TAG.agent],
+        summary: "Run one web search and return the results, with no model involved",
+        description:
+          "The search half of web mode. `POST /v1/chat` with `mode: \"web\"` both " +
+          "searches and reasons, on the operator's provider keys — which is why it " +
+          "cannot honour a model the caller picked, and why a user who had configured " +
+          "his own OpenRouter key still read `meta-llama/llama-3.3-70b-instruct` under " +
+          "every web answer.\n\n" +
+          "This route serves the results alone, so a client holding its own provider " +
+          "key can do the reasoning itself and the key never has to reach the server. " +
+          "It reaches no provider and spends no tokens (one DuckDuckGo HTML fetch), so " +
+          "it is exempt from quota and anonymous to the install gate, and it carries " +
+          "**no `tier`**: no model wrote any of this.\n\n" +
+          "`searched: false` means the search did not run — distinct from " +
+          "`searched: true` with an empty `items`, which means the web had nothing. " +
+          "Both are 200: a query with no results is an ordinary outcome, not a fault.",
+        ...SIGNED,
+        responses: {
+          200: {
+            description:
+              "`{ query, searched, items, response_time_ms }`, where `items` are " +
+              "`uadp:web_result` objects. `{ searched: false, error: \"search_unavailable\" }` " +
+              "when the search itself could not be run.",
+          },
+          401: BAD_SIGNATURE,
+          422: { description: "`query` missing, empty, or longer than 512 characters." },
           429: RATE_LIMITED,
           500: INTERNAL_ERROR,
         },

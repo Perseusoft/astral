@@ -123,6 +123,20 @@ const OPEN_REQUESTS: ReadonlyArray<{ what: string; request: () => Request }> = [
       }),
   },
   {
+    // The search half of web mode. Sent with an EMPTY body on purpose: the
+    // schema refuses it at 422, before the handler and therefore before any
+    // DuckDuckGo request, which keeps this assertion off the network while
+    // still routing through the whole table. 422 is as good as 200 here — the
+    // invariant is that the install gate did not answer.
+    what: "POST /v1/web/search",
+    request: () =>
+      new Request("http://localhost/v1/web/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+  },
+  {
     // A credential cannot be its own prerequisite.
     what: "POST /v1/install/enroll",
     request: () =>
@@ -169,6 +183,7 @@ describe("the open set is stated, not inferred", () => {
         "/v1/mark/resolve",
         "/v1/quota",
         "/v1/tts/voices",
+        "/v1/web/search",
       ].sort()
     );
   });

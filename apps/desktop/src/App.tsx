@@ -24,6 +24,10 @@ import { notifOpen, setNotifOpen } from './store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
 import { initVoiceBridge } from './store/voice';
 import { startUpdateWatch } from './store/updates';
+import { restoreModelChoice } from './lib/model-restore';
+import { modelChoice, setModelChoice } from './store/model-choice';
+import { isTauri } from './lib/platform';
+import { agentSetModel } from './lib/commands';
 import { t } from './i18n';
 
 // Demo notification fixtures. A store (not a plain array) so opening one can
@@ -66,6 +70,22 @@ const App: Component = () => {
     // the loop is withheld (TALK_MODE_ENABLED in lib/features.ts) — the call
     // stays so the wiring is here, and intact, when it is turned back on.
     initVoiceBridge();
+
+    // ── The model the user already picked ─────────────────────────────
+    // `model-choice` restores the pick from localStorage into the signal, which
+    // lights up the tick; nothing used to tell RUST. So after a restart — and
+    // installing a new build is a restart — the picker showed DeepSeek while
+    // `AstralMind::model_override` was still `None`, every BYOK turn went to
+    // the default model, and web mode could not even report the substitution
+    // because it did not know a pick existed. See `lib/model-restore.ts`.
+    void restoreModelChoice({
+      isTauri,
+      stored: modelChoice,
+      setModel: agentSetModel,
+      clear: () => setModelChoice(''),
+      onRefused: ({ id, reason }) =>
+        console.error('[astral] stored model refused, reset to Auto:', id, reason),
+    });
 
     // The updater's only ambient behaviour: one quiet check a few seconds after
     // launch, whose entire visible effect is a dot on the settings button. No
