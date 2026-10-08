@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { canvasSize } from './canvas-bounds';
+import { canvasOrigin, canvasSize } from './canvas-bounds';
 
 /**
  * How big the layout thinks the canvas is.
@@ -13,12 +13,12 @@ import { canvasSize } from './canvas-bounds';
  * when there is nothing to measure.
  */
 
-/** A `document` with one `.astral-canvas` of the given size. */
-function stubCanvasElement(width: number, height: number) {
+/** A `document` with one `.astral-canvas` of the given size, at the given offset. */
+function stubCanvasElement(width: number, height: number, left = 0, top = 0) {
   vi.stubGlobal('document', {
     querySelector: (selector: string) =>
       selector === '.astral-canvas'
-        ? { getBoundingClientRect: () => ({ width, height }) }
+        ? { getBoundingClientRect: () => ({ width, height, left, top }) }
         : null,
   });
 }
@@ -62,5 +62,38 @@ describe('canvas size', () => {
     vi.stubGlobal('document', { querySelector: () => null });
 
     expect(canvasSize()).toEqual({ width: 320, height: 320 });
+  });
+});
+
+/**
+ * Where the canvas is, as opposed to how big it is.
+ *
+ * Everything that compares a pointer against a panel needs this subtraction:
+ * a MouseEvent is in client coordinates and panel `x`/`y` are relative to
+ * `.astral-canvas`. Getting it wrong does not throw — it makes edge snapping
+ * trigger in the wrong place, by exactly the width of whatever sidebar is open.
+ */
+describe('canvas origin', () => {
+  it('is the canvas element\'s own offset, so the Workspace sidebar is accounted for', () => {
+    vi.stubGlobal('window', { innerWidth: 1546, innerHeight: 836 });
+    // Workspace sidebar open on the left, topbar above.
+    stubCanvasElement(986, 656, 240, 56);
+
+    expect(canvasOrigin()).toEqual({ x: 240, y: 56 });
+  });
+
+  it('rounds, like the size does', () => {
+    vi.stubGlobal('window', { innerWidth: 1546, innerHeight: 836 });
+    stubCanvasElement(986, 656, 239.6, 56.4);
+
+    expect(canvasOrigin()).toEqual({ x: 240, y: 56 });
+  });
+
+  it('is the identity when there is no canvas, rather than a guess', () => {
+    // A guessed offset would shift every snap zone by whatever the guess was
+    // wrong by. Passing the caller's numbers through unchanged is the only
+    // answer that cannot be subtly wrong.
+    vi.stubGlobal('document', { querySelector: () => null });
+    expect(canvasOrigin()).toEqual({ x: 0, y: 0 });
   });
 });

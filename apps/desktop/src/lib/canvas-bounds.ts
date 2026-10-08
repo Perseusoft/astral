@@ -29,6 +29,31 @@ const ASSUMED_CHAT_WIDTH = 320;
 /** Topbar plus input bar, the two strips the canvas sits between. */
 const ASSUMED_VERTICAL_CHROME = 180;
 
+/**
+ * Where the canvas is on screen, so client coordinates can be turned into the
+ * coordinates panels actually live in.
+ *
+ * Panel `x`/`y` are relative to `.astral-canvas`, while a MouseEvent reports
+ * client coordinates. Anything that has to compare a pointer against a panel —
+ * which is all of snapping — needs this one subtraction, and the Workspace
+ * sidebar on the left means the offset is never zero and never constant.
+ *
+ * Returns `{x: 0, y: 0}` when there is no canvas to measure (before mount, in a
+ * unit test). That is the identity transform, which is the right answer when
+ * there is no canvas: the caller's numbers pass through unchanged rather than
+ * being shifted by a guess.
+ */
+export function canvasOrigin(): { x: number; y: number } {
+  if (typeof document !== 'undefined') {
+    const el = document.querySelector('.astral-canvas');
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      return { x: Math.round(rect.left), y: Math.round(rect.top) };
+    }
+  }
+  return { x: 0, y: 0 };
+}
+
 export function canvasSize(): Size {
   if (typeof document !== 'undefined') {
     const el = document.querySelector('.astral-canvas');

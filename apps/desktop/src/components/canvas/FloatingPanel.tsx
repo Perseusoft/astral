@@ -7,6 +7,11 @@ import { cartStore } from '../../store/cart';
 import { selectionStore, draggingPanelId, setDraggingPanelId, setResizingPanelId } from '../../store/selection';
 import { notesStore } from '../../store/notes';
 import { runAgentAction } from '../../lib/agent-action';
+import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement';
+import { snapPanelTo } from '../../lib/arrange-actions';
+import { snapRect, snapTargetAt } from '../../lib/panel-arrangement';
+import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
+import ArrangeMenu from './ArrangeMenu';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
@@ -573,6 +578,25 @@ const FloatingPanel: Component<Props> = (props) => {
     return 'generic';
   });
 
+  /**
+   * Geometry drag — the one that carries a rectangle.
+   *
+   * Unchanged in its mechanics (raw mouse events, as before) and extended with
+   * edge snapping. Three decisions worth stating:
+   *
+   *   • **The canvas box is measured once, at mousedown.** A drag that outlives
+   *     a window resize is not a real scenario, and `canvasSize()` is a
+   *     `getBoundingClientRect` — doing it on every mousemove would put a layout
+   *     read in the frame loop of the one interaction that has to stay smooth.
+   *   • **Snapping is proposed, never applied, until mouseup.** The panel keeps
+   *     following the cursor the whole time; only the preview changes. A panel
+   *     that jumps into position while you are still holding it takes away the
+   *     ability to change your mind, which is the entire value of a preview.
+   *   • **Alt suppresses it.** Someone will want a panel exactly where they put
+   *     it, including two pixels from an edge, and a snap you cannot refuse is
+   *     a snap people learn to dread. There is no modifier on touch, which is
+   *     fine: `snapTargetAt` simply never sees `enabled: false` there.
+   */
   function onDragStart(e: MouseEvent) {
     if (maximized()) return;
     e.preventDefault();
@@ -580,17 +604,35 @@ const FloatingPanel: Component<Props> = (props) => {
     setDragging(true);
     setDraggingPanelId(props.panel.id);
     dragStart = { x: e.clientX, y: e.clientY, px: props.panel.x, py: props.panel.y };
-    const onMove = (ev: MouseEvent) => dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
+    const canvas = canvasSize();
+    const origin = canvasOrigin();
+    const onMove = (ev: MouseEvent) => {
+      dataStore.movePanel(props.panel.id, dragStart.px + ev.clientX - dragStart.x, dragStart.py + ev.clientY - dragStart.y);
+      const point = { x: ev.clientX - origin.x, y: ev.clientY - origin.y };
+      const target = snapTargetAt(point, canvas, { enabled: !ev.altKey });
+      const rect = target ? snapRect(target, canvas) : null;
+      setSnapPreview(target && rect ? { target, rect, panelId: props.panel.id } : null);
+    };
     const onUp = () => {
+      const armed = snapPreview();
+      setSnapPreview(null);
       setDragging(false);
       setDraggingPanelId(null);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       cleanupDrag = null;
+      // After the drag flags are cleared, so the move animates into place rather
+      // than teleporting — `panelTransitionStyles` suppresses transitions while
+      // `dragging` is true.
+      if (armed && armed.panelId === props.panel.id) snapPanelTo(props.panel.id, armed.target);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
-    cleanupDrag = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+    cleanupDrag = () => {
+      setSnapPreview(null);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
   }
 
   function onResizeStart(e: MouseEvent) {
@@ -658,9 +700,16 @@ const FloatingPanel: Component<Props> = (props) => {
       }}
       onMouseLeave={() => setIsDropTarget(false)}
       onMouseUp={() => {
-        // If a foreign panel was dropped onto this one, trigger a merge
+        // If a foreign panel was dropped onto this one, trigger a merge.
+        //
+        // Not while a snap is armed. Panels sit 10px from the canvas edge, so a
+        // drag into the left edge zone passes over whatever is already parked
+        // there — and "merge these two services into one synthesis" and "put
+        // this panel in the left half" are about as far apart as two outcomes of
+        // one gesture can be. The snap wins because it is the one with a
+        // preview: the user can see what is about to happen and has chosen it.
         const srcId = draggingPanelId();
-        if (srcId && srcId !== props.panel.id && isDropTarget()) {
+        if (srcId && srcId !== props.panel.id && isDropTarget() && !snapArmed()) {
           setIsDropTarget(false);
           const srcPanel = dataStore.panels.find(p => p.id === srcId);
           const dstPanel = dataStore.panels.find(p => p.id === props.panel.id);
@@ -673,8 +722,9 @@ const FloatingPanel: Component<Props> = (props) => {
         }
       }}
     >
-      {/* Drop-to-merge overlay */}
-      <Show when={isDropTarget()}>
+      {/* Drop-to-merge overlay — suppressed while a snap is armed, for the reason
+          given on the mouseup handler above. */}
+      <Show when={isDropTarget() && !snapArmed()}>
         <div style={{
           position: 'absolute',
           inset: '0',
@@ -803,6 +853,13 @@ const FloatingPanel: Component<Props> = (props) => {
             onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </HdrBtn>
+          {/* Arrange — the keyboard path to everything edge-snapping can do.
+              Hidden while minimized (there is no geometry to arrange on a 36px
+              strip) and while maximized (the panel already fills the canvas and
+              every option would be a surprise). */}
+          <Show when={!props.panel.minimized && !maximized()}>
+            <ArrangeMenu panelId={props.panel.id} accent={color()} />
+          </Show>
           <HdrBtn aria-label={t(props.panel.minimized ? 'panel.restore' : 'panel.minimize')} onClick={() => {
             if (props.panel.minimized) {
               // Restore — just toggle, the height transition in normal styles handles it

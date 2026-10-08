@@ -15,6 +15,7 @@ import {
   type Rect,
   type Size,
 } from '../lib/panel-layout';
+import { forgetArrangement, freeArrangementSlots } from './arrangement';
 
 /**
  * The manifest blocks a panel needs to draw a service's navigation (§18).
@@ -281,6 +282,33 @@ function createDataStore() {
   function beginArrival(count: number) {
     if (count < 2) { arrival = null; return; }
     const canvas = canvasSize();
+
+    /* An arrangement the user chose by hand outranks one this would infer —
+       but only while it still has room, and only for whole turns.
+
+       `arrivalRegions` chooses between the free band to the right of
+       everything, the band below it, and the whole canvas. That is the right
+       set of choices for a canvas nobody has spoken about. On one the user has
+       arranged, it is the wrong set: with two panels in a quadrants layout the
+       two empty quadrants are not "a free band", they are where he said the
+       next thing goes — and the band test would measure a 595px-wide strip,
+       find it readable, and tile BOTH new panels into it side by side at 290px
+       each, or reject it and cover his arrangement entirely. Neither is what he
+       asked for.
+
+       The condition is `>= count`, not `> 0`, deliberately. A turn is laid out
+       as a unit; half of it in his slots and half cascading beside them is
+       worse than all of it tiled, because the arrangement would then be
+       neither honoured nor replaced. When the slots cannot take the whole turn
+       the arrangement stops having a say, which is the same trade `planArrival`
+       documents for the bands: preserving an earlier decision at the cost of
+       cramping the question just asked is the wrong way round. */
+    const slots = freeArrangementSlots(canvas, state.panels);
+    if (slots.length >= count) {
+      arrival = { cells: slots.slice(0, count), taken: 0, clearOfExisting: true, plannedAt: Date.now() };
+      return;
+    }
+
     const plan = planArrival(state.panels, count, arrivalRequest(canvas), canvas);
     arrival = { cells: plan.cells, taken: 0, clearOfExisting: plan.clearOfExisting, plannedAt: Date.now() };
   }
@@ -327,7 +355,15 @@ function createDataStore() {
    * bug.
    */
   function placePanel(req: PanelRequest): Rect {
-    return takeArrivalCell(req) ?? placeOne(state.panels, req, canvasSize());
+    const fromPlan = takeArrivalCell(req);
+    if (fromPlan) return fromPlan;
+    // A lone answer arriving onto an arrangement with room in it. Same rule as
+    // `beginArrival`, and the common case: the user picks quadrants, two panels
+    // are in it, and the next question returns one thing.
+    const canvas = canvasSize();
+    const slot = freeArrangementSlots(canvas, state.panels)[0];
+    if (slot) return fitCell(slot, req);
+    return placeOne(state.panels, req, canvas);
   }
 
   /**
@@ -584,11 +620,19 @@ function createDataStore() {
     setState('nextZ', z => z + 1);
   }
 
+  /* Any hand-move or hand-resize revokes the active arrangement. The shape on
+     screen is no longer the shape the user picked, and continuing to place new
+     answers into its slots would be Astral asserting an arrangement that no
+     longer exists. `arrange-actions.ts` therefore records the arrangement
+     *after* it has finished moving — see the ordering note there. */
+
   function movePanel(panelId: string, x: number, y: number) {
+    forgetArrangement();
     setState('panels', p => p.id === panelId, produce(p => { p.x = x; p.y = y; }));
   }
 
   function resizePanel(panelId: string, w: number, h: number) {
+    forgetArrangement();
     setState('panels', p => p.id === panelId, produce(p => { p.width = Math.max(280, w); p.height = Math.max(200, h); }));
   }
 
