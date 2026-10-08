@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The platform theme exists only to paint the window before Compose has
+         its first frame, and to tell the system which scheme the app is in. Its
+         background is Astral's own bg token, so the launch does not flash a Material
+         grey. Everything else is Compose's business; see ui/theme/Theme.kt.
+
+         `windowLightStatusBar` is deliberately not set here: enableEdgeToEdge()
+         in MainActivity sets the system bar appearance from the live theme,
+         which is the only thing that can be right when the app follows the
+         system and the system changes while the app is running. -->
+    <style name="Theme.Astral" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/astral_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

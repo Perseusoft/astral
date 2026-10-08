@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window background, from the `bg` token in apps/desktop/src/index.css [data-theme="light"].
+         Only the window background lives in resources; the rest of the palette
+         is in ui/theme/Color.kt so there is one copy of each token, not two. -->
+    <color name="astral_bg">#F5F5F7</color>
+    <color name="astral_accent">#C45B24</color>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder mark: an orange ring on Astral's near-black, in the brand
+     accent #FF7A3D. A vector rather than a PNG set so the repo carries no
+     binary art nobody can diff. Replace with the real mark from design.pen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF7A3D"
+        android:pathData="M54,30a24,24 0,1 0,0.1 0zM54,38a16,16 0,1 1,-0.1 0z" />
+    <path
+        android:fillColor="#FFB84D"
+        android:pathData="M54,46a8,8 0,1 0,0.1 0z" />
+</vector>

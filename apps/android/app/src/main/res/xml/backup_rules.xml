@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup is false in the manifest. This file exists so that if it is
+     ever turned on, the exclusion is already written: nothing Astral stores
+     locally may leave the device, and the secret store least of all. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="database" path="." />
+</full-backup-content>
