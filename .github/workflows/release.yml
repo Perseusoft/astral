@@ -10,7 +10,55 @@ permissions:
   contents: write
 
 jobs:
+  # ── Can the gateway serve the build we are about to make? ───────────────
+  #
+  # The desktop and the gateway ship through different pipelines, and the
+  # desktop is the half that cannot be fixed after the fact. `POST
+  # /v1/web/search` was added to both in one change; a desktop build released
+  # against a gateway that did not have it yet would 404 on every web turn for
+  # every user, and the client words a 404 as "nothing was searched" — a browser
+  # that silently stopped searching the web, with no error naming the gateway.
+  # What prevented it that day was a sentence in a report and somebody reading
+  # it at the right moment.
+  #
+  # ## Why this runs FIRST and the manifest validator runs LAST
+  #
+  # They are gating different things. The manifest validator judges a file this
+  # workflow produces, so it cannot run before the artifacts exist — last is the
+  # only place it can be. This one judges a server that already exists and has
+  # nothing to do with the build, so there is no reason to spend four platform
+  # builds learning it: a missing route is knowable in fifteen seconds and the
+  # answer does not improve by waiting.
+  #
+  # It also runs a second time in `upload`, immediately before the first byte
+  # reaches R2 — same script, ~12 requests, no cost. The matrix takes twenty
+  # minutes and a gateway can be rolled back inside it, so the early run saves
+  # the builds and the late run is the one that is true at publish time.
+  gateway-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: The gateway must already serve what this build calls
+        # No `pnpm install`: the checker is plain Node with no dependencies, so
+        # this job is seconds rather than minutes and cannot be broken by a
+        # dependency resolution failure on release day.
+        #
+        # The route list is NOT written in this workflow. It is scanned out of
+        # the client (scripts/gateway-client-routes.mjs) and held against
+        # scripts/gateway-contract.mjs by scripts/gateway-contract.test.mjs — a
+        # list typed in here would be the same kind of object as a constant read
+        # on one side and never written on the other, and would be wrong the
+        # first time somebody added a gateway call without thinking about
+        # releases.
+        run: node scripts/check-gateway-contract.mjs
+
   build:
+    needs: gateway-contract
     strategy:
       fail-fast: false
       matrix:
@@ -165,7 +213,7 @@ jobs:
             target/*/release/bundle/**/*-setup.exe
 
   upload:
-    needs: build
+    needs: [gateway-contract, build]
     runs-on: ubuntu-latest
 
     env:
@@ -193,6 +241,18 @@ jobs:
           fi
           echo "Releasing ${VERSION}."
 
+      # Before `download-artifact`, and that ordering is load-bearing:
+      # actions/checkout cleans the workspace it lands in, so a checkout placed
+      # after the download would delete every bundle this job is here to
+      # publish. The only thing checked out is the gateway contract checker
+      # below — the manifest steps still build and judge their own file with no
+      # help from the repository.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -211,6 +271,18 @@ jobs:
           unzip -q /tmp/awscliv2.zip -d /tmp
           sudo /tmp/aws/install --update
           aws --version
+
+      - name: The gateway must still serve what this build calls
+        # The same check the `gateway-contract` job ran before the matrix
+        # started, re-run as the last thing before any byte reaches R2. The
+        # matrix is twenty minutes long and a gateway can be rolled back inside
+        # it; this one is the answer that is true at publish time. ~12 requests,
+        # zero tokens, a few seconds.
+        #
+        # Everything published after this point is irreversible from the gateway
+        # side: a user's installed build keeps calling whatever route it was
+        # compiled to call, forever.
+        run: node scripts/check-gateway-contract.mjs
 
       - name: Upload installers to R2
         shell: bash
@@ -496,8 +568,11 @@ jobs:
           # code that wrote it — is the only check that still holds when someone
           # later changes how it is written, which is exactly how v0.1.3 shipped
           # a broken file. Parsed by python3 and not by jq on purpose: the writer
-          # should not also be the judge. Inline because this job never checks
-          # the repository out.
+          # should not also be the judge. Inline, and staying inline: the job
+          # does check the repository out now (for the gateway contract
+          # checker), but a validator that lives in the workflow beside the
+          # writer is reviewed in the same diff as the writer, which is the
+          # property that matters here.
           python3 - /tmp/latest.json <<'PY'
           import datetime
           import json
