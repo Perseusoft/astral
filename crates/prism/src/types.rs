@@ -335,7 +335,7 @@ impl Serialize for Derived {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mark::{Method, Signal};
+    use crate::mark::{By, Method, Signal};
 
     fn sample() -> Derived {
         Derived::new(
@@ -348,6 +348,7 @@ mod tests {
                 ..Default::default()
             }),
             Mark::new(
+                By::Client,
                 "https://example.com/p",
                 Method::Declared,
                 vec![Signal::new("json-ld:Article").unwrap()],
@@ -401,7 +402,7 @@ mod tests {
                 title: "v".into(),
                 ..Default::default()
             }),
-            Mark::new("https://v.example/1", Method::Declared, vec![], 1),
+            Mark::new(By::Client, "https://v.example/1", Method::Declared, vec![], 1),
         );
         assert_eq!(d.to_json()["type"], "video");
         assert_eq!(d.uadp_type(), "uadp:media_item");

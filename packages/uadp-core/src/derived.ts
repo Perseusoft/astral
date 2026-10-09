@@ -9,8 +9,9 @@ import { closed } from './compat';
 // JSON-LD, OpenGraph, or the document's own structure — the object carries
 // this block. It is the twin of `translation` (§19.7): on the OBJECT, because
 // an object travels further than the response and further than any panel
-// chrome; set by the client; and `by: "client"` is stripped on ingest when a
-// service sends it, so no service can borrow the client's word.
+// chrome; set by the client's side of the protocol; and every word that names
+// that side (`client`, `gateway`) is stripped on ingest when a service sends
+// it, so no service can borrow Astral's word.
 //
 // The presence of the key is the mark. Every other field is detail about how
 // far the derivation got, and every one of them is optional or has a meaning
@@ -51,13 +52,27 @@ const SourceUrlSchema = z
   .url()
   .refine((u) => /^https?:\/\//i.test(u), 'derived.from is an absolute http(s) URL');
 
+/**
+ * The `by` words that name Astral's side of the protocol, and that a service
+ * may therefore never send (§24.3, point 6):
+ *  - `client`: the software in front of the user, on the user's device. The
+ *    page was fetched from the user's own address, in the user's language,
+ *    just now, for this user.
+ *  - `gateway`: a server the client's vendor operates, deriving on the
+ *    client's behalf. The page was fetched from a datacentre address, and the
+ *    object may be a copy made earlier for someone else — `derived.ts` says
+ *    when (§24.8).
+ */
+export const ASTRAL_DERIVERS = ['client', 'gateway'] as const;
+
 export const DerivedSchema = closed({
   /**
-   * Who derived it. `client` is the software in front of the user and may
-   * not come from the wire. `service` is a UADP service that derives objects
-   * from non-UADP sources and says so — honest, and kept.
+   * Who derived it. `client` and `gateway` are Astral's words (see
+   * `ASTRAL_DERIVERS`) and may not come from a service. `service` is a UADP
+   * service that derives objects from non-UADP sources and says so — honest,
+   * and kept.
    */
-  by: z.enum(['client', 'service']),
+  by: z.enum(['client', 'gateway', 'service']),
   /** The page the object was derived from. The only legitimate link target. */
   from: SourceUrlSchema,
   method: DerivedMethodSchema.optional(),
@@ -100,20 +115,42 @@ export function isDerived(obj: unknown): boolean {
 }
 
 /**
- * Strip `derived.by: "client"` from objects a service sent (§24.3). Mirrors
- * `stripClientTranslations` for `translation.by: "client"` (§19.7). Returns
- * how many were stripped. Mutates in place, like its twin: the objects are the
- * response body about to be read, not a document kept for anyone.
+ * Strip a `derived` block whose `by` names Astral (`client` or `gateway`) from
+ * objects a service sent (§24.3). Mirrors `stripClientTranslations` for
+ * `translation.by: "client"` (§19.7). Returns how many were stripped. Mutates
+ * in place, like its twin: the objects are the response body about to be read,
+ * not a document kept for anyone.
+ *
+ * Only ever applied to a SERVICE's response. The one channel on which
+ * `gateway` is legitimate — the client's own gateway answering
+ * `/v1/prism/refract` — never passes through here, because that answer is
+ * not a service's.
  */
 export function stripClientDerivations(objects: readonly object[]): number {
   let stripped = 0;
   for (const obj of objects) {
     const bag = obj as { derived?: unknown };
     const derived = bag.derived as { by?: unknown } | undefined;
-    if (derived && typeof derived === 'object' && derived.by === 'client') {
+    if (
+      derived &&
+      typeof derived === 'object' &&
+      (ASTRAL_DERIVERS as readonly unknown[]).includes(derived.by)
+    ) {
       delete bag.derived;
       stripped += 1;
     }
   }
   return stripped;
+}
+
+/**
+ * Seconds between a derivation's retrieval and `now`, or `null` when the
+ * object carries no readable mark. The number a client shows next to a
+ * `gateway` derivation (§24.8): for a `client` one it is always about zero.
+ */
+export function derivedAgeSeconds(obj: unknown, nowMs: number = Date.now()): number | null {
+  if (!isDerived(obj)) return null;
+  const ts = (obj as { derived: { ts?: unknown } }).derived.ts;
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return null;
+  return Math.max(0, Math.floor(nowMs / 1000) - ts);
 }

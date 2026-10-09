@@ -675,7 +675,7 @@ The AI agent activates composable views based on user intent. Each service decla
 ## Derived objects — when a client, not a service, gave an object its type
 
 
-Any type in this registry may arrive **derived**: read by the client off a page that did not publish UADP, from the publisher's own structured data (schema.org JSON-LD, OpenGraph) or from the document's HTML5 shape. Such an object is the same JSON as a published one plus one key, `derived`, which a client can never lose and a service can never forge (`UADP_Flexibility.md` §24). What the open web actually declares, and therefore what is derived deterministically today:
+Any type in this registry may arrive **derived**: read by Astral off a page that did not publish UADP, from the publisher's own structured data (schema.org JSON-LD, OpenGraph) or from the document's HTML5 shape — on the user's device (`derived.by: "client"`) or on Astral's gateway, once for every reader, from a shared cache (`derived.by: "gateway"`, `UADP_Flexibility.md` §24.8). Such an object is the same JSON as a published one plus one key, `derived`, which a client can never lose and a service can never forge (`UADP_Flexibility.md` §24). What the open web actually declares, and therefore what is derived deterministically today:
 
 | Registry type | Derived from | Declared by |
 | --- | --- | --- |

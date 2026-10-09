@@ -1,0 +1,35 @@
+[package]
+name = "prism-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Prism as a service — fetches a page once, derives its UADP object on prism's thread pool, and shares the result through Valkey"
+
+[[bin]]
+name = "prism-service"
+path = "src/main.rs"
+
+[dependencies]
+prism = { path = "../prism" }
+# Protocol only: `browse` is the destination policy and the browser fingerprint
+# the desktop and the phones already share. The HTTP client is ours (below),
+# so uadp-client's own transport is not linked.
+uadp-client = { path = "../uadp-client", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+axum = "0.8"
+url = "2"
+rayon = "1"
+# Valkey speaks RESP, and this is the RESP client. `connection-manager` gives a
+# connection that reconnects by itself, so a Valkey restart is a stretch of
+# misses rather than a crashed service.
+redis = { version = "1", default-features = false, features = ["tokio-comp", "connection-manager"] }
+
+[dev-dependencies]
+flate2 = "1"

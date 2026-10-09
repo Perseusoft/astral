@@ -1,9 +1,31 @@
 import { Show } from 'solid-js';
 import { t } from '../../i18n';
-import type { DataSource } from '@astral/uadp-core';
+import { derivedAgeSeconds, type DataSource } from '@astral/uadp-core';
 
 interface Props {
   source: DataSource;
+  /**
+   * The first object's `derived` block, when the panel holds a derivation.
+   * Decides what the violet pill SAYS (§24.8): read on this machine, or read
+   * on Astral's gateway — and if the latter, how long ago, because that copy
+   * may have been made for someone else.
+   */
+  derived?: unknown;
+}
+
+/** "3 min", "2 h", "1 d" — the age of a gateway derivation, for the tooltip. */
+function ageWord(seconds: number): string {
+  if (seconds < 60) return t('source.age_now');
+  if (seconds < 3600) return t('source.age_min', { n: String(Math.floor(seconds / 60)) });
+  if (seconds < 86_400) return t('source.age_hour', { n: String(Math.floor(seconds / 3600)) });
+  return t('source.age_day', { n: String(Math.floor(seconds / 86_400)) });
+}
+
+function derivedTitle(derived: unknown): string {
+  const by = (derived as { by?: unknown } | undefined)?.by;
+  if (by !== 'gateway') return t('source.derived');
+  const age = derivedAgeSeconds({ derived });
+  return t('source.derived_gateway', { age: ageWord(age ?? 0) });
 }
 
 /**
@@ -52,7 +74,7 @@ export function SourceBadge(props: Props) {
           props.source === 'native'
             ? t('source.native')
             : props.source === 'derived'
-              ? t('source.derived')
+              ? derivedTitle(props.derived)
               : t('source.adapter')
         }
       >

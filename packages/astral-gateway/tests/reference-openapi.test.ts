@@ -54,6 +54,7 @@ const { llmRoutes } = await import("../src/routes/llm.js");
 const { ttsRoutes } = await import("../src/routes/tts.js");
 const { quotaRoutes } = await import("../src/routes/quota.js");
 const { markRoutes } = await import("../src/routes/mark.js");
+const { prismRoutes } = await import("../src/routes/prism.js");
 const { healthRoutes } = await import("../src/routes/health.js");
 const { installRoutes } = await import("../src/routes/install.js");
 
@@ -72,6 +73,7 @@ function gateway(env: Record<string, string | undefined>) {
     .use(ttsRoutes)
     .use(quotaRoutes)
     .use(markRoutes)
+    .use(prismRoutes)
     .use(healthRoutes)
     .use(createReferenceRoutes(resolveReferenceSettings(env)));
 }
@@ -242,6 +244,7 @@ describe("the generated document", () => {
     "/v1/web/search",
     "/v1/mark/resolve",
     "/v1/mark/{key}",
+    "/v1/prism/refract",
   ];
 
   it("describes the whole surface and nothing invented", async () => {
@@ -272,6 +275,7 @@ describe("the generated document", () => {
       "/v1/agent/chart-modify": ["current_spec", "prompt"],
       "/v1/mark/resolve": ["service_id", "base_url", "mark_path", "hints_version"],
       "/v1/web/search": ["query"],
+      "/v1/prism/refract": ["url", "language"],
     };
 
     const { paths } = await spec();
@@ -361,6 +365,7 @@ describe("the auth posture, stated per route", () => {
       ["/v1/agent/readability", "post"],
       ["/v1/web/search", "post"],
       ["/v1/mark/resolve", "post"],
+      ["/v1/prism/refract", "post"],
     ];
     for (const [path, method] of signed) {
       const security = paths[path][method].security!;

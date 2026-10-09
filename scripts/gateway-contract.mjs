@@ -136,6 +136,17 @@ export const CONTRACT = [
     breaks: "reader-view extraction for any page the local Prism path could not parse",
   },
   {
+    path: "/v1/prism/refract",
+    method: "POST",
+    probe: REJECTS_EMPTY_BODY,
+    breaks:
+      "nothing visible, by design — the desktop reads a 404 here exactly as it reads " +
+      "`ok: false` and derives on the device, so a release against a gateway without it " +
+      "would still work. It is required anyway because a route the client calls and the " +
+      "release does not check is a route whose quiet failure nobody would ever notice: the " +
+      "shared cache would simply never be used.",
+  },
+  {
     path: "/v1/agent/chart-modify",
     method: "POST",
     probe: REJECTS_EMPTY_BODY,

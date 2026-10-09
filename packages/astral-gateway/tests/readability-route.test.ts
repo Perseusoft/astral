@@ -111,7 +111,7 @@ describe("POST /v1/agent/readability", () => {
     expect(success).toBe(true);
     expect(data?.uadp_type).toBe("uadp:article");
     expect(data?.derived).toEqual({
-      by: "client",
+      by: "gateway",
       from: "https://example.com/story",
       method: "structure",
       engine: "mozilla-readability",

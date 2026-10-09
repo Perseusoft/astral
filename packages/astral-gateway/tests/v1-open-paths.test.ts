@@ -181,6 +181,7 @@ describe("the open set is stated, not inferred", () => {
         "/v1/install/revoke",
         "/v1/llm/providers",
         "/v1/mark/resolve",
+        "/v1/prism/refract",
         "/v1/quota",
         "/v1/tts/voices",
         "/v1/web/search",

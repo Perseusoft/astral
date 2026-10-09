@@ -16,6 +16,41 @@
 
 use serde_json::{json, Value};
 
+/// Who ran the prism — the `derived.by` word (`UADP_Flexibility.md` §24.2).
+///
+/// Prism is the same code on the user's machine and on Astral's gateway, and
+/// the object it makes is byte-for-byte the same; what differs is what a
+/// reader may assume about it afterwards. A derivation made on the device was
+/// fetched from the user's own address, with the user's own language, a moment
+/// ago, for this user alone. One made on a server was fetched from a
+/// datacentre address and may be handed, from a shared cache, to the next
+/// client that asks for the same page — so its retrieval time (`derived.ts`)
+/// may be well in the past. The word is how a reader tells the two apart.
+///
+/// Neither word may come from a service: both name Astral, and §24.3 strips
+/// both on ingest. The only word a service may put here is `service`, which
+/// this crate never writes because this crate is never the publisher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum By {
+    /// The software in front of the user, on the user's device. The default,
+    /// and what `Prism::new()` writes.
+    #[default]
+    Client,
+    /// A server operated by the client's own vendor, deriving on the client's
+    /// behalf and possibly for many clients at once. See §24.8.
+    Gateway,
+}
+
+impl By {
+    /// The wire word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            By::Client => "client",
+            By::Gateway => "gateway",
+        }
+    }
+}
+
 /// How the UADP type of a derived object was decided — the rung of the
 /// fidelity ladder the object stands on.
 ///
@@ -110,6 +145,7 @@ impl Signal {
 /// The provenance block every derived object carries as `derived`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
+    by: By,
     from: String,
     method: Method,
     signals: Vec<Signal>,
@@ -122,8 +158,9 @@ impl Mark {
     /// twin. Never a URL.
     pub const ENGINE: &'static str = concat!("prism/", env!("CARGO_PKG_VERSION"));
 
-    pub(crate) fn new(from: &str, method: Method, signals: Vec<Signal>, retrieved_ts: i64) -> Self {
+    pub(crate) fn new(by: By, from: &str, method: Method, signals: Vec<Signal>, retrieved_ts: i64) -> Self {
         Mark {
+            by,
             from: from.to_string(),
             method,
             signals,
@@ -140,6 +177,11 @@ impl Mark {
             self.synthesized.push(path);
         }
         self
+    }
+
+    /// Who ran the prism.
+    pub fn by(&self) -> By {
+        self.by
     }
 
     /// The URL the object was derived from.
@@ -166,12 +208,13 @@ impl Mark {
         &self.synthesized
     }
 
-    /// The wire form. `by` is always `"client"`: this crate runs on the user's
-    /// machine, and a service that sends `by: "client"` has it stripped on
-    /// ingest, exactly as for `translation` (§19.7).
+    /// The wire form. `by` is the word the [`crate::Prism`] that made this was
+    /// configured with — `client` on the device, `gateway` on a server — and
+    /// never `service`: a service that sends either of this crate's words has
+    /// it stripped on ingest, exactly as for `translation` (§19.7).
     pub fn to_json(&self) -> Value {
         let mut v = json!({
-            "by": "client",
+            "by": self.by.as_str(),
             "from": self.from,
             "method": self.method.as_str(),
             "engine": Self::ENGINE,
@@ -213,6 +256,7 @@ mod tests {
     #[test]
     fn the_wire_form_always_says_who_how_and_from_where() {
         let mark = Mark::new(
+            By::Client,
             "https://example.com/a",
             Method::Declared,
             vec![Signal::new("json-ld:Article").unwrap()],
@@ -232,7 +276,19 @@ mod tests {
 
     #[test]
     fn nothing_synthesized_means_no_key() {
-        let v = Mark::new("https://e.com/", Method::Structure, vec![], 1).to_json();
+        let v = Mark::new(By::Client, "https://e.com/", Method::Structure, vec![], 1).to_json();
         assert!(v.get("synthesized").is_none(), "§6.2: omit, never null or empty");
+    }
+
+    /// The two words this crate can write, and the one it cannot: there is no
+    /// `By::Service`, so no path through this crate can produce a mark that
+    /// claims a publisher derived something.
+    #[test]
+    fn a_gateway_mark_says_gateway_and_nothing_here_can_say_service() {
+        let v = Mark::new(By::Gateway, "https://e.com/", Method::Declared, vec![], 1).to_json();
+        assert_eq!(v["by"], "gateway");
+        assert_eq!(By::default(), By::Client);
+        assert_ne!(By::Client.as_str(), "service");
+        assert_ne!(By::Gateway.as_str(), "service");
     }
 }

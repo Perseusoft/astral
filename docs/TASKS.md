@@ -74,6 +74,9 @@
 - [x] `[RUST]` `crates/prism`: fixtures de 17 páginas reales + snapshots; 9/17 tipadas por declaración, 1/17 por estructura, 7/17 al suelo (`uadp:web_page`) sin adivinar
 - [x] `[PROTO]` `derived` en el contrato base + `uadp:web_page` en el registro; `DerivedSchema` en `uadp-core`
 - [x] `[RUST]` Comando Tauri `prism_refract(url, html)`; `App.tsx` lo consulta antes del Readability del gateway
+- [x] `[RUST]` `crates/prism-service`: prism en el servidor — fetch con el guard SSRF compartido (`uadp_client::browse` + resolver que fija direcciones), derivación en el pool de `rayon`, caché compartida en Valkey (clave = URL normalizada + `Accept-Language` + versión del motor; TTL por tipo; nunca URLs con secretos). Ruta del gateway `POST /v1/prism/refract`; el desktop la consulta primero y cae al camino local ante cualquier respuesta que no sea un objeto tipado
+- [x] `[PROTO]` `derived.by: "gateway"` (Flexibility §24.8): tercera palabra para lo que deriva un servidor de Astral; se elimina en ingesta junto con `client`; la antigüedad se lee de `derived.ts`
+- [x] `[INFRA]` `astral-valkey` + `astral-prism` en `packages/astral-gateway/docker-compose.yml` y en `deploy.sh`; `PRISM_SERVICE_URL` en el gateway (vacío = la ruta responde `unavailable` y el desktop deriva en local)
 - [ ] `[RUST]` `scraping.rs`: integrar `scraper` crate para HTML extraction — **superseded**: la transformación vive en `prism`; aquí queda la navegación por servicio (fetch + ruta)
 - [ ] `[PROTO]` Escribir `adapters/twitter.yaml`: reglas de extracción del feed — en el modelo de `prism` un adapter es el peldaño `structure` con una señal que nombra el conjunto de reglas
 - [ ] `[RUST]` `scraping.rs`: aplicar reglas YAML y normalizar a `uadp:post` — ídem; `infer_uadp_type` (adivinar el tipo por el nombre del servicio) es exactamente lo que `prism` prohíbe y debe desaparecer

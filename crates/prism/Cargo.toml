@@ -22,6 +22,10 @@ url = "2"
 # reproducible.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 rayon = "1"
+# For the shared-cache key (`cache::cache_key`): a URL is hashed so the key
+# never shows what was read. SHA-256 because it is what every other side of
+# this project already uses, not for any property a cache key needs.
+sha2 = "0.10"
 
 [dev-dependencies]
 # Fixtures are real pages saved gzipped (7 MB raw, 1.4 MB packed).

@@ -39,6 +39,8 @@ export {
   DERIVED_FLOOR,
   isDerived,
   stripClientDerivations,
+  derivedAgeSeconds,
+  ASTRAL_DERIVERS,
 } from './derived';
 export type { Derived, DerivedMethod } from './derived';
 

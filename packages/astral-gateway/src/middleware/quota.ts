@@ -162,6 +162,11 @@ function settleMeter(meter: RequestMeter): void {
  *                                        charge the free allowance for a turn
  *                                        the operator's models take no part in.
  *                                        Bounded by the per-IP chat limiter.
+ *   - /v1/prism/refract               — a POST that forwards to prism-service,
+ *                                        which fetches one page and derives a
+ *                                        UADP object deterministically; no
+ *                                        provider is involved. Bounded by the
+ *                                        per-IP rate limit, like the others.
  *   - /v1/install/*                   — enrolment and rotation. Demanding a
  *                                        credential to obtain a credential is a
  *                                        closed loop; these have their own
@@ -186,6 +191,7 @@ export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/v1/agent/readability",
   "/v1/mark/resolve",
   "/v1/web/search",
+  "/v1/prism/refract",
   "/v1/install/enroll",
   "/v1/install/refresh",
   "/v1/install/revoke",
