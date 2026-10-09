@@ -126,6 +126,79 @@ fn the_dev_policy_permits_everything_production_does() {
     );
 }
 
+/// The names of every directive in a policy, in order.
+fn directive_names(csp: &str) -> Vec<String> {
+    csp.split(';')
+        .filter_map(|part| part.split_whitespace().next().map(str::to_owned))
+        .collect()
+}
+
+/// The origin the YouTube player is framed from, and why it is not YouTube.
+///
+/// On macOS, iOS and Linux the app's own document is `tauri://localhost`, and
+/// WebKit generates no `Referer` from a document whose URL is not http(s) —
+/// `SecurityPolicy::generateReferrerHeader` returns an empty string on
+/// `if (!referrer.protocolIsInHTTPFamily())` before it so much as reads the
+/// referrer policy. YouTube answers a referer-less embed with
+/// `PLAYABILITY_ERROR_CODE_EMBEDDER_IDENTITY_MISSING_REFERRER`, which the player
+/// draws as "Video player configuration error — Error 153" and plays nothing.
+///
+/// So `src-tauri/src/embed.rs` serves a one-page document over loopback http and
+/// the player is framed from there. The port is ephemeral and cannot be pinned,
+/// hence the wildcard. Remove this source and every YouTube video in the app
+/// goes back to error 153 — on macOS and Linux only, which is why no Windows
+/// developer and no `tauri dev` run would notice.
+const EMBED_ORIGIN_SOURCE: &str = "http://127.0.0.1:*";
+
+#[test]
+fn the_player_may_be_framed_from_the_local_embed_origin() {
+    let config = read_json("tauri.conf.json");
+    let security = &config["app"]["security"];
+
+    for key in ["csp", "devCsp"] {
+        let csp = security[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("app.security.{key} must be a string"));
+        let frame = directive(csp, "frame-src");
+        assert!(
+            frame.contains(EMBED_ORIGIN_SOURCE),
+            "app.security.{key} must list `{EMBED_ORIGIN_SOURCE}` in frame-src: that is              where src-tauri/src/embed.rs serves the page the YouTube player is framed              from, and without it every video shows YouTube error 153.              frame-src is currently: {frame:?}"
+        );
+    }
+}
+
+/// **Why neither policy may carry `upgrade-insecure-requests`.**
+///
+/// It rewrites `http://127.0.0.1:<port>` to `https://`, loopback included —
+/// WebKit's `ResourceRequestBase::upgradeInsecureRequestIfNeeded` says so in a
+/// comment ("Do not automatically upgrade localhost or IP address connections
+/// unless the CSP policy requires it") and the webview was measured doing it: a
+/// TLS ClientHello arrived at the plain-http embed listener and no HTTP request
+/// ever did. The player then frames nothing at all, which is a worse failure
+/// than the one being fixed because it is silent.
+///
+/// The directive was also already at odds with this policy's own `connect-src
+/// http://ipc.localhost`, which it would have upgraded out of existence. It
+/// defends nothing here: every other source in both policies is `'self'`,
+/// `https:` or an explicit https origin.
+#[test]
+fn no_policy_upgrades_the_local_embed_origin_to_https() {
+    let config = read_json("tauri.conf.json");
+    let security = &config["app"]["security"];
+
+    for key in ["csp", "devCsp"] {
+        let csp = security[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("app.security.{key} must be a string"));
+        assert!(
+            !directive_names(csp).iter().any(|d| d == "upgrade-insecure-requests"),
+            "app.security.{key} carries `upgrade-insecure-requests`, which upgrades \
+             {EMBED_ORIGIN_SOURCE} to https. The local embed listener speaks plain HTTP, \
+             so the player's iframe would load nothing and no video would play"
+        );
+    }
+}
+
 /// The topbar is dragged by `data-tauri-drag-region` (`Topbar.tsx:157,322`),
 /// which makes the webview invoke `plugin:window|start_dragging`. That command
 /// is **not** in `core:window:default` — that set is the read-only window

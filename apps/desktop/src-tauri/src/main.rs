@@ -9,6 +9,7 @@
 mod agent_runtime;
 mod commands;
 mod device;
+mod embed;
 mod sentinel;
 
 use agent_runtime::commands::{
@@ -163,6 +164,7 @@ fn main() {
             commands::byok::byok_llm_has_key,
             commands::update::update_check,
             commands::update::update_install,
+            embed::video_embed_base,
             agent_send_text,
             agent_send_design_delta,
             agent_get_models,
