@@ -35,6 +35,7 @@ fn main() {
                 "byok_llm_has_key",
                 "update_check",
                 "update_install",
+                "video_embed_base",
                 "agent_send_text",
                 "agent_send_design_delta",
                 "agent_get_models",

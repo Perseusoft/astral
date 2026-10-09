@@ -15,6 +15,7 @@ import ArrangeMenu from './ArrangeMenu';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
+import { videoEmbedBase, youtubeEmbedUrl } from '../../lib/video-embed';
 import { SERVICE_COLORS, inferDataSource, type UadpObject } from '@astral/uadp-core';
 import {
   AstralComponent,
@@ -1781,7 +1782,60 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
     });
   });
   const [playing, setPlaying] = createSignal(false);
-  const [playerKey, setPlayerKey] = createSignal(0); // force iframe remount on video change
+  const [playerKey, setPlayerKey] = createSignal(0); // bumped per selection; `data-key` is a marker, not a remount
+
+  // ── Where the player is allowed to be framed from ──────────────────────────
+  // Inside the Tauri webview this panel's document is `tauri://localhost`, and
+  // WebKit puts no `Referer` on a request made from a non-http(s) document — no
+  // value of `referrerpolicy` changes that. YouTube answers a referer-less embed
+  // with "Video player configuration error — Error 153" and plays nothing. So on
+  // Tauri the iframe points at a one-page document served over loopback http by
+  // `src-tauri/src/embed.rs`, which frames YouTube itself and therefore has an
+  // origin to present. In a browser (web mode) the document is already https and
+  // frames YouTube directly.
+  const [embedBase, setEmbedBase] = createSignal<string | null>(null);
+  const [embedUnavailable, setEmbedUnavailable] = createSignal(false);
+
+  const ensureEmbedBase = async () => {
+    if (!isTauri() || embedBase()) return;
+    try {
+      setEmbedBase(await videoEmbedBase());
+      setEmbedUnavailable(false);
+    } catch (e) {
+      console.error('[video] local embed origin unavailable:', e);
+      setEmbedUnavailable(true);
+    }
+  };
+
+  const directYouTubeUrl = (id: string) =>
+    `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+
+  // `tauri:` on macOS, iOS and Linux; `http:` on Windows, Android, web mode and
+  // under `tauri dev`. Only a document that already has an http(s) origin can
+  // hand YouTube a referrer of its own.
+  const documentHasAnHttpOrigin = () =>
+    location.protocol === 'http:' || location.protocol === 'https:';
+
+  const playerSrc = (): string | null => {
+    const id = ytId(activeVideo());
+    if (!id) return null;
+    if (!isTauri()) return directYouTubeUrl(id);
+    const base = embedBase();
+    if (base) return youtubeEmbedUrl(base, id);
+    // No local origin to frame from. Where this document has an http(s) origin
+    // of its own, YouTube accepts it, so fall back rather than refuse to play.
+    if (embedUnavailable() && documentHasAnHttpOrigin()) return directYouTubeUrl(id);
+    return null;
+  };
+
+  const openOnYouTube = async (e: MouseEvent) => {
+    e.preventDefault();
+    const id = ytId(activeVideo());
+    if (!id) return;
+    const url = `https://www.youtube.com/watch?v=${id}`;
+    try { const { openUrl } = await import('@tauri-apps/plugin-opener'); await openUrl(url); }
+    catch { window.open(url, '_blank'); }
+  };
 
   const chName = (d: Record<string, unknown>) => {
     const ch = d.channel; if (typeof ch === 'object' && ch) return s((ch as any).name) || ''; return '';
@@ -1810,6 +1864,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
     setActiveVideo(item);
     setPlaying(true);
     setPlayerKey(k => k + 1);
+    void ensureEmbedBase();
   };
 
   return (
@@ -1820,18 +1875,45 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
           {/* Playing state with YouTube embed */}
           <Show when={playing() && ytId(activeVideo())}>
             <div style={{ position: 'relative' }}>
-              <iframe
-                data-key={playerKey()}
-                // youtube-nocookie + strict-origin referrerpolicy avoids
-                // YouTube error 153 ("Video player configuration error") in
-                // Tauri webviews, which serve the app over tauri://localhost
-                // and trip YouTube's referer / origin validation.
-                src={`https://www.youtube-nocookie.com/embed/${ytId(activeVideo())}?autoplay=1&rel=0&modestbranding=1&playsinline=1`}
-                style={{ width: '100%', "aspect-ratio": '16/9', border: 'none' }}
-                allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-                referrerpolicy="strict-origin-when-cross-origin"
-                allowfullscreen
-              />
+              <Show when={playerSrc()} fallback={
+                <div style={{
+                  width: '100%', "aspect-ratio": '16/9', background: '#000', display: 'flex',
+                  "flex-direction": 'column', "align-items": 'center', "justify-content": 'center',
+                  gap: '8px', padding: '0 24px', "text-align": 'center',
+                }}>
+                  <Show when={embedUnavailable()} fallback={
+                    <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>
+                      {t('video.player_starting')}
+                    </span>
+                  }>
+                    <span style={{ "font-size": 'var(--font-caption)', color: 'var(--text-muted)', "line-height": '1.5', "max-width": '42ch' }}>
+                      {t('video.player_unavailable')}
+                    </span>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${ytId(activeVideo())}`}
+                      onClick={openOnYouTube}
+                      style={{ "font-size": 'var(--font-caption)', color: props.color, "text-decoration": 'none' }}
+                    >
+                      {t('video.open_on_youtube')}
+                    </a>
+                  </Show>
+                </div>
+              }>
+                {(src) => (
+                  <iframe
+                    data-key={playerKey()}
+                    src={src()}
+                    style={{ width: '100%', "aspect-ratio": '16/9', border: 'none' }}
+                    allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                    // For the web-mode src above, which does point at YouTube.
+                    // It is not what makes the Tauri path work — see
+                    // lib/video-embed.ts; from `tauri://` no policy sends a
+                    // referrer at all.
+                    referrerpolicy="strict-origin-when-cross-origin"
+                    allowfullscreen
+                  />
+                )}
+              </Show>
               <button class="icon-btn" onClick={() => setPlaying(false)} title={t('video.close_player')} aria-label={t('video.close_player')} style={{
                 position: 'absolute', top: '6px', right: '6px', width: '28px', height: '28px',
                 "border-radius": '50%', background: 'rgba(0,0,0,0.7)',
@@ -1843,7 +1925,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
           {/* Thumbnail state — clickable to play (YouTube) or static preview (non-YouTube) */}
           <Show when={!playing() || !ytId(activeVideo())}>
             <div title={t(ytId(activeVideo()) ? 'video.play_here' : 'video.preview_only')} style={{ position: 'relative', cursor: isPlayable(activeVideo()) ? 'pointer' : 'default' }} onClick={() => {
-              if (ytId(activeVideo())) setPlaying(true);
+              if (ytId(activeVideo())) { setPlaying(true); void ensureEmbedBase(); }
             }}>
               <img src={s(activeVideo().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
               <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.3)' }}>

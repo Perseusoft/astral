@@ -630,6 +630,9 @@ export default {
   'video.close_player': 'Close the player',
   'video.play_here': 'Play it right here',
   'video.select_tip': 'Load this video in the player',
+  'video.player_starting': 'Starting the player…',
+  'video.player_unavailable': 'Astral could not start the local player YouTube needs. The video is fine — open it on YouTube, and restarting Astral usually brings the player back.',
+  'video.open_on_youtube': 'Open on YouTube',
 
   // ── Finance ───────────────────────────────────────────────────────────
   'finance.tab.overview': 'Overview',

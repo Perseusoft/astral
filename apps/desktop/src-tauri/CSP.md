@@ -11,8 +11,15 @@ directive **and** the line here naming the consumer.
 
 `devCsp` replaces `csp` entirely under `tauri dev`. Everything `localhost` lives
 there and only there — a development convenience must not be a production
-allowance. It also omits `upgrade-insecure-requests`, which would otherwise
-rewrite the `http://localhost` origins it exists to permit.
+allowance.
+
+**Neither string carries `upgrade-insecure-requests` any more.** It upgrades
+loopback too, which is fatal to the one `http://` origin the production app now
+depends on — see "The local embed origin" below. It also contradicted this
+policy's own `connect-src http://ipc.localhost`, which it would have upgraded out
+of existence on Windows. It defended nothing: every other source in both strings
+is `'self'`, `https:` or an explicit https origin.
+`tests/shipped_config.rs` asserts it stays out.
 
 ## Production directives
 
@@ -28,7 +35,7 @@ rewrite the `http://localhost` origins it exists to permit.
 | `script-src` | `'self'` | Nothing else. In dev `'self'` already *is* `http://localhost:1420`, so the old extra localhost entry bought nothing there and was live in production. |
 | `img-src` | `'self' data: blob: https:` | Remote thumbnails, avatars and favicons come from arbitrary hosts by nature, so this one is deliberately broad. See "Known gaps". |
 | `font-src` | `'self' data:` | Bundled fonts only. No remote font CDN — that was removed on purpose; a font request is a beacon. |
-| `frame-src` | three hosts, below | See the next section. |
+| `frame-src` | one loopback origin and three hosts, below | See the next section. |
 | `frame-ancestors` | `'none'` | Nothing may frame Astral. |
 | `object-src` | `'none'` | No plugins. |
 | `base-uri` | `'self'` | An injected `<base>` cannot re-point relative URLs. |
@@ -74,16 +81,71 @@ name the IPC origins refuses the IPC.
 `apps/desktop/src-tauri/tests/shipped_config.rs` now asserts both sources in both
 strings, and that `devCsp` is a superset of `csp` for `connect-src`.
 
-## `frame-src` — the three hosts, and why it is not wider
+## `frame-src` — the sources, and why it is not wider
 
 Every `<iframe>` in the app, as of this writing:
 
 | Where | Host | Status |
 | --- | --- | --- |
-| `FloatingPanel.tsx:1674` | `https://www.youtube-nocookie.com` | Live — video panels. |
-| `FloatingPanel.tsx:3262` | `https://w.soundcloud.com` | Live — audio playback. |
-| `FloatingPanel.tsx:3814` | `https://www.openstreetmap.org` | Live — route maps, URL built dynamically at :3810. |
+| `FloatingPanel.tsx:1867` | `http://127.0.0.1:*` | Live — video panels, on Tauri. The page that frames YouTube; see below. |
+| `FloatingPanel.tsx:1814` | `https://www.youtube-nocookie.com` | Live — video panels, in a browser (web mode) only. |
+| `FloatingPanel.tsx:3480` | `https://w.soundcloud.com` | Live — audio playback. |
+| `FloatingPanel.tsx:4026` | `https://www.openstreetmap.org` | Live — route maps, URL built dynamically on the same line. |
 | `FloatingPanel.tsx:1305` | arbitrary — `src={props.url}` | **Dead.** See below. |
+
+### The local embed origin — the one `http://` source, and why a video needs it
+
+YouTube refuses to play an embed that arrives with no `Referer` header. Its own
+name for the refusal is `PLAYABILITY_ERROR_CODE_EMBEDDER_IDENTITY_MISSING_REFERRER`;
+the player draws it as **"Video player configuration error — Error 153"**. Only
+the *presence* of the header is checked: measured against the live endpoint, any
+non-empty value is accepted — `https://…`, `http://127.0.0.1:50192/`,
+`tauri://localhost`, even `garbage-not-a-url` — and the `origin=` query parameter
+is no substitute.
+
+On macOS, iOS and Linux the app's document is `tauri://localhost`
+(`tauri::protocol::origin()`; Windows and Android get `http://tauri.localhost`).
+WebKit generates no `Referer` from a document whose URL is not in the HTTP
+family: `SecurityPolicy::generateReferrerHeader` returns an empty string at
+`if (!referrer.protocolIsInHTTPFamily())` *before* it reads the referrer policy,
+and `shouldHideReferrer` independently returns true for `!referrerIsWebURL`.
+Measured in a production build: a `tauri://localhost` document sent no `Referer`
+under `strict-origin-when-cross-origin`, `no-referrer-when-downgrade`, `origin`
+*or* `unsafe-url`. **No `referrerpolicy` attribute can fix this** — a previous
+attempt that set one, and documented itself as the fix, changed nothing.
+
+So the player is not framed from here. `src-tauri/src/embed.rs` binds
+`127.0.0.1` on an ephemeral port and serves exactly one document — a page whose
+only content is the YouTube iframe — and the panel frames *that*. YouTube then
+sees `Referer: http://127.0.0.1:<port>/` and plays. The port is minted at
+runtime, which is why this source carries `:*` and not a number.
+
+Three consequences worth knowing before touching this:
+
+- **`upgrade-insecure-requests` must stay out of both strings.** With it, WebKit
+  rewrites `http://127.0.0.1:<port>` to `https://`; the listener speaks plain
+  HTTP, so the frame loads nothing at all. This was measured, not inferred — a
+  TLS ClientHello arrived at the listener and no HTTP request ever did.
+- **Removing `http://127.0.0.1:*` puts error 153 back**, on macOS and Linux
+  only. A Windows developer would not see it, and neither would `tauri dev`:
+  under Vite the document is `http://localhost:1420`, which has a referer to
+  send.
+- **The listener is not a general-purpose server.** It answers only
+  `GET /embed/youtube/<token>/<videoId>` — a token minted per run, an id of
+  exactly eleven `[A-Za-z0-9_-]` characters, and a `Host` header matching the
+  loopback authority it bound. Everything else is a 404.
+
+`https://www.youtube-nocookie.com` stays in `frame-src` because web mode — the
+same frontend served from an https origin — has a referer of its own and frames
+YouTube directly.
+
+### SoundCloud and OpenStreetMap are not affected by any of this
+
+Worth stating, because the obvious guess is that they would be. Both widget
+endpoints were fetched with and without a `Referer`: byte-identical responses.
+Neither gates on the header, and the API calls their widget JS then makes are
+same-origin from the widget's own https document, so the app's scheme never
+enters into it. They need no wrapper.
 
 ### The browser panel does not use an iframe
 
@@ -164,7 +226,11 @@ After touching either string:
 
 1. `cargo tauri dev`, open the webview console, watch for `Refused to …`.
 2. Cmd+T, and type a URL into the address bar. Both should load pages.
-3. Play a video panel, play an audio panel, open a panel with a route map.
+3. Play a video panel, play an audio panel, open a panel with a route map. If
+   the video shows "Video player configuration error — Error 153", the embed
+   origin is not reachable: check `frame-src` for `http://127.0.0.1:*`, check
+   that neither string carries `upgrade-insecure-requests`, and look for
+   `video embed origin listening` in `astral.log`.
 4. Settings → the OpenRouter model picker should populate.
 5. Ask the agent for something that routes to a service. A panel must appear on
    the canvas. If the chat answers and the canvas stays empty, the IPC is being

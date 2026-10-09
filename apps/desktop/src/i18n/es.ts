@@ -609,6 +609,9 @@ export default {
   'video.close_player': 'Cerrar el reproductor',
   'video.play_here': 'Reproducirlo aquí mismo',
   'video.select_tip': 'Cargar este vídeo en el reproductor',
+  'video.player_starting': 'Iniciando el reproductor…',
+  'video.player_unavailable': 'Astral no pudo iniciar el reproductor local que YouTube necesita. El vídeo está bien: ábrelo en YouTube, y reiniciar Astral suele recuperar el reproductor.',
+  'video.open_on_youtube': 'Abrir en YouTube',
 
   // ── Finanzas ──────────────────────────────────────────────────────────
   'finance.tab.overview': 'Resumen',
