@@ -2,7 +2,7 @@ import { Component, Show, createMemo } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
-import { externalRefusal, openExternal } from '../lib/astral-chrome';
+import { externalRefusal, requestOpenLink } from '../lib/astral-chrome';
 import { rt } from '../lib/i18n';
 import { ExternalLinkIcon, astralIcon } from './AstralIcons';
 import { RefusedLink } from './RefusedLink';
@@ -114,7 +114,14 @@ export const FeatureComponent: Component<FeatureProps> = (props) => {
           title={rt('astral.feature.open_link_tip', { title: title() })}
           onClick={(e) => {
             e.preventDefault();
-            void openExternal(url());
+            // Through the host, not out to the OS. A feature's `url` is a page
+            // about the feature — exactly the kind of thing Astral can read.
+            void requestOpenLink({
+              url: url(),
+              title: title(),
+              readable: true,
+              modifiers: { altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey },
+            });
           }}
           style={{
             display: 'inline-flex',

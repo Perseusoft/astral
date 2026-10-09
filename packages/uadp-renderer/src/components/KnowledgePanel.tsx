@@ -2,7 +2,7 @@ import { Component, For, Show, createMemo, createSignal } from 'solid-js';
 import type { AstralComponentProps } from '../index';
 import { astralExt } from '../lib/astral-sections';
 import { astralAccentVars, ensureAstralStyles } from '../lib/astral-styles';
-import { createContainerWidth, externalRefusal, openExternal } from '../lib/astral-chrome';
+import { createContainerWidth, externalRefusal, requestOpenLink } from '../lib/astral-chrome';
 import { rt } from '../lib/i18n';
 import { ExternalLinkIcon, SparklesIcon, astralIcon } from './AstralIcons';
 import { RefusedLink } from './RefusedLink';
@@ -284,7 +284,16 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
               title={rt('astral.hero.open_site', { host: hostOf(sourceUrl()) })}
               onClick={(e) => {
                 e.preventDefault();
-                void openExternal(sourceUrl());
+                // The publisher's own page. Readable: it is the canonical
+                // article behind the panel, so "read it in Astral" is a real
+                // offer rather than a card that re-renders what is on screen.
+                void requestOpenLink({
+                  url: sourceUrl(),
+                  title: hostOf(sourceUrl()),
+                  domain: hostOf(sourceUrl()),
+                  readable: true,
+                  modifiers: { altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey },
+                });
               }}
               style={{
                 display: 'inline-flex',
@@ -316,7 +325,16 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
               title={rt('astral.hero.open_playground')}
               onClick={(e) => {
                 e.preventDefault();
-                void openExternal(ext().playground_url ?? '');
+                // `readable: false`. The playground is an interactive web app,
+                // not a page with an article in it — there is nothing for the
+                // deriver to extract, so offering "read it as UADP" would be
+                // offering an empty panel. It opens in Astral's own browser.
+                void requestOpenLink({
+                  url: ext().playground_url ?? '',
+                  title: rt('astral.hero.playground'),
+                  readable: false,
+                  modifiers: { altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey },
+                });
               }}
               style={{
                 display: 'inline-flex',

@@ -274,9 +274,16 @@ export type { ServiceNavBarProps } from './components/ServiceNavBar';
 export { ObjectLinks } from './components/ObjectLinks';
 export { RefusedLink } from './components/RefusedLink';
 export type { RefusedLinkProps } from './components/RefusedLink';
-// The one gate between a service-supplied URL and the OS handler.
-export { externalRefusal, externalRefusalTip, openExternal } from './lib/astral-chrome';
-export type { ExternalRefusal } from './lib/astral-chrome';
+// The one gate between a service-supplied URL and the OS handler, and the one
+// seam by which a link asks the host app to open it *inside* Astral instead.
+export {
+  OPEN_LINK_EVENT,
+  externalRefusal,
+  externalRefusalTip,
+  openExternal,
+  requestOpenLink,
+} from './lib/astral-chrome';
+export type { ExternalRefusal, OpenLinkRequest } from './lib/astral-chrome';
 export type { ObjectLinksProps } from './components/ObjectLinks';
 export { buildServiceMenu, objectLinks } from './lib/navigation-model';
 export type {

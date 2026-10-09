@@ -965,6 +965,23 @@ export default {
     'Astral solo abre enlaces http y https. Este es «{url}», que tu ordenador entregaría a otra aplicación, así que Astral no lo sigue.',
   'render.link.refused_tip':
     'Astral no puede saber a dónde apunta «{url}», así que no lo abrirá. Un enlace tiene que ser una dirección web completa.',
+
+  // ── Dónde se abre un enlace ───────────────────────────────────────────
+  'render.web_result.open_tip': 'Léelo en Astral o ábrelo en modo explorador',
+  'link.choose.title': 'Abrir este enlace',
+  'link.choose.read': 'Leerlo en Astral',
+  'link.choose.read_desc':
+    'Astral extrae la página a un objeto UADP y lo muestra como panel: el texto, sin maquetación, sin anuncios, sin rastreadores.',
+  'link.choose.browse': 'Abrir en modo explorador',
+  'link.choose.browse_desc':
+    'La página tal cual, en un panel explorador de Astral. Un navegador de verdad, con su barra de direcciones y su historial.',
+  'link.choose.remember': 'Hacer esto de ahora en adelante',
+  'link.choose.remember_hint':
+    'Haz Shift+clic en un enlace para volver a elegir, o cámbialo en Ajustes → General.',
+  'link.choose.external': 'Abrir en el navegador del sistema',
+  'link.choose.external_hint': '({key}+clic en cualquier enlace)',
+  'link.choose.external_tip':
+    'Entrega el enlace a tu sistema operativo. Útil para un banco, un inicio de sesión que rechaza navegadores integrados o una descarga. {key}+clic en cualquier enlace para venir directo aquí.',
   'synthesis.translation': 'Traducción',
   'synthesis.answer': 'Respuesta',
   'browser.new_tab': 'Pestaña nueva',
@@ -1156,6 +1173,17 @@ export default {
     'Traduce automáticamente. Los servicios sensibles siguen preguntando primero y toda traducción se etiqueta.',
 
   // ── Preferencias de render (§17) ───────────────────────────────────────
+  'settings.link_open': 'Al hacer clic en un enlace',
+  'settings.link_open.hint':
+    'Astral es el explorador, así que los enlaces se quedan dentro. «Leerlo» convierte la página en un panel UADP; «Modo explorador» carga la página real en un panel explorador de Astral.',
+  'settings.link_open.ask': 'Preguntar',
+  'settings.link_open.ask_tip': 'Ofrecer las dos opciones cada vez',
+  'settings.link_open.read': 'Leerlo',
+  'settings.link_open.read_tip': 'Extraer siempre la página a un panel UADP',
+  'settings.link_open.browse': 'Modo explorador',
+  'settings.link_open.browse_tip': 'Cargar siempre la página real en un panel explorador de Astral',
+  'settings.link_open.note':
+    '{key}+clic en un enlace para usar el navegador del sistema solo esa vez. Shift+clic para que vuelva a preguntar.',
   'settings.service_theme': 'Apariencia del servicio',
   'settings.service_theme.hint':
     'Cuánto de la apariencia propia de un servicio muestra Astral. El contraste legible, el límite de movimiento y las tipografías de Astral se aplican en todos los niveles, y el panel siempre dice de quién son los datos.',

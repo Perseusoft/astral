@@ -15,6 +15,9 @@ import {
   setReduceMotion,
   setServiceTheme,
 } from '../../store/render-prefs';
+import { LINK_PREFERENCES } from '../../lib/link-open';
+import { linkPreference, setLinkPreference } from '../../store/link-open';
+import { altKeyLabel } from '../../lib/platform';
 import { t } from '../../i18n';
 import UpdateRow from './UpdateRow';
 
@@ -276,6 +279,22 @@ const GeneralSettings: Component = () => {
         value={translateContent}
         onSelect={setTranslateContent}
         keyPrefix="settings.translate_content"
+      />
+
+      {/* Where links go. The same three values the chooser's "remember this"
+          writes, in the one place a user who ticked it can take it back — a
+          remembered preference with no visible home is a setting the app made
+          on their behalf and then hid. `external` is deliberately absent: see
+          `lib/link-open.ts#LinkPreference`. Astral is the browser; "always use
+          a different one" is not a preference it offers. */}
+      <SegmentedRow
+        title={t('settings.link_open')}
+        hint={t('settings.link_open.hint')}
+        options={LINK_PREFERENCES}
+        value={linkPreference}
+        onSelect={setLinkPreference}
+        keyPrefix="settings.link_open"
+        note={() => t('settings.link_open.note', { key: altKeyLabel() })}
       />
 
       {/* Service appearance (§17) — how much of a service's declared identity

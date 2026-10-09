@@ -67,8 +67,14 @@ export function externalRefusalTip(refusal: ExternalRefusal, url: string): strin
  * Open a URL outside the app, if it is the kind of URL that may be opened.
  *
  * Inside Tauri the opener plugin hands it to the OS browser; everywhere else
- * (the playground, a plain Vite dev server) `window.open` is the fallback. Same
- * approach as `components/WebResult.tsx`.
+ * (the playground, a plain Vite dev server) `window.open` is the fallback.
+ *
+ * **This is no longer what a link click does.** It is the escape, not the
+ * default — see `requestOpenLink`, which is what the components call. Direct
+ * callers that remain are the ones where the OS really is the right handler:
+ * a `uadp:download`'s installer (`components/Download.tsx`), where the
+ * destination is a binary and an embedded webview is not a download manager.
+ * Anything that is a *page* goes through `requestOpenLink`.
  *
  * Refusals are returned, not swallowed. A link that silently does nothing is a
  * bug report from a confused user; a link that says it was refused is a
@@ -88,6 +94,80 @@ export async function openExternal(url: string): Promise<ExternalRefusal | null>
     window.open(url, '_blank', 'noopener,noreferrer');
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Opening a link inside Astral
+// ---------------------------------------------------------------------------
+
+/** The event the host app listens for. One name, so it is greppable both ways. */
+export const OPEN_LINK_EVENT = 'astral:open-link';
+
+/** What a component knows about the link it is asking the host to open. */
+export interface OpenLinkRequest {
+  url: string;
+  /** The headline beside the link, when there is one. Used by the chooser. */
+  title?: string;
+  /** The publisher's host, when the object already carries it. */
+  domain?: string;
+  favicon?: string;
+  /**
+   * Whether deriving this URL into UADP is a meaningful offer.
+   *
+   * Defaults to true — most links in a UADP object are pages with an article
+   * in them. Pass false for an interactive web app, and for the *original* of
+   * a page the user is already reading as UADP: offering to derive what is
+   * already on screen is a control that appears to do nothing.
+   */
+  readable?: boolean;
+  /** The modifier flags from the click, verbatim. The host decides what they mean. */
+  modifiers?: { altKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean };
+}
+
+/**
+ * Ask the host app to open a link, rather than opening it here.
+ *
+ * ## Why this replaced `openExternal` at almost every call site
+ *
+ * Astral is a browser. Handing a web result to the operating system is the one
+ * action that concedes the product's whole reason for existing, so it stopped
+ * being what a click does: the host offers the UADP read and its own browser
+ * panel, and reaches the OS only when the user says so. This function is the
+ * seam, because the components cannot make that decision — the preference, the
+ * chooser and the browser panels all live in the app, and this package is
+ * type-checked and published without it.
+ *
+ * ## The scheme guard still runs first
+ *
+ * `url` is a string out of untrusted service JSON and this is still the point
+ * where it leaves the component, so it is judged exactly as `openExternal`
+ * judges it. A `file://` or a custom protocol is refused here and never
+ * reaches the host — which matters more than before, not less: one of the
+ * host's four destinations is still the OS handler.
+ *
+ * ## The fallback, and how it knows
+ *
+ * The event is `cancelable`; a host that handles links calls
+ * `preventDefault()`, which makes `dispatchEvent` return false. Outside such a
+ * host — the playground, a plain Vite page, a test — nothing cancels it and
+ * this falls through to `openExternal`, so a link in the playground still
+ * works instead of becoming a dead card.
+ */
+export async function requestOpenLink(request: OpenLinkRequest): Promise<ExternalRefusal | null> {
+  const refusal = externalRefusal(request.url);
+  if (refusal) {
+    console.warn(`[astral] refused to open a ${refusal} URL from service data: ${request.url}`);
+    return refusal;
+  }
+  if (typeof window !== 'undefined') {
+    const event = new CustomEvent<OpenLinkRequest>(OPEN_LINK_EVENT, {
+      detail: { readable: true, ...request },
+      cancelable: true,
+    });
+    // false ⇒ someone called preventDefault ⇒ the host owns this link now.
+    if (!window.dispatchEvent(event)) return null;
+  }
+  return openExternal(request.url);
 }
 
 /** Copy text to the clipboard. Returns false when the platform refuses. */
