@@ -1,5 +1,5 @@
 import { For, Show, type Component } from 'solid-js';
-import { externalRefusal, externalRefusalTip, openExternal } from '../lib/astral-chrome';
+import { externalRefusal, externalRefusalTip, requestOpenLink } from '../lib/astral-chrome';
 import { ASTRAL_CHROME_CLASS, ASTRAL_CHROME_STRIP_CLASS } from '../lib/chrome-tokens';
 import { rLanguageName, rt } from '../lib/i18n';
 import { objectLinks, type ObjectLink } from '../lib/navigation-model';
@@ -70,10 +70,19 @@ const LinkChip: Component<{
       .filter(Boolean)
       .join(' · ');
 
-  const activate = (): void => {
+  const activate = (e: MouseEvent | KeyboardEvent): void => {
     if (refusal()) return;
     if (props.link.external && props.link.href) {
-      void openExternal(props.link.href);
+      // An object's `external` link is "the page a human would read", which is
+      // the single best candidate for the UADP read in the whole protocol — and
+      // it used to be the one thing guaranteed to leave the app. Through the
+      // host now, like every other page link.
+      void requestOpenLink({
+        url: props.link.href,
+        title: props.link.label,
+        readable: true,
+        modifiers: { altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey },
+      });
       return;
     }
     props.onActivate(props.link);
@@ -85,7 +94,7 @@ const LinkChip: Component<{
       title={tip()}
       aria-label={tip()}
       disabled={refusal() !== null}
-      onClick={activate}
+      onClick={(e) => activate(e)}
       style={{
         display: 'inline-flex',
         'align-items': 'center',

@@ -11,6 +11,7 @@ import { setSnapPreview, snapArmed, snapPreview } from '../../store/arrangement'
 import { snapPanelTo } from '../../lib/arrange-actions';
 import { snapRect, snapTargetAt } from '../../lib/panel-arrangement';
 import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
+import { interceptEmbeddedLinks, routeLink } from '../../lib/link-router';
 import ArrangeMenu from './ArrangeMenu';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
@@ -5761,10 +5762,29 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                   <a
                     href={s(readingItem()!.data.source_url)}
                     title={t('article.source_tip')}
-                    onClick={async (e) => {
+                    onClick={(e) => {
                       e.preventDefault();
-                      try { const { openUrl } = await import('@tauri-apps/plugin-opener'); await openUrl(s(readingItem()!.data.source_url)); }
-                      catch { window.open(s(readingItem()!.data.source_url), '_blank'); }
+                      /* Was `openUrl` — the OS handler, from inside the one
+                         panel that proves Astral does not need it. Now it
+                         opens in Astral's own browser.
+
+                         `readable: false` on purpose: the panel this link sits
+                         in IS the UADP read of that URL. Resolving it to
+                         `read` would spend a fetch redrawing what the user is
+                         looking at, and "open the original" would be the one
+                         control in the app that appears to do nothing. So
+                         there is no question to ask here — one honest offer,
+                         made without a dialog. Alt-click still reaches the OS
+                         for the cases where that is genuinely wanted. */
+                      routeLink({
+                        url: s(readingItem()!.data.source_url),
+                        title: s(readingItem()!.data.title) || s(readingItem()!.data.headline),
+                        domain: s(readingItem()!.data.source_domain),
+                        favicon: s(readingItem()!.data.favicon_url),
+                        readable: false,
+                        modifiers: { altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey },
+                        returnFocus: e.currentTarget as HTMLElement,
+                      });
                     }}
                     style={{ "font-size": '9px', color: props.color, "text-decoration": 'none' }}
                   >
@@ -5804,6 +5824,12 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
             }>
               <div
                 class="agentic-article-body"
+                /* The publisher's markup, with the publisher's live anchors in
+                   it. Un-intercepted, a press on one navigated the APP's
+                   webview to their page and Astral stopped existing — see
+                   `interceptEmbeddedLinks`. Every link in an article body now
+                   goes through the same chooser as every other link. */
+                ref={(el: HTMLDivElement) => onCleanup(interceptEmbeddedLinks(el))}
                 innerHTML={sanitizeArticleHtml(s(readingItem()!.data.body_html))}
               />
             </Show>
@@ -5996,6 +6022,13 @@ function sanitizeArticleHtml(html: string): string {
     .replace(/\s+on\w+='[^']*'/gi, '')
     // Remove javascript: URLs
     .replace(/href\s*=\s*["']javascript:[^"']*["']/gi, 'href="#"')
+    // Strip `target` — `target="_blank"` on an anchor in the app's own webview
+    // is a request for a window Astral does not have, and the click is
+    // intercepted anyway (see `interceptEmbeddedLinks`). Removing it means the
+    // intercept is not the only thing standing between a publisher's markup
+    // and a popped window.
+    .replace(/\s+target\s*=\s*["'][^"']*["']/gi, '')
+    .replace(/\s+target\s*=\s*[^\s>]+/gi, '')
     // Make images responsive and lazy-loaded
     .replace(/<img /gi, '<img loading="lazy" ')
     // Remove srcset (broken after extraction) but keep src

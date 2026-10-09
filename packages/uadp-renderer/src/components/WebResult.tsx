@@ -1,14 +1,34 @@
-import { Component, Show, createSignal } from 'solid-js';
+import { Component, Show } from 'solid-js';
 import type { AstralComponentProps } from '../index';
+import { externalRefusal, externalRefusalTip, requestOpenLink } from '../lib/astral-chrome';
+import { rt } from '../lib/i18n';
 
 /**
- * Renderer for uadp:web_result — web search results.
- * Click opens in system browser. "Read agentic" extracts content as uadp:article.
+ * Renderer for `uadp:web_result` — a web search result.
+ *
+ * ## What a click does now, and what it used to do
+ *
+ * It used to hand the URL to the operating system: `openUrl` from
+ * `@tauri-apps/plugin-opener`, straight out to Safari. Beside it was a "Read"
+ * button that derived the page into UADP. Both are gone, replaced by one
+ * gesture that asks.
+ *
+ * The button went because the chooser now offers what it offered, in a place
+ * where the alternative is visible next to it — a 10px chip in the corner of a
+ * card was never going to teach anyone that Astral can read a page, and most
+ * people pressed the card. The `openUrl` call went because it was the wrong
+ * default on principle: Astral is the browser, and a product that forwards its
+ * own search results to a different browser has conceded the thing it exists
+ * to do. The OS is still reachable — Alt/Option-click, or the quiet third row
+ * in the chooser — it is simply no longer what pressing a result means.
+ *
+ * The decision itself is not here: this component states the request and the
+ * host app resolves it against the user's remembered preference. See
+ * `lib/astral-chrome.ts#requestOpenLink` and the app's `lib/link-open.ts`.
  */
 export const WebResultComponent: Component<AstralComponentProps> = (props) => {
   const d = () => props.data as Record<string, unknown>;
   const accent = () => props.config.theme.accent;
-  const [loading, setLoading] = createSignal(false);
 
   const title = () => (d().title ?? d().label ?? '') as string;
   const url = () => (d().url ?? '') as string;
@@ -26,31 +46,47 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
     } catch { return url().slice(0, 60); }
   };
 
-  const openLink = async () => {
-    const target = url();
-    if (!target) return;
-    try {
-      const { openUrl } = await import('@tauri-apps/plugin-opener');
-      await openUrl(target);
-    } catch {
-      window.open(target, '_blank', 'noopener,noreferrer');
-    }
+  /**
+   * A search engine's `url` is still a string a third party wrote, and one of
+   * the destinations the host can resolve to is the OS handler. So it is judged
+   * before the card is drawn, the same way every other link in this package is:
+   * a refused result says why in its tooltip instead of being a card that does
+   * nothing when pressed.
+   */
+  const refusal = () => externalRefusal(url());
+
+  const openLink = (e: MouseEvent | KeyboardEvent) => {
+    if (refusal()) return;
+    void requestOpenLink({
+      url: url(),
+      title: title(),
+      domain: domain(),
+      favicon: faviconUrl(),
+      readable: true,
+      modifiers: {
+        altKey: e.altKey,
+        metaKey: e.metaKey,
+        ctrlKey: e.ctrlKey,
+        shiftKey: e.shiftKey,
+      },
+    });
   };
 
-  const readAgentic = (e: MouseEvent) => {
-    e.stopPropagation();
-    if (loading() || !url()) return;
-    setLoading(true);
-    window.dispatchEvent(
-      new CustomEvent('astral:read-agentic', {
-        detail: { url: url(), title: title(), domain: domain(), favicon: faviconUrl() },
-      })
-    );
-    setTimeout(() => setLoading(false), 3000);
-  };
+  const tip = () =>
+    refusal() ? externalRefusalTip(refusal()!, url()) : rt('render.web_result.open_tip');
 
   return (
     <div
+      // The whole card is the control, so it says so and takes focus. It has to
+      // be focusable for a second reason beyond the obvious one: the chooser
+      // returns focus to whatever raised it, and a `div` that cannot hold focus
+      // leaves a keyboard user at the top of the document after pressing
+      // Escape — which is the list they were reading, gone.
+      role="button"
+      tabIndex={refusal() ? -1 : 0}
+      aria-disabled={refusal() ? 'true' : undefined}
+      title={tip()}
+      aria-label={refusal() ? `${title()} — ${tip()}` : undefined}
       style={{
         padding: '14px 16px',
         'border-radius': '12px',
@@ -59,10 +95,17 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
         display: 'flex',
         'flex-direction': 'column',
         gap: '6px',
-        cursor: 'pointer',
+        cursor: refusal() ? 'not-allowed' : 'pointer',
         transition: 'all 150ms ease',
       }}
       onClick={openLink}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        // Space scrolls a result list by default, which is the opposite of
+        // activating the thing under the cursor.
+        e.preventDefault();
+        openLink(e);
+      }}
       onMouseEnter={(e) => {
         e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
         e.currentTarget.style.borderColor = `${accent()}30`;
@@ -91,30 +134,24 @@ export const WebResultComponent: Component<AstralComponentProps> = (props) => {
           </Show>
         </div>
 
-        {/* Read agentic button */}
-        <button
-          onClick={readAgentic}
-          title="Read in agentic mode"
-          style={{
-            display: 'flex', 'align-items': 'center', gap: '4px',
-            padding: '3px 8px', 'border-radius': '6px', border: 'none',
-            background: loading() ? `${accent()}40` : `${accent()}20`,
-            color: accent(), cursor: loading() ? 'wait' : 'pointer',
-            'font-size': '10px', 'font-weight': '600',
-            'flex-shrink': '0', transition: 'all 150ms ease',
-            opacity: loading() ? '0.6' : '1',
-          }}
-          onMouseEnter={(e) => { if (!loading()) e.currentTarget.style.background = `${accent()}35`; }}
-          onMouseLeave={(e) => { if (!loading()) e.currentTarget.style.background = `${accent()}20`; }}
-        >
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z"/><path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z"/>
-          </svg>
-          {loading() ? '...' : 'Read'}
-        </button>
+        {/* The "Read" chip stood here. It is gone: the chooser the card now
+            raises offers the UADP read as a full card with a sentence of
+            explanation, which is the thing a 10px label could not do.
 
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-ghost)" stroke-width="1.5" style={{ 'flex-shrink': '0', opacity: '0.5' }}>
-          <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+            The arrow-out glyph that stood beside it is gone too, and that
+            matters more than it looks. "↗" means *leaves this application*,
+            which is now the one destination a plain press does NOT have, so
+            keeping it would have been the card lying about where it goes. The
+            open-book glyph says what pressing it actually produces: something
+            to read, inside Astral. */}
+        <svg
+          width="13" height="13" viewBox="0 0 24 24" fill="none"
+          stroke={accent()} stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
+          aria-hidden="true"
+          style={{ 'flex-shrink': '0', opacity: '0.65' }}
+        >
+          <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2z" />
+          <path d="M22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" />
         </svg>
       </div>
 

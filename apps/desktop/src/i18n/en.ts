@@ -1003,6 +1003,26 @@ export default {
     'Astral only opens http and https links. This one is “{url}”, which your computer would hand to another application, so Astral does not follow it.',
   'render.link.refused_tip':
     'Astral cannot tell where “{url}” points, so it will not open it. A link has to be a complete web address.',
+
+  // ── Where a link opens ────────────────────────────────────────────────
+  // Astral is the browser, so a link does not leave for Safari any more: it
+  // either becomes a UADP panel or loads in an Astral browser panel. These are
+  // the words that make that choice legible at the moment it is offered.
+  'render.web_result.open_tip': 'Read it in Astral, or open it in browser mode',
+  'link.choose.title': 'Open this link',
+  'link.choose.read': 'Read it in Astral',
+  'link.choose.read_desc':
+    'Astral extracts the page into a UADP object and renders it as a panel — the text, no layout, no ads, no trackers.',
+  'link.choose.browse': 'Open in browser mode',
+  'link.choose.browse_desc':
+    'The page itself, in an Astral browser panel. A real browser with its own address bar and history.',
+  'link.choose.remember': 'Do this from now on',
+  'link.choose.remember_hint':
+    'Shift-click a link to choose again, or change it in Settings → General.',
+  'link.choose.external': 'Open in my system browser',
+  'link.choose.external_hint': '({key}-click any link)',
+  'link.choose.external_tip':
+    'Hands the link to your operating system. Useful for a bank, a sign-in that refuses an embedded browser, or a download. {key}-click any link to come straight here.',
   'synthesis.translation': 'Translation',
   'synthesis.answer': 'Answer',
   'browser.new_tab': 'New Tab',
@@ -1203,6 +1223,17 @@ export default {
   // How much of a service's declared identity the user lets through, and
   // whether anything is allowed to move. The first is taste; the second is not,
   // which is why the motion row says out loud that the system setting wins.
+  'settings.link_open': 'When you click a link',
+  'settings.link_open.hint':
+    'Astral is the browser, so links stay inside it. Read turns the page into a UADP panel; Browser mode loads the real page in an Astral browser panel.',
+  'settings.link_open.ask': 'Ask',
+  'settings.link_open.ask_tip': 'Offer both, every time',
+  'settings.link_open.read': 'Read it',
+  'settings.link_open.read_tip': 'Always extract the page into a UADP panel',
+  'settings.link_open.browse': 'Browser mode',
+  'settings.link_open.browse_tip': 'Always load the real page in an Astral browser panel',
+  'settings.link_open.note':
+    '{key}-click a link to use your system browser just that once. Shift-click to be asked again.',
   'settings.service_theme': 'Service appearance',
   'settings.service_theme.hint':
     'How much of a service’s own look Astral shows. Readable contrast, capped motion and Astral’s own fonts are enforced at every level, and the panel always says whose data it is.',

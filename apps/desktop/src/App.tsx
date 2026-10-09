@@ -9,6 +9,7 @@ import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
 import NoteAssistant from './components/shell/NoteAssistant';
 import WelcomeDialog from './components/shell/WelcomeDialog';
+import LinkOpenDialog from './components/shell/LinkOpenDialog';
 import TourGuide from './components/shell/TourGuide';
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -22,6 +23,9 @@ import { tourSeen, tourStore } from './store/tour';
 import { introduceAstral } from './store/first-run';
 import { notifOpen, setNotifOpen } from './store/notifications';
 import { workspaceOpen, setWorkspaceOpen } from './store/workspace';
+import { pendingLink } from './store/link-open';
+import { routeLink } from './lib/link-router';
+import { OPEN_LINK_EVENT, type OpenLinkRequest } from '@astral/uadp-renderer';
 import { initVoiceBridge } from './store/voice';
 import { startUpdateWatch } from './store/updates';
 import { restoreModelChoice } from './lib/model-restore';
@@ -63,6 +67,14 @@ const App: Component = () => {
   // A native webview renders above all HTML, so a browser panel would sit on top
   // of the tour. Same treatment as every other overlay.
   useBrowserBlocker('tour', () => tourStore.active);
+  // The link chooser is the overlay this matters most for, and the reason is
+  // circular in a way that is easy to miss: one of the two things it offers is
+  // "open a browser panel", so by the second link the user clicks there is
+  // already a native webview on screen — covering the dialog that asked. A
+  // modal nobody can see, with the keyboard trapped inside it, is worse than no
+  // modal. Verified by hand with a browser panel open underneath; see the
+  // report.
+  useBrowserBlocker('link-open', () => pendingLink() !== null);
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {
@@ -254,6 +266,34 @@ const App: Component = () => {
     window.addEventListener('astral:read-agentic', handleReadAgentic);
     onCleanup(() => window.removeEventListener('astral:read-agentic', handleReadAgentic));
 
+    // ── Links open inside Astral ──────────────────────────────────────
+    // `@astral/uadp-renderer` cannot import this app, so a component that
+    // wants a link opened says so with an event and this decides where it
+    // goes: the UADP read, an Astral browser panel, the chooser, or — only
+    // when asked for by name — the operating system.
+    //
+    // `preventDefault()` is not a formality. The renderer treats a cancelled
+    // event as "a host is handling this" and an uncancelled one as "I am on my
+    // own, fall back to the OS opener", which is what keeps links alive in the
+    // playground and in a plain Vite page. Remove this line and every link in
+    // the app silently goes back to Safari — the exact behaviour this change
+    // exists to end, restored invisibly.
+    const handleOpenLink = (e: Event) => {
+      const detail = (e as CustomEvent<OpenLinkRequest>).detail;
+      if (!detail?.url) return;
+      e.preventDefault();
+      const active = document.activeElement;
+      routeLink({
+        ...detail,
+        // Where to put focus back if this opens the chooser and the user then
+        // dismisses it. `body` is not somewhere to return to.
+        returnFocus:
+          active instanceof HTMLElement && active !== document.body ? active : null,
+      });
+    };
+    window.addEventListener(OPEN_LINK_EVENT, handleOpenLink);
+    onCleanup(() => window.removeEventListener(OPEN_LINK_EVENT, handleOpenLink));
+
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
@@ -379,6 +419,13 @@ const App: Component = () => {
 
       {/* Welcome dialog — shown on first launch */}
       <WelcomeDialog />
+
+      {/* "Read it, or open it in Astral's browser?" — raised by any link click
+          that the user's preference has not already answered. Mounted last and
+          blocked against native webviews above; it has to outrank everything
+          including a browser panel, because a browser panel is one of the two
+          things it offers. */}
+      <LinkOpenDialog />
 
       {/* Guided tour — spotlight + bubble over the live app */}
       <TourGuide />
