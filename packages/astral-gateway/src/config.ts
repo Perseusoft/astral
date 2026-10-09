@@ -246,6 +246,15 @@ export const config = {
   uadpBaseUrl: process.env.UADP_BASE_URL ?? "https://uadp.perseusoft.tech",
 
   /**
+   * Where `crates/prism-service` listens — `http://astral-prism:47894` on the
+   * compose network. Empty means the gateway has no deriver behind it, and
+   * `/v1/prism/refract` answers `ok: false, reason: "unavailable"` to
+   * everything, which the desktop reads as "derive on the device". A gateway
+   * can therefore ship this route before the service is deployed.
+   */
+  prismServiceUrl: (process.env.PRISM_SERVICE_URL ?? "").trim().replace(/\/$/, ""),
+
+  /**
    * This gateway's own public address, when it is not the one in the request.
    *
    * Only `/v1/mark/resolve` needs it, and only because its answer is an

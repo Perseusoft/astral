@@ -770,7 +770,10 @@ const FloatingPanel: Component<Props> = (props) => {
           <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
             {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
           </span>
-          <SourceBadge source={inferDataSource(props.panel.serviceId)} />
+          <SourceBadge
+            source={inferDataSource(props.panel.serviceId)}
+            derived={(props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived}
+          />
         </div>
         <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
           {/* Service indicator */}

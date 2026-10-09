@@ -15,11 +15,13 @@ import { SERVICE_IDS } from './services';
 export type DataSource = 'native' | 'adapter' | 'derived' | 'unknown';
 
 /**
- * Panels whose objects the CLIENT derived from a page that published no UADP
- * (Flexibility §24): `prism` on the desktop, the gateway's Readability route.
- * Neither is a service, native or adapted; the badge says the client did it.
+ * Panels whose objects ASTRAL derived from a page that published no UADP
+ * (Flexibility §24): `prism` on the desktop, `prism-gateway` from the
+ * gateway's shared cache, the gateway's Readability route. None is a service,
+ * native or adapted; the badge says Astral did it, and the object's own
+ * `derived.by` says on which side (§24.8).
  */
-const DERIVED_SERVICE_IDS = ['prism', 'web-agentic'] as const;
+const DERIVED_SERVICE_IDS = ['prism', 'prism-gateway', 'web-agentic'] as const;
 
 /**
  * Infer whether a panel's data came from a native UADP service or an

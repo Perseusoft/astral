@@ -121,16 +121,25 @@ const App: Component = () => {
     void introduceAstral();
 
     // ── "Read in agentic mode" — transforms a web URL into a UADP object ──
-    // Strategy: fetch HTML locally via Tauri command (user's machine, Chrome-like
-    // headers, residential IP → passes bot detection), then refract it with
-    // `prism` on this machine: what the page DECLARES (JSON-LD, OpenGraph) or is
-    // built like becomes a typed object — article, product, video, post — with
-    // a `derived` mark (§24) and no model involved. Only when prism's honest
-    // answer is the floor (`uadp:web_page`: nothing on the page says what it
-    // is) does the raw HTML go to the gateway for Readability parsing, which
-    // reads the page's shape more aggressively and marks its result the same
-    // way. Falls back to gateway-side fetch if Tauri invoke is unavailable
-    // (playground, web).
+    // Strategy, in order:
+    //   0. Ask the gateway's shared cache (`/v1/prism/refract`): one trusted
+    //      prism, run once for everyone, in Valkey. A hit is ~1 ms and the
+    //      object says `derived.by: "gateway"` with its retrieval time, so the
+    //      badge can show the age of a copy made for someone else (§24.8).
+    //      A URL that is itself a secret is never sent; every failure — gateway
+    //      down, service not deployed, site blocking datacentre addresses, the
+    //      floor — falls through to step 1 in bounded time.
+    //   1. Fetch HTML locally via Tauri command (user's machine, Chrome-like
+    //      headers, residential IP → passes bot detection), then
+    //   2. refract it with `prism` on this machine: what the page DECLARES
+    //      (JSON-LD, OpenGraph) or is built like becomes a typed object —
+    //      article, product, video, post — with a `derived` mark (§24) and no
+    //      model involved. Only when prism's honest answer is the floor
+    //      (`uadp:web_page`: nothing on the page says what it is) does
+    //   3. the raw HTML go to the gateway for Readability parsing, which reads
+    //      the page's shape more aggressively and marks its result the same
+    //      way. Falls back to gateway-side fetch if Tauri invoke is unavailable
+    //      (playground, web).
     const handleReadAgentic = async (e: Event) => {
       const { url } = (e as CustomEvent).detail;
       if (!url) return;
@@ -143,6 +152,40 @@ const App: Component = () => {
           : 'https://astral-gateway.perseusoft.tech');
 
       try {
+        // Step 0: the shared cache. Anything but a typed gateway derivation
+        // means "do it here", which is what every step below does.
+        try {
+          const { refractViaGateway } = await import('./lib/prism-remote');
+          const { gatewaySigHeaders } = await import('./lib/commands');
+          const { language, resolveLanguage } = await import('./store/language');
+          let shareable: ((u: string) => Promise<boolean>) | null = null;
+          try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            shareable = (u) => invoke<boolean>('prism_shareable', { url: u });
+          } catch {
+            shareable = null;
+          }
+          const remote = await refractViaGateway(url, {
+            gatewayUrl: gw,
+            language: resolveLanguage(language()),
+            shareable,
+            signHeaders: gatewaySigHeaders,
+          });
+          if (import.meta.env.DEV) console.log(`[agentic] gateway prism: ${remote.status}${remote.detail ? ` (${remote.detail})` : ''}`);
+          if (remote.object) {
+            dataStore.spawnDetailPanel({
+              id: remote.object.id as string,
+              serviceId: 'prism-gateway',
+              uadpType: remote.object.uadp_type as string,
+              data: remote.object,
+              receivedAt: Date.now(),
+            });
+            return;
+          }
+        } catch (remoteErr) {
+          if (import.meta.env.DEV) console.log('[agentic] gateway prism unavailable, deriving locally:', (remoteErr as any)?.message);
+        }
+
         // Step 1: try local fetch via Tauri (bypasses bot detection)
         let html: string | null = null;
         try {

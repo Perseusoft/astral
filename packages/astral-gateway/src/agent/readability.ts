@@ -64,9 +64,14 @@ export interface AgenticArticle {
    * DOM by text density rather than reading `<article>`/`<h1>` — and says so
    * with the signal `readability`, so a client can weigh the result against
    * one prism derived from the page's own declarations.
+   *
+   * `by: "gateway"`, not `client`, in BOTH modes: the question `by` answers is
+   * who gave the object its shape, and that happened here, on a server, even
+   * when the client fetched the HTML. Nothing from this route is cached, so
+   * `derived.ts` is always now and a client shows no age (§24.8).
    */
   derived: {
-    by: "client";
+    by: "gateway";
     from: string;
     method: "structure";
     engine: "mozilla-readability";
@@ -203,7 +208,7 @@ function parseArticle(
     image: ogImage ?? undefined,
     fetched_via: fetchedVia,
     derived: {
-      by: "client",
+      by: "gateway",
       from: url,
       method: "structure",
       engine: "mozilla-readability",

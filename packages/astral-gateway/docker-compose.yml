@@ -35,6 +35,15 @@ services:
       # to `required` once the desktop build in users' hands enrols — doing it
       # sooner 401s every live client.
       - GATEWAY_INSTALL_MODE=optional
+      # The shared derivation cache (Flexibility §24.8). Reached by container
+      # name over the compose network; nothing of it is published to the host.
+      # Remove this line and the route answers `ok: false, reason: unavailable`
+      # to everything, which the desktop reads as "derive on the device" — so
+      # the gateway can be deployed with or without the two services below.
+      - PRISM_SERVICE_URL=http://astral-prism:47894
+    depends_on:
+      astral-prism:
+        condition: service_started
     volumes:
       # The DIRECTORY, not the single file: SQLite runs in WAL mode and keeps
       # `metering.sqlite-wal` and `metering.sqlite-shm` alongside the database.
@@ -43,6 +52,50 @@ services:
       - astral-gateway-metering:/var/lib/astral-gateway
     restart: unless-stopped
     container_name: astral-gateway
+
+  # ─── Shared derivation cache: prism-service + Valkey ───────────────────
+  # `crates/prism-service` fetches a page once (through the SSRF guard the
+  # desktop and the phones share), derives its UADP object with prism, and
+  # keeps it in Valkey so the next reader of the same link gets it in ~1 ms.
+  # Neither container publishes a port: the gateway is their only caller and
+  # carries the signature check and the rate limit for them. Exposing
+  # astral-prism directly would hand out a fetcher.
+  astral-prism:
+    build:
+      context: ../../
+      dockerfile: crates/prism-service/Dockerfile
+    environment:
+      - PRISM_BIND=0.0.0.0:47894
+      - VALKEY_URL=redis://astral-valkey:6379/0
+    depends_on:
+      astral-valkey:
+        condition: service_healthy
+    restart: unless-stopped
+    container_name: astral-prism
+
+  # Valkey, not MongoDB (which already runs on this host): the cache needs a
+  # per-key TTL that is enforced on read, eviction under a memory ceiling, and
+  # sub-millisecond GETs — all three are what Valkey is, and none is what a
+  # document store does without a sweeper and a capped collection. 64 MB and
+  # LRU: a derived object is a few KB, so this is tens of thousands of pages,
+  # and when it fills the least-recently-read page is the one that goes. No
+  # persistence on purpose — every entry is reproducible from its URL, and a
+  # cache that comes back empty after a restart is a cache, not a loss.
+  astral-valkey:
+    image: valkey/valkey:8-alpine
+    command: >
+      valkey-server
+      --maxmemory 64mb
+      --maxmemory-policy allkeys-lru
+      --save ""
+      --appendonly no
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 2s
+      retries: 5
+    restart: unless-stopped
+    container_name: astral-valkey
 
 volumes:
   # Named so the spend ledger outlives `docker compose down`, image rebuilds

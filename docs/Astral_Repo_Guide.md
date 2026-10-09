@@ -139,6 +139,7 @@ astral/
 ├── crates/                         # Rust shared crates
 │   ├── uadp-client/                # Core UADP HTTP client (shared desktop+mobile)
 │   ├── prism/                      # HTML → typed, marked UADP objects (JSON-LD / OpenGraph / structure), rayon-parallel
+│   ├── prism-service/              # prism as a service: fetch (shared SSRF guard) + derive + Valkey shared cache, behind gateway /v1/prism/refract
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   ├── client.rs           # HTTP client, token injection

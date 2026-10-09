@@ -30,6 +30,17 @@ fn refract(url: &str, html: &str) -> Result<Value, String> {
     Ok(prism::Prism::new().refract(&capture).to_json())
 }
 
+/// May `url` be asked of the gateway's shared cache at all?
+///
+/// The same rule the service applies (`prism::cache::shareable_url`), asked
+/// here first so that a URL carrying a token, a signature or a one-time code
+/// never leaves the device — not even to be refused. `false` means the
+/// frontend goes straight to the local path.
+#[tauri::command]
+pub fn prism_shareable(url: String) -> bool {
+    prism::cache::shareable_url(&url).is_ok()
+}
+
 /// `url` is where `html` was fetched from, as the frontend got it back from
 /// `fetch_url`. Returns the UADP+JSON object, marked.
 #[tauri::command]
@@ -67,6 +78,14 @@ mod tests {
     #[test]
     fn a_non_http_url_is_refused() {
         assert!(refract("file:///etc/passwd", "<title>x</title>").is_err());
+    }
+
+    #[test]
+    fn the_shareable_rule_is_the_crates_rule() {
+        assert!(prism_shareable("https://news.example/story?utm_source=x".into()));
+        assert!(!prism_shareable("https://e.com/doc?token=abc".into()));
+        assert!(!prism_shareable("https://u:p@e.com/".into()));
+        assert!(!prism_shareable("file:///etc/passwd".into()));
     }
 
     #[test]

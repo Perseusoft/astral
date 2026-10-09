@@ -168,7 +168,17 @@ pub fn validate_public_url(url: &Url) -> Result<(), String> {
     if host.is_empty() {
         return Err("URL has no host".into());
     }
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+    // `.internal` is what GCP calls its metadata host (`metadata.google.internal`)
+    // and what several providers use for in-VPC names. On a device it is
+    // merely unreachable; on a server it is the attack, and one guard serves
+    // both. A trailing dot is the same name.
+    let host = host.trim_end_matches('.');
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".localdomain")
+    {
         return Err(format!("Refusing to fetch local address: {host}"));
     }
 
@@ -209,8 +219,11 @@ mod tests {
             "http://127.0.0.1:4030/",
             "http://127.1.2.3/",
             "http://localhost:1420/",
+            "http://localhost./",
             "http://api.localhost/",
             "http://printer.local/",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "http://db.localdomain/",
             "http://10.0.0.5/",
             "http://192.168.1.1/admin",
             "http://172.16.4.2/",

@@ -58,7 +58,13 @@ fi
 
 # ─── Stop existing ───────────────────────────────────────────────────────
 echo "[1/5] Stopping existing containers..."
-docker rm -f astral-landing astral-gateway astral-playground astral-sentinel 2>/dev/null || true
+docker rm -f astral-landing astral-gateway astral-playground astral-sentinel astral-prism astral-valkey 2>/dev/null || true
+
+# The gateway reaches prism-service and Valkey by container name, which needs
+# a user-defined network (the default bridge has no name resolution). Same
+# names as in packages/astral-gateway/docker-compose.yml, so either deployment
+# path produces the same topology.
+docker network create astral 2>/dev/null || true
 
 # ─── Build all 4 images ─────────────────────────────────────────────────
 echo "[2/5] Building astral-landing (nginx:58420)..."
@@ -68,6 +74,9 @@ docker build \
 
 echo "[3/5] Building astral-gateway (bun:47893)..."
 docker build -f packages/astral-gateway/Dockerfile -t astral-gateway . 2>&1 | tail -3
+
+echo "[3b/5] Building astral-prism (rust:47894, internal)..."
+docker build -f crates/prism-service/Dockerfile -t astral-prism . 2>&1 | tail -3
 
 echo "[4/5] Building astral-playground (nginx:39172)..."
 docker build -f apps/desktop/Dockerfile.web -t astral-playground . 2>&1 | tail -3
@@ -97,12 +106,33 @@ docker run -d \
 # and keeps -wal/-shm sidecar files next to the database. Same volume name and
 # same path as packages/astral-gateway/docker-compose.yml, so both deployment
 # paths share one ledger. `-e` overrides any GATEWAY_METERING_DB in .env.
+# Shared derivation cache (Flexibility §24.8). Neither container publishes a
+# port: the gateway is their only caller, over the `astral` network, and
+# carries the signature check and rate limit for them. Valkey keeps nothing on
+# disk on purpose — every entry is reproducible from its URL.
+docker run -d \
+  --name astral-valkey \
+  --restart unless-stopped \
+  --network astral \
+  valkey/valkey:8-alpine \
+  valkey-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
+
+docker run -d \
+  --name astral-prism \
+  --restart unless-stopped \
+  --network astral \
+  -e PRISM_BIND=0.0.0.0:47894 \
+  -e VALKEY_URL=redis://astral-valkey:6379/0 \
+  astral-prism
+
 docker run -d \
   --name astral-gateway \
   --restart unless-stopped \
+  --network astral \
   --env-file "$ROOT_DIR/packages/astral-gateway/.env" \
   -e GATEWAY_PORT=47893 \
   -e GATEWAY_METERING_DB=/var/lib/astral-gateway/metering.sqlite \
+  -e PRISM_SERVICE_URL=http://astral-prism:47894 \
   -p 127.0.0.1:47893:47893 \
   --add-host=host.docker.internal:host-gateway \
   -v astral-gateway-metering:/var/lib/astral-gateway \
@@ -134,6 +164,8 @@ LANDING_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:58420/healt
 GATEWAY_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:47893/health 2>/dev/null || echo "000")
 PLAYGROUND_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:39172/ 2>/dev/null || echo "000")
 SENTINEL_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:4009/health 2>/dev/null || echo "000")
+# Internal only, so asked from inside the container rather than from the host.
+PRISM_OK=$(docker exec astral-prism curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:47894/health 2>/dev/null || echo "000")
 
 echo ""
 echo "╔════════════════════════════════════════════════════════════════╗"
@@ -143,6 +175,7 @@ echo "║  astral-landing       58420   $([ "$LANDING_OK" = "200" ] && echo "✓
 echo "║  astral-gateway       47893   $([ "$GATEWAY_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
 echo "║  astral-playground    39172   $([ "$PLAYGROUND_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
 echo "║  astral-sentinel       4009   $([ "$SENTINEL_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
+echo "║  astral-prism         47894   $([ "$PRISM_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")  (internal, + valkey)     ║"
 echo "╠════════════════════════════════════════════════════════════════╣"
 echo "║                                                                ║"
 echo "║  All ports bound to 127.0.0.1 — public access via tunnel only. ║"
@@ -165,6 +198,6 @@ echo "The gateway's spend ledger lives in the named volume astral-gateway-meteri
 echo "and survives container removal. Delete it only to wipe the month's spend:"
 echo "          docker volume rm astral-gateway-metering"
 echo ""
-echo "To stop:  docker rm -f astral-landing astral-gateway astral-playground"
+echo "To stop:  docker rm -f astral-landing astral-gateway astral-playground astral-prism astral-valkey"
 echo "          docker compose -f packages/astral-sentinel/docker-compose.yml down"
 echo "          (add -v to that last one only to destroy the Postgres volume)"

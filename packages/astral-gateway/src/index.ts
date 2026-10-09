@@ -8,6 +8,7 @@ import { quotaRoutes } from "./routes/quota.js";
 import { installRoutes } from "./routes/install.js";
 import { installBootLine } from "./install/settings.js";
 import { markRoutes } from "./routes/mark.js";
+import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
 import { getMeteringStore } from "./metering/meter.js";
 import { referenceBootLine, referenceRoutes } from "./openapi/reference.js";
@@ -85,6 +86,9 @@ const app = new Elysia()
   // ─── Brand marks: resolve one (signed), then serve it (open) — see routes/mark ─
   .use(markRoutes)
 
+  // ─── Shared derivations: prism-service + Valkey behind one signed route ──
+  .use(prismRoutes)
+
   // ─── Health check ─────────────────────────────────────────────────────
   .use(healthRoutes)
 
@@ -131,6 +135,7 @@ console.log(`
   ║  Quota:   GET  /v1/quota                     ║
   ║  Mark:    POST /v1/mark/resolve              ║
   ║           GET  /v1/mark/:key                 ║
+  ║  Prism:   POST /v1/prism/refract             ║
   ║  Health:  GET  /health                       ║
   ║                                              ║
   ║  Deploy:  astral-gateway.perseusoft.tech      ║

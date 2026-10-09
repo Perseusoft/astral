@@ -44,15 +44,26 @@
 //! only serialization writes the mark. See [`mark`] and
 //! `docs/UADP_Flexibility.md` §24 for what a client does with it.
 //!
+//! # Where it runs
+//!
+//! The same code runs on the user's device (the desktop's `prism_refract`
+//! command, the mobile core) and on Astral's gateway (`crates/prism-service`,
+//! which also keeps a shared cache of what it derived). The object is the same
+//! either way; the mark's `by` word says which it was — see [`By`] — and
+//! [`cache`] holds the two rules a shared cache needs: which URLs may become
+//! a shared object at all, and what counts as the same request.
+//!
 //! # What this crate does not do
 //!
 //! It does not fetch. The caller hands it a [`Capture`] — URL, HTML, and when
 //! it was retrieved — because fetching is already solved once, with an SSRF
-//! guard and browser-shaped headers, in the desktop's `fetch_url` command and
-//! must not be solved twice.
+//! guard and browser-shaped headers, in `uadp_client::browse` (the desktop's
+//! `fetch_url` command, the mobile transports and the gateway service all use
+//! it) and must not be solved twice.
 
 #![forbid(unsafe_code)]
 
+pub mod cache;
 mod declared;
 mod html;
 mod jsonld;
@@ -66,7 +77,7 @@ pub mod types;
 use rayon::prelude::*;
 use url::Url;
 
-pub use mark::{Mark, Method, Signal};
+pub use mark::{By, Mark, Method, Signal};
 pub use types::{
     Article, Author, Derived, MediaItem, Money, Payload, Post, Product, Publisher, Seller, Variant,
     WebPage,
@@ -121,14 +132,33 @@ impl Capture {
     }
 }
 
-/// The transformer. Stateless today; a value so that configuration has a
-/// place to live when it is needed.
+/// The transformer.
+///
+/// Its one piece of configuration is who it is: the [`By`] word every mark it
+/// writes will carry. The code path is identical on a device and on a server;
+/// only the word differs, and it is fixed when the prism is built so no call
+/// site can forget it.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct Prism;
+pub struct Prism {
+    by: By,
+}
 
 impl Prism {
+    /// A prism on the user's device: marks say `by: "client"`.
     pub fn new() -> Self {
-        Prism
+        Prism { by: By::Client }
+    }
+
+    /// A prism on a server operated for the client: marks say `by: "gateway"`.
+    /// See `UADP_Flexibility.md` §24.8 for what a reader may and may not assume
+    /// about such an object.
+    pub fn gateway() -> Self {
+        Prism { by: By::Gateway }
+    }
+
+    /// The word this prism writes.
+    pub fn by(&self) -> By {
+        self.by
     }
 
     /// One page → one marked object. Never fails: when nothing on the page
@@ -152,13 +182,13 @@ impl Prism {
         // Rung 1a — a schema.org entity this crate has a table for.
         if let Some((node, family)) = jsonld::main_entity(&ld, capture.url.as_str()) {
             return match declared::from_jsonld(node, family, &ctx) {
-                Some(built) => finish(capture, &ctx, built, Method::Declared, found),
+                Some(built) => finish(self.by, capture, &ctx, built, Method::Declared, found),
                 // Declared, but missing what the type requires: say what was
                 // declared, claim nothing more.
                 None => {
                     let decisive = Signal::tagged("json-ld", node.types.first().map_or("unknown", String::as_str));
                     let built = declared::floor(&ctx, decisive);
-                    finish(capture, &ctx, built, Method::Declared, found)
+                    finish(self.by, capture, &ctx, built, Method::Declared, found)
                 }
             };
         }
@@ -168,20 +198,20 @@ impl Prism {
         if let Some(node) = ld.nodes.iter().find(|n| jsonld::declares_content(n)) {
             let decisive = Signal::tagged("json-ld", node.types.first().map_or("unknown", String::as_str));
             let built = declared::floor(&ctx, decisive);
-            return finish(capture, &ctx, built, Method::Declared, found);
+            return finish(self.by, capture, &ctx, built, Method::Declared, found);
         }
         // Rung 1b — OpenGraph.
         if let Some(built) = declared::from_opengraph(&ctx) {
-            return finish(capture, &ctx, built, Method::Declared, found);
+            return finish(self.by, capture, &ctx, built, Method::Declared, found);
         }
         // Rung 2 — the document is built like an article.
         if let Some(built) = declared::from_structure(&ctx) {
-            return finish(capture, &ctx, built, Method::Structure, found);
+            return finish(self.by, capture, &ctx, built, Method::Structure, found);
         }
         // The floor.
         let decisive = Signal::tagged("html", "title");
         let built = declared::floor(&ctx, decisive);
-        finish(capture, &ctx, built, Method::Declared, found)
+        finish(self.by, capture, &ctx, built, Method::Declared, found)
     }
 
     /// Many pages → their objects, in input order, refracted in parallel.
@@ -255,7 +285,7 @@ fn found_signals(
     out
 }
 
-fn finish(capture: &Capture, ctx: &Ctx<'_>, built: Built, method: Method, found: Vec<Signal>) -> Derived {
+fn finish(by: By, capture: &Capture, ctx: &Ctx<'_>, built: Built, method: Method, found: Vec<Signal>) -> Derived {
     let Built {
         payload,
         ts,
@@ -265,7 +295,7 @@ fn finish(capture: &Capture, ctx: &Ctx<'_>, built: Built, method: Method, found:
     } = built;
     let mut signals = vec![decisive.clone()];
     signals.extend(found.into_iter().filter(|s| *s != decisive));
-    let mut mark = Mark::new(capture.url.as_str(), method, signals, capture.retrieved_ts);
+    let mut mark = Mark::new(by, capture.url.as_str(), method, signals, capture.retrieved_ts);
 
     // `ts` means "published" on an article, a post or a media item; when the
     // page stated no date the base contract still needs one, and the retrieval
@@ -298,7 +328,7 @@ fn finish(capture: &Capture, ctx: &Ctx<'_>, built: Built, method: Method, found:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
+    use serde_json::{json, Value};
 
     const TS: i64 = 1_791_400_000;
 
@@ -409,6 +439,24 @@ mod tests {
             r#"<link rel="canonical" href="https://other.example/a">"#,
         );
         assert_eq!(d.id(), "https://e.com/a", "a foreign canonical is not this page's id");
+    }
+
+    /// Same bytes, same object, different word: the only thing a gateway
+    /// prism changes is who it says ran it.
+    #[test]
+    fn a_gateway_prism_writes_gateway_and_changes_nothing_else() {
+        let cap = Capture::new(
+            "https://news.example/story",
+            r#"<script type="application/ld+json">{"@type":"NewsArticle","headline":"H","datePublished":"2026-01-01"}</script>"#,
+            TS,
+        )
+        .unwrap();
+        let mut on_device = Prism::new().refract(&cap).to_json();
+        let on_server = Prism::gateway().refract(&cap).to_json();
+        assert_eq!(on_device["derived"]["by"], "client");
+        assert_eq!(on_server["derived"]["by"], "gateway");
+        on_device["derived"]["by"] = json!("gateway");
+        assert_eq!(on_device, on_server);
     }
 
     #[test]
