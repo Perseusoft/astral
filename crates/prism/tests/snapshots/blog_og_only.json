@@ -2,7 +2,7 @@
   "body_md": "March 9, 2019\n\nYou wrote a few components with Hooks. Maybe even a small app. You’re mostly satisfied. You’re comfortable with the API and picked up a few tricks along the way. You even made some custom Hooks to extract repetitive logic (300 lines gone!) and showed it off to your colleagues. “Great job”, they said.\n\nBut sometimes when you useEffect, the pieces don’t quite fit together. You have a nagging feeling that you’re missing something. It seems similar to class lifecycles… but is it really? You find yourself asking questions like:\n\n- 🤔 How do I replicate componentDidMount with useEffect… [44464 chars]",
   "derived": {
     "by": "client",
-    "engine": "prism/0.1.7",
+    "engine": "prism/0.1.8",
     "from": "https://overreacted.io/a-complete-guide-to-useeffect/",
     "method": "structure",
     "signals": [

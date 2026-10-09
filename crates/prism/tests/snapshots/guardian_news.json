@@ -6,7 +6,7 @@
   "body_md": "Leaders worry OpenAI is not doing due diligence to vet results and that AI models aren’t accessible to broader field of mathematicians\n\nOpenAI has astounded mathematicians after releasing hundreds of new mathematical findings on Tuesday.\n\nThe company published over 370 mathematical results across a variety of topics such as algebra, theoretical computer science and mathematical logic, showcasing what some of its most advanced artificial intelligence models are capable of.\n\nLast month, the company solved the Navier-Stokes equation, one of the world’s toughest mathematical problems with a $1m re… [2752 chars]",
   "derived": {
     "by": "client",
-    "engine": "prism/0.1.7",
+    "engine": "prism/0.1.8",
     "from": "https://www.theguardian.com/technology/2026/oct/07/openai-mathematical-findings-concerns",
     "method": "declared",
     "signals": [
