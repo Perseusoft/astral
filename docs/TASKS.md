@@ -206,6 +206,24 @@
 
 ---
 
+## Mini TV — huecos abiertos
+
+> Contexto completo en `docs/Astral_MiniTV.md`. Cada item apunta a su seccion.
+> El subsistema esta verificado por compilacion y tests y **no se ha ejecutado
+> nunca**, asi que el primer item es el que desbloquea el resto.
+
+- [ ] `[TS]` `[RUST]` Lanzar `cargo tauri dev` y recorrer las rutas del Mini TV con raton: tarjeta `minitv` del selector de enlaces, "Ver en el Mini TV" del panel de video, boton de flotar en sus dos ramas, cerrar la ventana PiP con su cruz, y matar el proceso de la ventana PiP para ejercitar `surface_gone` (Astral_MiniTV.md §8, §10.1)
+- [ ] `[TS]` Volcar el sondeo de `drm-capability.ts` hasta `createMediaKeys()` por plataforma en el binario firmado y anotarlo con fecha en `Astral_Streaming_DRM.md` §2.3 (Astral_MiniTV.md §7)
+- [ ] `[TS]` Decidir el aspecto por proveedor: honrar `fixed_height_px` en `minitv-geometry.ts`, o declarar por escrito que el marco es siempre 16:9 y que un proveedor `audio_only` se dibuja con bandas. Toca el test de 397 lineas y los invariantes de maquetacion moviles (Astral_MiniTV.md §4.5, §8)
+- [ ] `[TS]` Hacer legible el fallo de Dailymotion: hoy es un 403 dentro de un iframe que el reproductor no puede ver por ser cross-origin, y `status` ya esta en `ready`, asi que el usuario ve un marco vacio y silencioso (Astral_MiniTV.md §8)
+- [ ] `[RUST]` Probar la ventana PiP en Windows y Linux, empezando por si `always_on_top` basta sin el equivalente de `NSWindowCollectionBehaviorFullScreenAuxiliary` (Astral_MiniTV.md §8)
+- [ ] `[RUST]` Medir el coste del PiP no activante en macOS **antes** de implementarlo: una `NSPanel` no activante no recibe teclado, asi que los atajos del reproductor dejarian de existir dentro de ella. Es un intercambio, no una mejora (Astral_MiniTV.md §8)
+- [ ] `[TS]` Probar el intercambio de licencia FairPlay contra un servidor real; `createMediaKeys()` ya esta probado, pedir y usar una licencia no (Astral_MiniTV.md §7)
+- [ ] `[INFRA]` Decidir si `vitest.config.ts` de la raiz adopta el plugin de Solid y las condiciones de navegador. Coste medido: 92 tests en 5 ficheros se rompen por `import.meta.url`. Y las condiciones **sustituyen** los valores por defecto de Vite, asi que hacen falta `['browser','development','module','import','default']` o `solid-js` deja de resolver (Astral_MiniTV.md §9.3)
+- [ ] `[DOC]` Anotar en `Astral_MiniTV.md` §9.1 si la build de cliente cambia alguna vez el resultado de los 33 tests que alcanzan `createEffect`; hoy son 0 vacios con 33 de superficie expuesta
+
+---
+
 ## Notas de arquitectura
 
 Ver los documentos en `docs/` para contexto completo:
@@ -217,3 +235,6 @@ Ver los documentos en `docs/` para contexto completo:
 | `UADP_Flexibility_v0.1.docx` | ext.*, ai_hints, degradación graceful |
 | `Astral_Repo_Guide_v0.1.docx` | Stack, estructura del repo, milestones |
 | `Astral_RenderLayer_v0.1.docx` | ComponentConfig, Solid engine, sincronización |
+| `Astral_MiniTV.md` | Mini TV: arbitro de reproduccion, origen loopback, relé, geometria, PiP |
+| `UADP_Channel.md` | `uadp:channel`, bloque `playback`, `uadp:schedule_entry` |
+| `Astral_Streaming_DRM.md` | Por que Crunchyroll y Netflix no se reproducen dentro de Astral |
