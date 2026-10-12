@@ -27,8 +27,11 @@ Objetos de datos del protocolo. Cada tipo tiene un schema Zod + tipo TypeScript 
 | `UadpProduct` | Producto de e-commerce | Commerce |
 | `UadpMediaPost` | Post visual (Instagram, TikTok) | Visual Social |
 | `UadpSearchResult` | Resultado de busqueda | Search |
+| `UadpMediaItem` | Video, pelicula, episodio, serie, temporada… con `playback` (stream / embed / origin) | Streaming |
+| `UadpChannel` | Un servicio que es un canal de TV: nombre, arte y *rails* | Streaming |
+| `UadpScheduleEntry` | Un hueco de la guia (EPG): hora de emision y donde verlo | Streaming |
 
-Tipos compartidos: `Author`, `Money`, `Merchant`.
+Tipos compartidos: `Author`, `Money`, `Merchant`, `Playback` (`playback.ts`: `PlaybackSchema`, `resolvePlayback`, `playbackFromLegacy`).
 
 ```typescript
 import { UadpPostSchema, type UadpPost } from '@astral/uadp-core';

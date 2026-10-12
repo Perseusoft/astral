@@ -13,6 +13,14 @@ export {
   UadpMediaPostSchema,
   UadpProductSchema,
   UadpWebPageSchema,
+  MediaKindSchema,
+  UadpMediaItemSchema,
+  CHANNEL_FLOOR,
+  ChannelRailRoleSchema,
+  ChannelRailSchema,
+  ChannelKindSchema,
+  UadpChannelSchema,
+  UadpScheduleEntrySchema,
 } from './types';
 
 export type {
@@ -29,7 +37,43 @@ export type {
   UadpMediaPost,
   UadpProduct,
   UadpWebPage,
+  MediaKind,
+  UadpMediaItem,
+  ChannelRailRole,
+  ChannelRail,
+  ChannelKind,
+  UadpChannel,
+  UadpScheduleEntry,
 } from './types';
+
+// Playback — how a media item is watched: stream / embed / origin (UADP_Channel.md §3)
+export {
+  PLAYBACK_FLOOR,
+  DRM_SYSTEMS,
+  PlaybackModeSchema,
+  StreamFormatSchema,
+  PlayheadSchema,
+  OriginReasonSchema,
+  WatchOnSchema,
+  DrmSchema,
+  PlaybackSchema,
+  resolvePlayback,
+  playbackFromLegacy,
+  playbackOf,
+} from './playback';
+export type {
+  PlaybackFloor,
+  PlaybackMode,
+  StreamFormat,
+  Playhead,
+  OriginReason,
+  WatchOn,
+  Drm,
+  Playback,
+  PlaybackCapabilities,
+  ResolvedPlayback,
+  LegacyEmbedItem,
+} from './playback';
 
 // Derived objects — provenance for what the client derived from a page (§24)
 export {

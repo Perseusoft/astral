@@ -256,6 +256,22 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/uadp-anime-guide:
+    dependencies:
+      '@astral/uadp-core':
+        specifier: workspace:*
+        version: link:../uadp-core
+      zod:
+        specifier: ^3.23.0
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^24.12.2
+        version: 24.12.2
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
   packages/uadp-core:
     dependencies:
       zod:

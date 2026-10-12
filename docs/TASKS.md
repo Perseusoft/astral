@@ -200,6 +200,9 @@
 - [ ] `[TS]` Modo offline: cache de últimos datos con IndexedDB
 - [ ] `[TS]` Notificaciones push via SSE persistente
 - [ ] `[TS]` Compartir layouts entre usuarios
+- [ ] `[TS]` Renderer `uadp:channel` / `poster_grid` con `resolvePlayback()`: boton "Ver en X" para `origin`, aviso "se reiniciara" antes de PiP cuando `resumable` sea `false` (docs/UADP_Channel.md)
+- [ ] `[TS]` Sondeo DRM hasta `createMediaKeys()` y volcado de resultados por plataforma en docs/Astral_Streaming_DRM.md §2.3
+- [ ] `[INFRA]` Desplegar `packages/uadp-anime-guide` (Bun, puerto 4015) junto al gateway
 
 ---
 

@@ -10,7 +10,7 @@ Schema Registry & Autodiscovery Reference
 Universal Agentic Data Protocol  —  v0.2 Draft
 
 
-10 Page Categories  ·  52 Schema Types  ·  12 Layout Types  ·  8 Composable Views  ·  Common Actions per Service
+10 Page Categories  ·  54 Schema Types  ·  12 Layout Types  ·  8 Composable Views  ·  Common Actions per Service
 
 
 ## Introduction
@@ -471,7 +471,7 @@ Examples: WhatsApp, Telegram, Signal, iMessage, Discord, Slack, Teams, Messenger
 | uadp:reaction | emoji, count, reacted_by_me |
 | uadp:inbox_summary | conversations[], total_unread, cursor |
 | uadp:presence | user_id, status(online|away|offline|dnd), last_seen_ts? |
-| uadp:channel | id, name, workspace_id, topic, member_count, pinned_messages[] |
+| uadp:chat_channel | id, name, workspace_id, topic, member_count, pinned_messages[] — hasta v3.9 se llamaba `uadp:channel`; renombrado porque ese nombre pasa a la categoría 09 (un canal de TV, UADP_Channel.md §2). Ningún código lo emitía con el nombre antiguo |
 
 
 #### Common actions
@@ -521,7 +521,9 @@ Examples: YouTube, Netflix, Spotify, Apple Music, Twitch, Prime Video, Disney+, 
 
 | Schema type | Fields & description |
 | --- | --- |
-| uadp:media_item | id, type(video|movie|episode|track|podcast|game), title, creator{}, duration_s, thumbnail_url, release_ts, rating |
+| uadp:channel | id, name, description, kind(vod|live|hybrid), logo_url, poster_url, backdrop_url, rails[{id, label, href, node?, role?, returns?}], playback? — un servicio que es un canal de TV: nombre, arte y las filas de su catálogo, cada una obtenible con un GET (UADP_Channel.md §2) |
+| uadp:media_item | id, type(video|movie|episode|series|season|track|podcast|game), title, description, creator{}, duration_s, thumbnail_url, poster_url, backdrop_url, release_ts, rating, tags[], series{id,title}?, season_number?, episode_number?, episodes_total?, seasons_total?, progress{position_s,ts}?, embed_url? (legacy, prism), playback? — `playback` dice CÓMO se ve: `stream` (HLS/DASH/archivo, con `drm` opcional), `embed` (iframe de proveedor, con `playhead`), u `origin` (solo en el servicio de origen; `watch_on[]` obligatorio en todo modo). UADP_Channel.md §3 |
+| uadp:schedule_entry | id, start_ts, end_ts?, title, item_id?, channel_id?, episode_number?, thumbnail_url, playback? — un hueco de la guía (EPG): `ts` = `start_ts`. UADP_Channel.md §4 |
 | uadp:playlist | id, name, owner{}, items[], total_duration_s, visibility |
 | uadp:playback_state | item_id, position_s, playing, device, ts |
 | uadp:subscription | plan, status, billing_ts, features[] |
@@ -546,6 +548,24 @@ Examples: YouTube, Netflix, Spotify, Apple Music, Twitch, Prime Video, Disney+, 
 | search.catalog | search:read | Search platform catalog | Spotify, YouTube, Netflix |
 | subscription.status | account:read | Get subscription tier and expiry | Netflix, Spotify, Disney+ |
 | queue.add | playback:write | Add item to playback queue | Spotify, YouTube Music |
+| channel.get | catalog:read | Get the channel object: name, art and rails | Any UADP channel |
+| channel.rail | catalog:read | Fetch one rail of a channel (a collection, paginated by cursor) | Any UADP channel |
+| schedule.list | catalog:read | Airing / broadcast schedule for a day or window, as uadp:schedule_entry | Live channels, anime guide |
+| series.detail | catalog:read | One uadp:media_item of type series | VOD channels |
+| series.episodes | catalog:read | Episodes of a series or season, as uadp:media_item of type episode | VOD channels |
+
+
+Sample /.well-known/uadp.json snippet
+
+```
+{ "category": "uadp:streaming",
+  "schema_types": ["uadp:channel","uadp:media_item","uadp:schedule_entry"],
+  "actions": ["channel.get","schedule.list","series.detail","series.episodes","search.catalog"],
+  "endpoints": { "channel": "/uadp/v1/channel", "schedule": "/uadp/v1/schedule", "series": "/uadp/v1/series/:id" },
+  "pagination": { "strategy": "cursor", "default_page_size": 25 } }
+```
+
+Playback note: the agent never streams the media itself, and `playback` is how a service says what the client may do instead — play a clear `stream` in its own `<video>`, frame a known provider's `embed`, or send the user to the `origin` service. The third is a complete answer, not a failure: an item whose rights holder streams only through its own player (Crunchyroll, Netflix) is published as `origin` with `watch_on`, and a client that lacks the CDM a `stream` declares in `drm` degrades to the same floor instead of a black frame. Reference implementation: `packages/uadp-anime-guide` (origin-only, deep-links to licensed distributors). Spec: UADP_Channel.md; constraints: Astral_Streaming_DRM.md.
 
 
 | 10  Productivity, Professional & Tools |
@@ -647,7 +667,7 @@ Examples: Google Maps, Airbnb, Booking.com, Uber, Lyft, Tripadvisor, Ryanair, PK
 | 06 | Banking & Payments | account, transaction, card, transfer | Elevated + biometric/action | Balances: yes |
 | 07 | Government | document, tax_filing, benefit, permit | Elevated + national ID option | Obligations: yes |
 | 08 | Chat & Messaging | conversation, message, presence | Elevated dm:read | Messages: yes |
-| 09 | Streaming | media_item, playlist, playback_state | Standard | Playback: yes |
+| 09 | Streaming | channel, media_item, schedule_entry, playlist, playback_state | Standard | Playback: yes; live channels: schedule |
 | 10 | Productivity | email, calendar_event, file, task | Standard + email confirm | Calendar: yes |
 | 11 | Maps & Travel | place, route, booking, transport | Standard + booking confirm | Traffic: yes |
 
@@ -688,4 +708,4 @@ Any type in this registry may arrive **derived**: read by Astral off a page that
 Not derived, and not guessed at: `uadp:thread` (Discourse declares `QAPage`, which needs a table), recipes, events, job postings, anything a page declares that the table above does not have. Those come back as `uadp:web_page` with the declared type in `derived.signals`.
 
 
-— End of UADP Schema Registry v0.3 —
+— End of UADP Schema Registry v0.3 (v3.9: + uadp:channel, uadp:schedule_entry, playback) —

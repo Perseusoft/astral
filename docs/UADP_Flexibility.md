@@ -2639,4 +2639,19 @@ A device can derive; it cannot share. Two users opening the same link each fetch
 
 **Where it runs.** Prism stays Rust, and the server is a Rust service of its own rather than a call from the TypeScript gateway: the SSRF guard it fetches through is `uadp_client::browse`, the one the desktop and the phones share, extended here with a resolver that holds every address a name resolves to against the same policy and pins the connection to those addresses — which closes the DNS-rebinding window the gateway's own TypeScript guard documents as open — and the parsing runs on prism's `rayon` pool, where many readers' pages are derived at once. The gateway contributes what a public surface needs and the service does not have: the signature, the rate limit, CORS, and the promise above that nothing behind the route can make a user wait on something that is not there.
 
+## 25.  Canales y reproducción — `uadp:channel`, `playback`, `uadp:schedule_entry` (v3.9)
+
+> En español, como §17–§19. Se especifica en un documento propio, `UADP_Channel.md`, con la misma estructura que las secciones de este archivo (dónde está la línea, el vocabulario, el suelo, la degradación, lo que queda fuera y por qué, la implementación de referencia). Aquí solo el resumen y el enlace.
+
+La tesis de Astral aplicada al vídeo: **un servicio puede ser un canal de TV publicando un manifest**, sin iframe y sin scraping. Tres piezas, todas construidas con `closed()` y leídas con `readBlock` (§23):
+
+| Pieza | Qué es | Dónde vive |
+| --- | --- | --- |
+| `uadp:channel` | El canal: nombre, arte y *rails* (filas del catálogo, cada una un `href` del mismo origen, con un `role` opcional: `featured`, `continue_watching`, `schedule`, `season`, `catalog`, `search`) | `packages/uadp-core/src/types.ts` |
+| `playback` (bloque en `uadp:media_item`, `uadp:channel` y `uadp:schedule_entry`) | **Cómo** se ve un ítem: `stream` (HLS/DASH/archivo que el cliente reproduce; `drm.systems` si va cifrado), `embed` (iframe de un `provider` conocido; `playhead: readable` si su posición se puede leer y restaurar para PiP), u `origin` (solo en el servicio de origen; `reason`). `watch_on[]` es obligatorio en todo modo: la página humana donde se ve, y el suelo al que degrada todo lo demás | `packages/uadp-core/src/playback.ts` |
+| `uadp:schedule_entry` | Un hueco de la guía: `start_ts` (= `ts`), `end_ts?`, `title`, `item_id?`, `playback?` | `packages/uadp-core/src/types.ts` |
+
+Dos decisiones que este archivo ya había tomado y que §25 aplica: `mode` es **opcional** y ausente significa `origin`, para que un cuarto modo algún día cueste a un cliente desplegado el camino rico y no el ítem (§23.7); y `drm.systems` y `provider` son *tokens* abiertos, no listas cerradas, porque la autoridad es el sondeo de capacidad del cliente (`resolvePlayback()`), no la palabra del servicio — el servicio declara, el cliente garantiza (§17.2). Por qué el tercer modo es un resultado correcto y no un error: `Astral_Streaming_DRM.md`. Implementación de referencia: `packages/uadp-anime-guide`.
+
+
 — End of UADP Flexibility Model & AI Instructions Spec v0.3 —

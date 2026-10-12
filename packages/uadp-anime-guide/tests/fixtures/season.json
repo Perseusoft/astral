@@ -1,0 +1,689 @@
+{
+  "recorded_at": "2026-10-12T19:08:42.174Z",
+  "query": "season",
+  "variables": {
+    "season": "FALL",
+    "year": 2026,
+    "page": 1,
+    "perPage": 10
+  },
+  "data": {
+    "Page": {
+      "pageInfo": {
+        "currentPage": 1,
+        "hasNextPage": true,
+        "total": 5000
+      },
+      "media": [
+        {
+          "id": 195516,
+          "idMal": 61987,
+          "title": {
+            "romaji": "Kusuriya no Hitorigoto 3rd Season",
+            "english": "The Apothecary Diaries Season 3",
+            "native": "薬屋のひとりごと 第3期"
+          },
+          "format": "TV",
+          "status": "RELEASING",
+          "episodes": 12,
+          "duration": 24,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "In the aftermath of the Shi Clan’s rebellion, things have finally settled down, and Maomao has returned to her old life as a pharmacist in the pleasure district.\n<br><br>\nOne day, triggered by a breakfast served at the Verdigris House, Maomao senses an anomaly and begins investigating its true nature.\n<br><br>\nMeanwhile, Jinshi, who has revealed his true identity as the Imperial brother and begun to face his heavy responsibilities, is deeply troubled by the final message left by Loulan: a warning of an impending \"disaster that will strike the nation.\"\n<br><br>\nTo make matters worse, rumors of a mysterious shrine maiden who deceives the people begin to spread, casting a dark shadow over the country of Li once again.\n<br><br>\nFrom the depths of the inner court to the city streets, and across foreign borders—the world grows wider, and the stakes even higher for Maomao and Jinshi.\n<br><br>\n(Source: Crunchyroll)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx195516-MJpUZlOberqH.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx195516-MJpUZlOberqH.jpg",
+            "color": "#e4a128"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/195516-B5M0cPaQbQXI.jpg",
+          "genres": [
+            "Drama",
+            "Mystery"
+          ],
+          "averageScore": 85,
+          "siteUrl": "https://anilist.co/anime/195516",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 2
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792159200,
+            "episode": 3
+          },
+          "externalLinks": [
+            {
+              "url": "https://twitter.com/kusuriya_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://kusuriyanohitorigoto.jp/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.crunchyroll.com/series/G3KHEVDJ7/the-apothecary-diaries",
+              "site": "Crunchyroll",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/us/title/81712068",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 195604,
+          "idMal": 61967,
+          "title": {
+            "romaji": "Black Clover 2nd Season",
+            "english": "Black Clover Season 2",
+            "native": "ブラッククローバー 第2期"
+          },
+          "format": "TV",
+          "status": "RELEASING",
+          "episodes": null,
+          "duration": 24,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "As tyranny engulfs the Clover Kingdom, Asta and the Magic Knights launch a desperate raid on the Spade Kingdom to rescue their squad captains from the Dark Triad. But their mission leads them into a brutal battle against forces beyond anything they’ve ever faced. Now, Asta must rise above impossible odds to protect his friends and honor the promise he made to Yuno.\n<br><br>\n(Source: Crunchyroll)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx195604-tSZcfKbVqSEG.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx195604-tSZcfKbVqSEG.jpg",
+            "color": "#f1a143"
+          },
+          "bannerImage": null,
+          "genres": [
+            "Action",
+            "Adventure",
+            "Comedy",
+            "Fantasy"
+          ],
+          "averageScore": 86,
+          "siteUrl": "https://anilist.co/anime/195604",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 3
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792245600,
+            "episode": 3
+          },
+          "externalLinks": [
+            {
+              "url": "https://www.crunchyroll.com/series/GRE50KV36/black-clover",
+              "site": "Crunchyroll",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://twitter.com/bclover_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://x.com/BlackClover_EN",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "http://bclover.jp/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.bilibili.tv/en/media/2432940",
+              "site": "Bilibili TV",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.iq.com/album/qchxviq611",
+              "site": "iQ",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 195539,
+          "idMal": 61990,
+          "title": {
+            "romaji": "Cyberpunk: Edgerunners 2",
+            "english": "Cyberpunk: Edgerunners 2",
+            "native": "サイバーパンク: エッジランナーズ2"
+          },
+          "format": "ONA",
+          "status": "NOT_YET_RELEASED",
+          "episodes": 10,
+          "duration": null,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "<i>Cyberpunk: Edgerunners 2</i> pulls you back into Night City, where lives become entangled to the extreme. Weak, a washed-up cyberpunk legend, is now forced to live without chrome as he searches for a sense of purpose in a world that’s passed him by. Meanwhile, the deadly nomad D sets out on a path to revenge that brings him close to corpo secrets never meant to be found. Across this ten-episode standalone series, uncover a story of family, obsession, legacy — and how your lens reflects the stories of the people around you..<br><br>\n\nWhen the world is blinded by spectacle, what extremes do you have to go to make your story matter?<br><br>\n(Source: Cyberpunk: Edgerunners 2 Official Site, Official Twitter)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx195539-jaarfaxv6K0Z.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx195539-jaarfaxv6K0Z.jpg",
+            "color": "#1ac9e4"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/195539-2obqrBzqrOSR.jpg",
+          "genres": [
+            "Action",
+            "Drama",
+            "Sci-Fi"
+          ],
+          "averageScore": null,
+          "siteUrl": "https://anilist.co/anime/195539",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 20
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792479600,
+            "episode": 1
+          },
+          "externalLinks": [
+            {
+              "url": "https://x.com/edgerunners",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.cyberpunk.net/ja/edgerunners2",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/title/81744227",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": true
+            },
+            {
+              "url": "https://www.cyberpunk.net/en/edgerunners2",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 159042,
+          "idMal": 53913,
+          "title": {
+            "romaji": "Tensei Shitara Ken Deshita 2nd Season",
+            "english": "Reincarnated as a Sword Season 2",
+            "native": "転生したら剣でした 第2期"
+          },
+          "format": "ONA",
+          "status": "RELEASING",
+          "episodes": 12,
+          "duration": 23,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "The second season of <i>Tensei Shitara Ken Deshita</i>.<br><br>\n<i>Note: Each episode was streamed one week in advance of the TV broadcast starting on October 1, 2026 on Abema. Regular broadcasting began on October 8, 2026.</i>",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx159042-GGFwlDskc5vR.png",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx159042-GGFwlDskc5vR.png",
+            "color": "#f19328"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/159042-X0mqyaUFBkms.jpg",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Fantasy"
+          ],
+          "averageScore": 75,
+          "siteUrl": "https://anilist.co/anime/159042",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 1
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1791991800,
+            "episode": 3
+          },
+          "externalLinks": [
+            {
+              "url": "https://twitter.com/tenken_official",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://tenken-anime.com/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.hidive.com/season/39506",
+              "site": "HIDIVE",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.amazon.com/gp/video/detail/B0HLCHQS6T",
+              "site": "Amazon Prime Video",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.iq.com/album/1v4ebkyoz21",
+              "site": "iQ",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.youtube.com/playlist?list=PLcSpWjb7H0lk",
+              "site": "YouTube",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.bilibili.tv/en/media/2432099",
+              "site": "Bilibili TV",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 189123,
+          "idMal": 61323,
+          "title": {
+            "romaji": "Ao no Hako Season 2",
+            "english": "Blue Box Season 2",
+            "native": "アオのハコ Season２"
+          },
+          "format": "TV",
+          "status": "RELEASING",
+          "episodes": 12,
+          "duration": 24,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "The second season of <i>Ao no Hako</i>.\n",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx189123-0secXELIhkIW.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx189123-0secXELIhkIW.jpg",
+            "color": "#e4ae50"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/189123-s2oirY2r1Svy.jpg",
+          "genres": [
+            "Romance",
+            "Slice of Life",
+            "Sports"
+          ],
+          "averageScore": 80,
+          "siteUrl": "https://anilist.co/anime/189123",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 4
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792308600,
+            "episode": 3
+          },
+          "externalLinks": [
+            {
+              "url": "https://x.com/aonohako_PR/",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://aonohako-anime.com/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/title/81663323",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 160275,
+          "idMal": 54250,
+          "title": {
+            "romaji": "Made in Abyss: Mezameru Shinpi",
+            "english": null,
+            "native": "メイドインアビス 目覚める神秘"
+          },
+          "format": "MOVIE",
+          "status": "NOT_YET_RELEASED",
+          "episodes": 1,
+          "duration": null,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "Sequel to <i>Made in Abyss: Retsujitsu no Ougonkyou.</i><br><br>\n",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx160275-cBOWJpcCGeMq.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx160275-cBOWJpcCGeMq.jpg",
+            "color": "#e4d643"
+          },
+          "bannerImage": null,
+          "genres": [
+            "Adventure",
+            "Drama",
+            "Fantasy",
+            "Horror",
+            "Mystery",
+            "Sci-Fi"
+          ],
+          "averageScore": null,
+          "siteUrl": "https://anilist.co/anime/160275",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 23
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792681200,
+            "episode": 1
+          },
+          "externalLinks": [
+            {
+              "url": "https://twitter.com/miabyss_anime",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "http://miabyss.com/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 143103,
+          "idMal": 50668,
+          "title": {
+            "romaji": "Mahoutsukai no Yoru",
+            "english": "Witch on the Holy Night",
+            "native": "魔法使いの夜"
+          },
+          "format": "MOVIE",
+          "status": "NOT_YET_RELEASED",
+          "episodes": 1,
+          "duration": null,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "Aoko Aozaki, an ordinary high school girl, is actually a Magician who lives in the modern world...though she is still only an apprentice. As she spends her days living alongside her housemate, Alice Kuonji, striving to become a full-fledged Magician...<br>\n<br>\nThe girl meets a boy.<br>\n<br>\nThis is the beginning of one young girl’s story — the tale of a Witch.<br>\n<br>\n(Source: Crunchyroll)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx143103-vvsaIpZPpIuE.png",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx143103-vvsaIpZPpIuE.png",
+            "color": "#f1d6ae"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/143103-KwDRPfPl4OwL.jpg",
+          "genres": [
+            "Action",
+            "Drama",
+            "Fantasy"
+          ],
+          "averageScore": null,
+          "siteUrl": "https://anilist.co/anime/143103",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 11,
+            "day": 20
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1795100400,
+            "episode": 1
+          },
+          "externalLinks": [
+            {
+              "url": "https://twitter.com/mahoyo_movie",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://mahoyo-movie.com/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 210482,
+          "idMal": 61469,
+          "title": {
+            "romaji": "JoJo no Kimyou na Bouken: Steel Ball Run - 2nd & 3rd STAGE",
+            "english": "STEEL BALL RUN JoJo's Bizarre Adventure 2nd - 3rd STAGE",
+            "native": "ジョジョの奇妙な冒険 スティール・ボール・ラン 2nd＆3rd STAGE"
+          },
+          "format": "ONA",
+          "status": "RELEASING",
+          "episodes": 11,
+          "duration": null,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "In the 2nd STAGE, a desert crossing spanning roughly 750 miles- the land that Johnny Joestar and Gyro Zeppeli must challenge, is home to the area that is feared as the \"Devil's Palm.\" In 1875, a threat lurking in said desert wiped out a cavalry of 26 people, eliciting fear from the local native people. As ominous incidents begin to unfold, they are forced to realize that this race is far more than a mere competition. The two press forward, where countless hidden motives collide..<br><br>\n\n(Source: Warner Bros. Japan Anime, Netflix Anime, edited)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx210482-P1VNKbqdJ6Zj.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx210482-P1VNKbqdJ6Zj.jpg",
+            "color": "#f1ae50"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/210482-pYAD0IbzNbgS.jpg",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Drama",
+            "Mystery",
+            "Supernatural"
+          ],
+          "averageScore": 85,
+          "siteUrl": "https://anilist.co/anime/210482",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 9,
+            "day": 25
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792137600,
+            "episode": 4
+          },
+          "externalLinks": [
+            {
+              "url": "https://x.com/anime_jojo",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://jojo-portal-anime.com/sbr/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.instagram.com/jojotheanimation/",
+              "site": "Instagram",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/title/82116553",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 212888,
+          "idMal": 64340,
+          "title": {
+            "romaji": "Tempal: Item no Chikara",
+            "english": "Overgeared",
+            "native": "テムパル～アイテムの力～"
+          },
+          "format": "ONA",
+          "status": "RELEASING",
+          "episodes": 12,
+          "duration": 24,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "Sin Yeong-U (a.k.a. Grid), an unlucky man in life and a low-level player in the popular VR game “Satisfy,” finds a powerful item that earns him a rare legendary class title: “Pagma’s Successor.” He’s now a skilled blacksmith who can forge unique weapons and equip the game’s most powerful gear. Grid resolves to use his new abilities to achieve fame and fortune, but as his very existence begins to stir up trouble in Satisfy, he realizes that life as a legend may be more than he bargained for….<br><br>\n\n(Source: Tapas, edited)<br><br>\n\n<i>Note: Tempal: Item no Chikara is streaming a week in advance of the TV broadcast on Prime Video and Crunchyroll beginning September 27th, 2026. Regular broadcasting began on October 2nd, 2026.</i>",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx212888-NhyvqPt5aIuJ.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx212888-NhyvqPt5aIuJ.jpg",
+            "color": "#f19335"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/212888-ZsnNegBCKXQq.jpg",
+          "genres": [
+            "Action",
+            "Adventure",
+            "Comedy",
+            "Fantasy"
+          ],
+          "averageScore": 75,
+          "siteUrl": "https://anilist.co/anime/212888",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 9,
+            "day": 27
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792333800,
+            "episode": 4
+          },
+          "externalLinks": [
+            {
+              "url": "https://tempal-anime.net/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.crunchyroll.com/series/GT00384004",
+              "site": "Crunchyroll",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://x.com/tempal_anime",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 191656,
+          "idMal": 61578,
+          "title": {
+            "romaji": "Seitokai ni mo Ana wa Aru!",
+            "english": "Even the Student Council Has Its Holes!",
+            "native": "生徒会にも穴はある！"
+          },
+          "format": "TV",
+          "status": "RELEASING",
+          "episodes": 12,
+          "duration": 24,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "This is Fujinasu Academy, a private high school with top-achieving students located on the outskirts of town.\n<br><br>\nHigh School 1st-Year Ume Mizunoe has excellent grades in Japanese language class and has received multiple literary awards.\nHowever, his terrible grades in the sciences are affecting his ability to move up a grade. To avoid repeating a year, he becomes a member of the student council to improve his academic standing.\n<br><br>\nHowever, in the student council, he meets the charismatic yet sullen student council president Kotobuki Hisako, and the scary yet kind and refined treasurer, Arisu Terui. Other members include a cheeky and cute boy, Tan Otori, and Komaro Michinoku, the admin who's like a small abandoned cat. This is the start of a slapstick, heartful, rom-com about a busy student council full of cute, mismatched, and quirky students!\n<br><br>\n(Source: Even the Student Council Has Its Holes! Official Site)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx191656-xFHtxM8SUTdU.png",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx191656-xFHtxM8SUTdU.png",
+            "color": "#5dbbe4"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/191656-JQILdzh3FQxN.jpg",
+          "genres": [
+            "Comedy",
+            "Ecchi",
+            "Slice of Life"
+          ],
+          "averageScore": 73,
+          "siteUrl": "https://anilist.co/anime/191656",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 4
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792251000,
+            "episode": 3
+          },
+          "externalLinks": [
+            {
+              "url": "https://nama-anaru.com/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://x.com/nama_anaru",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.tiktok.com/@nama_anaru",
+              "site": "TikTok",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://aniplexusa.com/studentholes/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://oceanveil.net/anime_titles/542",
+              "site": "OceanVeil",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.bilibili.tv/en/media/2433041",
+              "site": "Bilibili TV",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.iq.com/album/28ki6pjn6a1",
+              "site": "iQ",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
