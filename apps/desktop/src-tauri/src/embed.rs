@@ -391,6 +391,36 @@ const APP_ORIGINS: &str = "tauri://localhost http://tauri.localhost";
 /// ready at 4385 ms, and a `seekTo` that landed **14 ms** after the command
 /// crossed both hops.
 ///
+/// Vimeo is relayed for a different reason — see [`needs_relay`] — and in its
+/// own language, Player.js, because that is what `playback-handoff.ts` already
+/// speaks. The relay translates nothing: it validates each message against
+/// the allowlists and rebuilds it from them, so that bridge works through the
+/// wrapper unchanged. It does, however, have to do two things on Vimeo's
+/// behalf, both of which were measured rather than guessed, and both of which
+/// are why Vimeo's playhead read nothing before:
+///
+/// 1. **A listener asked for before the player is ready registers nothing**,
+///    and an identical one afterwards is treated as a duplicate and ignored —
+///    the player ACKs it either way, so there is no way to tell from outside.
+///    Measured against `player.vimeo.com` directly, no wrapper involved:
+///    `{method:'addEventListener',value:'timeupdate'}` repeated every 300 ms
+///    from page load gave **0** events over 14 s while the video played;
+///    the same message sent **once, after `{event:'ready'}`** gave **41**.
+///    Vimeo's own SDK does the latter — it waits for ready and calls
+///    `addEventListener` once per event. So the relay holds what the app asked
+///    for, registers it when the player says it is ready, and never registers
+///    the same event twice. A bridge that spams the subscribe — which is the
+///    honest thing to do when you cannot see the player — then just works.
+/// 2. **The modern player ignores a JSON string.** YouTube's API requires one;
+///    Vimeo's SDK posts a structured object and only stringifies for IE 8–9.
+///    Measured: with the listener correctly timed but stringified, still 0
+///    events; posting the object, **63** samples and a `setCurrentTime` that
+///    landed in **479 ms**.
+///
+/// `{method:'ping'}` is in the allowlist for the same reason Vimeo's SDK
+/// listens for it: it is the other message that means "ready", so a relay that
+/// attached after `{event:'ready'}` had already gone past can still find out.
+///
 /// ## Why it cannot be a confused deputy
 ///
 /// This document is reachable by anything running in the app's webview, and a
@@ -401,9 +431,12 @@ const APP_ORIGINS: &str = "tauri://localhost http://tauri.localhost";
 ///   it came from the player's own window *and* its origin is the provider's;
 ///   a message from the app is read only when its origin is one of
 ///   [`APP_ORIGINS`], and replies go to that exact origin, never `*`.
-/// * The vocabulary is closed. Two message kinds in (`subscribe`, `cmd`),
-///   three out (`subscribed`, `ready`, `info`), eight commands, and six info
-///   keys. Anything else is dropped where it arrives.
+/// * The vocabulary is closed, per protocol. For YouTube: two message kinds
+///   in (`subscribe`, `cmd`), three out (`subscribed`, `ready`, `info`), eight
+///   commands, six info keys. For Vimeo: Player.js, with eleven allowed
+///   `method` names, eight allowed event names and five numeric data fields —
+///   and a `value` that must be a number or one of those event names.
+///   Anything else is dropped where it arrives, in either direction.
 /// * Nothing from a message reaches a property name or a function name. The
 ///   command forwarded is the entry *found in* the allowlist, not the string
 ///   that was sent; the info keys copied are the allowlist's, not the player's;
@@ -421,15 +454,22 @@ var frame=document.getElementById('astral-player');\
 if(!cfg||!frame)return;\
 var PLAYER=cfg.getAttribute('data-player-origin');\
 var APPS=(cfg.getAttribute('data-app-origins')||'').split(' ');\
+var VIMEO=cfg.getAttribute('data-protocol')==='vimeo';\
 var FUNCS=['playVideo','pauseVideo','stopVideo','seekTo','mute','unMute','setVolume','setPlaybackRate'];\
 var KEYS=['currentTime','duration','playerState','volume','muted','playbackRate'];\
-var appOrigin=null,ready=false,poll=null;\
-function toPlayer(m){try{frame.contentWindow.postMessage(JSON.stringify(m),PLAYER);}catch(e){}}\
+var METHODS=['addEventListener','removeEventListener','play','pause','setCurrentTime','getCurrentTime','getDuration','getPaused','setVolume','getVolume','setPlaybackRate','ping'];\
+var EVENTS=['ready','loaded','play','pause','ended','seeked','timeupdate','volumechange'];\
+var FIELDS=['seconds','duration','percent','volume','playbackRate'];\
+var appOrigin=null,ready=false,poll=null,want=[],reg=[];\
+function toPlayer(m){try{frame.contentWindow.postMessage(VIMEO?m:JSON.stringify(m),PLAYER);}catch(e){}}\
 function toApp(m){if(appOrigin){try{parent.postMessage(m,appOrigin);}catch(e){}}}\
-function fromPlayer(raw){\
+function parse(raw){\
 var d=raw;\
-if(typeof d==='string'){try{d=JSON.parse(d);}catch(e){return;}}\
-if(!d||typeof d!=='object')return;\
+if(typeof d==='string'){try{d=JSON.parse(d);}catch(e){return null;}}\
+return d&&typeof d==='object'?d:null;}\
+function ytFromPlayer(raw){\
+var d=parse(raw);\
+if(!d)return;\
 if(d.event==='onReady'||d.event==='initialDelivery'){\
 if(!ready){ready=true;if(poll){clearInterval(poll);poll=null;}toApp({astral:'ready'});}\
 return;}\
@@ -438,8 +478,7 @@ var out={astral:'info'},n=0,i,k,v;\
 for(i=0;i<KEYS.length;i++){k=KEYS[i];v=d.info[k];\
 if(typeof v==='number'||typeof v==='boolean'){out[k]=v;n++;}}\
 if(n)toApp(out);}\
-function fromApp(origin,d){\
-if(APPS.indexOf(origin)<0)return;\
+function ytFromApp(origin,d){\
 if(!d||typeof d!=='object')return;\
 if(d.astral==='subscribe'){\
 appOrigin=origin;toApp({astral:'subscribed'});\
@@ -456,9 +495,61 @@ var args=Array.isArray(d.args)?d.args:[];\
 if(args.length>2)return;\
 for(var j=0;j<args.length;j++){var t=typeof args[j];if(t!=='number'&&t!=='boolean')return;}\
 toPlayer({event:'command',func:FUNCS[at],args:args,id:1,channel:'widget'});}\
+function viRegister(){\
+for(var i=0;i<want.length;i++){\
+if(reg.indexOf(want[i])<0){reg.push(want[i]);toPlayer({method:'addEventListener',value:want[i]});}}}\
+function viReady(){\
+if(ready)return;\
+ready=true;\
+if(poll){clearInterval(poll);poll=null;}\
+viRegister();}\
+function viFromPlayer(raw){\
+var d=parse(raw);\
+if(!d)return;\
+var ev=EVENTS.indexOf(d.event);\
+if(ev>=0){\
+if(EVENTS[ev]==='ready')viReady();\
+var out={event:EVENTS[ev]},data={},n=0,i,k,v;\
+if(d.data&&typeof d.data==='object'){\
+for(i=0;i<FIELDS.length;i++){k=FIELDS[i];v=d.data[k];\
+if(typeof v==='number'){data[k]=v;n++;}}}\
+if(n)out.data=data;\
+toApp(out);return;}\
+var me=METHODS.indexOf(d.method);\
+if(me<0)return;\
+if(METHODS[me]==='ping'){viReady();return;}\
+if(typeof d.value!=='number'&&typeof d.value!=='boolean')return;\
+toApp({method:METHODS[me],value:d.value});}\
+function viFromApp(origin,d){\
+if(!d||typeof d!=='object')return;\
+var me=METHODS.indexOf(d.method);\
+if(me<0)return;\
+appOrigin=origin;\
+var name=METHODS[me],at;\
+if(name==='addEventListener'||name==='removeEventListener'){\
+var ev=EVENTS.indexOf(d.value);\
+if(ev<0)return;\
+var want1=EVENTS[ev];\
+if(name==='removeEventListener'){\
+at=reg.indexOf(want1);if(at>=0)reg.splice(at,1);\
+at=want.indexOf(want1);if(at>=0)want.splice(at,1);\
+toPlayer({method:'removeEventListener',value:want1});return;}\
+if(want.indexOf(want1)<0)want.push(want1);\
+if(ready){viRegister();return;}\
+if(poll)return;\
+var n=0;poll=setInterval(function(){\
+if(ready||++n>40){clearInterval(poll);poll=null;return;}\
+toPlayer({method:'ping'});},250);\
+return;}\
+if(typeof d.value==='number'){toPlayer({method:name,value:d.value});return;}\
+if(d.value===undefined||d.value===null){toPlayer({method:name});}}\
 addEventListener('message',function(e){\
-if(e.source===frame.contentWindow){if(e.origin===PLAYER)fromPlayer(e.data);return;}\
-if(e.source===parent)fromApp(e.origin,e.data);});\
+if(e.source===frame.contentWindow){\
+if(e.origin===PLAYER){if(VIMEO)viFromPlayer(e.data);else ytFromPlayer(e.data);}\
+return;}\
+if(e.source!==parent)return;\
+if(APPS.indexOf(e.origin)<0)return;\
+if(VIMEO)viFromApp(e.origin,e.data);else ytFromApp(e.origin,e.data);});\
 })();";
 
 /// `sha256-<base64>` over [`RELAY_SCRIPT`], computed once.
@@ -481,15 +572,36 @@ fn relay_script_hash() -> &'static str {
 
 /// Whether this provider's playhead API needs the wrapper to relay for it.
 ///
-/// YouTube's does, because its `origin` check names this document. Vimeo's
-/// Player.js does not: it answers whoever frames it, and the Picture-in-Picture
-/// work measured it directly, with no wrapper and no `origin` parameter
-/// (`setCurrentTime` landing in 1638 ms against YouTube's 14 ms, and volume
-/// reported 0–1 where YouTube reports 0–100). So a Vimeo relay would be a
-/// second protocol nobody has measured, and this returns false for it until
-/// somebody does.
+/// Every provider that has one does, and for two different reasons.
+///
+/// YouTube's reason is its own: the `origin` it validates names *this*
+/// document, so the app could not be the one asking even if it could reach
+/// the frame.
+///
+/// Vimeo's reason is ours. Player.js really does answer whoever frames it,
+/// and it was measured that way — directly, with no wrapper and no `origin`
+/// parameter. But the Mini TV does not frame it that way: every provider goes
+/// through this wrapper, because the alternative is widening the app's
+/// `frame-src` and PeerTube cannot be widened to (a per-instance origin would
+/// need `frame-src https:`). One framing path, one per-response CSP naming one
+/// host. The consequence is that `player.vimeo.com` is two hops from the app,
+/// and `playback-handoff.ts`'s `vimeoBridge` — which posts Player.js at
+/// `originOf(embedUrl)`, i.e. at *this* origin — was talking to a document
+/// that dropped everything it said. It reported `exact` fidelity and sampled
+/// nothing: a silent degradation, which is the kind nobody files.
+///
+/// So the relay carries Player.js too — not a new app-facing protocol, the
+/// same messages that bridge already sends, moved one hop. See [`RELAY_SCRIPT`].
 fn needs_relay(provider: &prism::video::Provider) -> bool {
-    provider.time_api == Some(prism::video::TimeApi::YouTubeIframe)
+    provider.time_api.is_some()
+}
+
+/// The word the relay switches its vocabulary on.
+fn relay_protocol(provider: &prism::video::Provider) -> &'static str {
+    match provider.time_api {
+        Some(prism::video::TimeApi::VimeoPlayerJs) => "vimeo",
+        _ => "youtube",
+    }
 }
 
 /// The document this server serves, for one provider and one id.
@@ -525,10 +637,11 @@ fn wrapper_html(reference: &VideoRef, port: u16, start_s: Option<u32>) -> String
     let relay = if needs_relay(provider) {
         format!(
             "<div id=\"astral-relay\" hidden data-player-origin=\"{origin}\" \
-             data-app-origins=\"{apps}\"></div>\n\
+             data-app-origins=\"{apps}\" data-protocol=\"{protocol}\"></div>\n\
              <script>{RELAY_SCRIPT}</script>\n",
             origin = escape_attr(&reference.frame_origin()),
-            apps = escape_attr(APP_ORIGINS)
+            apps = escape_attr(APP_ORIGINS),
+            protocol = escape_attr(relay_protocol(provider))
         )
     } else {
         String::new()
@@ -629,7 +742,6 @@ mod tests {
                 "gaussian-splats,-dlss,-outliner,-and",
                 "f0d516c5f0ac4c3d744cdcf17b79cd522209eeb6",
             ],
-            "archive" => vec!["BigBuckBunny_124"],
             "peertube" => vec!["framatube.org", "kkGMgK9ZtnKfYAgnEtQxbv"],
             other => panic!("no sample id for {other}"),
         }
@@ -971,8 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_ships_only_for_the_provider_whose_api_needs_it() {
-        assert!(needs_relay(video::provider("youtube").unwrap()));
+    fn the_relay_ships_for_every_provider_with_a_playhead_api_and_no_other() {
         for p in video::PROVIDERS {
             let response = wrapper_response(
                 &VideoRef::new(p.slug, &sample(p.slug)).unwrap(),
@@ -980,14 +1091,18 @@ mod tests {
                 None,
             );
             let has_script = response.contains("<script>");
+            assert_eq!(has_script, p.time_api.is_some(), "{}", p.slug);
             assert_eq!(has_script, needs_relay(p), "{}", p.slug);
             // A document with no script does not claim it may have one.
             assert_eq!(response.contains("script-src"), has_script, "{}", p.slug);
         }
-        // Vimeo speaks Player.js to whoever frames it, so it needs no relay
-        // from us — and nobody has measured a Vimeo relay, so we do not ship
-        // one on a guess.
-        assert!(!needs_relay(video::provider("vimeo").unwrap()));
+        // Exactly the two rows that declare a playhead API.
+        let relayed: Vec<&str> = video::PROVIDERS
+            .iter()
+            .filter(|p| needs_relay(p))
+            .map(|p| p.slug)
+            .collect();
+        assert_eq!(relayed, vec!["youtube", "vimeo"]);
         assert_eq!(
             video::provider("vimeo").unwrap().time_api.map(prism::video::TimeApi::as_str),
             Some("vimeo-player-js")
@@ -1018,8 +1133,9 @@ mod tests {
         assert!(RELAY_SCRIPT.contains("func:FUNCS[at]"));
         assert!(!RELAY_SCRIPT.contains("func:d.func"));
         // Both hops are origin-checked, and nothing is ever broadcast.
-        assert!(RELAY_SCRIPT.contains("APPS.indexOf(origin)<0"));
+        assert!(RELAY_SCRIPT.contains("APPS.indexOf(e.origin)<0"));
         assert!(RELAY_SCRIPT.contains("e.origin===PLAYER"));
+        assert!(RELAY_SCRIPT.contains("e.source!==parent"));
         assert!(RELAY_SCRIPT.contains("postMessage(m,appOrigin)"));
         assert!(!RELAY_SCRIPT.contains("'*'"), "a relay must not broadcast");
         // Arguments are numbers or booleans, at most two.
@@ -1033,6 +1149,112 @@ mod tests {
         // which is what keeps its hash a constant.
         assert!(!RELAY_SCRIPT.contains("127.0.0.1"));
         assert!(!RELAY_SCRIPT.contains(ID));
+    }
+
+    /// Vimeo's half of the relay: Player.js, with its own allowlists.
+    #[test]
+    fn the_vimeo_relay_forwards_player_js_and_only_player_js() {
+        for method in [
+            "addEventListener",
+            "removeEventListener",
+            "play",
+            "pause",
+            "setCurrentTime",
+            "getCurrentTime",
+            "getDuration",
+            "getPaused",
+            "setVolume",
+            "getVolume",
+            "setPlaybackRate",
+        ] {
+            assert!(RELAY_SCRIPT.contains(&format!("'{method}'")), "{method} missing");
+        }
+        // The two the bridge in `playback-handoff.ts` actually sends.
+        assert!(RELAY_SCRIPT.contains("'addEventListener'"));
+        assert!(RELAY_SCRIPT.contains("'setCurrentTime'"));
+        // And the events it reads back.
+        for event in ["ready", "timeupdate"] {
+            assert!(RELAY_SCRIPT.contains(&format!("'{event}'")), "{event} missing");
+        }
+        // Rebuilt from the allowlists, never echoed.
+        assert!(RELAY_SCRIPT.contains("method:METHODS[me]"));
+        assert!(RELAY_SCRIPT.contains("event:EVENTS[ev]"));
+        assert!(!RELAY_SCRIPT.contains("method:d.method"));
+        assert!(!RELAY_SCRIPT.contains("event:d.event"));
+        // A `value` is a number, or one of the event names, or absent.
+        assert!(RELAY_SCRIPT.contains("EVENTS.indexOf(d.value)"));
+        assert!(RELAY_SCRIPT.contains("typeof d.value==='number'"));
+    }
+
+    /// Vimeo's two measured requirements, held as code: register when the
+    /// player says ready, and register each event exactly once.
+    #[test]
+    fn the_vimeo_relay_registers_a_listener_when_the_player_is_ready_and_once_only() {
+        // Asked for, then registered — two lists, not one.
+        assert!(RELAY_SCRIPT.contains("want=[],reg=[]"));
+        assert!(RELAY_SCRIPT.contains("if(reg.indexOf(want[i])<0)"));
+        assert!(RELAY_SCRIPT.contains("if(want.indexOf(want1)<0)want.push(want1)"));
+        // `ready` comes from the player, never from the app.
+        assert!(RELAY_SCRIPT.contains("if(EVENTS[ev]==='ready')viReady()"));
+        assert!(RELAY_SCRIPT.contains("if(METHODS[me]==='ping')"));
+        assert!(RELAY_SCRIPT.contains("'ping'"));
+        // Until then the app's request is held, not forwarded.
+        assert!(RELAY_SCRIPT.contains("if(ready){viRegister();return;}"));
+    }
+
+    /// Each player's own wire format: a JSON string for YouTube, a structured
+    /// object for Vimeo. Measured — a stringified Player.js message is
+    /// ignored by the modern player.
+    #[test]
+    fn the_relay_speaks_each_players_own_wire_format() {
+        assert!(RELAY_SCRIPT.contains("postMessage(VIMEO?m:JSON.stringify(m),PLAYER)"));
+    }
+
+    #[test]
+    fn each_relayed_provider_declares_its_own_protocol() {
+        assert_eq!(relay_protocol(video::provider("youtube").unwrap()), "youtube");
+        assert_eq!(relay_protocol(video::provider("vimeo").unwrap()), "vimeo");
+        let yt = wrapper_html(&VideoRef::new("youtube", &[ID]).unwrap(), PORT, None);
+        assert!(yt.contains("data-protocol=\"youtube\""));
+        let vi = wrapper_html(&VideoRef::new("vimeo", &["22439234"]).unwrap(), PORT, None);
+        assert!(vi.contains("data-protocol=\"vimeo\""));
+        // Vimeo is relayed for containment, not because Player.js needs an
+        // origin: no `enablejsapi` and no `origin=` on its embed URL.
+        assert!(!vi.contains("enablejsapi"));
+        let src = vi.split("src=\"").nth(1).and_then(|s| s.split('"').next()).unwrap();
+        assert!(!src.contains("origin="), "{src}");
+        // One script, one hash, both protocols.
+        assert!(vi.contains(&format!("<script>{RELAY_SCRIPT}</script>")));
+        assert!(wrapper_response(&VideoRef::new("vimeo", &["22439234"]).unwrap(), PORT, None)
+            .contains(&format!("script-src '{}';", relay_script_hash())));
+    }
+
+    /// The row the registry withholds is unroutable here too.
+    #[test]
+    fn a_withheld_provider_has_no_route() {
+        assert!(video::PROVIDERS.iter().all(|p| p.slug != "archive"));
+        assert_eq!(get(&format!("/embed/archive/{TOKEN}/BigBuckBunny_124")), Route::NotFound);
+        assert!(video_embed_providers().iter().all(|i| i.slug != "archive"));
+    }
+
+    /// The fact the UI needs to say "this one may stop working".
+    #[test]
+    fn the_table_admits_which_provider_rides_on_a_borrowed_player_id() {
+        let borrowed: Vec<&str> = video_embed_providers()
+            .iter()
+            .filter(|i| i.borrowed_player_id)
+            .map(|i| i.slug)
+            .collect();
+        assert_eq!(borrowed, vec!["dailymotion"]);
+        // And it is visible over IPC, which is the whole point.
+        let json = serde_json::to_value(video_embed_providers()).unwrap();
+        let dm = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["slug"] == "dailymotion")
+            .unwrap();
+        assert_eq!(dm["borrowed_player_id"], true);
     }
 
     #[test]
@@ -1060,7 +1282,6 @@ mod tests {
             ("dailymotion", vec!["x8r4af3"], "https://geo.dailymotion.com"),
             ("twitch", vec!["gamesdonequick"], "https://player.twitch.tv"),
             ("soundcloud", vec!["forss", "flickermood"], "https://w.soundcloud.com"),
-            ("archive", vec!["BigBuckBunny_124"], "https://archive.org"),
             ("odysee", sample("odysee"), "https://odysee.com"),
             (
                 "peertube",
@@ -1210,7 +1431,6 @@ mod tests {
             "293",
             "welcome-to-odysee",
             "f0d516c5",
-            "BigBuckBunny_124",
             "framatube.org",
             "kkGMgK9ZtnKfYAgnEtQxbv",
             "9c9de5e8-0a1e-484a-b099-e80766180a6d",
