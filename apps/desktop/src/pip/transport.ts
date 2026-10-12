@@ -14,7 +14,8 @@ import type {
   Surface,
   YieldRequest,
 } from './playback-surface';
-import type { PlaybackSnapshot } from '../lib/playback-handoff';
+import { measureCapability, type CapabilityVerdict } from '../components/video';
+import type { PipHandoff } from '../lib/playback-handoff';
 
 /**
  * Bridge a Tauri event to a synchronous-looking subscribe.
@@ -64,8 +65,49 @@ export function tauriPlaybackTransport(surface: Surface): PlaybackTransport {
 // ── Driving the window, from either side ─────────────────────────────────────
 
 /** Open the PiP window, handing it a snapshot to resume from. */
-export const openPipWindow = (snapshot: PlaybackSnapshot | null): Promise<void> =>
+export const openPipWindow = (snapshot: PipHandoff | null): Promise<void> =>
   invoke<void>('pip_open', { snapshot });
+
+/**
+ * Open the PiP window and confirm it actually came up playing.
+ *
+ * `pip_open` resolving means the *window* was built. It does not mean the PiP
+ * webview booted: a bad bundle, a CSP refusal or a failed entry leaves a real,
+ * visible, empty window — and by then the main window has already handed its
+ * audio over, so the user has a blank rectangle and silence. That is the
+ * `announced-but-unusable` shape exactly, which is why this uses
+ * `measureCapability` rather than a third hand-rolled confirm loop.
+ *
+ * The confirmation is Rust's own answer to "who owns playback", because the PiP
+ * window only owns it after its gate has claimed it — which it can only do once
+ * its JavaScript is running. Window existence would be the wrong thing to
+ * confirm: the window exists the moment it is built, including when it is
+ * broken.
+ */
+export async function openPipWindowVerified(
+  snapshot: PipHandoff | null,
+): Promise<CapabilityVerdict> {
+  const measurement = await measureCapability({
+    announce: async () => {
+      await openPipWindow(snapshot);
+      return true;
+    },
+    confirm: async () => (await playbackOwner()) === 'pip',
+    // Measured on macOS: 140 ms from the window being built to the PiP webview
+    // having booted, claimed playback through the referee and fetched its embed
+    // page. Four seconds is not a budget, it is a verdict — a webview that has
+    // not run a line of JavaScript by then is not going to.
+    timeoutMs: 4_000,
+  });
+  if (measurement.verdict !== 'usable') {
+    console.warn(`[pip] ${measurement.verdict}: ${measurement.detail}`);
+  }
+  return measurement.verdict;
+}
+
+/** Who Rust currently believes may play. */
+export const playbackOwner = (): Promise<'none' | 'main' | 'pip'> =>
+  invoke<'none' | 'main' | 'pip'>('playback_owner');
 
 /** Close the PiP window. Ownership returns to the main window via Rust. */
 export const closePipWindow = (): Promise<void> => invoke<void>('pip_close');
@@ -81,10 +123,15 @@ export const isPipWindowOpen = (): Promise<boolean> => invoke<boolean>('pip_is_o
 export const takeHandoff = (): Promise<unknown> => invoke<unknown>('pip_handoff_take');
 
 /** Leave a snapshot for the other window — the PiP window does this as it closes. */
-export const putHandoff = (snapshot: PlaybackSnapshot): Promise<void> =>
+export const putHandoff = (snapshot: PipHandoff): Promise<void> =>
   invoke<void>('pip_handoff_put', { snapshot });
 
-/** Tell Rust the video's real shape, so the window is held to it. */
+/**
+ * Tell Rust the video's real shape, so the window is held to it.
+ *
+ * The aspect comes from the provider table (`EmbedProvider.aspectRatio`) for an
+ * embed, and from the element's intrinsic size for everything else.
+ */
 export const setPipAspect = (ratio: number): Promise<void> =>
   invoke<void>('pip_set_aspect', { ratio });
 

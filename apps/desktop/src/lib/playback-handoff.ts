@@ -1,235 +1,215 @@
 /**
- * Moving a playing video from one window to another.
+ * Carrying a playing video from one Tauri window to another.
  *
- * ## The thing that is actually hard
+ * ## What this file is, now that the player owns the snapshot
  *
- * A second Tauri window is a second webview, so it is a second `<video>`
- * element. Nothing is *moved*: the player is destroyed in one window and built
- * again in the other. Opening the window is the easy half; the feature is
- * arriving at the same frame, muted or not as the user left it, at the quality
- * and with the subtitles they chose.
+ * `components/video/state.ts` owns *what playback state is* —
+ * `MiniTvPlaybackSnapshot`, `initialStateFromSnapshot`, `resumePosition` — and
+ * `MiniTvPlayerApi.snapshot()` is the synchronous, coherent read of it. None of
+ * that is duplicated here. An earlier draft of this module did duplicate it,
+ * and got the one thing wrong that the player's own doc comment warns about: it
+ * carried `hls.currentLevel` across, which is the index ABR *resolved*, not the
+ * one the user *chose*. A user on Auto would have been pinned to whatever
+ * rendition the old window's bandwidth happened to support, silently and
+ * permanently. The snapshot's `preferredLevel` is the user's choice and is the
+ * only one that travels.
  *
- * So there are two cases, and they are not variations of each other.
+ * What is left here is the part the player genuinely cannot do: **read the
+ * playhead of a cross-origin `embed`**.
  *
- * ### `hls` and `file`: we own the element
+ * ## The embed problem
  *
- * Everything is readable synchronously off the `HTMLMediaElement`, plus the
- * selected HLS quality level and text track. Capture, recreate, seek, resume.
- * An HLS source re-fetches its manifest on the other side, so there is a real
- * gap; it is measured by {@link measureHandoffGap} rather than guessed at.
+ * For `hls` and `file` the player owns the `<video>` and `api.snapshot()` reads
+ * it directly. For `embed` there is no element — `api.element()` returns `null`
+ * — and `snapshotPlayback(null)` honestly reports position 0, paused. A
+ * cross-origin iframe's playhead cannot be read: `contentWindow.document`
+ * throws and `currentTime` does not exist. The only way in is the provider's
+ * own `postMessage` API, and that is what {@link PlayheadMirror} and the time
+ * bridges below are for.
  *
- * ### `embed`: we own nothing
+ * ## Measured, not assumed
  *
- * A cross-origin iframe's playhead cannot be read. `contentWindow.document`
- * throws, `currentTime` does not exist, and there is no amount of cleverness
- * that changes that — the only way in is the provider's own `postMessage` API.
+ * All of the following was measured against the live endpoints on 2026-10-12 in
+ * WebKit (Safari — the same engine as the shipped WKWebView), from a page on a
+ * real ephemeral loopback port.
  *
- * **YouTube.** Measured against the live endpoint on 2026-10-12, in WebKit
- * (Safari, the same engine as the shipped WKWebView):
+ * **YouTube's IFrame API works from `http://127.0.0.1:<ephemeral port>`.** From
+ * a page on `:54018` with `enablejsapi=1&origin=http://127.0.0.1:54018`, the
+ * handshake completed and `currentTime` was readable *and advancing* — 57
+ * samples, 0.023 s to 48.385 s, at a ~251 ms cadence — alongside `duration`
+ * (634.601), `volume` (100) and `playbackRate` (1). `seekTo(42, true)` landed.
+ * A random port is not a problem.
  *
- * - The IFrame Player API **does** work from `http://127.0.0.1:<ephemeral
- *   port>`. From a page on `http://127.0.0.1:54018`, with
- *   `enablejsapi=1&origin=http://127.0.0.1:54018`, the handshake completed and
- *   `currentTime` was readable *and advancing* — 57 samples from 0.023 s to
- *   48.385 s at a ~251 ms cadence — alongside `duration` (634.601),
- *   `volume` (100) and `playbackRate` (1). `seekTo(42, true)` landed.
- *   A random port is not a problem.
- * - The `origin` parameter is validated **strictly**, and that is the trap.
- *   The negative control — page on `http://127.0.0.1:54607`, embed given
- *   `origin=http://127.0.0.1:1` — received **zero** inbound messages and never
- *   handshook at all. So `origin` must carry the live ephemeral port. A
- *   hardcoded origin, or one from a previous run, buys total silence rather
- *   than a degraded mode.
- * - We cannot speak to the YouTube iframe ourselves, because YouTube validates
- *   `origin` against the *embedding* document, and that document is the loopback
- *   wrapper (`src-tauri/src/embed.rs`), not us. So the wrapper has to relay.
- *   Measured end to end over two hops — outer document cross-origin to the
- *   wrapper, wrapper framing YouTube: subscribe ACKed at 4134 ms, player ready
- *   at 4385 ms, `currentTime` advanced 0 → 103.696 s over 48 samples, and
- *   `setCurrentTime`-equivalent `seekTo(100)` **landed 14 ms** after the command
- *   crossed both hops. The relay protocol below is the one that was measured.
+ * **The `origin` parameter is validated strictly, and that is the trap.** The
+ * negative control — page on `:54607`, embed given `origin=http://127.0.0.1:1`
+ * — received **zero** inbound messages and never handshook at all. A stale or
+ * hardcoded origin buys silence, not a degraded mode. So the origin is always
+ * derived from the live embed URL, never stored.
  *
- * `infoDelivery` arrives unprompted every ~251 ms once the handshake is done,
- * which is better than polling: the main window keeps a continuously refreshed
- * mirror of the playhead, so a handoff needs no round trip at the moment the
- * user clicks. {@link PlayheadMirror} is that mirror, and it compensates for
- * sample staleness with elapsed wall time.
+ * **We cannot address the YouTube iframe ourselves.** YouTube validates
+ * `origin` against the *embedding* document, which is the loopback wrapper
+ * (`src-tauri/src/embed.rs`), not us. So the wrapper has to relay. Measured end
+ * to end over both hops: subscribe ACK at 4134 ms, player ready at 4385 ms,
+ * `currentTime` advancing 0 → 103.696 s over 48 samples, and a seek that
+ * **landed 14 ms** after the command crossed both hops. {@link RelayOutbound}
+ * is that protocol.
  *
- * **Anything else.** A provider with no time API restarts from the beginning.
- * That is an acceptable outcome and an unacceptable surprise, which is why
+ * **Vimeo's Player.js** needs no wrapper and no `origin` parameter: ready at
+ * 3883 ms, `timeupdate` advancing, `duration` 61.853, `setCurrentTime(30)`
+ * landed after 1638 ms — two orders of magnitude slower than YouTube's 14 ms.
+ * Note the scales differ: YouTube reports volume 0–100, Vimeo 0–1. The bridges
+ * normalise to the 0–1 a snapshot uses.
+ *
+ * A provider with no time API restarts from the beginning. That is an
+ * acceptable outcome and an unacceptable surprise, which is why
  * {@link handoffFidelity} exists and is meant to be rendered *before* the user
- * presses the button, not after.
- *
- * ## Why the provider table is not duplicated here
- *
- * Which providers exist, and which of them speak a time API, is Rust's
- * answer — see {@link HandoffProvider}. This module maps a *capability name*
- * (`timeApi`) to an implementation. Adding a provider must never mean editing
- * this file, and a provider the Rust table does not mark as having a time API
- * is treated as having none, not looked up in a second list.
+ * presses the button.
  */
 
-// ── What Rust tells us about a provider ──────────────────────────────────────
+import {
+  snapshotPlayback,
+  type EmbedProvider,
+  type MiniTvPlaybackSnapshot,
+  type MiniTvSource,
+} from '../components/video';
+
+// ── What crosses the IPC boundary ────────────────────────────────────────────
 
 /**
- * How a source is played. Mirrors the provider table's own `kind`.
+ * Everything the receiving window needs, as one JSON value.
  *
- * `hls` and `file` are ours to read; `embed` is somebody else's iframe.
- */
-export type SourceKind = 'hls' | 'file' | 'embed';
-
-/**
- * The name of a time API, as declared by the provider table in Rust.
+ * Rust carries this opaquely (`pip.rs` never inspects it), so {@link
+ * parseHandoff} is the only place its shape is checked.
  *
- * This is the contract this module needs from that table: a provider that can
- * report its playhead names the protocol it speaks, and one that cannot says
- * nothing. The strings are protocol names, not provider names — two providers
- * speaking the same protocol share one bridge.
+ * The `source` is a `MiniTvSource` rather than a resolved URL, because the
+ * player resolves embed URLs itself — an `EmbedSource` is a provider slug and a
+ * video id, and the loopback wrapper's ephemeral port is looked up fresh in
+ * whichever window is doing the playing. Sending a URL would send a port that
+ * is only valid in the sending window's run.
  */
-export type TimeApiKind = 'youtube' | 'vimeo';
-
-/** The subset of the Rust provider descriptor this module reads. */
-export interface HandoffProvider {
-  /** Stable provider id, for logging and for the fidelity message. */
-  readonly id: string;
-  /** Human-readable name, for the fidelity message. */
-  readonly label?: string;
-  readonly kind: SourceKind;
-  /**
-   * The time API this provider speaks, if any.
-   *
-   * Absent or `null` means "no playhead is readable" and is the safe default:
-   * a provider added to the Rust table without this field degrades to
-   * restart-from-zero and says so, rather than silently failing a handoff.
-   */
-  readonly timeApi?: TimeApiKind | null;
-}
-
-// ── The snapshot ─────────────────────────────────────────────────────────────
-
-/**
- * Which HLS rendition the user is watching.
- *
- * `-1` is hls.js's own spelling of "automatic", and it is preserved rather than
- * resolved to whatever level auto happened to pick: a user on auto who pops out
- * should still be on auto afterwards.
- */
-export const HLS_AUTO_LEVEL = -1;
-
-/** Everything needed to rebuild a player mid-video in another webview. */
-export interface PlaybackSnapshot {
-  /** Schema tag, so a snapshot left behind by an older build is discarded. */
+export interface PipHandoff {
+  /** Schema tag, so a blob left by an older build is discarded rather than read. */
   readonly v: 1;
-  readonly providerId: string;
-  readonly kind: SourceKind;
-  /** The source URL or embed URL the new player should load. */
-  readonly src: string;
-  readonly title?: string;
-  /** Seconds. `0` for a source whose playhead could not be read. */
-  readonly currentTime: number;
-  readonly paused: boolean;
-  /** 0–1, as `HTMLMediaElement.volume`. */
-  readonly volume: number;
-  readonly muted: boolean;
-  readonly playbackRate: number;
-  /** hls.js level index, or {@link HLS_AUTO_LEVEL}. */
-  readonly qualityLevel?: number;
-  /** BCP-47 language of the chosen text track, or `null` for none. */
-  readonly subtitleLang?: string | null;
-  /** Total duration if known, used only to clamp a restored seek. */
-  readonly duration?: number;
+  readonly source: MiniTvSource;
+  readonly snapshot: MiniTvPlaybackSnapshot;
   /**
-   * Whether `currentTime` means anything. `false` says the player should start
-   * from the beginning, and is what the UI warned the user about.
+   * Whether `snapshot.currentTime` means anything.
+   *
+   * Always true for `hls` and `file`. For an `embed` it is true only when a
+   * time bridge actually reported a position — and it is the same fact
+   * {@link handoffFidelity} promised the user before they clicked.
    */
   readonly timeIsKnown: boolean;
-  /** `Date.now()` at capture, so a stale snapshot can be recognised. */
-  readonly capturedAt: number;
-}
-
-/** A snapshot is only worth resuming from for so long. */
-const SNAPSHOT_TTL_MS = 60_000;
-
-const clampRate = (rate: number): number =>
-  Number.isFinite(rate) && rate > 0 ? Math.min(Math.max(rate, 0.25), 4) : 1;
-
-const clampVolume = (volume: number): number =>
-  Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 1) : 1;
-
-const clampTime = (time: number, duration?: number): number => {
-  if (!Number.isFinite(time) || time < 0) return 0;
-  // Landing exactly on the final frame makes the new player fire `ended`
-  // immediately, which reads as "the handoff ate my video". Back off a little.
-  if (duration !== undefined && Number.isFinite(duration) && duration > 0) {
-    return Math.min(time, Math.max(0, duration - 0.25));
-  }
-  return time;
-};
-
-/**
- * Is this snapshot still worth resuming from?
- *
- * A snapshot that has sat around for a minute is from a session the user has
- * forgotten about, and resuming into it is more surprising than starting over.
- */
-export function isSnapshotFresh(
-  snapshot: PlaybackSnapshot,
-  now: number = Date.now(),
-): boolean {
-  return (
-    snapshot.v === 1 &&
-    Number.isFinite(snapshot.capturedAt) &&
-    now - snapshot.capturedAt >= 0 &&
-    now - snapshot.capturedAt <= SNAPSHOT_TTL_MS
-  );
 }
 
 /**
- * Validate a snapshot that crossed the IPC boundary.
+ * How long a handoff is worth resuming from.
  *
- * Rust carries the blob opaquely and does not inspect it, so this is the only
- * place its shape is checked. A snapshot that fails to parse yields `null` and
- * the player starts from the top — a worse outcome than resuming, and a much
- * better one than a player stuck on `NaN`.
+ * A blob that has sat around for a minute belongs to a session the user has
+ * stopped thinking about, and resuming into it is more surprising than starting
+ * over.
  */
-export function parseSnapshot(raw: unknown): PlaybackSnapshot | null {
+export const HANDOFF_TTL_MS = 60_000;
+
+export function isHandoffFresh(handoff: PipHandoff, now: number = Date.now()): boolean {
+  const age = now - handoff.snapshot.takenAt;
+  return Number.isFinite(age) && age >= 0 && age <= HANDOFF_TTL_MS;
+}
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
+/** A `MiniTvSource` that survived the trip, or `null`. */
+function parseSource(raw: unknown): MiniTvSource | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const s = raw as Record<string, unknown>;
-  if (s.v !== 1) return null;
-  if (typeof s.src !== 'string' || s.src === '') return null;
-  if (typeof s.providerId !== 'string') return null;
-  if (s.kind !== 'hls' && s.kind !== 'file' && s.kind !== 'embed') return null;
+  const title = typeof s.title === 'string' ? s.title : undefined;
 
-  const duration = typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
-    ? s.duration
-    : undefined;
+  if (s.kind === 'embed') {
+    if (typeof s.provider !== 'string' || s.provider === '') return null;
+    if (typeof s.videoId !== 'string' || s.videoId === '') return null;
+    return { kind: 'embed', provider: s.provider, videoId: s.videoId, title };
+  }
+  if (s.kind === 'hls') {
+    if (typeof s.url !== 'string' || s.url === '') return null;
+    // `live` is only set when it is true. Normalising an absent flag to `false`
+    // would make the parsed source differ from the one that was sent, for no
+    // gain — `live?: boolean` already means "not live" when absent.
+    return { kind: 'hls', url: s.url, title, ...(s.live === true ? { live: true } : {}) };
+  }
+  if (s.kind === 'file') {
+    if (typeof s.url !== 'string' || s.url === '') return null;
+    return {
+      kind: 'file',
+      url: s.url,
+      title,
+      mimeType: typeof s.mimeType === 'string' ? s.mimeType : undefined,
+    };
+  }
+  return null;
+}
 
+/** A `MiniTvPlaybackSnapshot` that survived the trip, defended field by field. */
+function parseSnapshot(raw: unknown): MiniTvPlaybackSnapshot | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const s = raw as Record<string, unknown>;
+  if (!isFiniteNumber(s.takenAt)) return null;
+
+  // `snapshotPlayback` already defends every field it reads — NaN positions,
+  // Infinity durations, absent media — so the parsed values go back through it
+  // rather than being re-clamped by a second, divergent copy of those rules.
   return {
-    v: 1,
-    providerId: s.providerId,
-    kind: s.kind,
-    src: s.src,
-    title: typeof s.title === 'string' ? s.title : undefined,
-    currentTime: clampTime(typeof s.currentTime === 'number' ? s.currentTime : 0, duration),
-    paused: s.paused !== false,
-    volume: clampVolume(typeof s.volume === 'number' ? s.volume : 1),
-    muted: s.muted === true,
-    playbackRate: clampRate(typeof s.playbackRate === 'number' ? s.playbackRate : 1),
-    qualityLevel: typeof s.qualityLevel === 'number' ? s.qualityLevel : undefined,
-    subtitleLang: typeof s.subtitleLang === 'string' ? s.subtitleLang : null,
-    duration,
-    timeIsKnown: s.timeIsKnown === true,
-    capturedAt: typeof s.capturedAt === 'number' ? s.capturedAt : 0,
+    ...snapshotPlayback(
+      {
+        currentTime: isFiniteNumber(s.currentTime) ? s.currentTime : 0,
+        paused: s.paused !== false,
+        volume: isFiniteNumber(s.volume) ? s.volume : 1,
+        muted: s.muted === true,
+        playbackRate: isFiniteNumber(s.playbackRate) ? s.playbackRate : 1,
+        // Deliberately NOT filtered to finite numbers: `Infinity` is the
+        // platform's own way of saying live, and `snapshotPlayback` is the
+        // thing that knows that. Screening it out here — as an earlier draft
+        // did — threw the signal away before the one function that reads it,
+        // and a live stream arrived at the other window looking seekable.
+        duration: typeof s.duration === 'number' ? s.duration : undefined,
+      },
+      {
+        preferredLevel: isFiniteNumber(s.preferredLevel) ? s.preferredLevel : null,
+        preferredSubtitle: isFiniteNumber(s.preferredSubtitle) ? s.preferredSubtitle : null,
+        live: s.live === true,
+        now: () => s.takenAt as number,
+      },
+    ),
   };
+}
+
+/**
+ * Validate a handoff that crossed the IPC boundary.
+ *
+ * Returns `null` for anything unreadable, and the caller starts the video from
+ * the top — a worse outcome than resuming, and a far better one than a player
+ * wedged on `NaN`.
+ */
+export function parseHandoff(raw: unknown): PipHandoff | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const h = raw as Record<string, unknown>;
+  if (h.v !== 1) return null;
+
+  const source = parseSource(h.source);
+  if (source === null) return null;
+  const snapshot = parseSnapshot(h.snapshot);
+  if (snapshot === null) return null;
+
+  return { v: 1, source, snapshot, timeIsKnown: h.timeIsKnown === true };
 }
 
 // ── Fidelity: what the user is told before they click ────────────────────────
 
-/** How faithfully a handoff for this provider can be expected to go. */
+/** How faithfully a handoff can be expected to go. */
 export type HandoffFidelity =
-  /** Same frame, same settings. `hls`, `file`, and any embed with a time API. */
+  /** Same frame, same settings. */
   | 'exact'
-  /** The video restarts from the beginning. No provider time API exists. */
+  /** The video restarts from the beginning: no provider time API exists. */
   | 'restarts';
 
 /**
@@ -238,11 +218,12 @@ export type HandoffFidelity =
  * Rendered next to the button, not after it. A video that silently jumps back
  * to zero is a bug report; a video that said it would is a known limitation.
  */
-export function handoffFidelity(provider: HandoffProvider): HandoffFidelity {
-  if (provider.kind === 'hls' || provider.kind === 'file') return 'exact';
-  // An embed is only exact if the provider table says it speaks a protocol we
-  // have a bridge for. Not if it merely *has* a `timeApi` string.
-  return provider.timeApi != null && hasTimeBridge(provider.timeApi) ? 'exact' : 'restarts';
+export function handoffFidelity(
+  source: MiniTvSource,
+  provider?: EmbedProvider | null,
+): HandoffFidelity {
+  if (source.kind !== 'embed') return 'exact';
+  return resolveTimeBridge(source, provider) === null ? 'restarts' : 'exact';
 }
 
 // ── The playhead mirror ──────────────────────────────────────────────────────
@@ -254,7 +235,7 @@ export interface PlayheadSample {
   readonly duration?: number;
   readonly paused?: boolean;
   readonly muted?: boolean;
-  /** 0–1. Providers report 0–100; bridges normalise before they get here. */
+  /** 0–1. Providers differ; bridges normalise before this. */
   readonly volume?: number;
   readonly playbackRate?: number;
   /** `performance.now()` when the sample was observed. */
@@ -264,19 +245,24 @@ export interface PlayheadSample {
 /**
  * The most recent playhead an embed reported, projected forward to now.
  *
- * Samples arrive on the provider's own schedule — ~251 ms for YouTube, measured
- * — so the newest one is up to that stale by the time the user clicks. While
- * the video is playing, wall-clock time has moved the real playhead on, so the
- * elapsed time since the sample is added back, scaled by the playback rate.
- * Without this the handoff lands up to a quarter of a second behind, every time,
- * in the same direction.
+ * Samples arrive on the provider's schedule — ~251 ms for YouTube, measured —
+ * so the newest one is up to that stale when the user clicks. While the video
+ * is playing, wall-clock time has moved the real playhead on, so the elapsed
+ * time since the sample is added back, scaled by the rate. Without this the
+ * handoff lands up to a quarter of a second behind, every time, in the same
+ * direction.
+ *
+ * Note that `MiniTvPlaybackSnapshot` deliberately does *not* compensate for the
+ * handoff gap itself — its doc says that is the handoff's business, because
+ * only the handoff knows whether the stream kept playing. This is that
+ * compensation, in the one place that does know.
  */
 export class PlayheadMirror {
   #sample: PlayheadSample | null = null;
 
-  /** Record a sample. Out-of-order samples are dropped. */
+  /** Record a sample. Out-of-order and nonsense samples are dropped. */
   accept(sample: PlayheadSample): void {
-    if (!Number.isFinite(sample.currentTime) || sample.currentTime < 0) return;
+    if (!isFiniteNumber(sample.currentTime) || sample.currentTime < 0) return;
     if (this.#sample !== null && sample.at < this.#sample.at) return;
     this.#sample = sample;
   }
@@ -290,20 +276,17 @@ export class PlayheadMirror {
     return this.#sample !== null;
   }
 
-  /**
-   * The playhead as of `now`, extrapolated across the gap since the last sample.
-   */
+  /** The playhead as of `now`, extrapolated across the gap since the last sample. */
   projected(now: number): number {
     const s = this.#sample;
     if (s === null) return 0;
     if (s.paused === true) return s.currentTime;
-    const rate = clampRate(s.playbackRate ?? 1);
+    const rate = isFiniteNumber(s.playbackRate) && s.playbackRate > 0 ? s.playbackRate : 1;
     const elapsed = Math.max(0, now - s.at) / 1000;
-    // Never extrapolate further than one sample interval's worth of slack. If
-    // samples stopped arriving, the video probably stopped too, and inventing
-    // ten seconds of progress is worse than being a little behind.
-    const projected = s.currentTime + Math.min(elapsed, 1) * rate;
-    return clampTime(projected, s.duration);
+    // Never extrapolate more than one second. If samples stopped arriving the
+    // video probably stopped too, and inventing ten seconds of progress is
+    // worse than being slightly behind.
+    return s.currentTime + Math.min(elapsed, 1) * rate;
   }
 
   reset(): void {
@@ -311,200 +294,46 @@ export class PlayheadMirror {
   }
 }
 
-// ── Capturing from an element we own ─────────────────────────────────────────
-
-/** The parts of `HTMLMediaElement` a snapshot reads. Keeps tests out of the DOM. */
-export interface MediaLike {
-  readonly currentTime: number;
-  readonly paused: boolean;
-  readonly volume: number;
-  readonly muted: boolean;
-  readonly playbackRate: number;
-  readonly duration: number;
-}
-
-/** The parts of hls.js a snapshot reads. */
-export interface HlsLike {
-  readonly currentLevel: number;
-}
-
-/** A text track, as far as a snapshot cares. */
-export interface TextTrackLike {
-  readonly language: string;
-  readonly mode: string;
-}
-
 /**
- * The selected subtitle language, or `null` if subtitles are off.
+ * Build a snapshot for an `embed`, from whatever its bridge managed to observe.
  *
- * `showing` rather than `!== 'disabled'`: a track in `hidden` mode is one the
- * player is parsing for cues it is not drawing, and restoring it as visible
- * would turn subtitles on for a user who had them off.
+ * Goes through `snapshotPlayback` rather than constructing the object directly,
+ * so an embed snapshot is defended by exactly the same rules as one read off a
+ * real element — including `duration: Infinity` meaning live.
  */
-export function selectedSubtitleLang(
-  tracks: readonly TextTrackLike[] | undefined,
-): string | null {
-  if (tracks === undefined) return null;
-  const showing = Array.from(tracks).find((t) => t.mode === 'showing');
-  return showing !== undefined && showing.language !== '' ? showing.language : null;
-}
-
-/** Everything `captureSnapshot` needs that is not the media element. */
-export interface CaptureContext {
-  readonly provider: HandoffProvider;
-  readonly src: string;
-  readonly title?: string;
-  /** Present for `hls` and `file`. */
-  readonly media?: MediaLike;
-  /** Present for `hls`. */
-  readonly hls?: HlsLike;
-  readonly textTracks?: readonly TextTrackLike[];
-  /** Present for `embed`, when a bridge has been reporting. */
-  readonly mirror?: PlayheadMirror;
-  /** Injected for determinism. */
-  readonly now?: number;
-  readonly performanceNow?: number;
-}
-
-/**
- * Build the snapshot that crosses to the other window.
- *
- * Both cases end in the same object, which is the point: the receiving window
- * does not need to know whether the time it is being given came off a `<video>`
- * or out of a provider's `postMessage` stream, only whether it means anything
- * ({@link PlaybackSnapshot.timeIsKnown}).
- */
-export function captureSnapshot(context: CaptureContext): PlaybackSnapshot {
-  const { provider, media, hls, mirror } = context;
-  const now = context.now ?? Date.now();
-  const perfNow = context.performanceNow ?? now;
-
-  const base = {
-    v: 1 as const,
-    providerId: provider.id,
-    kind: provider.kind,
-    src: context.src,
-    title: context.title,
-    capturedAt: now,
-  };
-
-  if (media !== undefined) {
-    const duration = Number.isFinite(media.duration) && media.duration > 0
-      ? media.duration
-      : undefined;
-    return {
-      ...base,
-      currentTime: clampTime(media.currentTime, duration),
-      paused: media.paused,
-      volume: clampVolume(media.volume),
-      muted: media.muted,
-      playbackRate: clampRate(media.playbackRate),
-      qualityLevel: hls === undefined ? undefined : hls.currentLevel,
-      subtitleLang: selectedSubtitleLang(context.textTracks),
-      duration,
-      timeIsKnown: true,
-    };
-  }
-
-  // An embed. The mirror is the only source of truth, and it may have nothing.
+export function snapshotFromMirror(
+  mirror: PlayheadMirror | null | undefined,
+  options: { performanceNow?: number; now?: number } = {},
+): { snapshot: MiniTvPlaybackSnapshot; timeIsKnown: boolean } {
+  const wall = options.now ?? Date.now();
+  const perfNow = options.performanceNow ?? wall;
   const sample = mirror?.latest ?? null;
   const known = mirror?.known === true;
-  return {
-    ...base,
-    currentTime: known ? (mirror as PlayheadMirror).projected(perfNow) : 0,
-    paused: sample?.paused ?? false,
-    volume: clampVolume(sample?.volume ?? 1),
-    muted: sample?.muted ?? false,
-    playbackRate: clampRate(sample?.playbackRate ?? 1),
-    subtitleLang: null,
-    duration: sample?.duration,
-    timeIsKnown: known,
-  };
-}
 
-// ── Applying to an element we own ────────────────────────────────────────────
+  const snapshot = snapshotPlayback(
+    known && sample !== null
+      ? {
+          currentTime: mirror.projected(perfNow),
+          paused: sample.paused ?? false,
+          volume: sample.volume ?? 1,
+          muted: sample.muted ?? false,
+          playbackRate: sample.playbackRate ?? 1,
+          duration: sample.duration,
+        }
+      : // Nothing was ever reported. `snapshotPlayback(null)` is the honest
+        // answer: position 0, paused — and `timeIsKnown: false` says why.
+        null,
+    { now: () => wall },
+  );
 
-/** The writable surface `applySnapshot` needs. */
-export interface MutableMediaLike {
-  currentTime: number;
-  volume: number;
-  muted: boolean;
-  playbackRate: number;
-  play(): Promise<void> | void;
-  pause(): void;
-}
-
-/** What `applySnapshot` actually did, so a caller can log or assert on it. */
-export interface AppliedSnapshot {
-  readonly seekedTo: number;
-  readonly resumed: boolean;
-  readonly qualityLevel?: number;
-  readonly subtitleLang: string | null;
-  /** Autoplay was refused; the player must show a tap-to-play affordance. */
-  readonly autoplayBlocked: boolean;
+  return { snapshot, timeIsKnown: known };
 }
 
 /**
- * Restore a snapshot onto a freshly built player.
- *
- * Order matters. `volume`, `muted` and `playbackRate` are set *before* `play()`,
- * so the first audible moment is already at the volume the user chose rather
- * than a frame of full-blast audio. The seek goes first of all, so no decoded
- * frame from the start of the video is ever shown.
- *
- * Autoplay is the one thing that can be refused. A webview that has had no user
- * gesture rejects `play()`, and the rejection is reported rather than swallowed
- * — a PiP window showing a frozen first frame with no play button is the
- * failure this returns a flag for.
- */
-export async function applySnapshot(
-  media: MutableMediaLike,
-  snapshot: PlaybackSnapshot,
-  options: {
-    setQualityLevel?: (level: number) => void;
-    setSubtitleLang?: (lang: string | null) => void;
-  } = {},
-): Promise<AppliedSnapshot> {
-  const seekedTo = snapshot.timeIsKnown
-    ? clampTime(snapshot.currentTime, snapshot.duration)
-    : 0;
-
-  media.volume = clampVolume(snapshot.volume);
-  media.muted = snapshot.muted;
-  media.playbackRate = clampRate(snapshot.playbackRate);
-  if (seekedTo > 0) media.currentTime = seekedTo;
-
-  if (snapshot.qualityLevel !== undefined) options.setQualityLevel?.(snapshot.qualityLevel);
-  options.setSubtitleLang?.(snapshot.subtitleLang ?? null);
-
-  let resumed = false;
-  let autoplayBlocked = false;
-  if (!snapshot.paused) {
-    try {
-      await media.play();
-      resumed = true;
-    } catch {
-      // NotAllowedError, almost always. Not an error we can fix from here.
-      autoplayBlocked = true;
-    }
-  }
-
-  return {
-    seekedTo,
-    resumed,
-    qualityLevel: snapshot.qualityLevel,
-    subtitleLang: snapshot.subtitleLang ?? null,
-    autoplayBlocked,
-  };
-}
-
-/**
- * The gap between the old player stopping and the new one showing the frame.
+ * The gap between the old player stopping and the new one showing a frame.
  *
  * Not a guess: the caller marks the two instants and this records the interval,
- * so the number in a report is the number a user experienced. An HLS source
- * re-fetches its manifest and its first segment on the far side, which is the
- * dominant term and the reason this is worth measuring rather than asserting.
+ * so a number in a report is a number a user experienced.
  */
 export function measureHandoffGap(startedAt: number, firstFrameAt: number): number {
   return Math.max(0, firstFrameAt - startedAt);
@@ -513,18 +342,26 @@ export function measureHandoffGap(startedAt: number, firstFrameAt: number): numb
 // ── Embed time bridges ───────────────────────────────────────────────────────
 
 /**
- * A relay message, as spoken between the app document and the loopback wrapper.
+ * The name of a playhead protocol.
  *
- * This protocol exists because of a measurement: YouTube validates the embed's
- * `origin` parameter against the document that frames it. That document is the
- * loopback wrapper, so the wrapper is the only party that can talk to the
- * player, and we talk to the wrapper. Verified end to end — see the module doc.
+ * These are **protocol** names, not provider names. Two providers that speak
+ * the same protocol share one bridge, and adding a provider never means editing
+ * this file.
+ */
+export type TimeApiKind = 'youtube' | 'vimeo';
+
+/**
+ * A message between the app document and the loopback wrapper's relay.
+ *
+ * This protocol exists because of a measurement, not a preference: YouTube
+ * validates the embed's `origin` against the document that frames it, and that
+ * document is the wrapper. Verified end to end — see the module doc.
  */
 export type RelayOutbound =
   | { readonly astral: 'subscribe' }
   | { readonly astral: 'cmd'; readonly func: string; readonly args?: readonly unknown[] };
 
-/** What a bridge needs from the host to do its job, with no DOM in the types. */
+/** What a bridge needs from its host, with no DOM in the types. */
 export interface BridgeHost {
   /** Post a message to the frame, with an explicit target origin. */
   post(message: unknown, targetOrigin: string): void;
@@ -540,14 +377,12 @@ export interface TimeBridge {
   /**
    * The origin messages are exchanged with.
    *
-   * For YouTube this is the *wrapper's* loopback origin, not YouTube's: we
-   * speak to the relay. It therefore carries the ephemeral port and cannot be
+   * For YouTube this is the *wrapper's* loopback origin, not YouTube's — we
+   * speak to the relay. It therefore carries an ephemeral port and can never be
    * a constant.
    */
   peerOrigin(embedUrl: string): string | null;
-  /**
-   * Start reporting samples into `onSample`. Returns a teardown.
-   */
+  /** Start reporting samples. Returns a teardown. */
   subscribe(host: BridgeHost, onSample: (sample: PlayheadSample) => void): () => void;
   /** Ask the player to seek. Best-effort; providers do not acknowledge. */
   seek(host: BridgeHost, peerOrigin: string, seconds: number): void;
@@ -565,16 +400,14 @@ export function originOf(url: string): string | null {
 /**
  * YouTube, by way of the loopback wrapper's relay.
  *
- * The handshake is `{astral:'subscribe'}` repeated until the wrapper ACKs,
- * because the wrapper's script may not have run when the first one is sent —
- * measured at 4134 ms from page start to ACK, which is mostly the YouTube
- * player booting inside it. Repeating is cheaper than guessing a delay.
+ * The subscribe is repeated until the wrapper acknowledges, because the
+ * wrapper's script may not have run when the first one is sent — measured at
+ * 4134 ms from page start to ACK, most of which is the YouTube player booting
+ * inside it. Repeating is cheaper and more honest than guessing a delay.
  */
 const youtubeBridge: TimeBridge = {
   kind: 'youtube',
-  // The wrapper's own origin, which is where the relay lives. Derived from the
-  // embed URL rather than stored, so the ephemeral port is always the live one.
-  peerOrigin: (embedUrl) => originOf(embedUrl),
+  peerOrigin: (url) => originOf(url),
   subscribe(host, onSample) {
     let subscribed = false;
     const stopMessages = host.onMessage((_origin, data) => {
@@ -584,23 +417,20 @@ const youtubeBridge: TimeBridge = {
         subscribed = true;
         return;
       }
-      if (message.astral !== 'info') return;
-      if (typeof message.currentTime !== 'number') return;
+      if (message.astral !== 'info' || !isFiniteNumber(message.currentTime)) return;
       onSample({
         currentTime: message.currentTime,
-        duration: typeof message.duration === 'number' ? message.duration : undefined,
-        // YouTube's playerState: 1 is playing, 3 is buffering. Everything else
+        duration: isFiniteNumber(message.duration) ? message.duration : undefined,
+        // YouTube's playerState: 1 playing, 3 buffering. Everything else
         // (unstarted, paused, ended, cued) is not playing.
-        paused:
-          typeof message.playerState === 'number'
-            ? message.playerState !== 1 && message.playerState !== 3
-            : undefined,
+        paused: isFiniteNumber(message.playerState)
+          ? message.playerState !== 1 && message.playerState !== 3
+          : undefined,
         muted: typeof message.muted === 'boolean' ? message.muted : undefined,
         // YouTube reports 0–100; a snapshot is 0–1.
-        volume: typeof message.volume === 'number' ? message.volume / 100 : undefined,
-        playbackRate:
-          typeof message.playbackRate === 'number' ? message.playbackRate : undefined,
-        at: message.at as number ?? 0,
+        volume: isFiniteNumber(message.volume) ? message.volume / 100 : undefined,
+        playbackRate: isFiniteNumber(message.playbackRate) ? message.playbackRate : undefined,
+        at: isFiniteNumber(message.at) ? message.at : 0,
       });
     });
     const stopHandshake = host.repeat(250, () => {
@@ -626,16 +456,18 @@ const youtubeBridge: TimeBridge = {
 /**
  * Vimeo, by way of Player.js, spoken directly to `player.vimeo.com`.
  *
- * No relay and no `origin` parameter: Vimeo does not require one, and a Vimeo
- * embed does not need the loopback wrapper either — the wrapper exists for
- * YouTube's `Referer` requirement alone. So the app document talks to the
- * player iframe itself.
+ * No relay and no `origin` parameter: Vimeo requires neither, and a Vimeo embed
+ * does not need the loopback wrapper either — the wrapper exists for YouTube's
+ * `Referer` requirement alone.
  */
 const vimeoBridge: TimeBridge = {
   kind: 'vimeo',
-  peerOrigin: (embedUrl) => originOf(embedUrl),
+  peerOrigin: (url) => originOf(url),
   subscribe(host, onSample) {
     let ready = false;
+    const listen = () => {
+      host.post({ method: 'addEventListener', value: 'timeupdate' }, '*');
+    };
     const stopMessages = host.onMessage((_origin, raw) => {
       let data = raw;
       if (typeof data === 'string') {
@@ -650,30 +482,28 @@ const vimeoBridge: TimeBridge = {
 
       if (message.event === 'ready' && !ready) {
         ready = true;
-        host.post({ method: 'addEventListener', value: 'timeupdate' }, '*');
-        host.post({ method: 'addEventListener', value: 'play' }, '*');
-        host.post({ method: 'addEventListener', value: 'pause' }, '*');
+        listen();
         return;
       }
       if (message.event !== 'timeupdate') return;
       const payload = message.data;
       if (typeof payload !== 'object' || payload === null) return;
       const info = payload as Record<string, unknown>;
-      if (typeof info.seconds !== 'number') return;
+      if (!isFiniteNumber(info.seconds)) return;
       onSample({
         currentTime: info.seconds,
-        duration: typeof info.duration === 'number' ? info.duration : undefined,
+        duration: isFiniteNumber(info.duration) ? info.duration : undefined,
         at: 0,
       });
     });
-    // Vimeo emits `ready` once; if we attached late we would never see it, so
-    // nudge it with a `ping`-equivalent until a timeupdate arrives.
+    // Vimeo emits `ready` once. Attaching late would miss it forever, so the
+    // subscription is re-sent until a timeupdate proves it took.
     const stopHandshake = host.repeat(300, () => {
       if (ready) {
         stopHandshake();
         return;
       }
-      host.post({ method: 'addEventListener', value: 'timeupdate' }, '*');
+      listen();
     });
     return () => {
       stopHandshake();
@@ -686,32 +516,58 @@ const vimeoBridge: TimeBridge = {
 };
 
 /**
- * Capability name → implementation.
+ * Protocol name → implementation. The only list in this file.
  *
- * Deliberately keyed on the protocol, not the provider. Two providers that both
- * speak Player.js share `vimeo`, and a new provider is added by giving it a
- * `timeApi` in the Rust table — never by editing this map.
+ * It is a map from a protocol to the code that speaks it, which has to exist
+ * somewhere. It is deliberately *not* a list of providers: see
+ * {@link resolveTimeBridge} for how a provider reaches it.
  */
 const TIME_BRIDGES: Readonly<Record<TimeApiKind, TimeBridge>> = {
   youtube: youtubeBridge,
   vimeo: vimeoBridge,
 };
 
-/** Is there an implementation for this declared capability? */
+/** Is there an implementation for this protocol name? */
 export function hasTimeBridge(kind: string): kind is TimeApiKind {
   return Object.prototype.hasOwnProperty.call(TIME_BRIDGES, kind);
 }
 
 /**
- * The bridge for a provider, or `null` if it has no readable playhead.
+ * A provider declaring a playhead protocol, if Rust's table says so.
  *
- * Driven entirely by `provider.timeApi`. A provider the Rust table says nothing
- * about gets `null`, which {@link handoffFidelity} turns into an honest
- * "restarts from the beginning" before the user commits.
+ * `EmbedProvider` does not carry this field *yet*. It is read here as an
+ * optional extra so that the day Rust adds `"time_api": "youtube"` to the
+ * provider table, this starts working with no change on either side — and so
+ * that a provider Rust says nothing about degrades honestly rather than being
+ * looked up in a second hardcoded list.
  */
-export function resolveTimeBridge(provider: HandoffProvider): TimeBridge | null {
-  if (provider.kind !== 'embed') return null;
-  const kind = provider.timeApi;
-  if (kind == null || !hasTimeBridge(kind)) return null;
-  return TIME_BRIDGES[kind];
+type ProviderWithTimeApi = EmbedProvider & { readonly timeApi?: string | null };
+
+/**
+ * The bridge for an embed source, or `null` if its playhead cannot be read.
+ *
+ * Resolution order, and why:
+ *
+ * 1. **What Rust's provider table declares.** The right answer, and the one
+ *    this is built to prefer — which provider speaks which protocol is Rust's
+ *    fact, not a TypeScript opinion.
+ * 2. **The provider's own slug**, when the table is silent and the slug happens
+ *    to name a protocol we implement. This is the bridge between today and the
+ *    table gaining a `time_api` field; it is not a second provider list,
+ *    because the only list is {@link TIME_BRIDGES} and that is a registry of
+ *    implementations. A provider whose slug names no implemented protocol gets
+ *    `null`, which {@link handoffFidelity} turns into an honest "restarts from
+ *    the beginning" *before* the user commits.
+ */
+export function resolveTimeBridge(
+  source: MiniTvSource,
+  provider?: EmbedProvider | null,
+): TimeBridge | null {
+  if (source.kind !== 'embed') return null;
+  const declared = (provider as ProviderWithTimeApi | null | undefined)?.timeApi;
+  if (typeof declared === 'string') {
+    return hasTimeBridge(declared) ? TIME_BRIDGES[declared] : null;
+  }
+  const slug = provider?.slug ?? source.provider;
+  return hasTimeBridge(slug) ? TIME_BRIDGES[slug] : null;
 }

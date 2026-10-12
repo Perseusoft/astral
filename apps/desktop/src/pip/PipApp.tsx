@@ -1,76 +1,83 @@
 /**
  * The Picture-in-Picture window's contents.
  *
- * A borderless always-on-top window has no system chrome, which means
- * everything the user needs in order to move it, resize it and — above all —
- * close it has to be drawn here. A floating window that cannot be dismissed is
- * not a feature, so the close button is always present and reachable: visible
- * on hover, and permanently visible whenever the pointer is anywhere in the
- * window or the window has focus.
+ * A borderless always-on-top window has no system chrome, so everything needed
+ * to move it, and above all to *close* it, is drawn here. A floating window
+ * that cannot be dismissed is not a feature, so the close button is always
+ * rendered — revealed on hover or focus, and permanently visible whenever there
+ * is nothing playing, which is exactly when it matters most.
  *
- * The window's own JavaScript decides nothing about audio. It asks
- * ({@link PlaybackGate}), and until Rust answers, `canPlay` is false and the
- * player stays silent.
+ * This window decides nothing about audio. It asks ({@link PlaybackGate}), and
+ * until Rust answers, the player is torn down.
+ *
+ * ## Why `api.teardown()` is the gate's teardown
+ *
+ * `MiniTvPlayerApi.teardown()` is awaitable, idempotent, destroys the hls.js
+ * instance and resolves once every resource is gone. That is precisely the
+ * handshake the single-audio-owner invariant needs, so it is used directly
+ * rather than wrapped in a second one of our own — two teardown protocols for
+ * one teardown is how the losing surface ends up reporting silence it has not
+ * achieved.
  */
 
 import { Show, createSignal, onCleanup, onMount } from 'solid-js';
 import {
-  parseSnapshot,
-  isSnapshotFresh,
+  MiniTvPlayer,
+  initialStateFromSnapshot,
+  type MiniTvPlayerApi,
+} from '../components/video';
+import {
+  isHandoffFresh,
   measureHandoffGap,
-  type PlaybackSnapshot,
+  parseHandoff,
+  type PipHandoff,
 } from '../lib/playback-handoff';
 import { PlaybackGate } from './playback-surface';
-import { MiniTvSlot } from './mini-tv-slot';
 import {
   closePipWindow,
   putHandoff,
-  setPipAspect,
   takeHandoff,
   tauriPlaybackTransport,
 } from './transport';
 
-/** How the window is doing, for the one line of status it can show. */
+/** What the window is doing, for the one line of status it can show. */
 type Status =
   | { kind: 'loading' }
-  | { kind: 'ready'; snapshot: PlaybackSnapshot }
-  /** Nothing to play: opened without a snapshot, or with a stale one. */
+  | { kind: 'ready'; handoff: PipHandoff }
+  /** Nothing to play: opened without a handoff, or with a stale one. */
   | { kind: 'empty'; reason: string };
 
 export default function PipApp() {
   const [status, setStatus] = createSignal<Status>({ kind: 'loading' });
   const [canPlay, setCanPlay] = createSignal(false);
   const [pointerInside, setPointerInside] = createSignal(false);
-  /** The measured handoff gap, in ms, shown only in a dev build. */
   const [gapMs, setGapMs] = createSignal<number | null>(null);
 
+  let api: MiniTvPlayerApi | null = null;
   let gate: PlaybackGate | null = null;
-  /** The player's live playhead, kept so closing can hand it back. */
-  let lastKnown: PlaybackSnapshot | null = null;
+  const startedAt = performance.now();
 
   onMount(() => {
-    const startedAt = performance.now();
-
     gate = new PlaybackGate('pip', tauriPlaybackTransport('pip'), {
-      teardown: () => {
-        // The gate has already set `canPlay` false; mirroring it into the
-        // signal is what actually stops the player, because that is the prop
-        // the player reads.
+      // The player's own teardown, awaited. Rust transfers ownership on the
+      // confirmation that follows this resolving, so the audio really has
+      // stopped before the other window is allowed to start.
+      teardown: async () => {
         setCanPlay(false);
+        await api?.teardown();
       },
     });
 
     void (async () => {
       // Pull, do not wait to be pushed: an event emitted when this window was
       // created arrives before this window can listen for it.
-      const raw = await takeHandoff().catch(() => null);
-      const snapshot = parseSnapshot(raw);
+      const handoff = parseHandoff(await takeHandoff().catch(() => null));
 
-      if (snapshot === null) {
+      if (handoff === null) {
         setStatus({ kind: 'empty', reason: 'Nothing was handed to this window to play.' });
         return;
       }
-      if (!isSnapshotFresh(snapshot)) {
+      if (!isHandoffFresh(handoff)) {
         setStatus({
           kind: 'empty',
           reason: 'The video this window was opened for is no longer current.',
@@ -78,21 +85,11 @@ export default function PipApp() {
         return;
       }
 
-      lastKnown = snapshot;
-      setStatus({ kind: 'ready', snapshot });
+      setStatus({ kind: 'ready', handoff });
 
       // Only now ask for the audio. Asking before there is anything to play
       // would silence the main window for nothing.
-      const granted = await (gate as PlaybackGate).request();
-      setCanPlay(granted);
-      if (granted) {
-        // The number a user actually experienced, start to first playable
-        // frame, rather than an estimate. Reported through the log so it shows
-        // up in `astral.log` alongside the window opening.
-        const gap = measureHandoffGap(startedAt, performance.now());
-        setGapMs(gap);
-        console.info(`[pip] handoff gap ${Math.round(gap)}ms (kind=${snapshot.kind})`);
-      }
+      setCanPlay(await (gate as PlaybackGate).request());
     })();
   });
 
@@ -104,17 +101,21 @@ export default function PipApp() {
   /**
    * Put the video back in the main window.
    *
-   * The snapshot is left behind *before* the window closes, so the main window
-   * resumes where the user left off rather than where they started. Ownership
-   * returns to the main window through Rust's `Destroyed` hook regardless of
-   * whether this succeeds.
+   * `api.snapshot()` is synchronous by contract, so the position, rate and
+   * level it returns are one coherent instant rather than three reads the user
+   * could have seeked between. It is left behind *before* the window closes, so
+   * the main window resumes where the user actually was. Ownership returns to
+   * the main window through Rust's `Destroyed` hook either way.
    */
   const popBackIn = async () => {
-    const current = lastKnown;
-    if (current !== null) {
-      await putHandoff({ ...current, capturedAt: Date.now() }).catch(() => {
-        // A failed handoff means the main window restarts the video. Worth
-        // nothing more than a log line: the window still has to close.
+    const current = status();
+    if (current.kind === 'ready' && api !== null) {
+      await putHandoff({
+        ...current.handoff,
+        snapshot: api.snapshot(),
+      }).catch(() => {
+        // A failed handoff means the main window restarts the video. Worth a
+        // log line and nothing more — the window still has to close.
         console.warn('[pip] could not hand the playhead back; the video will restart');
       });
     }
@@ -133,13 +134,13 @@ export default function PipApp() {
       {/*
         The whole top strip is the drag handle. A borderless window has no title
         bar, and `data-tauri-drag-region` is the only thing that makes it
-        movable — it needs `core:window:allow-start-dragging` in
+        movable — which needs `core:window:allow-start-dragging` in
         capabilities/pip.json, without which the window cannot be moved at all.
       */}
       <div class="pip-bar" data-tauri-drag-region>
         <span class="pip-title" data-tauri-drag-region>
-          <Show when={status().kind === 'ready'} fallback="Astral">
-            {(status() as { snapshot: PlaybackSnapshot }).snapshot?.title ?? 'Astral'}
+          <Show when={status()} keyed>
+            {(s) => (s.kind === 'ready' ? (s.handoff.source.title ?? 'Astral') : 'Astral')}
           </Show>
         </span>
         <div class="pip-actions">
@@ -150,7 +151,6 @@ export default function PipApp() {
             aria-label="Return to the Astral window"
             onClick={() => void popBackIn()}
           >
-            {/* An arrow back into a frame. */}
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
               <path
                 d="M2 3.5h12v9H2zM9.5 8H5.5m0 0 2-2m-2 2 2 2"
@@ -188,7 +188,8 @@ export default function PipApp() {
 
       <div class="pip-stage">
         <Show
-          when={status().kind === 'ready'}
+          when={status().kind === 'ready' ? (status() as { handoff: PipHandoff }).handoff : null}
+          keyed
           fallback={
             <div class="pip-message">
               <Show
@@ -200,24 +201,43 @@ export default function PipApp() {
             </div>
           }
         >
-          {(() => {
-            const snapshot = (status() as { snapshot: PlaybackSnapshot }).snapshot;
-            return (
-              <MiniTvSlot
-                src={snapshot.src}
-                kind={snapshot.kind}
-                title={snapshot.title}
-                snapshot={snapshot}
-                canPlay={canPlay()}
-                onAspectRatio={(ratio) => void setPipAspect(ratio).catch(() => {})}
-                onEnded={() => void gate?.stop()}
-              />
-            );
-          })()}
+          {(handoff) => (
+            <MiniTvPlayer
+              source={handoff.source}
+              // `startAt` reaches hls.js as its `startPosition`, so the first
+              // fragment fetched is the one at the resume point: no visible
+              // restart and no wasted fetch. A handoff whose playhead was never
+              // readable carries `timeIsKnown: false`, and the UI said so
+              // before the user clicked, so it starts at zero.
+              initial={
+                handoff.timeIsKnown
+                  ? initialStateFromSnapshot(handoff.snapshot)
+                  : { ...initialStateFromSnapshot(handoff.snapshot), startAt: undefined }
+              }
+              // The small-window chrome: seek bar, play, mute, and the menus
+              // collapsed behind one settings button.
+              presentation="compact"
+              // This window IS the pop-out. Offering the OS's own
+              // Picture-in-Picture here would be a second answer to a question
+              // the user has already answered.
+              nativePip={false}
+              onReady={(handle) => {
+                api = handle;
+                const gap = measureHandoffGap(startedAt, performance.now());
+                setGapMs(gap);
+                // The number a user actually experienced, not an estimate.
+                console.info(
+                  `[pip] handoff gap ${Math.round(gap)}ms (kind=${handoff.source.kind}, ` +
+                    `resumed=${handoff.timeIsKnown})`,
+                );
+              }}
+              onEnded={() => void gate?.stop()}
+            />
+          )}
         </Show>
       </div>
 
-      <Show when={import.meta.env.DEV && gapMs() !== null}>
+      <Show when={import.meta.env.DEV && gapMs() !== null && canPlay()}>
         <div class="pip-gap" title="Measured handoff gap">
           {Math.round(gapMs() as number)}ms
         </div>
