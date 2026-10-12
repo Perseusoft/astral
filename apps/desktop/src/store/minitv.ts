@@ -405,12 +405,23 @@ export { adoption as minitvAdoption };
 /**
  * Report where playback has got to.
  *
- * Called by `MiniTvPlayer` through `onPlaybackState`, and by the PiP window
- * while it owns playback. Throttling is the caller's job — see the prop's doc.
+ * Called at the points this window already has a reason to read the player —
+ * before a pop-out, before a release — through `MiniTvPlayerApi.snapshot()`,
+ * which is synchronous by the player's contract. There is deliberately **no
+ * push and no timer**: an earlier draft of this file documented an
+ * `onPlaybackState` prop the player does not have, and
+ * `minitv-structure.test.ts` asserts `setInterval` appears nowhere, because a
+ * ticker here would mean a store write a second for a number nobody reads.
  *
  * Stored for one purpose: Rust can hand this window playback with no payload,
  * because the PiP window was closed abruptly or crashed, and this is then the
  * only answer to "from where?". It is not used for anything the user can see.
+ *
+ * The cost of being pull-only is worth stating plainly: if the PiP window dies
+ * without a word, the best this window can resume from is the last snapshot it
+ * happened to take, which is the moment playback left — not where the PiP
+ * window had got to. That is a worse resume than a push would have given and
+ * still far better than silence.
  */
 export function rememberMiniTvPlayback(snapshot: MiniTvPlaybackSnapshot): void {
   lastPlayback = snapshot;
