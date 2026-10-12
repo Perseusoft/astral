@@ -165,6 +165,7 @@ fn main() {
             commands::update::update_check,
             commands::update::update_install,
             embed::video_embed_base,
+            embed::video_embed_providers,
             agent_send_text,
             agent_send_design_delta,
             agent_get_models,

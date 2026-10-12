@@ -1,4 +1,4 @@
-//! A loopback HTTP origin, for the sole purpose of giving a YouTube embed a
+//! A loopback HTTP origin, for the sole purpose of giving a video embed a
 //! `Referer` header.
 //!
 //! ## Why this module exists
@@ -29,8 +29,8 @@
 //!
 //! So the embed needs a parent document that is itself on an http(s) origin.
 //! This module is that origin: a listener on `127.0.0.1` that serves exactly one
-//! document, a page whose only content is the YouTube iframe. YouTube then sees
-//! `Referer: http://127.0.0.1:<port>/` and plays.
+//! kind of document, a page whose only content is a provider's player iframe.
+//! YouTube then sees `Referer: http://127.0.0.1:<port>/` and plays.
 //!
 //! ## Why loopback rather than a page on our own website
 //!
@@ -41,19 +41,49 @@
 //! carrying the video id on our access log every time a user presses play. The
 //! loopback origin ships inside the binary and depends on nothing.
 //!
+//! ## One origin, nine providers
+//!
+//! The route is `GET /embed/<provider>/<token>/<id…>[/t<seconds>]`. Which
+//! providers exist, how each one's id is spelled, what URL plays it and which
+//! permissions its iframe needs all come from [`prism::video::PROVIDERS`] —
+//! the same table that fills `uadp:media_item.embed_url`, so a provider cannot
+//! be playable in the Mini TV and invisible to the protocol, or the reverse.
+//! A slug that is not in that table has no row, and without a row there is no
+//! URL to build: the slug never reaches a path, a query string or the page.
+//!
+//! The loopback origin turns out to be what makes the rest of the table
+//! possible rather than a YouTube-only workaround. Measured on 2026-10-12:
+//! Twitch converts its required `parent=` parameter into a `frame-ancestors`
+//! CSP header on the player document, and for `parent=127.0.0.1` it emits
+//! `frame-ancestors http://127.0.0.1:* https://127.0.0.1:*` — **http included,
+//! port wildcarded**, which is exactly the shape an ephemeral loopback port
+//! needs. A live channel and a VOD both played from this wrapper.
+//! `parent=localhost` from a `127.0.0.1` page is refused by that same header,
+//! which is how we know the mechanism is a header and not a guess.
+//!
 //! ## Exposure
 //!
-//! The listener binds `127.0.0.1` only, on an ephemeral port, and answers 404 to
-//! everything except `GET /embed/youtube/<token>/<videoId>` where `<token>` is 16
-//! random bytes minted at startup and `<videoId>` is exactly eleven characters of
-//! `[A-Za-z0-9_-]`. The `Host` header must be the loopback authority we bound, so
-//! a page that resolves its own hostname to 127.0.0.1 cannot reach it. It holds
-//! no state and reads nothing from disk, so the worst a caller who guesses the
-//! token can do is render a YouTube player.
+//! The listener binds `127.0.0.1` only, on an ephemeral port, and answers 404
+//! to everything except that one route, where `<token>` is 16 random bytes
+//! minted at startup and compared in constant time, and `<id…>` has passed the
+//! provider's own grammar in `prism::video` before anything is rendered. The
+//! `Host` header must be the loopback authority we bound, so a page that
+//! resolves its own hostname to 127.0.0.1 cannot reach it. It holds no state
+//! and reads nothing from disk, so the worst a caller who guesses the token can
+//! do is render a player for a video they already knew the id of.
+//!
+//! Validation is not the only guard on the way into the page. An eleven-
+//! character YouTube id could be interpolated into an attribute raw and be
+//! safe; `soundcloud/<owner>/<slug>` and `odysee/<claim name>/<id>` carry
+//! richer alphabets, and a grammar that is right today is a grammar someone
+//! will widen tomorrow. So the player URL is HTML-escaped into the attribute
+//! as well — both, because they answer different questions, and the test
+//! `a_hostile_id_cannot_escape_the_attribute` holds the line on each.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use prism::video::{self, PlayerParams, ProviderInfo, VideoRef};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -61,19 +91,50 @@ use tokio::net::{TcpListener, TcpStream};
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
 /// How long a single connection may take to send its request head.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
-const ROUTE_PREFIX: &str = "/embed/youtube/";
+/// Everything this server serves lives under here.
+const ROUTE_ROOT: &str = "/embed/";
+/// The literal the frontend replaces with a provider slug. A placeholder
+/// rather than a second command: the token belongs between the slug and the
+/// id, and a base URL the caller can only append to could not express that.
+const PROVIDER_PLACEHOLDER: &str = "{provider}";
+/// Longest `t<seconds>` suffix accepted — 999999 s is eleven days, longer than
+/// any video, and a bound means the parse cannot be handed a huge number.
+const MAX_START_DIGITS: usize = 6;
 
-/// The base URL the frontend appends `/<videoId>` to, resolved once per run.
+/// The base URL the frontend fills in and appends an id to, resolved once per run.
 static BASE: tokio::sync::OnceCell<Result<String, String>> = tokio::sync::OnceCell::const_new();
 
 /// Return the embed base URL, starting the loopback listener on first use.
 ///
+/// The shape is `http://127.0.0.1:<port>/embed/{provider}/<token>`: replace
+/// `{provider}` with a slug from [`video_embed_providers`], then append `/` and the
+/// id, whose parts are joined by `/` in the order `id_parts` names them. Send
+/// the parts raw — the route matches before any percent-decoding, so an
+/// escaped `%2F` is a 404 rather than a separator.
+///
 /// The `Err` case is what the player panel turns into a sentence: there is no
 /// configuration the user could change to make an absent listener work, so the
-/// UI offers to open the video on YouTube instead.
+/// UI offers to open the video at the provider instead.
 #[tauri::command]
 pub async fn video_embed_base() -> Result<String, String> {
     BASE.get_or_init(|| async { start().await }).await.clone()
+}
+
+/// Every provider the Mini TV can play, as data.
+///
+/// The frontend reads its list from here rather than keeping one of its own:
+/// a second list is a list that disagrees, and the disagreement shows up as a
+/// 404 from a route the UI was sure existed. Each row carries the display
+/// name, the sizing (exactly one of `aspect_ratio` and `fixed_height_px`),
+/// whether it can carry a live stream, the iframe `allow` the player needs,
+/// the playhead API it speaks if it speaks one, and the names and patterns of
+/// its id parts.
+///
+/// Synchronous and allocation-cheap: it reads a static table, so it does not
+/// start the listener and cannot fail.
+#[tauri::command]
+pub fn video_embed_providers() -> Vec<ProviderInfo> {
+    video::provider_table()
 }
 
 async fn start() -> Result<String, String> {
@@ -86,11 +147,15 @@ async fn start() -> Result<String, String> {
         .map_err(|e| format!("could not read the video player's port: {e}"))?
         .port();
 
-    let base = format!("http://127.0.0.1:{port}{ROUTE_PREFIX}{token}");
-    tracing::info!(port, "video embed origin listening");
+    let base = base_url(port, &token);
+    tracing::info!(port, providers = video::PROVIDERS.len(), "video embed origin listening");
 
     tauri::async_runtime::spawn(serve(listener, token, port));
     Ok(base)
+}
+
+fn base_url(port: u16, token: &str) -> String {
+    format!("http://127.0.0.1:{port}{ROUTE_ROOT}{PROVIDER_PLACEHOLDER}/{token}")
 }
 
 async fn serve(listener: TcpListener, token: String, port: u16) {
@@ -129,12 +194,16 @@ async fn handle(
     };
 
     let response = match route(&head, token, port) {
-        Route::Wrapper(video_id) => {
+        Route::Wrapper { reference, start_s } => {
             // The one line that says the player actually got its page. Without
             // it, "the video does not play" and "the video never asked" look
             // identical in a user's log.
-            tracing::info!(%video_id, "video embed wrapper served");
-            wrapper_response(&video_id)
+            tracing::info!(
+                provider = reference.provider().slug,
+                id = %reference.id(),
+                "video embed wrapper served"
+            );
+            wrapper_response(&reference, port, start_s)
         }
         Route::NotFound => {
             tracing::debug!("video embed request refused");
@@ -168,13 +237,18 @@ async fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
-    /// `GET /embed/youtube/<token>/<videoId>` with a valid token and id.
-    Wrapper(String),
+    /// `GET /embed/<provider>/<token>/<id…>` with a valid token, a known
+    /// provider and an id that passed that provider's grammar.
+    Wrapper {
+        reference: VideoRef,
+        start_s: Option<u32>,
+    },
     NotFound,
 }
 
 /// Decide what a request head is allowed to get. Pure, so it can be tested
-/// without a socket.
+/// without a socket — which is why every rule below has a test instead of a
+/// manual trial.
 fn route(head: &str, token: &str, port: u16) -> Route {
     let mut lines = head.split("\r\n");
     let Some(request_line) = lines.next() else {
@@ -202,29 +276,49 @@ fn route(head: &str, token: &str, port: u16) -> Route {
         return Route::NotFound;
     }
 
-    // No query string, no path beyond the two segments: the frontend sends
+    // No query string, no segment the route did not ask for: the frontend sends
     // neither, so anything else is not us.
-    let Some(rest) = target.strip_prefix(ROUTE_PREFIX) else {
+    let Some(rest) = target.strip_prefix(ROUTE_ROOT) else {
         return Route::NotFound;
     };
-    let Some((presented_token, video_id)) = rest.split_once('/') else {
+    let mut segments = rest.split('/');
+    let (Some(slug), Some(presented_token)) = (segments.next(), segments.next()) else {
         return Route::NotFound;
     };
-    if !constant_time_eq(presented_token, token) || !is_youtube_id(video_id) {
+    if !constant_time_eq(presented_token, token) {
         return Route::NotFound;
     }
-    Route::Wrapper(video_id.to_string())
+    // The slug is looked up, never interpolated: an unknown one stops here.
+    let Some(provider) = video::provider(slug) else {
+        return Route::NotFound;
+    };
+
+    let tail: Vec<&str> = segments.collect();
+    // The id's parts come first, in the count the provider declares; a single
+    // extra segment may say where to start, and it is spelled `t<seconds>` so
+    // it can never be mistaken for a part of an id.
+    let (id_parts, start_s) = match tail.len().checked_sub(provider.id_segments()) {
+        Some(0) => (tail.as_slice(), None),
+        Some(1) => match parse_start(tail[tail.len() - 1]) {
+            Some(seconds) => (&tail[..tail.len() - 1], Some(seconds)),
+            None => return Route::NotFound,
+        },
+        _ => return Route::NotFound,
+    };
+
+    match VideoRef::new(slug, id_parts) {
+        Some(reference) => Route::Wrapper { reference, start_s },
+        None => Route::NotFound,
+    }
 }
 
-/// A YouTube video id: exactly eleven characters of the URL-safe alphabet.
-///
-/// This is the only sanitising the wrapper HTML gets, and it is why the id can
-/// be interpolated into the page without escaping.
-fn is_youtube_id(candidate: &str) -> bool {
-    candidate.len() == 11
-        && candidate
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+/// `t<seconds>`, the only thing allowed after an id.
+fn parse_start(segment: &str) -> Option<u32> {
+    let digits = segment.strip_prefix('t')?;
+    if digits.is_empty() || digits.len() > MAX_START_DIGITS || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// Compare in time independent of where the first differing byte is. The
@@ -247,30 +341,231 @@ fn mint_token() -> Result<String, String> {
     }))
 }
 
-/// The one document this server serves.
+/// Escape for a double-quoted attribute value.
+///
+/// The second half of the id guard. A validated id cannot contain any of
+/// these bytes today; the escaping is what keeps that true when a grammar is
+/// widened, and it costs one pass over a short string.
+fn escape_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Origins the relay will speak to on the app side.
+///
+/// Two, because Tauri's own origin differs by platform: `tauri://localhost` on
+/// macOS, iOS and Linux, `http://tauri.localhost` on Windows and Android —
+/// the same split the `Referer` problem at the top of this module comes from.
+/// Both are listed rather than resolved at runtime so the relay script stays a
+/// compile-time constant and so does its CSP hash. If a platform ever
+/// introduces a third, the handoff degrades to "starts over"; playback does
+/// not change, because playback never goes through the relay.
+const APP_ORIGINS: &str = "tauri://localhost http://tauri.localhost";
+
+/// The relay between the app's webview and the player, for providers whose
+/// playhead API is only reachable from the embedding document.
+///
+/// ## Why a relay at all
+///
+/// YouTube validates the `origin` parameter against the document that frames
+/// the player — this wrapper — not against whoever is asking. Measured with a
+/// negative control: wrapper on `:54018` with a matching `origin`, handshake
+/// completed and `currentTime` advanced across 57 samples with `seekTo(42)`
+/// landing; the same page on `:54607` telling the player `origin=…:1` received
+/// **zero** inbound messages. There is no degraded mode. So the app cannot
+/// talk to the player directly, and something inside this document has to
+/// carry the conversation. That is what Picture-in-Picture needs: handing a
+/// playing video to a second window means asking the first where it is.
+///
+/// Measured end to end through two hops: subscribe ACK at 4134 ms, player
+/// ready at 4385 ms, and a `seekTo` that landed **14 ms** after the command
+/// crossed both hops.
+///
+/// ## Why it cannot be a confused deputy
+///
+/// This document is reachable by anything running in the app's webview, and a
+/// relay that forwards whatever it is handed between two origins is a hole
+/// with a postMessage API. So:
+///
+/// * Both hops are origin-checked. A message from the player is read only when
+///   it came from the player's own window *and* its origin is the provider's;
+///   a message from the app is read only when its origin is one of
+///   [`APP_ORIGINS`], and replies go to that exact origin, never `*`.
+/// * The vocabulary is closed. Two message kinds in (`subscribe`, `cmd`),
+///   three out (`subscribed`, `ready`, `info`), eight commands, and six info
+///   keys. Anything else is dropped where it arrives.
+/// * Nothing from a message reaches a property name or a function name. The
+///   command forwarded is the entry *found in* the allowlist, not the string
+///   that was sent; the info keys copied are the allowlist's, not the player's;
+///   arguments must be numbers or booleans, at most two. There is no `eval`,
+///   no `[d.something]` indexing, and no path from here to the app.
+///
+/// The script is free of interpolation on purpose — the id and the origins it
+/// needs are read from `data-` attributes — so its text is a constant and
+/// [`relay_script_hash`] is a constant too. That is what lets the CSP name a
+/// hash instead of opening the document with `'unsafe-inline'`, which would
+/// trade a permanent hole for a convenience.
+const RELAY_SCRIPT: &str = "(function(){\
+var cfg=document.getElementById('astral-relay');\
+var frame=document.getElementById('astral-player');\
+if(!cfg||!frame)return;\
+var PLAYER=cfg.getAttribute('data-player-origin');\
+var APPS=(cfg.getAttribute('data-app-origins')||'').split(' ');\
+var FUNCS=['playVideo','pauseVideo','stopVideo','seekTo','mute','unMute','setVolume','setPlaybackRate'];\
+var KEYS=['currentTime','duration','playerState','volume','muted','playbackRate'];\
+var appOrigin=null,ready=false,poll=null;\
+function toPlayer(m){try{frame.contentWindow.postMessage(JSON.stringify(m),PLAYER);}catch(e){}}\
+function toApp(m){if(appOrigin){try{parent.postMessage(m,appOrigin);}catch(e){}}}\
+function fromPlayer(raw){\
+var d=raw;\
+if(typeof d==='string'){try{d=JSON.parse(d);}catch(e){return;}}\
+if(!d||typeof d!=='object')return;\
+if(d.event==='onReady'||d.event==='initialDelivery'){\
+if(!ready){ready=true;if(poll){clearInterval(poll);poll=null;}toApp({astral:'ready'});}\
+return;}\
+if(d.event!=='infoDelivery'||!d.info||typeof d.info!=='object')return;\
+var out={astral:'info'},n=0,i,k,v;\
+for(i=0;i<KEYS.length;i++){k=KEYS[i];v=d.info[k];\
+if(typeof v==='number'||typeof v==='boolean'){out[k]=v;n++;}}\
+if(n)toApp(out);}\
+function fromApp(origin,d){\
+if(APPS.indexOf(origin)<0)return;\
+if(!d||typeof d!=='object')return;\
+if(d.astral==='subscribe'){\
+appOrigin=origin;toApp({astral:'subscribed'});\
+if(ready){toApp({astral:'ready'});return;}\
+if(poll)return;\
+var n=0;poll=setInterval(function(){\
+if(ready||++n>40){clearInterval(poll);poll=null;return;}\
+toPlayer({event:'listening',id:1,channel:'widget'});},250);\
+return;}\
+if(d.astral!=='cmd')return;\
+var at=FUNCS.indexOf(d.func);\
+if(at<0)return;\
+var args=Array.isArray(d.args)?d.args:[];\
+if(args.length>2)return;\
+for(var j=0;j<args.length;j++){var t=typeof args[j];if(t!=='number'&&t!=='boolean')return;}\
+toPlayer({event:'command',func:FUNCS[at],args:args,id:1,channel:'widget'});}\
+addEventListener('message',function(e){\
+if(e.source===frame.contentWindow){if(e.origin===PLAYER)fromPlayer(e.data);return;}\
+if(e.source===parent)fromApp(e.origin,e.data);});\
+})();";
+
+/// `sha256-<base64>` over [`RELAY_SCRIPT`], computed once.
+///
+/// The CSP and the body are then the same bytes by construction, which
+/// `the_relay_scripts_csp_hash_is_the_hash_of_the_script_it_ships` holds: edit
+/// the script and the header follows, with no chance of shipping a hash that
+/// silently blocks the relay.
+fn relay_script_hash() -> &'static str {
+    use base64::Engine;
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| {
+        let digest = ring::digest::digest(&ring::digest::SHA256, RELAY_SCRIPT.as_bytes());
+        format!(
+            "sha256-{}",
+            base64::engine::general_purpose::STANDARD.encode(digest.as_ref())
+        )
+    })
+}
+
+/// Whether this provider's playhead API needs the wrapper to relay for it.
+///
+/// YouTube's does, because its `origin` check names this document. Vimeo's
+/// Player.js does not: it answers whoever frames it, and the Picture-in-Picture
+/// work measured it directly, with no wrapper and no `origin` parameter
+/// (`setCurrentTime` landing in 1638 ms against YouTube's 14 ms, and volume
+/// reported 0–1 where YouTube reports 0–100). So a Vimeo relay would be a
+/// second protocol nobody has measured, and this returns false for it until
+/// somebody does.
+fn needs_relay(provider: &prism::video::Provider) -> bool {
+    provider.time_api == Some(prism::video::TimeApi::YouTubeIframe)
+}
+
+/// The document this server serves, for one provider and one id.
 ///
 /// `referrerpolicy="origin"` rather than the default, so the header YouTube
 /// needs does not depend on WebKit's default policy staying what it is today.
 /// From an http document, `ReferrerPolicy::Origin` always yields the origin —
 /// there is no downgrade case that could suppress it.
-fn wrapper_html(video_id: &str) -> String {
+///
+/// The player URL is built by `prism::video`, with the three things only this
+/// module knows: that the frame should autoplay, the exact origin the wrapper
+/// is served from, and that the embedding host is `127.0.0.1`. The origin goes
+/// in because YouTube's IFrame API — which a Picture-in-Picture handoff needs,
+/// since reading the playhead of a cross-origin frame is only possible through
+/// the provider's own `postMessage` channel — validates it. Measured: with
+/// `enablejsapi=1` and this origin, the API answers `onReady` and
+/// `infoDelivery` from an ephemeral port; with a *mismatched* origin it answers
+/// nothing at all while the video still plays. That is a different question
+/// from the `Referer` one above, where `origin=` changed nothing.
+fn wrapper_html(reference: &VideoRef, port: u16, start_s: Option<u32>) -> String {
+    let provider = reference.provider();
+    let origin = format!("http://127.0.0.1:{port}");
+    let src = reference.player_url(&PlayerParams {
+        autoplay: true,
+        start_s,
+        origin: Some(&origin),
+        parent_host: Some("127.0.0.1"),
+        js_api: true,
+    });
+    // The relay's two configuration values ride on an element rather than
+    // inside the script, so the script text — and therefore its CSP hash —
+    // never depends on which video is playing.
+    let relay = if needs_relay(provider) {
+        format!(
+            "<div id=\"astral-relay\" hidden data-player-origin=\"{origin}\" \
+             data-app-origins=\"{apps}\"></div>\n\
+             <script>{RELAY_SCRIPT}</script>\n",
+            origin = escape_attr(&reference.frame_origin()),
+            apps = escape_attr(APP_ORIGINS)
+        )
+    } else {
+        String::new()
+    };
     format!(
         "<!doctype html>\n\
          <html lang=\"en\"><head><meta charset=\"utf-8\"><title>Astral video</title>\n\
          <style>html,body{{margin:0;height:100%;background:#000;overflow:hidden}}\
          iframe{{display:block;width:100%;height:100%;border:0}}</style>\n\
          </head><body>\n\
-         <iframe src=\"https://www.youtube-nocookie.com/embed/{video_id}\
-         ?autoplay=1&amp;rel=0&amp;modestbranding=1&amp;playsinline=1\"\n\
+         <iframe id=\"astral-player\" src=\"{src}\"\n\
          referrerpolicy=\"origin\"\n\
-         allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\"\n\
+         allow=\"{allow}\"\n\
          allowfullscreen></iframe>\n\
-         </body></html>\n"
+         {relay}</body></html>\n",
+        src = escape_attr(&src),
+        allow = escape_attr(provider.allow)
     )
 }
 
-fn wrapper_response(video_id: &str) -> String {
-    let body = wrapper_html(video_id);
+fn wrapper_response(reference: &VideoRef, port: u16, start_s: Option<u32>) -> String {
+    let body = wrapper_html(reference, port, start_s);
+    // `frame-src` is this provider's origin and nothing else — for a PeerTube
+    // instance, that instance. A wrapper that could frame anything would make
+    // the id grammar the only thing standing between a guessed token and an
+    // arbitrary page.
+    let frame_src = reference.frame_origin();
+    // `script-src` names the hash of the one script we ship and nothing else,
+    // so the relay runs and an injected `<script>` still cannot. A provider
+    // with no relay gets no `script-src` at all: `default-src 'none'` already
+    // forbids script, and a document that needs none should not say it may
+    // have one.
+    let script_src = if needs_relay(reference.provider()) {
+        format!(" script-src '{}';", relay_script_hash())
+    } else {
+        String::new()
+    };
     format!(
         "HTTP/1.1 200 OK\r\n\
          Content-Type: text/html; charset=utf-8\r\n\
@@ -278,7 +573,7 @@ fn wrapper_response(video_id: &str) -> String {
          Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
          Referrer-Policy: origin\r\n\
-         Content-Security-Policy: default-src 'none'; frame-src https://www.youtube-nocookie.com; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\r\n\
+         Content-Security-Policy: default-src 'none'; frame-src {frame_src}; style-src 'unsafe-inline';{script_src} form-action 'none'; base-uri 'none'\r\n\
          Connection: close\r\n\
          \r\n\
          {body}",
@@ -311,12 +606,42 @@ mod tests {
         route(&head("GET", target, "127.0.0.1:38211"), TOKEN, PORT)
     }
 
+    fn wrapper(slug: &str, parts: &[&str]) -> Route {
+        Route::Wrapper {
+            reference: VideoRef::new(slug, parts).expect("a valid reference"),
+            start_s: None,
+        }
+    }
+
+    /// One id per provider that the provider's own site really serves — real
+    /// ids, so `serve_for_a_browser` can be opened and watched rather than
+    /// only parsed. Odysee's is a claim whose name holds commas, which is the
+    /// id in the table that most needs escaping on the way into the page.
+    fn sample(slug: &str) -> Vec<&'static str> {
+        match slug {
+            "youtube" => vec![ID],
+            "vimeo" => vec!["22439234"],
+            "dailymotion" => vec!["x8r4af3"],
+            "twitch" => vec!["gamesdonequick"],
+            "twitch_vod" => vec!["2898057450"],
+            "soundcloud" => vec!["forss", "flickermood"],
+            "odysee" => vec![
+                "gaussian-splats,-dlss,-outliner,-and",
+                "f0d516c5f0ac4c3d744cdcf17b79cd522209eeb6",
+            ],
+            "archive" => vec!["BigBuckBunny_124"],
+            "peertube" => vec!["framatube.org", "kkGMgK9ZtnKfYAgnEtQxbv"],
+            other => panic!("no sample id for {other}"),
+        }
+    }
+
+    fn target(slug: &str, parts: &[&str]) -> String {
+        format!("/embed/{slug}/{TOKEN}/{}", parts.join("/"))
+    }
+
     #[test]
     fn serves_the_wrapper_for_a_valid_token_and_id() {
-        assert_eq!(
-            get(&format!("/embed/youtube/{TOKEN}/{ID}")),
-            Route::Wrapper(ID.to_string())
-        );
+        assert_eq!(get(&format!("/embed/youtube/{TOKEN}/{ID}")), wrapper("youtube", &[ID]));
     }
 
     #[test]
@@ -409,7 +734,7 @@ mod tests {
 
     #[test]
     fn the_wrapper_frames_youtube_and_asks_for_an_origin_referrer() {
-        let html = wrapper_html(ID);
+        let html = wrapper_html(&VideoRef::new("youtube", &[ID]).unwrap(), PORT, None);
         assert!(html.contains(&format!(
             "https://www.youtube-nocookie.com/embed/{ID}?autoplay=1&amp;rel=0"
         )));
@@ -421,8 +746,9 @@ mod tests {
 
     #[test]
     fn the_wrapper_response_declares_its_length_and_locks_itself_down() {
-        let response = wrapper_response(ID);
-        let body = wrapper_html(ID);
+        let reference = VideoRef::new("youtube", &[ID]).unwrap();
+        let response = wrapper_response(&reference, PORT, None);
+        let body = wrapper_html(&reference, PORT, None);
         assert!(response.contains(&format!("Content-Length: {}", body.len())));
         assert!(response.contains("frame-src https://www.youtube-nocookie.com"));
         assert!(response.contains("default-src 'none'"));
@@ -438,34 +764,570 @@ mod tests {
         assert_ne!(a, b);
     }
 
+    // ── The provider registry ───────────────────────────────────────────────
+
+    #[test]
+    fn every_provider_in_the_table_has_a_route() {
+        for p in video::PROVIDERS {
+            let parts = sample(p.slug);
+            assert_eq!(
+                get(&target(p.slug, &parts)),
+                wrapper(p.slug, &parts),
+                "{} has no working route",
+                p.slug
+            );
+        }
+    }
+
+    /// One negative per provider, in each position of its id.
+    ///
+    /// The strings below are the ones *no* grammar in the table may accept:
+    /// empty, quoted, pathed, or longer than any id. A string that one
+    /// provider rejects and another legitimately accepts (`x`, `tracks`) is
+    /// not a negative — it is covered by that provider's own grammar test in
+    /// `prism::video`. Nothing here holds a space, because a space cannot
+    /// reach a grammar at all: see
+    /// `a_space_ends_the_request_target_before_any_id_sees_it`.
+    #[test]
+    fn every_provider_refuses_an_id_that_is_not_its_own() {
+        let overlong = "a".repeat(300);
+        for p in video::PROVIDERS {
+            for bad in ["", "\"", "'", "<x>", "a?b", "a&b", "a#b", "../../etc/passwd", &overlong] {
+                for position in 0..p.id_segments() {
+                    let mut parts = sample(p.slug);
+                    parts[position] = bad;
+                    assert_eq!(
+                        get(&target(p.slug, &parts)),
+                        Route::NotFound,
+                        "{} served {bad:?} as {}",
+                        p.slug,
+                        p.id_parts[position]
+                    );
+                }
+            }
+            // An id with the wrong number of segments is not this provider's.
+            let mut too_many = sample(p.slug);
+            too_many.push("extra");
+            assert_eq!(get(&target(p.slug, &too_many)), Route::NotFound, "{}", p.slug);
+            assert_eq!(
+                get(&target(p.slug, &sample(p.slug)[..p.id_segments() - 1])),
+                Route::NotFound,
+                "{}",
+                p.slug
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_provider_gets_nothing_and_is_never_echoed() {
+        for slug in [
+            "youtub",
+            "YouTube",
+            "..",
+            "../youtube",
+            "youtube.com",
+            "%2e%2e",
+            "evil",
+            "",
+        ] {
+            let target = format!("/embed/{slug}/{TOKEN}/{ID}");
+            assert_eq!(get(&target), Route::NotFound, "slug {slug:?} should be a 404");
+        }
+        // 404 is a constant: there is nowhere for a slug to be reflected.
+        assert!(!not_found_response().contains("evil"));
+        assert!(not_found_response().contains("Content-Length: 0"));
+    }
+
+    /// The test this module exists to keep passing: nothing a caller can put
+    /// in an id can leave the `src` attribute.
+    #[test]
+    fn a_hostile_id_cannot_escape_the_attribute() {
+        let hostile = [
+            "\" onload=\"alert(1)",
+            "\"><script>alert(1)</script>",
+            "' onerror='alert(1)",
+            "javascript:alert(1)",
+            "https://evil.test/player",
+            "//evil.test/player",
+            "x&autoplay=0&list=evil",
+            "<img src=x>",
+        ];
+        for p in video::PROVIDERS {
+            for bad in hostile {
+                // First line: the route never builds a page for it at all.
+                for position in 0..p.id_segments() {
+                    let mut parts = sample(p.slug);
+                    parts[position] = bad;
+                    assert_eq!(
+                        get(&target(p.slug, &parts)),
+                        Route::NotFound,
+                        "{} served {bad:?}",
+                        p.slug
+                    );
+                }
+            }
+            // Second line: even if a grammar were widened to let one through,
+            // the attribute still closes where we closed it. Rendered with a
+            // legitimate id, the page has exactly one `src="…"` and one
+            // `allow="…"`, and no quote inside either.
+            let html = wrapper_html(
+                &VideoRef::new(p.slug, &sample(p.slug)).unwrap(),
+                PORT,
+                Some(90),
+            );
+            assert_eq!(html.matches("<iframe").count(), 1, "{}", p.slug);
+            assert_eq!(html.matches("src=\"").count(), 1, "{}", p.slug);
+            assert_eq!(html.matches("allow=\"").count(), 1, "{}", p.slug);
+            assert!(!html.contains("javascript:"), "{}", p.slug);
+            // The only script on the page is the relay, byte for byte, and
+            // only where a relay is wanted: nothing a caller sent can reach
+            // the inside of a `<script>`.
+            let scripts = html.matches("<script").count();
+            assert_eq!(scripts, usize::from(needs_relay(p)), "{}", p.slug);
+            if scripts == 1 {
+                assert_eq!(
+                    html.split("<script>").nth(1).and_then(|s| s.split("</script>").next()),
+                    Some(RELAY_SCRIPT),
+                    "{}",
+                    p.slug
+                );
+            }
+            let src = html
+                .split("src=\"")
+                .nth(1)
+                .and_then(|s| s.split('"').next())
+                .expect("a src");
+            assert!(src.starts_with("https://"), "{}: {src}", p.slug);
+            assert!(!src.contains('<'), "{}", p.slug);
+            // A raw `&` in an attribute is not an injection, but it is not
+            // HTML either: every one of them is escaped.
+            for (i, _) in src.match_indices('&') {
+                assert!(
+                    src[i..].starts_with("&amp;") || src[i..].starts_with("&#"),
+                    "{}: unescaped & in {src}",
+                    p.slug
+                );
+            }
+        }
+    }
+
+    /// A space never reaches an id, because the request target is the second
+    /// space-delimited token of the request line: everything from the first
+    /// space on is the HTTP version as far as this parser is concerned. So an
+    /// id with a space in it is a *shorter* id, which then faces the same
+    /// grammar as any other.
+    #[test]
+    fn a_space_ends_the_request_target_before_any_id_sees_it() {
+        // Truncated to ten characters, which is not a YouTube id.
+        assert_eq!(get(&format!("/embed/youtube/{TOKEN}/aqz-KE-bpK Q")), Route::NotFound);
+        // Truncated to exactly a valid id: served, and what it serves is that
+        // id — nothing after the space can be smuggled anywhere.
+        assert_eq!(
+            get(&format!("/embed/youtube/{TOKEN}/{ID} \"><script>")),
+            wrapper("youtube", &[ID])
+        );
+    }
+
+    /// Escaping is the half of the guard that does not depend on a grammar
+    /// being right, so it is tested on its own.
+    #[test]
+    fn the_attribute_escaper_handles_what_a_grammar_might_let_through() {
+        assert_eq!(escape_attr("a&b"), "a&amp;b");
+        assert_eq!(escape_attr("\" onload=x"), "&quot; onload=x");
+        assert_eq!(escape_attr("'"), "&#39;");
+        assert_eq!(escape_attr("<b>"), "&lt;b&gt;");
+        assert_eq!(escape_attr("https://x/y?a=1&b=2"), "https://x/y?a=1&amp;b=2");
+    }
+
+    // ── The Picture-in-Picture relay ────────────────────────────────────────
+
+    /// The hash in the header is the hash of the bytes in the body. Computed
+    /// here from the shipped script with an independent call, so a hand-edited
+    /// header or a script edited without rebuilding the hash fails loudly
+    /// instead of silently blocking the relay.
+    #[test]
+    fn the_relay_scripts_csp_hash_is_the_hash_of_the_script_it_ships() {
+        use base64::Engine;
+        let digest = ring::digest::digest(&ring::digest::SHA256, RELAY_SCRIPT.as_bytes());
+        let expected = format!(
+            "sha256-{}",
+            base64::engine::general_purpose::STANDARD.encode(digest.as_ref())
+        );
+        assert_eq!(relay_script_hash(), expected);
+
+        let response = wrapper_response(&VideoRef::new("youtube", &[ID]).unwrap(), PORT, None);
+        assert!(response.contains(&format!("script-src '{expected}';")));
+        // The script in the body is exactly what was hashed.
+        let body = response.split("\r\n\r\n").nth(1).expect("a body");
+        assert!(body.contains(&format!("<script>{RELAY_SCRIPT}</script>")));
+        // And `unsafe-inline` never appears for script: that was the ask this
+        // hash exists to refuse.
+        let csp = response
+            .lines()
+            .find(|l| l.starts_with("Content-Security-Policy:"))
+            .expect("a CSP");
+        assert!(!csp.contains("script-src 'unsafe-inline'"), "{csp}");
+        assert!(csp.contains("default-src 'none'"));
+    }
+
+    #[test]
+    fn the_relay_ships_only_for_the_provider_whose_api_needs_it() {
+        assert!(needs_relay(video::provider("youtube").unwrap()));
+        for p in video::PROVIDERS {
+            let response = wrapper_response(
+                &VideoRef::new(p.slug, &sample(p.slug)).unwrap(),
+                PORT,
+                None,
+            );
+            let has_script = response.contains("<script>");
+            assert_eq!(has_script, needs_relay(p), "{}", p.slug);
+            // A document with no script does not claim it may have one.
+            assert_eq!(response.contains("script-src"), has_script, "{}", p.slug);
+        }
+        // Vimeo speaks Player.js to whoever frames it, so it needs no relay
+        // from us — and nobody has measured a Vimeo relay, so we do not ship
+        // one on a guess.
+        assert!(!needs_relay(video::provider("vimeo").unwrap()));
+        assert_eq!(
+            video::provider("vimeo").unwrap().time_api.map(prism::video::TimeApi::as_str),
+            Some("vimeo-player-js")
+        );
+    }
+
+    /// The relay's vocabulary is closed, and the script says so in its own
+    /// text: the allowlists are literals, the origins are checked, and there
+    /// is no construct that could turn a message into code or into a property
+    /// name. Read as text because that is what the browser will run.
+    #[test]
+    fn the_relay_forwards_a_closed_vocabulary_and_nothing_else() {
+        // Exactly the commands the handoff needs.
+        for func in [
+            "playVideo",
+            "pauseVideo",
+            "stopVideo",
+            "seekTo",
+            "mute",
+            "unMute",
+            "setVolume",
+            "setPlaybackRate",
+        ] {
+            assert!(RELAY_SCRIPT.contains(&format!("'{func}'")), "{func} missing");
+        }
+        // The forwarded name is the allowlist entry, never the caller's string.
+        assert!(RELAY_SCRIPT.contains("FUNCS.indexOf(d.func)"));
+        assert!(RELAY_SCRIPT.contains("func:FUNCS[at]"));
+        assert!(!RELAY_SCRIPT.contains("func:d.func"));
+        // Both hops are origin-checked, and nothing is ever broadcast.
+        assert!(RELAY_SCRIPT.contains("APPS.indexOf(origin)<0"));
+        assert!(RELAY_SCRIPT.contains("e.origin===PLAYER"));
+        assert!(RELAY_SCRIPT.contains("postMessage(m,appOrigin)"));
+        assert!(!RELAY_SCRIPT.contains("'*'"), "a relay must not broadcast");
+        // Arguments are numbers or booleans, at most two.
+        assert!(RELAY_SCRIPT.contains("args.length>2"));
+        assert!(RELAY_SCRIPT.contains("t!=='number'&&t!=='boolean'"));
+        // No way from a message to code or to a dynamic property.
+        for forbidden in ["eval", "Function(", "innerHTML", "document.write", "import("] {
+            assert!(!RELAY_SCRIPT.contains(forbidden), "{forbidden} in the relay");
+        }
+        // The script is a constant: no id, port or origin is interpolated in,
+        // which is what keeps its hash a constant.
+        assert!(!RELAY_SCRIPT.contains("127.0.0.1"));
+        assert!(!RELAY_SCRIPT.contains(ID));
+    }
+
+    #[test]
+    fn the_relay_learns_both_origins_from_the_page_not_from_a_message() {
+        let html = wrapper_html(&VideoRef::new("youtube", &[ID]).unwrap(), PORT, None);
+        assert!(html.contains("id=\"astral-relay\""));
+        assert!(html.contains("data-player-origin=\"https://www.youtube-nocookie.com\""));
+        // Both platform spellings of the app's own origin, and nothing else.
+        assert!(html.contains("data-app-origins=\"tauri://localhost http://tauri.localhost\""));
+        assert!(html.contains("id=\"astral-player\""), "the relay finds the frame by id");
+        assert_eq!(APP_ORIGINS.split(' ').count(), 2);
+        for origin in APP_ORIGINS.split(' ') {
+            assert!(
+                origin == "tauri://localhost" || origin == "http://tauri.localhost",
+                "{origin} is not an Astral origin"
+            );
+        }
+    }
+
+    #[test]
+    fn the_csp_names_the_frame_origin_of_the_provider_that_was_asked_for() {
+        for (slug, parts, origin) in [
+            ("youtube", vec![ID], "https://www.youtube-nocookie.com"),
+            ("vimeo", vec!["22439234"], "https://player.vimeo.com"),
+            ("dailymotion", vec!["x8r4af3"], "https://geo.dailymotion.com"),
+            ("twitch", vec!["gamesdonequick"], "https://player.twitch.tv"),
+            ("soundcloud", vec!["forss", "flickermood"], "https://w.soundcloud.com"),
+            ("archive", vec!["BigBuckBunny_124"], "https://archive.org"),
+            ("odysee", sample("odysee"), "https://odysee.com"),
+            (
+                "peertube",
+                vec!["framatube.org", "kkGMgK9ZtnKfYAgnEtQxbv"],
+                "https://framatube.org",
+            ),
+        ] {
+            let response = wrapper_response(&VideoRef::new(slug, &parts).unwrap(), PORT, None);
+            assert!(
+                response.contains(&format!("frame-src {origin};")),
+                "{slug} should frame only {origin}"
+            );
+            // One origin, never a wildcard.
+            assert!(!response.contains("frame-src https:;"), "{slug}");
+            assert!(!response.contains('*'), "{slug}");
+        }
+    }
+
+    #[test]
+    fn a_start_time_is_the_only_thing_allowed_after_an_id() {
+        assert_eq!(
+            get(&format!("/embed/youtube/{TOKEN}/{ID}/t90")),
+            Route::Wrapper {
+                reference: VideoRef::new("youtube", &[ID]).unwrap(),
+                start_s: Some(90)
+            }
+        );
+        let html = wrapper_html(&VideoRef::new("youtube", &[ID]).unwrap(), PORT, Some(90));
+        assert!(html.contains("&amp;start=90"));
+        // Two-part ids take it too, after both parts.
+        assert_eq!(
+            get(&format!("/embed/peertube/{TOKEN}/framatube.org/kkGMgK9ZtnKfYAgnEtQxbv/t5")),
+            Route::Wrapper {
+                reference: VideoRef::new("peertube", &["framatube.org", "kkGMgK9ZtnKfYAgnEtQxbv"])
+                    .unwrap(),
+                start_s: Some(5)
+            }
+        );
+        for bad in ["t", "t-1", "tx", "90", "t1234567", "t9.5", "T90", "t 9"] {
+            assert_eq!(
+                get(&format!("/embed/youtube/{TOKEN}/{ID}/{bad}")),
+                Route::NotFound,
+                "{bad:?} is not a start time"
+            );
+        }
+    }
+
+    #[test]
+    fn the_youtube_wrapper_asks_for_the_js_api_with_this_exact_origin() {
+        let html = wrapper_html(&VideoRef::new("youtube", &[ID]).unwrap(), PORT, None);
+        // Measured: a mismatched `origin` leaves the API silent while the
+        // video still plays, so the value is the port we actually bound.
+        assert!(html.contains("&amp;enablejsapi=1"));
+        assert!(html.contains(&format!(
+            "&amp;origin=http%3A%2F%2F127.0.0.1%3A{PORT}"
+        )));
+        // No other provider gets the parameter: it is YouTube's.
+        let vimeo = wrapper_html(&VideoRef::new("vimeo", &["22439234"]).unwrap(), PORT, None);
+        assert!(!vimeo.contains("enablejsapi"));
+    }
+
+    #[test]
+    fn the_twitch_wrapper_names_the_loopback_host_as_its_parent() {
+        // Without `parent`, Twitch's player document carries a
+        // `frame-ancestors` that names nothing and the frame is refused.
+        for slug in ["twitch", "twitch_vod"] {
+            let html = wrapper_html(&VideoRef::new(slug, &sample(slug)).unwrap(), PORT, None);
+            assert!(html.contains("&amp;parent=127.0.0.1"), "{slug}");
+        }
+    }
+
+    // ── The contract the frontend reads ─────────────────────────────────────
+
+    #[test]
+    fn the_base_url_is_a_template_the_frontend_fills_in() {
+        let base = base_url(PORT, TOKEN);
+        assert_eq!(base, format!("http://127.0.0.1:{PORT}/embed/{{provider}}/{TOKEN}"));
+        // What the frontend builds from it reaches the route it was promised.
+        for p in video::PROVIDERS {
+            let parts = sample(p.slug);
+            let url = format!(
+                "{}/{}",
+                base.replace(PROVIDER_PLACEHOLDER, p.slug),
+                parts.join("/")
+            );
+            let path = url.strip_prefix(&format!("http://127.0.0.1:{PORT}")).unwrap();
+            assert_eq!(get(path), wrapper(p.slug, &parts), "{}", p.slug);
+        }
+    }
+
+    #[test]
+    fn the_command_returns_every_provider_with_what_the_ui_needs() {
+        let table = video_embed_providers();
+        assert_eq!(table.len(), video::PROVIDERS.len());
+        let json = serde_json::to_value(&table).expect("serializable over IPC");
+        let rows = json.as_array().unwrap();
+        for row in rows {
+            let slug = row["slug"].as_str().unwrap();
+            assert!(video::provider(slug).is_some());
+            assert!(row["name"].as_str().is_some_and(|n| !n.is_empty()), "{slug}");
+            assert!(row["live_capable"].is_boolean(), "{slug}");
+            assert!(row["audio_only"].is_boolean(), "{slug}");
+            assert!(
+                row["aspect_ratio"].is_f64() ^ row["fixed_height_px"].is_u64(),
+                "{slug}: exactly one sizing"
+            );
+            let allow = row["allow"].as_str().unwrap();
+            assert!(allow.contains("picture-in-picture"), "{slug}");
+            assert_eq!(
+                row["id_parts"].as_array().unwrap().len(),
+                row["id_patterns"].as_array().unwrap().len(),
+                "{slug}: a part with no pattern"
+            );
+        }
+        // The two rows the Mini TV treats specially, as data rather than as a
+        // string the frontend would have had to know.
+        let live: Vec<&str> = rows
+            .iter()
+            .filter(|r| r["live_capable"] == true)
+            .map(|r| r["slug"].as_str().unwrap())
+            .collect();
+        assert!(live.contains(&"twitch"), "a live channel is a Twitch channel");
+        let audio: Vec<&str> = rows
+            .iter()
+            .filter(|r| r["audio_only"] == true)
+            .map(|r| r["slug"].as_str().unwrap())
+            .collect();
+        assert_eq!(audio, vec!["soundcloud"]);
+    }
+
+    /// The patterns the frontend validates with must never refuse an id this
+    /// route would have served — that is the drift that shows up as a video
+    /// the UI declines to play for no visible reason. They may be *looser*
+    /// than the grammar: SoundCloud's reserved owners and Odysee's hex-only
+    /// claim ids cannot be said in a regex, and the server is the authority.
+    #[test]
+    fn no_id_pattern_is_stricter_than_the_grammar_behind_it() {
+        let corpus = [
+            "aqz-KE-bpKQ",
+            "22439234",
+            "x8r4af3",
+            "gamesdonequick",
+            "2898057450",
+            "forss",
+            "flickermood",
+            "tracks",
+            "293",
+            "welcome-to-odysee",
+            "f0d516c5",
+            "BigBuckBunny_124",
+            "framatube.org",
+            "kkGMgK9ZtnKfYAgnEtQxbv",
+            "9c9de5e8-0a1e-484a-b099-e80766180a6d",
+            "tilvids.com",
+            "a,b.c-d_e",
+            "x",
+            "",
+            "a b",
+            "\"",
+        ];
+        for p in video::PROVIDERS {
+            let info = ProviderInfo::from(p);
+            let patterns: Vec<regex::Regex> = info
+                .id_patterns
+                .iter()
+                .map(|p| regex::Regex::new(p).expect("a valid pattern"))
+                .collect();
+            assert_eq!(patterns.len(), p.id_segments(), "{}", p.slug);
+            for candidate in corpus {
+                for position in 0..p.id_segments() {
+                    let mut parts = sample(p.slug);
+                    parts[position] = candidate;
+                    if VideoRef::new(p.slug, &parts).is_some() {
+                        assert!(
+                            patterns[position].is_match(candidate),
+                            "{}: the route serves {candidate:?} as {} but the pattern {:?} refuses it",
+                            p.slug,
+                            p.id_parts[position],
+                            info.id_patterns[position]
+                        );
+                    }
+                }
+            }
+            // Anchored, or a pattern would pass a string with an id inside it.
+            for pattern in info.id_patterns {
+                assert!(pattern.starts_with('^') && pattern.ends_with('$'), "{}", p.slug);
+            }
+        }
+    }
+
+    /// Hold the real origin open for a real browser, on demand:
+    ///
+    ///     cargo test -p astral-desktop -- --ignored serve_for_a_browser --nocapture
+    ///
+    /// Prints one URL per provider — the exact URLs the Mini TV will frame,
+    /// from an ephemeral port like the shipped one — and keeps the listener up
+    /// for five minutes. This is how the table was checked, and it is how the
+    /// next provider should be: every row was opened in a browser from this
+    /// origin and the `<video>` inside the frame was asked for its
+    /// `currentTime`. A provider that has only ever passed a unit test is a
+    /// provider nobody has watched.
+    #[tokio::test]
+    #[ignore]
+    async fn serve_for_a_browser() {
+        let token = mint_token().expect("token");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let base = base_url(port, &token);
+        tokio::spawn(serve(listener, token, port));
+        for p in video::PROVIDERS {
+            eprintln!(
+                "{}\t{}/{}",
+                p.slug,
+                base.replace(PROVIDER_PLACEHOLDER, p.slug),
+                sample(p.slug).join("/")
+            );
+        }
+        tokio::time::sleep(Duration::from_secs(300)).await;
+    }
+
     /// End to end over a real socket: the listener serves the wrapper for the
-    /// URL `video_embed_base` hands the frontend, and 404s a guessed token.
+    /// URL `video_embed_base` hands the frontend, for every provider, and 404s
+    /// a guessed token.
     #[tokio::test]
     async fn the_listener_serves_the_base_url_it_advertises() {
         let token = mint_token().expect("token");
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
         let port = listener.local_addr().expect("addr").port();
-        let base = format!("http://127.0.0.1:{port}{ROUTE_PREFIX}{token}");
+        let base = base_url(port, &token);
         tokio::spawn(serve(listener, token, port));
 
         let client = reqwest::Client::new();
-        let ok = client.get(format!("{base}/{ID}")).send().await.expect("send");
-        assert_eq!(ok.status(), 200);
-        assert_eq!(
-            ok.headers()
-                .get("content-security-policy")
-                .and_then(|v| v.to_str().ok())
-                .map(|v| v.contains("frame-src https://www.youtube-nocookie.com")),
-            Some(true)
-        );
-        assert!(ok.text().await.expect("body").contains(ID));
+        for p in video::PROVIDERS {
+            let parts = sample(p.slug);
+            let url = format!(
+                "{}/{}",
+                base.replace(PROVIDER_PLACEHOLDER, p.slug),
+                parts.join("/")
+            );
+            let ok = client.get(&url).send().await.expect("send");
+            assert_eq!(ok.status(), 200, "{}", p.slug);
+            let origin = VideoRef::new(p.slug, &parts).unwrap().frame_origin();
+            assert_eq!(
+                ok.headers()
+                    .get("content-security-policy")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|v| v.contains(&format!("frame-src {origin}"))),
+                Some(true),
+                "{}",
+                p.slug
+            );
+            let body = ok.text().await.expect("body");
+            assert!(body.contains(parts.last().unwrap()), "{}", p.slug);
+        }
 
         let guessed = format!(
-            "http://127.0.0.1:{port}{ROUTE_PREFIX}{}/{ID}",
-            "0".repeat(32)
+            "{}/{ID}",
+            base_url(port, &"0".repeat(32)).replace(PROVIDER_PLACEHOLDER, "youtube")
         );
         assert_eq!(
             client.get(guessed).send().await.expect("send").status(),
+            404
+        );
+        // An unknown provider, with the real token.
+        let unknown = format!("{}/{ID}", base.replace(PROVIDER_PLACEHOLDER, "evil"));
+        assert_eq!(
+            client.get(unknown).send().await.expect("send").status(),
             404
         );
     }

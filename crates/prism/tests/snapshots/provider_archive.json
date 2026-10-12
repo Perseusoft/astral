@@ -1,0 +1,34 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.8",
+    "from": "https://archive.org/details/BigBuckBunny_124",
+    "method": "declared",
+    "signals": [
+      "og:video.other",
+      "html:lang",
+      "url:archive"
+    ],
+    "synthesized": [
+      "$.embed_url",
+      "$.ts"
+    ],
+    "ts": 1791400000
+  },
+  "embed_url": "https://archive.org/embed/BigBuckBunny_124",
+  "ext": {},
+  "id": "https://archive.org/details/BigBuckBunny_124",
+  "label": "Big Buck Bunny",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://archive.org/details/BigBuckBunny_124",
+      "rel": "canonical"
+    }
+  ],
+  "title": "Big Buck Bunny",
+  "ts": 1791400000,
+  "type": "video",
+  "uadp_type": "uadp:media_item",
+  "uadp_version": "1.0"
+}

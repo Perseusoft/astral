@@ -1,0 +1,34 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.8",
+    "from": "https://www.twitch.tv/videos/2898057450",
+    "method": "declared",
+    "signals": [
+      "og:video.other",
+      "html:lang",
+      "url:twitch_vod"
+    ],
+    "synthesized": [
+      "$.embed_url",
+      "$.ts"
+    ],
+    "ts": 1791400000
+  },
+  "embed_url": "https://player.twitch.tv/?video=v2898057450",
+  "ext": {},
+  "id": "https://www.twitch.tv/videos/2898057450",
+  "label": "Shady Part of Me Any%",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://www.twitch.tv/videos/2898057450",
+      "rel": "canonical"
+    }
+  ],
+  "title": "Shady Part of Me Any%",
+  "ts": 1791400000,
+  "type": "video",
+  "uadp_type": "uadp:media_item",
+  "uadp_version": "1.0"
+}

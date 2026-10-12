@@ -10,7 +10,8 @@
       "og:video",
       "html:lang",
       "meta:description",
-      "link:canonical"
+      "link:canonical",
+      "url:youtube"
     ],
     "ts": 1791400000
   },

@@ -241,7 +241,35 @@ fn vimeo_without_json_ld_is_typed_from_opengraph_alone() {
     assert_eq!(m.title, "The Mountain");
     assert!(m.thumbnail_url.is_some());
     assert_eq!(m.release_ts, None);
-    assert_eq!(d.mark().synthesized(), &["$.ts"], "no release date was declared; ts is retrieval time, and says so");
+    // The page declared neither a release date nor a player URL. The date is
+    // retrieval time and says so; the player URL comes from the page's own
+    // address through `prism::video`, and says so too.
+    assert_eq!(
+        m.embed_url.as_deref(),
+        Some("https://player.vimeo.com/video/22439234"),
+        "resolved from the URL, not from the markup"
+    );
+    assert_eq!(
+        d.mark().synthesized(),
+        &["$.embed_url", "$.ts"],
+        "both fields were filled without the publisher's word, and both are flagged"
+    );
+    assert!(d.mark().signals().any(|s| s == "url:vimeo"));
+}
+
+/// The declared `embedUrl` wins: when the publisher stated where the player
+/// is, prism does not substitute its own form of the same thing.
+#[test]
+fn a_declared_embed_url_is_left_alone() {
+    let d = refract("youtube_video");
+    let Payload::MediaItem(m) = d.payload() else { panic!() };
+    assert_eq!(
+        m.embed_url.as_deref(),
+        Some("https://www.youtube.com/embed/dQw4w9WgXcQ"),
+        "the page's own words, not the nocookie form prism would have built"
+    );
+    assert!(d.mark().synthesized().is_empty());
+    assert!(d.mark().signals().any(|s| s == "url:youtube"));
 }
 
 #[test]
