@@ -95,12 +95,42 @@ describe('one conditional above the player', () => {
   });
 
   it('takes the player from its barrel, not from the component file', () => {
-    // That branch's barrel doc is explicit: "only what is exported here is
-    // promised; everything else in this directory is internal and may change
-    // without warning." Globbing `MiniTvPlayer.tsx` would be reaching past the
-    // contract into a file that is allowed to move.
-    expect(code).toMatch(/import\.meta\.glob\('\.\.\/video\/index\.ts'\)/);
-    expect(code).not.toMatch(/glob\('\.\.\/video\/MiniTvPlayer/);
+    // The barrel doc is explicit: "only what is exported here is promised;
+    // everything else in this directory is internal and may change without
+    // warning." Importing `MiniTvPlayer.tsx` would reach past the contract into
+    // a file that is allowed to move.
+    expect(code).toMatch(/import\('\.\.\/video'\)/);
+    expect(code).not.toMatch(/['"]\.\.\/video\/MiniTvPlayer['"]/);
+  });
+
+  it('loads the player through a checked import, with no cast', () => {
+    // This is the line the integration cared about most. While the player
+    // arrived through `import.meta.glob` plus `as Component<MiniTvPlayerProps>`,
+    // the window's props and the player's props were genuinely incompatible and
+    // `tsc --noEmit -p apps/desktop` still reported **zero errors** — the cast
+    // is where the divergence hid. Asserting the same two types through a
+    // static import produced `TS2719: Two different types with this name exist,
+    // but they are unrelated`.
+    //
+    // So: no glob, and no assertion on the way in. A static specifier inside a
+    // dynamic import keeps the code-splitting the glob provided while letting
+    // the compiler check the props, which it now does — a bogus prop on the
+    // player was verified to fail the build.
+    expect(code).not.toMatch(/import\.meta\.glob/);
+    expect(code).not.toMatch(/as\s+(?:MiniTvPlayerModule|Component<MiniTvPlayerProps>)/);
+    // Still lazy: the player and hls.js must stay out of the main chunk.
+    expect(code).toMatch(/lazy\(async \(\) => \{/);
+  });
+
+  it('keeps the player-missing escape reachable', () => {
+    // The escape used to hang off `<Show when={MiniTvPlayer}>`, which a static
+    // import makes permanently true — so the notice and its "open the original"
+    // button became unreachable. A dynamically imported chunk can still 404
+    // behind a stale cache and a module can still throw while evaluating, and
+    // both arrive as a thrown error rather than a falsy value, so the boundary
+    // is what can still catch them.
+    expect(code).toMatch(/<ErrorBoundary/);
+    expect(code).not.toMatch(/when=\{MiniTvPlayer\}/);
   });
 
   it('turns the player\u2019s own native-PiP button off', () => {

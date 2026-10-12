@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EmbedProvider } from './embed-providers';
 
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -56,8 +57,78 @@ describe('parseProvider', () => {
       displayName: 'YouTube',
       aspectRatio: 1.7777777,
       liveCapable: true,
+      audioOnly: false,
       allow: 'autoplay; fullscreen',
+      idParts: ['video_id'],
+      idPatterns: [],
     });
+  });
+
+  /**
+   * The row the registry actually ships, copied from `video_embed_providers`.
+   *
+   * Asserted in full because every field in it is one the player or the window
+   * reads, and three of them (`name`, `time_api`, `id_patterns`) did not exist
+   * when this parser was written — the parser was tolerant enough to survive
+   * them, which meant it silently ignored them instead.
+   */
+  it('reads the real YouTube row, including the fields added since', () => {
+    expect(
+      parseProvider(
+        {
+          slug: 'youtube',
+          name: 'YouTube',
+          aspect_ratio: 1.7777777777777777,
+          live_capable: true,
+          audio_only: false,
+          allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture',
+          time_api: 'youtube-iframe-api',
+          frame_origin: 'https://www.youtube-nocookie.com',
+          id_parts: ['video_id'],
+          id_patterns: ['^[A-Za-z0-9_-]{11}$'],
+        },
+        0,
+      ),
+    ).toEqual({
+      slug: 'youtube',
+      // `name`, not the slug. Without reading it the UI said "youtube".
+      displayName: 'YouTube',
+      aspectRatio: 1.7777777777777777,
+      liveCapable: true,
+      audioOnly: false,
+      allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture',
+      timeApi: 'youtube-iframe-api',
+      idParts: ['video_id'],
+      idPatterns: ['^[A-Za-z0-9_-]{11}$'],
+    });
+  });
+
+  /**
+   * SoundCloud has no aspect ratio at all — it is 400px tall at any width.
+   *
+   * Exactly one of `aspect_ratio` and `fixed_height_px` is present per row, so
+   * `aspectRatio` keeps its 16:9 default for a consumer that needs *a* number
+   * to lay out with, and `fixedHeightPx` is the signal that the number is a
+   * container rather than a promise about the content.
+   */
+  it('reads a fixed-height, audio-only row', () => {
+    const row = parseProvider(
+      { slug: 'soundcloud', name: 'SoundCloud', fixed_height_px: 400, audio_only: true },
+      0,
+    );
+    expect(row.fixedHeightPx).toBe(400);
+    expect(row.audioOnly).toBe(true);
+    expect(row.aspectRatio).toBe(DEFAULT_ASPECT_RATIO);
+  });
+
+  /** Multi-segment ids: Odysee is a name plus a claim id. */
+  it('keeps every id part in order', () => {
+    const row = parseProvider(
+      { slug: 'odysee', name: 'Odysee', id_parts: ['name', 'claim_id'], id_patterns: ['^@?.+$', '^[0-9a-f]+$'] },
+      0,
+    );
+    expect(row.idParts).toEqual(['name', 'claim_id']);
+    expect(row.idPatterns).toHaveLength(2);
   });
 
   /** `serde(rename_all = "camelCase")` is one attribute away. */
@@ -73,7 +144,10 @@ describe('parseProvider', () => {
       displayName: 'twitch',
       aspectRatio: DEFAULT_ASPECT_RATIO,
       liveCapable: false,
+      audioOnly: false,
       allow: undefined,
+      idParts: ['video_id'],
+      idPatterns: [],
     });
   });
 
@@ -278,10 +352,30 @@ describe('embedUrl', () => {
   });
 });
 
+/**
+ * A provider row with the boring fields filled in.
+ *
+ * The registry's rows grew `audio_only`, `id_parts` and `id_patterns`, all of
+ * which the parser always produces and none of which these tests are about.
+ * A helper keeps the interesting field on each line visible instead of buried
+ * in six defaults.
+ */
+function row(fields: Partial<EmbedProvider> & { slug: string }): EmbedProvider {
+  return {
+    displayName: fields.slug,
+    aspectRatio: 16 / 9,
+    liveCapable: false,
+    audioOnly: false,
+    idParts: ['video_id'],
+    idPatterns: [],
+    ...fields,
+  };
+}
+
 describe('findProvider', () => {
   const providers = [
-    { slug: 'youtube', displayName: 'YouTube', aspectRatio: 16 / 9, liveCapable: true },
-    { slug: 'vimeo', displayName: 'Vimeo', aspectRatio: 16 / 9, liveCapable: false },
+    row({ slug: 'youtube', displayName: 'YouTube', liveCapable: true }),
+    row({ slug: 'vimeo', displayName: 'Vimeo' }),
   ];
 
   it('finds one, or says nothing', () => {
@@ -299,7 +393,7 @@ describe('iframeAllow', () => {
    */
   it('prefers what Rust said', () => {
     expect(
-      iframeAllow({ slug: 'x', displayName: 'X', aspectRatio: 1, liveCapable: false, allow: 'autoplay' }),
+      iframeAllow(row({ slug: 'x', displayName: 'X', aspectRatio: 1, allow: 'autoplay' })),
     ).toBe('autoplay');
   });
 
@@ -310,7 +404,7 @@ describe('iframeAllow', () => {
   it('falls back to the set the YouTube wrapper already ships with', () => {
     expect(iframeAllow(null)).toBe(FALLBACK_IFRAME_ALLOW);
     expect(
-      iframeAllow({ slug: 'x', displayName: 'X', aspectRatio: 1, liveCapable: false, allow: '  ' }),
+      iframeAllow(row({ slug: 'x', displayName: 'X', aspectRatio: 1, allow: '  ' })),
     ).toBe(FALLBACK_IFRAME_ALLOW);
     expect(FALLBACK_IFRAME_ALLOW).toContain('picture-in-picture');
   });

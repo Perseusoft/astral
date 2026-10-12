@@ -75,6 +75,7 @@ export {
   findProvider,
   iframeAllow,
   isSafeVideoId,
+  PROVIDER_PLACEHOLDER,
   resetEmbedProviders,
 } from './embed-providers';
 

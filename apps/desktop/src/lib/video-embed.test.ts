@@ -3,9 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-const { isYouTubeId, resetVideoEmbedBase, videoEmbedBase, youtubeEmbedUrl } = await import(
-  './video-embed'
-);
+const { resetVideoEmbedBase, videoEmbedBase, youtubeEmbedUrl } = await import('./video-embed');
 
 /**
  * The player URL is the whole fix, so these are the two properties it has to
@@ -15,9 +13,13 @@ const { isYouTubeId, resetVideoEmbedBase, videoEmbedBase, youtubeEmbedUrl } = aw
  *    That document is `tauri://localhost`, WebKit sends no `Referer` from a
  *    non-http(s) document, and YouTube answers a referer-less embed with error
  *    153. The iframe must point at the local embed origin instead.
- *  - the eleven-character id is validated before it is interpolated, because on
- *    the Rust side that validation is the only thing standing between the id and
- *    the HTML it is written into.
+ *  - the id is path-safe before it is interpolated, because on the Rust side
+ *    validation is the only thing standing between the id and the HTML it is
+ *    written into. The *per-provider* grammar is no longer checked here: the
+ *    registry publishes `id_patterns` and a Rust test proves no pattern refuses
+ *    an id the route would serve, so a second copy in TypeScript could only
+ *    drift — and its drift was invisible, rendering as "this video cannot be
+ *    played".
  */
 
 beforeEach(() => {
@@ -25,48 +27,58 @@ beforeEach(() => {
   resetVideoEmbedBase();
 });
 
-describe('isYouTubeId', () => {
-  it('accepts exactly eleven characters of the URL-safe alphabet', () => {
-    expect(isYouTubeId('aqz-KE-bpKQ')).toBe(true);
-    expect(isYouTubeId('jNQXAC9IVRw')).toBe(true);
-    expect(isYouTubeId('___________')).toBe(true);
-  });
-
-  it('rejects everything else', () => {
-    for (const bad of [
-      '',
-      'aqz-KE-bpK', // ten
-      'aqz-KE-bpKQ1', // twelve
-      'aqz KE-bpKQ',
-      'aqz.KE-bpKQ',
-      '../../../etc',
-      'aqz-KE-bpKQ?autoplay=0',
-      'aqz-KE-bpKQ/..',
-      'aqz-KE-bpKQ\n',
-    ]) {
-      expect(isYouTubeId(bad), `${JSON.stringify(bad)} should be rejected`).toBe(false);
-    }
-  });
-});
-
 describe('youtubeEmbedUrl', () => {
-  const base = 'http://127.0.0.1:51234/embed/youtube/0123456789abcdef0123456789abcdef';
+  /**
+   * The shape `video_embed_base` actually returns.
+   *
+   * A *template*, not a prefix: the single-use token sits between the provider
+   * slug and the id, so there is no string you can append an id to and get the
+   * route. This is the regression that matters most in this file — the previous
+   * implementation did `` `${base}/${videoId}` ``, which against this value
+   * produces `…/embed/{provider}/<token>/<id>` with a literal `{provider}` in
+   * it, 404s on an origin nobody is watching, and shows the user a blank frame.
+   */
+  const template = 'http://127.0.0.1:51234/embed/{provider}/0123456789abcdef0123456789abcdef';
 
-  it('hangs the id off the local embed origin', () => {
-    expect(youtubeEmbedUrl(base, 'aqz-KE-bpKQ')).toBe(`${base}/aqz-KE-bpKQ`);
+  it('substitutes the provider slug rather than appending to it', () => {
+    expect(youtubeEmbedUrl(template, 'aqz-KE-bpKQ')).toBe(
+      'http://127.0.0.1:51234/embed/youtube/0123456789abcdef0123456789abcdef/aqz-KE-bpKQ',
+    );
+  });
+
+  it('leaves no placeholder behind', () => {
+    const url = youtubeEmbedUrl(template, 'aqz-KE-bpKQ');
+    expect(url).not.toContain('{provider}');
+    expect(url).not.toContain('{');
   });
 
   it('never produces a URL on a youtube host', () => {
-    const url = youtubeEmbedUrl(base, 'aqz-KE-bpKQ');
+    const url = youtubeEmbedUrl(template, 'aqz-KE-bpKQ');
     expect(url).not.toContain('youtube.com');
     expect(url).not.toContain('youtube-nocookie.com');
     expect(url?.startsWith('http://127.0.0.1:')).toBe(true);
   });
 
-  it('returns null rather than a URL the embed origin would 404', () => {
-    expect(youtubeEmbedUrl(base, 'not an id')).toBeNull();
-    expect(youtubeEmbedUrl(base, '')).toBeNull();
-    expect(youtubeEmbedUrl(base, 'aqz-KE-bpKQ/../../secret')).toBeNull();
+  /**
+   * Path safety only. An eleven-character check would be a second copy of the
+   * registry's grammar; these are the inputs that would escape the path
+   * segment, which is what this side is still responsible for.
+   */
+  it('returns null for an id that would not survive a path segment', () => {
+    expect(youtubeEmbedUrl(template, 'not an id')).toBeNull();
+    expect(youtubeEmbedUrl(template, '')).toBeNull();
+    expect(youtubeEmbedUrl(template, 'aqz-KE-bpKQ/../../secret')).toBeNull();
+  });
+
+  /**
+   * An id the old hardcoded regex refused and the registry serves.
+   *
+   * Not every provider's ids are eleven characters — this is the drift the
+   * deleted regex would have caused the moment `youtubeEmbedUrl` was pointed at
+   * anything but YouTube, and it is why the grammar lives in one place now.
+   */
+  it('no longer refuses an id on length alone', () => {
+    expect(youtubeEmbedUrl(template, '2898057450')).toContain('/2898057450');
   });
 });
 

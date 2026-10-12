@@ -98,15 +98,39 @@ describe('the other providers', () => {
     }
   });
 
-  it('takes a Twitch VOD and a bare channel', () => {
-    // A VOD id and a channel name share one id space on the provider's side,
-    // so the VOD carries the `v` prefix the embed origin needs to tell them
-    // apart. A channel is its lowercased name.
+  it('takes a Twitch VOD and a bare channel, as two different providers', () => {
+    // A VOD id and a channel name share one id space on the provider's side —
+    // a Twitch login can be all digits — so the kind cannot be recovered from
+    // the id and the registry keeps `twitch` and `twitch_vod` as two rows. The
+    // URL shape is what disambiguates, and it is known here and nowhere later.
     expect(embedOf('https://www.twitch.tv/videos/1234567890')).toMatchObject({
-      provider: 'twitch',
-      videoId: 'v1234567890',
+      provider: 'twitch_vod',
+      videoId: '1234567890',
     });
-    expect(embedOf('https://twitch.tv/SomeStreamer')?.videoId).toBe('somestreamer');
+    expect(embedOf('https://twitch.tv/SomeStreamer')).toMatchObject({
+      provider: 'twitch',
+      videoId: 'somestreamer',
+    });
+  });
+
+  it('does not prefix a Twitch VOD id with `v` — Rust does that', () => {
+    // The regression this guards is a real one that only showed up when the
+    // two branches were read side by side: this side prefixed the id with `v`
+    // and `crates/prism/src/video.rs` also adds one in `embed_url()`, giving
+    // `?video=vv1234567890`. Rust's `id_patterns` for `twitch_vod` reject a
+    // `v`-prefixed id, so the frame was refused before it was built — a blank
+    // Mini TV with nothing in the console.
+    //
+    // Asserted as a property rather than an equality so it keeps holding if
+    // the id in the fixture above changes.
+    for (const url of [
+      'https://www.twitch.tv/videos/1234567890',
+      'https://m.twitch.tv/videos/42',
+    ]) {
+      const id = embedOf(url)?.videoId ?? '';
+      expect(id, `${url} should carry a bare numeric id`).toMatch(/^\d+$/);
+      expect(id.startsWith('v'), `${url} must not be v-prefixed`).toBe(false);
+    }
   });
 
   it('refuses the Twitch pages that are not channels', () => {

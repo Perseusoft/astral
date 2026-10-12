@@ -15,10 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
  * See `apps/desktop/src-tauri/src/embed.rs` for the measurements behind this.
  */
 
-/** A YouTube video id: exactly eleven characters of the URL-safe alphabet. */
-const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
-
-export const isYouTubeId = (candidate: string): boolean => YOUTUBE_ID.test(candidate);
+import { embedUrl } from '../components/video/embed-providers';
 
 let pending: Promise<string> | null = null;
 
@@ -39,16 +36,36 @@ export function videoEmbedBase(): Promise<string> {
 }
 
 /**
- * The URL to put in the player iframe.
+ * The URL to put in a YouTube panel's iframe.
  *
- * Returns `null` for anything that is not a YouTube id rather than building a
- * URL the embed origin will 404 — the caller already has a "preview only" state
- * for a video it cannot play, and that is a better thing to show than a blank
- * frame.
+ * ## Why this no longer builds the URL itself
+ *
+ * It used to do `` `${base}/${videoId}` ``. `video_embed_base` now returns a
+ * *template* — `http://127.0.0.1:<port>/embed/{provider}/<token>` — because the
+ * single-use token sits between the provider slug and the id, so no appendable
+ * prefix can express the route. Concatenating against that template produces a
+ * URL with a literal `{provider}` segment in it and a guaranteed 404 on an
+ * origin nobody is looking at, which the user sees as a blank frame. One
+ * builder, {@link embedUrl}, is what stops that happening twice.
+ *
+ * ## Why it no longer knows what a YouTube id looks like
+ *
+ * It used to carry `/^[A-Za-z0-9_-]{11}$/`. That was a second copy of a grammar
+ * the Rust registry now owns and publishes per provider as anchored,
+ * JS-compatible `id_patterns`, with a Rust test proving no pattern refuses an
+ * id the route would serve. Two copies of a grammar is one copy that drifts,
+ * and the drift here is invisible: an id the registry would serve and this
+ * regex refused rendered as "this video cannot be played", which sends whoever
+ * debugs it to look at the video.
+ *
+ * Validation is now the generic path-safety check inside {@link embedUrl} — no
+ * slashes, no `..`, nothing percent-encoding would have to rescue — and the
+ * authoritative per-provider check is Rust's, where the id is actually
+ * interpolated into HTML. A genuinely bad id reaches a 404 on loopback, which
+ * is legible in a way a silent `null` was not.
  */
 export function youtubeEmbedUrl(base: string, videoId: string): string | null {
-  if (!isYouTubeId(videoId)) return null;
-  return `${base}/${videoId}`;
+  return embedUrl(base, 'youtube', videoId);
 }
 
 /** Test seam: forget the cached base so the next call invokes again. */

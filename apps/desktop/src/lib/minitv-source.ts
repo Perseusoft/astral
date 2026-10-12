@@ -189,9 +189,24 @@ export function playableChannel(url: string, hints: MiniTvChannelHints = {}): Mi
   if (h === 'twitch.tv' || h === 'm.twitch.tv') {
     const [first, second] = segments;
     if (first === 'videos' && /^\d+$/.test(second ?? '')) {
-      // `v` prefix because a Twitch VOD id and a channel name share one id
-      // space on the provider's side; the embed origin needs to know which.
-      return embed('twitch', `v${second}`);
+      // A VOD is the `twitch_vod` row, **not** `twitch` with a decorated id,
+      // and the id is the bare digits.
+      //
+      // Two bugs lived in the one line this replaces. It returned slug
+      // `twitch` for a VOD, and it prefixed the id with `v` — but the registry
+      // keeps live channels and VODs as two separate rows precisely because a
+      // Twitch login can be all digits, so the kind cannot be recovered from
+      // the id, and `embed_url()` in `crates/prism/src/video.rs` adds the `v`
+      // itself (`?video=v2898057450`). Sending `v123` therefore produced
+      // `?video=vv123`, and Rust's own `id_patterns` for `twitch_vod` reject a
+      // `v`-prefixed id outright — so the frame would have been refused before
+      // it was ever built.
+      //
+      // Rust owns the prefix because the table is the single source of the
+      // embed URL grammar and this side defers to `id_patterns` for every
+      // other provider. `minitv-source.test.ts` asserts the id is not
+      // double-prefixed.
+      return embed('twitch_vod', second!);
     }
     if (first && segments.length === 1 && !TWITCH_NON_CHANNEL.has(first.toLowerCase())) {
       return embed('twitch', first.toLowerCase());

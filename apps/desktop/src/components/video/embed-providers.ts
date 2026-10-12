@@ -67,6 +67,54 @@ export interface EmbedProvider {
    * decision per provider.
    */
   allow?: string;
+  /**
+   * Which time-bridge protocol this provider's frame speaks, if any.
+   *
+   * `youtube-iframe-api`, `vimeo-player-js`, or absent. Absent means there is
+   * no API for reading the playhead, so a pop-out **restarts from the
+   * beginning** — an acceptable outcome and an unacceptable surprise, which is
+   * why the handoff states it before the user clicks.
+   *
+   * Read from the table rather than inferred from the slug. The slug fallback
+   * that stood in before this field existed was a second grammar for the same
+   * fact, and the registry is the side that knows.
+   */
+  timeApi?: string;
+  /**
+   * A fixed frame height in CSS pixels, for providers with no aspect ratio.
+   *
+   * Exactly one of this and `aspectRatio` is meaningful per provider: an
+   * audio-only embed like SoundCloud's is 400px tall at any width and has no
+   * shape to preserve. `aspectRatio` is still populated with the 16:9 default
+   * so that every consumer has a number to lay out with, and this field is the
+   * signal that the number is a container rather than a promise.
+   */
+  fixedHeightPx?: number;
+  /**
+   * Whether the media has no picture at all.
+   *
+   * Changes what an empty frame *means*: for an audio-only provider there is
+   * nothing to letterbox and a black rectangle is the correct render, not a
+   * symptom.
+   */
+  audioOnly: boolean;
+  /**
+   * The names of the id's segments, in route order.
+   *
+   * Usually one (`["video_id"]`), but Odysee is a name plus a claim id and
+   * PeerTube an instance plus a uuid. A consumer assuming one segment would
+   * build a URL missing half the id.
+   */
+  idParts: string[];
+  /**
+   * One anchored, JS-compatible regex source per entry in `idParts`.
+   *
+   * The registry owns the grammar and a Rust test proves no pattern refuses an
+   * id the route would serve, so TypeScript keeps **no second copy** of any
+   * provider's id shape. The hardcoded eleven-character YouTube regex this
+   * replaced in `lib/video-embed.ts` was exactly such a copy.
+   */
+  idPatterns: string[];
 }
 
 /** Thrown when the table cannot be trusted. Carries a sentence for the panel. */
@@ -122,13 +170,54 @@ export function parseProvider(raw: unknown, index: number): EmbedProvider {
     );
   }
 
+  const fixedHeight = parseFixedHeight(row.fixed_height_px ?? row.fixedHeightPx);
+  const timeApi = firstString(row.time_api, row.timeApi);
+
   return {
     slug,
-    displayName: firstString(row.display_name, row.displayName, row.label) ?? slug,
+    // `name` is the registry's spelling of the brand (`"YouTube"`). It is read
+    // last as a slug fallback above and first as a display name here, which is
+    // not a contradiction: a row with only `name` has one string doing both
+    // jobs, and a row with both has each doing its own. Without it every
+    // provider's display name fell through to its own slug, so the UI said
+    // "youtube" instead of "YouTube".
+    displayName:
+      firstString(row.display_name, row.displayName, row.label, row.name) ?? slug,
     aspectRatio: parseAspectRatio(row.aspect_ratio ?? row.aspectRatio),
     liveCapable: (row.live_capable ?? row.liveCapable) === true,
+    audioOnly: (row.audio_only ?? row.audioOnly) === true,
     allow: firstString(row.allow, row.iframe_allow, row.iframeAllow),
+    ...(timeApi !== undefined ? { timeApi } : {}),
+    ...(fixedHeight !== undefined ? { fixedHeightPx: fixedHeight } : {}),
+    idParts: parseStringList(row.id_parts ?? row.idParts, ['video_id']),
+    idPatterns: parseStringList(row.id_patterns ?? row.idPatterns, []),
   };
+}
+
+/**
+ * A positive integer pixel height, or `undefined`.
+ *
+ * Bounded above because this becomes a CSS height on a floating window that can
+ * be 320px wide: a row claiming 100000 is a unit mix-up, not an instruction,
+ * and honouring it would push every control off the frame.
+ */
+export function parseFixedHeight(value: unknown): number | undefined {
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return undefined;
+  return Math.min(4000, Math.round(n));
+}
+
+/**
+ * A list of strings, tolerating a bare string and anything unusable.
+ *
+ * Same tolerance as the rest of this module and for the same reason: a shape
+ * surprise in one field should cost that field, not the whole provider table.
+ */
+export function parseStringList(value: unknown, fallback: string[]): string[] {
+  if (typeof value === 'string' && value.trim()) return [value.trim()];
+  if (!Array.isArray(value)) return fallback;
+  const out = value.filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+  return out.length > 0 ? out : fallback;
 }
 
 /**
@@ -272,17 +361,51 @@ export function isSafeVideoId(candidate: string): boolean {
   return SAFE_VIDEO_ID.test(candidate) && !candidate.includes('..');
 }
 
+/** The placeholder `video_embed_base` leaves where the provider slug goes. */
+export const PROVIDER_PLACEHOLDER = '{provider}';
+
 /**
  * Build the iframe URL from the base Rust handed us.
  *
+ * ## Why the base is a template and not a prefix
+ *
+ * The route is `/embed/<provider>/<token>/<id…>`, with the single-use token
+ * sitting *between* the slug and the id. No appendable prefix can express that
+ * — appending to `…/embed/<token>` puts the token where the provider belongs —
+ * so `video_embed_base` returns
+ * `http://127.0.0.1:<port>/embed/{provider}/<token>` and the slug is
+ * substituted rather than concatenated.
+ *
+ * This is the shape the registry actually ships, and it is checked *before* the
+ * `/embed/` arithmetic below, because the placeholder occupies the provider
+ * segment and would otherwise be read as a baked-in provider literally called
+ * `{provider}` — which threw a `ProviderTableError` naming a provider nobody
+ * configured.
+ *
+ * ## Multi-segment ids
+ *
+ * `videoId` may carry the `/`-joined parts the provider's `idParts` names:
+ * Odysee is a name plus a claim id, PeerTube an instance plus a uuid. Each part
+ * is validated separately, because `isSafeVideoId` rejects `/` by design and
+ * validating the joined string would reject every multi-part provider.
+ *
  * Returns `null` for an id this would not put in a path, and throws
- * `ProviderTableError` for a base whose shape is neither of the two documented
- * ones — because that is a Rust/TS contract break and silently returning
- * `null` would render it as "this video cannot be played", sending whoever
- * debugs it to look at the video.
+ * `ProviderTableError` for a base whose shape is none of the documented ones —
+ * because that is a Rust/TS contract break and silently returning `null` would
+ * render it as "this video cannot be played", sending whoever debugs it to look
+ * at the video.
  */
 export function embedUrl(base: string, slug: string, videoId: string): string | null {
-  if (!isSafeVideoId(videoId)) return null;
+  // Part by part, so a multi-segment id is checked properly. A single-part id
+  // gets exactly the check it always got.
+  const parts = videoId.split('/');
+  if (parts.length === 0 || !parts.every((part) => isSafeVideoId(part))) return null;
+
+  if (base.includes(PROVIDER_PLACEHOLDER)) {
+    const filled = base.replace(PROVIDER_PLACEHOLDER, slug).replace(/\/+$/, '');
+    return `${filled}/${videoId}`;
+  }
+
   const trimmed = base.replace(/\/+$/, '');
   const marker = '/embed/';
   const at = trimmed.lastIndexOf(marker);

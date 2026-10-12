@@ -59,20 +59,24 @@
  * `dragDropEnabled: false`, so there are no native drag events to listen for
  * and `touch-action: none` is what makes the same gesture work under a finger.
  *
- * ## The player is resolved, not imported
+ * ## The player is imported, and type-checked
  *
- * `MiniTvPlayer` is another branch's file. A static import of a file that does
- * not exist yet fails the build, which would mean this window could not be
- * merged until that one was. So it is picked up with `import.meta.glob`, which
- * resolves to an empty object when nothing matches and to the real module the
- * moment the file lands — no edit on either side. Until then the window is
- * fully usable as a window and says plainly that the player is missing, with
- * the one escape that always works. A control that looks live and does nothing
- * is the failure mode this project keeps a count of; a control that says what
- * it is waiting for is not that.
+ * `MiniTvPlayer` used to arrive through `import.meta.glob` and one `as` cast,
+ * because it was another branch's unmerged file and a static import of a file
+ * that does not exist fails the build. Both branches are merged, so it is now
+ * a plain `import('../video')` inside `lazy` — still code-split, no longer
+ * asserted. See the comment on `MiniTvPlayer` below for what the cast was
+ * measured to hide.
+ *
+ * The window keeps its "player missing" state anyway, because the import can
+ * still fail at runtime: a chunk that 404s behind a stale service worker, or a
+ * module that throws while evaluating. A control that looks live and does
+ * nothing is the failure mode this project keeps a count of; a control that
+ * says what it is waiting for is not that.
  */
 
 import {
+  ErrorBoundary,
   type Component,
   type JSX,
   Show,
@@ -106,7 +110,6 @@ import {
   channelTitle,
   type MiniTvPlaybackSnapshot,
   type MiniTvPlayerApi,
-  type MiniTvPlayerModule,
   type MiniTvPlayerProps,
   type MiniTvStatus,
   type MiniTvPlayerErrorLike,
@@ -157,12 +160,13 @@ import {
  * warning." Two patterns are globbed so the file may be either
  * `video/index.ts` or `video/index.tsx` without this needing to know.
  */
-const PLAYER_MODULES: Record<string, () => Promise<unknown>> = {
-  ...import.meta.glob('../video/index.ts'),
-  ...import.meta.glob('../video/index.tsx'),
-};
-
-const playerPath = Object.keys(PLAYER_MODULES).sort()[0];
+/**
+ * The player's barrel, imported for its *type* and loaded on demand.
+ *
+ * `typeof import(...)` is a type-level construct and is erased, so this costs
+ * nothing at runtime while giving TypeScript the real module to check against.
+ */
+type PlayerBarrel = typeof import('../video');
 
 /**
  * The barrel's live exports, once loaded.
@@ -170,37 +174,53 @@ const playerPath = Object.keys(PLAYER_MODULES).sort()[0];
  * Kept because the window needs a second thing from it besides the component:
  * `initialStateFromSnapshot`, which turns a snapshot into the player's
  * `initial`. That function is reimplemented nowhere — it encodes two judgements
- * that belong to the player and would be wrong to guess at, that a live stream
- * has no position worth resuming and what `preferredLevel: null` should become.
+ * that belong to the player and would be wrong to guess at: that a live stream
+ * has no position worth resuming, and what `preferredLevel: null` should
+ * become.
  *
- * Assigned inside the loader below, so by the time any player exists to read
- * `initial`, this is populated. A module-level `let` rather than a signal
- * precisely so it is not reactive: nothing above the player may depend on it.
+ * A module-level `let` rather than a signal, precisely so it is not reactive:
+ * nothing above the player may depend on it.
  */
-let playerModule: MiniTvPlayerModule | null = null;
+let playerModule: PlayerBarrel | null = null;
 
 /**
- * The cast is the seam, and it is the only one in this file.
+ * The player, loaded on demand — and **no longer cast**.
  *
- * A glob cannot be typed against a module that may not exist, so the barrel is
- * asserted to have the shape `lib/minitv-player-contract.ts` mirrors from that
- * branch's committed source. If the two diverge, this is the line that is
- * wrong, and `minitv-contract-drift.test.ts` is what says so.
+ * ## What was here, and why it had to go
+ *
+ * This was `import.meta.glob('../video/index.ts')` plus one
+ * `as MiniTvPlayerModule & { default?: Component<MiniTvPlayerProps> }`. The
+ * glob was right for its moment: the player was another branch's unmerged file,
+ * and a static import of a file that does not exist fails the build, which
+ * would have meant this window could not be merged until that one was.
+ *
+ * It is also exactly where a divergence hides. A cast is an assertion that
+ * TypeScript stops checking, and this one asserted the real component matched a
+ * hand-mirrored copy of its props. The integration measured what that cost:
+ * with the glob in place and the two contracts genuinely incompatible,
+ * `tsc --noEmit -p apps/desktop` reported **zero errors**. Asserting the same
+ * two types against each other through a *static* import produced
+ * `TS2719: Two different types with this name exist, but they are unrelated`,
+ * naming `source` as the incompatible property. The only thing standing between
+ * a silent runtime break and a compile error was the word `as`.
+ *
+ * Both branches are merged now, so the file exists and the glob's reason is
+ * gone. `import('../video')` is a *static specifier* in a dynamic import, which
+ * keeps the code-splitting the glob gave — the player and hls.js stay out of
+ * the main chunk — while being fully type-checked. `module.MiniTvPlayer` is
+ * verified against the player's own `MiniTvPlayerProps`, and the props passed
+ * below are verified against the same type.
+ *
+ * There is no cast in this file.
  */
-const MiniTvPlayer = playerPath
-  ? lazy(async () => {
-      const module = (await PLAYER_MODULES[playerPath]!()) as MiniTvPlayerModule & {
-        default?: Component<MiniTvPlayerProps>;
-      };
-      playerModule = module;
-      // The barrel re-exports the component both named and as default. The
-      // named one is preferred: it is the export that branch's doc comment
-      // promises, and a default re-export is the kind of thing that gets
-      // tidied away.
-      const component = (module.MiniTvPlayer ?? module.default) as Component<MiniTvPlayerProps>;
-      return { default: component };
-    })
-  : null;
+const MiniTvPlayer = lazy(async () => {
+  const module = await import('../video');
+  playerModule = module;
+  // The barrel re-exports the component both named and as default. The named
+  // one is preferred: it is the export the barrel's doc comment promises, and a
+  // default re-export is the kind of thing that gets tidied away.
+  return { default: module.MiniTvPlayer };
+});
 
 /**
  * A snapshot, as the player's `initial` prop.
@@ -685,8 +705,23 @@ const MiniTv: Component = () => {
           >
             {/* ── The player, filling the frame ─────────────────────── */}
             <div style={{ position: 'absolute', inset: '0', background: '#000' }}>
-              <Show
-                when={MiniTvPlayer}
+              {/*
+                An `ErrorBoundary`, where this was `<Show when={MiniTvPlayer}>`.
+                That condition existed because the player arrived from a glob and
+                could legitimately be absent. It is a static import now, so the
+                condition was always true and everything in this `fallback` had
+                become unreachable — a "player missing" notice and an "open the
+                original" escape that no state could reach. This repository keeps
+                a count of controls that look live and do nothing, and quietly
+                leaving one here would have added to it.
+                
+                The failure it guards is real and still worth an escape: a
+                dynamically imported chunk can 404 behind a stale cache, and a
+                module can throw while evaluating. Either arrives as a thrown
+                error from the lazy component rather than as a falsy value, so a
+                boundary catches what the condition no longer can.
+              */}
+              <ErrorBoundary
                 fallback={
                   <div
                     style={{
@@ -762,7 +797,7 @@ const MiniTv: Component = () => {
                     adoption payload before it writes the source.
                   */}
                   <Dynamic
-                    component={MiniTvPlayer!}
+                    component={MiniTvPlayer}
                     source={video().source}
                     initial={initialFrom(minitvAdoption())}
                     presentation={presentation()}
@@ -778,7 +813,7 @@ const MiniTv: Component = () => {
                     onTeardown={onTeardown}
                   />
                 </Suspense>
-              </Show>
+              </ErrorBoundary>
             </div>
 
             {/* ── The window's own chrome strip ─────────────────────── */}
