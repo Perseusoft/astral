@@ -104,18 +104,27 @@ const PAGES: &[Page] = &[
         embed_url: "https://odysee.com/$/embed/gaussian-splats%2C-dlss%2C-outliner%2C-and/f",
     },
     Page {
-        slug: "archive",
-        url: "https://archive.org/details/BigBuckBunny_124",
-        title: "Big Buck Bunny",
-        embed_url: "https://archive.org/embed/BigBuckBunny_124",
-    },
-    Page {
         slug: "peertube",
         url: "https://framatube.org/w/kkGMgK9ZtnKfYAgnEtQxbv",
         title: "What is PeerTube?",
         embed_url: "https://framatube.org/videos/embed/kkGMgK9ZtnKfYAgnEtQxbv",
     },
 ];
+
+/// A withheld provider has no page here because it has no route: the Mini TV
+/// does not offer it and prism derives no player URL for it. See
+/// `prism::video`'s `WITHHELD` for the measurement that withheld it.
+#[test]
+fn a_withheld_provider_gets_no_player_url_from_its_own_page() {
+    let d = refract(
+        "https://archive.org/details/BigBuckBunny_124",
+        &video_page("Big Buck Bunny"),
+    );
+    assert_eq!(d.uadp_type(), "uadp:media_item", "it is still a declared video");
+    let Payload::MediaItem(m) = d.payload() else { panic!() };
+    assert_eq!(m.embed_url, None, "no row, no embed_url");
+    assert!(d.mark().signals().all(|s| s != "url:archive"));
+}
 
 #[test]
 fn every_provider_in_the_table_has_a_page_here() {

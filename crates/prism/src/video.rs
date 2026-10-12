@@ -181,6 +181,21 @@ pub struct Provider {
     pub frame_origin: Option<&'static str>,
     /// Names of the id's parts, in order. One name means one path segment.
     pub id_parts: &'static [&'static str],
+    /// This provider only plays through a credential Astral does not own.
+    ///
+    /// True for exactly one row, Dailymotion, whose iFrame embed requires a
+    /// Studio **Player ID** — ours is the id from Dailymotion's own
+    /// documentation example (see [`DAILYMOTION_PLAYER_ID`]). The day they
+    /// retire it, the player answers **403 inside the iframe**, which no
+    /// embedder can observe: there is no cross-origin event for "the frame
+    /// loaded an error page", and a player that sets `ready` when it sets
+    /// `src` is right to do so. The result would be a silent black rectangle.
+    ///
+    /// So the fact is in the table rather than in a comment only we will read:
+    /// the UI can say the provider may be unavailable and offer to open the
+    /// video at the source, instead of showing nothing and meaning nothing.
+    /// Wording and any timeout belong to the frontend; this is the fact.
+    pub borrowed_player_id: bool,
     grammar: Grammar,
 }
 
@@ -224,6 +239,40 @@ impl Provider {
 
 const SIXTEEN_NINE: Sizing = Sizing::Ratio { w: 16, h: 9 };
 
+/// Rows that exist, are correct, and are **not offered**.
+///
+/// Internet Archive's embed route is right — `archive.org/embed/<identifier>`
+/// answers 200, sends no `X-Frame-Options`, and the identifier grammar below
+/// is theirs. It still mounts no player: the embed document throws
+/// archive.org's own `TypeError: Cannot read properties of null (reading
+/// 'categories')` and stops, which reproduces loaded top-level with no
+/// wrapper and none of our CSP, while `/details/<the same identifier>` loads
+/// cleanly. archive.org was also answering intermittent 502s — including from
+/// `/metadata/` — throughout the session that added it.
+///
+/// A provider that renders a permanently blank frame is indistinguishable, to
+/// anyone reading a bug report, from a bug of ours. So the row is withheld
+/// rather than deleted: the grammar, the URL form and the tests all still run
+/// against it, and offering it again is moving one entry back into
+/// [`PROVIDERS`]. What would have to change first is archive.org's own embed
+/// page mounting a player — verify with
+/// `cargo test -p astral-desktop -- --ignored serve_for_a_browser`.
+static WITHHELD: &[Provider] = &[
+    Provider {
+        slug: "archive",
+        name: "Internet Archive",
+        sizing: SIXTEEN_NINE,
+        allow: "autoplay; fullscreen; picture-in-picture",
+        live_capable: false,
+        audio_only: false,
+        time_api: None,
+        frame_origin: Some("https://archive.org"),
+        id_parts: &["identifier"],
+        borrowed_player_id: false,
+        grammar: Grammar::Archive,
+    },
+];
+
 /// Every provider the Mini TV can play, and the only ones it will.
 ///
 /// Order is the order the frontend shows them in; `slug` is the key.
@@ -240,6 +289,7 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: Some(TimeApi::YouTubeIframe),
         frame_origin: Some("https://www.youtube-nocookie.com"),
         id_parts: &["video_id"],
+        borrowed_player_id: false,
         grammar: Grammar::YouTube,
     },
     Provider {
@@ -253,6 +303,7 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: Some(TimeApi::VimeoPlayerJs),
         frame_origin: Some("https://player.vimeo.com"),
         id_parts: &["video_id"],
+        borrowed_player_id: false,
         grammar: Grammar::VimeoNumeric,
     },
     Provider {
@@ -266,6 +317,8 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: None,
         frame_origin: Some("https://geo.dailymotion.com"),
         id_parts: &["video_id"],
+        // The one row that depends on a player id belonging to Dailymotion.
+        borrowed_player_id: true,
         grammar: Grammar::Dailymotion,
     },
     Provider {
@@ -280,6 +333,7 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: None,
         frame_origin: Some("https://player.twitch.tv"),
         id_parts: &["channel"],
+        borrowed_player_id: false,
         grammar: Grammar::TwitchLogin,
     },
     Provider {
@@ -295,6 +349,7 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: None,
         frame_origin: Some("https://player.twitch.tv"),
         id_parts: &["video_id"],
+        borrowed_player_id: false,
         grammar: Grammar::TwitchVod,
     },
     Provider {
@@ -308,6 +363,7 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: None,
         frame_origin: Some("https://w.soundcloud.com"),
         id_parts: &["owner", "slug"],
+        borrowed_player_id: false,
         grammar: Grammar::SoundCloud,
     },
     Provider {
@@ -320,19 +376,8 @@ pub static PROVIDERS: &[Provider] = &[
         time_api: None,
         frame_origin: Some("https://odysee.com"),
         id_parts: &["claim_name", "claim_id"],
+        borrowed_player_id: false,
         grammar: Grammar::Odysee,
-    },
-    Provider {
-        slug: "archive",
-        name: "Internet Archive",
-        sizing: SIXTEEN_NINE,
-        allow: "autoplay; fullscreen; picture-in-picture",
-        live_capable: false,
-        audio_only: false,
-        time_api: None,
-        frame_origin: Some("https://archive.org"),
-        id_parts: &["identifier"],
-        grammar: Grammar::Archive,
     },
     Provider {
         slug: "peertube",
@@ -345,6 +390,7 @@ pub static PROVIDERS: &[Provider] = &[
         // The instance is part of the id, so the origin is too.
         frame_origin: None,
         id_parts: &["instance_host", "uuid"],
+        borrowed_player_id: false,
         grammar: Grammar::PeerTube,
     },
 ];
@@ -352,8 +398,19 @@ pub static PROVIDERS: &[Provider] = &[
 /// Look a provider up by slug. A slug that is not here has no row, and a
 /// caller that cannot get a row cannot build a URL — which is how an unknown
 /// slug is kept out of every path and query string downstream.
+///
+/// [`WITHHELD`] is not searched: a withheld provider is unroutable, not
+/// hidden, so the route 404s it and prism derives no `embed_url` for it.
 pub fn provider(slug: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.slug == slug)
+}
+
+/// Every row this module holds, offered or not — for tests, and for the day a
+/// withheld provider is worth offering again.
+pub fn rows(include_withheld: bool) -> impl Iterator<Item = &'static Provider> {
+    PROVIDERS
+        .iter()
+        .chain(WITHHELD.iter().take(if include_withheld { usize::MAX } else { 0 }))
 }
 
 /// The table as plain data, for a client that cannot read Rust.
@@ -380,6 +437,9 @@ pub struct ProviderInfo {
     pub id_parts: &'static [&'static str],
     /// One anchored regex per id part — see [`Provider::id_patterns`].
     pub id_patterns: &'static [&'static str],
+    /// See [`Provider::borrowed_player_id`]: this provider may stop working
+    /// without notice, and the UI should be able to say so.
+    pub borrowed_player_id: bool,
 }
 
 impl From<&'static Provider> for ProviderInfo {
@@ -400,6 +460,7 @@ impl From<&'static Provider> for ProviderInfo {
             frame_origin: p.frame_origin,
             id_parts: p.id_parts,
             id_patterns: p.id_patterns(),
+            borrowed_player_id: p.borrowed_player_id,
         }
     }
 }
@@ -950,7 +1011,6 @@ mod tests {
             "twitch_vod" => vec!["2898057450"],
             "soundcloud" => vec!["forss", "flickermood"],
             "odysee" => vec!["welcome-to-odysee", "f0d516c5"],
-            "archive" => vec!["BigBuckBunny_124"],
             "peertube" => vec!["framatube.org", "kkGMgK9ZtnKfYAgnEtQxbv"],
             other => panic!("no sample id for {other}"),
         }
@@ -967,8 +1027,10 @@ mod tests {
     fn every_provider_grants_picture_in_picture() {
         // A row added later cannot quietly omit it: a cross-origin player's
         // own PiP button is dead without the embedder's permission, and the
-        // embedder cannot reach into the frame to start PiP itself.
-        for p in PROVIDERS {
+        // embedder cannot reach into the frame to start PiP itself. Withheld
+        // rows are checked too — a row that is wrong while it waits is a row
+        // that ships wrong the day it is offered.
+        for p in rows(true) {
             assert!(
                 p.allow.split(';').any(|t| t.trim() == "picture-in-picture"),
                 "{} does not grant picture-in-picture: {:?}",
@@ -980,7 +1042,7 @@ mod tests {
 
     #[test]
     fn the_allow_attribute_is_a_permissions_policy_list() {
-        for p in PROVIDERS {
+        for p in rows(true) {
             assert!(!p.allow.contains(','), "{}: `allow` is semicolon-separated", p.slug);
             for token in p.allow.split(';') {
                 let token = token.trim();
@@ -1004,13 +1066,13 @@ mod tests {
 
     #[test]
     fn the_table_is_well_formed() {
-        for p in PROVIDERS {
+        for p in rows(true) {
             assert!(
                 p.slug.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
                 "{} is not a routable slug",
                 p.slug
             );
-            assert_eq!(PROVIDERS.iter().filter(|q| q.slug == p.slug).count(), 1);
+            assert_eq!(rows(true).filter(|q| q.slug == p.slug).count(), 1);
             assert!((1..=2).contains(&p.id_segments()), "{}", p.slug);
             assert_eq!(p.id_patterns().len(), p.id_segments(), "{}", p.slug);
             assert!(!p.name.is_empty());
@@ -1122,7 +1184,6 @@ mod tests {
             ("dailymotion", &["x8nqkqt"], &["X8NQKQT"]),
             ("twitch", &["sondergaardlol"], &["no-dashes-allowed"]),
             ("twitch_vod", &["2898057450"], &["v2898057450"]),
-            ("archive", &["BigBuckBunny_124"], &[".hidden"]),
         ];
         for (slug, good, bad) in cases {
             assert!(VideoRef::new(slug, good).is_some(), "{slug} {good:?}");
@@ -1213,10 +1274,6 @@ mod tests {
             "https://odysee.com/$/embed/gaussian-splats%2C-dlss%2C-outliner%2C-and/f0d516c5"
         );
         assert_eq!(
-            r("archive", &["BigBuckBunny_124"]).embed_url(),
-            "https://archive.org/embed/BigBuckBunny_124"
-        );
-        assert_eq!(
             r("peertube", &["framatube.org", "kkGMgK9ZtnKfYAgnEtQxbv"]).embed_url(),
             "https://framatube.org/videos/embed/kkGMgK9ZtnKfYAgnEtQxbv"
         );
@@ -1287,6 +1344,47 @@ mod tests {
         }
     }
 
+    /// The withheld row is unroutable — not hidden, not half-wired.
+    #[test]
+    fn a_withheld_row_cannot_be_reached_and_is_still_correct() {
+        assert!(WITHHELD.iter().any(|p| p.slug == "archive"));
+        assert!(provider("archive").is_none(), "withheld means no row to look up");
+        assert!(VideoRef::new("archive", &["BigBuckBunny_124"]).is_none());
+        assert!(VideoRef::from_page_url("https://archive.org/details/BigBuckBunny_124").is_none());
+        assert!(provider_table().iter().all(|i| i.slug != "archive"));
+        assert_eq!(rows(false).count() + 1, rows(true).count());
+
+        // And the part that was measured as right stays tested, so the row is
+        // ready the day archive.org's embed mounts a player again.
+        assert!(valid(Grammar::Archive, &["BigBuckBunny_124"]));
+        assert!(valid(Grammar::Archive, &["nasa_image.2001-01-01"]));
+        assert!(!valid(Grammar::Archive, &[".hidden"]), "an identifier starts alphanumeric");
+        assert!(!valid(Grammar::Archive, &["a b"]));
+        assert!(!valid(Grammar::Archive, &[""]));
+        let archive = WITHHELD.iter().find(|p| p.slug == "archive").unwrap();
+        assert_eq!(archive.frame_origin, Some("https://archive.org"));
+        assert_eq!(archive.id_patterns(), &["^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"]);
+    }
+
+    /// Exactly one row plays on something Astral does not own, and it says so
+    /// in the table rather than in a comment.
+    #[test]
+    fn the_only_borrowed_player_id_is_dailymotions_and_the_table_admits_it() {
+        let borrowed: Vec<&str> = rows(true)
+            .filter(|p| p.borrowed_player_id)
+            .map(|p| p.slug)
+            .collect();
+        assert_eq!(borrowed, vec!["dailymotion"]);
+        let info = provider_table();
+        let dm = info.iter().find(|i| i.slug == "dailymotion").unwrap();
+        assert!(dm.borrowed_player_id, "the UI cannot warn about what it cannot see");
+        assert!(info.iter().filter(|i| i.borrowed_player_id).count() == 1);
+        // The URL it builds names that borrowed id, so the two cannot drift.
+        assert!(r("dailymotion", &["x8r4af3"])
+            .embed_url()
+            .contains(DAILYMOTION_PLAYER_ID));
+    }
+
     #[test]
     fn a_page_url_resolves_to_its_provider_without_a_model() {
         let cases: &[(&str, &str, &str)] = &[
@@ -1307,8 +1405,6 @@ mod tests {
             ("https://player.twitch.tv/?video=v40464143&parent=x.test", "twitch_vod", "40464143"),
             ("https://soundcloud.com/forss/flickermood", "soundcloud", "forss/flickermood"),
             ("https://api.soundcloud.com/tracks/293", "soundcloud", "tracks/293"),
-            ("https://archive.org/details/BigBuckBunny_124", "archive", "BigBuckBunny_124"),
-            ("https://archive.org/embed/BigBuckBunny_124", "archive", "BigBuckBunny_124"),
             (
                 "https://odysee.com/@Odysee:8/welcome-to-odysee:5",
                 "odysee",
@@ -1345,6 +1441,9 @@ mod tests {
             "https://www.twitch.tv/settings",
             "https://soundcloud.com/discover",
             "https://archive.org/search?query=x",
+            // Withheld, so its own pages resolve to nothing at all.
+            "https://archive.org/details/BigBuckBunny_124",
+            "https://archive.org/embed/BigBuckBunny_124",
             "https://odysee.com/$/following",
             "https://blog.example.com/w/a-post-slug",
             "https://news.example/videos/watch/not-a-uuid",
