@@ -47,6 +47,15 @@ tauri-plugin-updater = "2"
 # and does not re-export the crate.
 time = { version = "0.3", features = ["formatting"] }
 
+# Raising the PiP window above another app's *fullscreen* space is a separate
+# AppKit property from always-on-top (`NSWindowCollectionBehaviorFullScreenAuxiliary`
+# vs. the window level), and Tauri exposes neither. `objc2` is already compiled
+# into this binary by `tao` and `wry` — `cargo tree` shows objc2 v0.6.5 and
+# objc2-app-kit v0.3.2 arriving through tauri-runtime-wry — so naming it here
+# costs no build time and adds nothing to the supply chain. See `pip.rs`.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
 [dev-dependencies]
 # `test` gives `tauri::test::mock_app`, which is the only way to obtain a real
 # `AppHandle` outside a running app — and therefore the only way to assert what

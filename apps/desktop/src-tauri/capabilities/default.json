@@ -40,6 +40,16 @@
     "allow-agent-get-models",
     "allow-agent-set-model",
     "allow-uadp-register-domain",
-    "allow-uadp-list-services"
+    "allow-uadp-list-services",
+    "allow-pip-open",
+    "allow-pip-close",
+    "allow-pip-is-open",
+    "allow-pip-handoff-take",
+    "allow-pip-handoff-put",
+    "allow-pip-set-aspect",
+    "allow-playback-claim",
+    "allow-playback-yielded",
+    "allow-playback-release",
+    "allow-playback-owner"
   ]
 }

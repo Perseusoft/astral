@@ -42,6 +42,19 @@ fn main() {
                 "agent_set_model",
                 "uadp_register_domain",
                 "uadp_list_services",
+                // Picture-in-Picture. `pip.rs` owns these; the PiP window gets
+                // a capability of its own (capabilities/pip.json) rather than
+                // being added to the main window's.
+                "pip_open",
+                "pip_close",
+                "pip_is_open",
+                "pip_handoff_take",
+                "pip_handoff_put",
+                "pip_set_aspect",
+                "playback_claim",
+                "playback_yielded",
+                "playback_release",
+                "playback_owner",
             ]),
         ),
     )

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-playback-yielded"
+description = "Enables the playback_yielded command without any pre-configured scope."
+commands.allow = ["playback_yielded"]
+
+[[permission]]
+identifier = "deny-playback-yielded"
+description = "Denies the playback_yielded command without any pre-configured scope."
+commands.deny = ["playback_yielded"]

@@ -10,6 +10,7 @@ mod agent_runtime;
 mod commands;
 mod device;
 mod embed;
+mod pip;
 mod sentinel;
 
 use agent_runtime::commands::{
@@ -145,6 +146,16 @@ fn main() {
         // is how the configuration came to be complete and the feature absent.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AgentState { mind })
+        // Picture-in-Picture state, plus the main window's own `Destroyed`
+        // hook. That hook is what makes "quitting Astral closes PiP" true:
+        // Tauri keeps the process alive while any window remains, so a PiP
+        // window left behind after the main one closes is a windowless app the
+        // user cannot reach or quit from the Dock. `setup` rather than a
+        // top-level call because the main window does not exist until here.
+        .setup(|app| {
+            pip::init(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping,
             commands::fetch_url::fetch_url,
@@ -165,6 +176,16 @@ fn main() {
             commands::update::update_check,
             commands::update::update_install,
             embed::video_embed_base,
+            pip::pip_open,
+            pip::pip_close,
+            pip::pip_is_open,
+            pip::pip_handoff_take,
+            pip::pip_handoff_put,
+            pip::pip_set_aspect,
+            pip::playback_claim,
+            pip::playback_yielded,
+            pip::playback_release,
+            pip::playback_owner,
             agent_send_text,
             agent_send_design_delta,
             agent_get_models,

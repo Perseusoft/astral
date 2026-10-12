@@ -441,6 +441,66 @@
           "markdownDescription": "Enables the ping command without any pre-configured scope."
         },
         {
+          "description": "Enables the pip_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-close",
+          "markdownDescription": "Enables the pip_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_handoff_put command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-handoff-put",
+          "markdownDescription": "Enables the pip_handoff_put command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_handoff_take command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-handoff-take",
+          "markdownDescription": "Enables the pip_handoff_take command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_is_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-is-open",
+          "markdownDescription": "Enables the pip_is_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-open",
+          "markdownDescription": "Enables the pip_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pip_set_aspect command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pip-set-aspect",
+          "markdownDescription": "Enables the pip_set_aspect command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the playback_claim command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-playback-claim",
+          "markdownDescription": "Enables the playback_claim command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the playback_owner command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-playback-owner",
+          "markdownDescription": "Enables the playback_owner command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the playback_release command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-playback-release",
+          "markdownDescription": "Enables the playback_release command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the playback_yielded command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-playback-yielded",
+          "markdownDescription": "Enables the playback_yielded command without any pre-configured scope."
+        },
+        {
           "description": "Enables the secret_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-secret-delete",
@@ -589,6 +649,66 @@
           "type": "string",
           "const": "deny-ping",
           "markdownDescription": "Denies the ping command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-close",
+          "markdownDescription": "Denies the pip_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_handoff_put command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-handoff-put",
+          "markdownDescription": "Denies the pip_handoff_put command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_handoff_take command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-handoff-take",
+          "markdownDescription": "Denies the pip_handoff_take command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_is_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-is-open",
+          "markdownDescription": "Denies the pip_is_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-open",
+          "markdownDescription": "Denies the pip_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pip_set_aspect command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pip-set-aspect",
+          "markdownDescription": "Denies the pip_set_aspect command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the playback_claim command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-playback-claim",
+          "markdownDescription": "Denies the playback_claim command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the playback_owner command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-playback-owner",
+          "markdownDescription": "Denies the playback_owner command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the playback_release command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-playback-release",
+          "markdownDescription": "Denies the playback_release command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the playback_yielded command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-playback-yielded",
+          "markdownDescription": "Denies the playback_yielded command without any pre-configured scope."
         },
         {
           "description": "Denies the secret_delete command without any pre-configured scope.",

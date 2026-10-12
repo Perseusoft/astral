@@ -21,5 +21,19 @@ export default defineConfig({
 
   build: {
     target: 'esnext',
+
+    // Two HTML entries, because the Picture-in-Picture window is a second
+    // webview and needs a document of its own. `WebviewUrl::App("pip.html")`
+    // in `src-tauri/src/pip.rs` resolves against `frontendDist`, so `pip.html`
+    // has to be emitted at the root of `dist/` — which is what listing it here
+    // does. Naming `index` as well is required: the moment `input` is set,
+    // Vite stops assuming `index.html`, and omitting it would ship a bundle
+    // with only the PiP window in it.
+    rollupOptions: {
+      input: {
+        index: resolve(__dirname, 'index.html'),
+        pip: resolve(__dirname, 'pip.html'),
+      },
+    },
   },
 });

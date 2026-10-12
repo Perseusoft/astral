@@ -1,0 +1,215 @@
+/*
+ * The Picture-in-Picture window's own stylesheet.
+ *
+ * Deliberately not `index.css`: that sheet boots the whole design system,
+ * Tailwind's generated utilities and the chat shell's tokens, and this window
+ * is a video and three buttons. Loading the app's stylesheet here would also
+ * drag the main window's background and font stack into a surface that is
+ * supposed to be edge-to-edge black.
+ */
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  /* A borderless overlay that selects its own text on a double-click looks
+     broken. Nothing here is meant to be selected. */
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.pip-root {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr;
+  height: 100%;
+  background: #000;
+  /* The window is borderless, so the rounding is ours to draw. */
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* ── The chrome ──────────────────────────────────────────────────────────── */
+
+.pip-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 72%), rgb(0 0 0 / 0%));
+  /* Hidden until the pointer is in the window, so the video is unobstructed —
+     but see `.pip-chrome-visible`: it is never hidden while there is nothing
+     playing, because that is when the close button matters most. */
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.pip-chrome-visible .pip-bar {
+  opacity: 1;
+}
+
+/* A pointer-driven reveal is useless to someone using the keyboard. */
+.pip-bar:focus-within {
+  opacity: 1;
+}
+
+.pip-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgb(255 255 255 / 85%);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 60%);
+}
+
+.pip-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.pip-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(255 255 255 / 80%);
+  cursor: pointer;
+  /* The bar is a drag region; its buttons must not be, or they drag instead of
+     clicking. */
+  -webkit-app-region: no-drag;
+}
+
+.pip-button:hover {
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+}
+
+.pip-button:focus-visible {
+  outline: 2px solid rgb(120 180 255 / 90%);
+  outline-offset: 1px;
+}
+
+.pip-close:hover {
+  background: rgb(220 60 60 / 85%);
+  color: #fff;
+}
+
+/* ── The video ───────────────────────────────────────────────────────────── */
+
+.pip-stage {
+  position: relative;
+  display: grid;
+  place-items: stretch;
+  height: 100%;
+  background: #000;
+}
+
+.pip-stage > * {
+  width: 100%;
+  height: 100%;
+}
+
+.pip-stage video,
+.pip-stage iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+/* ── States ──────────────────────────────────────────────────────────────── */
+
+.pip-message {
+  display: grid;
+  place-items: center;
+  padding: 16px 20px;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  color: rgb(255 255 255 / 70%);
+}
+
+.pip-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgb(255 255 255 / 25%);
+  border-top-color: rgb(255 255 255 / 85%);
+  border-radius: 50%;
+  animation: pip-spin 700ms linear infinite;
+}
+
+@keyframes pip-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pip-spinner {
+    animation-duration: 2s;
+  }
+
+  .pip-bar {
+    transition: none;
+  }
+}
+
+/*
+ * A wiring defect, drawn where a human will see it. See mini-tv-slot.tsx for
+ * why this exists rather than a black rectangle.
+ */
+.pip-no-player {
+  display: grid;
+  gap: 6px;
+  align-content: center;
+  padding: 18px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgb(255 220 220 / 92%);
+  background: rgb(80 20 20 / 95%);
+  text-align: center;
+}
+
+.pip-no-player strong {
+  font-size: 13px;
+}
+
+.pip-no-player code {
+  font-family: ui-monospace, "SF Mono", monospace;
+  font-size: 10px;
+  color: rgb(255 255 255 / 70%);
+  word-break: break-all;
+}
+
+.pip-gap {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: ui-monospace, "SF Mono", monospace;
+  font-size: 10px;
+  color: rgb(255 255 255 / 70%);
+  background: rgb(0 0 0 / 60%);
+  pointer-events: none;
+}

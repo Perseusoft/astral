@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-utils/schema.json",
+  "identifier": "pip",
+  "description": "What the Picture-in-Picture window is allowed to ask for. A capability of its own, rather than adding `pip` to the main window's `windows` list, because that list is what keeps the PiP webview away from the rest of the IPC surface: a floating video player has no business holding `secret_set`, `byok_llm_complete`, `agent_send_text`, `uadp_register_domain`, `browser_tab_*` or `update_install`, and a capability scoped to the window is the only thing that actually stops it. Without SOME capability naming `pip`, the window opens, renders, and every single `invoke` from it is refused by the ACL — the window works and the feature does not. `core:window:allow-start-dragging` is here because the window is borderless: `data-tauri-drag-region` is refused without it and the user cannot move the window at all. `allow-video-embed-base` is here because a YouTube embed in this window hits exactly the same missing-`Referer` refusal as in the main one, and composes with the same loopback wrapper.",
+  "windows": [
+    "pip"
+  ],
+  "webviews": [
+    "pip"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-pip-close",
+    "allow-pip-handoff-take",
+    "allow-pip-handoff-put",
+    "allow-pip-set-aspect",
+    "allow-playback-claim",
+    "allow-playback-yielded",
+    "allow-playback-release",
+    "allow-playback-owner",
+    "allow-video-embed-base"
+  ]
+}

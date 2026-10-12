@@ -241,9 +241,20 @@ fn the_capability_and_the_command_allowlist_agree() {
         .0;
     let declared: BTreeSet<String> = commands_block
         .split(',')
-        .filter_map(|line| {
-            let name = line.trim().trim_matches('"').trim();
-            (!name.is_empty() && !name.starts_with("//")).then(|| name.replace('_', "-"))
+        .filter_map(|chunk| {
+            // Comment lines are dropped line by line rather than by discarding
+            // the whole comma-separated chunk. A `// ...` line sits in the same
+            // chunk as the command name that follows it, so testing the chunk's
+            // first characters silently swallowed every command that had a
+            // comment above it — and a swallowed command reads here as a
+            // *grant with no command*, which is the opposite of the problem.
+            let name = chunk
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with("//"))?
+                .trim_matches('"')
+                .trim();
+            (!name.is_empty()).then(|| name.replace('_', "-"))
         })
         .collect();
 
@@ -270,6 +281,108 @@ fn the_capability_and_the_command_allowlist_agree() {
         orphaned.is_empty(),
         "capabilities/default.json grants {orphaned:?}, which build.rs does not declare \
          as a command — a permission for something that is not on the IPC surface"
+    );
+}
+
+/// The Picture-in-Picture window can drive its own playback and nothing else.
+///
+/// Two failures this stands against, and the repository has shipped the shape
+/// of both. The first is a window with no capability at all: it opens, renders,
+/// and every `invoke` from it is refused by the ACL, so the feature is wired,
+/// tested and dead. The second is the lazy fix for the first — adding `pip` to
+/// the main window's capability — which would hand a floating video player the
+/// keychain, the agent and the browser tabs.
+#[test]
+fn the_pip_window_is_granted_its_own_playback_and_nothing_else() {
+    let capability = read_json("capabilities/pip.json");
+
+    let windows: Vec<&str> = capability["windows"]
+        .as_array()
+        .expect("the pip capability must name the windows it applies to")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert_eq!(
+        windows,
+        vec!["pip"],
+        "the pip capability must apply to the pip window and only to it"
+    );
+
+    let permissions: Vec<&str> = capability["permissions"]
+        .as_array()
+        .expect("permissions")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+
+    // The window is borderless. Without this it cannot be moved at all, because
+    // `data-tauri-drag-region` is refused and there is no title bar to grab.
+    assert!(
+        permissions.contains(&"core:window:allow-start-dragging"),
+        "a borderless PiP window that cannot be dragged is a window nailed to the screen"
+    );
+    // A YouTube embed in this window needs the same loopback wrapper the main
+    // window does; see src/embed.rs.
+    assert!(permissions.contains(&"allow-video-embed-base"));
+    // It must be able to stop playing and to close itself.
+    for required in ["allow-playback-claim", "allow-playback-yielded", "allow-pip-close"] {
+        assert!(permissions.contains(&required), "the PiP window needs {required}");
+    }
+
+    for forbidden in [
+        "allow-secret-set",
+        "allow-secret-delete",
+        "allow-byok-llm-complete",
+        "allow-agent-send-text",
+        "allow-uadp-register-domain",
+        "allow-browser-tab-open",
+        "allow-update-install",
+        // Opening PiP is the main window's business. A PiP window that can open
+        // a PiP window is a loop with a window in it.
+        "allow-pip-open",
+    ] {
+        assert!(
+            !permissions.contains(&forbidden),
+            "the PiP window must not be granted {forbidden} — it shows a video"
+        );
+    }
+}
+
+/// Every `allow-*` the PiP capability grants must be a real command.
+#[test]
+fn the_pip_capability_grants_nothing_that_does_not_exist() {
+    let build_rs = std::fs::read_to_string(src_tauri().join("build.rs")).expect("build.rs");
+    let declared: BTreeSet<String> = build_rs
+        .split_once(".commands(&[")
+        .expect("allowlist")
+        .1
+        .split_once("])")
+        .expect("closed")
+        .0
+        .split(',')
+        .filter_map(|chunk| {
+            let name = chunk
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with("//"))?
+                .trim_matches('"')
+                .trim();
+            (!name.is_empty()).then(|| name.replace('_', "-"))
+        })
+        .collect();
+
+    let granted: Vec<String> = read_json("capabilities/pip.json")["permissions"]
+        .as_array()
+        .expect("permissions")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter_map(|p| p.strip_prefix("allow-").map(str::to_owned))
+        .collect();
+
+    let orphaned: Vec<&String> = granted.iter().filter(|g| !declared.contains(*g)).collect();
+    assert!(
+        orphaned.is_empty(),
+        "capabilities/pip.json grants {orphaned:?}, which build.rs does not declare"
     );
 }
 
