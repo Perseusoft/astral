@@ -4,6 +4,7 @@ import { TooltipLayer } from '@astral/astral-ui';
 import Topbar from './components/shell/Topbar';
 import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
+import MiniTv from './components/canvas/MiniTv';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -413,6 +414,17 @@ const App: Component = () => {
           </svg>
         </button>
       </Show>
+
+      {/* The floating Mini TV.
+          Mounted here, at the app root, and this position is the feature. The
+          video has to survive panels opening, closing and rearranging, so the
+          element that holds it must live outside the panel tree entirely — one
+          `<video>`, created once, moved by CSS. Inside `.astral-canvas-wrap` it
+          would be clipped by that element's `overflow: hidden` when fullscreen,
+          and inside `Canvas` it would share a parent with the panel list.
+          `MiniTv` is always mounted; only its contents are conditional, on the
+          one signal that means "a video is playing". See its module doc. */}
+      <MiniTv />
 
       {/* Clipboard copy toast */}
       <CopyToast />

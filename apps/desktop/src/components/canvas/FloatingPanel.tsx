@@ -17,6 +17,8 @@ import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { videoEmbedBase, youtubeEmbedUrl } from '../../lib/video-embed';
+import { playableChannel } from '../../lib/minitv-source';
+import { openMiniTv } from '../../store/minitv';
 import { SERVICE_COLORS, inferDataSource, type UadpObject } from '@astral/uadp-core';
 import {
   AstralComponent,
@@ -1854,6 +1856,27 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
   // Check if a video is playable (has a valid YouTube ID or stream URL)
   const isPlayable = (item: DataItem) => !!ytId(item) || !!s(item.data.stream_url) || !!s(item.data.video_url);
 
+  // ── The same video, in the floating Mini TV ───────────────────────────────
+  // This panel's player dies with the panel: closing it, or letting an answer
+  // land on top of it, takes the video with it. The Mini TV is the same stream
+  // in a window that outlives all of that, so the one place worth offering it
+  // from is right here, beside the title of the thing already playing.
+  //
+  // `playableChannel` is reused rather than a source being hand-built, so the
+  // Mini TV cannot be handed a URL shape the player has never been told about.
+  // It returns null for anything unrecognised and the button is then not drawn
+  // at all — the panel still has its own "preview only" state for those.
+  const miniTvFor = (item: DataItem) => {
+    const d = item.data;
+    const id = ytId(item);
+    const url = id ? `https://www.youtube.com/watch?v=${id}` : s(d.stream_url) || s(d.video_url);
+    if (!url) return null;
+    return playableChannel(url, {
+      title: s(d.title) || s(d.label),
+      posterUrl: s(d.thumbnail_url),
+    });
+  };
+
   const fmtDur = (secs: unknown) => {
     const n = Number(secs || 0); if (!n) return '';
     const m = Math.floor(n / 60); const sec = n % 60;
@@ -1951,7 +1974,27 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
             </div>
           </Show>
           {/* Now playing info */}
-          <div style={{ padding: '8px 12px', "border-bottom": '1px solid rgba(255,255,255,0.06)' }}>
+          <div style={{ padding: '8px 42px 8px 12px', position: 'relative', "border-bottom": '1px solid rgba(255,255,255,0.06)' }}>
+            {/* Pop it into the Mini TV. Absolutely positioned, with the row's
+                right padding widened to match, so this is an addition to the
+                row rather than a rebuild of it. */}
+            <Show when={miniTvFor(activeVideo())}>
+              {(src) => (
+                <button class="icon-btn" title={t('minitv.watch')} aria-label={t('minitv.watch')}
+                  onClick={() => {
+                    // The panel's own iframe stops first. Two players on one
+                    // stream is two audio tracks a few hundred milliseconds
+                    // apart, which sounds like a bug and is one.
+                    setPlaying(false);
+                    openMiniTv({ channel: src(), reason: 'user' });
+                  }}
+                  style={{ position: 'absolute', top: '6px', right: '8px', width: '28px', height: '28px', "min-width": '28px', "min-height": '28px' }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1"/><path d="M6 8h4"/>
+                  </svg>
+                </button>
+              )}
+            </Show>
             <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', "line-height": '1.3' }}>{s(activeVideo().data.title) || s(activeVideo().data.label)}</div>
             <div style={{ display: 'flex', gap: '8px', "margin-top": '3px', "font-size": 'var(--font-caption)', color: 'var(--text-muted)' }}>
               <Show when={chName(activeVideo().data)}><span>{chName(activeVideo().data)}</span></Show>

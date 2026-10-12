@@ -1203,6 +1203,29 @@ export default {
   'settings.reduce_motion.off_hint': 'Permitir de nuevo las animaciones de Astral',
   'settings.reduce_motion.os_note': 'Tu sistema pide movimiento reducido, así que el movimiento queda desactivado igualmente.',
 
+  // ── Mini TV ────────────────────────────────────────────────────────────
+  'minitv.title': 'Mini TV',
+  'minitv.watch': 'Verlo en la Mini TV',
+  'minitv.watch_desc':
+    'Una ventana flotante que sigue reproduciendo mientras abres paneles, preguntas y te mueves por Astral.',
+  'minitv.close': 'Cerrar la Mini TV',
+  'minitv.size_cycle': 'Cambiar el tamaño',
+  'minitv.fullscreen': 'Pantalla completa',
+  'minitv.exit_fullscreen': 'Salir de pantalla completa (Esc)',
+  'minitv.popout': 'Flotar sobre todo',
+  'minitv.resize': 'Arrastra para redimensionar',
+  'minitv.corner.top-left': 'Mover arriba a la izquierda',
+  'minitv.corner.top-right': 'Mover arriba a la derecha',
+  'minitv.corner.bottom-left': 'Mover abajo a la izquierda',
+  'minitv.corner.bottom-right': 'Mover abajo a la derecha',
+  'minitv.native_pip': 'Reproduciendo en Imagen en imagen',
+  'minitv.pip_window': 'Reproduciendo en la ventana flotante',
+  'minitv.bring_back': 'Traerlo de vuelta aquí',
+  'minitv.retry': 'Intentarlo de nuevo',
+  'minitv.loading': 'Iniciando el reproductor…',
+  'minitv.player_missing': 'El reproductor de la Mini TV aún no forma parte de esta compilación.',
+  'minitv.open_original': 'Abrirlo donde vive',
+  'minitv.too_small': 'No hay espacio suficiente en el lienzo para la Mini TV.',
   // ── Exportar ───────────────────────────────────────────────────────────
   'export.generated': 'Generado por Astral · {date}',
 

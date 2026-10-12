@@ -28,6 +28,21 @@ export type LinkAction =
   /** Load the page in an Astral browser panel (a native webview). */
   | 'browse'
   /**
+   * Play it in the floating Mini TV.
+   *
+   * Only ever offered for a link `lib/minitv-source.ts` recognises as a single
+   * piece of video, and — like `external` — never reachable from a remembered
+   * preference. "Always open every link in the Mini TV" is not a setting that
+   * could mean anything: the overwhelming majority of links are not video, and
+   * a preference that silently falls through to `browse` for all of them is a
+   * preference whose name describes almost nothing it does.
+   *
+   * Nor is it reachable from a modifier. The three modifiers are already spoken
+   * for and a fourth would be a keystroke nobody could guess for a destination
+   * that only exists on some links.
+   */
+  | 'minitv'
+  /**
    * Hand the URL to the operating system.
    *
    * Kept because some pages genuinely are not Astral's business — a bank's
@@ -193,6 +208,9 @@ export function embeddedLinkIntent(
  *    permanent default is a tick-box that un-browsers the app.
  *  • `ask` — "remember that I want to be asked" is already the default and is
  *    not reachable from inside the chooser anyway.
+ *  • `minitv` — see `LinkAction`. It applies to the small minority of links
+ *    that are video, so remembering it would be remembering a rule that cannot
+ *    be followed for most of what the user clicks.
  */
 export function preferenceForChoice(action: LinkAction): LinkPreference | null {
   return action === 'read' || action === 'browse' ? action : null;

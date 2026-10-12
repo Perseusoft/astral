@@ -13,6 +13,8 @@
 import { openExternal } from '@astral/uadp-renderer';
 import { dataStore } from '../store/data';
 import { askAboutLink, linkPreference } from '../store/link-open';
+import { openMiniTv } from '../store/minitv';
+import { playableChannel } from './minitv-source';
 import {
   embeddedLinkIntent,
   resolveLinkAction,
@@ -78,6 +80,22 @@ export function performLinkAction(action: LinkAction, intent: LinkIntent): void 
       // `X-Frame-Options` on half the web.
       dataStore.spawnBrowserPanel(url);
       return;
+
+    case 'minitv': {
+      // The floating window, from the chooser's third card. Recognition is
+      // re-run here rather than trusted from the caller: `performLinkAction` is
+      // the one place an action becomes a thing that happens, and a `minitv`
+      // action for a URL that is not video would otherwise open a frame with
+      // nothing in it. When it is not recognised the link falls through to a
+      // browser panel, which at least shows the user the page they clicked.
+      const playable = playableChannel(url, {
+        title: intent.title,
+        posterUrl: intent.favicon,
+      });
+      if (playable) openMiniTv({ channel: playable, reason: 'user' });
+      else dataStore.spawnBrowserPanel(url);
+      return;
+    }
 
     case 'external':
       // The escape. Reached by Alt-click and by the chooser's third row, never
