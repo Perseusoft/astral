@@ -234,7 +234,7 @@ Así que ningún valor de `referrerpolicy` lo arregla. El *embed* necesita un do
 
 **El `origin=` no tiene nada que ver con esto.** **[medido]** El *embed* sigue dando el error 153 con `origin=` puesto. Es el trabajo dos.
 
-### 4.2 Trabajo dos: alojar el relé de YouTube
+### 4.2 Trabajo dos: alojar el relé
 
 `origin=` (con `enablejsapi=1`) es lo que hace falta para hablar con el reproductor de YouTube, y **no sirve de nada para el `Referer`**. Esa distinción ya está en los comentarios de `embed.rs` y merece sobrevivir en prosa, porque las dos cosas se pisan en la misma línea de la misma URL.
 
@@ -242,7 +242,20 @@ Así que ningún valor de `referrerpolicy` lo arregla. El *embed* necesita un do
 
 Por tanto la aplicación **no puede** hablar con el reproductor directamente, y algo dentro de este documento tiene que llevar la conversación. Eso es exactamente lo que el *picture-in-picture* necesita: entregar un vídeo en curso a una segunda ventana significa preguntarle a la primera por dónde iba.
 
-**[medido]** De extremo a extremo por los dos saltos: ACK de suscripción a 4134 ms, reproductor listo a 4385 ms, y un `seekTo` que aterrizó **14 ms** después de que el comando cruzara ambos saltos. Compárese con Vimeo, que no necesita envoltorio ni `origin`: **[medido]** listo a 3883 ms, `setCurrentTime(30)` aterrizado tras 1638 ms — dos órdenes de magnitud más lento. Las escalas además difieren: YouTube informa el volumen de 0 a 100, Vimeo de 0 a 1, y los puentes normalizan al 0–1 que usa una captura.
+**[medido]** De extremo a extremo, desde una página *cross-origin* y a través del envoltorio real servido por Rust:
+
+| | ACK / `ready` | muestras | `seek` aterrizado |
+| --- | --- | --- | --- |
+| YouTube | 3251 ms | 81 | **11 ms** |
+| Vimeo | 2329 ms | 63, avanzando hasta 107,9 s | **479 ms** |
+
+Las escalas difieren y los puentes normalizan: YouTube informa el volumen de 0 a 100, Vimeo de 0 a 1, y una captura usa el 0–1.
+
+### 4.2.1 El relé ya no es solo de YouTube, y eso es correcto
+
+`needs_relay` es hoy **"tiene `time_api`"**, lo que cubre YouTube **y** Vimeo. Es un cambio deliberado contra la instrucción inicial de mantener el relé solo para YouTube, y la razón es que la alternativa era peor: una tabla de proveedores anunciando `time_api: "vimeo-player-js"` para un reproductor que está a dos saltos es **o una mentira sobre la que el puente actúa, o un Vimeo que cae en silencio a `restarts`**. Si alguien quiere volver atrás, es una línea en un sitio (`needs_relay` en `embed.rs`), y lo que hay que arreglar entonces está en §4.6.
+
+Vimeo no necesita el envoltorio **para sí mismo** — ni por el `Referer` ni por su API — pero lo atraviesa porque el reproductor enmarca *todos* los proveedores por él (`MiniTvPlayer.tsx` → `embedUrl(base, provider.slug, …)`). Una sola vía de enmarcado es la propiedad que hace que el CSP por respuesta de §4.3 sea el único que importa.
 
 ### 4.3 Por qué el relé usa un hash SHA-256 y no `'unsafe-inline'`
 
@@ -260,7 +273,7 @@ form-action 'none'; base-uri 'none'
 
 (El `'unsafe-inline'` que queda es de `style-src`, no de `script-src`. Un atributo `style` no ejecuta nada.)
 
-**Y por eso no hace falta tocar `tauri.conf.json` para nada que se enmarque a través del envoltorio.** Es la razón de que la decisión correcta sea pasar *todos* los proveedores por él, incluido Vimeo, que no lo necesita para el `Referer` ni para su API: un solo camino de enmarcado, un solo CSP estrecho que nombra un origen, y nada que ampliar en el documento de la aplicación. Ver §8 para el caso de Vimeo, que estaba roto en la rama integrada precisamente por haberse salido de aquí.
+**Y por eso no hace falta tocar `tauri.conf.json` para nada que se enmarque a través del envoltorio.** Como *todo* se enmarca por él (§4.2.1), **el único `frame-src` que importa es el del propio envoltorio**, que nombra exactamente un host por respuesta. No hay, ni se quiere, una lista de orígenes en el documento de la aplicación: ampliar `frame-src` allí sería permanente, y PeerTube no podría estar en ella de todos modos — su origen es por instancia, así que enmarcarlo directamente exigiría `frame-src https:`, demasiado ancho para ser aceptable. El envoltorio ya es obligatorio para PeerTube, así que una lista no lo eliminaría: solo añadiría una segunda vía a su lado.
 
 ### 4.4 Por qué un relé de dos orígenes no es un *confused deputy*
 
@@ -270,7 +283,14 @@ Este documento es alcanzable por cualquier cosa que corra en el webview de la ap
 - **El vocabulario es cerrado.** Dos tipos de mensaje de entrada (`subscribe`, `cmd`), tres de salida (`subscribed`, `ready`, `info`), ocho comandos y seis claves de información. Cualquier otra cosa se descarta donde llega.
 - **Nada de un mensaje llega a un nombre de propiedad ni de función.** El comando reenviado es la entrada **encontrada en** la lista blanca, no la cadena que llegó; las claves de información copiadas son las de la lista, no las del reproductor; los argumentos tienen que ser números o booleanos, dos como máximo. No hay `eval`, no hay indexado `[d.algo]`, y no hay camino desde aquí a la aplicación.
 
-**[medido]** Seis mensajes hostiles movieron el cabezal de reproducción exactamente nada.
+**[medido]** Y se midió, ahora con las dos gramáticas en el relé:
+
+- Seis mensajes hostiles contra el camino de YouTube: el cabezal no se movió nada.
+- Cinco mensajes hostiles contra el de Vimeo: tampoco.
+- El sobre de YouTube (`{astral:'cmd',…}`) enviado a un marco de Vimeo: nada.
+- Control negativo con los `APP_ORIGINS` que se envían: **no recibió nada, ni siquiera `ready`**.
+
+Ese último es el que confirma que la comprobación de origen es la que hace el trabajo y no una coincidencia de forma de los mensajes.
 
 ### 4.5 La tabla de proveedores, y por qué TypeScript no guarda copia
 
@@ -291,7 +311,21 @@ Cosas de esa forma que hay que saber:
 - **Twitch son dos filas**, `twitch` (canal en vivo) y `twitch_vod`, separadas a propósito: un login de Twitch puede ser todo dígitos, así que el tipo no se puede recuperar del id y adivinarlo sería un error. La forma de la URL es lo que desambigua, y eso se sabe en `lib/minitv-source.ts` y en ningún sitio posterior.
 - **`id_parts` puede tener varios segmentos** (Odysee es nombre + claimId; PeerTube es instancia + uuid), así que nada puede suponer un solo id.
 
-### 4.6 La base es una plantilla, no un prefijo
+### 4.6 Dos hechos del reproductor de Vimeo que hacen que el código parezca mal
+
+Esta sección existe porque el código que la implementa **parece equivocado y es correcto**, y lo primero que hace alguien con código que parece equivocado es arreglarlo. Las dos mediciones son contra `player.vimeo.com` directamente, sin envoltorio, así que son comportamiento de Vimeo y no nuestro.
+
+**1. Un *listener* pedido antes de que el reproductor esté listo no registra nada — y la petición idéntica después se descarta por duplicada.** El reproductor hace ACK en los dos casos, así que desde fuera no se observa nada. **[medido]** `{method:'addEventListener',value:'timeupdate'}` repetido cada 300 ms desde la carga de la página produjo **0 eventos en 14 s** mientras el vídeo estaba demostrablemente reproduciéndose (`currentTime` 10,81, `readyState` 4). Enviado **una vez, después de `{event:'ready'}`** → **41 eventos**. Un control con `new Vimeo.Player(...)` obtuvo 43.
+
+Consecuencia incómoda: el bucle de repetir-hasta-listo de `vimeoBridge` — que es lo honesto de escribir cuando no puedes ver dentro del reproductor — **nunca podría haber funcionado**, con envoltorio o sin él.
+
+**2. El reproductor moderno ignora una cadena JSON.** **[medido]** Stringificado: 0 muestras. Enviado como objeto: 63. La API de YouTube exige la cadena; el SDK de Vimeo solo stringifica para IE 8–9. Los dos proveedores están en desacuerdo, y por eso **los dos puentes no deben uniformarse**.
+
+**Qué absorbe eso hoy.** El relé guarda lo que la aplicación pidió, lo registra cuando el reproductor dice que está listo (`{event:'ready'}` o un eco de `{method:'ping'}`), y nunca registra un evento dos veces. Así el puente repetitivo funciona sin cambios.
+
+> **Advertencia, y está también en `playback-handoff.ts` junto al código que protege.** Las dos propiedades se invierten si alguien vuelve a enmarcar Vimeo directamente. En ese caso `vimeoBridge` tiene que mandar `addEventListener` **exactamente una vez, después de `{event:'ready'}`, y como objeto**; y su `peerOrigin` — que hoy es `originOf(embedUrl)`, es decir **el origen del envoltorio** y ya no un origen de Vimeo — tendría que volver a apuntar a `player.vimeo.com`. Hoy es correcto tal como está y debe quedarse así.
+
+### 4.7 La base es una plantilla, no un prefijo
 
 `video_embed_base()` devuelve:
 
@@ -305,7 +339,7 @@ Esto rompió de verdad: el código que había hacía `` `${base}/${videoId}` ``,
 
 El parser de la tabla es deliberadamente tolerante (snake_case y camelCase, array suelto o envuelto en `{providers:[…]}`, aspecto como `1.777` / `"16:9"` / `"16/9"`) y lanza un `ProviderTableError` **nombrando el campo ofensor** en lugar de fallar al pintar. Esa tolerancia hay que conservarla; también hizo que el parser ignorara en silencio los campos que fueron apareciendo (`name`, `time_api`, `audio_only`, `fixed_height_px`, `id_parts`, `id_patterns`) hasta que se leyeron explícitamente — con `name` sin leer, el nombre visible de cada proveedor caía a su propio *slug* y la interfaz decía "youtube".
 
-### 4.7 El `time_api` y una degradación que parecía honesta
+### 4.8 El `time_api` y una degradación que parecía honesta
 
 `time_api` declara un **protocolo**, no un proveedor: `"youtube-iframe-api"`, `"vimeo-player-js"`, o ausente. Ausente significa que no hay forma de leer el cabezal, así que un *pop-out* **se reinicia desde el principio** — un resultado aceptable y una sorpresa inaceptable, que es la razón de que `handoffFidelity()` exista y esté pensado para pintarse *antes* de que el usuario pulse.
 
@@ -432,9 +466,15 @@ Verificado: ni el reproductor ni la ventana esperan. El reproductor pone `status
 Esto es la sección que no debe convertirse en una lista de tareas enterrada. Son huecos, no pendientes: cosas que hoy no sabemos o no funcionan, escritas para que nadie las descubra creyendo que era un error nuevo.
 
 - **Nadie ha lanzado la aplicación.** Todo lo de este documento está verificado por compilación y por tests, más un *bundle* de producción que emite las dos entradas de webview. Ninguna ruta se ha recorrido con un ratón. Las dos primeras que habría que pulsar son el *pop-out* (§6 — el camino que estaba muerto, y en macOS una ventana construida fuera del hilo principal **se cuelga** en lugar de fallar) y un VOD de Twitch (el id doblemente prefijado, §4.5).
-- **Vimeo se enmarcaba directamente y eso no podía funcionar.** **[medido]** La ruta de *handoff* enmarcaba `player.vimeo.com` desde el webview de la aplicación, saltándose el envoltorio — y el `frame-src` que se envía en `tauri.conf.json` **no incluye `player.vimeo.com`**, así que el marco se rechazaba por CSP. *Decidido y despachado al agente de Rust: Vimeo pasa por el envoltorio como todo lo demás.* El razonamiento está en §4.3: una sola vía de enmarcado y un solo CSP por respuesta que nombra un único origen. La alternativa era abrir `frame-src` a nueve orígenes de forma permanente para la comodidad de un proveedor, y además **PeerTube no puede estar en esa lista** — su origen es por instancia, así que enmarcarlo directamente exigiría `frame-src https:`, que es demasiado ancho. Esa asimetría es por sí sola el argumento: el envoltorio ya es obligatorio para PeerTube, así que la lista no eliminaría el envoltorio, solo añadiría una segunda vía al lado.
-- **Internet Archive no monta reproductor.** **[medido]** La ruta devuelve 200 y es enmarcable, pero el documento del *embed* lanza el `TypeError: Cannot read properties of null (reading 'categories')` **de archive.org** y no monta nada — también cargado como documento principal, sin envoltorio y sin nada de nuestro CSP, mientras que `/details/<mismo id>` carga bien. Hubo además 502 intermitentes. Un marco permanentemente en blanco es una afordancia muerta. *Decidido y despachado al agente de Rust: la fila se cierra o se retira.*
-- **Dailymotion funciona con un *player id* prestado.** No existe forma de *embed* sin cuenta; la forma `geo.dailymotion.com/player.html?video=<id>` está **muerta — 403** con cualquier `Referer`, aunque su propia API siga anunciándola. Se envía `DAILYMOTION_PLAYER_ID = "x8lr5"`, el id del ejemplo de su documentación, medido reproduciendo un vídeo público de un tercero. Pueden retirarlo cuando quieran, y el fallo entonces es un 403 dentro de un iframe que el reproductor **no puede ver** por ser *cross-origin*: `status` ya está en `'ready'`, así que el usuario tendría un marco vacío y silencioso. Falta hacer ese fallo legible.
+- **El puente de Vimeo hablaba al envoltorio y el envoltorio no le contestaba.** *Resuelto en `feat/minitv-registry-followup`; se deja escrito porque el diagnóstico que circuló primero era otro.* La primera lectura fue que el CSP bloqueaba un iframe de Vimeo enmarcado directamente. **Era falso**: el frontend integrado ya enmarca *todos* los proveedores por el envoltorio, así que nada estaba bloqueado y `tauri.conf.json` no necesitaba ningún cambio. La rotura estaba una capa más adentro — `vimeoBridge` publica Player.js en `originOf(embedUrl)`, que es el origen **del envoltorio**, y el envoltorio, que entonces era solo de YouTube, descartaba todo lo que le decía. Así que `handoffFidelity()` devolvía `exact` mientras el puente muestreaba **cero**: una degradación que informa de éxito, que es la peor forma que puede tomar un fallo. El arreglo fue extender el relé a cualquier proveedor con `time_api` (§4.2.1) y absorber en él las dos rarezas del reproductor de Vimeo (§4.6).
+
+  Lo que queda de aquí es una lección sobre el método, no sobre Vimeo: **el síntoma era "no hay posición" y la causa estaba a dos capas de la primera hipótesis plausible.** Un CSP que rechaza un marco deja rastro en la consola; un envoltorio que descarta un `postMessage` por protocolo no deja ninguno.
+- **Internet Archive está retenido, no borrado.** **[medido]** La ruta devuelve 200, no manda `X-Frame-Options`, y la gramática del identificador es la suya. Sigue sin montar reproductor: el documento del *embed* lanza el `TypeError: Cannot read properties of null (reading 'categories')` **de archive.org** y para, lo que se reproduce cargado como documento principal, sin envoltorio y sin nada de nuestro CSP, mientras `/details/<el mismo identificador>` carga limpio. archive.org además contestaba 502 intermitentes, incluso desde `/metadata/`.
+
+  Un proveedor que pinta un marco permanentemente en blanco es indistinguible, para quien lea un informe de error, de un fallo nuestro. Así que la fila vive en `WITHHELD` dentro de `prism::video` **con la medición adjunta**, no borrada: volver a ofrecerla es mover una entrada a `PROVIDERS`. Y los tests de corrección de filas **siguen iterando las retenidas a propósito**, porque una fila que está mal mientras espera se enviaría mal el día que se ofrezca. Lo que tendría que cambiar primero es que la propia página de *embed* de archive.org monte un reproductor; se verifica con `cargo test -p astral-desktop -- --ignored serve_for_a_browser`.
+- **Dailymotion funciona con un *player id* prestado, y la fila lo dice.** No existe forma de *embed* sin cuenta; la forma `geo.dailymotion.com/player.html?video=<id>` está **muerta — 403** con cualquier `Referer`, aunque su propia API siga anunciándola. Se envía `DAILYMOTION_PLAYER_ID = "x8lr5"`, el id del ejemplo de su documentación, medido reproduciendo un vídeo público de un tercero. Pueden retirarlo cuando quieran.
+
+  La fila lleva ahora `borrowed_player_id: true`, con un test que ata la bandera a la constante para que las dos no puedan separarse. Lo que **sigue abierto es la redacción en la interfaz**: el fallo, el día que llegue, es un 403 dentro de un iframe que el reproductor **no puede ver** por ser *cross-origin* — `status` ya está en `'ready'`, así que el usuario tendría un marco vacío y silencioso. La bandera es el dato; qué decirle al usuario es una decisión del producto, no del código.
 - **`fixed_height_px` se parsea y no se honra.** La geometría de la ventana es 16:9 de principio a fin y deriva `MINITV_MIN_WIDTH` de `h = w/(16/9)`. Un reproductor de audio de 400 px dentro de un marco 16:9 queda con bandas — visualmente mal, no roto, y para `audio_only` un rectángulo negro es discutiblemente el dibujo correcto porque no hay nada que mostrar. Hacer que el aspecto dependa del proveedor toca `minitv-geometry.ts`, su test de 397 líneas y los invariantes de maquetación móviles.
 - **El PiP que no roba el foco no está implementado en macOS**, y si se implementa **cuesta toda la entrada de teclado**. Una ventana `NSPanel` no activante no recibe eventos de teclado, así que los atajos del reproductor dejarían de existir dentro de ella. Es un intercambio, no una mejora, y hay que decidirlo a la vista de eso.
 - **Windows y Linux están completamente sin probar** para la ventana PiP. El código de elevación por encima de espacios de pantalla completa es específico de AppKit (`NSWindowCollectionBehaviorFullScreenAuxiliary`, que no lo pone nada en Tauri) y no tiene equivalente escrito en las otras dos plataformas.
@@ -512,7 +552,7 @@ Ninguno de estos es "probar otra librería". Cada uno cambia una fila de §8.
 1. **Lanzar la aplicación y recorrer las rutas.** `cd apps/desktop && cargo tauri dev`, y pulsar: la tercera tarjeta del selector de enlaces, "Ver en el Mini TV" del panel de vídeo, el botón de flotar (las dos ramas: PiP nativo concedido y PiP nativo denegado), cerrar la ventana PiP con su propia cruz, y matar el proceso de la ventana PiP para ejercitar `surface_gone`.
 2. **Volcar el sondeo de DRM por plataforma**, hasta `createMediaKeys()`, en el binario firmado, y anotarlo con fecha en `Astral_Streaming_DRM.md` §2.3.
 3. **Decidir el aspecto por proveedor** (`fixed_height_px`), o decidir explícitamente que el marco es siempre 16:9 y que un proveedor de solo audio se dibuja con bandas. Las dos son respuestas; no tener ninguna escrita no lo es.
-4. **Hacer legible el fallo de Dailymotion**, que hoy es un 403 invisible dentro de un iframe.
+4. **Decidir la redacción de Dailymotion en la interfaz.** El dato ya existe (`borrowed_player_id` en la fila); lo que falta es qué se le dice al usuario el día que el *player id* prestado deje de servir, porque el 403 llega dentro de un iframe que el reproductor no puede inspeccionar.
 5. **Probar la ventana PiP en Windows y Linux**, empezando por si `always_on_top` basta sin el equivalente de `NSWindowCollectionBehaviorFullScreenAuxiliary`.
 6. **Medir el coste real del PiP no activante en macOS** antes de implementarlo: si cuesta todo el teclado, probablemente no se quiere.
 

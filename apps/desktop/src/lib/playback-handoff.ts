@@ -460,14 +460,66 @@ const youtubeBridge: TimeBridge = {
 };
 
 /**
- * Vimeo, by way of Player.js, spoken directly to `player.vimeo.com`.
+ * Vimeo, by way of Player.js — spoken **through the loopback wrapper**.
  *
- * No relay and no `origin` parameter: Vimeo requires neither, and a Vimeo embed
- * does not need the loopback wrapper either — the wrapper exists for YouTube's
- * `Referer` requirement alone.
+ * ## Read this before tidying anything in here
+ *
+ * Two things below look wrong and are right, and both invert if anyone ever
+ * reverts to framing Vimeo directly. They are written here rather than in
+ * `docs/` because this is the file someone will be editing when they break
+ * them.
+ *
+ * This comment used to say "no relay and no `origin` parameter: Vimeo requires
+ * neither, and a Vimeo embed does not need the loopback wrapper either". The
+ * first half is still true *of Vimeo* and the conclusion is now false *of us*:
+ * the player frames every provider through the wrapper
+ * (`MiniTvPlayer.tsx` → `embedUrl(base, provider.slug, …)`), so Player.js is
+ * two hops away and `needs_relay` in `embed.rs` is now "has a `time_api`",
+ * which covers Vimeo as well as YouTube.
+ *
+ * That is also the bug this comment's previous version caused. The bridge
+ * posted at `originOf(embedUrl)` — correct, but that is the **wrapper's**
+ * origin — and the wrapper, being YouTube-only at the time, dropped everything
+ * it said. `handoffFidelity()` went on returning `exact` while the bridge
+ * sampled **zero**: a degradation that reports success, which is the worst
+ * shape a failure can take.
+ *
+ * ### 1. `peerOrigin` is the wrapper's origin, not a Vimeo origin
+ *
+ * `originOf(url)` is handed the embed URL, which is now
+ * `http://127.0.0.1:<port>/…`. It must stay that way. A "fix" that hardcodes
+ * `https://player.vimeo.com` here posts across the wrong boundary and gets
+ * silence, which looks identical to a video with no time API.
+ *
+ * ### 2. The repeat-until-ready loop could never have worked on its own
+ *
+ * It is the honest thing to write when you cannot see inside the player, and
+ * **[medido]** against `player.vimeo.com` directly, with no wrapper, it is
+ * futile: a listener requested *before* the player is ready registers nothing,
+ * and the identical request afterwards is discarded as a duplicate. The player
+ * ACKs either way, so nothing is observable from out here.
+ *
+ *   - `{method:'addEventListener',value:'timeupdate'}` every 300 ms from page
+ *     load → **0 events in 14 s**, while the video was demonstrably playing
+ *     (`currentTime` 10.81, `readyState` 4).
+ *   - the same message sent **once, after `{event:'ready'}`** → **41 events**.
+ *     A `new Vimeo.Player(...)` control got 43.
+ *
+ * The loop is harmless *only* because the relay now absorbs it: it holds what
+ * the app asked for, registers it when the player says ready (`{event:'ready'}`
+ * or a `{method:'ping'}` echo), and never registers an event twice. Framed
+ * directly, this bridge would have to send `addEventListener` **exactly once,
+ * after `{event:'ready'}`** — and as an **object**, because **[medido]** the
+ * modern player ignores a JSON string (stringified: 0 samples; as an object:
+ * 63). YouTube's API requires the string; Vimeo's SDK only stringifies for
+ * IE 8–9. The two providers disagree, which is why neither side of this file
+ * should be made uniform with the other.
+ *
+ * See `docs/Astral_MiniTV.md` §4.2 and §4.6 for the measurements end to end.
  */
 const vimeoBridge: TimeBridge = {
   kind: 'vimeo',
+  // The wrapper's origin — see the note above. Not `player.vimeo.com`.
   peerOrigin: (url) => originOf(url),
   subscribe(host, onSample) {
     let ready = false;
@@ -502,8 +554,16 @@ const vimeoBridge: TimeBridge = {
         at: 0,
       });
     });
-    // Vimeo emits `ready` once. Attaching late would miss it forever, so the
-    // subscription is re-sent until a timeupdate proves it took.
+    // Vimeo emits `ready` once, so attaching late would miss it forever and the
+    // subscription is re-sent until it takes.
+    //
+    // **This loop does not do what it looks like it does.** Measured against
+    // the player directly, a pre-ready `addEventListener` registers nothing and
+    // the identical post-ready one is dropped as a duplicate, so repetition
+    // alone never produced a single event. What makes it work is the relay
+    // holding the request and registering it once, when the player says ready.
+    // Do not take the repetition as evidence that this bridge is robust on its
+    // own, and do not remove the relay on the strength of it. Header, point 2.
     const stopHandshake = host.repeat(300, () => {
       if (ready) {
         stopHandshake();
