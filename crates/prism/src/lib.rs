@@ -73,11 +73,13 @@ mod structure;
 mod text;
 mod time;
 pub mod types;
+pub mod video;
 
 use rayon::prelude::*;
 use url::Url;
 
 pub use mark::{By, Mark, Method, Signal};
+pub use video::{PlayerParams, Provider, ProviderInfo, Sizing, TimeApi, VideoRef};
 pub use types::{
     Article, Author, Derived, MediaItem, Money, Payload, Post, Product, Publisher, Seller, Variant,
     WebPage,
@@ -177,7 +179,7 @@ impl Prism {
             url: &capture.url,
             domain: domain_of(&capture.url),
         };
-        let found = found_signals(&ld, &og, &shape, &dom);
+        let found = found_signals(&ld, &og, &shape, &dom, &capture.url);
 
         // Rung 1a — a schema.org entity this crate has a table for.
         if let Some((node, family)) = jsonld::main_entity(&ld, capture.url.as_str()) {
@@ -238,6 +240,7 @@ fn found_signals(
     og: &opengraph::OpenGraph,
     shape: &structure::Shape,
     dom: &html::Dom,
+    url: &Url,
 ) -> Vec<Signal> {
     let mut out: Vec<Signal> = Vec::new();
     let mut push = |s: Signal| {
@@ -282,12 +285,19 @@ fn found_signals(
     if dom.canonical().is_some() {
         push(Signal::tagged("link", "canonical"));
     }
+    // The page's address is not the page, but it bears on the decision as much
+    // as a meta tag does: `vimeo.com/22439234` is a video whatever the markup
+    // says. The token is the provider's slug, so a reader can see which row of
+    // `video::PROVIDERS` matched.
+    if let Some(reference) = video::VideoRef::from_page_url(url.as_str()) {
+        push(Signal::tagged("url", reference.provider().slug));
+    }
     out
 }
 
 fn finish(by: By, capture: &Capture, ctx: &Ctx<'_>, built: Built, method: Method, found: Vec<Signal>) -> Derived {
     let Built {
-        payload,
+        mut payload,
         ts,
         lang,
         label,
@@ -296,6 +306,23 @@ fn finish(by: By, capture: &Capture, ctx: &Ctx<'_>, built: Built, method: Method
     let mut signals = vec![decisive.clone()];
     signals.extend(found.into_iter().filter(|s| *s != decisive));
     let mut mark = Mark::new(by, capture.url.as_str(), method, signals, capture.retrieved_ts);
+
+    // A video page that did not state where its player lives, on a host whose
+    // URL shape names a provider (`video::PROVIDERS`): the player URL follows
+    // from the page's own address through a fixed table, so it is read, not
+    // guessed, and the rung does not change. It is still not the publisher's
+    // word, so it is flagged — the field exists because the Mini TV needs a
+    // frame to open, and a client that wants only what the page said can tell
+    // the difference. Pages that declared an `embedUrl` or an `og:video:url`
+    // keep theirs untouched.
+    if let Payload::MediaItem(item) = &mut payload {
+        if item.embed_url.is_none() {
+            if let Some(reference) = video::VideoRef::from_page_url(capture.url.as_str()) {
+                item.embed_url = Some(reference.embed_url());
+                mark = mark.with_synthesized("$.embed_url");
+            }
+        }
+    }
 
     // `ts` means "published" on an article, a post or a media item; when the
     // page stated no date the base contract still needs one, and the retrieval

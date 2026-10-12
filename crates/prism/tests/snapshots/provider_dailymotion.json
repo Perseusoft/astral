@@ -1,0 +1,34 @@
+{
+  "derived": {
+    "by": "client",
+    "engine": "prism/0.1.8",
+    "from": "https://www.dailymotion.com/video/x8r4af3",
+    "method": "declared",
+    "signals": [
+      "og:video.other",
+      "html:lang",
+      "url:dailymotion"
+    ],
+    "synthesized": [
+      "$.embed_url",
+      "$.ts"
+    ],
+    "ts": 1791400000
+  },
+  "embed_url": "https://geo.dailymotion.com/player/x8lr5.html?video=x8r4af3",
+  "ext": {},
+  "id": "https://www.dailymotion.com/video/x8r4af3",
+  "label": "Ponad 7 mln euro dla dwóch Lokalnych Grup Działania",
+  "lang": "en",
+  "links": [
+    {
+      "href": "https://www.dailymotion.com/video/x8r4af3",
+      "rel": "canonical"
+    }
+  ],
+  "title": "Ponad 7 mln euro dla dwóch Lokalnych Grup Działania",
+  "ts": 1791400000,
+  "type": "video",
+  "uadp_type": "uadp:media_item",
+  "uadp_version": "1.0"
+}

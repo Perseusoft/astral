@@ -176,6 +176,7 @@ fn main() {
             commands::update::update_check,
             commands::update::update_install,
             embed::video_embed_base,
+            embed::video_embed_providers,
             pip::pip_open,
             pip::pip_close,
             pip::pip_is_open,
