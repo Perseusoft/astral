@@ -1,0 +1,1036 @@
+{
+  "recorded_at": "2026-10-12T19:08:42.174Z",
+  "query": "schedule",
+  "variables": {
+    "from": 1792108800,
+    "to": 1792195200,
+    "page": 1,
+    "perPage": 25
+  },
+  "data": {
+    "Page": {
+      "pageInfo": {
+        "currentPage": 1,
+        "hasNextPage": false,
+        "total": 15
+      },
+      "airingSchedules": [
+        {
+          "airingAt": 1792111800,
+          "episode": 3,
+          "media": {
+            "id": 217577,
+            "idMal": 65007,
+            "title": {
+              "romaji": "Mazenchu",
+              "english": null,
+              "native": "マゼンチュ"
+            },
+            "format": "TV_SHORT",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": null,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "Mazenchu is set in a school where all kinds of food can live out their youth and form friendships, rivalries, and bittersweet romances.\n<br><br>\n(Source: Anime News Network)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx217577-bYfoFScj9Pwi.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx217577-bYfoFScj9Pwi.jpg",
+              "color": "#f1a11a"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Slice of Life"
+            ],
+            "averageScore": null,
+            "siteUrl": "https://anilist.co/anime/217577",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 2
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792111800,
+              "episode": 3
+            },
+            "externalLinks": [
+              {
+                "url": "https://www.ktv.jp/mazenchu/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://x.com/_mazenchu",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.instagram.com/mazenchu_official/",
+                "site": "Instagram",
+                "type": "SOCIAL",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792119600,
+          "episode": 11,
+          "media": {
+            "id": 191832,
+            "idMal": 61607,
+            "title": {
+              "romaji": "Shiguang Dailiren III",
+              "english": "Link Click Season 3",
+              "native": "时光代理人 第三季"
+            },
+            "format": "ONA",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": 21,
+            "season": null,
+            "seasonYear": null,
+            "description": "After the Li Tianchen case comes to a close, peace appears to return to Time Photo Studio—until the disappearance of Xia Fei draws everyone back into a web of fate. With Vein's return and Qiao Ling's newfound abilities, Cheng Xiaoshi and Lu Guang begin uncovering the truth behind the mysterious Bahati fire.\n<br><br>\nAs the investigation deepens, hidden connections emerge between the case and Cheng Xiaoshi's parents. Meanwhile, Liu Xiao, a member of a mysterious organization, sets his own plans in motion, while the intervention of Inspector Jae introduces new uncertainties. As secrets buried in the past resurface, the search for truth becomes more dangerous than ever.\n<br><br>\n(Source: bilibili, translated)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx191832-bsnCaLNVjzEw.png",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx191832-bsnCaLNVjzEw.png",
+              "color": "#d66b1a"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/191832-cBWXNPNVhA1s.jpg",
+            "genres": [
+              "Drama",
+              "Mystery",
+              "Supernatural",
+              "Thriller"
+            ],
+            "averageScore": 85,
+            "siteUrl": "https://anilist.co/anime/191832",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 8,
+              "day": 14
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792119600,
+              "episode": 11
+            },
+            "externalLinks": [
+              {
+                "url": "https://x.com/sgdlr_offical/",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.crunchyroll.com/series/GP5HJ8E81/link-click",
+                "site": "Crunchyroll",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.bilibili.com/bangumi/media/md26949780",
+                "site": "Bilibili",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://youtube.com/playlist?list=PLU90m5tcq7b0&si=pg_BN47xePVo7POD",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792137600,
+          "episode": 4,
+          "media": {
+            "id": 210482,
+            "idMal": 61469,
+            "title": {
+              "romaji": "JoJo no Kimyou na Bouken: Steel Ball Run - 2nd & 3rd STAGE",
+              "english": "STEEL BALL RUN JoJo's Bizarre Adventure 2nd - 3rd STAGE",
+              "native": "ジョジョの奇妙な冒険 スティール・ボール・ラン 2nd＆3rd STAGE"
+            },
+            "format": "ONA",
+            "status": "RELEASING",
+            "episodes": 11,
+            "duration": null,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "In the 2nd STAGE, a desert crossing spanning roughly 750 miles- the land that Johnny Joestar and Gyro Zeppeli must challenge, is home to the area that is feared as the \"Devil's Palm.\" In 1875, a threat lurking in said desert wiped out a cavalry of 26 people, eliciting fear from the local native people. As ominous incidents begin to unfold, they are forced to realize that this race is far more than a mere competition. The two press forward, where countless hidden motives collide..<br><br>\n\n(Source: Warner Bros. Japan Anime, Netflix Anime, edited)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx210482-P1VNKbqdJ6Zj.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx210482-P1VNKbqdJ6Zj.jpg",
+              "color": "#f1ae50"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/210482-pYAD0IbzNbgS.jpg",
+            "genres": [
+              "Action",
+              "Adventure",
+              "Drama",
+              "Mystery",
+              "Supernatural"
+            ],
+            "averageScore": 85,
+            "siteUrl": "https://anilist.co/anime/210482",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 9,
+              "day": 25
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792137600,
+              "episode": 4
+            },
+            "externalLinks": [
+              {
+                "url": "https://x.com/anime_jojo",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://jojo-portal-anime.com/sbr/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.instagram.com/jojotheanimation/",
+                "site": "Instagram",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.netflix.com/title/82116553",
+                "site": "Netflix",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792143600,
+          "episode": 3,
+          "media": {
+            "id": 194207,
+            "idMal": 62039,
+            "title": {
+              "romaji": "Pan Dorobou",
+              "english": null,
+              "native": "パンどろぼう"
+            },
+            "format": "TV_SHORT",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": 9,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "Kadokawa announced on June 9th, 2025 that Keiko Shibata's Pan Dorobou (Bread Thief) picture book will have an anime adaptation. The announcement did not reveal the anime's format. The picture books center on a piece of bread that also steals bread from bakeries in the city.<br><br>\n(Source: Anime News Network)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx194207-7n4M6jOwLdcF.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx194207-7n4M6jOwLdcF.jpg",
+              "color": "#e4a10d"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/194207-6yQitDZ3uOi5.jpg",
+            "genres": [
+              "Comedy"
+            ],
+            "averageScore": null,
+            "siteUrl": "https://anilist.co/anime/194207",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 2
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792143600,
+              "episode": 3
+            },
+            "externalLinks": [
+              {
+                "url": "https://pandorobo-anime.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.instagram.com/pandorobou_news/",
+                "site": "Instagram",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://x.com/pandorobo_anime",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792144500,
+          "episode": 153,
+          "media": {
+            "id": 158871,
+            "idMal": 53876,
+            "title": {
+              "romaji": "Pocket Monsters (2023)",
+              "english": "Pokémon Horizons: The Series",
+              "native": "ポケットモンスター (2023)"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": 24,
+            "season": "SPRING",
+            "seasonYear": 2023,
+            "description": "A new dream and adventure set throughout the entire Pokémon world unfolds in a brand new Pokémon-series following a girl named Liko and a boy named Roy.",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx158871-GBM9AMDfDRSu.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx158871-GBM9AMDfDRSu.jpg",
+              "color": "#e4bb28"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/158871-PtipBrtn93hB.jpg",
+            "genres": [
+              "Action",
+              "Adventure",
+              "Fantasy"
+            ],
+            "averageScore": 73,
+            "siteUrl": "https://anilist.co/anime/158871",
+            "isAdult": false,
+            "startDate": {
+              "year": 2023,
+              "month": 4,
+              "day": 14
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792144500,
+              "episode": 153
+            },
+            "externalLinks": [
+              {
+                "url": "https://www.tv-tokyo.co.jp/anime/pocketmonster2023/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://twitter.com/anipoke_PR/",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.netflix.com/title/81696980",
+                "site": "Netflix",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792152000,
+          "episode": 2,
+          "media": {
+            "id": 208367,
+            "idMal": 64848,
+            "title": {
+              "romaji": "Duel Masters LOST: Danzai no Shounen",
+              "english": null,
+              "native": "Duel Masters LOST ～断罪の少年～"
+            },
+            "format": "ONA",
+            "status": "RELEASING",
+            "episodes": 4,
+            "duration": null,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "Sequel to <i> Duel Masters LOST: Boukyaku no Taiyou</i>.",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx208367-qWKRaOpokGoG.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx208367-qWKRaOpokGoG.jpg",
+              "color": "#3578bb"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Adventure",
+              "Supernatural"
+            ],
+            "averageScore": null,
+            "siteUrl": "https://anilist.co/anime/208367",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 9
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792152000,
+              "episode": 2
+            },
+            "externalLinks": [
+              {
+                "url": "https://www.shopro.co.jp/anime/duelmasters_lost/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://x.com/duema_anime",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792153560,
+          "episode": 3,
+          "media": {
+            "id": 216895,
+            "idMal": 65009,
+            "title": {
+              "romaji": "Aoki Denshou: Welsh & Shedar",
+              "english": "Welsh & Shedar",
+              "native": "蒼き伝承 ウェルシュ&シェーダー"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": 12,
+            "duration": 23,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "The story of Aoki Denshou Welsh & Shedar follows Welsh, a teenage boy from the country who loves to cook, and Shedar, a young prince who is destined to become king one day. When the two young men with very different lives are thrown together by a chance encounter, the wheels of fate begin to turn, and soon they must work together to bring about a peaceful future by stopping a cruel despot from conquering the world.<br><br>\n(Source: Crunchyroll)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx216895-Ofx4FSKFa4CQ.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx216895-Ofx4FSKFa4CQ.jpg",
+              "color": "#5d93f1"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Adventure",
+              "Fantasy"
+            ],
+            "averageScore": 49,
+            "siteUrl": "https://anilist.co/anime/216895",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 2
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792153560,
+              "episode": 3
+            },
+            "externalLinks": [
+              {
+                "url": "https://welshandshedar-anime.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://x.com/WelshAndShedar",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.youtube.com/channel/UC9_koculzguUeaTpeYJ3aSA",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792157400,
+          "episode": 2,
+          "media": {
+            "id": 186742,
+            "idMal": 61014,
+            "title": {
+              "romaji": "Toaru Anbu no ITEM",
+              "english": "A Certain Dark Item",
+              "native": "とある暗部の少女共棲"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": null,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "This is a story of four girls living in the \"Dark Side\" of Academy City.<br>\n<br>\nIn Academy City where \"ESP\" has been recognized as a general science. Behind the peace, there is a Dark Side organization that undertakes missions that cannot be made public.<br>\n<br>\n\"ITEM\" is an elite unit consisting of four girls. Takitsubo Rikou is able to read and track the AIM fields emitted by those with abilities. Frenda Seivelun, who excels in combat using explosives and traps.<br>\n<br>\nKinuhata Saiai, who can manipulate nitrogen at will and plays a defensive role. And one of the 7 Espers that Academy City is proud of: Mugino Shizuri. They live freely in the darkness of the Academy City, and quietly set their sights on their target...!<br>\n<br>\nThis is a story of encounter, friendship, and darkness that eventually leads to a terrible incident!<br>\n<br>\n(Source: Kadokawa, translated)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx186742-v7yfbefc8fuO.png",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx186742-v7yfbefc8fuO.png",
+              "color": "#35f1a1"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Action",
+              "Sci-Fi"
+            ],
+            "averageScore": 69,
+            "siteUrl": "https://anilist.co/anime/186742",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 9
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792157400,
+              "episode": 2
+            },
+            "externalLinks": [
+              {
+                "url": "https://x.com/toaru_project",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://toaru-project.com/item/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.crunchyroll.com/series/GT00383991/a-certain-dark-item",
+                "site": "Crunchyroll",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792159200,
+          "episode": 3,
+          "media": {
+            "id": 195516,
+            "idMal": 61987,
+            "title": {
+              "romaji": "Kusuriya no Hitorigoto 3rd Season",
+              "english": "The Apothecary Diaries Season 3",
+              "native": "薬屋のひとりごと 第3期"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": 12,
+            "duration": 24,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "In the aftermath of the Shi Clan’s rebellion, things have finally settled down, and Maomao has returned to her old life as a pharmacist in the pleasure district.\n<br><br>\nOne day, triggered by a breakfast served at the Verdigris House, Maomao senses an anomaly and begins investigating its true nature.\n<br><br>\nMeanwhile, Jinshi, who has revealed his true identity as the Imperial brother and begun to face his heavy responsibilities, is deeply troubled by the final message left by Loulan: a warning of an impending \"disaster that will strike the nation.\"\n<br><br>\nTo make matters worse, rumors of a mysterious shrine maiden who deceives the people begin to spread, casting a dark shadow over the country of Li once again.\n<br><br>\nFrom the depths of the inner court to the city streets, and across foreign borders—the world grows wider, and the stakes even higher for Maomao and Jinshi.\n<br><br>\n(Source: Crunchyroll)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx195516-MJpUZlOberqH.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx195516-MJpUZlOberqH.jpg",
+              "color": "#e4a128"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/195516-B5M0cPaQbQXI.jpg",
+            "genres": [
+              "Drama",
+              "Mystery"
+            ],
+            "averageScore": 85,
+            "siteUrl": "https://anilist.co/anime/195516",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 2
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792159200,
+              "episode": 3
+            },
+            "externalLinks": [
+              {
+                "url": "https://twitter.com/kusuriya_PR",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://kusuriyanohitorigoto.jp/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.crunchyroll.com/series/G3KHEVDJ7/the-apothecary-diaries",
+                "site": "Crunchyroll",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.netflix.com/us/title/81712068",
+                "site": "Netflix",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792161000,
+          "episode": 2,
+          "media": {
+            "id": 205909,
+            "idMal": 63293,
+            "title": {
+              "romaji": "Hotaru no Yomeiri",
+              "english": "Firefly Wedding",
+              "native": "ホタルの嫁入り"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": 12,
+            "duration": 23,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "On the surface, Satoko has it all—she’s beautiful, the daughter of a nobleman, and at a prime age for marriage. Unfortunately, she is also quite ill and only has a short time left to live. Before she can secure a marriage that will redeem her worth in her family’s eyes, she finds herself the target of the mysterious assassin Shinpei, and her plans are put in jeopardy. In order to save herself, she makes a desperate proposal—of marriage! When it comes to love, however, Shinpei takes “until death do we part” seriously.<br>\n<br>\n(Source: VIZ Media)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx205909-DM0fAzNQulod.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx205909-DM0fAzNQulod.jpg",
+              "color": "#aebb35"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/205909-hGeuFYrdhf9S.jpg",
+            "genres": [
+              "Drama",
+              "Romance"
+            ],
+            "averageScore": 75,
+            "siteUrl": "https://anilist.co/anime/205909",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 9
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792161000,
+              "episode": 2
+            },
+            "externalLinks": [
+              {
+                "url": "https://hotaru-anime.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://x.com/hotaru_anime_pr",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.crunchyroll.com/series/GT00383999",
+                "site": "Crunchyroll",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792161000,
+          "episode": 3,
+          "media": {
+            "id": 204650,
+            "idMal": 63181,
+            "title": {
+              "romaji": "Tougen Anki: Nikko・Kegon no Taki-hen",
+              "english": "TOUGEN ANKI: Nikko Kegon Falls Arc",
+              "native": "桃源暗鬼 日光・華厳の滝編"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": 12,
+            "duration": 24,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "After battling in Kyoto and Nerima, the Rasetsu Academy students have grown stronger. But Yaoroshi leaves the academy to join the Oni Brigade for their \"the total eradication of the Momotaro.\"\n<br><br>\nWhen Shiki realizes that they also target noncombatants, he sets out after Yaoroshi to bring him back. Meanwhile in Nikko, there's a research facility for horrific experiments atop the old Kegon Falls…\n<br><br>\n(Source: REMOW)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx204650-cAQOzQ84Lwk8.png",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx204650-cAQOzQ84Lwk8.png",
+              "color": "#4393e4"
+            },
+            "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/204650-MpownoVlYv69.jpg",
+            "genres": [
+              "Action",
+              "Mystery",
+              "Supernatural"
+            ],
+            "averageScore": 71,
+            "siteUrl": "https://anilist.co/anime/204650",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 2
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792161000,
+              "episode": 3
+            },
+            "externalLinks": [
+              {
+                "url": "https://tougenanki-anime-global.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.youtube.com/@tougen_anki",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.tiktok.com/@tougen_anki_project",
+                "site": "TikTok",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://twitter.com/tougenanki_anm",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://tougenanki-anime.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.crunchyroll.com/series/GP5HJ84D2/tougen-anki",
+                "site": "Crunchyroll",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.bilibili.tv/en/media/2431878",
+                "site": "Bilibili TV",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.amazon.com/dp/B0FCM3YGCQ",
+                "site": "Amazon Prime Video",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.netflix.com/title/81969861",
+                "site": "Netflix",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792162800,
+          "episode": 15,
+          "media": {
+            "id": 203490,
+            "idMal": 63061,
+            "title": {
+              "romaji": "Uchi no Otouto-domo ga Sumimasen",
+              "english": "Please Excuse My Younger Brothers",
+              "native": "うちの弟どもがすみません"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": 24,
+            "duration": 24,
+            "season": "SUMMER",
+            "seasonYear": 2026,
+            "description": "The manga centers on high school student Ito Hazui. During her spring break at the end of her first year of high school, Ito's mother remarries, and Ito moves to live with her new family, becoming Ito Narita. Upon arriving at her new house, Ito is shocked to learn she now has four younger step-brothers. Ito tries her hardest to get along with all of the new members of her family, but the eldest brother Gen is a bit cold to her. However, under his aloof facade, he occasionally shows his kindness.\n<BR><BR>\n(Source: Anime News Network)",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx203490-YQXiymUiDQNA.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx203490-YQXiymUiDQNA.jpg",
+              "color": "#fef150"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Comedy",
+              "Romance",
+              "Slice of Life"
+            ],
+            "averageScore": 68,
+            "siteUrl": "https://anilist.co/anime/203490",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 7,
+              "day": 4
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792162800,
+              "episode": 15
+            },
+            "externalLinks": [
+              {
+                "url": "https://uchioto-anime.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://x.com/uchioto_anime",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.crunchyroll.com/series/GT00371926/",
+                "site": "Crunchyroll",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792169580,
+          "episode": 3,
+          "media": {
+            "id": 178083,
+            "idMal": 59088,
+            "title": {
+              "romaji": "Tokyo Revengers: Santen Sensou-hen",
+              "english": "Tokyo Revengers: War of the Three Titans Arc",
+              "native": "東京リベンジャーズ 三天戦争編"
+            },
+            "format": "TV",
+            "status": "RELEASING",
+            "episodes": 13,
+            "duration": null,
+            "season": "FALL",
+            "seasonYear": 2026,
+            "description": "Sequel to <i>Tokyo Revengers: Tenjiku-hen</i>.",
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx178083-bg7pg6TCHwtG.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx178083-bg7pg6TCHwtG.jpg",
+              "color": "#c99350"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Action",
+              "Drama",
+              "Romance",
+              "Supernatural"
+            ],
+            "averageScore": 76,
+            "siteUrl": "https://anilist.co/anime/178083",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 10,
+              "day": 3
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792169580,
+              "episode": 3
+            },
+            "externalLinks": [
+              {
+                "url": "https://tokyo-revengers-anime.com/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.tiktok.com/@anime_toman_official",
+                "site": "TikTok",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.youtube.com/@animetoman",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://twitter.com/anime_toman",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.hulu.com/series/1a195a35-e19c-4e36-b609-3b1c451f6ce4",
+                "site": "Hulu",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792191600,
+          "episode": 7,
+          "media": {
+            "id": 214703,
+            "idMal": 64718,
+            "title": {
+              "romaji": "Ghost Meets Gal!",
+              "english": null,
+              "native": "ごーすと・みーつ・ぎゃる！"
+            },
+            "format": "TV_SHORT",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": 2,
+            "season": "SUMMER",
+            "seasonYear": 2026,
+            "description": null,
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx214703-iXoaVH6UkiZd.png",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx214703-iXoaVH6UkiZd.png",
+              "color": "#5daee4"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Comedy",
+              "Fantasy"
+            ],
+            "averageScore": 52,
+            "siteUrl": "https://anilist.co/anime/214703",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 9,
+              "day": 5
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792191600,
+              "episode": 7
+            },
+            "externalLinks": [
+              {
+                "url": "https://x.com/cfvanguard_PR",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://cf-vanguard.com/anime-ghost_meets_gal/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.youtube.com/playlist?list=PLMeyOW8qY3fA",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://youtube.com/playlist?list=PLZZYdEtpc2mU",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        },
+        {
+          "airingAt": 1792193400,
+          "episode": 16,
+          "media": {
+            "id": 212308,
+            "idMal": 64210,
+            "title": {
+              "romaji": "Pan no Akachan (TV)",
+              "english": null,
+              "native": "パンの赤ちゃん"
+            },
+            "format": "TV_SHORT",
+            "status": "RELEASING",
+            "episodes": null,
+            "duration": 2,
+            "season": "SUMMER",
+            "seasonYear": 2026,
+            "description": null,
+            "coverImage": {
+              "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx212308-HUdh20Djd7cm.jpg",
+              "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx212308-HUdh20Djd7cm.jpg",
+              "color": "#1abbd6"
+            },
+            "bannerImage": null,
+            "genres": [
+              "Comedy"
+            ],
+            "averageScore": null,
+            "siteUrl": "https://anilist.co/anime/212308",
+            "isAdult": false,
+            "startDate": {
+              "year": 2026,
+              "month": 7,
+              "day": 4
+            },
+            "nextAiringEpisode": {
+              "airingAt": 1792193400,
+              "episode": 16
+            },
+            "externalLinks": [
+              {
+                "url": "https://x.com/pan_baby_anime",
+                "site": "Twitter",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.ktv.jp/pan-aka-tv/",
+                "site": "Official Site",
+                "type": "INFO",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.youtube.com/@パンの赤ちゃん",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.instagram.com/pan_baby_anime",
+                "site": "Instagram",
+                "type": "SOCIAL",
+                "isDisabled": false
+              },
+              {
+                "url": "https://www.youtube.com/@pan-aka-tv",
+                "site": "YouTube",
+                "type": "STREAMING",
+                "isDisabled": false
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@astral/uadp-anime-guide",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A UADP channel for anime: catalog, seasons and airing schedule from AniList, with watch actions that deep-link to licensed distributors. Publishes no streams.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "bun src/server.ts",
+    "record-fixtures": "bun scripts/record-fixtures.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astral/uadp-core": "workspace:*",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^24.12.2"
+  }
+}

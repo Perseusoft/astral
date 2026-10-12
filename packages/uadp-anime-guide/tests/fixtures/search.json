@@ -1,0 +1,330 @@
+{
+  "recorded_at": "2026-10-12T19:08:42.174Z",
+  "query": "search",
+  "variables": {
+    "q": "apothecary",
+    "page": 1,
+    "perPage": 5
+  },
+  "data": {
+    "Page": {
+      "pageInfo": {
+        "currentPage": 1,
+        "hasNextPage": true,
+        "total": 5000
+      },
+      "media": [
+        {
+          "id": 161645,
+          "idMal": 54492,
+          "title": {
+            "romaji": "Kusuriya no Hitorigoto",
+            "english": "The Apothecary Diaries",
+            "native": "薬屋のひとりごと"
+          },
+          "format": "TV",
+          "status": "FINISHED",
+          "episodes": 24,
+          "duration": 23,
+          "season": "FALL",
+          "seasonYear": 2023,
+          "description": "Maomao lived a peaceful life with her apothecary father. Until one day, she’s sold as a lowly servant to the emperor’s palace. But she wasn’t meant for a compliant life among royalty. So when imperial heirs fall ill, she decides to step in and find a cure! This catches the eye of Jinshi, a handsome palace official who promotes her. Now, she’s making a name for herself solving medical mysteries!\n<br><br>\n(Source: Crunchyroll)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx161645-QLbzHXiYRgV2.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx161645-QLbzHXiYRgV2.jpg",
+            "color": "#f1865d"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/161645-oqzTZYIvviWI.jpg",
+          "genres": [
+            "Drama",
+            "Mystery"
+          ],
+          "averageScore": 88,
+          "siteUrl": "https://anilist.co/anime/161645",
+          "isAdult": false,
+          "startDate": {
+            "year": 2023,
+            "month": 10,
+            "day": 22
+          },
+          "nextAiringEpisode": null,
+          "externalLinks": [
+            {
+              "url": "https://kusuriyanohitorigoto.jp/season1/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://twitter.com/kusuriya_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.crunchyroll.com/series/G3KHEVDJ7/the-apothecary-diaries",
+              "site": "Crunchyroll",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/title/81712068",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.tiktok.com/@kusuriya_pr",
+              "site": "TikTok",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.hulu.com/series/the-apothecary-diaries-d7b5390e-b8cb-4cc3-ba7c-7ed570355d7d",
+              "site": "Hulu",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 200929,
+          "idMal": 62844,
+          "title": {
+            "romaji": "Kusuriya no Hitorigoto: Bouhi no Hihou",
+            "english": "The Apothecary Diaries: The Late Lady’s Treasure",
+            "native": "薬屋のひとりごと 亡妃の秘宝"
+          },
+          "format": "MOVIE",
+          "status": "NOT_YET_RELEASED",
+          "episodes": 1,
+          "duration": null,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "The curtains rise on a new mystery surrounding a secret treasure hidden in a city on the water.<br><br>\n\nThe emperor gives Jinshi an order. He must grant the final wish of a concubine who passed away five years ago by returning her to her homeland. In order to return her to her family, Jinshi examines the remains, only to discover that they’re in pristine condition. She’s beautiful, as if she were still alive. To solve the mystery of the remains, Jinshi drags Maomao along on a journey to Binan-shu, the southern province ruled by the Bi clan.<br><br>\n\nThey arrive at a bustling city on the water. Maomao is excited to see herbs and medicines she has never seen before, but tensions are high in the area, as pirates are viciously trying to find the treasure their late leader hid away.<br><br>\n\n<i>“I hope nothing happens...”</i>\n<br><br>\nJinshi’s premonition comes true. On the day of the concubine’s funeral, a huge incident occurs, triggering a chain of events that nobody could see coming.<br><br>\n\n(Source: Crunchyroll)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx200929-ZnRFJbEqFbgJ.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx200929-ZnRFJbEqFbgJ.jpg",
+            "color": "#f19335"
+          },
+          "bannerImage": null,
+          "genres": [
+            "Drama",
+            "Mystery"
+          ],
+          "averageScore": null,
+          "siteUrl": "https://anilist.co/anime/200929",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 12,
+            "day": 11
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1796914800,
+            "episode": 1
+          },
+          "externalLinks": [
+            {
+              "url": "https://twitter.com/kusuriya_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://kusuriyanohitorigoto.jp/movie/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.tiktok.com/@kusuriya_pr",
+              "site": "TikTok",
+              "type": "SOCIAL",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 176301,
+          "idMal": 58514,
+          "title": {
+            "romaji": "Kusuriya no Hitorigoto 2nd Season",
+            "english": "The Apothecary Diaries Season 2",
+            "native": "薬屋のひとりごと 第2期"
+          },
+          "format": "TV",
+          "status": "FINISHED",
+          "episodes": 24,
+          "duration": 24,
+          "season": "WINTER",
+          "seasonYear": 2025,
+          "description": "Using her wit and vast knowledge of medicines and poisons alike, Maomao played a pivotal role in solving a series of mysteries and conspiracies that plagued the imperial court. Having recently come to terms with the secrets of her parents, she returns to fulfill her normal duties on behalf of the emperor's highest-ranking consorts. Maomao also works alongside the eunuch Jinshi to better the consorts' many ladies-in-waiting, including helping them learn to read.\n<br><br>\nHowever, with the arrival of a merchant caravan comes a new wave of intrigue. A pattern of strange coincidences involving the visitors and their wares unsettles Maomao, driving her to investigate the puzzling circumstances behind the convoy. As dangers from both outside and within threaten the balance between the imperial concubines, Maomao continues to utilize her cunning and medical expertise to keep the women safe from harm.\n<br><br>\n(Source: MAL Rewrite)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx176301-TIGmldLffQGX.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx176301-TIGmldLffQGX.jpg",
+            "color": "#e4bb50"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/176301-GkuTF1YTT6b2.jpg",
+          "genres": [
+            "Drama",
+            "Mystery"
+          ],
+          "averageScore": 88,
+          "siteUrl": "https://anilist.co/anime/176301",
+          "isAdult": false,
+          "startDate": {
+            "year": 2025,
+            "month": 1,
+            "day": 10
+          },
+          "nextAiringEpisode": null,
+          "externalLinks": [
+            {
+              "url": "https://kusuriyanohitorigoto.jp/season2/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://twitter.com/kusuriya_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.crunchyroll.com/series/G3KHEVDJ7/the-apothecary-diaries",
+              "site": "Crunchyroll",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.tiktok.com/@kusuriya_pr",
+              "site": "TikTok",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/title/81712068",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 195516,
+          "idMal": 61987,
+          "title": {
+            "romaji": "Kusuriya no Hitorigoto 3rd Season",
+            "english": "The Apothecary Diaries Season 3",
+            "native": "薬屋のひとりごと 第3期"
+          },
+          "format": "TV",
+          "status": "RELEASING",
+          "episodes": 12,
+          "duration": 24,
+          "season": "FALL",
+          "seasonYear": 2026,
+          "description": "In the aftermath of the Shi Clan’s rebellion, things have finally settled down, and Maomao has returned to her old life as a pharmacist in the pleasure district.\n<br><br>\nOne day, triggered by a breakfast served at the Verdigris House, Maomao senses an anomaly and begins investigating its true nature.\n<br><br>\nMeanwhile, Jinshi, who has revealed his true identity as the Imperial brother and begun to face his heavy responsibilities, is deeply troubled by the final message left by Loulan: a warning of an impending \"disaster that will strike the nation.\"\n<br><br>\nTo make matters worse, rumors of a mysterious shrine maiden who deceives the people begin to spread, casting a dark shadow over the country of Li once again.\n<br><br>\nFrom the depths of the inner court to the city streets, and across foreign borders—the world grows wider, and the stakes even higher for Maomao and Jinshi.\n<br><br>\n(Source: Crunchyroll)",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx195516-MJpUZlOberqH.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx195516-MJpUZlOberqH.jpg",
+            "color": "#e4a128"
+          },
+          "bannerImage": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/195516-B5M0cPaQbQXI.jpg",
+          "genres": [
+            "Drama",
+            "Mystery"
+          ],
+          "averageScore": 85,
+          "siteUrl": "https://anilist.co/anime/195516",
+          "isAdult": false,
+          "startDate": {
+            "year": 2026,
+            "month": 10,
+            "day": 2
+          },
+          "nextAiringEpisode": {
+            "airingAt": 1792159200,
+            "episode": 3
+          },
+          "externalLinks": [
+            {
+              "url": "https://twitter.com/kusuriya_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            },
+            {
+              "url": "https://kusuriyanohitorigoto.jp/",
+              "site": "Official Site",
+              "type": "INFO",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.crunchyroll.com/series/G3KHEVDJ7/the-apothecary-diaries",
+              "site": "Crunchyroll",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://www.netflix.com/us/title/81712068",
+              "site": "Netflix",
+              "type": "STREAMING",
+              "isDisabled": false
+            }
+          ]
+        },
+        {
+          "id": 170508,
+          "idMal": 56975,
+          "title": {
+            "romaji": "Maomao no Hitorigoto",
+            "english": null,
+            "native": "猫猫のひとりごと"
+          },
+          "format": "ONA",
+          "status": "FINISHED",
+          "episodes": 24,
+          "duration": 2,
+          "season": "FALL",
+          "seasonYear": 2023,
+          "description": "Chibi shorts to <i>Kusuriya no Hitorigoto</i> released on the TOHO animation YouTube channel and the Nippon television channel.",
+          "coverImage": {
+            "large": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx170508-72GLTka7NHeF.jpg",
+            "extraLarge": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx170508-72GLTka7NHeF.jpg",
+            "color": "#4393e4"
+          },
+          "bannerImage": null,
+          "genres": [
+            "Comedy"
+          ],
+          "averageScore": 66,
+          "siteUrl": "https://anilist.co/anime/170508",
+          "isAdult": false,
+          "startDate": {
+            "year": 2023,
+            "month": 10,
+            "day": 23
+          },
+          "nextAiringEpisode": null,
+          "externalLinks": [
+            {
+              "url": "https://www.youtube.com/playlist?list=PLtdSPZNWT1AtlB6oZ-OLqZKXwMdMnIDiC",
+              "site": "YouTube",
+              "type": "STREAMING",
+              "isDisabled": false
+            },
+            {
+              "url": "https://twitter.com/kusuriya_PR",
+              "site": "Twitter",
+              "type": "SOCIAL",
+              "isDisabled": false
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
