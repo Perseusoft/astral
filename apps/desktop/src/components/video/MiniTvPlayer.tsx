@@ -257,6 +257,25 @@ export interface MiniTvPlayerProps {
   class?: string;
   style?: JSX.CSSProperties;
   /** Fires once, as soon as the handle is usable. */
+  /**
+   * Keep interactive controls this many pixels clear of the frame's corners.
+   *
+   * The floating window puts an invisible 12×12 resize grip in each corner and
+   * renders them *above* everything, because a resize that only works from two
+   * of four corners feels broken. `minitv-player-contract.ts` states the other
+   * half of that as a contract term — "the player must not place an interactive
+   * control within `MINITV_GRIP_SIZE` pixels of a frame corner" — and this
+   * control bar did not honour it: its horizontal and bottom padding is 6px in
+   * compact, so the outermost 6×6 pixels of the leftmost and rightmost buttons
+   * were a resize handle. A play button that sometimes resizes the window.
+   *
+   * A prop rather than an imported constant, because **the window owns layout
+   * and the player does not**. The window knows it has grips and how big they
+   * are; the PiP window has none and passes nothing. A player that imported the
+   * floating window's constant would carry that window's furniture into every
+   * other place it is used.
+   */
+  controlInset?: number;
   onReady?: (api: MiniTvPlayerApi) => void;
   onStatusChange?: (status: MiniTvStatus) => void;
   /** Only fatal errors. Non-fatal hiccups go nowhere the user can see. */
@@ -300,6 +319,14 @@ const STALL_BUFFER_SECONDS = 0.25;
 export const MiniTvPlayer: Component<MiniTvPlayerProps> = (props) => {
   const playerId = createUniqueId();
   const presentation = (): MiniTvPresentation => props.presentation ?? 'full';
+  /**
+   * A padding value, raised to clear the host window's corner grips.
+   *
+   * `Math.max`, not addition: the inset is a *floor* on the distance to a
+   * corner, so a bar that already pads further is left alone rather than pushed
+   * needlessly inward on a frame that can be 320px wide.
+   */
+  const inset = (base: number) => Math.max(base, props.controlInset ?? 0);
   const compact = () => presentation() === 'compact';
   const chromeless = () => presentation() === 'bare';
 
@@ -586,9 +613,34 @@ export const MiniTvPlayer: Component<MiniTvPlayerProps> = (props) => {
   }
 
   function applyMediaState(video: HTMLVideoElement): void {
-    video.volume = volume();
-    video.muted = muted();
-    video.playbackRate = rate();
+    // Read the intent up front and re-assert it afterwards, rather than
+    // assigning straight from the signals.
+    //
+    // Each assignment below queues a `volumechange`, and this component's
+    // handler for that event adopts whatever is on the element at the time —
+    // deliberately, so the user moving the volume slider in the OS's own PiP
+    // window is not overwritten by our remembered value. The two purposes
+    // collide here. `volume` is assigned first, and if its event is dispatched
+    // before the next line runs, the handler reads the element's *old* `muted`
+    // and writes that back over the remembered one; the next line then reads
+    // the clobbered signal and assigns the old value to the element. The
+    // remembered mute is lost, silently, and the user who muted the Mini TV
+    // gets audio the next time it opens.
+    //
+    // Measured in jsdom, which dispatches `volumechange` synchronously: the
+    // two events carry `{volume: 0.25, muted: false}` then
+    // `{volume: 0.25, muted: true}`, and the first is enough to do the damage.
+    // The HTML spec has browsers *queue a task* for this event instead, so on
+    // WebKit both assignments land before either event is handled and the bug
+    // does not reproduce — but the correctness of a remembered setting should
+    // not rest on an event being slow. Re-asserting cannot lose either way.
+    const intent = { volume: volume(), muted: muted(), rate: rate() };
+    video.volume = intent.volume;
+    video.muted = intent.muted;
+    video.playbackRate = intent.rate;
+    setVolume(intent.volume);
+    setMuted(intent.muted);
+    setRate(intent.rate);
   }
 
   async function attemptPlay(): Promise<void> {
@@ -706,13 +758,24 @@ export const MiniTvPlayer: Component<MiniTvPlayerProps> = (props) => {
   function changeVolume(next: number): void {
     const video = videoRef;
     const clamped = volumeBy(next, 0);
-    setVolume(clamped);
     // Raising the volume unmutes. The alternative is a slider that moves and
-    // produces no sound, which every user reads as broken audio.
-    if (clamped > 0 && muted()) setMuted(false);
+    // produces no sound, which every user reads as broken audio. Decided once,
+    // up front, so the assignments below have a single intent to apply — see
+    // `applyMediaState` for why reading `muted()` back mid-sequence is unsafe.
+    const nextMuted = clamped > 0 ? false : muted();
+    setVolume(clamped);
+    setMuted(nextMuted);
     if (video) {
       video.volume = clamped;
-      video.muted = muted();
+      video.muted = nextMuted;
+      // Re-asserted after the assignments for the same reason as in
+      // `applyMediaState`: `video.volume = …` queues a `volumechange`, and this
+      // component's handler for it adopts the element's current state so that
+      // the OS PiP window's own slider is not overwritten. When that dispatch
+      // is synchronous the handler sees `muted` still `true` and puts it back,
+      // and then raising the volume while muted produces a louder silence.
+      setVolume(clamped);
+      setMuted(nextMuted);
     }
     persistPrefs();
   }
@@ -1320,11 +1383,24 @@ export const MiniTvPlayer: Component<MiniTvPlayerProps> = (props) => {
       {/* ── The chrome ─────────────────────────────────────────────────── */}
       <Show when={!chromeless() && props.source.kind !== 'embed' && status() !== 'error'}>
         <div
+          // The forward-compatible half of the drag contract. The window's
+          // `MINITV_NO_DRAG_SELECTOR` already covers every control in this bar
+          // by element type — the seek bar is a `role="slider"`, volume is an
+          // `<input type="range">`, the rest are `<button>`s — so nothing
+          // depends on this attribute today. It is here so that a control which
+          // is none of those things still cannot start a window drag, which is
+          // the one failure in this area that is worse than the others: a seek
+          // bar that moves the window instead of seeking.
+          data-minitv-controls
           style={{
             display: 'flex',
             'flex-direction': 'column',
             gap: compact() ? '2px' : '4px',
-            padding: compact() ? '4px 6px 6px' : '6px 10px 9px',
+            // Horizontal and bottom padding clear the window's corner resize
+            // grips; see `controlInset`.
+            padding: compact()
+              ? `4px ${inset(6)}px ${inset(6)}px`
+              : `6px ${inset(10)}px ${inset(9)}px`,
             background: 'linear-gradient(to top, rgba(0,0,0,0.92), rgba(0,0,0,0.55))',
             'flex-shrink': '0',
           }}
@@ -1565,10 +1641,17 @@ export const MiniTvPlayer: Component<MiniTvPlayerProps> = (props) => {
 
       {/* ── Menus ──────────────────────────────────────────────────────── */}
       <Show when={menu() !== 'none'}>
+        {/*
+          Marked as well as the bar, and that is not redundancy: this popover is
+          a *sibling* of the control bar, so the bar's attribute does not cover
+          it. Its rows are `<button>`s, so the selector already catches them —
+          this is the same forward-compatible guard, for the same reason.
+        */}
         <div
+          data-minitv-controls
           style={{
             position: 'absolute',
-            right: '8px',
+            right: `${inset(8)}px`,
             bottom: compact() ? '44px' : '58px',
             'min-width': '132px',
             'max-height': '240px',

@@ -348,7 +348,13 @@ export function measureHandoffGap(startedAt: number, firstFrameAt: number): numb
  * the same protocol share one bridge, and adding a provider never means editing
  * this file.
  */
-export type TimeApiKind = 'youtube' | 'vimeo';
+export type TimeApiKind =
+  /** The protocol names the registry's `time_api` field uses. */
+  | 'youtube-iframe-api'
+  | 'vimeo-player-js'
+  /** Provider slugs, for the fallback path when the table declares nothing. */
+  | 'youtube'
+  | 'vimeo';
 
 /**
  * A message between the app document and the loopback wrapper's relay.
@@ -522,9 +528,30 @@ const vimeoBridge: TimeBridge = {
  * somewhere. It is deliberately *not* a list of providers: see
  * {@link resolveTimeBridge} for how a provider reaches it.
  */
+/**
+ * Every name a bridge answers to, mapped to its implementation.
+ *
+ * Two naming schemes, deliberately, and the first of them is the one that
+ * matters. The registry declares a **protocol**, not a provider:
+ * `"youtube-iframe-api"` and `"vimeo-player-js"` are what
+ * `video_embed_providers` actually ships in `time_api`. The bare slugs are the
+ * older fallback, for the window of time before the table carried the field at
+ * all, and they are kept because `resolveTimeBridge` still reaches for the slug
+ * when the table says nothing.
+ *
+ * This map is why the registry landing did not silently break the handoff.
+ * `TIME_BRIDGES` was keyed on the slug alone, so `hasTimeBridge('youtube-iframe-api')`
+ * was false, the declared branch of `resolveTimeBridge` returned `null` before
+ * it could fall through to the slug, and **every YouTube pop-out would have
+ * been labelled "restarts from the beginning"** — for a provider that has the
+ * best time bridge of the two, measured at 14 ms. An honest-looking degradation
+ * is the hardest kind of bug to notice, because nothing is broken on screen.
+ */
 const TIME_BRIDGES: Readonly<Record<TimeApiKind, TimeBridge>> = {
   youtube: youtubeBridge,
   vimeo: vimeoBridge,
+  'youtube-iframe-api': youtubeBridge,
+  'vimeo-player-js': vimeoBridge,
 };
 
 /** Is there an implementation for this protocol name? */
@@ -533,27 +560,18 @@ export function hasTimeBridge(kind: string): kind is TimeApiKind {
 }
 
 /**
- * A provider declaring a playhead protocol, if Rust's table says so.
- *
- * `EmbedProvider` does not carry this field *yet*. It is read here as an
- * optional extra so that the day Rust adds `"time_api": "youtube"` to the
- * provider table, this starts working with no change on either side — and so
- * that a provider Rust says nothing about degrades honestly rather than being
- * looked up in a second hardcoded list.
- */
-type ProviderWithTimeApi = EmbedProvider & { readonly timeApi?: string | null };
-
-/**
  * The bridge for an embed source, or `null` if its playhead cannot be read.
  *
  * Resolution order, and why:
  *
- * 1. **What Rust's provider table declares.** The right answer, and the one
- *    this is built to prefer — which provider speaks which protocol is Rust's
- *    fact, not a TypeScript opinion.
+ * 1. **What Rust's provider table declares** in `time_api`. The right answer,
+ *    and the one this is built to prefer — which provider speaks which protocol
+ *    is Rust's fact, not a TypeScript opinion. The names are protocol names
+ *    (`youtube-iframe-api`), not slugs; see {@link TIME_BRIDGES}.
  * 2. **The provider's own slug**, when the table is silent and the slug happens
- *    to name a protocol we implement. This is the bridge between today and the
- *    table gaining a `time_api` field; it is not a second provider list,
+ *    to name a protocol we implement. This predates the table carrying
+ *    `time_api` and is kept for a build whose Rust side is older than its
+ *    TypeScript; it is not a second provider list,
  *    because the only list is {@link TIME_BRIDGES} and that is a registry of
  *    implementations. A provider whose slug names no implemented protocol gets
  *    `null`, which {@link handoffFidelity} turns into an honest "restarts from
@@ -564,7 +582,7 @@ export function resolveTimeBridge(
   provider?: EmbedProvider | null,
 ): TimeBridge | null {
   if (source.kind !== 'embed') return null;
-  const declared = (provider as ProviderWithTimeApi | null | undefined)?.timeApi;
+  const declared = provider?.timeApi;
   if (typeof declared === 'string') {
     return hasTimeBridge(declared) ? TIME_BRIDGES[declared] : null;
   }

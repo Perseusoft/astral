@@ -133,6 +133,38 @@ describe('one conditional above the player', () => {
     expect(code).not.toMatch(/when=\{MiniTvPlayer\}/);
   });
 
+  it('has its pop-out routed to something that opens a window', () => {
+    // `popOutMiniTv` dispatches `astral:minitv-popout`, and
+    // `pip/transport.ts`'s `openPipWindowVerified` opens the window. At the
+    // point the branches were merged, nothing connected them: the event had no
+    // listener anywhere and the opener had no callers anywhere. Both halves
+    // built, both halves tested, the feature impossible — pressing "float it
+    // over everything" dispatched into an empty room and logged nothing,
+    // because from the store's side the dispatch had succeeded.
+    //
+    // The listener is installed in `App.tsx`, next to `astral:read-agentic`
+    // and `OPEN_LINK_EVENT`, which cross a module boundary the same way and
+    // for the same reason: the store must not import `@tauri-apps/api`,
+    // because the Mini TV has to work in web mode.
+    const app = read('../../App.tsx');
+    expect(app).toMatch(/installMiniTvPopoutBridge/);
+    expect(app).toMatch(/onCleanup\(installMiniTvPopoutBridge\(\)\)/);
+  });
+
+  it('tells the player how much room its corner grips take', () => {
+    // The grips are invisible, 12px, and painted above everything, because a
+    // resize that works from two of four corners feels broken. The contract
+    // states the other half of that — "the player must not place an
+    // interactive control within `MINITV_GRIP_SIZE` pixels of a frame corner"
+    // — and the player's control bar was padding 6px, so the outermost 6x6
+    // pixels of its leftmost and rightmost buttons were a resize handle.
+    //
+    // The number travels as a prop rather than being imported by the player,
+    // because the window owns layout: the PiP window has no grips and passes
+    // nothing.
+    expect(code).toMatch(/controlInset=\{MINITV_GRIP_SIZE\}/);
+  });
+
   it('turns the player\u2019s own native-PiP button off', () => {
     // The window draws one "float it over everything" button that tries native
     // PiP and falls back to Astral's always-on-top window. The player's own

@@ -5,6 +5,7 @@ import Topbar from './components/shell/Topbar';
 import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
 import MiniTv from './components/canvas/MiniTv';
+import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -294,6 +295,18 @@ const App: Component = () => {
     };
     window.addEventListener(OPEN_LINK_EVENT, handleOpenLink);
     onCleanup(() => window.removeEventListener(OPEN_LINK_EVENT, handleOpenLink));
+
+    // `astral:minitv-popout` — the Mini TV asking for the always-on-top window.
+    //
+    // Routed here for the same reason `astral:read-agentic` and
+    // `OPEN_LINK_EVENT` are: the store must not import the PiP window's
+    // transport, because that imports `@tauri-apps/api` and the Mini TV has to
+    // work in web mode where no second window can be opened at all.
+    //
+    // Until this line existed the store dispatched this event and nothing
+    // listened, while `openPipWindowVerified` sat on the other side with no
+    // callers — both halves built, both tested, the feature impossible.
+    onCleanup(installMiniTvPopoutBridge());
 
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {

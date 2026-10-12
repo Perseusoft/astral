@@ -799,6 +799,10 @@ const MiniTv: Component = () => {
                   <Dynamic
                     component={MiniTvPlayer}
                     source={video().source}
+                    // The window has corner resize grips and they paint above
+                    // the player, so it is the window's job to say how much
+                    // room they take. See `controlInset` on the player.
+                    controlInset={MINITV_GRIP_SIZE}
                     initial={initialFrom(minitvAdoption())}
                     presentation={presentation()}
                     shortcuts={true}
