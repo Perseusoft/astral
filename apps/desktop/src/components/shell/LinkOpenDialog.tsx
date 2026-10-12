@@ -3,6 +3,12 @@
  *
  * ## Two cards, because there are two answers and one of them is new
  *
+ * (Three, for a link that is a video: `lib/minitv-source.ts` recognises one and
+ * the Mini TV becomes a third card. It is appended rather than woven in, and it
+ * is never a remembered preference, because most links are not video — see
+ * `LinkAction` on why "always use the Mini TV" is not a setting that can mean
+ * anything.)
+ *
  * Astral can do something with a web page that nothing else can — derive it
  * into a UADP object and render it as a panel, no layout, no ads, no tracking —
  * and it can also just show the page, in a native webview that is a real
@@ -42,11 +48,12 @@ import { Portal } from 'solid-js/web';
 import { t } from '../../i18n';
 import { preferenceForChoice, type LinkAction } from '../../lib/link-open';
 import { performLinkAction } from '../../lib/link-router';
+import { isPlayableLink } from '../../lib/minitv-source';
 import { altKeyLabel } from '../../lib/platform';
 import { dismissLink, pendingLink, setLinkPreference } from '../../store/link-open';
 
 interface Card {
-  action: Extract<LinkAction, 'read' | 'browse'>;
+  action: Extract<LinkAction, 'read' | 'browse' | 'minitv'>;
   title: string;
   desc: string;
   accent: string;
@@ -66,6 +73,15 @@ const BrowserIcon = () => (
     <path d="M2 9h20" />
     <circle cx="5.5" cy="6.5" r="0.6" fill="currentColor" />
     <circle cx="8" cy="6.5" r="0.6" fill="currentColor" />
+  </>
+);
+
+/** A screen with a smaller screen tucked into its corner. */
+const MiniTvIcon = () => (
+  <>
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <rect x="12" y="12" width="8" height="6" rx="1" />
+    <path d="M6 8h4" />
   </>
 );
 
@@ -98,6 +114,23 @@ const LinkOpenDialog: Component = () => {
       accent: '#00C9DB',
       icon: BrowserIcon,
     });
+    // Third card, and only for a link that is actually a video — see
+    // `lib/minitv-source.ts` on why recognition is a tested predicate and not a
+    // guess. Offering it for a news article would open a black frame, and a
+    // chooser card that does nothing is worse than a chooser with two cards.
+    //
+    // Last of the three deliberately: the Mini TV is the specialised answer,
+    // and the first card keeps focus (see the `ref` below), which should stay
+    // the one that keeps the page inside Astral as a readable panel.
+    if (isPlayableLink(link()?.url ?? '')) {
+      out.push({
+        action: 'minitv',
+        title: t('minitv.watch'),
+        desc: t('minitv.watch_desc'),
+        accent: '#B86BFF',
+        icon: MiniTvIcon,
+      });
+    }
     return out;
   });
 
