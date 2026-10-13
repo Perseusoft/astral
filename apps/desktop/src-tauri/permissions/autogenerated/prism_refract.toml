@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prism-refract"
+description = "Enables the prism_refract command without any pre-configured scope."
+commands.allow = ["prism_refract"]
+
+[[permission]]
+identifier = "deny-prism-refract"
+description = "Denies the prism_refract command without any pre-configured scope."
+commands.deny = ["prism_refract"]

@@ -15,7 +15,7 @@ mod sentinel;
 
 use agent_runtime::commands::{
     agent_get_models, agent_send_design_delta, agent_send_text, agent_set_model,
-    uadp_register_domain, uadp_list_services,
+    uadp_register_domain, uadp_list_services, uadp_services,
 };
 use agent_runtime::mind::{AstralMind, MindConfig};
 use agent_runtime::AgentState;
@@ -193,6 +193,7 @@ fn main() {
             agent_set_model,
             uadp_register_domain,
             uadp_list_services,
+            uadp_services,
         ])
         .run(tauri::generate_context!())
         .expect("error running tauri");

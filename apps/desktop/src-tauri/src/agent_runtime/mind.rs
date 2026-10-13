@@ -13,6 +13,7 @@ use crate::sentinel::SentinelClient;
 use llm_client::{LlmClient, LlmError, Provider};
 use uadp_client::{EndpointPath, LangTag, LanguageOutcome, Languages};
 use super::agent_error::AgentError;
+use super::connectors;
 use super::language::ReplyLanguage;
 use super::MindError;
 
@@ -66,6 +67,32 @@ struct UadpEndpoint {
     method: String,
     description: String,
     supports_search: bool,
+    /// Whether the manifest declares this endpoint as requiring auth
+    /// (`UADP_Architecture.md` §5.1), as declared.
+    ///
+    /// It was being read off the wire and thrown away. Keeping it is what lets a
+    /// connector menu offer a sign-in only where there is something to sign in
+    /// to: measured against the live reference services, Nova declares twelve
+    /// endpoints of which two want a token, and a service summarised as
+    /// "requires sign-in" would be telling the user they cannot read a feed that
+    /// is public.
+    ///
+    /// **A silent manifest means `false`, and that direction is a choice.** This
+    /// flag is only ever used to *offer* a sign-in, never to withhold a request:
+    /// nothing here refuses to call an endpoint because of it, so an
+    /// under-claim costs a 401 the caller already handles, while an over-claim
+    /// sends the user into an authentication flow for a service that has none
+    /// and cannot complete it. Astral under-claims, the same way
+    /// [`UadpServiceEntry::carries_demonstration_data`] only ever asserts the
+    /// withholding direction.
+    ///
+    /// `serde(default)` because a registry persisted before this field existed
+    /// must still load — a stale cache is a reason to re-probe, never a reason
+    /// to lose every discovered service. The default a `bool` derives is
+    /// `false`, which is the same reading as a silent manifest, so a restored
+    /// entry says "not known to need auth" rather than inventing a requirement.
+    #[serde(default)]
+    auth_required: bool,
 }
 
 /// Preview field mapping from the manifest — how to extract compact previews.
@@ -195,6 +222,31 @@ struct UadpServiceEntry {
     /// to lose every discovered service.
     #[serde(default)]
     publisher: Option<serde_json::Value>,
+    /// How this service authenticates, from the manifest's top-level `auth`
+    /// block: one of `webauthn`, `oauth2`, `api_key`, `national_eid` or `none`.
+    ///
+    /// Only the type word is kept. It is the field that decides *where* a user
+    /// is sent — a passkey prompt, a browser redirect, a key paste box — and
+    /// sending them to the wrong one of those is worse than sending them
+    /// nowhere, which is why it travels separately from the per-endpoint
+    /// `auth_required` that only says whether anything is gated at all.
+    ///
+    /// `None` means the manifest declared no `auth` block, or declared a word
+    /// this client does not know: both are "it did not say", per §23.7, and
+    /// neither is read as "no auth needed" — `none` is a word a manifest has to
+    /// say out loud, and Astral's own landing manifest does.
+    ///
+    /// Nothing else from the block is kept. `challenge_endpoint` is the obvious
+    /// candidate and is deliberately left behind: nothing on this side starts a
+    /// challenge yet, and a path persisted now would be a URL this process
+    /// could later request on the strength of a cache rather than of a manifest
+    /// it just read — the hazard [`UadpEndpoint::path`] exists to contain. It
+    /// can be added the day something authenticates with it.
+    ///
+    /// `serde(default)` for the same reason as `publisher`: a registry
+    /// persisted before this field existed must still load.
+    #[serde(default)]
+    auth_kind: Option<String>,
     /// Keywords for intent matching — derived from manifest category + key_concepts + name
     keywords: Vec<String>,
     /// Whether this is a local Cosmos service or an external domain
@@ -360,6 +412,53 @@ impl UadpServiceEntry {
     /// is today's behaviour exactly and the reason the default has to stay on.
     fn is_routable(&self, demo_mode: bool) -> bool {
         demo_mode || !self.carries_demonstration_data()
+    }
+
+    /// This entry as the connector menu reads it (see [`connectors`]).
+    ///
+    /// A projection and a narrowing: `search`, `keywords`, `hints`, `featured`,
+    /// `intents`, `quality` and the rest stay on this side, because a menu that
+    /// lists connectors has no use for them and every field that crosses IPC is
+    /// a field a frontend can come to depend on. What does cross is what the
+    /// menu is for — who publishes this, where it is, whether anything behind
+    /// it is gated, and how it authenticates if it said.
+    ///
+    /// `publisher` is cloned rather than borrowed because the registry lock is
+    /// released before this value is serialised; holding the read guard across
+    /// the IPC boundary would park every turn's discovery behind the menu.
+    ///
+    /// [`connectors`]: super::connectors
+    fn as_connector(&self) -> connectors::ConnectorService {
+        connectors::ConnectorService {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            base_url: self.base_url.clone(),
+            category: self.category.clone(),
+            publisher: self.publisher.clone(),
+            source: match self.source {
+                ServiceSource::Cosmos => connectors::ConnectorSource::Cosmos,
+                ServiceSource::External => connectors::ConnectorSource::External,
+            },
+            // Any single gated endpoint makes the service one the user can sign
+            // in to. Not all of them, and not the default endpoint: a service
+            // whose feed is public and whose "post" is not is still a connector
+            // with a sign-in, and that is the common shape among the reference
+            // services.
+            needs_auth: self.endpoints.iter().any(|ep| ep.auth_required),
+            auth_kind: self.auth_kind.clone(),
+            demo_only: self.carries_demonstration_data(),
+            endpoints: self
+                .endpoints
+                .iter()
+                .map(|ep| connectors::ConnectorEndpoint {
+                    path: ep.path.as_str().to_string(),
+                    method: ep.method.clone(),
+                    description: ep.description.clone(),
+                    supports_search: ep.supports_search,
+                    auth_required: ep.auth_required,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -1074,6 +1173,23 @@ pub struct AstralMind {
     /// and finds the first one's answer.
     discovery: Arc<tokio::sync::Mutex<DiscoveryState>>,
     registry_path: Option<std::path::PathBuf>,
+    /// Unix seconds at which a manifest behind this registry was last
+    /// confirmed — the same stamp `uadp_registry.json` carries, held in memory
+    /// so that reading it costs no file access.
+    ///
+    /// It is the age of what the connector menu displays, and that is the whole
+    /// reason it exists: a catalog restored from the cache after a round that
+    /// reached nothing is still worth showing, but showing it as *current*
+    /// would be the same class of lie as answering an outage with a greeting.
+    /// So the stamp travels beside the services and the UI can say how old they
+    /// are.
+    ///
+    /// Written in exactly two places, both of which have just confirmed
+    /// something: [`Self::save_registry`] (the stamp it wrote) and
+    /// [`Self::load_registry`] (the stamp the file carried). `None` means
+    /// neither has happened — a first launch that has not reached anything, or
+    /// an installation with no data directory to cache into.
+    manifests_confirmed_at: Arc<RwLock<Option<u64>>>,
     auth: Arc<RwLock<UadpAuth>>,
     model_override: Arc<RwLock<Option<String>>>,
     /// Conversation history — keeps last N user messages for context
@@ -1126,6 +1242,7 @@ impl AstralMind {
             registry: Arc::new(RwLock::new(ServiceRegistry::default())),
             discovery: Arc::new(tokio::sync::Mutex::new(DiscoveryState::default())),
             registry_path,
+            manifests_confirmed_at: Arc::new(RwLock::new(None)),
             auth: Arc::new(RwLock::new(UadpAuth { email: auth_email, ..Default::default() })),
             model_override: Arc::new(RwLock::new(None)),
             history: Arc::new(RwLock::new(Vec::new())),
@@ -1212,6 +1329,15 @@ impl AstralMind {
             }
         }
 
+        // The restored entries are as old as the file says, and the connector
+        // menu is entitled to say so. Only when something was actually restored:
+        // a stamp describing nothing would be a date next to an empty list.
+        if reference + external > 0 {
+            if let Some(stamp) = saved.cached_at {
+                *self.manifests_confirmed_at.write().await = Some(stamp);
+            }
+        }
+
         tracing::debug!(
             "[mind] registry cache: {} reference + {} external restored, {} reference dropped as stale (age {:?}s)",
             reference, external, expired, age
@@ -1228,6 +1354,15 @@ impl AstralMind {
     /// freshness by failing — a cache ages out exactly as fast as the outage
     /// lasts.
     async fn save_registry(&self) {
+        // One stamp, used twice: written into the file and remembered in
+        // memory, so the connector menu's "as of" and the cache's own age
+        // cannot disagree by a second. Taken before the path check because only
+        // a round that read a manifest gets here — an installation with no data
+        // directory still confirmed something just now, and the menu should be
+        // able to say when.
+        let stamp = Self::unix_now();
+        *self.manifests_confirmed_at.write().await = Some(stamp);
+
         let Some(ref path) = self.registry_path else { return };
 
         let snapshot = {
@@ -1235,7 +1370,7 @@ impl AstralMind {
             if reg.services.is_empty() { return; }
             PersistedRegistry {
                 services: reg.services.clone(),
-                cached_at: Some(Self::unix_now()),
+                cached_at: Some(stamp),
             }
         };
 
@@ -1429,13 +1564,30 @@ impl AstralMind {
                     || ep.get("params").and_then(|v| v.as_array())
                         .map(|params| params.iter().any(|p| p.get("name").and_then(|n| n.as_str()) == Some("q")))
                         .unwrap_or(false);
+                // §5.1, as declared. A missing or non-boolean value is `false`
+                // — see `UadpEndpoint::auth_required` for why silence is read
+                // as "not known to need auth" rather than as a requirement.
+                let auth_required = ep
+                    .get("auth_required")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
 
-                endpoints.push(UadpEndpoint { path, method, description: desc, supports_search });
+                endpoints.push(UadpEndpoint {
+                    path,
+                    method,
+                    description: desc,
+                    supports_search,
+                    auth_required,
+                });
             }
         }
 
         // Who signs this service. Taken verbatim (§17.8) — see `manifest_publisher`.
         let publisher = Self::manifest_publisher(manifest);
+
+        // How it authenticates, when it says — the word that decides where a
+        // user is sent to sign in. See `manifest_auth_kind`.
+        let auth_kind = Self::manifest_auth_kind(manifest);
 
         // The service's own map of itself (§18.2), the publisher's translations
         // of the strings a user reads off that map (§19.4), and the languages it
@@ -1596,6 +1748,7 @@ impl AstralMind {
             endpoints,
             hints,
             publisher,
+            auth_kind,
             navigation,
             i18n,
             mark,
@@ -2331,6 +2484,57 @@ impl AstralMind {
             .map_or_else(|| "0".to_string(), |v| Self::truncate_chars(v, 64).to_string());
 
         Some(DeclaredMark { path: path.to_string(), hints_version })
+    }
+
+    /// How the service says it authenticates, from the manifest's top-level
+    /// `auth` block — one word, or `None` for a manifest that did not say.
+    ///
+    /// ## Why a closed list and not the string as published
+    ///
+    /// The vocabulary belongs to `packages/uadp-core`
+    /// (`AuthConfigSchema.type`: `webauthn`, `oauth2`, `api_key`,
+    /// `national_eid`), and this is the second reader of it, so the list is
+    /// repeated here with its source named rather than inferred. `none` is in
+    /// the list because our own landing manifest publishes exactly
+    /// `{"type":"none","note":"Public, read-only service…"}`, measured against
+    /// the live document — it is a declaration, and a useful one: it is the
+    /// difference between "no sign-in needed" and "nobody said".
+    ///
+    /// An unknown word is dropped and logged, exactly as
+    /// [`DataFidelity::from_declaration`] drops one: a word outside a closed
+    /// list is treated as having said nothing (§23.7). That also keeps the
+    /// value bounded, which matters because this string crosses IPC into a
+    /// menu — an arbitrary remote string that reaches a label is a different
+    /// kind of problem from an unknown enum variant, and the closed list closes
+    /// both at once.
+    ///
+    /// Case- and whitespace-insensitive, for the reason
+    /// `DataFidelity::from_declaration` gives: this is a word out of a remote
+    /// document and `"WebAuthn"` means what `"webauthn"` means.
+    ///
+    /// ## What the reference services actually publish
+    ///
+    /// Nothing, as of 2026-10-13: none of the fourteen reference manifests
+    /// carries an `auth` block at all, so every one of them reports `None`
+    /// here while still declaring `auth_required` on individual endpoints.
+    /// That asymmetry is the normal case rather than a bug to be papered
+    /// over — it is why `needs_auth` is computed from the endpoints and why a
+    /// `null` auth kind must not be rendered as "no sign-in needed".
+    fn manifest_auth_kind(manifest: &serde_json::Value) -> Option<String> {
+        const KNOWN: &[&str] = &["webauthn", "oauth2", "api_key", "national_eid", "none"];
+
+        let declared = manifest.get("auth")?.get("type")?.as_str()?;
+        let word = declared.trim().to_ascii_lowercase();
+        if KNOWN.contains(&word.as_str()) {
+            return Some(word);
+        }
+
+        tracing::debug!(
+            "[registry] a manifest declared auth.type '{}', which this client does not \
+             know — treating the service as having declared nothing",
+            Self::truncate_chars(declared, 32)
+        );
+        None
     }
 
     /// One entry of the `agent:action_result` event: what the frontend reads to
@@ -5421,6 +5625,63 @@ impl AstralMind {
         })).collect()
     }
 
+    /// Every UADP connector Astral knows of, and whether it managed to reach
+    /// any of them.
+    ///
+    /// ## Why this discovers rather than reporting what it holds
+    ///
+    /// The first thing a user opens a connector menu for is to see something,
+    /// and on a cold launch the registry is empty until a round has run. So a
+    /// round is run — or, when one is already in flight, awaited:
+    /// [`Self::ensure_discovered`] takes the discovery mutex, which is what
+    /// makes "decide whether to probe, then probe" a single step, so two
+    /// callers arriving together cost one round rather than two and the second
+    /// finds the first one's answer.
+    ///
+    /// It is not a forced refresh. A round that has already reached something
+    /// is latched for the run, and a host that keeps refusing is held by
+    /// [`DISCOVERY_RETRY_BACKOFF`] — opening a menu must not become a way to
+    /// probe fourteen services on every click. Both of those return
+    /// immediately, so this is cheap in the only two cases where it is called
+    /// repeatedly.
+    ///
+    /// ## What the two failure states look like from here
+    ///
+    /// `reached` comes off the discovery state, never off `services.len()`. See
+    /// [`connectors::ConnectorCatalog::reached`] for the whole argument; the
+    /// short version is that `services: []` means two opposite things depending
+    /// on it, and this module has already shipped the bug where an outage and
+    /// an empty answer shared a representation.
+    pub async fn connector_catalog(&self) -> connectors::ConnectorCatalog {
+        self.ensure_discovered().await;
+
+        // Three locks, taken one at a time and in this order. `ensure_discovered`
+        // has released the discovery mutex by the time it returns, so re-taking
+        // it here cannot deadlock, and nothing below holds a guard across an
+        // await that could want another.
+        let reached = self.discovery.lock().await.settled;
+        let discovered_at = *self.manifests_confirmed_at.read().await;
+
+        let mut services: Vec<connectors::ConnectorService> = {
+            let reg = self.registry.read().await;
+            reg.services.values().map(UadpServiceEntry::as_connector).collect()
+        };
+
+        // A menu has to stop reordering itself. The registry is a `HashMap`, so
+        // its iteration order is a property of this process and not of the
+        // catalog; sorted by the name the user reads, with the id as the
+        // tiebreak so that two services sharing a display name still have one
+        // stable order.
+        services.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        connectors::ConnectorCatalog { services, discovered_at, reached }
+    }
+
     pub async fn set_model(&self, model: String) {
         *self.model_override.write().await = Some(model);
     }
@@ -5612,6 +5873,423 @@ mod discovery_tests {
         let entry = entry_with_provider(Some(block.clone()));
         assert_eq!(emitted(&entry)["publisher"], block);
         assert!(emitted(&entry)["publisher"].get("domain").is_none());
+    }
+
+    // ── §5.1: what a connector menu needs to offer a sign-in ───────────
+
+    /// A manifest shaped like the reference services' real ones: mostly public
+    /// reads, a couple of writes behind a token, and no top-level `auth` block
+    /// — measured against the live `nova` manifest on 2026-10-13, which
+    /// declares twelve endpoints of which two are gated and says nothing about
+    /// *how* it authenticates.
+    fn a_manifest_with_gated_endpoints() -> serde_json::Value {
+        let mut manifest = manifest_with_id("nova");
+        manifest["endpoints"] = serde_json::json!([
+            { "path": "/uadp/v1/feed", "method": "GET",
+              "description": "Main timeline feed", "auth_required": false },
+            { "path": "/uadp/v1/search", "method": "GET",
+              "description": "Search posts", "auth_required": false },
+            { "path": "/uadp/v1/post/create", "method": "POST",
+              "description": "Create a new post", "auth_required": true },
+            // No `auth_required` key at all — the pre-§5.1 shape, and the one
+            // whose reading has to be stated rather than guessed.
+            { "path": "/uadp/v1/trending", "method": "GET",
+              "description": "Trending topics" },
+        ]);
+        manifest
+    }
+
+    /// The field was being read off the wire and dropped. A connector menu
+    /// cannot be built without it: it is the difference between offering a
+    /// sign-in where there is one and telling a user they cannot read a public
+    /// feed.
+    #[test]
+    fn an_endpoint_that_declares_auth_required_keeps_saying_so() {
+        let entry = AstralMind::parse_manifest(
+            "nova",
+            "https://svc.example",
+            &a_manifest_with_gated_endpoints(),
+            ServiceSource::Cosmos,
+        );
+
+        let gated: Vec<(&str, bool)> = entry
+            .endpoints
+            .iter()
+            .map(|ep| (ep.path.as_str(), ep.auth_required))
+            .collect();
+        assert_eq!(
+            gated,
+            [
+                ("/uadp/v1/feed", false),
+                ("/uadp/v1/search", false),
+                ("/uadp/v1/post/create", true),
+                // A manifest that said nothing is not read as a requirement —
+                // see `UadpEndpoint::auth_required` for which direction an
+                // unprovable guess has to fail in.
+                ("/uadp/v1/trending", false),
+            ]
+        );
+
+        let connector = entry.as_connector();
+        assert!(
+            connector.needs_auth,
+            "one gated endpoint is enough to make this a connector with a sign-in"
+        );
+        assert_eq!(connector.endpoints.len(), 4, "every endpoint reaches the menu");
+        assert!(connector.endpoints[2].auth_required);
+        assert_eq!(connector.source, connectors::ConnectorSource::Cosmos);
+    }
+
+    /// And the other direction: a service with nothing gated must not be given
+    /// a sign-in the user cannot complete. Astral's own landing manifest is
+    /// exactly this — eighteen endpoints, every one of them public.
+    #[test]
+    fn a_service_with_nothing_gated_offers_no_sign_in() {
+        let mut manifest = manifest_with_id("astral");
+        manifest["endpoints"] = serde_json::json!([
+            { "path": "/uadp/v1/page", "method": "GET", "auth_required": false },
+            { "path": "/uadp/v1/search", "method": "GET" },
+        ]);
+        let connector =
+            AstralMind::parse_manifest("astral", "https://svc.example", &manifest, ServiceSource::External)
+                .as_connector();
+
+        assert!(!connector.needs_auth);
+        assert!(connector.endpoints.iter().all(|ep| !ep.auth_required));
+    }
+
+    /// The auth *type* decides where the user is sent, so it travels separately
+    /// from "is anything gated". The vocabulary is `uadp-core`'s
+    /// `AuthConfigSchema.type`, plus the `none` our own landing publishes.
+    #[test]
+    fn the_auth_kind_is_read_from_the_manifests_own_auth_block() {
+        let kind = |auth: serde_json::Value| {
+            let mut manifest = manifest_with_id("svc");
+            manifest["auth"] = auth;
+            AstralMind::parse_manifest(
+                "svc",
+                "https://svc.example",
+                &manifest,
+                ServiceSource::External,
+            )
+            .auth_kind
+        };
+
+        for word in ["webauthn", "oauth2", "api_key", "national_eid"] {
+            assert_eq!(
+                kind(serde_json::json!({ "type": word, "challenge_endpoint": "/auth" })),
+                Some(word.to_string()),
+                "{word} sends the user somewhere specific and must survive"
+            );
+        }
+
+        // What the landing manifest actually publishes, verbatim. `none` is a
+        // declaration — "no sign-in needed" — and losing it would collapse it
+        // into "nobody said".
+        assert_eq!(
+            kind(serde_json::json!({
+                "type": "none",
+                "note": "Public, read-only service. No token is required; an Authorization \
+                         header, if sent, is ignored.",
+            })),
+            Some("none".to_string())
+        );
+
+        // A word out of a remote document, so case and padding do not change
+        // what it means.
+        assert_eq!(kind(serde_json::json!({ "type": " WebAuthn " })), Some("webauthn".to_string()));
+
+        // §23.7: a word outside the closed list is dropped and the service is
+        // treated as having declared nothing. Never invented, and never allowed
+        // to put an arbitrary remote string in front of the user.
+        for unusable in [
+            serde_json::json!({ "type": "mtls" }),
+            serde_json::json!({ "type": "<script>alert(1)</script>" }),
+            serde_json::json!({ "type": 7 }),
+            serde_json::json!({ "challenge_endpoint": "/auth" }),
+            serde_json::json!("webauthn"),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(kind(unusable.clone()), None, "should have ignored {unusable}");
+        }
+    }
+
+    /// A manifest with no `auth` block at all — which is every one of the
+    /// fourteen reference services — declares nothing, and `null` must not be
+    /// rendered as "no sign-in needed". It is the state in which `needsAuth` is
+    /// the only thing the menu knows.
+    #[test]
+    fn a_manifest_with_no_auth_block_declares_no_auth_kind() {
+        let connector = AstralMind::parse_manifest(
+            "nova",
+            "https://svc.example",
+            &a_manifest_with_gated_endpoints(),
+            ServiceSource::Cosmos,
+        )
+        .as_connector();
+
+        assert_eq!(connector.auth_kind, None);
+        assert!(
+            connector.needs_auth,
+            "a service can be gated without ever saying how — the two fields are \
+             independent and the menu has to handle this pair"
+        );
+    }
+
+    /// A registry file written before `auth_required` and `auth_kind` existed
+    /// must still load, as a whole file.
+    ///
+    /// Asserted at the `PersistedRegistry` level rather than on one entry
+    /// because that is where the cost lands: `load_registry` parses the file in
+    /// one go and returns on failure, so one unknown-shaped entry does not cost
+    /// one service — it costs every service, and the user gets "nothing is
+    /// reachable" on a launch that had a perfectly good catalog on disk.
+    #[test]
+    fn a_registry_persisted_before_the_auth_fields_existed_still_loads() {
+        let mut manifest = a_manifest_with_gated_endpoints();
+        manifest["auth"] = serde_json::json!({ "type": "webauthn" });
+        let entry =
+            AstralMind::parse_manifest("nova", "https://svc.example", &manifest, ServiceSource::External);
+
+        let mut file = serde_json::to_value(PersistedRegistry {
+            services: HashMap::from([("nova".to_string(), entry)]),
+            cached_at: Some(AstralMind::unix_now()),
+        })
+        .expect("the registry serializes");
+
+        // Strip the file back to the shape the previous binary wrote.
+        let service = &mut file["services"]["nova"];
+        service.as_object_mut().expect("an object").remove("auth_kind");
+        for endpoint in service["endpoints"].as_array_mut().expect("an array") {
+            endpoint.as_object_mut().expect("an object").remove("auth_required");
+        }
+
+        let restored: PersistedRegistry =
+            serde_json::from_value(file).expect("an older registry file still loads");
+        let service = restored.services.get("nova").expect("the service survived");
+
+        assert_eq!(service.endpoints.len(), 4, "no endpoint was lost");
+        assert!(
+            service.endpoints.iter().all(|ep| !ep.auth_required),
+            "a field the file never carried is read as 'not known to need auth'"
+        );
+        assert_eq!(service.auth_kind, None);
+        // And the entry is otherwise intact, which is the point: the next round
+        // re-probes and fills both fields in.
+        assert_eq!(service.id, "nova");
+        assert_eq!(service.base_url, "https://svc.example");
+    }
+
+    // ── The connector catalog, and the two states it refuses to conflate ──
+
+    /// **The reason this contract has a `reached` flag at all.**
+    ///
+    /// An outage and an empty deployment are opposite statements, and this
+    /// module has already shipped the bug where two opposite states shared one
+    /// representation: a user whose network had eaten every manifest probe got
+    /// a cheerful chat reply instead of being told Astral had reached nothing
+    /// (see [`TurnRoute`]). Handing a menu `services: []` with no flag beside
+    /// it would rebuild exactly that, one layer up.
+    ///
+    /// So both halves are asserted against the same stub: down, then up.
+    #[tokio::test]
+    async fn an_empty_catalog_says_whether_discovery_reached_anything() {
+        let (base_url, _hits, serving) =
+            flaky_manifest_service(a_manifest_with_gated_endpoints()).await;
+        let targets = [("nova", base_url.as_str())];
+
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let dark = a_mind_discovering(&targets);
+        let catalog = dark.connector_catalog().await;
+        assert!(catalog.services.is_empty());
+        assert!(
+            !catalog.reached,
+            "nothing answered, and the menu must be able to say so rather than \
+             presenting an empty list as a fact about the catalog"
+        );
+        assert_eq!(
+            catalog.discovered_at, None,
+            "no round has confirmed anything, so there is no date to show"
+        );
+
+        serving.store(true, std::sync::atomic::Ordering::SeqCst);
+        let lit = a_mind_discovering(&targets);
+        let catalog = lit.connector_catalog().await;
+        assert!(catalog.reached, "a service answered");
+        assert_eq!(catalog.services.len(), 1);
+        assert_eq!(catalog.services[0].id, "nova");
+        assert!(catalog.services[0].needs_auth);
+    }
+
+    /// The command discovers rather than reporting an empty registry, because
+    /// the first thing a user opens this menu for is to see something. One
+    /// round's worth of probing, not one per click: the second call is served
+    /// out of the latch.
+    #[tokio::test]
+    async fn opening_the_menu_on_a_cold_registry_runs_discovery_once() {
+        let (base_url, hits, _serving) =
+            flaky_manifest_service(a_manifest_with_gated_endpoints()).await;
+        let mind = a_mind_discovering(&[("nova", base_url.as_str())]);
+
+        assert!(mind.registry.read().await.services.is_empty(), "a cold start");
+
+        assert_eq!(mind.connector_catalog().await.services.len(), 1);
+        assert_eq!(mind.connector_catalog().await.services.len(), 1);
+
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "opening a menu must not become a way to re-probe every service"
+        );
+    }
+
+    /// The third state, and the one a frontend is most likely to get wrong:
+    /// services restored from the cache during an outage. They are worth
+    /// showing — that is why the cache exists — but not worth presenting as
+    /// current, so `reached` is false and `discoveredAt` says how old they are.
+    #[tokio::test]
+    async fn a_catalog_served_from_the_cache_is_dated_and_not_claimed_as_current() {
+        let path = a_temp_registry_path("connector-cache");
+        let (base_url, _hits, serving) =
+            flaky_manifest_service(a_manifest_with_gated_endpoints()).await;
+        let targets = [("nova", base_url.as_str())];
+
+        let first = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        let fresh = first.connector_catalog().await;
+        assert!(fresh.reached);
+        let stamp = fresh.discovered_at.expect("a round that reached a service is dated");
+
+        serving.store(false, std::sync::atomic::Ordering::SeqCst);
+        let second = AstralMind { registry_path: Some(path.clone()), ..a_mind_discovering(&targets) };
+        let cached = second.connector_catalog().await;
+
+        assert_eq!(
+            cached.services.len(),
+            1,
+            "an outage is not a reason to show the user an empty menu"
+        );
+        assert!(
+            !cached.reached,
+            "and it is not a reason to claim the cached catalog was just confirmed"
+        );
+        assert_eq!(
+            cached.discovered_at,
+            Some(stamp),
+            "the stamp is the file's own, so the UI can say how old this is"
+        );
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// The same catalog against the live services, and the reason it is
+    /// `#[ignore]`d.
+    ///
+    /// Everything above stubs the manifests, which is what makes those tests
+    /// deterministic and also what they cannot show: that the documents the
+    /// production services actually publish produce a usable menu. Opt in with
+    ///
+    /// ```text
+    /// cargo test -p astral-desktop -- --ignored --nocapture the_live_catalog
+    /// ```
+    ///
+    /// It prints the payload as the frontend receives it, which is the artifact
+    /// worth having — a command that compiles and has never returned a value is
+    /// a command nobody has checked. Measured this way on 2026-10-13: fifteen
+    /// services, `reached: true`, eight of them with `needsAuth: true`, exactly
+    /// one with an `authKind` (`astral`, which declares `none`) and none of the
+    /// reference services declaring an auth type at all.
+    ///
+    /// The targets are literal rather than read from `UADP_BASE_URL`, for the
+    /// reason [`DiscoveryTargets`] gives: that variable is process-wide and a
+    /// test that sets it races the ones asserting what happens when it is
+    /// unset.
+    #[tokio::test]
+    #[ignore = "talks to the production UADP services"]
+    async fn the_live_catalog_comes_back_populated() {
+        let mind = AstralMind {
+            discovery_override: Some(DiscoveryTargets {
+                reference: [
+                    ("nova", "https://uadp.perseusoft.tech/nova"),
+                    ("market", "https://uadp.perseusoft.tech/market"),
+                    ("orbit", "https://uadp.perseusoft.tech/orbit"),
+                ]
+                .iter()
+                .map(|&(id, base)| (id.to_string(), base.to_string()))
+                .collect(),
+                bootstrap: vec!["https://astral.perseusoft.tech".to_string()],
+            }),
+            // `a_mind()` already sets this to `None`; said again because it is
+            // the line that keeps a live run from rewriting the developer's own
+            // registry cache.
+            registry_path: None,
+            ..a_mind()
+        };
+
+        let catalog = mind.connector_catalog().await;
+        eprintln!(
+            "[live] {}",
+            serde_json::to_string_pretty(&catalog).expect("the catalog serializes")
+        );
+
+        assert!(
+            catalog.reached,
+            "no production service answered — this run proves nothing: {catalog:?}"
+        );
+        assert!(!catalog.services.is_empty());
+        assert!(
+            catalog.discovered_at.is_some(),
+            "a round that reached a service must be dated"
+        );
+        assert!(
+            catalog.services.iter().any(|svc| svc.needs_auth),
+            "at least one live service declares a gated endpoint — if this fails, \
+             `auth_required` has stopped being read"
+        );
+        assert!(
+            catalog.services.iter().all(|svc| !svc.endpoints.is_empty()),
+            "a connector with no endpoints is a menu entry that opens nothing"
+        );
+    }
+
+    /// A menu that reshuffles itself between launches is a menu nobody can
+    /// learn. The registry is a `HashMap`, so the order has to be imposed here.
+    #[tokio::test]
+    async fn the_catalog_comes_out_in_a_stable_order() {
+        // `a_mind_discovering(&[])` rather than `a_mind()`: the bare one has no
+        // discovery override, so its round probes the real bootstrap origin and
+        // a unit test quietly depends on astral.perseusoft.tech being up — and
+        // on what it publishes. Nothing to probe means nothing to reach, which
+        // is exactly the state this test wants.
+        let mind = a_mind_discovering(&[]);
+        {
+            let mut reg = mind.registry.write().await;
+            for (id, name) in [("zinc", "Zinc"), ("atlas", "Atlas"), ("nova", "nova")] {
+                let mut manifest = manifest_with_id(id);
+                manifest["name"] = serde_json::json!(name);
+                reg.services.insert(
+                    id.to_string(),
+                    AstralMind::parse_manifest(
+                        id,
+                        "https://svc.example",
+                        &manifest,
+                        ServiceSource::External,
+                    ),
+                );
+            }
+        }
+        // Discovery reaches nothing, so the catalog is what the registry holds
+        // — which is what this test is about.
+        let names: Vec<String> = mind
+            .connector_catalog()
+            .await
+            .services
+            .into_iter()
+            .map(|svc| svc.name)
+            .collect();
+
+        assert_eq!(names, ["Atlas", "nova", "Zinc"], "sorted by name, case-insensitively");
     }
 
     /// Same reasoning as the languages field: a registry written before the

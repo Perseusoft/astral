@@ -21,6 +21,13 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "ping",
                 "fetch_url",
+                // Same refusal as `video_embed_providers` below and found by
+                // the same test: both are registered in `main.rs` and called
+                // from `App.tsx`, and neither was declared here — so the ACL
+                // answered "not allowed. Command not found" and the desktop's
+                // on-device refraction silently never ran.
+                "prism_refract",
+                "prism_shareable",
                 "browser_tab_open",
                 "browser_tab_hide",
                 "browser_tabs_hide_all",
@@ -36,12 +43,23 @@ fn main() {
                 "update_check",
                 "update_install",
                 "video_embed_base",
+                // Measured missing on 2026-10-13. Registered in `main.rs`
+                // and read by the frontend
+                // (`src/components/video/embed-providers.ts`) but never
+                // declared here — so no `allow-` permission existed and the
+                // ACL refused every call with "video_embed_providers not
+                // allowed. Command not found". The Mini TV fell back to its
+                // own error path for the entire provider table.
+                // `the_invoke_handler_and_the_command_allowlist_agree` in
+                // `tests/shipped_config.rs` is what stops the next one.
+                "video_embed_providers",
                 "agent_send_text",
                 "agent_send_design_delta",
                 "agent_get_models",
                 "agent_set_model",
                 "uadp_register_domain",
                 "uadp_list_services",
+                "uadp_services",
                 // Picture-in-Picture. `pip.rs` owns these; the PiP window gets
                 // a capability of its own (capabilities/pip.json) rather than
                 // being added to the main window's.

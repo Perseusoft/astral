@@ -501,6 +501,18 @@
           "markdownDescription": "Enables the playback_yielded command without any pre-configured scope."
         },
         {
+          "description": "Enables the prism_refract command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-prism-refract",
+          "markdownDescription": "Enables the prism_refract command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the prism_shareable command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-prism-shareable",
+          "markdownDescription": "Enables the prism_shareable command without any pre-configured scope."
+        },
+        {
           "description": "Enables the secret_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-secret-delete",
@@ -537,6 +549,12 @@
           "markdownDescription": "Enables the uadp_register_domain command without any pre-configured scope."
         },
         {
+          "description": "Enables the uadp_services command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-uadp-services",
+          "markdownDescription": "Enables the uadp_services command without any pre-configured scope."
+        },
+        {
           "description": "Enables the update_check command without any pre-configured scope.",
           "type": "string",
           "const": "allow-update-check",
@@ -553,6 +571,12 @@
           "type": "string",
           "const": "allow-video-embed-base",
           "markdownDescription": "Enables the video_embed_base command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the video_embed_providers command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-video-embed-providers",
+          "markdownDescription": "Enables the video_embed_providers command without any pre-configured scope."
         },
         {
           "description": "Denies the agent_get_models command without any pre-configured scope.",
@@ -711,6 +735,18 @@
           "markdownDescription": "Denies the playback_yielded command without any pre-configured scope."
         },
         {
+          "description": "Denies the prism_refract command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-prism-refract",
+          "markdownDescription": "Denies the prism_refract command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the prism_shareable command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-prism-shareable",
+          "markdownDescription": "Denies the prism_shareable command without any pre-configured scope."
+        },
+        {
           "description": "Denies the secret_delete command without any pre-configured scope.",
           "type": "string",
           "const": "deny-secret-delete",
@@ -747,6 +783,12 @@
           "markdownDescription": "Denies the uadp_register_domain command without any pre-configured scope."
         },
         {
+          "description": "Denies the uadp_services command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-uadp-services",
+          "markdownDescription": "Denies the uadp_services command without any pre-configured scope."
+        },
+        {
           "description": "Denies the update_check command without any pre-configured scope.",
           "type": "string",
           "const": "deny-update-check",
@@ -763,6 +805,12 @@
           "type": "string",
           "const": "deny-video-embed-base",
           "markdownDescription": "Denies the video_embed_base command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the video_embed_providers command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-video-embed-providers",
+          "markdownDescription": "Denies the video_embed_providers command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

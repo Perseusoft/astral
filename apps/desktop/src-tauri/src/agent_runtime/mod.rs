@@ -6,6 +6,7 @@
 
 pub mod agent_error;
 pub mod commands;
+pub mod connectors;
 pub mod context;
 pub mod execution;
 pub mod input;
@@ -17,10 +18,12 @@ pub mod mind;
 pub mod output;
 
 // Re-export key types for convenient access.
-// `agent_error` is deliberately not re-exported here. Every other `pub use` in
-// this block is already flagged as an unused import by the bin target, which
-// re-declares these modules itself; adding a fourteenth would be one more
-// warning for no reader's benefit. Its one caller, `mind`, names the module.
+// `agent_error` and `connectors` are deliberately not re-exported here. Every
+// other `pub use` in this block is already flagged as an unused import by the
+// bin target, which re-declares these modules itself; adding more would be one
+// more warning each for no reader's benefit. Their callers name the module
+// instead — `mind` for `agent_error`, and `mind` plus `commands` for
+// `connectors`.
 pub use commands::AgentState;
 pub use context::{AgentContext, ChatMessage, ConnectorInfo, ContextBuilder};
 pub use execution::{ActionExecutor, ActionResult};
