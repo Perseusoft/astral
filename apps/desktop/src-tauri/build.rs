@@ -36,6 +36,15 @@ fn main() {
                 "update_check",
                 "update_install",
                 "video_embed_base",
+                // Registered in `generate_handler!` since the provider registry
+                // landed, and missing from this list until the Conectores menu
+                // tried to call it — so the ACL refused every call. The frontend
+                // reads its provider table from here (`embed-providers.ts`) and
+                // `MiniTvPlayer` awaits it before framing anything, which means
+                // the player could not frame a video either. A command absent
+                // from this manifest is denied at runtime with no compile-time
+                // complaint, which is why it went unnoticed.
+                "video_embed_providers",
                 "agent_send_text",
                 "agent_send_design_delta",
                 "agent_get_models",
