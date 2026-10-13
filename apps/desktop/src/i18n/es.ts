@@ -1285,6 +1285,10 @@ export default {
   'connectors.search_placeholder': 'Buscar conectores…',
   'connectors.retry': 'Reintentar',
   'connectors.no_action': 'nada que pulsar',
+  // Solo aparece cuando el manifiesto nombró a un editor: de los quince
+  // servicios UADP, uno lo hace. Se muestran nombre y dominio juntos porque
+  // el nombre a solas no se puede comprobar.
+  'connectors.published_by': 'publica {publisher} · {domain}',
 
   'connectors.state.ready': 'listo',
   'connectors.state.needs_key': 'falta tu clave',
@@ -1318,6 +1322,7 @@ export default {
   'connectors.uadp.auth.passkey': 'Este servicio pide una passkey. Astral no tiene flujo de passkey en esta pantalla: `identity-broker` aún no es accesible desde el frontend. Es un defecto de cableado.',
   'connectors.uadp.auth.oauth': 'Este servicio pide OAuth. Astral todavía no tiene flujo OAuth conectado, así que aquí no hay nada que pulsar. Es un defecto de cableado.',
   'connectors.uadp.auth.api_key': 'Este servicio pide una clave de API. Astral puede guardarla en tu llavero, pero todavía no hay ninguna pantalla que la pida. Es un defecto de cableado.',
+  'connectors.uadp.auth.declared_none': 'Este servicio declara que no autentica a nadie («none») y a la vez exige sesión en alguno de sus endpoints. El manifiesto se contradice, así que Astral no sabe adónde mandarte y no se inventa un destino.',
   'connectors.uadp.auth.unknown_kind': 'Este servicio pide un inicio de sesión que Astral no reconoce: «{kind}». No hay nada conectado para eso, así que no hay nada que pulsar.',
 
   'connectors.minitv.title': 'Mini TV',

@@ -41,7 +41,35 @@
  * In every one of those cases the row says "I cannot tell yet" rather than
  * picking the cheerful branch. That is the same discipline as `reached` in the
  * catalog module, and it comes from the same bug — see its header.
+ *
+ * ## What the live deployment actually contains
+ *
+ * Written down because every judgement in `uadpRow` was made against it, and
+ * because the shape of the data is the only thing that makes those judgements
+ * look like judgements rather than arbitrary branches. Measured 2026-10-13
+ * against the fifteen manifests the Cosmos deployment and Astral's own landing
+ * page publish:
+ *
+ *  • **15 services** — fourteen reference services under `UADP_BASE_URL` plus
+ *    the landing manifest.
+ *  • **8 declare `needsAuth`** (`echo`, `flame`, `herald`, `market`, `nova`,
+ *    `orbit`, `pulse`, `zinc`) — derived from per-endpoint `authRequired`, not
+ *    from an `auth` block.
+ *  • **9 are `demoOnly`** — the nine declaring `quality.data_fidelity:
+ *    "synthetic"`.
+ *  • **5 are both** (`echo`, `flame`, `market`, `orbit`, `zinc`). This overlap
+ *    is why the demo badge is computed before the readiness branches rather
+ *    than inside one of them.
+ *  • **1 publishes a `provider` block** (the landing manifest: PerseuSoft).
+ *    Fourteen publish none, which is why `name` is a row's identity and
+ *    `publisher` is an optional extra.
+ *  • **1 declares an `auth.type`**, and the word it declares is `"none"`.
+ *    Fourteen declare nothing — `authKind: null` — while still gating
+ *    endpoints. "The manifest did not say" is therefore the *normal* case and
+ *    is never rendered as "no sign-in needed"; see `authAffordance`.
  */
+
+import { providerIdentity } from '@astral/uadp-renderer';
 
 import type { EmbedProvider } from '../components/video/embed-providers';
 import { BYOK_PROVIDERS } from './byok-providers';
@@ -84,8 +112,32 @@ export interface ConnectorRow {
   /** Unique across all four families — the family prefix is part of it. */
   key: string;
   family: ConnectorFamily;
-  /** Brand / publisher / host name. Never translated. */
+  /**
+   * The row's identity, and the only thing it is ever titled with. Never
+   * translated.
+   *
+   * For a UADP service this is the manifest's `name`, which **every** service
+   * has, rather than its `publisher`, which almost none do: of the fifteen
+   * services the live deployment answers with, exactly one — Astral's own
+   * landing manifest — publishes a `provider` block. A menu that titled rows by
+   * publisher would therefore render fourteen rows as "unidentified source"
+   * (§17.8), which is a true sentence about attribution and a useless one about
+   * which connector you are looking at. See `publisher` below for the half of
+   * that fact which is still worth showing.
+   */
   name: string;
+  /**
+   * The publisher, when the manifest actually named one. Adds to a row; never
+   * defines it.
+   *
+   * Absent on fourteen of fifteen today, which is exactly why it is optional
+   * and why nothing above depends on it. Parsed by `providerIdentity` from
+   * `@astral/uadp-renderer` rather than by a reader written here — that module
+   * already owns the `{ name, domain }`-or-bare-string union and already
+   * refuses a half-identity, and a second parser for a publisher block is the
+   * duplication `connector-catalog.ts`'s header is about.
+   */
+  publisher?: { name: string; domain: string };
   /** The one-line "what this is". */
   subtitleKey: string;
   subtitleParams?: Record<string, string>;
@@ -142,7 +194,27 @@ export function authAffordance(authKind: string | null): {
   blockedParams?: Record<string, string>;
 } {
   const kind = authKind?.trim().toLowerCase() ?? '';
+  // `null` / empty — "the manifest did not say". The **normal** case, not an
+  // edge: fourteen of the fifteen services the live deployment answers with
+  // carry no `auth` block at all while still declaring `authRequired` on
+  // individual endpoints (`mind.rs::manifest_auth_kind` records the same
+  // measurement from the other side). This is reached only when `needsAuth` is
+  // already true, so the sentence it selects says "needs a sign-in and does not
+  // say how" — never "no sign-in needed", which is the one reading an absent
+  // `auth` block must not be given.
   if (!kind) return { blockedKey: 'connectors.uadp.auth.unnamed' };
+  // `"none"` is the opposite statement and the only `authKind` any manifest
+  // currently publishes: the service explicitly declared that it authenticates
+  // nothing. Reaching here means it declared that *and* gated an endpoint
+  // behind `authRequired`, which is the manifest contradicting itself — so the
+  // row says that, rather than falling through to `unknown_kind` and telling
+  // the user Astral does not recognise a word it recognises perfectly well.
+  //
+  // Not reachable against today's deployment: the one service declaring
+  // `"none"` (Astral's landing manifest) gates no endpoint, so `needsAuth` is
+  // false and this function is never called for it. Handled anyway, because the
+  // combination costs one branch here and an untraceably wrong sentence there.
+  if (kind === 'none') return { blockedKey: 'connectors.uadp.auth.declared_none' };
   if (kind.includes('passkey') || kind.includes('webauthn')) {
     return { blockedKey: 'connectors.uadp.auth.passkey' };
   }
@@ -180,6 +252,24 @@ function uadpRow(service: ConnectorService): ConnectorRow {
   if (service.endpoints.some((e) => e.supportsSearch)) {
     badgeKeys.push('connectors.badge.searchable');
   }
+  // The demo badge is pushed **here**, into the badges every branch below
+  // inherits, and not inside the `demoOnly` branch where it used to live.
+  //
+  // Measured against the live deployment on 2026-10-13: of fifteen services,
+  // nine are `demoOnly` and eight are `needsAuth`, and *five of them are both*
+  // (`echo`, `flame`, `market`, `orbit`, `zinc`). Those five take the
+  // `needs-session` early return, so while this badge was computed one branch
+  // lower they were the five rows that never said they were demonstration
+  // services — which is the precise contradiction `demoOnly` was added to the
+  // Rust payload to prevent: the menu offering a connector the router then
+  // refuses when Demo Mode is off.
+  //
+  // `readiness` still goes to `needs-session` for those five, because a single
+  // dot can only carry one state and "you are not signed in" is the one that
+  // changes what the user should do next. The badge carries the other fact,
+  // which is what badges are for: readiness is advice, badges are the registry
+  // speaking. Saying one must not cost the other.
+  if (service.demoOnly === true) badgeKeys.push('connectors.badge.demo');
 
   const subtitleParams: Record<string, string> = {
     host: hostOfBaseUrl(service.baseUrl),
@@ -198,11 +288,22 @@ function uadpRow(service: ConnectorService): ConnectorRow {
     readiness: 'ready',
     actionKey: 'connectors.uadp.action',
     badgeKeys,
+    // Only when the manifest actually named a publisher. `providerIdentity`
+    // returns null for a half-identity — a name with no checkable domain, or a
+    // domain with no name — and that refusal is kept rather than softened: a
+    // publisher line the client could not verify, painted into Astral's own
+    // chrome, reads as something Astral checked. Fourteen of fifteen services
+    // have no `provider` block at all and simply get no line.
+    ...(() => {
+      const identity = providerIdentity(service.publisher);
+      return identity ? { publisher: identity } : {};
+    })(),
   };
 
   // A service that needs a session is not usable, however reachable it is.
   // Checked before `demoOnly` because "sign in" is the stronger statement:
-  // a demonstration service the user cannot reach is still unreachable.
+  // a demonstration service the user cannot reach is still unreachable. The
+  // demo *badge* is no longer lost to this ordering — see `badgeKeys` above.
   if (service.needsAuth === true) {
     const { blockedKey, blockedParams } = authAffordance(service.authKind);
     return {
@@ -219,8 +320,10 @@ function uadpRow(service: ConnectorService): ConnectorRow {
     };
   }
 
+  // Nothing gated, but what comes back is demonstration data. The badge is
+  // already in `badgeKeys`; this branch is only about the readiness dot.
   if (service.demoOnly === true) {
-    return { ...base, readiness: 'demo', badgeKeys: [...badgeKeys, 'connectors.badge.demo'] };
+    return { ...base, readiness: 'demo' };
   }
 
   // `null` means the payload carried no `needs_auth` — which is every service

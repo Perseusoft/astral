@@ -430,6 +430,34 @@ const ConnectorsMenu: Component = () => {
           <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
             {t(p.row.subtitleKey, p.row.subtitleParams)}
           </div>
+          {/*
+            Who signs this, when the manifest said. A third line rather than
+            part of the title: one of the fifteen UADP services publishes a
+            `provider` block, so a title built on it would read "unidentified
+            source" fourteen times (§17.8). The row is titled by `name`, which
+            every service has, and this adds to it.
+
+            Both halves are shown — the declared name and the domain it claims —
+            because the name alone is unverifiable and the pairing is the only
+            thing a reader can eyeball. `providerIdentity` has already refused
+            anything less than both.
+          */}
+          <Show when={p.row.publisher}>
+            <div
+              style={{
+                'font-size': 'var(--font-caption)',
+                color: 'var(--text-ghost, var(--text-muted))',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+                'white-space': 'nowrap',
+              }}
+            >
+              {t('connectors.published_by', {
+                publisher: p.row.publisher!.name,
+                domain: p.row.publisher!.domain,
+              })}
+            </div>
+          </Show>
         </div>
 
         {/* What the registry said about this row. */}

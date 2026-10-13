@@ -1335,6 +1335,10 @@ export default {
   'connectors.search_placeholder': 'Search connectors…',
   'connectors.retry': 'Try again',
   'connectors.no_action': 'nothing to press',
+  // Shown only when the manifest named a publisher: one of the fifteen UADP
+  // services does. Name and domain appear together because the name on its
+  // own is not something a reader can check.
+  'connectors.published_by': 'published by {publisher} · {domain}',
 
   'connectors.state.ready': 'ready',
   'connectors.state.needs_key': 'needs your key',
@@ -1368,6 +1372,7 @@ export default {
   'connectors.uadp.auth.passkey': 'This service asks for a passkey. Astral has no passkey flow on this screen — `identity-broker` is not reachable from the frontend yet. This is a wiring defect.',
   'connectors.uadp.auth.oauth': 'This service asks for OAuth. Astral has no OAuth flow wired yet, so there is nothing here to press. This is a wiring defect.',
   'connectors.uadp.auth.api_key': 'This service asks for an API key. Astral can store one in your keychain but has no screen that asks for it yet. This is a wiring defect.',
+  'connectors.uadp.auth.declared_none': 'This service declares that it authenticates nobody (‘none’) and at the same time gates one of its endpoints behind a sign-in. The manifest contradicts itself, so Astral has nowhere to send you and will not invent a destination.',
   'connectors.uadp.auth.unknown_kind': 'This service asks for sign-in of a kind Astral does not recognise: "{kind}". Nothing is wired for it, so there is nothing to press.',
 
   'connectors.minitv.title': 'Mini TV',

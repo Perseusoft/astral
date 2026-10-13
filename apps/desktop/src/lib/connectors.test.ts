@@ -267,6 +267,107 @@ describe('UADP rows state what the service needs', () => {
     expect(row.badgeKeys).toContain('connectors.badge.demo');
   });
 
+  /**
+   * The regression this merge existed to catch.
+   *
+   * Measured against the live deployment on 2026-10-13: five of the fifteen
+   * services (`echo`, `flame`, `market`, `orbit`, `zinc`) are *both*
+   * `needsAuth` and `demoOnly`. While the demo badge was computed inside the
+   * `demoOnly` branch, those five hit the `needs-session` early return and
+   * silently lost the fact — so the menu offered five connectors without ever
+   * saying the router would refuse them with Demo Mode off. `demoOnly` was
+   * added to the Rust payload specifically to stop the menu telling the user
+   * two contradictory things, and swallowing it here wasted it.
+   *
+   * The readiness still says `needs-session`, which is deliberate: one dot, one
+   * state, and "you are not signed in" is the one that changes what to do next.
+   * The badge carries the other fact. Both, not either.
+   */
+  it('still says demo on a service that needs a session as well', () => {
+    const [row] = uadpRows(
+      catalog({ services: [service({ id: 'orbit', needsAuth: true, demoOnly: true })] }),
+    );
+    expect(row.readiness).toBe('needs-session');
+    expect(row.badgeKeys).toContain('connectors.badge.demo');
+    // And it has not stopped saying the other thing.
+    expect(row.actionKey).toBeNull();
+    expect(row.blockedKey).toBe('connectors.uadp.auth.unnamed');
+  });
+
+  it('never claims a demo service is plain ready, in any readiness branch', () => {
+    const rows = uadpRows(
+      catalog({
+        services: [
+          service({ id: 'both', needsAuth: true, demoOnly: true }),
+          service({ id: 'demo-only', needsAuth: false, demoOnly: true }),
+          service({ id: 'unsaid', needsAuth: null, demoOnly: true }),
+        ],
+      }),
+    );
+    for (const row of rows) {
+      expect(row.badgeKeys).toContain('connectors.badge.demo');
+      expect(row.readiness).not.toBe('ready');
+    }
+  });
+
+  /**
+   * `"none"` is the only `authKind` any manifest in the deployment publishes,
+   * and it is the opposite statement from `null`. Bucketing it into
+   * `unknown_kind` would tell the user Astral does not recognise a word it
+   * recognises — `mind.rs::manifest_auth_kind` lists it among the known five.
+   */
+  it('treats a declared `none` as a contradiction, not as an unknown word', () => {
+    expect(authAffordance('none').blockedKey).toBe('connectors.uadp.auth.declared_none');
+    expect(authAffordance('NONE').blockedKey).toBe('connectors.uadp.auth.declared_none');
+    assertTranslated('connectors.uadp.auth.declared_none');
+    // And it is not confused with "the manifest said nothing".
+    expect(authAffordance('none').blockedKey).not.toBe(authAffordance(null).blockedKey);
+  });
+
+  /**
+   * §17.8: an absent publisher is "unidentified source". Fourteen of fifteen
+   * services publish no `provider` block, so a row that leant on `publisher`
+   * for its identity would be fourteen unnamed rows. `name` is the identity;
+   * `publisher` is an optional extra.
+   */
+  it('titles a row by name and lets the publisher only add to it', () => {
+    const [bare] = uadpRows(
+      catalog({ services: [service({ id: 'nova', name: 'Nova', publisher: null })] }),
+    );
+    expect(bare.name).toBe('Nova');
+    expect(bare.publisher).toBeUndefined();
+
+    const [named] = uadpRows(
+      catalog({
+        services: [
+          service({
+            id: 'astral',
+            name: 'Astral',
+            publisher: { name: 'PerseuSoft', domain: 'astral.perseusoft.tech' },
+          }),
+        ],
+      }),
+    );
+    // The name is still the service's own, not the publisher's.
+    expect(named.name).toBe('Astral');
+    expect(named.publisher).toEqual({
+      name: 'PerseuSoft',
+      domain: 'astral.perseusoft.tech',
+    });
+  });
+
+  it('refuses a half-identity publisher rather than painting an unverified one', () => {
+    for (const publisher of [
+      { name: 'PerseuSoft' }, // no domain to check it against
+      { domain: 'astral.perseusoft.tech' }, // no human name
+      {},
+      'not a hostname at all',
+    ]) {
+      const [row] = uadpRows(catalog({ services: [service({ id: 'x', publisher })] }));
+      expect(row.publisher).toBeUndefined();
+    }
+  });
+
   it('badges where a service came from and whether it can be searched', () => {
     const [cosmos] = uadpRows(catalog({ services: [service({ id: 'a', source: 'cosmos' })] }));
     expect(cosmos.badgeKeys).toContain('connectors.badge.cosmos');
