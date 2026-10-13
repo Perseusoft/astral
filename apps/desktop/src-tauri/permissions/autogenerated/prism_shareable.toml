@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prism-shareable"
+description = "Enables the prism_shareable command without any pre-configured scope."
+commands.allow = ["prism_shareable"]
+
+[[permission]]
+identifier = "deny-prism-shareable"
+description = "Denies the prism_shareable command without any pre-configured scope."
+commands.deny = ["prism_shareable"]

@@ -5,6 +5,7 @@
 
 use tauri::{AppHandle, State};
 
+use super::connectors::ConnectorCatalog;
 use super::input::{ComponentConfigDelta, InputNormalizer};
 use super::language::{ReplyLanguage, MAX_LANGUAGE_LEN};
 use super::llm::models::{supported_models, ModelInfo};
@@ -295,6 +296,42 @@ pub async fn uadp_list_services(
     state: State<'_, AgentState>,
 ) -> Result<Vec<serde_json::Value>, String> {
     Ok(state.mind.list_services().await)
+}
+
+/// The UADP family of the Conectores menu: every service Astral knows of, each
+/// one's endpoints, whether anything behind it is gated, and — the field the
+/// contract exists for — whether discovery actually reached anything.
+///
+/// ## Why this is not `uadp_list_services`
+///
+/// That command answers a different question and answers it in a shape a menu
+/// cannot use: `endpoints` is a *count*, so nothing downstream can tell which
+/// endpoints want a signed request, and an empty array says nothing about
+/// whether the network or the deployment is empty. It also carries `keywords`
+/// and `demo_only`, which belong to routing and to the Settings list that reads
+/// them. Widening it in place would change a shipped payload that is already
+/// read; this is additive, and the two can be reconciled the day the old one
+/// has no callers.
+///
+/// ## Why it takes `State` and no arguments
+///
+/// The catalog lives on the `AstralMind` instance Tauri manages, so the mind
+/// has to be reached the way every other command in this file reaches it. A
+/// `State` parameter is not part of the IPC payload — Tauri injects it — so the
+/// frontend still calls `invoke('uadp_services')` with no arguments.
+///
+/// ## Errors
+///
+/// None today: discovery is best-effort by design and a round that reaches
+/// nothing is an answer (`reached: false`), not a failure. The `Result` is kept
+/// because the alternative is a signature that cannot report one later without
+/// every caller changing, and because "the command can fail" is the assumption
+/// every other command on this surface has already taught the frontend.
+#[tauri::command]
+pub async fn uadp_services(
+    state: State<'_, AgentState>,
+) -> Result<ConnectorCatalog, String> {
+    Ok(state.mind.connector_catalog().await)
 }
 
 #[cfg(test)]

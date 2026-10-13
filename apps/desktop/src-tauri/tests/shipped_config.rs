@@ -221,6 +221,111 @@ fn the_window_may_be_dragged_by_its_title_bar() {
     );
 }
 
+/// The command names `build.rs` declares, in Rust spelling.
+///
+/// Read out of the file as text rather than from a list kept here, for the
+/// reason the module note gives: the file is the artifact, and a second copy of
+/// its contents in a test is a copy that drifts in exactly the direction that
+/// makes the test pass while the app refuses its own commands.
+fn allowlisted_commands() -> BTreeSet<String> {
+    let build_rs = std::fs::read_to_string(src_tauri().join("build.rs")).expect("build.rs");
+    let commands_block = build_rs
+        .split_once(".commands(&[")
+        .expect("build.rs must declare the command allowlist")
+        .1
+        .split_once("])")
+        .expect("the allowlist must be closed")
+        .0;
+
+    strip_comments(commands_block)
+        .split(',')
+        .filter_map(|chunk| {
+            let name = chunk.trim().trim_matches('"').trim();
+            (!name.is_empty()).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// Drop `//` lines from a block **before** anything splits it on commas.
+///
+/// Two bugs are avoided in this order, and the order is the point.
+///
+/// Splitting first and then skipping comment lines inside each chunk — which is
+/// what this did — silently swallowed every command that had a comment above
+/// it, because the comment and the name share a chunk. Reading the chunk's
+/// first non-comment line fixed that and introduced the mirror image: a comment
+/// containing a comma is itself split, and the chunk after the comma begins
+/// with the tail of an English sentence. Measured, while adding the comment
+/// above `video_embed_providers`: the test reported `but never` as a command
+/// declared with no grant.
+///
+/// Stripping the comments first makes both impossible, since what is left is
+/// only the list.
+fn strip_comments(block: &str) -> String {
+    block
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Every command registered in the invoke handler must also be declared in
+/// `build.rs`.
+///
+/// The third leg of a triangle whose other two sides were already checked, and
+/// the one that was load-bearing. `the_capability_and_the_command_allowlist_agree`
+/// compares `build.rs` with `capabilities/default.json`; nothing compared either
+/// of them with `main.rs`. A command registered in `generate_handler!` and
+/// missing from `build.rs` gets no permission generated, no grant in the
+/// capability, and — because both of those are absent — no complaint from the
+/// existing test either. It compiles, it is registered, and every call is
+/// refused at runtime with "not allowed. Command not found".
+///
+/// That is not hypothetical: `video_embed_providers` shipped in exactly that
+/// state, measured on 2026-10-13 by invoking it from a running build. The
+/// frontend reads the Mini TV's entire provider table from it
+/// (`src/components/video/embed-providers.ts`), so the one command that decides
+/// which services can be framed was answering with an ACL refusal, and the only
+/// visible symptom was the panel's own fallback error.
+#[test]
+fn the_invoke_handler_and_the_command_allowlist_agree() {
+    let main_rs = std::fs::read_to_string(src_tauri().join("src/main.rs")).expect("main.rs");
+    let handler_block = main_rs
+        .split_once("tauri::generate_handler![")
+        .expect("main.rs must register an invoke handler")
+        .1
+        .split_once("])")
+        .expect("the handler must be closed")
+        .0;
+
+    let registered: BTreeSet<String> = strip_comments(handler_block)
+        .split(',')
+        .filter_map(|chunk| {
+            // `commands::browser::browser_tab_open` and a bare `agent_send_text`
+            // are both spellings in use; the command's name is the last segment.
+            let name = chunk.trim().rsplit("::").next()?.trim();
+            (!name.is_empty()).then(|| name.to_owned())
+        })
+        .collect();
+
+    let declared = allowlisted_commands();
+    let undeclared: Vec<&String> = registered.difference(&declared).collect();
+    assert!(
+        undeclared.is_empty(),
+        "main.rs registers {undeclared:?} in the invoke handler, and build.rs does not \
+         declare them — no permission is generated, so the ACL refuses every call with \
+         \"not allowed. Command not found\" while everything compiles"
+    );
+
+    let unregistered: Vec<&String> = declared.difference(&registered).collect();
+    assert!(
+        unregistered.is_empty(),
+        "build.rs declares {unregistered:?}, which main.rs does not register in the \
+         invoke handler — a granted permission for a command the frontend cannot reach"
+    );
+}
+
 /// Every command `build.rs` puts on the IPC surface must be granted here, and
 /// every `allow-*` granted here must be a command that exists.
 ///
@@ -231,31 +336,9 @@ fn the_window_may_be_dragged_by_its_title_bar() {
 /// for nothing, which is how a removed command's grant outlives it.
 #[test]
 fn the_capability_and_the_command_allowlist_agree() {
-    let build_rs = std::fs::read_to_string(src_tauri().join("build.rs")).expect("build.rs");
-    let commands_block = build_rs
-        .split_once(".commands(&[")
-        .expect("build.rs must declare the command allowlist")
-        .1
-        .split_once("])")
-        .expect("the allowlist must be closed")
-        .0;
-    let declared: BTreeSet<String> = commands_block
-        .split(',')
-        .filter_map(|chunk| {
-            // Comment lines are dropped line by line rather than by discarding
-            // the whole comma-separated chunk. A `// ...` line sits in the same
-            // chunk as the command name that follows it, so testing the chunk's
-            // first characters silently swallowed every command that had a
-            // comment above it — and a swallowed command reads here as a
-            // *grant with no command*, which is the opposite of the problem.
-            let name = chunk
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && !line.starts_with("//"))?
-                .trim_matches('"')
-                .trim();
-            (!name.is_empty()).then(|| name.replace('_', "-"))
-        })
+    let declared: BTreeSet<String> = allowlisted_commands()
+        .iter()
+        .map(|name| name.replace('_', "-"))
         .collect();
 
     let capability = read_json("capabilities/default.json");
