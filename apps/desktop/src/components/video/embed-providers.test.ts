@@ -58,6 +58,7 @@ describe('parseProvider', () => {
       aspectRatio: 1.7777777,
       liveCapable: true,
       audioOnly: false,
+      borrowedPlayerId: false,
       allow: 'autoplay; fullscreen',
       idParts: ['video_id'],
       idPatterns: [],
@@ -96,6 +97,7 @@ describe('parseProvider', () => {
       aspectRatio: 1.7777777777777777,
       liveCapable: true,
       audioOnly: false,
+      borrowedPlayerId: false,
       allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture',
       timeApi: 'youtube-iframe-api',
       idParts: ['video_id'],
@@ -119,6 +121,22 @@ describe('parseProvider', () => {
     expect(row.fixedHeightPx).toBe(400);
     expect(row.audioOnly).toBe(true);
     expect(row.aspectRatio).toBe(DEFAULT_ASPECT_RATIO);
+  });
+
+  /**
+   * `borrowed_player_id` was serialised by Rust and dropped here.
+   *
+   * The registry's own words for it: "this provider may stop working without
+   * notice, and the UI should be able to say so". Unparsed, the UI could not —
+   * the Conectores menu is the first screen that wanted to, and it shows the
+   * row a "may break" badge. Read in both spellings, like every other field.
+   */
+  it('reads whether the provider is framed through a borrowed player id', () => {
+    expect(parseProvider({ slug: 'a', borrowed_player_id: true }, 0).borrowedPlayerId).toBe(true);
+    expect(parseProvider({ slug: 'b', borrowedPlayerId: true }, 0).borrowedPlayerId).toBe(true);
+    // Absent means no, which is the common case and the safe claim: a row is
+    // only warned about when the registry says to warn about it.
+    expect(parseProvider({ slug: 'c' }, 0).borrowedPlayerId).toBe(false);
   });
 
   /** Multi-segment ids: Odysee is a name plus a claim id. */
@@ -145,6 +163,7 @@ describe('parseProvider', () => {
       aspectRatio: DEFAULT_ASPECT_RATIO,
       liveCapable: false,
       audioOnly: false,
+      borrowedPlayerId: false,
       allow: undefined,
       idParts: ['video_id'],
       idPatterns: [],
@@ -366,6 +385,7 @@ function row(fields: Partial<EmbedProvider> & { slug: string }): EmbedProvider {
     aspectRatio: 16 / 9,
     liveCapable: false,
     audioOnly: false,
+    borrowedPlayerId: false,
     idParts: ['video_id'],
     idPatterns: [],
     ...fields,

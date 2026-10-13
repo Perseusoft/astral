@@ -49,7 +49,12 @@ fn main() {
                 // declared here — so no `allow-` permission existed and the
                 // ACL refused every call with "video_embed_providers not
                 // allowed. Command not found". The Mini TV fell back to its
-                // own error path for the entire provider table.
+                // own error path for the entire provider table, and because
+                // `MiniTvPlayer` awaits that table before framing anything,
+                // the player could not frame a video either. A command absent
+                // from this manifest is denied at runtime with no
+                // compile-time complaint, which is why it went unnoticed for
+                // as long as it did —
                 // `the_invoke_handler_and_the_command_allowlist_agree` in
                 // `tests/shipped_config.rs` is what stops the next one.
                 "video_embed_providers",

@@ -5,42 +5,19 @@ import type { ByokProvider } from '../../lib/commands';
 import OpenRouterModelPicker from './OpenRouterModelPicker';
 import { isProviderEnabled, setProviderEnabled } from '../../store/provider-toggles';
 import { t } from '../../i18n';
+import {
+  BYOK_PROVIDERS as PROVIDERS,
+  type ByokProviderMeta as ProviderMeta,
+} from '../../lib/byok-providers';
+import { takeByokFocus } from '../../lib/connector-intents';
 
 // ---------------------------------------------------------------------------
 // Provider metadata
 // ---------------------------------------------------------------------------
-
-interface ProviderMeta {
-  id: ByokProvider;
-  /** Brand name — never translated. */
-  name: string;
-  /** i18n key for the one-line description. */
-  descKey: string;
-  /**
-   * The model the "Test" button pings — and nothing else.
-   *
-   * Not the model any chat turn uses. That is the user's pick from the model
-   * picker, or the mind's own default. Worth stating because OpenRouter's
-   * entry here is `meta-llama/llama-3.3-70b-instruct`, which is also what the
-   * Astral gateway's own OpenRouter provider is configured with, so a status
-   * line reading that model looks like it came from this table and did not.
-   */
-  defaultModel: string;
-  docsUrl: string;
-}
-
-const PROVIDERS: ProviderMeta[] = [
-  { id: 'groq',       name: 'Groq',       descKey: 'byok.provider.groq.desc',       defaultModel: 'llama-3.3-70b-versatile',           docsUrl: 'https://console.groq.com/keys' },
-  { id: 'cerebras',   name: 'Cerebras',   descKey: 'byok.provider.cerebras.desc',   defaultModel: 'llama3.1-8b',                       docsUrl: 'https://cloud.cerebras.ai' },
-  { id: 'gemini',     name: 'Gemini',     descKey: 'byok.provider.gemini.desc',     defaultModel: 'gemini-2.5-flash',                  docsUrl: 'https://aistudio.google.com/app/apikey' },
-  { id: 'openai',     name: 'OpenAI',     descKey: 'byok.provider.openai.desc',     defaultModel: 'gpt-4o-mini',                       docsUrl: 'https://platform.openai.com/api-keys' },
-  { id: 'mistral',    name: 'Mistral',    descKey: 'byok.provider.mistral.desc',    defaultModel: 'mistral-small-latest',              docsUrl: 'https://console.mistral.ai/api-keys' },
-  { id: 'deepseek',   name: 'DeepSeek',   descKey: 'byok.provider.deepseek.desc',   defaultModel: 'deepseek-chat',                     docsUrl: 'https://platform.deepseek.com' },
-  { id: 'xai',        name: 'xAI',        descKey: 'byok.provider.xai.desc',        defaultModel: 'grok-2-latest',                     docsUrl: 'https://console.x.ai' },
-  { id: 'openrouter', name: 'OpenRouter', descKey: 'byok.provider.openrouter.desc', defaultModel: 'meta-llama/llama-3.3-70b-instruct', docsUrl: 'https://openrouter.ai/keys' },
-  { id: 'anthropic',  name: 'Anthropic',  descKey: 'byok.provider.anthropic.desc',  defaultModel: 'claude-haiku-4-5',                  docsUrl: 'https://console.anthropic.com/api-keys' },
-  { id: 'nvidia',     name: 'NVIDIA NIM', descKey: 'byok.provider.nvidia.desc',     defaultModel: 'meta/llama-3.3-70b-instruct',       docsUrl: 'https://build.nvidia.com/nim' },
-];
+//
+// The table moved to `lib/byok-providers.ts` when the Conectores menu became
+// its second reader. Aliased on import so the body of this file reads as it
+// always did — the rename would have been a hundred-line diff saying nothing.
 
 // ---------------------------------------------------------------------------
 // Type guard for OpenAI-compatible response
@@ -403,7 +380,13 @@ const ProviderCard: Component<{ meta: ProviderMeta; onReload: () => void }> = (p
 const ByokSettings: Component = () => {
   const [reload, setReload] = createSignal(0);
   const forceReload = () => setReload(n => n + 1);
-  const [selected, setSelected] = createSignal<ByokProvider>('openrouter');
+  // `takeByokFocus()` is a Conectores row saying "this provider". Read at
+  // initialisation rather than in an effect because the sheet opens, then this
+  // mounts: by the time any effect could run the user is already looking at
+  // OpenRouter's card, and a select that jumps afterwards reads as a glitch.
+  // Consumed on read, so a later unrelated visit to this tab starts where it
+  // always did.
+  const [selected, setSelected] = createSignal<ByokProvider>(takeByokFocus() ?? 'openrouter');
   const [configuredIds, setConfiguredIds] = createSignal<Set<ByokProvider>>(new Set());
 
   // Recompute the "configured" badges whenever any card saves/deletes a key.

@@ -10,6 +10,7 @@ import {
   browserTabClose,
   browserTabToggleDevtools,
 } from '../lib/commands';
+import { recordSiteVisit } from './visited-sites';
 
 export interface BrowserPanelState {
   history: string[];
@@ -174,6 +175,12 @@ function urlsEqual(a: string, b: string): boolean {
 
 listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
   const { tab_id, url } = event.payload;
+  // The "Por navegador" family of the Conectores menu is this list, and this is
+  // the only event that proves a site was really opened — it fires on what the
+  // webview rendered, not on what was asked for. Recorded before the panel
+  // guard below because a load is a load whether or not we still track the
+  // panel it happened in.
+  recordSiteVisit(url);
   if (!state.panels[tab_id]) return;
   setState('panels', tab_id, (prev) => {
     let { history, current } = prev;

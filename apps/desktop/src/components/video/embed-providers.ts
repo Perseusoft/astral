@@ -107,6 +107,16 @@ export interface EmbedProvider {
    */
   idParts: string[];
   /**
+   * Whether this provider is framed through a player id that is not ours.
+   *
+   * Rust's own words for the field (`crates/prism/src/video.rs`): "this
+   * provider may stop working without notice, and the UI should be able to say
+   * so". It was serialised and not read here, which meant the UI could not —
+   * the Conectores menu is the first screen that wanted to, and a row that
+   * cannot warn is a row that will one day silently stop playing.
+   */
+  borrowedPlayerId: boolean;
+  /**
    * One anchored, JS-compatible regex source per entry in `idParts`.
    *
    * The registry owns the grammar and a Rust test proves no pattern refuses an
@@ -186,6 +196,7 @@ export function parseProvider(raw: unknown, index: number): EmbedProvider {
     aspectRatio: parseAspectRatio(row.aspect_ratio ?? row.aspectRatio),
     liveCapable: (row.live_capable ?? row.liveCapable) === true,
     audioOnly: (row.audio_only ?? row.audioOnly) === true,
+    borrowedPlayerId: (row.borrowed_player_id ?? row.borrowedPlayerId) === true,
     allow: firstString(row.allow, row.iframe_allow, row.iframeAllow),
     ...(timeApi !== undefined ? { timeApi } : {}),
     ...(fixedHeight !== undefined ? { fixedHeightPx: fixedHeight } : {}),

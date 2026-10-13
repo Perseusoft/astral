@@ -20,6 +20,8 @@ import {
 } from '../../lib/tour-steps';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
+import ConnectorsMenu from './ConnectorsMenu';
+import type { OpenSettingsDetail } from '../../lib/connector-intents';
 
 // Tauri serves the app at tauri://localhost so window.location.hostname is
 // 'localhost' in BOTH dev and prod. import.meta.env.DEV is the correct flag.
@@ -113,7 +115,15 @@ const Topbar: Component<Props> = (props) => {
     // The settings sheet's open state is local to this component, so anything
     // outside it asks by event rather than by reaching in. The guided tour is the
     // first caller; a command palette would be the second.
-    const openSettings = () => setSettingsOpen(true);
+    // The tour asks for the sheet and does not care which tab; a Conectores
+    // BYOK row asks for the Keys tab specifically, and landing on General
+    // instead is the "the button worked but did nothing you asked for" failure
+    // the menu exists to remove. An absent detail keeps the old behaviour.
+    const openSettings = (e: Event) => {
+      setSettingsOpen(true);
+      const tab = (e as CustomEvent<OpenSettingsDetail | undefined>).detail?.tab;
+      if (tab === 'general' || tab === 'keys') setSettingsTab(tab);
+    };
     const closeSettings = () => setSettingsOpen(false);
     window.addEventListener(OPEN_SETTINGS_EVENT, openSettings);
     window.addEventListener(CLOSE_SETTINGS_EVENT, closeSettings);
@@ -223,6 +233,12 @@ const Topbar: Component<Props> = (props) => {
 
         {/* ── URL bar — elegant expandable pill ──────────────────────── */}
         <UrlPill />
+
+        {/* ── Conectores — every way Astral can connect, ⌘J ──────────── */}
+        {/* Next to the URL pill on purpose: ⌘L is how the user was told to
+            reach a site before this existed, and this is the labelled version
+            of the same capability plus the other three families. */}
+        <ConnectorsMenu />
       </div>
 
       {/* Center: Mini music player (when a track is loaded) */}
