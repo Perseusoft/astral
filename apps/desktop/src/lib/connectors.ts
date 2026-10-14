@@ -103,6 +103,7 @@ import {
   type ConnectorService,
 } from './connector-catalog';
 import {
+  sessionDetailKey,
   sessionKey,
   sessionTone,
   sessionVerdict,
@@ -236,6 +237,14 @@ export interface ConnectorRow {
    * of a later positive answer.
    */
   sessionKey?: string;
+  /**
+   * The full explanation behind `sessionKey`, for the row's tooltip.
+   *
+   * The short line is what a row can afford; this is where the argument lives.
+   * Splitting them is what keeps a five-line session paragraph from replacing
+   * the five-line playback paragraph it was meant to make room for.
+   */
+  sessionDetailKey?: string;
   /** How confidently `sessionKey` may be painted. Never green for a guess. */
   sessionTone?: SessionTone;
 }
@@ -310,6 +319,7 @@ export function streamingRows(
       // `connectors.streaming.body`. See the field's own doc for what six
       // copies of it did to the row.
       sessionKey: sessionKey(verdict),
+      sessionDetailKey: sessionDetailKey(verdict),
       sessionTone: sessionTone(verdict),
     };
 

@@ -440,11 +440,19 @@ const ConnectorsMenu: Component = () => {
    *
    * ## The ring
    *
-   * `box-shadow`, not `border`, so it costs no layout. Apple TV+ is near-black
-   * and YouTube red is bright; a 22px square of either needs an edge to still
-   * be a square against the dark surface in one theme and the light surface in
-   * the other. `--border-strong` falls back to `--border-subtle` for a theme
-   * that has not defined it.
+   * `box-shadow`, not `border`, so it costs no layout — and two rings, not one,
+   * because a single themed token cannot do this job. Apple TV+'s mark is
+   * `#16161A`: against the dark surface it is a near-black square on a
+   * near-black background and it needs a *light* edge, while against the light
+   * theme it needs nothing. The reverse is true of a bright mark on the light
+   * theme. So the inset rim is white and the outer ring is black, each at a low
+   * alpha: whichever one is against its own background disappears, and the
+   * other draws the edge. No new theme token, and correct in both themes
+   * without either theme knowing about it.
+   *
+   * `var(--border-subtle)` was the first attempt and it is `rgba(255,255,255,
+   * 0.06)` in the dark theme, which is not an edge — the Apple TV+ square
+   * simply had no outline.
    */
   const Mark: Component<{ seed: string }> = (p) => {
     const mark = () => providerMark(p.seed);
@@ -459,7 +467,7 @@ const ConnectorsMenu: Component = () => {
           height: '22px',
           'border-radius': '6px',
           background: mark().color,
-          'box-shadow': '0 0 0 1px var(--border-strong, var(--border-subtle))',
+          'box-shadow': 'inset 0 0 0 1px rgba(255,255,255,0.22), 0 0 0 1px rgba(0,0,0,0.3)',
           // Not hardcoded white. Prime Video's `#00A8E1` and Crunchyroll's
           // `#F47521` are their real brand colours and both are far too light
           // to carry a white letter; `providerMark` flips the ink rather than
@@ -493,11 +501,18 @@ const ConnectorsMenu: Component = () => {
    */
   const SessionLine: Component<{ row: ConnectorRow }> = (p) => (
     <div
+      // The whole argument, one hover away. The row draws the short verdict;
+      // `sessionDetailKey` is why it says that and what it refuses to claim.
+      // The first version of this copy put all of it on the row, which wrapped
+      // to three lines on five of the eight services and rebuilt the wall of
+      // repeated text this menu was being cleaned up to remove.
+      title={p.row.sessionDetailKey ? t(p.row.sessionDetailKey) : undefined}
       style={{
         display: 'flex',
         'align-items': 'baseline',
         gap: '5px',
-        'margin-top': '2px',
+        'margin-top': '3px',
+        cursor: p.row.sessionDetailKey ? 'help' : 'default',
       }}
     >
       <span
@@ -515,6 +530,9 @@ const ConnectorsMenu: Component = () => {
           'font-size': 'var(--font-caption)',
           color: sessionColor(p.row.sessionTone!),
           'line-height': '1.5',
+          overflow: 'hidden',
+          'text-overflow': 'ellipsis',
+          'white-space': 'nowrap',
         }}
       >
         {t(p.row.sessionKey!)}
@@ -534,7 +552,13 @@ const ConnectorsMenu: Component = () => {
         background: 'var(--surface-1)',
       }}
     >
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
+      {/*
+        `flex-start`, not `center`. The text column is three lines now (name,
+        domain, session state) and centring put the brand mark level with the
+        session sentence instead of with the name it belongs to — which reads
+        as a mark attached to the wrong thing.
+      */}
+      <div style={{ display: 'flex', 'align-items': 'flex-start', gap: '10px' }}>
         <Show when={p.seed}>{(seed) => <Mark seed={seed()} />}</Show>
         <span
           title={t(readinessKey(p.row.readiness))}
@@ -544,6 +568,7 @@ const ConnectorsMenu: Component = () => {
             'border-radius': '50%',
             background: readinessColor(p.row.readiness),
             'flex-shrink': '0',
+            'margin-top': '8px',
           }}
         />
         <div style={{ 'min-width': '0', flex: '1' }}>

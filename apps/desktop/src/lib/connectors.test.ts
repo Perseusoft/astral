@@ -819,12 +819,37 @@ describe('the session signal is rendered as six states, not two', () => {
    * a session it has not verified.
    */
   it('spells out the uncertainty rather than hinting at it', () => {
-    expect(en['connectors.session.seen_cannot_tell']).toMatch(/not proof you are signed out/i);
-    expect(en['connectors.session.seen_cannot_tell']).toMatch(/rename/i);
+    // The row line admits it in a line…
+    expect(en['connectors.session.seen_cannot_tell']).toMatch(/can.t tell/i);
     expect(en['connectors.session.cannot_check']).toMatch(/no way to tell/i);
-    expect(en['connectors.session.cannot_check']).toMatch(/does too/i);
-    expect(es['connectors.session.seen_cannot_tell']).toMatch(/no prueba/i);
-    expect(es['connectors.session.cannot_check']).toMatch(/no tiene forma de saberlo/i);
+    expect(es['connectors.session.seen_cannot_tell']).toMatch(/no se sabe/i);
+    expect(es['connectors.session.cannot_check']).toMatch(/no hay forma de saberlo/i);
+    // …and the tooltip carries the argument, which is where it belongs rather
+    // than four wrapped lines into a row.
+    expect(en['connectors.session.seen_cannot_tell.detail']).toMatch(/not proof you are signed out/i);
+    expect(en['connectors.session.seen_cannot_tell.detail']).toMatch(/rename/i);
+    expect(en['connectors.session.cannot_check.detail']).toMatch(/does that too/i);
+    expect(en['connectors.session.cannot_check.detail']).toMatch(/guessed name/i);
+    expect(es['connectors.session.seen_cannot_tell.detail']).toMatch(/no prueba/i);
+    expect(es['connectors.session.cannot_check.detail']).toMatch(/nombre adivinado/i);
+  });
+
+  /**
+   * And every row that states a session also carries the explanation behind
+   * it. A short line with nothing behind it would be the menu asserting a
+   * verdict and refusing to show its working.
+   */
+  it('pairs every session line with a translated detail', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      everything(() => ['data_records_only', false]),
+    );
+    for (const row of rows) {
+      expect(row.sessionKey, `${row.key} has no session line`).toBeTruthy();
+      expect(row.sessionDetailKey, `${row.key} has no session detail`).toBeTruthy();
+      assertTranslated(row.sessionDetailKey!);
+    }
   });
 
   /** No cookie value is read, returned or logged — said in the copy too. */
@@ -902,6 +927,7 @@ describe('rows as a whole', () => {
       if (row.secondaryKey) assertTranslated(row.secondaryKey);
       if (row.playKey) assertTranslated(row.playKey);
       if (row.sessionKey) assertTranslated(row.sessionKey);
+      if (row.sessionDetailKey) assertTranslated(row.sessionDetailKey);
       for (const badge of row.badgeKeys) assertTranslated(badge);
     }
   });

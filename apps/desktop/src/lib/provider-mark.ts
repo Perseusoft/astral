@@ -87,12 +87,34 @@ function luminance(hex: string): number {
   return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
 }
 
-/** Whichever ink has more contrast against this background. */
+/**
+ * The minimum contrast a mark's glyph must have against its background.
+ *
+ * 3:1 — WCAG AA for large and bold text, which is what a 700-weight glyph
+ * centred in a 22px chip is. Not 4.5: that would push YouTube's `#FF0000`
+ * (4.00:1 under white) to a dark letter, and every YouTube mark in the world is
+ * a white glyph on red.
+ */
+const MIN_CONTRAST = 3;
+
+/**
+ * White, unless white is not readable on this colour.
+ *
+ * Deliberately **not** "whichever of the two scores higher". That rule is more
+ * contrast-optimal and looks wrong: YouTube red measures 4.00:1 under white and
+ * 5.25:1 under near-black, so the optimal rule draws a *black* Y on YouTube red
+ * — which nobody has ever seen, because the brand is a white glyph on red, and
+ * a mark whose job is instant recognition should not win a contrast argument by
+ * looking like a different brand.
+ *
+ * So white is the default, and the flip happens only where white genuinely
+ * fails: Prime Video's `#00A8E1` at 2.73:1 and Crunchyroll's `#F47521` at
+ * 2.83:1. Both are unreadable in white and both are comfortable in near-black.
+ */
 export function inkFor(background: string): string {
   const l = luminance(background);
-  const onLight = 1.05 / (l + 0.05);
-  const onDark = (l + 0.05) / (luminance(DARK_INK) + 0.05);
-  return onDark > onLight ? DARK_INK : LIGHT_INK;
+  const onWhite = 1.05 / (l + 0.05);
+  return onWhite >= MIN_CONTRAST ? LIGHT_INK : DARK_INK;
 }
 
 /**

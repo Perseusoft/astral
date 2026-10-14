@@ -460,9 +460,30 @@ export function sessionVerdict(
   }
 }
 
-/** The i18n key for a verdict's short sentence. */
+/**
+ * The i18n key for a verdict's short sentence — the one the row draws.
+ *
+ * Short deliberately. The first draft of this copy put the whole argument on
+ * the row ("…only that the site stored data on your device, which opening it
+ * once does too"), which wrapped to three lines on five of the eight services
+ * and recreated, in different words, exactly the wall of repeated text this
+ * menu was being cleaned up to remove. The argument did not get shorter; it
+ * moved to [`sessionDetailKey`].
+ */
 export function sessionKey(verdict: SiteSessionVerdict): string {
   return `connectors.session.${verdict.replace(/-/g, '_')}`;
+}
+
+/**
+ * The i18n key for the full explanation, rendered as the row's tooltip.
+ *
+ * Nothing is lost by moving it here and the honesty requirement is unchanged:
+ * the short line never claims more than the verdict allows, and the reason is
+ * one hover away rather than four lines down. `web_session.rs` asks for exactly
+ * this on `auth_cookie_known` — "worth showing differently in a tooltip".
+ */
+export function sessionDetailKey(verdict: SiteSessionVerdict): string {
+  return `${sessionKey(verdict)}.detail`;
 }
 
 /**

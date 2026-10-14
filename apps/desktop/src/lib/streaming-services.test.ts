@@ -299,19 +299,32 @@ describe('every service has its own brand colour, not a hashed one', () => {
       const mark = providerMark(service.id);
       const [lo, hi] = [luminance(mark.color), luminance(mark.ink)].sort((a, b) => a - b);
       const contrast = (hi! + 0.05) / (lo! + 0.05);
+      // 3:1 — WCAG AA for large and bold text, which is what a 700-weight glyph
+      // in a 22px chip is. The tightest of the eight is YouTube at 3.998:1,
+      // which is white on red and staying that way.
       expect(
         contrast,
         `${mark.badge.letter} in ${mark.ink} on ${service.name}'s ${mark.color} is only ` +
           `${contrast.toFixed(2)}:1`,
-      ).toBeGreaterThanOrEqual(4);
+      ).toBeGreaterThanOrEqual(3);
     }
   });
 
-  /** And the ink really does flip, rather than being white for everything. */
+  /**
+   * The ink flips for exactly the two colours white fails on, and for no
+   * others.
+   *
+   * YouTube is the one that pins the rule. Its red measures 4.00:1 under white
+   * and 5.25:1 under near-black, so a "pick the higher contrast" rule would
+   * draw a black Y on YouTube red — which nobody has ever seen, because every
+   * YouTube mark in the world is a white glyph on red. White is the default and
+   * the flip is an exception, not an optimisation.
+   */
   it('flips the ink for the two brand colours that are too light for white', () => {
-    expect(providerMark('prime-video').ink).toBe('#101014');
-    expect(providerMark('crunchyroll').ink).toBe('#101014');
-    expect(providerMark('netflix').ink).toBe('#FFFFFF');
-    expect(providerMark('apple-tv-plus').ink).toBe('#FFFFFF');
+    expect(providerMark('prime-video').ink, 'Prime Video is 2.73:1 under white').toBe('#101014');
+    expect(providerMark('crunchyroll').ink, 'Crunchyroll is 2.83:1 under white').toBe('#101014');
+    for (const id of ['netflix', 'disney-plus', 'hbo-max', 'apple-tv-plus', 'youtube', 'twitch']) {
+      expect(providerMark(id).ink, `${id} should keep a white glyph`).toBe('#FFFFFF');
+    }
   });
 });

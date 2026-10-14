@@ -316,17 +316,26 @@ describe('the menu draws the families when it opens', () => {
     const text = host.textContent ?? '';
     // Crunchyroll: the one positive claim, and the only service a positive
     // claim is even possible for.
-    expect(text).toContain('Signed in \u2014 Astral can see');
+    expect(text).toContain('Signed in');
     // Netflix: data records, no cookie name known, so no way to tell at all.
-    expect(text).toContain('Astral has no way to tell for this service');
+    expect(text).toContain('No way to tell');
     // Max: no storage anywhere, which is the one sound negative.
-    expect(text).toContain('Not signed in');
-    expect(text).toContain('stored nothing on your device');
+    expect(text).toContain('Not signed in \u2014 nothing stored for this site');
     // Disney+: the probe answered and the lookup failed. Not a claim.
-    expect(text).toContain('cannot report sign-in state for this site');
+    expect(text).toContain('report sign-in state here');
     // And the verdict this used to render for a domain it had never asked
     // about is gone from the whole menu.
     expect(text).not.toContain('Not opened in Astral yet');
+
+    // The argument did not vanish with the long row copy \u2014 it moved to the
+    // tooltip, which is the honesty requirement surviving the tidy-up. A short
+    // verdict with nothing behind it would be the menu refusing to show its
+    // working.
+    const titles = [...host.querySelectorAll('[title]')]
+      .map((el) => el.getAttribute('title') ?? '')
+      .join(' | ');
+    expect(titles).toContain('opening it once without signing in does that too');
+    expect(titles).toContain('a guessed name would report you signed in when you are not');
   });
 
   /**
@@ -351,9 +360,12 @@ describe('the menu draws the families when it opens', () => {
     await settle();
 
     const text = host.textContent ?? '';
-    expect(text).toContain('the answer came back without it');
-    expect(text).toContain('defect in the session probe');
+    expect(text).toContain('The probe answered without this site');
     expect(text).not.toContain('Not opened in Astral yet');
+    const titles = [...host.querySelectorAll('[title]')]
+      .map((el) => el.getAttribute('title') ?? '')
+      .join(' | ');
+    expect(titles).toContain('defect in the probe, not a fact about your account');
   });
 
   /**
@@ -407,9 +419,17 @@ describe('the menu draws the families when it opens', () => {
     await settle();
 
     const text = host.textContent ?? '';
-    expect(text).toContain('cannot report sign-in state');
+    // The family note names why, once, and carries the parser's own reason
+    // verbatim rather than swallowing it into a tracing::warn nobody reads.
+    expect(text).toContain('This build cannot read sign-in state');
+    expect(text).toContain('`browser_session_probe` is not registered in this build');
     expect(text).toContain('No cookie value is ever read');
-    expect(text).not.toContain('Signed in —');
+    // And every row says it individually rather than guessing one of the five
+    // verdicts it has no evidence for.
+    expect(text).toContain('report sign-in state here');
+    expect(text).not.toContain('No way to tell');
+    expect(text).not.toContain('Not signed in');
+    expect(text).not.toContain('Not opened in Astral yet');
   });
 
   /**

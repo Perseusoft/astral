@@ -40,6 +40,7 @@ import {
   normalizeSessionDomain,
   parseSessionProbeReport,
   parseSiteSession,
+  sessionDetailKey,
   sessionKey,
   sessionTone,
   sessionVerdict,
@@ -153,8 +154,12 @@ describe('every evidence value maps to one verdict, and the five are the contrac
     const r = report([probe('max.com', 'no_data')]);
     expect(sessionVerdict(r, 'max.com')).toBe('signed-out');
     expect(sessionTone('signed-out')).toBe('none');
-    expect(en['connectors.session.signed_out']).toMatch(/stored nothing/i);
-    expect(es['connectors.session.signed_out']).toMatch(/no ha guardado nada/i);
+    // The row carries the verdict; the detail carries the argument, which is
+    // that a session has to live somewhere and there is nowhere.
+    expect(en['connectors.session.signed_out']).toMatch(/nothing stored/i);
+    expect(en[sessionDetailKey('signed-out') as keyof typeof en]).toMatch(/nowhere for a session/i);
+    expect(es['connectors.session.signed_out']).toMatch(/no hay nada guardado/i);
+    expect(es[sessionDetailKey('signed-out') as keyof typeof es]).toMatch(/no hay dónde/i);
   });
 
   /**
@@ -199,8 +204,11 @@ describe('a query-by-domain answer that skips a domain is broken, not reassuring
     expect(verdict).not.toBe('signed-out');
     // And the copy says it is a defect in the probe rather than a fact about
     // the account, in both languages.
-    expect(en[sessionKey('not-probed') as keyof typeof en]).toMatch(/defect in the session probe/i);
-    expect(es[sessionKey('not-probed') as keyof typeof es]).toMatch(/defecto de la sonda/i);
+    expect(en[sessionKey('not-probed') as keyof typeof en]).toMatch(/answered without this site/i);
+    expect(en[sessionDetailKey('not-probed') as keyof typeof en]).toMatch(/defect in the probe/i);
+    expect(en[sessionDetailKey('not-probed') as keyof typeof en]).toMatch(/not a fact about your account/i);
+    expect(es[sessionKey('not-probed') as keyof typeof es]).toMatch(/sin este sitio/i);
+    expect(es[sessionDetailKey('not-probed') as keyof typeof es]).toMatch(/defecto de la sonda/i);
   });
 
   it('never-opened is gone, and no verdict means "nothing stored" on its own', () => {
@@ -255,6 +263,34 @@ describe('colour and copy, for all six verdicts', () => {
     expect(keys).toContain('connectors.session.seen_cannot_tell');
     expect(keys).toContain('connectors.session.cannot_check');
     expect(keys).toContain('connectors.session.not_probed');
+  });
+
+  /**
+   * The row line stays a line.
+   *
+   * The first draft of this copy put the whole argument on the row — "…only
+   * that the site stored data on your device, which opening it once does too"
+   * — which wrapped to three lines on five of the eight services and rebuilt,
+   * in different words, exactly the wall of repeated text the menu was being
+   * cleaned up to remove. 70 characters is roughly what the row's text column
+   * fits on one line at the caption size.
+   */
+  it('keeps every row sentence to one line, with the argument in the detail', () => {
+    for (const [name, dict] of [
+      ['en', en],
+      ['es', es],
+    ] as const) {
+      for (const verdict of ALL_VERDICTS) {
+        const short = dict[sessionKey(verdict) as keyof typeof dict] as string;
+        const detail = dict[sessionDetailKey(verdict) as keyof typeof dict] as string;
+        expect(short.length, `${name} ${verdict} is ${short.length} chars: "${short}"`)
+          .toBeLessThanOrEqual(70);
+        expect(detail, `${name} ${verdict} has no detail`).toBeTruthy();
+        // Nothing is lost by moving it: the detail is where the reasoning went.
+        expect(detail.length, `${name} ${verdict}'s detail is shorter than its row line`)
+          .toBeGreaterThan(short.length);
+      }
+    }
   });
 
   /** Every verdict is translated, in both languages, and no two say the same. */
