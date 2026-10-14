@@ -62,7 +62,7 @@
  *
  * In every one of those cases the row says "I cannot tell yet" rather than
  * picking the cheerful branch. The session signal carries the same discipline
- * one level deeper and has its own five-way verdict — see `lib/site-sessions.ts`,
+ * one level deeper and has its own six-way verdict — see `lib/site-sessions.ts`,
  * where the trap is that visiting a site once without signing in leaves data,
  * so "we have data for this domain" is not "you are signed in".
  *
@@ -195,25 +195,45 @@ export interface ConnectorRow {
   /** A second, honest way in — "open the publisher's site", "open the site". */
   secondaryKey?: string;
   /**
-   * How this service's video actually reaches the user, as an i18n key.
+   * How this service's video reaches the user — **only when it differs from
+   * what the family paragraph already said.**
    *
-   * Streaming rows only, and mandatory for them. It is the first line the row
-   * draws after its name because it is the difference the user feels: a
-   * floating Mini TV window that Astral frames, or the service's own site in a
-   * browser panel where they sign in themselves and DRM is served exactly as
-   * the service serves it. A row that leaves these two indistinguishable is a
-   * row claiming an integration Astral does not have — which is the specific
-   * thing that made this menu read as "raro".
+   * Streaming rows, and deliberately *not* mandatory for them any more. It was,
+   * and the result was six rows each repeating *"Plays as the full site in an
+   * Astral browser panel — your own login, DRM as the service serves it"*,
+   * directly under a family paragraph that had already said it. Six identical
+   * four-line rows, with the one line that actually differed per row — the
+   * session state — pushed to the bottom and skimmed past.
+   *
+   * So the browser-panel sentence is now stated once, at family level
+   * (`connectors.streaming.body`), and a row carries `playKey` only when it has
+   * something of its own to say:
+   *
+   *  • a **Mini TV** row, because that is a genuinely different capability and
+   *    the two differ from each other too (YouTube keeps your place, Twitch
+   *    restarts on pop-out),
+   *  • a row whose Mini TV claim the registry **has not confirmed**, or
+   *  • a row whose Mini TV claim the registry **no longer carries**.
+   *
+   * The honesty requirement this field exists for is unchanged: a row must
+   * never leave "Astral frames this itself" and "Astral opens the site and you
+   * sign in" indistinguishable. Saying the second one once, above the rows it
+   * is true of, satisfies that; saying it six times did not satisfy it any
+   * harder.
    */
   playKey?: string;
   playParams?: Record<string, string>;
   /**
    * Whether the user has a session on this service, as an i18n key.
    *
-   * Five possible keys, never three and never two — see `lib/site-sessions.ts`.
-   * The one that matters is `seen_cannot_tell`: data records exist and Astral
-   * cannot read whether they amount to a login, which is neither "signed in"
-   * nor "signed out" and must render as neither.
+   * Six possible keys, never three and never two — see `lib/site-sessions.ts`.
+   * The two that matter are `seen_cannot_tell` and `cannot_check`: data records
+   * exist and Astral cannot read whether they amount to a login, which is
+   * neither "signed in" nor "signed out" and must render as neither. They are
+   * two keys and not one because "I looked for this service's sign-in cookie
+   * and did not find it" and "I know no sign-in cookie for this service and
+   * never will" are different admissions, and only the first leaves any chance
+   * of a later positive answer.
    */
   sessionKey?: string;
   /** How confidently `sessionKey` may be painted. Never green for a guess. */
@@ -227,9 +247,20 @@ export interface ConnectorRow {
 /**
  * One row per seeded streaming service.
  *
- * Each row answers the two questions the user asked for, in order: **how does
- * this play**, and **do I have a session**. Everything else on the row exists
- * to keep those two from being misread.
+ * Each row answers the two questions the user asked for: **how does this
+ * play**, and **do I have a session**. Everything else on the row exists to
+ * keep those two from being misread.
+ *
+ * ## The first question is answered once, not once per row
+ *
+ * Six of the eight play the same way — the service's own site in a browser
+ * panel — and that sentence belongs to the family, not to each row. Every one
+ * of them carrying it produced six identical paragraphs stacked under a family
+ * paragraph saying the same thing, four lines per row, with the session state
+ * (the one line that differs) at the bottom of each. So `playKey` is set only
+ * where the row has something of its own: a Mini TV, an unconfirmed Mini TV, or
+ * a Mini TV claim the registry has lost. A plain browser-panel row leaves it
+ * unset and reads: mark, name, domain, session state, action.
  *
  * ## The playback branch
  *
@@ -275,7 +306,9 @@ export function streamingRows(
       readiness: 'ready',
       actionKey: 'connectors.streaming.action_open',
       badgeKeys: [],
-      playKey: 'connectors.streaming.play.browser',
+      // No `playKey`: the browser-panel sentence is the family's, said once in
+      // `connectors.streaming.body`. See the field's own doc for what six
+      // copies of it did to the row.
       sessionKey: sessionKey(verdict),
       sessionTone: sessionTone(verdict),
     };
@@ -316,9 +349,12 @@ export function streamingRows(
         };
 
       case 'registry-missing':
+        // No `playKey` either: `blockedKey` below already states that the Mini
+        // TV is not on offer and names the slug, and the browser panel is the
+        // family's sentence. A `play.browser_fallback` line here would be the
+        // third paragraph in a row saying the same thing twice.
         return {
           ...base,
-          playKey: 'connectors.streaming.play.browser_fallback',
           blockedKey: 'connectors.streaming.registry_missing',
           blockedParams: { slug: resolution.slug, service: service.name },
         };

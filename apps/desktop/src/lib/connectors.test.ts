@@ -54,7 +54,11 @@ import {
   streamingRows,
   uadpRows,
 } from './connectors';
-import { sessionKey, type SiteSession, type SiteSessionReport } from './site-sessions';
+import {
+  parseSessionProbeReport,
+  sessionKey,
+  type SiteSessionReport,
+} from './site-sessions';
 import { STREAMING_SERVICES } from './streaming-services';
 import type { VisitedSite } from '../store/visited-sites';
 
@@ -503,36 +507,55 @@ describe('Mini TV rows are honest about needing a link', () => {
  * C. Streaming rows — how it plays, and whether there is a session
  * ──────────────────────────────────────────────────────────────────── */
 
-describe('a streaming row always says how it plays', () => {
+describe('a streaming row says how it plays only where that differs per row', () => {
   /**
-   * The honesty constraint, in one assertion. Six of the eight are "Astral
-   * opens the site and you sign in there" — a real capability, and not the
-   * same thing as the Mini TV. A row that leaves them indistinguishable is a
-   * row claiming an integration Astral has not built, which is exactly what
-   * made the first version of this menu read as wrong.
+   * The honesty constraint, relocated rather than dropped. Six of the eight are
+   * "Astral opens the site and you sign in there" — a real capability, and not
+   * the same thing as the Mini TV. A menu that leaves them indistinguishable is
+   * claiming an integration Astral has not built.
+   *
+   * It used to be said on every row, which produced six identical paragraphs
+   * stacked under a family paragraph saying the same thing: four lines per row,
+   * with the session state (the one line that differs) at the bottom of each.
+   * So it is said once, at family level, and these two assertions are what keep
+   * that from quietly becoming "said nowhere".
    */
-  it('has a play sentence on every row, in both languages', () => {
-    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
-    expect(rows).toHaveLength(STREAMING_SERVICES.length);
-    for (const row of rows) {
-      expect(row.playKey, `${row.key} does not say how it plays`).toBeTruthy();
-      assertTranslated(row.playKey!);
-    }
+  it('says the browser-panel sentence once, at family level, in both languages', () => {
+    assertTranslated('connectors.streaming.body');
+    expect(en['connectors.streaming.body']).toMatch(/full site/i);
+    expect(en['connectors.streaming.body']).toMatch(/own account/i);
+    expect(en['connectors.streaming.body']).toMatch(/not the same thing as a Mini TV/i);
+    expect(es['connectors.streaming.body']).toMatch(/sitio completo/i);
+    expect(es['connectors.streaming.body']).toMatch(/no lo mismo que una Mini TV/i);
   });
 
-  it('separates "we frame it" from "we open the site" in the copy itself', () => {
-    const minitv = en['connectors.streaming.play.minitv_keeps_time'];
-    const browser = en['connectors.streaming.play.browser'];
-    expect(minitv).toMatch(/Mini TV/);
-    expect(minitv).not.toMatch(/full site/i);
-    expect(browser).toMatch(/full site/i);
-    expect(browser).toMatch(/own login/i);
-    expect(browser).not.toMatch(/Mini TV/);
-    // Same split in Spanish: the two sentences must not converge in one
-    // language while staying apart in the other.
-    expect(es['connectors.streaming.play.minitv_keeps_time']).toMatch(/Mini TV/);
-    expect(es['connectors.streaming.play.browser']).toMatch(/sitio completo/i);
-    expect(es['connectors.streaming.play.browser']).not.toMatch(/Mini TV/);
+  /** And no row repeats it. The six browser rows carry no play sentence at all. */
+  it('leaves the six browser rows with no play sentence of their own', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    expect(rows).toHaveLength(STREAMING_SERVICES.length);
+    const quiet = rows.filter((r) => !r.playKey);
+    expect(quiet).toHaveLength(6);
+    expect(quiet.map((r) => r.key)).not.toContain('streaming:youtube');
+    expect(quiet.map((r) => r.key)).not.toContain('streaming:twitch');
+    // The sentence itself is gone from both dictionaries: a key nobody renders
+    // is a key that drifts out of sync with the family paragraph that replaced
+    // it.
+    expect(en).not.toHaveProperty('connectors.streaming.play.browser');
+    expect(es).not.toHaveProperty('connectors.streaming.play.browser');
+    expect(en).not.toHaveProperty('connectors.streaming.play.browser_fallback');
+    expect(es).not.toHaveProperty('connectors.streaming.play.browser_fallback');
+  });
+
+  /** Only the Mini TV rows speak, and what they say is about the Mini TV. */
+  it('gives a play sentence to exactly the rows whose playback is unusual', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    const speaking = rows.filter((r) => r.playKey);
+    expect(speaking.map((r) => r.key)).toEqual(['streaming:youtube', 'streaming:twitch']);
+    for (const row of speaking) {
+      assertTranslated(row.playKey!);
+      expect(en[row.playKey! as keyof typeof en]).toMatch(/Mini TV/);
+      expect(es[row.playKey! as keyof typeof es]).toMatch(/Mini TV/);
+    }
   });
 
   it('plays the browser six and frames the registry two', () => {
@@ -580,8 +603,11 @@ describe('a streaming row always says how it plays', () => {
     const youtube = rows.find((r) => r.key === 'streaming:youtube')!;
     expect(youtube.readiness).toBe('unknown');
     expect(youtube.playKey).toBe('connectors.streaming.play.registry_unread');
-    // The six browser rows are unaffected: they never depended on the registry.
-    expect(rows.filter((r) => r.playKey === 'connectors.streaming.play.browser')).toHaveLength(6);
+    // The six browser rows are unaffected: they never depended on the registry,
+    // and they say nothing of their own either way.
+    expect(rows.filter((r) => !r.playKey)).toHaveLength(6);
+    expect(rows.filter((r) => r.playKey === 'connectors.streaming.play.registry_unread'))
+      .toHaveLength(2);
   });
 
   /**
@@ -595,25 +621,59 @@ describe('a streaming row always says how it plays', () => {
     const twitch = rows.find((r) => r.key === 'streaming:twitch')!;
     expect(twitch.blockedKey).toBe('connectors.streaming.registry_missing');
     expect(twitch.blockedParams?.slug).toContain('twitch');
-    expect(twitch.playKey).toBe('connectors.streaming.play.browser_fallback');
+    // No play sentence: `blockedKey` already says the Mini TV is not on offer
+    // and names the slug, and the browser panel is the family's sentence. A
+    // third paragraph would say the same thing twice.
+    expect(twitch.playKey).toBeUndefined();
     // Still pressable: opening the site never depended on the registry.
     expect(twitch.actionKey).toBe('connectors.streaming.action_open');
     assertTranslated(twitch.blockedKey!);
   });
 });
 
-describe('the session signal is rendered as three states, not two', () => {
-  const report = (sessions: SiteSession[]): SiteSessionReport => ({
-    available: true,
-    byDomain: new Map(sessions.map((s) => [s.domain, s])),
-  });
+describe('the session signal is rendered as six states, not two', () => {
+  /** A report, built the way `browser_session_probe` answers one. */
+  const report = (probes: Record<string, unknown>[]): SiteSessionReport =>
+    parseSessionProbeReport({ probes, probed_at_ms: 1, store: 'default', cookie_names_read: true });
+
+  const probe = (
+    domain: string,
+    evidence: string,
+    authCookieKnown: boolean,
+  ): Record<string, unknown> => {
+    const states: Record<string, { has_data: boolean | null; signed_in: boolean | null }> = {
+      known_auth_cookie: { has_data: true, signed_in: true },
+      no_data: { has_data: false, signed_in: false },
+      data_records_only: { has_data: true, signed_in: null },
+      unsupported_platform: { has_data: null, signed_in: null },
+      lookup_failed: { has_data: null, signed_in: null },
+    };
+    return {
+      domain,
+      ...states[evidence]!,
+      evidence,
+      data_types: states[evidence]!.has_data ? ['cookies'] : [],
+      auth_cookie_known: authCookieKnown,
+    };
+  };
+
+  /** All eight domains answered, which is what the menu actually asks about. */
+  const everything = (pick: (domain: string) => [string, boolean]): SiteSessionReport =>
+    report(
+      STREAMING_SERVICES.map((service) => {
+        const [evidence, known] = pick(service.domain);
+        return probe(service.domain, evidence, known);
+      }),
+    );
 
   /** The only route to a positive claim: a known auth cookie was present. */
   it('says signed in only when a known auth cookie was found', () => {
     const rows = streamingRows(
       STREAMING_SERVICES,
       TABLE,
-      report([{ domain: 'crunchyroll.com', hasData: true, signedIn: true }]),
+      everything((d) =>
+        d === 'crunchyroll.com' ? ['known_auth_cookie', true] : ['data_records_only', false],
+      ),
     );
     const row = rows.find((r) => r.key === 'streaming:crunchyroll')!;
     expect(row.sessionKey).toBe('connectors.session.signed_in');
@@ -622,58 +682,95 @@ describe('the session signal is rendered as three states, not two', () => {
 
   /**
    * The state this whole module exists for. Visiting a site once without
-   * signing in leaves data records, so `hasData` proves presence and proves
-   * nothing about a session. It must render as neither of the other two.
+   * signing in leaves data records — measured on all eight — so `hasData`
+   * proves presence and proves nothing about a session. It must render as
+   * neither of the other two, whichever of the two "cannot tell" words it gets.
    */
   it('never renders "we have data but cannot tell" as signed in or signed out', () => {
     const rows = streamingRows(
       STREAMING_SERVICES,
       TABLE,
-      report([{ domain: 'netflix.com', hasData: true, signedIn: null }]),
+      everything((d) =>
+        d === 'crunchyroll.com' ? ['data_records_only', true] : ['data_records_only', false],
+      ),
     );
-    const row = rows.find((r) => r.key === 'streaming:netflix')!;
-    expect(row.sessionKey).toBe('connectors.session.seen_cannot_tell');
-    expect(row.sessionKey).not.toBe('connectors.session.signed_in');
-    expect(row.sessionKey).not.toBe('connectors.session.signed_out');
-    // And it is never painted with the colour a confirmed session gets.
-    expect(row.sessionTone).toBe('uncertain');
-    expect(row.sessionTone).not.toBe('known');
+    for (const key of ['streaming:netflix', 'streaming:crunchyroll']) {
+      const row = rows.find((r) => r.key === key)!;
+      expect(row.sessionKey, key).not.toBe('connectors.session.signed_in');
+      expect(row.sessionKey, key).not.toBe('connectors.session.signed_out');
+      // And it is never painted with the colour a confirmed session gets.
+      expect(row.sessionTone, key).toBe('uncertain');
+      expect(row.sessionTone, key).not.toBe('known');
+    }
   });
 
-  it('says signed out only when the command actually said false', () => {
+  /**
+   * `auth_cookie_known` is the distinction the frontend did not have. For seven
+   * of the eight it is `false`, which means `signedIn` can never be `true`
+   * there however signed in the user is — the cookie table has one entry on
+   * purpose, because a guessed cookie name is a false positive with nothing
+   * behind it. "Astral has no way to tell for this service" is a different
+   * sentence from "Astral looked and could not tell", and both ship.
+   */
+  it('separates "no way to tell" from "looked and could not tell"', () => {
     const rows = streamingRows(
       STREAMING_SERVICES,
       TABLE,
-      report([{ domain: 'netflix.com', hasData: true, signedIn: false }]),
+      everything((d) =>
+        d === 'crunchyroll.com' ? ['data_records_only', true] : ['data_records_only', false],
+      ),
+    );
+    const netflix = rows.find((r) => r.key === 'streaming:netflix')!;
+    const crunchyroll = rows.find((r) => r.key === 'streaming:crunchyroll')!;
+    expect(netflix.sessionKey).toBe('connectors.session.cannot_check');
+    expect(crunchyroll.sessionKey).toBe('connectors.session.seen_cannot_tell');
+    expect(netflix.sessionKey).not.toBe(crunchyroll.sessionKey);
+    assertTranslated(netflix.sessionKey!);
+    assertTranslated(crunchyroll.sessionKey!);
+  });
+
+  it('says signed out only when the probe found no storage at all', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      everything((d) => (d === 'netflix.com' ? ['no_data', false] : ['data_records_only', false])),
     );
     const row = rows.find((r) => r.key === 'streaming:netflix')!;
     expect(row.sessionKey).toBe('connectors.session.signed_out');
     expect(row.sessionTone).toBe('none');
   });
 
-  it('distinguishes a site never opened from a site with no readable session', () => {
+  /**
+   * The reconciliation's own line. The command is query-by-domain now, so a
+   * domain missing from the answer is the answer being wrong — not a cheerful
+   * claim that the user has never opened it.
+   */
+  it('names a domain the probe answered without, instead of calling it unopened', () => {
     const rows = streamingRows(
       STREAMING_SERVICES,
       TABLE,
-      report([{ domain: 'netflix.com', hasData: false, signedIn: null }]),
+      // Only Netflix was answered for. The other seven were asked about and
+      // skipped, which is a defect in the probe and not a fact about them.
+      report([probe('netflix.com', 'data_records_only', false)]),
     );
-    const netflix = rows.find((r) => r.key === 'streaming:netflix')!;
     const disney = rows.find((r) => r.key === 'streaming:disney-plus')!;
-    expect(netflix.sessionKey).toBe('connectors.session.never_opened');
-    // Absent from the report entirely — the command enumerates the domains
-    // that hold data records, so silence about one means it holds none.
-    expect(disney.sessionKey).toBe('connectors.session.never_opened');
+    expect(disney.sessionKey).toBe('connectors.session.not_probed');
+    expect(disney.sessionTone).toBe('uncertain');
+    assertTranslated(disney.sessionKey!);
   });
 
   /**
    * No command, no signal. The row says so rather than picking one of the
-   * other four, which is the same refusal `catalogVerdict` makes about
+   * other five, which is the same refusal `catalogVerdict` makes about
    * `reached`.
    */
   it('says it cannot report at all when there is no session command', () => {
     for (const absent of [
       null,
-      { available: false as const, reason: '`site_sessions` is not registered in this build' },
+      {
+        available: false as const,
+        reason: '`browser_session_probe` is not registered in this build',
+      },
     ]) {
       const rows = streamingRows(STREAMING_SERVICES, TABLE, absent);
       for (const row of rows) {
@@ -683,13 +780,33 @@ describe('the session signal is rendered as three states, not two', () => {
     }
   });
 
-  it('has a sentence for all five verdicts, in both languages', () => {
+  /**
+   * A platform with no readable data store is the same admission, per row.
+   * `hasData: null` is "could not look", and reporting it as `false` would
+   * claim a check that never ran — which would read as `signed-out` on all
+   * eight rows on Windows and Linux.
+   */
+  it('admits to nothing on a platform whose store cannot be read', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      everything(() => ['unsupported_platform', false]),
+    );
+    for (const row of rows) {
+      expect(row.sessionKey).toBe('connectors.session.no_information');
+      expect(row.sessionTone).toBe('uncertain');
+      expect(row.sessionKey).not.toBe('connectors.session.signed_out');
+    }
+  });
+
+  it('has a sentence for all six verdicts, in both languages', () => {
     for (const verdict of [
       'signed-in',
       'seen-cannot-tell',
+      'cannot-check',
       'signed-out',
-      'never-opened',
       'no-information',
+      'not-probed',
     ] as const) {
       assertTranslated(sessionKey(verdict));
     }
@@ -698,14 +815,16 @@ describe('the session signal is rendered as three states, not two', () => {
 
   /**
    * The copy itself has to carry the distinction, because the colour cannot.
-   * If `seen_cannot_tell` ever stops saying "cannot tell", the row is back to
-   * implying a session it has not verified.
+   * If these ever stop admitting they cannot tell, the row is back to implying
+   * a session it has not verified.
    */
   it('spells out the uncertainty rather than hinting at it', () => {
-    expect(en['connectors.session.seen_cannot_tell']).toMatch(/cannot tell/i);
-    expect(en['connectors.session.seen_cannot_tell']).toMatch(/without signing in/i);
-    expect(es['connectors.session.seen_cannot_tell']).toMatch(/no puede saber/i);
-    expect(es['connectors.session.seen_cannot_tell']).toMatch(/sin iniciar sesión/i);
+    expect(en['connectors.session.seen_cannot_tell']).toMatch(/not proof you are signed out/i);
+    expect(en['connectors.session.seen_cannot_tell']).toMatch(/rename/i);
+    expect(en['connectors.session.cannot_check']).toMatch(/no way to tell/i);
+    expect(en['connectors.session.cannot_check']).toMatch(/does too/i);
+    expect(es['connectors.session.seen_cannot_tell']).toMatch(/no prueba/i);
+    expect(es['connectors.session.cannot_check']).toMatch(/no tiene forma de saberlo/i);
   });
 
   /** No cookie value is read, returned or logged — said in the copy too. */

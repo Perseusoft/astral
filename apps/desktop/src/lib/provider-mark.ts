@@ -40,8 +40,59 @@ export interface ProviderMark {
   badge: ProviderBadge;
   /** The background to draw. The logo's brand colour wins when there is a logo. */
   color: string;
+  /**
+   * What to draw the letter (or the glyph) in: white, or near-black.
+   *
+   * Picked per mark rather than hardcoded white at each call site, which is
+   * what the surfaces used to do. Several real brand colours are too light to
+   * carry white text — Prime Video's `#00A8E1` is 2.73:1 against white and
+   * Crunchyroll's `#F47521` is 2.83:1, both well under any legibility floor —
+   * and the fix is not to distort the brand colour, it is to flip the ink.
+   * Against those two, near-black scores 7.69:1 and 7.41:1.
+   *
+   * Near-black rather than pure black so the glyph sits in the same visual
+   * family as the app's text, which is never `#000` either.
+   *
+   * **Scope, stated rather than implied**: this governs the *letter*. The eight
+   * logos in `provider-logos.tsx` are built by an `icon()` helper that hardcodes
+   * `fill="#fff"` in the path, so a logo ignores `ink` and is drawn white on its
+   * own brand colour exactly as it was before this field existed. That is the
+   * pre-existing state and not a regression; it is only reachable for the eight
+   * vendors with artwork, every one of which was picked against white. No
+   * streaming brand has artwork, so every mark in the streaming menu is a
+   * letter and reads this field.
+   */
+  ink: string;
   /** The vendor slug the mark was resolved from, tilde already stripped. */
   vendor: string;
+}
+
+/** The two inks a mark can be drawn in. */
+const LIGHT_INK = '#FFFFFF';
+const DARK_INK = '#101014';
+
+/**
+ * WCAG relative luminance. The one piece of colour arithmetic in this file, and
+ * it is here rather than in `provider-icon.ts` because that file is a data
+ * table and this one is the resolver that has to make a decision.
+ */
+function luminance(hex: string): number {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  // A non-hex colour (an `hsl(...)` from `hashColor`, or a CSS variable) cannot
+  // be measured here. White is the safe answer: `hashColor` fixes lightness at
+  // 42%, which carries white text, and that is every colour this branch sees.
+  if (!match) return 0;
+  const channels = [0, 2, 4].map((i) => parseInt(match[1]!.slice(i, i + 2), 16) / 255);
+  const linear = channels.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
+}
+
+/** Whichever ink has more contrast against this background. */
+export function inkFor(background: string): string {
+  const l = luminance(background);
+  const onLight = 1.05 / (l + 0.05);
+  const onDark = (l + 0.05) / (luminance(DARK_INK) + 0.05);
+  return onDark > onLight ? DARK_INK : LIGHT_INK;
 }
 
 /**
@@ -56,10 +107,12 @@ export function providerMark(modelId: string): ProviderMark {
   const vendor = vendorOf(modelId);
   const logo = logoForVendor(vendor);
   const badge = providerBadge(modelId);
+  const color = logo?.color ?? badge.color;
   return {
     ...(logo ? { logo } : {}),
     badge,
-    color: logo?.color ?? badge.color,
+    color,
+    ink: inkFor(color),
     vendor,
   };
 }

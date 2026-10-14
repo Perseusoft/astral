@@ -11,6 +11,8 @@
 
 import { describe, expect, it } from 'vitest';
 import type { EmbedProvider } from '../components/video/embed-providers';
+import { hasBrandColor } from './provider-icon';
+import { providerMark } from './provider-mark';
 import {
   STREAMING_SERVICES,
   claimedProviderSlugs,
@@ -200,5 +202,116 @@ describe('a Mini TV claim is checked, never assumed', () => {
     const result = resolvePlayback(broken, REGISTRY);
     expect(result.kind).toBe('registry-missing');
     expect(result.kind === 'registry-missing' && result.slug).toContain('broken');
+  });
+});
+
+/* ────────────────────────────────────────────────────────────────────
+ * The mark
+ * ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * The brand's own colour behind the brand's own initial.
+ *
+ * The menu rendered Netflix as a **purple N**, Prime Video a **green P** and
+ * Disney+ a **magenta D**, because a slug with no entry in `provider-icon.ts`'s
+ * `KNOWN` table falls to `hashColor` — a hue off a string hash. Deterministic,
+ * stable, and wrong: in a menu whose entire job is letting someone find a brand
+ * at a glance, a wrong-coloured initial is worse than useless, because people
+ * scan for Netflix red and a purple square costs them the scan.
+ *
+ * The fix is data, not a mechanism: an entry per brand in the one coloured-mark
+ * table this app has, reached through the one resolver (`providerMark`). No
+ * artwork is fetched from any brand's own server and no trademarked logo file
+ * is shipped — see that table's header for why the gateway's `/v1/mark/resolve`
+ * does not fit either.
+ *
+ * These assertions are what makes adding a ninth service fail the suite rather
+ * than ship a hash-coloured letter.
+ */
+describe('every service has its own brand colour, not a hashed one', () => {
+  it('resolves a hand-picked colour for all eight', () => {
+    for (const service of STREAMING_SERVICES) {
+      expect(
+        hasBrandColor(service.id),
+        `${service.name} (${service.id}) has no brand colour, so it will render a ` +
+          `hash-coloured letter — add it to KNOWN in lib/provider-icon.ts`,
+      ).toBe(true);
+    }
+  });
+
+  /**
+   * `hsl(...)` is `hashColor`'s signature and nothing else in that table
+   * produces one, so this catches a brand that lost its entry even if
+   * `hasBrandColor` is ever loosened.
+   */
+  it('never paints a brand with a hash colour', () => {
+    for (const service of STREAMING_SERVICES) {
+      const mark = providerMark(service.id);
+      expect(mark.color, `${service.name} is hash-coloured`).not.toMatch(/^hsl\(/);
+      expect(mark.color, `${service.name} has no colour`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    }
+  });
+
+  /** The four colours a user would notice immediately if they were wrong. */
+  it('uses the colours the brands are actually known by', () => {
+    const colorOf = (id: string): string => providerMark(id).color.toUpperCase();
+    expect(colorOf('netflix'), 'Netflix is red').toBe('#E50914');
+    expect(colorOf('youtube'), 'YouTube is red').toBe('#FF0000');
+    expect(colorOf('twitch'), 'Twitch is purple').toBe('#9146FF');
+    expect(colorOf('crunchyroll'), 'Crunchyroll is orange').toBe('#F47521');
+  });
+
+  /** The initial has to be the brand's own, not the slug's first character. */
+  it('draws the brand initial, which is not always the slug initial', () => {
+    for (const service of STREAMING_SERVICES) {
+      const letter = providerMark(service.id).badge.letter;
+      expect(letter, `${service.name} has no letter`).toHaveLength(1);
+      expect(letter, `${service.name} renders "${letter}", which is not its initial`).toBe(
+        service.name.charAt(0).toUpperCase(),
+      );
+    }
+  });
+
+  /**
+   * The letter has to be readable on the brand's colour, in both themes.
+   *
+   * Hardcoding white was the first attempt and it failed on two of the eight:
+   * Prime Video's `#00A8E1` is 2.73:1 against white and Crunchyroll's `#F47521`
+   * is 2.83:1 — their real brand colours, and far too light for white text. The
+   * answer is not to darken somebody's brand, it is to flip the ink, which is
+   * what `providerMark.ink` does: those two score 7.69:1 and 7.41:1 in
+   * near-black.
+   *
+   * The mark is independent of the theme — the brand colour is the background,
+   * not the surface — so one check covers light and dark. What the theme *can*
+   * take away is the square's edge, which is what the `box-shadow` ring in
+   * `ConnectorsMenu`'s `Mark` is for.
+   */
+  it('keeps every letter readable on its brand colour', () => {
+    const channel = (c: number): number =>
+      c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    const luminance = (hex: string): number => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+      return 0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!);
+    };
+
+    for (const service of STREAMING_SERVICES) {
+      const mark = providerMark(service.id);
+      const [lo, hi] = [luminance(mark.color), luminance(mark.ink)].sort((a, b) => a - b);
+      const contrast = (hi! + 0.05) / (lo! + 0.05);
+      expect(
+        contrast,
+        `${mark.badge.letter} in ${mark.ink} on ${service.name}'s ${mark.color} is only ` +
+          `${contrast.toFixed(2)}:1`,
+      ).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  /** And the ink really does flip, rather than being white for everything. */
+  it('flips the ink for the two brand colours that are too light for white', () => {
+    expect(providerMark('prime-video').ink).toBe('#101014');
+    expect(providerMark('crunchyroll').ink).toBe('#101014');
+    expect(providerMark('netflix').ink).toBe('#FFFFFF');
+    expect(providerMark('apple-tv-plus').ink).toBe('#FFFFFF');
   });
 });

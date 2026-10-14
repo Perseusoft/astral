@@ -133,3 +133,24 @@ export async function browserTabClose(tabId: string): Promise<void> {
 export async function browserTabToggleDevtools(tabId: string): Promise<void> {
   await invoke('browser_tab_toggle_devtools', { tabId });
 }
+
+/**
+ * Ask WebKit which of these domains hold website data, and which hold a cookie
+ * whose *name* is known to mean "signed in".
+ *
+ * **Query-by-domain**: one probe per domain asked for, in the order asked. A
+ * domain not in `domains` is not in the answer, which is why the caller must
+ * pass the domains it is about to render and why `lib/site-sessions.ts` reads a
+ * missing one as a contract break rather than as "never opened".
+ *
+ * Reads no cookie *value* — only names, domains and WebKit's own data-type
+ * names cross the IPC boundary. `commands/web_session.rs` is the whole story.
+ *
+ * The raw shape is deliberately `unknown` here. This module is the thin
+ * `invoke` wrapper; the parsing, the tri-state refusals and the verdict live in
+ * `lib/site-sessions.ts`, which is where they can be tested without Tauri. A
+ * typed return here would be a second, unchecked copy of that contract — the
+ * frontend asserting a shape it never verified.
+ */
+export const browserSessionProbe = (domains: readonly string[]): Promise<unknown> =>
+  invoke<unknown>('browser_session_probe', { domains: [...domains] });

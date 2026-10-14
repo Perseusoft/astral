@@ -216,17 +216,34 @@ const ConnectorsMenu: Component = () => {
   }
 
   /**
-   * Ask Rust which domains hold data, and where it can tell, whether there is
-   * a session.
+   * The domains this menu is about to render a session state for.
+   *
+   * `browser_session_probe` is **query-by-domain** — it answers only about what
+   * it is asked, in the order asked — so this is not a convenience, it is the
+   * argument. A domain left out of it comes back absent, and
+   * `lib/site-sessions.ts` reads an absent domain as `not-probed`, which is a
+   * named defect rather than a cheerful "never opened". So the list handed to
+   * Rust and the list drawn on screen are the same list, read from the same
+   * table, and `sessionProbeDomains` is exported-by-reading in the client spec
+   * to assert exactly that.
+   *
+   * Only the streaming family: it is the only one whose rows carry a session
+   * state. Visited sites draw visit counts, which they already have.
+   */
+  const sessionProbeDomains = (): string[] => STREAMING_SERVICES.map((s) => s.domain);
+
+  /**
+   * Ask Rust which of those domains hold data, and where it can tell, whether
+   * there is a session.
    *
    * Never rejects: `siteSessions` resolves into `{ available: false, reason }`
    * for a command that is missing, failing or answering with a shape that
    * disagrees. A build without the Rust side is not a failure the user can fix,
    * and every row falls back to "Astral cannot report sign-in state", which the
-   * row says in words rather than guessing one of the other four verdicts.
+   * row says in words rather than guessing one of the other five verdicts.
    */
   function loadSessions(): void {
-    siteSessions()
+    siteSessions(sessionProbeDomains())
       .then((report) => setSessions(report))
       .catch((error: unknown) => {
         setSessions({
@@ -407,10 +424,27 @@ const ConnectorsMenu: Component = () => {
    * The brand mark, from the one resolver this app has.
    *
    * No artwork for any streaming brand is in `provider-logos.tsx` today, so
-   * every one of these draws the stable coloured initial `providerMark` falls
-   * back to. That is deliberate: a second logo table, or a favicon fetched from
-   * the brand's own server on every paint, would both be new mechanisms where
-   * one already exists.
+   * every one of these draws the coloured initial `providerMark` falls back to.
+   * That is deliberate: a second logo table, or a favicon fetched from the
+   * brand's own server on every paint, would both be new mechanisms where one
+   * already exists.
+   *
+   * ## The colour is the brand's, and that is the whole fix
+   *
+   * The initial used to be painted by `hashColor`, so Netflix was a purple N,
+   * Prime Video a green P and Disney+ a magenta D. In a menu whose job is
+   * letting someone find a brand at a glance, a wrong-coloured initial is worse
+   * than useless — people scan for Netflix red. `provider-icon.ts`'s `KNOWN`
+   * table now has an entry per streaming brand, so the letter arrives on the
+   * brand's own colour and nothing in this component changed to get it.
+   *
+   * ## The ring
+   *
+   * `box-shadow`, not `border`, so it costs no layout. Apple TV+ is near-black
+   * and YouTube red is bright; a 22px square of either needs an edge to still
+   * be a square against the dark surface in one theme and the light surface in
+   * the other. `--border-strong` falls back to `--border-subtle` for a theme
+   * that has not defined it.
    */
   const Mark: Component<{ seed: string }> = (p) => {
     const mark = () => providerMark(p.seed);
@@ -425,7 +459,12 @@ const ConnectorsMenu: Component = () => {
           height: '22px',
           'border-radius': '6px',
           background: mark().color,
-          color: '#fff',
+          'box-shadow': '0 0 0 1px var(--border-strong, var(--border-subtle))',
+          // Not hardcoded white. Prime Video's `#00A8E1` and Crunchyroll's
+          // `#F47521` are their real brand colours and both are far too light
+          // to carry a white letter; `providerMark` flips the ink rather than
+          // distorting the brand. See `provider-mark.ts`.
+          color: mark().ink,
           'font-size': '11px',
           'font-weight': '700',
           'line-height': '1',
@@ -438,6 +477,50 @@ const ConnectorsMenu: Component = () => {
       </span>
     );
   };
+
+  /**
+   * Whether the user has a session, in the words `lib/site-sessions.ts` chose.
+   *
+   * Six possible sentences, never two. The ones that earn the extra four are
+   * "Astral looked for this service's sign-in cookie and did not find it" and
+   * "Astral has no way to tell for this service" — which are different
+   * admissions, are both neither signed in nor signed out, and are both painted
+   * amber so neither can be mistaken for either.
+   *
+   * It sits inside the row's text column, directly under the domain, because it
+   * is the one line that differs per row. It used to sit below a four-line row
+   * of boilerplate, which is where a reader stops looking.
+   */
+  const SessionLine: Component<{ row: ConnectorRow }> = (p) => (
+    <div
+      style={{
+        display: 'flex',
+        'align-items': 'baseline',
+        gap: '5px',
+        'margin-top': '2px',
+      }}
+    >
+      <span
+        style={{
+          width: '5px',
+          height: '5px',
+          'border-radius': '50%',
+          background: sessionColor(p.row.sessionTone!),
+          'flex-shrink': '0',
+          transform: 'translateY(-2px)',
+        }}
+      />
+      <span
+        style={{
+          'font-size': 'var(--font-caption)',
+          color: sessionColor(p.row.sessionTone!),
+          'line-height': '1.5',
+        }}
+      >
+        {t(p.row.sessionKey!)}
+      </span>
+    </div>
+  );
 
   const Row: Component<{ row: ConnectorRow; seed?: string }> = (p) => (
     <div
@@ -479,12 +562,23 @@ const ConnectorsMenu: Component = () => {
           <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
             {t(p.row.subtitleKey, p.row.subtitleParams)}
           </div>
+
+          {/* The one line that differs per row. See `SessionLine`. */}
+          <Show when={p.row.sessionKey && p.row.sessionTone}>
+            <SessionLine row={p.row} />
+          </Show>
+
           {/*
-            How it plays. The first fact a streaming row states, because it is
-            the difference the user feels: a Mini TV window Astral frames, or
-            the service's own site with their own login. Leaving these
-            indistinguishable is the row claiming an integration Astral has not
-            built.
+            How it plays — only when this row has something of its own to say.
+            Six of the eight play the same way and that sentence is the family's,
+            said once in `connectors.streaming.body`; it used to be repeated on
+            every one of the six, which pushed each row to four lines and buried
+            the session line above. What survives here is a Mini TV (a genuinely
+            different capability, and the two differ from each other), or a Mini
+            TV claim the registry has not confirmed. Leaving "Astral frames this"
+            and "Astral opens the site and you sign in" indistinguishable would
+            be the row claiming an integration Astral has not built — which the
+            family paragraph is what prevents.
           */}
           <Show when={p.row.playKey}>
             <div
@@ -558,35 +652,6 @@ const ConnectorsMenu: Component = () => {
           </button>
         </Show>
       </div>
-
-      {/*
-        Whether there is a session. Five possible sentences, never two: the one
-        that earns the extra three is "you have been here and Astral cannot tell
-        whether you are signed in", which is neither signed in nor signed out
-        and is painted amber so it can never be mistaken for either.
-      */}
-      <Show when={p.row.sessionKey && p.row.sessionTone}>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-          <span
-            style={{
-              width: '5px',
-              height: '5px',
-              'border-radius': '50%',
-              background: sessionColor(p.row.sessionTone!),
-              'flex-shrink': '0',
-            }}
-          />
-          <span
-            style={{
-              'font-size': 'var(--font-caption)',
-              color: sessionColor(p.row.sessionTone!),
-              'line-height': '1.5',
-            }}
-          >
-            {t(p.row.sessionKey!)}
-          </span>
-        </div>
-      </Show>
 
       {/* The caveat this row has to state, when it has one. */}
       <Show when={p.row.blockedKey}>
@@ -937,11 +1002,24 @@ const ConnectorsMenu: Component = () => {
             {/*
               Said once, at the top of the family, rather than on each of eight
               rows: Astral can only report a session where it can read one, and
-              a build with no `site_sessions` command has no signal at all. The
-              rows still say `no-information` individually; this names why.
+              a build with no `browser_session_probe` command has no signal at
+              all. The rows still say `no-information` individually; this names
+              why, and carries the parser's own sentence when the mismatch is a
+              shape disagreement rather than a missing command.
             */}
             <Show when={sessions() && !sessions()!.available}>
-              <Note text={t('connectors.session.unavailable_note')} />
+              {/*
+                The reason is appended rather than swallowed. `site-sessions.ts`
+                puts the parser's mismatch sentence there — "probe 2 has
+                `signed_in: "yes"`, which is neither a boolean nor null" — and a
+                contract break that only ever reaches a `tracing::warn` nobody
+                reads is a contract break that ships.
+              */}
+              <Note
+                text={`${t('connectors.session.unavailable_note')} ${
+                  (sessions() as { available: false; reason: string }).reason
+                }`}
+              />
             </Show>
             <Show when={providerError()}>
               <TableFailure

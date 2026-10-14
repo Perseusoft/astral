@@ -41,6 +41,45 @@ const { resetEmbedProviders } = await import('../video/embed-providers');
 const { resetSiteSessions } = await import('../../lib/site-sessions');
 const { resetVisitedSitesForTests } = await import('../../store/visited-sites');
 
+/**
+ * `browser_session_probe`'s answer when it has nothing to report.
+ *
+ * `probes: []` and `store: 'unavailable'` is what a machine whose data store
+ * did not answer looks like, and it is the shape most tests here want: the menu
+ * renders, and every row falls to a verdict that claims nothing.
+ */
+const EMPTY_PROBE_REPORT = {
+  probes: [],
+  probed_at_ms: 1_760_000_000_000,
+  store: 'unavailable',
+  cookie_names_read: false,
+};
+
+/**
+ * One probe as Rust serialises it — snake_case, with `evidence` naming the rule
+ * and `auth_cookie_known` saying whether a positive answer was even possible.
+ */
+function probe(
+  domain: string,
+  evidence: string,
+  authCookieKnown = false,
+): Record<string, unknown> {
+  const states: Record<string, { has_data: boolean | null; signed_in: boolean | null }> = {
+    known_auth_cookie: { has_data: true, signed_in: true },
+    no_data: { has_data: false, signed_in: false },
+    data_records_only: { has_data: true, signed_in: null },
+    unsupported_platform: { has_data: null, signed_in: null },
+    lookup_failed: { has_data: null, signed_in: null },
+  };
+  return {
+    domain,
+    ...states[evidence]!,
+    evidence,
+    data_types: states[evidence]!.has_data ? ['cookies'] : [],
+    auth_cookie_known: authCookieKnown,
+  };
+}
+
 /** Rust's video registry, as the two rows that matter would arrive. */
 const PROVIDER_TABLE = [
   { slug: 'youtube', name: 'YouTube', live_capable: true, time_api: 'youtube-iframe-api' },
@@ -150,8 +189,58 @@ describe('opening the menu does not go near the keychain', () => {
 
     const commands = new Set(invoke.mock.calls.map((call) => String(call[0])));
     expect(commands).toContain('video_embed_providers');
-    expect(commands).toContain('site_sessions');
+    expect(commands).toContain('browser_session_probe');
     expect(commands.size, `unexpected commands: ${[...commands].join(', ')}`).toBe(2);
+  });
+
+  /**
+   * The argument, which is the whole reconciliation.
+   *
+   * `browser_session_probe` is query-by-domain: it answers only about what it
+   * is asked. The old frontend called a no-argument command and read the result
+   * as an enumeration, so a domain it never asked about came back absent and
+   * was rendered as "never opened" — a confident claim about the user's machine
+   * made on no evidence at all.
+   *
+   * So the list handed to Rust must be the list drawn on screen. Asserted here
+   * against the brand names actually in the DOM rather than against the seed
+   * table, because comparing the table to itself would pass with the menu
+   * rendering nothing.
+   */
+  it('asks browser_session_probe about exactly the domains it renders', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
+      return Promise.resolve(PROVIDER_TABLE);
+    });
+    mount();
+    pressCmdJ();
+    await settle();
+
+    const call = invoke.mock.calls.find((c) => String(c[0]) === 'browser_session_probe');
+    expect(call, 'the menu never asked about any domain').toBeDefined();
+    const domains = (call![1] as { domains: string[] }).domains;
+    expect(Array.isArray(domains), 'domains is not an array').toBe(true);
+
+    // Every domain asked about belongs to a row on screen, and every row on
+    // screen was asked about.
+    const text = host.textContent ?? '';
+    for (const domain of domains) {
+      expect(text, `asked about ${domain}, which is not rendered`).toContain(domain);
+    }
+    for (const domain of [
+      'netflix.com',
+      'primevideo.com',
+      'disneyplus.com',
+      'max.com',
+      'tv.apple.com',
+      'crunchyroll.com',
+      'youtube.com',
+      'twitch.tv',
+    ]) {
+      expect(text, `${domain} is not on screen`).toContain(domain);
+      expect(domains, `${domain} is rendered but was never probed`).toContain(domain);
+    }
+    expect(domains).toHaveLength(8);
   });
 });
 
@@ -201,12 +290,22 @@ describe('the menu draws the families when it opens', () => {
    */
   it('renders the unreadable session as neither signed in nor signed out', async () => {
     invoke.mockImplementation((command: string) => {
-      if (command === 'site_sessions') {
-        return Promise.resolve([
-          { domain: 'crunchyroll.com', hasData: true, signedIn: true },
-          { domain: 'netflix.com', hasData: true, signedIn: null },
-          { domain: 'max.com', hasData: true, signedIn: false },
-        ]);
+      if (command === 'browser_session_probe') {
+        return Promise.resolve({
+          ...EMPTY_PROBE_REPORT,
+          store: 'default',
+          cookie_names_read: true,
+          probes: [
+            probe('crunchyroll.com', 'known_auth_cookie', true),
+            probe('netflix.com', 'data_records_only', false),
+            probe('max.com', 'no_data', false),
+            probe('primevideo.com', 'data_records_only', false),
+            probe('disneyplus.com', 'lookup_failed', false),
+            probe('tv.apple.com', 'data_records_only', false),
+            probe('youtube.com', 'data_records_only', false),
+            probe('twitch.tv', 'data_records_only', false),
+          ],
+        });
       }
       return Promise.resolve(PROVIDER_TABLE);
     });
@@ -215,14 +314,80 @@ describe('the menu draws the families when it opens', () => {
     await settle();
 
     const text = host.textContent ?? '';
-    // Crunchyroll: the one positive claim.
-    expect(text).toContain('Signed in');
-    // Netflix: present, unreadable, and said so in words.
-    expect(text).toContain('cannot tell whether you are signed in');
-    // Max: the explicit negative.
+    // Crunchyroll: the one positive claim, and the only service a positive
+    // claim is even possible for.
+    expect(text).toContain('Signed in \u2014 Astral can see');
+    // Netflix: data records, no cookie name known, so no way to tell at all.
+    expect(text).toContain('Astral has no way to tell for this service');
+    // Max: no storage anywhere, which is the one sound negative.
     expect(text).toContain('Not signed in');
-    // Disney+ was never mentioned by the report.
-    expect(text).toContain('Not opened in Astral yet');
+    expect(text).toContain('stored nothing on your device');
+    // Disney+: the probe answered and the lookup failed. Not a claim.
+    expect(text).toContain('cannot report sign-in state for this site');
+    // And the verdict this used to render for a domain it had never asked
+    // about is gone from the whole menu.
+    expect(text).not.toContain('Not opened in Astral yet');
+  });
+
+  /**
+   * The absence case, through the real component. Seven domains were asked
+   * about and skipped, and the rows must name that as a defect in the probe
+   * rather than as seven accounts the user has never opened.
+   */
+  it('names a domain the probe answered without, rather than calling it unopened', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'browser_session_probe') {
+        return Promise.resolve({
+          ...EMPTY_PROBE_REPORT,
+          store: 'default',
+          cookie_names_read: true,
+          probes: [probe('netflix.com', 'data_records_only', false)],
+        });
+      }
+      return Promise.resolve(PROVIDER_TABLE);
+    });
+    mount();
+    pressCmdJ();
+    await settle();
+
+    const text = host.textContent ?? '';
+    expect(text).toContain('the answer came back without it');
+    expect(text).toContain('defect in the session probe');
+    expect(text).not.toContain('Not opened in Astral yet');
+  });
+
+  /**
+   * A shape the parser refuses. `signed_in: "yes"` is the dangerous one — a
+   * string is truthy — and the menu must stay usable while saying so in words
+   * rather than rendering eight confident rows off a payload it could not read.
+   */
+  it('names a disagreeing shape instead of rendering it', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'browser_session_probe') {
+        return Promise.resolve({
+          ...EMPTY_PROBE_REPORT,
+          probes: [
+            {
+              domain: 'netflix.com',
+              has_data: true,
+              signed_in: 'yes',
+              evidence: 'data_records_only',
+              data_types: [],
+              auth_cookie_known: false,
+            },
+          ],
+        });
+      }
+      return Promise.resolve(PROVIDER_TABLE);
+    });
+    mount();
+    pressCmdJ();
+    await settle();
+
+    const text = host.textContent ?? '';
+    expect(text).toContain('neither a boolean nor null');
+    expect(text).toContain('Netflix');
+    expect(text).not.toContain('Signed in \u2014 Astral can see');
   });
 
   /**
@@ -232,8 +397,8 @@ describe('the menu draws the families when it opens', () => {
    */
   it('says it cannot report sessions when the command is missing', async () => {
     invoke.mockImplementation((command: string) => {
-      if (command === 'site_sessions') {
-        return Promise.reject('Command site_sessions not found');
+      if (command === 'browser_session_probe') {
+        return Promise.reject('Command browser_session_probe not found');
       }
       return Promise.resolve(PROVIDER_TABLE);
     });
@@ -248,20 +413,78 @@ describe('the menu draws the families when it opens', () => {
   });
 
   /**
-   * How it plays, which is the whole refocus. Both sentences on screen at once,
-   * because both capabilities are real and only one of them is the Mini TV.
+   * How it plays, which is the whole refocus — now said at the right altitude.
+   * Both capabilities are real and only one of them is the Mini TV, so both
+   * sentences are on screen; the browser-panel one is on the family paragraph
+   * and the Mini TV one is on the two rows it is true of.
    */
   it('states how each service plays, and keeps the two kinds apart', async () => {
-    invoke.mockResolvedValue(PROVIDER_TABLE);
+    invoke.mockImplementation((command: string) => {
+      if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
+      return Promise.resolve(PROVIDER_TABLE);
+    });
     mount();
     pressCmdJ();
     await settle();
 
     const text = host.textContent ?? '';
-    expect(text).toContain('full site in an Astral browser panel');
+    // Said once, at family level.
+    expect(text).toContain('full site in its own browser panel');
     expect(text).toContain('Plays in the Mini TV');
     // Twitch has no time API in the registry, so the row warns before it is pressed.
     expect(text).toContain('popping it out restarts from the beginning');
+  });
+
+  /**
+   * The six identical paragraphs.
+   *
+   * Every browser-panel row repeated *"Plays as the full site in an Astral
+   * browser panel — your own login, DRM as the service serves it"*, under a
+   * family paragraph that had already said it. Six copies pushed each row to
+   * four lines and buried the one line that differs per row, the session state.
+   * The sentence appears once in the menu now, and that count is the assertion.
+   */
+  it('says the browser-panel sentence once in the whole menu, not six times', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
+      return Promise.resolve(PROVIDER_TABLE);
+    });
+    mount();
+    pressCmdJ();
+    await settle();
+
+    const text = host.textContent ?? '';
+    const occurrences = (needle: string): number => text.split(needle).length - 1;
+    expect(occurrences('full site in its own browser panel')).toBe(1);
+    // And the old per-row wording is gone entirely.
+    expect(occurrences('full site in an Astral browser panel')).toBe(0);
+    expect(occurrences('DRM as the service serves it')).toBe(0);
+    // The two Mini TV rows genuinely differ from each other and keep theirs.
+    expect(occurrences('Plays in the Mini TV')).toBe(2);
+    expect(occurrences('keeps your place when you pop it out')).toBe(1);
+    expect(occurrences('popping it out restarts from the beginning')).toBe(1);
+  });
+
+  /**
+   * And nothing in the menu may imply a service is known to play behind a
+   * login. Playback behind a sign-in was not tested anywhere — there are no
+   * accounts — so "works", "supported" and "verified" have no business being
+   * said about any of the eight.
+   */
+  it('never claims a service is known to play', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
+      return Promise.resolve(PROVIDER_TABLE);
+    });
+    mount();
+    pressCmdJ();
+    await settle();
+
+    const text = host.textContent ?? '';
+    for (const claim of [/plays fine/i, /verified/i, /fully supported/i, /known to work/i]) {
+      expect(text, `the menu claims ${claim}`).not.toMatch(claim);
+    }
+    expect(text).toContain('Nothing here has been tested playing behind a login');
   });
 
   /**
@@ -270,7 +493,7 @@ describe('the menu draws the families when it opens', () => {
    */
   it('names a Mini TV claim the registry no longer carries', async () => {
     invoke.mockImplementation((command: string) => {
-      if (command === 'site_sessions') return Promise.resolve([]);
+      if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
       return Promise.resolve(PROVIDER_TABLE.filter((p) => !p.slug.startsWith('twitch')));
     });
     mount();

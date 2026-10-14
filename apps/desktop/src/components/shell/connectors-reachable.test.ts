@@ -251,6 +251,24 @@ describe('the actions are the ones that already existed', () => {
     expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/provider-mark'/);
     expect(code(menu)).toMatch(/providerMark\(/);
     expect(code(menu)).not.toMatch(/favicon|<img|google\.com\/s2/i);
+    // No second brand-colour table either: the one in `lib/provider-icon.ts`
+    // is reached through `providerMark`, and a brand hex written here would be
+    // a copy that drifts.
+    expect(code(menu)).not.toMatch(/#E50914|#00A8E1|#F47521|#9146FF/i);
+  });
+
+  /**
+   * The letter's colour is the resolver's answer, not a hardcoded white.
+   *
+   * Prime Video's `#00A8E1` and Crunchyroll's `#F47521` are their real brand
+   * colours and both are under 3:1 against white — a white letter on either is
+   * an unreadable mark. `providerMark.ink` flips to near-black for exactly
+   * those, and a surface that goes back to `color: '#fff'` silently undoes it.
+   */
+  it('draws the mark letter in the resolved ink rather than always white', () => {
+    const body = code(menu);
+    expect(body).toMatch(/mark\(\)\.ink/);
+    expect(body).not.toMatch(/color: '#fff'/);
   });
 });
 
@@ -266,14 +284,36 @@ describe('the family explanations are present', () => {
 
   /**
    * And the streaming family's, which is the one the refocus turns on: how
-   * each service plays. A row that does not say is a row implying Astral has
-   * integrated something it merely opens.
+   * each service plays. It is the *family* paragraph that carries it now — it
+   * used to be repeated on each of the six browser rows, which pushed every
+   * row to four lines and buried the session state. The row still renders
+   * `playKey` for the rows that have one (the Mini TV two, and a row whose
+   * registry claim is unconfirmed), so neither half can go missing.
    */
-  it('renders how-it-plays on every streaming row, and the family note', () => {
+  it('renders the family note, and how-it-plays on the rows that differ', () => {
     const body = code(menu);
     expect(body).toMatch(/connectors\.streaming\.body/);
     expect(body).toMatch(/p\.row\.playKey/);
     expect(body).toMatch(/p\.row\.sessionKey/);
+  });
+
+  /**
+   * The command name and its argument, statically.
+   *
+   * `browser_session_probe` is query-by-domain, so the menu must hand it the
+   * domains it is about to render. A no-argument call is the old contract, and
+   * under the new one it would answer about nothing — which would render as
+   * eight rows of `not-probed`. The dynamic half of this is in
+   * `ConnectorsMenu.client-spec.tsx`, which checks the domains actually sent
+   * against the domains actually on screen.
+   */
+  it('asks for sessions by domain, through site-sessions', () => {
+    const body = code(menu);
+    expect(body).toMatch(/siteSessions\(sessionProbeDomains\(\)\)/);
+    expect(body).toMatch(/STREAMING_SERVICES\.map\(\(s\) => s\.domain\)/);
+    // And never the no-argument call the old contract had.
+    expect(body).not.toMatch(/siteSessions\(\)/);
+    expect(body).not.toMatch(/site_sessions/);
   });
 
   /** And the forwarding address, so a moved family does not read as a deleted one. */
