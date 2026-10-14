@@ -1,46 +1,70 @@
 /**
- * The four families of connector, reduced to rows a menu can draw.
+ * The families of connector, reduced to rows a menu can draw.
  *
  * ## Why this is arithmetic and not a component
  *
  * `lib/link-open.ts` set the precedent that this repo follows: the *decision*
  * lives in a pure module and is tested as arithmetic, while the *doing* lives
- * next to the machinery it drives. Everything interesting about the Conectores
- * menu is a judgement — which family a thing belongs to, whether it is usable
- * right now, and what the honest sentence is when it is not — and a judgement
- * inside a Solid component is a judgement nobody can test.
+ * next to the machinery it drives. Everything interesting about this menu is a
+ * judgement — which family a thing belongs to, whether it is usable right now,
+ * and what the honest sentence is when it is not — and a judgement inside a
+ * Solid component is a judgement nobody can test.
  *
  * So: no DOM, no `invoke`, no store imports. Rows in, rows out, i18n *keys*
  * rather than strings so the whole thing stays assertable in either language.
  *
- * ## The four families, and what each of them actually is
+ * ## What the menu is about, and what it stopped being about
  *
- *  • **`uadp`** — the real protocol. Rows come from the Rust-owned catalog
- *    (`lib/connector-catalog.ts`); this module never writes a service down.
- *  • **`minitv`** — the eight embed providers from Rust's registry
- *    (`components/video/embed-providers.ts`). A provider row cannot play
- *    anything on its own: it needs a video id, so its state is `needs-link`
- *    and never `ready`.
- *  • **`byok`** — the ten key-bearing LLM providers from
- *    `lib/byok-providers.ts`, with key *presence* (never a key) from
- *    `byokLlmHasKey`.
- *  • **`browser`** — the sites the user has actually opened. Not a list of
- *    brands; see `store/visited-sites.ts` for why a curated grid of logos would
- *    have been a lie.
+ * It opened as "every way Astral can connect to something", with fifteen UADP
+ * demo services at the top. The user's reading of it, verbatim: *"lo de
+ * conectors era mas enfocado a los servicios de streaming no a los servicios
+ * que tenemos, esta raro eso."* They meant things you watch. The fifteen are
+ * protocol scaffolding and seeing them headline a menu they expected to use for
+ * streaming is what felt wrong.
+ *
+ * So the menu was refocused, not rewritten — the row model, the states and the
+ * loud-failure parsing below are untouched. What changed is which families it
+ * draws:
+ *
+ *  • **`streaming`** — the services the user named, from
+ *    `lib/streaming-services.ts`. Every row states **how it plays** and
+ *    **whether there is a session**, because those are the two things the user
+ *    asked each row to say and the first is the difference they actually feel.
+ *  • **`minitv`** — the embed providers from Rust's registry that no one would
+ *    call a streaming service: Vimeo, Dailymotion, SoundCloud, Odysee,
+ *    PeerTube. Real connectors, filed under "more sources". A provider row
+ *    cannot play anything on its own — it needs a video id — so its state is
+ *    `needs-link` and never `ready`.
+ *  • **`browser`** — the sites the user has actually opened. See
+ *    `store/visited-sites.ts`.
+ *
+ * `uadp` is still here, and is still tested here, but it is no longer in this
+ * menu: it is genuine diagnostics — it reads the registry, says whether
+ * discovery reached anything, and shows which services need a session — and it
+ * moved to Settings → Services (`components/settings/ServicesSettings.tsx`).
+ * Re-homed, not deleted.
+ *
+ * BYOK left entirely. It already lived in Settings → Keys, and this menu's copy
+ * of it fired one `byokLlmHasKey` per provider on every open — ten macOS
+ * keychain prompts for pressing ⌘J. `lib/byok-providers.ts` remains the shared
+ * table; it was never the problem.
  *
  * ## "A row must never claim readiness it has not checked"
  *
- * Which is why `ConnectorReadiness` has `unknown` in it and why three of the
- * four families can produce it:
+ * Which is why `ConnectorReadiness` has `unknown` in it, and why three separate
+ * things can produce it:
  *
- *  • a BYOK row before `byokLlmHasKey` has resolved — `configured: null`,
  *  • a UADP service whose payload carried no `needs_auth` — the legacy
  *    `uadp_list_services` carries none at all,
- *  • a UADP catalog that does not know whether discovery reached anything.
+ *  • a UADP catalog that does not know whether discovery reached anything,
+ *  • a streaming row whose Mini TV claim cannot be confirmed because the video
+ *    registry has not answered yet.
  *
  * In every one of those cases the row says "I cannot tell yet" rather than
- * picking the cheerful branch. That is the same discipline as `reached` in the
- * catalog module, and it comes from the same bug — see its header.
+ * picking the cheerful branch. The session signal carries the same discipline
+ * one level deeper and has its own five-way verdict — see `lib/site-sessions.ts`,
+ * where the trap is that visiting a site once without signing in leaves data,
+ * so "we have data for this domain" is not "you are signed in".
  *
  * ## What the live deployment actually contains
  *
@@ -72,17 +96,23 @@
 import { providerIdentity } from '@astral/uadp-renderer';
 
 import type { EmbedProvider } from '../components/video/embed-providers';
-import { BYOK_PROVIDERS } from './byok-providers';
-import type { ByokProvider } from './commands';
 import {
   CATALOG_COMMAND,
   LEGACY_CATALOG_COMMAND,
   type ConnectorCatalog,
   type ConnectorService,
 } from './connector-catalog';
+import {
+  sessionKey,
+  sessionTone,
+  sessionVerdict,
+  type SessionTone,
+  type SiteSessionReport,
+} from './site-sessions';
+import { resolvePlayback, type StreamingService } from './streaming-services';
 import type { VisitedSite } from '../store/visited-sites';
 
-export type ConnectorFamily = 'uadp' | 'minitv' | 'byok' | 'browser';
+export type ConnectorFamily = 'streaming' | 'minitv' | 'browser' | 'uadp';
 
 /**
  * What a row is honestly able to do right now.
@@ -94,8 +124,6 @@ export type ConnectorFamily = 'uadp' | 'minitv' | 'byok' | 'browser';
 export type ConnectorReadiness =
   /** Usable as-is, with nothing more from the user. */
   | 'ready'
-  /** A BYOK provider with no key in the keychain. */
-  | 'needs-key'
   /** A UADP service that says it needs the user signed in. */
   | 'needs-session'
   /** A Mini TV provider: real, registered, and inert until given a link. */
@@ -109,7 +137,7 @@ export type ConnectorReadiness =
 
 /** One line in the menu. Everything user-visible is a key, never a string. */
 export interface ConnectorRow {
-  /** Unique across all four families — the family prefix is part of it. */
+  /** Unique across every family — the family prefix is part of it. */
   key: string;
   family: ConnectorFamily;
   /**
@@ -153,15 +181,153 @@ export interface ConnectorRow {
   actionKey: string | null;
   /** Facts the registry stated, as i18n keys. Rendered as small chips. */
   badgeKeys: string[];
-  /** When `actionKey` is null: the sentence that says why. */
+  /**
+   * The caveat this row has to state, as an i18n key.
+   *
+   * Two jobs, and both are the same job: when `actionKey` is null it is the
+   * sentence saying why there is no button, and when there *is* a button it is
+   * the sentence saying what the button will not do. A streaming row whose
+   * Mini TV slug has vanished from Rust's registry still opens the site — it
+   * just must not let the user believe the Mini TV is what they pressed.
+   */
   blockedKey?: string;
   blockedParams?: Record<string, string>;
-  /** A second, honest way in — today only "open the publisher's site". */
+  /** A second, honest way in — "open the publisher's site", "open the site". */
   secondaryKey?: string;
+  /**
+   * How this service's video actually reaches the user, as an i18n key.
+   *
+   * Streaming rows only, and mandatory for them. It is the first line the row
+   * draws after its name because it is the difference the user feels: a
+   * floating Mini TV window that Astral frames, or the service's own site in a
+   * browser panel where they sign in themselves and DRM is served exactly as
+   * the service serves it. A row that leaves these two indistinguishable is a
+   * row claiming an integration Astral does not have — which is the specific
+   * thing that made this menu read as "raro".
+   */
+  playKey?: string;
+  playParams?: Record<string, string>;
+  /**
+   * Whether the user has a session on this service, as an i18n key.
+   *
+   * Five possible keys, never three and never two — see `lib/site-sessions.ts`.
+   * The one that matters is `seen_cannot_tell`: data records exist and Astral
+   * cannot read whether they amount to a login, which is neither "signed in"
+   * nor "signed out" and must render as neither.
+   */
+  sessionKey?: string;
+  /** How confidently `sessionKey` may be painted. Never green for a guess. */
+  sessionTone?: SessionTone;
 }
 
 /* ────────────────────────────────────────────────────────────────────
- * A. UADP services
+ * A. Streaming — the headline family
+ * ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * One row per seeded streaming service.
+ *
+ * Each row answers the two questions the user asked for, in order: **how does
+ * this play**, and **do I have a session**. Everything else on the row exists
+ * to keep those two from being misread.
+ *
+ * ## The playback branch
+ *
+ * `resolvePlayback` owns it, and all four of its answers get a different
+ * sentence here. The two that are easy to get wrong:
+ *
+ *  • `registry-unread` — the provider table has not answered. The row claims
+ *    no Mini TV (it cannot confirm one) and does not downgrade to "browser
+ *    only" either (it has not been told that). `readiness` is `unknown`, which
+ *    is the state this module already has for exactly this shape of ignorance.
+ *  • `registry-missing` — the registry answered and does not carry the slug
+ *    this table claims. The row keeps a working action — opening the site is a
+ *    capability that never depends on the registry — and states the
+ *    disagreement, naming the slug, in the style `embed-providers.ts` asks for.
+ *    A row that silently kept offering the Mini TV would 404 on press.
+ *
+ * ## The badges are the registry's, not ours
+ *
+ * A `minitv` resolution carries the provider record precisely so the badges
+ * come from `video.rs` and not from a second opinion written here. `pop-out
+ * restarts` is the one nobody would guess: with no time API there is no way to
+ * read the playhead, so popping the video out starts it again from the
+ * beginning. Acceptable outcome, unacceptable surprise — so the row says it
+ * before it is pressed.
+ */
+export function streamingRows(
+  services: readonly StreamingService[],
+  /** `null` means the video registry has not answered — not that it is empty. */
+  providers: readonly EmbedProvider[] | null,
+  /** `null` means no session information at all, which rows state in words. */
+  sessions: SiteSessionReport | null,
+): ConnectorRow[] {
+  return services.map((service) => {
+    const resolution = resolvePlayback(service, providers);
+    const verdict = sessionVerdict(sessions, service.domain);
+
+    const base: ConnectorRow = {
+      key: `streaming:${service.id}`,
+      family: 'streaming',
+      name: service.name,
+      subtitleKey: 'connectors.streaming.subtitle',
+      subtitleParams: { domain: service.domain },
+      readiness: 'ready',
+      actionKey: 'connectors.streaming.action_open',
+      badgeKeys: [],
+      playKey: 'connectors.streaming.play.browser',
+      sessionKey: sessionKey(verdict),
+      sessionTone: sessionTone(verdict),
+    };
+
+    switch (resolution.kind) {
+      case 'browser':
+        return base;
+
+      case 'minitv': {
+        const provider = resolution.provider;
+        const badgeKeys: string[] = [];
+        if (provider.liveCapable) badgeKeys.push('connectors.badge.live');
+        if (provider.audioOnly) badgeKeys.push('connectors.badge.audio_only');
+        if (!provider.timeApi) badgeKeys.push('connectors.badge.no_time_api');
+        if (provider.borrowedPlayerId) badgeKeys.push('connectors.badge.borrowed_id');
+        return {
+          ...base,
+          // A provider alone plays nothing: Rust's registry owns the id grammar
+          // and there is no video until a link supplies one.
+          readiness: 'needs-link',
+          actionKey: 'connectors.streaming.action_minitv',
+          badgeKeys,
+          playKey: provider.timeApi
+            ? 'connectors.streaming.play.minitv_keeps_time'
+            : 'connectors.streaming.play.minitv_restarts',
+          // The browser panel is still here, and is still the honest full-site
+          // route for anything the Mini TV cannot frame — a whole channel page,
+          // a login, a subscription.
+          secondaryKey: 'connectors.streaming.open_site',
+        };
+      }
+
+      case 'registry-unread':
+        return {
+          ...base,
+          readiness: 'unknown',
+          playKey: 'connectors.streaming.play.registry_unread',
+        };
+
+      case 'registry-missing':
+        return {
+          ...base,
+          playKey: 'connectors.streaming.play.browser_fallback',
+          blockedKey: 'connectors.streaming.registry_missing',
+          blockedParams: { slug: resolution.slug, service: service.name },
+        };
+    }
+  });
+}
+
+/* ────────────────────────────────────────────────────────────────────
+ * B. UADP services — re-homed to Settings → Services
  * ──────────────────────────────────────────────────────────────────── */
 
 /**
@@ -389,11 +555,19 @@ export function catalogIsLegacy(catalog: ConnectorCatalog): boolean {
 export const EXPECTED_CATALOG_COMMAND = CATALOG_COMMAND;
 
 /* ────────────────────────────────────────────────────────────────────
- * B. Mini TV
+ * C. More sources — the embed providers nobody calls a streaming service
  * ──────────────────────────────────────────────────────────────────── */
 
 /**
  * One row per embed provider.
+ *
+ * Called with the providers the streaming table has **not** claimed —
+ * `unclaimedProviders` does that subtraction — so YouTube and Twitch appear
+ * once, up in the headline family, and Vimeo, Dailymotion, SoundCloud, Odysee
+ * and PeerTube appear here. They are real connectors; they are just not what
+ * anyone means by "a streaming service", and filing them under the same
+ * heading is what made the first version of this menu read as a list of
+ * plumbing.
  *
  * Always `needs-link`, never `ready`, and that is the honest state rather than
  * a limitation of this module: Rust's registry owns each provider's id grammar
@@ -437,48 +611,7 @@ export function minitvRows(providers: readonly EmbedProvider[]): ConnectorRow[] 
 }
 
 /* ────────────────────────────────────────────────────────────────────
- * C. BYOK
- * ──────────────────────────────────────────────────────────────────── */
-
-/**
- * One row per BYOK provider.
- *
- * `configured` is a map of provider id → whether the OS keychain holds a key,
- * from `byokLlmHasKey`. A provider absent from the map has **not been checked
- * yet** and gets `unknown`, not `needs-key`: the check is an async IPC call and
- * a row that says "needs your key" while the answer is still in flight is a row
- * telling the user to do something they may have already done.
- *
- * No key value is read, displayed, or round-tripped anywhere in this file.
- * There is no command that would return one — keys are write-only from
- * TypeScript (`CLAUDE.md`, BYOK section) — and this module only ever sees the
- * boolean.
- */
-export function byokRows(
-  configured: ReadonlyMap<ByokProvider, boolean>,
-): ConnectorRow[] {
-  return BYOK_PROVIDERS.map((provider) => {
-    const has = configured.get(provider.id);
-    const readiness: ConnectorReadiness =
-      has === undefined ? 'unknown' : has ? 'ready' : 'needs-key';
-    return {
-      key: `byok:${provider.id}`,
-      family: 'byok',
-      name: provider.name,
-      subtitleKey: provider.descKey,
-      readiness,
-      // One action either way, and it is the same one: open the BYOK settings
-      // for this provider. Adding a key and replacing a key are the same screen,
-      // and a second key-entry UI in this menu would be a second place for the
-      // keychain write to be got wrong.
-      actionKey: has === true ? 'connectors.byok.action_manage' : 'connectors.byok.action_add',
-      badgeKeys: [],
-    };
-  });
-}
-
-/* ────────────────────────────────────────────────────────────────────
- * D. By browser
+ * D. Your sites
  * ──────────────────────────────────────────────────────────────────── */
 
 /**

@@ -1,5 +1,5 @@
 /**
- * The Conectores menu is reachable, and stays reachable.
+ * The ⌘J streaming menu is reachable, and stays reachable.
  *
  * ## Why a test reads source files as text
  *
@@ -12,9 +12,8 @@
  *
  * `components/canvas/minitv-structure.test.ts` set the precedent and gives the
  * argument: when the property being asserted lives in a file the runtime
- * cannot be asked about, the test reads the file. The four properties below are
- * each one careless edit away, and each one of them silently deletes the
- * feature:
+ * cannot be asked about, the test reads the file. The properties below are each
+ * one careless edit away, and each one of them silently deletes the feature:
  *
  *   • removing `<ConnectorsMenu />` from the topbar while tidying the left
  *     cluster — the menu then exists only as a module nothing imports;
@@ -23,8 +22,12 @@
  *     *underneath* it and the pill appears to do nothing;
  *   • a second global ⌘J handler landing elsewhere — two handlers, one key, and
  *     whichever runs second wins;
- *   • a provider or service list being pasted into the component, which is the
- *     duplicated-truth defect `embed-providers.ts` exists to prevent.
+ *   • a provider or brand list being pasted into the component, which is the
+ *     duplicated-truth defect `embed-providers.ts` exists to prevent;
+ *   • the BYOK key check coming back, which is what made ⌘J fire ten macOS
+ *     keychain prompts. `ConnectorsMenu.client-spec.tsx` watches every `invoke`
+ *     on a real open; this catches the import returning on a path no test
+ *     walks.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -138,28 +141,73 @@ describe('the menu is visible when it opens', () => {
 
 describe('the menu keeps no list of its own', () => {
   /**
-   * The four families come from four existing sources: Rust's UADP catalog,
-   * Rust's embed provider table, the shared BYOK table that Settings also
-   * reads, and the visited-sites store. A fifth list pasted into this component
-   * is the defect `components/video/embed-providers.ts` was written to prevent,
-   * and it fails quietly — a menu missing a provider looks exactly like a menu.
+   * The three families come from three existing sources: the seeded streaming
+   * table, Rust's embed provider table, and the visited-sites store. A fourth
+   * list pasted into this component is the defect
+   * `components/video/embed-providers.ts` was written to prevent, and it fails
+   * quietly — a menu missing a provider looks exactly like a menu.
    */
-  it('reads all four families from their owners', () => {
-    expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/connector-catalog'/);
+  it('reads all three families from their owners', () => {
+    expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/streaming-services'/);
     expect(menu).toMatch(/from '\.\.\/video\/embed-providers'/);
-    expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/byok-providers'/);
     expect(menu).toMatch(/from '\.\.\/\.\.\/store\/visited-sites'/);
+    // And the session signal, which is the one thing a row says that is neither
+    // a list nor a judgement — it is a live fact read from Rust.
+    expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/site-sessions'/);
   });
 
   it('writes down no provider, service or site of its own', () => {
     const body = code(menu);
-    // The brand names that would appear in a hand-written table. `YouTube`
-    // belongs to Rust's registry, `Groq` to the shared BYOK table, and
-    // `crunchyroll` only ever to a user's own history — the sole exception
-    // being the input placeholder, which is i18n copy and not a row.
-    for (const brand of ['YouTube', 'Vimeo', 'Twitch', 'Groq', 'OpenRouter']) {
+    // The brand names that would appear in a hand-written table. `Netflix` and
+    // `Crunchyroll` belong to `lib/streaming-services.ts`, `YouTube` and
+    // `Vimeo` to Rust's registry, `Groq` to the BYOK table that is no longer
+    // read here at all.
+    for (const brand of [
+      'YouTube',
+      'Vimeo',
+      'Twitch',
+      'Netflix',
+      'Crunchyroll',
+      'Disney',
+      'Groq',
+      'OpenRouter',
+    ]) {
       expect(body, `${brand} is written into the component`).not.toContain(brand);
     }
+  });
+
+  /**
+   * Nothing in this file may reach the keychain again.
+   *
+   * The BYOK family's copy of the provider table called `byokLlmHasKey` once
+   * per provider inside the open effect, which on macOS is ten keychain
+   * prompts for pressing ⌘J — the user had one of those dialogs on screen when
+   * they reported it. BYOK already lives in Settings → Keys; the second copy
+   * was the only thing that made the shortcut do this, and it is gone.
+   *
+   * `MenuClient.client-spec.tsx` proves the same thing dynamically, by opening
+   * the menu with the real keystroke and watching every `invoke`. This asserts
+   * it statically, because a static assertion also catches the import coming
+   * back in a form that only fires on a code path a test does not walk.
+   */
+  it('does not read the keychain, or know what BYOK is', () => {
+    const body = code(menu);
+    expect(body).not.toMatch(/byokLlmHasKey/);
+    expect(body).not.toMatch(/byok_llm_has_key/);
+    expect(body).not.toMatch(/BYOK_PROVIDERS/);
+    expect(menu).not.toMatch(/from '\.\.\/\.\.\/lib\/byok-providers'/);
+    // And no other route to a secret, by either spelling.
+    expect(body).not.toMatch(/secretGet|secret_get|secretSet|secret_set/);
+  });
+
+  /**
+   * The UADP family left too, and must not creep back: fifteen reference
+   * services at the top of a menu about watching things is the thing the user
+   * called "raro". The catalog is read by `ServicesSettings` now.
+   */
+  it('does not read the UADP catalog any more', () => {
+    expect(menu).not.toMatch(/from '\.\.\/\.\.\/lib\/connector-catalog'/);
+    expect(code(menu)).not.toMatch(/uadpRows\(|connectorCatalog\(|catalogVerdict\(/);
   });
 
   /**
@@ -183,34 +231,53 @@ describe('the actions are the ones that already existed', () => {
    * menu. A new path to any of these would be a second way to do the same
    * thing, and the second way is the one that rots.
    */
-  it('uses the existing submit-query, browser panel, link router and settings sheet', () => {
+  it('uses the existing browser panel, link router and settings sheet', () => {
     const body = code(menu);
-    expect(body).toMatch(/astral:submit-query/); // UADP → the agent
     expect(body).toMatch(/dataStore\.spawnBrowserPanel\(/); // sites → browser panel
     expect(body).toMatch(/performLinkAction\('minitv'/); // link → Mini TV
-    expect(body).toMatch(/openSettingsTab\(OPEN_SETTINGS_EVENT, 'keys'\)/); // BYOK
+    // The forwarding address for the family that moved. Settings' own open
+    // event, on the tab the services now live on.
+    expect(body).toMatch(/openSettingsTab\(OPEN_SETTINGS_EVENT, 'services'\)/);
   });
 
   /**
-   * Keys are write-only from TypeScript. The menu shows a provider's *state*
-   * and opens the existing panel; it must never read, display or round-trip a
-   * key, and there is no command that would let it.
+   * Marks go through the one resolver this app has — the same one the model
+   * picker and the input bar use. A second logo table, or a favicon fetched
+   * from a brand's own server on every paint, would both be new mechanisms
+   * where one already exists; the second is also a request to Netflix every
+   * time the menu opens.
    */
-  it('never touches a key value', () => {
-    const body = code(menu);
-    expect(body).toMatch(/byokLlmHasKey\(/);
-    expect(body).not.toMatch(/secretGet|secret_get/);
-    expect(body).not.toMatch(/secretSet|secret_set/);
+  it('resolves marks with providerMark and hotlinks nothing', () => {
+    expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/provider-mark'/);
+    expect(code(menu)).toMatch(/providerMark\(/);
+    expect(code(menu)).not.toMatch(/favicon|<img|google\.com\/s2/i);
   });
 });
 
-describe('the family D explanation is present', () => {
+describe('the family explanations are present', () => {
   /**
-   * The honesty of the fourth family lives entirely in one sentence: Astral
-   * opens the site in its own browser, the user signs in there, and prism can
-   * read the page as UADP. The component must actually render it.
+   * The honesty of the "your sites" family lives entirely in one sentence:
+   * Astral opens the site in its own browser, the user signs in there, and
+   * prism can read the page as UADP. The component must actually render it.
    */
-  it('renders the sentence that explains what "by browser" means', () => {
+  it('renders the sentence that explains what "your sites" means', () => {
     expect(code(menu)).toMatch(/connectors\.browser\.body/);
+  });
+
+  /**
+   * And the streaming family's, which is the one the refocus turns on: how
+   * each service plays. A row that does not say is a row implying Astral has
+   * integrated something it merely opens.
+   */
+  it('renders how-it-plays on every streaming row, and the family note', () => {
+    const body = code(menu);
+    expect(body).toMatch(/connectors\.streaming\.body/);
+    expect(body).toMatch(/p\.row\.playKey/);
+    expect(body).toMatch(/p\.row\.sessionKey/);
+  });
+
+  /** And the forwarding address, so a moved family does not read as a deleted one. */
+  it('says where the UADP services went', () => {
+    expect(code(menu)).toMatch(/connectors\.uadp\.moved/);
   });
 });

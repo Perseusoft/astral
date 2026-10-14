@@ -1,43 +1,79 @@
 /**
- * Conectores — every way Astral can connect to something, in one list.
+ * The streaming menu — what you can watch, and how each one actually plays.
  *
- * ## The problem this exists to remove
+ * ## What this was, and why it changed
  *
- * To watch something on Crunchyroll, the user had to be *told*: press ⌘L, type
- * the domain. Astral could already do it — `browser_tab_open` opens any URL as
- * a child webview with an honest Safari UA and no allow-list — but a capability
- * that has to be explained does not exist in the product. The same was true of
- * the UADP catalog (reachable only by asking the agent the right question), of
- * the eight Mini TV providers (reachable only by pasting a link you already
- * had) and of BYOK (reachable only if you knew Settings had a second tab).
+ * It opened as "Conectores": every way Astral can connect to something, with
+ * fifteen UADP demo services (nova, atlas, beacon, echo, flame…) at the top,
+ * then the Mini TV providers, then ten BYOK rows, then visited sites. The
+ * user's reading of it, verbatim:
  *
- * Four capabilities, four different doors, none of them labelled. This is the
- * label.
+ *   *"noo lo de conectors era mas enfocado a los servicios de streaming no a
+ *   los servicios que tenemos, esta raro eso"*
+ *
+ * They meant **things you watch**. The fifteen are protocol scaffolding, and
+ * seeing them headline a menu they expected to use for streaming is what felt
+ * wrong. So this is a refocus and not a rewrite: the shell, the ⌘J shortcut,
+ * the row model, the readiness states and the loud-failure parsing are all
+ * unchanged. What changed is what the menu is *about*.
+ *
+ * ## Three families now
+ *
+ *  • **Streaming**, first and headline — the eight the user named. Every row
+ *    says how it plays and whether there is a session.
+ *  • **More sources** — the embed providers nobody calls a streaming service.
+ *  • **Your sites** — where anything the user opens themselves lands.
+ *
+ * ## What left, and where it went
+ *
+ *  • **UADP services** → `components/settings/ServicesSettings.tsx`. Genuine
+ *    diagnostics (it reads the registry, says whether discovery reached
+ *    anything, shows which services need a session), re-homed rather than
+ *    deleted, with its tests.
+ *  • **BYOK** → nowhere, because it was already in Settings → Keys. The copy
+ *    here fired one `byokLlmHasKey` per provider on every open, which is ten
+ *    macOS keychain prompts for pressing ⌘J. That is why nothing in this file
+ *    imports `byok-providers` or `byokLlmHasKey` any more, and why
+ *    `connectors-reachable.test.ts` now asserts it never will again.
+ *
+ * ## Honesty, which is the whole point of the row
+ *
+ * Six of the eight streaming services are "Astral opens the site and you sign
+ * in there". That is a real capability — `browser_tab_open` is a child
+ * WKWebView with an honest Safari UA and no allow-list — and it is **not** the
+ * same thing as the Mini TV, which Astral frames itself from Rust's registry.
+ * A row that leaves those indistinguishable is a row claiming an integration
+ * that does not exist. `playKey` is mandatory on every streaming row for that
+ * reason, and it is drawn before anything else on the line.
  *
  * ## What this component is, and is not
  *
  * It is *only* the drawing and the wiring. Every judgement — which family, what
- * state, which sentence — is in `lib/connectors.ts` as pure functions, for the
- * reason `lib/link-open.ts` gives: a decision inside a component is a decision
- * nobody can test, and the interesting part of this menu is entirely decisions.
+ * state, which sentence — is in `lib/connectors.ts`, `lib/site-sessions.ts` and
+ * `lib/streaming-services.ts` as pure functions, for the reason
+ * `lib/link-open.ts` gives: a decision inside a component is a decision nobody
+ * can test.
  *
- * It owns no data. The UADP catalog comes from Rust via
- * `lib/connector-catalog.ts`, the Mini TV providers from Rust via
- * `components/video/embed-providers.ts`, the BYOK table from
- * `lib/byok-providers.ts` (which Settings also reads — one copy), and the sites
- * from `store/visited-sites.ts`. There is no fifth list in this file.
+ * It owns no list. The seeded eight come from `lib/streaming-services.ts`, the
+ * embed providers from Rust via `components/video/embed-providers.ts`, the
+ * sites from `store/visited-sites.ts`, and the session signal from Rust via
+ * `lib/site-sessions.ts`. There is no fourth list in this file, and no brand
+ * name either.
  *
- * Every action it fires already existed: `astral:submit-query`,
- * `dataStore.spawnBrowserPanel`, `performLinkAction`, the settings sheet's own
- * open event. Nothing here is a new path to anything.
+ * ## Marks
+ *
+ * `providerMark` — the one resolver this app has, already shared by the model
+ * picker and the input bar. It returns real artwork when the logo set covers a
+ * vendor and a stable coloured initial when it does not, which is every
+ * streaming brand today. No second logo mechanism was added and no brand's
+ * favicon is hotlinked from their server; when artwork for one of these lands
+ * in `lib/provider-logos.tsx`, every row here picks it up with no change.
  *
  * ## Why the native webviews are blocked while it is open
  *
  * `useBrowserBlocker`. A browser panel is an OS-layer WKWebView and renders
  * *above* all HTML whatever its z-index, so without this the menu would open
  * underneath any open browser panel — invisible, while appearing to do nothing.
- * The settings sheet and the model picker already do this; a full-screen
- * overlay that forgets is not a styling bug, it is an unreachable feature.
  */
 
 import {
@@ -50,58 +86,58 @@ import {
   onMount,
   untrack,
 } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
 import { t } from '../../i18n';
 import { dataStore } from '../../store/data';
 import { useBrowserBlocker } from '../../store/browser';
 import { forgetSite, visitedSites } from '../../store/visited-sites';
-import { byokLlmHasKey, type ByokProvider } from '../../lib/commands';
-import { BYOK_PROVIDERS } from '../../lib/byok-providers';
-import {
-  connectorCatalog,
-  resetConnectorCatalog,
-  type ConnectorCatalog,
-  type ConnectorService,
-} from '../../lib/connector-catalog';
 import {
   browserRows,
-  byokRows,
-  catalogIsLegacy,
-  catalogVerdict,
   filterRows,
   minitvRows,
   readinessKey,
-  uadpRows,
+  streamingRows,
   type ConnectorFamily,
   type ConnectorReadiness,
   type ConnectorRow,
 } from '../../lib/connectors';
 import {
+  resetSiteSessions,
+  siteSessions,
+  type SessionTone,
+  type SiteSessionReport,
+} from '../../lib/site-sessions';
+import {
+  STREAMING_SERVICES,
+  unclaimedProviders,
+  type StreamingService,
+} from '../../lib/streaming-services';
+import { providerMark } from '../../lib/provider-mark';
+import {
   embedProviders,
   resetEmbedProviders,
   type EmbedProvider,
 } from '../video/embed-providers';
-import { focusByokProvider, OPEN_CONNECTORS_EVENT, openSettingsTab } from '../../lib/connector-intents';
+import { OPEN_CONNECTORS_EVENT, openSettingsTab } from '../../lib/connector-intents';
 import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
 import { performLinkAction } from '../../lib/link-router';
 import { isPlayableLink } from '../../lib/minitv-source';
 
 /* ────────────────────────────────────────────────────────────────────
- * Readiness colour
+ * Colour
  * ──────────────────────────────────────────────────────────────────── */
 
 /**
- * One colour per state, and a deliberate choice about which ones are green.
+ * One colour per readiness state, and a deliberate choice about which are green.
  *
- * `unknown` is grey, not green. It is the state a BYOK row has before its
- * keychain check resolves and the state every service has on the legacy
- * catalog command, and painting it with the ready colour would be the row
- * claiming a readiness nobody has checked.
+ * `unknown` is grey, not green. It is the state a streaming row has while the
+ * video registry has not answered, and painting it with the ready colour would
+ * be the row claiming a capability nobody has confirmed.
  */
 function readinessColor(readiness: ConnectorReadiness): string {
   switch (readiness) {
     case 'ready':
       return '#3DDC84';
-    case 'needs-key':
     case 'needs-session':
       return '#FFB020';
     case 'needs-link':
@@ -115,6 +151,25 @@ function readinessColor(readiness: ConnectorReadiness): string {
   }
 }
 
+/**
+ * One colour per session tone, and `uncertain` is the only one that matters.
+ *
+ * It is amber and never green, because it is what "you have been here and
+ * Astral cannot tell whether you are signed in" looks like — and a green dot
+ * beside that sentence would tell a logged-out user they are logged in, which
+ * is the exact two-states-one-representation bug `mind.rs:817-830` records.
+ */
+function sessionColor(tone: SessionTone): string {
+  switch (tone) {
+    case 'known':
+      return '#3DDC84';
+    case 'uncertain':
+      return '#FFB020';
+    case 'none':
+      return 'var(--text-muted)';
+  }
+}
+
 /* ────────────────────────────────────────────────────────────────────
  * The menu
  * ──────────────────────────────────────────────────────────────────── */
@@ -123,25 +178,22 @@ const ConnectorsMenu: Component = () => {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal('');
 
-  // Family A — the Rust-owned UADP catalog.
-  const [catalog, setCatalog] = createSignal<ConnectorCatalog | null>(null);
-  const [catalogError, setCatalogError] = createSignal<string | null>(null);
-
-  // Family B — the Rust-owned embed provider table.
-  const [providers, setProviders] = createSignal<readonly EmbedProvider[]>([]);
+  // Rust's embed provider table. `null` is "has not answered", which is a
+  // different fact from "answered with nothing" and is what `resolvePlayback`
+  // refuses to turn into a claim either way.
+  const [providers, setProviders] = createSignal<readonly EmbedProvider[] | null>(null);
   const [providerError, setProviderError] = createSignal<string | null>(null);
 
-  // Family C — key *presence* only. A map with no entry for a provider means
-  // "not checked yet", which `byokRows` renders as `unknown` rather than
-  // "needs your key".
-  const [byokKeys, setByokKeys] = createSignal<ReadonlyMap<ByokProvider, boolean>>(new Map());
+  // The per-domain session signal. `null` until it has been asked for; after
+  // that it is always a report, and an unavailable one carries its reason.
+  const [sessions, setSessions] = createSignal<SiteSessionReport | null>(null);
 
   // The Mini TV row awaiting a pasted link, and what was typed into it.
   const [linkFor, setLinkFor] = createSignal<string | null>(null);
   const [linkValue, setLinkValue] = createSignal('');
   const [linkError, setLinkError] = createSignal<string | null>(null);
 
-  // Family D — the "open something new" field.
+  // The "open something new" field.
   const [siteValue, setSiteValue] = createSignal('');
 
   let searchRef: HTMLInputElement | undefined;
@@ -150,62 +202,51 @@ const ConnectorsMenu: Component = () => {
 
   /* ── Loading ──────────────────────────────────────────────────── */
 
-  function loadCatalog(): void {
-    setCatalogError(null);
-    connectorCatalog()
-      .then((next) => setCatalog(next))
-      .catch((error: unknown) => {
-        setCatalog(null);
-        // The sentence the catalog module built, verbatim. It names the command
-        // and the field, which is the whole point of it.
-        setCatalogError(error instanceof Error ? error.message : String(error));
-      });
-  }
-
   function loadProviders(): void {
     setProviderError(null);
     embedProviders()
       .then((next) => setProviders(next))
       .catch((error: unknown) => {
-        setProviders([]);
+        // Left at `null`, not set to `[]`. An empty array would say "the
+        // registry carries no providers", which would downgrade YouTube and
+        // Twitch to browser-only rows on the strength of a failed fetch.
+        setProviders(null);
         setProviderError(error instanceof Error ? error.message : String(error));
       });
   }
 
-  function loadByokKeys(): void {
-    // One `invoke` per provider, which is what the settings panel already does.
-    // Each resolves into the map on its own so a single slow or failing check
-    // does not hold the other nine at "unknown".
-    for (const provider of BYOK_PROVIDERS) {
-      byokLlmHasKey(provider.id)
-        .then((has) =>
-          setByokKeys((prev) => {
-            const next = new Map(prev);
-            next.set(provider.id, has);
-            return next;
-          }),
-        )
-        .catch(() => {
-          // A failed check is not a "no". Leaving the entry absent keeps the
-          // row at `unknown`, which is the honest reading of a keychain that
-          // would not answer — a locked login keyring, a Linux session with no
-          // secret service. Telling the user to add a key they may already have
-          // added would be worse than saying nothing.
+  /**
+   * Ask Rust which domains hold data, and where it can tell, whether there is
+   * a session.
+   *
+   * Never rejects: `siteSessions` resolves into `{ available: false, reason }`
+   * for a command that is missing, failing or answering with a shape that
+   * disagrees. A build without the Rust side is not a failure the user can fix,
+   * and every row falls back to "Astral cannot report sign-in state", which the
+   * row says in words rather than guessing one of the other four verdicts.
+   */
+  function loadSessions(): void {
+    siteSessions()
+      .then((report) => setSessions(report))
+      .catch((error: unknown) => {
+        setSessions({
+          available: false,
+          reason: error instanceof Error ? error.message : String(error),
         });
-    }
+      });
   }
 
   function reload(): void {
-    // The catalog is discovery's live result and can change between opens, so
-    // it is re-fetched. The provider table is a compile-time registry in Rust
-    // and is only reset when it previously *failed* — a retry of a bad merge.
-    resetConnectorCatalog();
-    loadCatalog();
-    if (providerError() || providers().length === 0) {
+    // The provider table is a compile-time registry in Rust and is only
+    // re-fetched when it previously *failed* — a retry of a bad merge.
+    if (providerError() || providers() === null) {
       resetEmbedProviders();
       loadProviders();
     }
-    loadByokKeys();
+    // Sessions are the opposite: they change while the app runs, and being
+    // right about them now is the entire reason the row exists.
+    resetSiteSessions();
+    loadSessions();
   }
 
   /**
@@ -274,73 +315,48 @@ const ConnectorsMenu: Component = () => {
 
   /* ── Rows ─────────────────────────────────────────────────────── */
 
-  const serviceOf = (key: string): ConnectorService | undefined =>
-    catalog()?.services.find((s) => `uadp:${s.id}` === key);
+  const streamingOf = (key: string): StreamingService | undefined =>
+    STREAMING_SERVICES.find((s) => `streaming:${s.id}` === key);
 
-  const allRows = (): ConnectorRow[] => {
-    const c = catalog();
-    return [
-      ...(c ? uadpRows(c) : []),
-      ...minitvRows(providers()),
-      ...byokRows(byokKeys()),
-      ...browserRows(visitedSites()),
-    ];
-  };
+  /**
+   * "More sources" is the registry minus what streaming already claimed.
+   *
+   * Subtraction rather than a second hand-written list, so a provider Rust adds
+   * tomorrow shows up here on its own instead of silently belonging to neither
+   * section.
+   */
+  const moreProviders = (): EmbedProvider[] => unclaimedProviders(providers() ?? []);
+
+  const allRows = (): ConnectorRow[] => [
+    ...streamingRows(STREAMING_SERVICES, providers(), sessions()),
+    ...minitvRows(moreProviders()),
+    ...browserRows(visitedSites()),
+  ];
 
   const rowsFor = (family: ConnectorFamily): ConnectorRow[] =>
     filterRows(allRows().filter((r) => r.family === family), query());
 
-  /**
-   * The sentence about the catalog as a whole, or `null` when there are rows.
-   *
-   * The `kind` switch is what makes the three states produce three different
-   * strings; `catalogVerdict` already decided which, and this only translates.
-   */
-  const catalogNotice = (): string | null => {
-    const c = catalog();
-    if (!c) return null;
-    const verdict = catalogVerdict(c);
-    switch (verdict.kind) {
-      case 'ok':
-        return null;
-      case 'unknown':
-        return t(verdict.messageKey, verdict.params);
-      default:
-        return t(verdict.messageKey);
-    }
-  };
-
   /* ── Actions ──────────────────────────────────────────────────── */
 
-  /**
-   * Family A. Astral has no "fetch this service" for the client to call — see
-   * `lib/service-navigation.ts`, which establishes that activating a UADP
-   * destination puts a question to the agent in the user's own words through
-   * `astral:submit-query`. This is the same path, naming the service.
-   */
-  function askForService(row: ConnectorRow): void {
-    window.dispatchEvent(
-      new CustomEvent('astral:submit-query', {
-        detail: { text: t('connectors.uadp.intent', { service: row.name }) },
-      }),
-    );
+  /** A browser panel, which is the honest route for six of the eight. */
+  function openSite(url: string): void {
+    if (!url.trim()) return;
+    dataStore.spawnBrowserPanel(url.trim());
     hide();
   }
 
-  function openPublisherSite(row: ConnectorRow): void {
-    const service = serviceOf(row.key);
-    if (!service || !/^https?:\/\//i.test(service.baseUrl)) return;
-    dataStore.spawnBrowserPanel(service.baseUrl);
-    hide();
+  function openStreamingSite(row: ConnectorRow): void {
+    const service = streamingOf(row.key);
+    if (service) openSite(service.url);
   }
 
-  /** Family B. The link is parsed by the parser that already exists. */
+  /** The link is parsed by the parser that already exists. */
   function playPastedLink(row: ConnectorRow): void {
     const url = linkValue().trim();
     if (!url) return;
     if (!isPlayableLink(url)) {
       // Named rather than silently opened in a browser panel: the user pressed
-      // a Mini TV row, and a surprise browser window is not what they asked
+      // a Mini TV action, and a surprise browser window is not what they asked
       // for. `playableChannel` owns every URL shape Astral recognises, so this
       // sentence is the registry's answer, not a guess made here.
       setLinkError(t('connectors.minitv.unrecognised', { provider: row.name }));
@@ -351,47 +367,79 @@ const ConnectorsMenu: Component = () => {
     hide();
   }
 
-  /** Family C. The existing BYOK panel, opened on this provider. */
-  function openByokFor(row: ConnectorRow): void {
-    const id = row.key.slice('byok:'.length) as ByokProvider;
-    focusByokProvider(id);
-    openSettingsTab(OPEN_SETTINGS_EVENT, 'keys');
-    hide();
-  }
-
-  /** Family D. A browser panel, which is the whole family. */
-  function openSite(url: string): void {
-    if (!url.trim()) return;
-    dataStore.spawnBrowserPanel(url.trim());
-    hide();
+  /** Open the link field for a row that needs one. */
+  function askForLink(row: ConnectorRow): void {
+    setLinkError(null);
+    setLinkValue('');
+    setLinkFor(linkFor() === row.key ? null : row.key);
   }
 
   function activate(row: ConnectorRow): void {
     switch (row.family) {
-      case 'uadp':
-        askForService(row);
+      case 'streaming': {
+        // `needs-link` is the Mini TV branch: the row has no video in it, so
+        // pressing it opens the field that will. Everything else opens the site.
+        if (row.readiness === 'needs-link') askForLink(row);
+        else openStreamingSite(row);
         return;
+      }
       case 'minitv':
-        // Does not act: it opens the field that will. A provider row has no
-        // video in it, and `needs-link` is that fact.
-        setLinkError(null);
-        setLinkValue('');
-        setLinkFor(linkFor() === row.key ? null : row.key);
-        return;
-      case 'byok':
-        openByokFor(row);
+        askForLink(row);
         return;
       case 'browser': {
         const site = visitedSites().find((s) => `browser:${s.host}` === row.key);
         if (site) openSite(site.url);
         return;
       }
+      case 'uadp':
+        // Not drawn by this menu any more — see Settings → Services.
+        return;
     }
+  }
+
+  function activateSecondary(row: ConnectorRow): void {
+    if (row.family === 'streaming') openStreamingSite(row);
   }
 
   /* ── Pieces ───────────────────────────────────────────────────── */
 
-  const Row: Component<{ row: ConnectorRow }> = (p) => (
+  /**
+   * The brand mark, from the one resolver this app has.
+   *
+   * No artwork for any streaming brand is in `provider-logos.tsx` today, so
+   * every one of these draws the stable coloured initial `providerMark` falls
+   * back to. That is deliberate: a second logo table, or a favicon fetched from
+   * the brand's own server on every paint, would both be new mechanisms where
+   * one already exists.
+   */
+  const Mark: Component<{ seed: string }> = (p) => {
+    const mark = () => providerMark(p.seed);
+    return (
+      <span
+        aria-hidden="true"
+        style={{
+          display: 'inline-flex',
+          'align-items': 'center',
+          'justify-content': 'center',
+          width: '22px',
+          height: '22px',
+          'border-radius': '6px',
+          background: mark().color,
+          color: '#fff',
+          'font-size': '11px',
+          'font-weight': '700',
+          'line-height': '1',
+          'flex-shrink': '0',
+        }}
+      >
+        <Show when={mark().logo} fallback={mark().badge.letter}>
+          {(logo) => <Dynamic component={logo().Icon} size={13} />}
+        </Show>
+      </span>
+    );
+  };
+
+  const Row: Component<{ row: ConnectorRow; seed?: string }> = (p) => (
     <div
       style={{
         display: 'flex',
@@ -404,6 +452,7 @@ const ConnectorsMenu: Component = () => {
       }}
     >
       <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
+        <Show when={p.seed}>{(seed) => <Mark seed={seed()} />}</Show>
         <span
           title={t(readinessKey(p.row.readiness))}
           style={{
@@ -431,31 +480,22 @@ const ConnectorsMenu: Component = () => {
             {t(p.row.subtitleKey, p.row.subtitleParams)}
           </div>
           {/*
-            Who signs this, when the manifest said. A third line rather than
-            part of the title: one of the fifteen UADP services publishes a
-            `provider` block, so a title built on it would read "unidentified
-            source" fourteen times (§17.8). The row is titled by `name`, which
-            every service has, and this adds to it.
-
-            Both halves are shown — the declared name and the domain it claims —
-            because the name alone is unverifiable and the pairing is the only
-            thing a reader can eyeball. `providerIdentity` has already refused
-            anything less than both.
+            How it plays. The first fact a streaming row states, because it is
+            the difference the user feels: a Mini TV window Astral frames, or
+            the service's own site with their own login. Leaving these
+            indistinguishable is the row claiming an integration Astral has not
+            built.
           */}
-          <Show when={p.row.publisher}>
+          <Show when={p.row.playKey}>
             <div
               style={{
                 'font-size': 'var(--font-caption)',
-                color: 'var(--text-ghost, var(--text-muted))',
-                overflow: 'hidden',
-                'text-overflow': 'ellipsis',
-                'white-space': 'nowrap',
+                color: 'var(--text-secondary, var(--text-muted))',
+                'line-height': '1.5',
+                'margin-top': '2px',
               }}
             >
-              {t('connectors.published_by', {
-                publisher: p.row.publisher!.name,
-                domain: p.row.publisher!.domain,
-              })}
+              {t(p.row.playKey!, p.row.playParams)}
             </div>
           </Show>
         </div>
@@ -519,7 +559,36 @@ const ConnectorsMenu: Component = () => {
         </Show>
       </div>
 
-      {/* Why there is no button, when there is none. */}
+      {/*
+        Whether there is a session. Five possible sentences, never two: the one
+        that earns the extra three is "you have been here and Astral cannot tell
+        whether you are signed in", which is neither signed in nor signed out
+        and is painted amber so it can never be mistaken for either.
+      */}
+      <Show when={p.row.sessionKey && p.row.sessionTone}>
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+          <span
+            style={{
+              width: '5px',
+              height: '5px',
+              'border-radius': '50%',
+              background: sessionColor(p.row.sessionTone!),
+              'flex-shrink': '0',
+            }}
+          />
+          <span
+            style={{
+              'font-size': 'var(--font-caption)',
+              color: sessionColor(p.row.sessionTone!),
+              'line-height': '1.5',
+            }}
+          >
+            {t(p.row.sessionKey!)}
+          </span>
+        </div>
+      </Show>
+
+      {/* The caveat this row has to state, when it has one. */}
       <Show when={p.row.blockedKey}>
         <div
           style={{
@@ -532,10 +601,10 @@ const ConnectorsMenu: Component = () => {
         </div>
       </Show>
 
-      {/* The one honest secondary: open the publisher's own site. */}
+      {/* The second honest way in — the full site, in a browser panel. */}
       <Show when={p.row.secondaryKey}>
         <button
-          onClick={() => openPublisherSite(p.row)}
+          onClick={() => activateSecondary(p.row)}
           style={{
             'align-self': 'flex-start',
             padding: '3px 8px',
@@ -678,6 +747,10 @@ const ConnectorsMenu: Component = () => {
     </div>
   );
 
+  /** The seed `providerMark` resolves a streaming row's mark from. */
+  const seedFor = (row: ConnectorRow): string | undefined =>
+    row.family === 'streaming' ? row.key.slice('streaming:'.length) : undefined;
+
   /* ── Render ───────────────────────────────────────────────────── */
 
   return (
@@ -700,6 +773,7 @@ const ConnectorsMenu: Component = () => {
           transition: 'all 200ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
+        {/* A screen with a play mark on it: what this menu is now about. */}
         <svg
           width="11"
           height="11"
@@ -711,8 +785,9 @@ const ConnectorsMenu: Component = () => {
           stroke-linejoin="round"
           style={{ 'flex-shrink': '0' }}
         >
-          <path d="M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0z" />
-          <path d="M12 17v5" />
+          <rect x="2" y="4" width="20" height="14" rx="2" />
+          <path d="M8 21h8" />
+          <path d="M10 8.5v5l4-2.5z" />
         </svg>
         <div
           style={{
@@ -853,33 +928,21 @@ const ConnectorsMenu: Component = () => {
               gap: '10px',
             }}
           >
-            {/* ── A. UADP ─────────────────────────────────────── */}
+            {/* ── A. Streaming ────────────────────────────────── */}
             <SectionHeader
-              titleKey="connectors.uadp.title"
-              bodyKey="connectors.uadp.body"
-              count={rowsFor('uadp').length}
+              titleKey="connectors.streaming.title"
+              bodyKey="connectors.streaming.body"
+              count={rowsFor('streaming').length}
             />
-            <Show when={catalogError()}>
-              <TableFailure message={catalogError()!} onRetry={reload} />
+            {/*
+              Said once, at the top of the family, rather than on each of eight
+              rows: Astral can only report a session where it can read one, and
+              a build with no `site_sessions` command has no signal at all. The
+              rows still say `no-information` individually; this names why.
+            */}
+            <Show when={sessions() && !sessions()!.available}>
+              <Note text={t('connectors.session.unavailable_note')} />
             </Show>
-            <Show when={catalog() && catalogIsLegacy(catalog()!)}>
-              <Note text={t('connectors.uadp.legacy_notice')} />
-            </Show>
-            {/* The three-way verdict. `empty`, `unreachable` and `unknown` are
-                different facts and get different sentences — see
-                `catalogVerdict`, and `mind.rs:817-830` for what it cost when
-                two of them shared one. */}
-            <Show when={catalogNotice()}>
-              {(notice) => <Note text={notice()} />}
-            </Show>
-            <For each={rowsFor('uadp')}>{(row) => <Row row={row} />}</For>
-
-            {/* ── B. Mini TV ──────────────────────────────────── */}
-            <SectionHeader
-              titleKey="connectors.minitv.title"
-              bodyKey="connectors.minitv.body"
-              count={rowsFor('minitv').length}
-            />
             <Show when={providerError()}>
               <TableFailure
                 message={providerError()!}
@@ -889,17 +952,19 @@ const ConnectorsMenu: Component = () => {
                 }}
               />
             </Show>
+            <For each={rowsFor('streaming')}>
+              {(row) => <Row row={row} seed={seedFor(row)} />}
+            </For>
+
+            {/* ── B. More sources ─────────────────────────────── */}
+            <SectionHeader
+              titleKey="connectors.minitv.title"
+              bodyKey="connectors.minitv.body"
+              count={rowsFor('minitv').length}
+            />
             <For each={rowsFor('minitv')}>{(row) => <Row row={row} />}</For>
 
-            {/* ── C. BYOK ─────────────────────────────────────── */}
-            <SectionHeader
-              titleKey="connectors.byok.title"
-              bodyKey="connectors.byok.body"
-              count={rowsFor('byok').length}
-            />
-            <For each={rowsFor('byok')}>{(row) => <Row row={row} />}</For>
-
-            {/* ── D. By browser ───────────────────────────────── */}
+            {/* ── C. Your sites ───────────────────────────────── */}
             <SectionHeader
               titleKey="connectors.browser.title"
               bodyKey="connectors.browser.body"
@@ -977,6 +1042,54 @@ const ConnectorsMenu: Component = () => {
                 )}
               </For>
             </Show>
+
+            {/*
+              Where the UADP services went, and a way to get there. Said in the
+              menu they used to live in, because a feature that moves without a
+              forwarding address is a feature the user concludes was deleted —
+              and a forwarding address that cannot be pressed is the same thing
+              one step slower.
+            */}
+            <div
+              style={{
+                padding: '9px 11px',
+                'border-radius': '9px',
+                border: '1px solid var(--border-subtle)',
+                background: 'var(--surface-1)',
+                display: 'flex',
+                'flex-direction': 'column',
+                gap: '6px',
+              }}
+            >
+              <div
+                style={{
+                  'font-size': 'var(--font-caption)',
+                  color: 'var(--text-muted)',
+                  'line-height': '1.6',
+                }}
+              >
+                {t('connectors.uadp.moved')}
+              </div>
+              <button
+                onClick={() => {
+                  openSettingsTab(OPEN_SETTINGS_EVENT, 'services');
+                  hide();
+                }}
+                style={{
+                  'align-self': 'flex-start',
+                  padding: '3px 8px',
+                  'border-radius': '6px',
+                  border: '1px solid var(--border-subtle)',
+                  background: 'transparent',
+                  color: 'var(--text-secondary, var(--text-muted))',
+                  'font-size': 'var(--font-caption)',
+                  'font-family': 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                {t('connectors.uadp.moved_action')}
+              </button>
+            </div>
           </div>
         </div>
       </Show>
