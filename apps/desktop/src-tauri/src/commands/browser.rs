@@ -5,15 +5,34 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::{
+    webview::{NewWindowFeatures, NewWindowResponse},
     AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, WebviewBuilder,
     WebviewUrl, Window,
 };
 
-// Present an honest Safari UA: the engine IS WebKit, and claiming Chrome while
-// running WebKit is a classic bot-detection signal (UA vs. engine fingerprint
-// mismatch) that triggers Google's "verify you're not a robot" interstitials.
-const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-     AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+/// WebKit's own user-agent prefix on macOS, verbatim and frozen.
+///
+/// Measured on 2026-10-14, macOS 27.0.1, by building a bare `WKWebView` with an
+/// unmodified `WKWebViewConfiguration` and reading `navigator.userAgent`:
+///
+/// ```text
+/// Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)
+/// ```
+///
+/// `10_15_7` and `605.1.15` are not this machine's versions — Apple froze both
+/// years ago so the string stops being a fingerprinting surface, and they have
+/// not moved across macOS 11 → 27. That measurement is the whole basis of the
+/// decision recorded on [`browser_ua`].
+const WEBKIT_UA_PREFIX: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+
+/// The `Version/` token used when the host's own Safari cannot be read.
+///
+/// Was the hard-coded value of the whole UA before this file learned to read the
+/// host; kept as the fallback so a Mac without `/Applications/Safari.app`, and
+/// every non-macOS build, still sends a well-formed Safari string.
+const FALLBACK_SAFARI_VERSION: &str = "17.6";
+
 const MAIN_WINDOW: &str = "main";
 const TAB_PREFIX: &str = "astral-tab-";
 const HIDDEN_X: f64 = -100_000.0;
@@ -28,6 +47,289 @@ fn registry() -> &'static Mutex<std::collections::HashMap<String, String>> {
 
 fn label_for(tab_id: &str) -> String {
     format!("{TAB_PREFIX}{tab_id}")
+}
+
+// ── User agent ────────────────────────────────────────────────────────────────
+
+/// The UA every browser panel sends — and the reasoning that settled *replace*
+/// versus *append*, because it was an open question and the answer is measured
+/// rather than argued.
+///
+/// ## The question
+///
+/// `crunchyEveryWhere` (`WebModel.swift:20`), the Swift app that plays
+/// Crunchyroll today, **appends**: it sets
+/// `configuration.applicationNameForUserAgent = "Version/17.5 Safari/605.1.15"`,
+/// which leaves WebKit's genuine prefix in place and glues the Safari tokens on
+/// the end. This file **replaces**: `wry`'s `user_agent` attribute becomes
+/// `WKWebView.customUserAgent`, which substitutes the entire string. The worry
+/// was that appending keeps something real that replacing throws away, and that
+/// a service sniffing for Safari could tell.
+///
+/// ## The measurement
+///
+/// Both strings were produced on this machine (macOS 27.0.1) from two
+/// `WKWebView`s, one plain and one with `applicationNameForUserAgent` set, and
+/// `navigator.userAgent` read out of each:
+///
+/// ```text
+/// plain:    Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)
+/// appended: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15
+/// ```
+///
+/// The prefix WebKit "genuinely" supplies is byte-for-byte
+/// [`WEBKIT_UA_PREFIX`] — the same frozen literal this file already carried. So
+/// an appended UA and a replaced UA are **identical strings**, and no service
+/// reading the `User-Agent` header or `navigator.userAgent` can distinguish
+/// them. Appending buys nothing observable, and would cost a supported knob:
+/// Tauri and `wry` expose `user_agent` and not `applicationNameForUserAgent`, so
+/// appending would mean reading the default UA back out of a live webview
+/// asynchronously and re-setting it — after the first request has already gone
+/// out with the wrong string.
+///
+/// **Decision: keep replacing.** The mechanism was never the problem.
+///
+/// ## What *was* the problem
+///
+/// The `Version/` token. It said `17.6` on a machine whose Safari is `27.0.1`,
+/// and that gap is the one part of this string a site can catch: the UA claims a
+/// ten-major-versions-old engine while the engine underneath answers feature
+/// detection like the current one. Understating is the worse direction too — it
+/// is both a bot-detection signal and a reason for a streaming service to serve
+/// a degraded player.
+///
+/// So the token now tracks the host: Safari's own `CFBundleShortVersionString`,
+/// read once from its (XML) `Info.plist`, with [`FALLBACK_SAFARI_VERSION`] when
+/// that cannot be read. No new dependency, no private API, and nothing to
+/// re-pin when Safari 28 ships.
+///
+/// ## What this is not
+///
+/// On Windows the engine is WebView2/Chromium and on Linux it is WebKitGTK, and
+/// this same Safari string is sent on both. That predates this change and is
+/// left alone — but on Windows it is exactly the UA-vs-engine mismatch the
+/// original comment here warned about, and it is worth fixing on the day Astral
+/// ships a Windows build that has to sign in anywhere.
+fn browser_ua() -> &'static str {
+    use std::sync::OnceLock;
+    static UA: OnceLock<String> = OnceLock::new();
+    UA.get_or_init(|| {
+        let version = host_safari_version().unwrap_or_else(|| FALLBACK_SAFARI_VERSION.to_owned());
+        format!("{WEBKIT_UA_PREFIX} Version/{version} Safari/605.1.15")
+    })
+}
+
+/// The host's installed Safari version, or `None` when it cannot be established.
+#[cfg(target_os = "macos")]
+fn host_safari_version() -> Option<String> {
+    const INFO_PLIST: &str = "/Applications/Safari.app/Contents/Info.plist";
+    let raw = std::fs::read_to_string(INFO_PLIST).ok()?;
+    let version = plist_short_version(&raw)?;
+    tracing::debug!("browser UA tracks host Safari {version}");
+    Some(version)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn host_safari_version() -> Option<String> {
+    None
+}
+
+/// Pull `CFBundleShortVersionString` out of an **XML** `Info.plist`.
+///
+/// Safari's is XML (checked: `file(1)` reports "XML 1.0 document text"), which
+/// is why this is twenty lines of string scanning instead of a plist crate. A
+/// binary plist simply yields `None` and the fallback version is used — the
+/// failure mode is a slightly stale UA, not a broken browser, so it is not worth
+/// a dependency.
+///
+/// The result is validated before it is allowed anywhere near a header: digits
+/// and dots only, short, starting with a digit. A `Version/` token spliced from
+/// an unvalidated file read is a header-injection shape, and the file being
+/// Apple's own is not a reason to skip the check.
+fn plist_short_version(xml: &str) -> Option<String> {
+    let after_key = xml.split_once("<key>CFBundleShortVersionString</key>")?.1;
+    let after_open = after_key.split_once("<string>")?.1;
+    let value = after_open.split_once("</string>")?.0.trim();
+
+    let plausible = !value.is_empty()
+        && value.len() <= 16
+        && value.starts_with(|c: char| c.is_ascii_digit())
+        && value.chars().all(|c| c.is_ascii_digit() || c == '.');
+    plausible.then(|| value.to_owned())
+}
+
+// ── Popups ────────────────────────────────────────────────────────────────────
+
+/// What to do when a page in a browser panel calls `window.open()`.
+///
+/// ## Why anything at all
+///
+/// `wry`'s `WKUIDelegate` implements
+/// `webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:`,
+/// and with no new-window handler registered the whole method is one
+/// `else { None }` (`wry-0.57.0/src/wkwebview/class/wry_web_view_ui_delegate.rs:218`).
+/// Returning nil from that delegate method is how a WKWebView says "no window" —
+/// the popup does not open, nothing is logged, and nothing on the page says why.
+///
+/// That is the entire reason "Sign in with Google" and "Sign in with Apple" die
+/// in Astral's panels while working in Safari, and it is the one of the three
+/// knobs in `crunchyEveryWhere`'s recipe that Astral genuinely lacked (see
+/// [`verify_media_knobs`] for what the measurements said about the other two).
+///
+/// ## Why `Allow` and not the Swift app's answer
+///
+/// `WebModel.swift:85` handles this by loading the popup's URL in the *main*
+/// webview and returning nil. That works for a redirect-based OAuth flow and
+/// breaks a `postMessage`-based one: navigating the opener away destroys the
+/// opener/`window.opener` relationship the popup needs to hand its result back,
+/// and it also throws away whatever the user was looking at.
+///
+/// `NewWindowResponse::Allow` is strictly better and costs less code. `wry`
+/// builds a real `NSWindow` with a `WKWebView` constructed from **the
+/// configuration WebKit handed the delegate**, which is what preserves
+/// `window.opener`, the opener's session and the named-window relationship. Both
+/// styles of SSO then work.
+///
+/// ## What is deliberately not done
+///
+/// `javaScriptCanOpenWindowsAutomatically` is left at the platform default,
+/// which [`verify_media_knobs`] measures as **already `true`** on macOS — so a
+/// script can open a window with no user gesture, and allowing new windows does
+/// mean an ad-heavy page can open one. Setting it `false` would require a
+/// gesture and block pop-unders, and would also break any SSO button that opens
+/// its window after an `await` (the gesture has expired by then). Signing in is
+/// the feature; a visible, closable popup window is the lesser failure. The
+/// one-line change is `preferences.setJavaScriptCanOpenWindowsAutomatically(false)`
+/// in [`verify_media_knobs`] if that trade ever flips.
+///
+/// Non-`http(s)` schemes are refused outright: a `window.open()` of
+/// `javascript:`, `file:` or a custom scheme has no legitimate SSO use and would
+/// be opening a chrome-less window on a URL the user never saw.
+fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -> bool {
+    let allowed = matches!(url.scheme(), "http" | "https");
+    if allowed {
+        tracing::info!("browser: opening popup window for {}", url.host_str().unwrap_or("?"));
+    } else {
+        tracing::warn!("browser: refused popup with scheme {}", url.scheme());
+    }
+    allowed
+}
+
+// ── The macOS media knobs ─────────────────────────────────────────────────────
+
+/// Check — and where possible repair — the three `WKWebViewConfiguration`
+/// settings a commercial streaming player needs, on a webview that already
+/// exists.
+///
+/// ## Why this is a check and not a setter
+///
+/// All three were measured on macOS 27.0.1 before a line of this was written,
+/// and two of them were already correct for reasons that have nothing to do with
+/// Astral:
+///
+/// | knob | macOS default | what `wry` does | what was needed here |
+/// |---|---|---|---|
+/// | `mediaTypesRequiringUserActionForPlayback` | already `[]` (raw 0) | sets `[]` again, because `WebViewAttributes::autoplay` defaults `true` (`wry-0.57.0/src/lib.rs:881`) and Tauri never overrides it | nothing |
+/// | `preferences.isElementFullscreenEnabled` | `false` | sets `true` unconditionally on macOS 12.3+ (`wry-0.57.0/src/wkwebview/mod.rs:382`) | nothing |
+/// | `preferences.javaScriptCanOpenWindowsAutomatically` | already `true` | nothing | nothing |
+///
+/// So `crunchyEveryWhere`'s first and third configuration lines are no-ops on
+/// macOS, its second is real but `wry` already does it, and the only thing
+/// Astral was actually missing was the `uiDelegate` half of the third — which is
+/// [`decide_new_window`], not this function.
+///
+/// What this function is for is the *next* version of that table. Every row of
+/// it is a default owned by Apple or an unconditional line owned by `wry`, and
+/// both can change under a routine upgrade. A silently-flipped default here
+/// means a player that loads and refuses to start, or a fullscreen button that
+/// does nothing — symptoms with no obvious cause, on a machine that is not the
+/// developer's. So the state is read back from the live webview and said out
+/// loud once per tab, and the two knobs that *can* be repaired after creation
+/// are repaired.
+///
+/// ## Why only two of three can be repaired
+///
+/// Measured, because the usual answer ("`WKWebView.configuration` is
+/// `@NSCopying`, so post-creation writes are lost") turns out to be only half
+/// right. Two reads of `configuration` return two different objects, but they
+/// share one `WKPreferences`: writing `isElementFullscreenEnabled` or
+/// `javaScriptCanOpenWindowsAutomatically` through a read-back configuration
+/// *is* visible on the next read and does take effect. Writing
+/// `mediaTypesRequiringUserActionForPlayback`, which lives on the configuration
+/// itself rather than on `preferences`, is silently discarded. Hence a repair
+/// for two and a loud complaint for the third.
+#[cfg(target_os = "macos")]
+fn verify_media_knobs(webview: &tauri::webview::PlatformWebview, label: &str) {
+    use objc2_web_kit::WKWebView;
+
+    let ptr = webview.inner();
+    if ptr.is_null() {
+        tracing::warn!("browser {label}: no WKWebView to inspect");
+        return;
+    }
+
+    // SAFETY: `PlatformWebview::inner()` is the `WKWebView` backing this tab,
+    // non-null (checked) and owned by `wry` for as long as the webview exists.
+    // This closure runs synchronously on the main thread — Tauri invokes
+    // `with_webview` callbacks there — and every accessor below is a
+    // main-thread-only WebKit property. No pointer is retained past this block.
+    unsafe {
+        let webview: &WKWebView = &*ptr.cast::<WKWebView>();
+        let config = webview.configuration();
+        let preferences = config.preferences();
+
+        let media_types = config.mediaTypesRequiringUserActionForPlayback().0;
+        if media_types != 0 {
+            // Not repairable from here: this property lives on the
+            // configuration, and a configuration read back from a webview is a
+            // copy for everything that is not `preferences`.
+            tracing::error!(
+                "browser {label}: mediaTypesRequiringUserActionForPlayback is {media_types}, \
+                 not 0 — a streaming player will load and refuse to start, and this cannot be \
+                 fixed after creation. Something stopped wry's `autoplay` attribute from \
+                 defaulting to true (wry src/lib.rs:881, src/wkwebview/mod.rs:363)."
+            );
+        }
+
+        if !preferences.isElementFullscreenEnabled() {
+            tracing::warn!(
+                "browser {label}: element fullscreen was disabled — enabling it. wry sets this \
+                 at creation (src/wkwebview/mod.rs:382); if this line ever fires, that stopped."
+            );
+            preferences.setElementFullscreenEnabled(true);
+        }
+
+        let popups_need_no_gesture = preferences.javaScriptCanOpenWindowsAutomatically();
+
+        // The data store, while we are here. `commands/web_session.rs` reads
+        // the *default* store to answer "is the user signed in", and that is
+        // only the right store while browser panels keep using it. wry picks
+        // another one for `incognito` or a `data_store_identifier`; this crate
+        // sets neither, and this line is what would say so if that changed.
+        let store_is_default = {
+            use objc2::MainThreadMarker;
+            MainThreadMarker::new().is_some_and(|mtm| {
+                let default = objc2_web_kit::WKWebsiteDataStore::defaultDataStore(mtm);
+                std::ptr::eq(
+                    objc2::rc::Retained::as_ptr(&config.websiteDataStore()),
+                    objc2::rc::Retained::as_ptr(&default),
+                )
+            })
+        };
+        if !store_is_default {
+            tracing::error!(
+                "browser {label}: this panel is NOT on WKWebsiteDataStore.default() — sessions \
+                 will not persist the way they were measured to, and browser_session_probe is \
+                 reading a store this tab does not use."
+            );
+        }
+
+        tracing::info!(
+            "browser {label}: mediaTypesRequiringUserAction={media_types} elementFullscreen={} \
+             popupsWithoutGesture={popups_need_no_gesture} defaultDataStore={store_is_default}",
+            preferences.isElementFullscreenEnabled(),
+        );
+    }
 }
 
 fn normalize_url(input: &str) -> Result<url::Url, String> {
@@ -102,9 +404,20 @@ pub async fn browser_tab_open(
     let tab_id_for_handler = tab_id.clone();
     let app_for_handler = app.clone();
 
+    let label_for_knobs = label.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
-        .user_agent(BROWSER_UA)
+        .user_agent(browser_ua())
         .auto_resize()
+        // Without this, "Sign in with Google"/"Sign in with Apple" open nothing
+        // at all. See `decide_new_window` for why `Allow` and not the reference
+        // app's load-in-place.
+        .on_new_window(move |url, features| {
+            if decide_new_window(&url, &features) {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
         .on_page_load(move |_webview, payload| {
             use tauri::webview::PageLoadEvent;
             if matches!(payload.event(), PageLoadEvent::Finished) {
@@ -123,13 +436,33 @@ pub async fn browser_tab_open(
             }
         });
 
-    main_window
+    let webview = main_window
         .add_child(
             builder,
             LogicalPosition::new(x, y),
             LogicalSize::new(w.max(1.0), h.max(1.0)),
         )
         .map_err(|e| format!("Failed to add child webview: {e}"))?;
+
+    // Read the playback knobs back off the live webview and say what they are.
+    // `with_webview` lives on the built `Webview`, not on the builder, so this
+    // necessarily runs after creation — which is also the only place the
+    // *effective* values can be observed rather than assumed.
+    //
+    // macOS only: `PlatformWebview`'s accessors differ per platform and there is
+    // no equivalent check for WebView2 or WebKitGTK today. A failure to dispatch
+    // is logged and swallowed — a diagnostic must never be the reason a tab
+    // fails to open.
+    #[cfg(target_os = "macos")]
+    if let Err(e) = webview.with_webview(move |platform| {
+        verify_media_knobs(&platform, &label_for_knobs);
+    }) {
+        tracing::warn!("browser: could not inspect the new webview's media knobs: {e}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&webview, label_for_knobs);
+    }
 
     registry()
         .lock()

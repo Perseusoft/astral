@@ -35,6 +35,11 @@ fn main() {
                 "browser_tab_navigate",
                 "browser_tab_close",
                 "browser_tab_toggle_devtools",
+                // `commands/web_session.rs`. Reads which domains hold
+                // website data and which cookie *names* exist — never a cookie
+                // value — so the streaming menu can say "signed in", "not
+                // signed in" or "cannot tell" without guessing.
+                "browser_session_probe",
                 "gateway_sign",
                 "secret_set",
                 "secret_delete",
