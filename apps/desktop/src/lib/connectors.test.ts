@@ -1,8 +1,22 @@
 /**
- * The judgements the Conectores menu makes, asserted as arithmetic.
+ * The judgements this menu makes, asserted as arithmetic.
  *
- * Two properties carry most of the weight here, and both are about honesty
+ * Three properties carry most of the weight, and all three are about honesty
  * rather than correctness in the usual sense.
+ *
+ * **A row must say how it plays.** Six of the eight streaming services are
+ * "Astral opens the site and you sign in there" and two are the Mini TV, which
+ * Astral frames itself. Both are real; they are not the same capability, and a
+ * row that leaves them indistinguishable is a row claiming an integration that
+ * does not exist. That was the user's whole complaint about the first version
+ * of this menu, so `playKey` is asserted present and asserted *distinct*, in
+ * both languages.
+ *
+ * **A session must not be claimed on the strength of stored data.** Visiting a
+ * site once without signing in leaves WebKit data records, so `hasData` proves
+ * presence and nothing more. `signedIn: null` therefore renders as its own
+ * sentence and never as either of its neighbours — see `site-sessions.test.ts`
+ * for the parsing half of the same rule.
  *
  * **`reached: false` and `services: []` must read differently.**
  * `connector-catalog.test.ts` proves the three states survive parsing; this
@@ -12,19 +26,16 @@
  * record of what it cost when they shared one representation: a cheerful chat
  * reply to a user whose network had eaten every manifest probe.
  *
- * **No row claims a readiness it has not checked.** A BYOK provider whose
- * keychain check has not resolved, and a UADP service from a payload that
- * carried no `needs_auth`, both come out `unknown` — never `ready`, never
- * `needs-key`. The first would be a green light nobody verified; the second
- * would tell the user to go and do something they may already have done.
+ * Underneath all three: **no row claims a readiness it has not checked.** A
+ * streaming row whose Mini TV slug cannot be confirmed because the video
+ * registry has not answered, and a UADP service from a payload that carried no
+ * `needs_auth`, both come out `unknown` — never `ready`.
  */
 
 import { describe, expect, it } from 'vitest';
 import en from '../i18n/en';
 import es from '../i18n/es';
 import type { EmbedProvider } from '../components/video/embed-providers';
-import { BYOK_PROVIDERS } from './byok-providers';
-import type { ByokProvider } from './commands';
 import {
   CATALOG_COMMAND,
   LEGACY_CATALOG_COMMAND,
@@ -34,15 +45,17 @@ import {
 import {
   authAffordance,
   browserRows,
-  byokRows,
   catalogIsLegacy,
   catalogVerdict,
   filterRows,
   hostOfBaseUrl,
   minitvRows,
   readinessKey,
+  streamingRows,
   uadpRows,
 } from './connectors';
+import { sessionKey, type SiteSession, type SiteSessionReport } from './site-sessions';
+import { STREAMING_SERVICES } from './streaming-services';
 import type { VisitedSite } from '../store/visited-sites';
 
 /* ── Builders ─────────────────────────────────────────────────────── */
@@ -85,6 +98,21 @@ function provider(fields: Partial<EmbedProvider> & { slug: string }): EmbedProvi
     ...fields,
   };
 }
+
+/**
+ * A stand-in for the registry Rust answers with, covering every slug the
+ * streaming table claims plus one it does not.
+ *
+ * Built here rather than imported, because these tests are about what
+ * `streamingRows` does with a registry — including a registry that has dropped
+ * a slug, which no real table would ever be.
+ */
+const TABLE: readonly EmbedProvider[] = [
+  provider({ slug: 'youtube', liveCapable: true, timeApi: 'youtube-iframe-api' }),
+  provider({ slug: 'twitch', liveCapable: true }),
+  provider({ slug: 'twitch_vod' }),
+  provider({ slug: 'vimeo', timeApi: 'vimeo-player-js' }),
+];
 
 function site(fields: Partial<VisitedSite> & { host: string }): VisitedSite {
   return {
@@ -472,41 +500,218 @@ describe('Mini TV rows are honest about needing a link', () => {
 });
 
 /* ────────────────────────────────────────────────────────────────────
- * C. BYOK rows
+ * C. Streaming rows — how it plays, and whether there is a session
  * ──────────────────────────────────────────────────────────────────── */
 
-describe('BYOK rows never claim an unchecked key', () => {
-  it('is unknown — not needs-key — before the keychain has answered', () => {
-    const rows = byokRows(new Map());
-    expect(rows).toHaveLength(BYOK_PROVIDERS.length);
+describe('a streaming row always says how it plays', () => {
+  /**
+   * The honesty constraint, in one assertion. Six of the eight are "Astral
+   * opens the site and you sign in there" — a real capability, and not the
+   * same thing as the Mini TV. A row that leaves them indistinguishable is a
+   * row claiming an integration Astral has not built, which is exactly what
+   * made the first version of this menu read as wrong.
+   */
+  it('has a play sentence on every row, in both languages', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    expect(rows).toHaveLength(STREAMING_SERVICES.length);
     for (const row of rows) {
-      expect(row.readiness).toBe('unknown');
-      expect(row.readiness).not.toBe('needs-key');
+      expect(row.playKey, `${row.key} does not say how it plays`).toBeTruthy();
+      assertTranslated(row.playKey!);
     }
   });
 
-  it('is ready with a key and needs-key without one', () => {
-    const map = new Map<ByokProvider, boolean>([
-      ['groq', true],
-      ['openai', false],
-    ]);
-    const rows = byokRows(map);
-    const groq = rows.find((r) => r.key === 'byok:groq')!;
-    const openai = rows.find((r) => r.key === 'byok:openai')!;
-    expect(groq.readiness).toBe('ready');
-    expect(groq.actionKey).toBe('connectors.byok.action_manage');
-    expect(openai.readiness).toBe('needs-key');
-    expect(openai.actionKey).toBe('connectors.byok.action_add');
+  it('separates "we frame it" from "we open the site" in the copy itself', () => {
+    const minitv = en['connectors.streaming.play.minitv_keeps_time'];
+    const browser = en['connectors.streaming.play.browser'];
+    expect(minitv).toMatch(/Mini TV/);
+    expect(minitv).not.toMatch(/full site/i);
+    expect(browser).toMatch(/full site/i);
+    expect(browser).toMatch(/own login/i);
+    expect(browser).not.toMatch(/Mini TV/);
+    // Same split in Spanish: the two sentences must not converge in one
+    // language while staying apart in the other.
+    expect(es['connectors.streaming.play.minitv_keeps_time']).toMatch(/Mini TV/);
+    expect(es['connectors.streaming.play.browser']).toMatch(/sitio completo/i);
+    expect(es['connectors.streaming.play.browser']).not.toMatch(/Mini TV/);
   });
 
-  it('shows every provider the shared table holds, in its order', () => {
-    expect(byokRows(new Map()).map((r) => r.key)).toEqual(
-      BYOK_PROVIDERS.map((p) => `byok:${p.id}`),
+  it('plays the browser six and frames the registry two', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    const framed = rows.filter((r) => r.readiness === 'needs-link');
+    const opened = rows.filter((r) => r.actionKey === 'connectors.streaming.action_open');
+    expect(framed.map((r) => r.key)).toEqual(['streaming:youtube', 'streaming:twitch']);
+    expect(opened).toHaveLength(6);
+  });
+
+  /**
+   * A Mini TV row is never `ready`: Rust's registry owns the id grammar and a
+   * provider with no video id has nothing to frame. It gets a link field, and
+   * a secondary that opens the full site — which is a real route to a channel
+   * page, a login or a subscription, none of which the Mini TV can show.
+   */
+  it('offers the link field and keeps the full site as a second way in', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    const youtube = rows.find((r) => r.key === 'streaming:youtube')!;
+    expect(youtube.readiness).toBe('needs-link');
+    expect(youtube.actionKey).toBe('connectors.streaming.action_minitv');
+    expect(youtube.secondaryKey).toBe('connectors.streaming.open_site');
+  });
+
+  it('carries the registry badges rather than a second opinion', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    const youtube = rows.find((r) => r.key === 'streaming:youtube')!;
+    const twitch = rows.find((r) => r.key === 'streaming:twitch')!;
+    // YouTube has a time API in `video.rs`; Twitch does not.
+    expect(youtube.badgeKeys).toContain('connectors.badge.live');
+    expect(youtube.badgeKeys).not.toContain('connectors.badge.no_time_api');
+    expect(youtube.playKey).toBe('connectors.streaming.play.minitv_keeps_time');
+    expect(twitch.badgeKeys).toContain('connectors.badge.no_time_api');
+    expect(twitch.playKey).toBe('connectors.streaming.play.minitv_restarts');
+  });
+
+  /**
+   * The registry has not answered. The row claims no Mini TV it cannot
+   * confirm — and does not downgrade to "browser only" either, because it has
+   * not been told that. `unknown` is the state this module already has for
+   * exactly this shape of ignorance.
+   */
+  it('claims nothing while the video registry has not answered', () => {
+    const rows = streamingRows(STREAMING_SERVICES, null, null);
+    const youtube = rows.find((r) => r.key === 'streaming:youtube')!;
+    expect(youtube.readiness).toBe('unknown');
+    expect(youtube.playKey).toBe('connectors.streaming.play.registry_unread');
+    // The six browser rows are unaffected: they never depended on the registry.
+    expect(rows.filter((r) => r.playKey === 'connectors.streaming.play.browser')).toHaveLength(6);
+  });
+
+  /**
+   * The registry answered and does not carry the slug. That is a real
+   * disagreement between the seed table and `video.rs`, and the row names the
+   * slug rather than silently offering a Mini TV that would 404 on press.
+   */
+  it('names the mismatch when the registry has dropped a claimed slug', () => {
+    const withoutTwitch = TABLE.filter((p) => !p.slug.startsWith('twitch'));
+    const rows = streamingRows(STREAMING_SERVICES, withoutTwitch, null);
+    const twitch = rows.find((r) => r.key === 'streaming:twitch')!;
+    expect(twitch.blockedKey).toBe('connectors.streaming.registry_missing');
+    expect(twitch.blockedParams?.slug).toContain('twitch');
+    expect(twitch.playKey).toBe('connectors.streaming.play.browser_fallback');
+    // Still pressable: opening the site never depended on the registry.
+    expect(twitch.actionKey).toBe('connectors.streaming.action_open');
+    assertTranslated(twitch.blockedKey!);
+  });
+});
+
+describe('the session signal is rendered as three states, not two', () => {
+  const report = (sessions: SiteSession[]): SiteSessionReport => ({
+    available: true,
+    byDomain: new Map(sessions.map((s) => [s.domain, s])),
+  });
+
+  /** The only route to a positive claim: a known auth cookie was present. */
+  it('says signed in only when a known auth cookie was found', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      report([{ domain: 'crunchyroll.com', hasData: true, signedIn: true }]),
     );
+    const row = rows.find((r) => r.key === 'streaming:crunchyroll')!;
+    expect(row.sessionKey).toBe('connectors.session.signed_in');
+    expect(row.sessionTone).toBe('known');
   });
 
-  it('reuses the description keys the settings panel already has', () => {
-    for (const row of byokRows(new Map())) assertTranslated(row.subtitleKey);
+  /**
+   * The state this whole module exists for. Visiting a site once without
+   * signing in leaves data records, so `hasData` proves presence and proves
+   * nothing about a session. It must render as neither of the other two.
+   */
+  it('never renders "we have data but cannot tell" as signed in or signed out', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      report([{ domain: 'netflix.com', hasData: true, signedIn: null }]),
+    );
+    const row = rows.find((r) => r.key === 'streaming:netflix')!;
+    expect(row.sessionKey).toBe('connectors.session.seen_cannot_tell');
+    expect(row.sessionKey).not.toBe('connectors.session.signed_in');
+    expect(row.sessionKey).not.toBe('connectors.session.signed_out');
+    // And it is never painted with the colour a confirmed session gets.
+    expect(row.sessionTone).toBe('uncertain');
+    expect(row.sessionTone).not.toBe('known');
+  });
+
+  it('says signed out only when the command actually said false', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      report([{ domain: 'netflix.com', hasData: true, signedIn: false }]),
+    );
+    const row = rows.find((r) => r.key === 'streaming:netflix')!;
+    expect(row.sessionKey).toBe('connectors.session.signed_out');
+    expect(row.sessionTone).toBe('none');
+  });
+
+  it('distinguishes a site never opened from a site with no readable session', () => {
+    const rows = streamingRows(
+      STREAMING_SERVICES,
+      TABLE,
+      report([{ domain: 'netflix.com', hasData: false, signedIn: null }]),
+    );
+    const netflix = rows.find((r) => r.key === 'streaming:netflix')!;
+    const disney = rows.find((r) => r.key === 'streaming:disney-plus')!;
+    expect(netflix.sessionKey).toBe('connectors.session.never_opened');
+    // Absent from the report entirely — the command enumerates the domains
+    // that hold data records, so silence about one means it holds none.
+    expect(disney.sessionKey).toBe('connectors.session.never_opened');
+  });
+
+  /**
+   * No command, no signal. The row says so rather than picking one of the
+   * other four, which is the same refusal `catalogVerdict` makes about
+   * `reached`.
+   */
+  it('says it cannot report at all when there is no session command', () => {
+    for (const absent of [
+      null,
+      { available: false as const, reason: '`site_sessions` is not registered in this build' },
+    ]) {
+      const rows = streamingRows(STREAMING_SERVICES, TABLE, absent);
+      for (const row of rows) {
+        expect(row.sessionKey).toBe('connectors.session.no_information');
+        expect(row.sessionTone).toBe('uncertain');
+      }
+    }
+  });
+
+  it('has a sentence for all five verdicts, in both languages', () => {
+    for (const verdict of [
+      'signed-in',
+      'seen-cannot-tell',
+      'signed-out',
+      'never-opened',
+      'no-information',
+    ] as const) {
+      assertTranslated(sessionKey(verdict));
+    }
+    assertTranslated('connectors.session.unavailable_note');
+  });
+
+  /**
+   * The copy itself has to carry the distinction, because the colour cannot.
+   * If `seen_cannot_tell` ever stops saying "cannot tell", the row is back to
+   * implying a session it has not verified.
+   */
+  it('spells out the uncertainty rather than hinting at it', () => {
+    expect(en['connectors.session.seen_cannot_tell']).toMatch(/cannot tell/i);
+    expect(en['connectors.session.seen_cannot_tell']).toMatch(/without signing in/i);
+    expect(es['connectors.session.seen_cannot_tell']).toMatch(/no puede saber/i);
+    expect(es['connectors.session.seen_cannot_tell']).toMatch(/sin iniciar sesión/i);
+  });
+
+  /** No cookie value is read, returned or logged — said in the copy too. */
+  it('promises in both languages that no cookie value is read', () => {
+    expect(en['connectors.session.unavailable_note']).toMatch(/no cookie value/i);
+    expect(es['connectors.session.unavailable_note']).toMatch(/valor de una cookie/i);
   });
 });
 
@@ -563,10 +768,11 @@ describe('rows as a whole', () => {
         }),
       ),
       ...minitvRows([
-        provider({ slug: 'youtube', liveCapable: true, timeApi: 'youtube-iframe-api' }),
         provider({ slug: 'soundcloud', audioOnly: true, borrowedPlayerId: true }),
       ]),
-      ...byokRows(new Map<ByokProvider, boolean>([['groq', true], ['openai', false]])),
+      ...streamingRows(STREAMING_SERVICES, TABLE, null),
+      ...streamingRows(STREAMING_SERVICES, null, null),
+      ...streamingRows(STREAMING_SERVICES, [], null),
       ...browserRows([site({ host: 'a.com' }), site({ host: 'b.com', visits: 3 })]),
     ];
     for (const row of rows) {
@@ -575,6 +781,8 @@ describe('rows as a whole', () => {
       if (row.actionKey) assertTranslated(row.actionKey);
       if (row.blockedKey) assertTranslated(row.blockedKey);
       if (row.secondaryKey) assertTranslated(row.secondaryKey);
+      if (row.playKey) assertTranslated(row.playKey);
+      if (row.sessionKey) assertTranslated(row.sessionKey);
       for (const badge of row.badgeKeys) assertTranslated(badge);
     }
   });
@@ -582,7 +790,6 @@ describe('rows as a whole', () => {
   it('has a translated label for every readiness state', () => {
     for (const state of [
       'ready',
-      'needs-key',
       'needs-session',
       'needs-link',
       'demo',
@@ -593,16 +800,16 @@ describe('rows as a whole', () => {
     }
   });
 
-  it('keys are unique across all four families', () => {
+  it('keys are unique across every family', () => {
     const keys = [
       ...uadpRows(catalog({ services: [service({ id: 'youtube' })] })).map((r) => r.key),
       ...minitvRows([provider({ slug: 'youtube' })]).map((r) => r.key),
-      ...byokRows(new Map()).map((r) => r.key),
+      ...streamingRows(STREAMING_SERVICES, TABLE, null).map((r) => r.key),
       ...browserRows([site({ host: 'youtube' })]).map((r) => r.key),
     ];
-    // `youtube` deliberately appears as a service, a provider and a site: the
-    // family prefix is what keeps them apart, and without it Solid's keyed
-    // `<For>` would collapse three rows into one.
+    // `youtube` deliberately appears as a service, a provider, a streaming
+    // brand and a site: the family prefix is what keeps them apart, and
+    // without it Solid's keyed `<For>` would collapse four rows into one.
     expect(new Set(keys).size).toBe(keys.length);
   });
 

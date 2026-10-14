@@ -1,10 +1,9 @@
 /**
- * How the Conectores menu asks the rest of the app to do things.
+ * How the ⌘J menu asks the rest of the app to do things.
  *
  * ## Why events and a signal rather than imports
  *
- * Two of the four connector families already have a screen that owns them, and
- * that screen owns its open state locally:
+ * The screens this menu needs to reach own their open state locally:
  *
  *  • The settings sheet's `settingsOpen` / `settingsTab` are `createSignal`s
  *    inside `Topbar`, reachable from nothing outside it.
@@ -25,7 +24,7 @@
 import { createSignal } from 'solid-js';
 import type { ByokProvider } from './commands';
 
-/** Raise the Conectores menu. Dispatched by the topbar pill and the shortcut. */
+/** Raise the streaming menu. Dispatched by the topbar pill and the shortcut. */
 export const OPEN_CONNECTORS_EVENT = 'astral:open-connectors';
 
 /**
@@ -35,6 +34,15 @@ export const OPEN_CONNECTORS_EVENT = 'astral:open-connectors';
  * when it mounts, and cleared as it is read so that the *next* unrelated visit
  * to Settings → Keys does not reopen on a provider the user picked in a menu
  * they have since forgotten about.
+ *
+ * Nothing sets it today. The BYOK family left the ⌘J menu — its copy of the
+ * provider table fired one `byokLlmHasKey` per provider on every open, which
+ * was ten macOS keychain prompts for pressing a shortcut — and BYOK lives only
+ * in Settings → Keys now, which needs no deep link to reach itself. So
+ * `takeByokFocus` returns `null` on every call and `ByokSettings` falls through
+ * to its own default. The seam is kept, rather than deleted, because it is the
+ * shape any future deep link into a provider has to take: an event cannot carry
+ * it, for the mount-ordering reason above.
  */
 const [focusedByokProvider, setFocusedByokProvider] = createSignal<ByokProvider | null>(null);
 
@@ -62,16 +70,44 @@ export function resetByokFocus(): void {
 }
 
 /**
+ * The settings sheet's tabs — one list, three readers.
+ *
+ * `Topbar` draws them, `isSettingsTab` validates an incoming event against
+ * them, and `settings-tabs.test.ts` asserts both ends agree. It is one array
+ * because the alternative was just demonstrated: the sheet's tab bar held a
+ * hand-written `[general, keys]` literal *and* the open-event handler held a
+ * hand-written `tab === 'general' || tab === 'keys'`, so adding a third tab
+ * meant remembering two unrelated lines, and forgetting the second one would
+ * have silently ignored every request to open on it.
+ *
+ * Order is the order the tab bar shows them in. Services sits between the two
+ * because it is a reading surface, while both of its neighbours change
+ * something.
+ */
+export const SETTINGS_TABS = [
+  { id: 'general' as const, labelKey: 'settings.tab.general' },
+  { id: 'services' as const, labelKey: 'settings.tab.services' },
+  { id: 'keys' as const, labelKey: 'settings.tab.keys' },
+];
+
+export type SettingsTab = (typeof SETTINGS_TABS)[number]['id'];
+
+/** Whether an untrusted value from an event payload names a real tab. */
+export function isSettingsTab(value: unknown): value is SettingsTab {
+  return SETTINGS_TABS.some((tab) => tab.id === value);
+}
+
+/**
  * The spelling of `OPEN_SETTINGS_EVENT`'s payload, which did not have one.
  *
  * `Topbar` opened the sheet on whichever tab was last shown, which was right
- * while the only caller was the tour (it wanted the sheet, not a tab). A BYOK
- * row in the Conectores menu wants the Keys tab specifically, and landing on
- * General instead is the kind of "the button worked but did nothing you asked
- * for" that this menu exists to remove.
+ * while the only caller was the tour (it wanted the sheet, not a tab). A caller
+ * that wants one tab specifically — Settings → Services, reached from the note
+ * in the ⌘J menu — landing on General instead is the kind of "the button worked
+ * but did nothing you asked for" that menu exists to remove.
  */
 export interface OpenSettingsDetail {
-  tab?: 'general' | 'keys';
+  tab?: SettingsTab;
 }
 
 /** Ask the topbar to open Settings, optionally on a named tab. */

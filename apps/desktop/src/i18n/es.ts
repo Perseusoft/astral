@@ -274,6 +274,10 @@ export default {
   'settings.tab.general_tip': 'Idioma, voz y apariencia',
   'settings.tab.keys': 'Claves API',
   'settings.tab.keys_tip': 'Usa tus propias claves de proveedores de modelos',
+  'settings.tab.services': 'Servicios',
+  'settings.tab.services_tip': 'Los servicios UADP que ha encontrado el descubrimiento, y qué necesita cada uno',
+  'settings.services.search_placeholder': 'Buscar servicios…',
+  'settings.services.refresh': 'Actualizar',
   'settings.general.title': 'General',
   'settings.general.subtitle': 'Preferencias de toda la aplicación.',
   'settings.language.title': 'Idioma',
@@ -1273,16 +1277,17 @@ export default {
   'video.drm.announced_only': 'Anunciado pero inutilizable: el sistema dice que lo admite y falla cuando se le pide descifrar',
   'video.drm.unsupported': 'No se admite en esta ventana',
 
-  // ── Conectores ───────────────────────────────────────────────────────────
-  // Una sola lista con todas las formas en que Astral puede conectarse. La
-  // honestidad está en el texto: cada fila dice qué es y qué le falta, y aquí
-  // no hay ninguna cadena que prometa una integración que no existe.
-  'topbar.connectors.label': 'Conectores',
-  'topbar.connectors.tip': 'Todo a lo que Astral puede conectarse (⌘J)',
-  'connectors.title': 'Conectores',
-  'connectors.subtitle': 'Todo a lo que Astral puede conectarse, agrupado por cómo se conecta. Cada fila dice qué necesita de ti.',
-  'connectors.close': 'Cerrar conectores',
-  'connectors.search_placeholder': 'Buscar conectores…',
+  // ── Streaming ────────────────────────────────────────────────────────────
+  // Lo que puedes ver, y cómo se reproduce cada cosa. La honestidad está en el
+  // texto: ninguna fila promete una integración que no existe, y la diferencia
+  // entre «Astral lo enmarca en la Mini TV» y «Astral abre el sitio y tú
+  // inicias sesión» se dice en cada fila, porque es la diferencia que se nota.
+  'topbar.connectors.label': 'Streaming',
+  'topbar.connectors.tip': 'Servicios de streaming, y todo lo demás que puedes ver (⌘J)',
+  'connectors.title': 'Streaming',
+  'connectors.subtitle': 'Lo que puedes ver, y cómo se reproduce de verdad cada uno. Algunos los enmarca Astral en la Mini TV; el resto los abre como el sitio completo, donde inicias sesión tú.',
+  'connectors.close': 'Cerrar',
+  'connectors.search_placeholder': 'Buscar…',
   'connectors.retry': 'Reintentar',
   'connectors.no_action': 'nada que pulsar',
   // Solo aparece cuando el manifiesto nombró a un editor: de los quince
@@ -1291,7 +1296,6 @@ export default {
   'connectors.published_by': 'publica {publisher} · {domain}',
 
   'connectors.state.ready': 'listo',
-  'connectors.state.needs_key': 'falta tu clave',
   'connectors.state.needs_session': 'falta sesión',
   'connectors.state.needs_link': 'falta un enlace',
   'connectors.state.demo': 'datos de demo',
@@ -1307,7 +1311,29 @@ export default {
   'connectors.badge.no_time_api': 'la ventana flotante reinicia',
   'connectors.badge.borrowed_id': 'puede dejar de funcionar',
 
+  'connectors.streaming.title': 'Streaming',
+  'connectors.streaming.body': 'Los servicios grandes, y cómo llega cada uno hasta ti. Dos de ellos Astral puede enmarcarlos en la Mini TV. Los otros seis los abre como el sitio completo en su propio navegador, donde inicias sesión con tu cuenta y el DRM se sirve tal cual lo sirve el servicio: una vía de entrada real, y no lo mismo que una Mini TV.',
+  'connectors.streaming.subtitle': '{domain}',
+  'connectors.streaming.action_open': 'Abrir el sitio',
+  'connectors.streaming.action_minitv': 'Pegar un enlace',
+  'connectors.streaming.open_site': 'O abrir el sitio completo',
+  'connectors.streaming.play.browser': 'Se reproduce como el sitio completo en un panel de navegador de Astral: tu propia sesión, y el DRM tal cual lo sirve el servicio.',
+  'connectors.streaming.play.browser_fallback': 'Se reproduce como el sitio completo en un panel de navegador de Astral. La Mini TV no está disponible para esto ahora mismo.',
+  'connectors.streaming.play.minitv_keeps_time': 'Se reproduce en la Mini TV: una ventana flotante que enmarca el propio Astral, y conserva el punto donde ibas al sacarla.',
+  'connectors.streaming.play.minitv_restarts': 'Se reproduce en la Mini TV: una ventana flotante que enmarca el propio Astral. No tiene API de tiempo, así que al sacarla empieza otra vez desde el principio.',
+  'connectors.streaming.play.registry_unread': 'Astral todavía no ha leído su registro de vídeo, así que no puede decir si esto se reproduce en la Mini TV. Abrir el sitio funciona siempre.',
+  'connectors.streaming.registry_missing': 'Astral esperaba enmarcar {service} en la Mini TV a través de `{slug}`, y su registro de vídeo no lo tiene. No se ofrece la Mini TV en vez de ofrecerla rota; abrir el sitio no se ve afectado.',
+
+  'connectors.session.signed_in': 'Sesión iniciada: Astral ve la cookie de inicio de sesión del propio servicio.',
+  'connectors.session.seen_cannot_tell': 'Has estado aquí. Astral no puede saber si tienes la sesión iniciada: solo ve que este sitio guardó datos, y entrar una vez sin iniciar sesión también los guarda.',
+  'connectors.session.signed_out': 'Sin sesión iniciada.',
+  'connectors.session.never_opened': 'Todavía no lo has abierto en Astral: no hay nada guardado de este sitio.',
+  'connectors.session.no_information': 'Astral no puede informar del estado de sesión de este sitio.',
+  'connectors.session.unavailable_note': 'Esta compilación no puede leer el estado de sesión: el comando que informa de qué sitios tienen datos no está disponible, así que cada fila de abajo lo dice en vez de adivinarlo. En ningún caso se lee el valor de una cookie.',
+
   'connectors.uadp.title': 'Servicios UADP',
+  'connectors.uadp.moved': 'Los servicios UADP se han movido a Ajustes → Servicios. Son los despliegues de referencia del propio protocolo —sirven para comprobar qué alcanzó el descubrimiento y qué servicios piden sesión—, pero no son algo que se vea, y por eso ya no están arriba del todo en este menú.',
+  'connectors.uadp.moved_action': 'Abrir Ajustes → Servicios',
   'connectors.uadp.body': 'El protocolo de verdad: el servicio responde con datos estructurados y Astral los dibuja. Abrir uno se lo pide al agente, que es la única forma en que se consulta un servicio UADP.',
   'connectors.uadp.subtitle': '{host} · {count} endpoints',
   'connectors.uadp.subtitle_category': '{category} · {host} · {count} endpoints',
@@ -1325,8 +1351,8 @@ export default {
   'connectors.uadp.auth.declared_none': 'Este servicio declara que no autentica a nadie («none») y a la vez exige sesión en alguno de sus endpoints. El manifiesto se contradice, así que Astral no sabe adónde mandarte y no se inventa un destino.',
   'connectors.uadp.auth.unknown_kind': 'Este servicio pide un inicio de sesión que Astral no reconoce: «{kind}». No hay nada conectado para eso, así que no hay nada que pulsar.',
 
-  'connectors.minitv.title': 'Mini TV',
-  'connectors.minitv.body': 'Los servicios que la Mini TV puede enmarcar. Un proveedor por sí solo no reproduce nada: necesita un enlace, y Astral solo reconoce las formas de enlace que define su registro de vídeo.',
+  'connectors.minitv.title': 'Más fuentes',
+  'connectors.minitv.body': 'Lo demás que la Mini TV puede enmarcar. Conectores reales, solo que no son lo que nadie llama un servicio de streaming. Un proveedor por sí solo no reproduce nada: necesita un enlace, y Astral solo reconoce las formas de enlace que define su registro de vídeo.',
   'connectors.minitv.subtitle': 'embed · {slug}',
   'connectors.minitv.action': 'Pegar un enlace',
   'connectors.minitv.play': 'Reproducir',
@@ -1334,12 +1360,7 @@ export default {
   'connectors.minitv.link_hint': 'El enlace decide el proveedor: Astral lee el identificador de la URL en vez de adivinarlo.',
   'connectors.minitv.unrecognised': 'Ese enlace no es uno que Astral reconozca como un único vídeo de {provider}. Un canal o una página de búsqueda no tiene un vídeo concreto que reproducir.',
 
-  'connectors.byok.title': 'Tu clave',
-  'connectors.byok.body': 'Proveedores de LLM para los que puedes traer tu clave. Las claves viven en el llavero del sistema y son de solo escritura: Astral puede comprobar que hay una y nunca puede volver a leerla, ni para mostrártela.',
-  'connectors.byok.action_add': 'Añadir clave',
-  'connectors.byok.action_manage': 'Gestionar',
-
-  'connectors.browser.title': 'Por navegador',
+  'connectors.browser.title': 'Tus sitios',
   'connectors.browser.body': 'Todo lo demás, que es casi toda la web. Astral abre el sitio en su propio navegador dentro de la app, tú inicias sesión ahí, y prism puede leer la página como UADP. Los sitios aparecen aquí en cuanto los abres, así que no hay una lista de marcas que Astral no haya integrado.',
   'connectors.browser.subtitle_once': 'abierto una vez',
   'connectors.browser.subtitle_many': 'abierto {visits} veces',

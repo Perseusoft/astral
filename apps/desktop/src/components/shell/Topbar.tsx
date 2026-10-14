@@ -20,8 +20,14 @@ import {
 } from '../../lib/tour-steps';
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
+import ServicesSettings from '../settings/ServicesSettings';
 import ConnectorsMenu from './ConnectorsMenu';
-import type { OpenSettingsDetail } from '../../lib/connector-intents';
+import {
+  SETTINGS_TABS,
+  isSettingsTab,
+  type OpenSettingsDetail,
+  type SettingsTab,
+} from '../../lib/connector-intents';
 
 // Tauri serves the app at tauri://localhost so window.location.hostname is
 // 'localhost' in BOTH dev and prod. import.meta.env.DEV is the correct flag.
@@ -80,7 +86,7 @@ const Topbar: Component<Props> = (props) => {
   const [providers, setProviders] = createSignal<GatewayProvider[]>([]);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [settingsOpen, setSettingsOpen] = createSignal(false);
-  const [settingsTab, setSettingsTab] = createSignal<'general' | 'keys'>('general');
+  const [settingsTab, setSettingsTab] = createSignal<SettingsTab>('general');
   // Hide native browser webviews while the settings sheet or model picker are open.
   useBrowserBlocker('settings', () => settingsOpen());
   useBrowserBlocker('model-picker', () => pickerOpen());
@@ -122,7 +128,11 @@ const Topbar: Component<Props> = (props) => {
     const openSettings = (e: Event) => {
       setSettingsOpen(true);
       const tab = (e as CustomEvent<OpenSettingsDetail | undefined>).detail?.tab;
-      if (tab === 'general' || tab === 'keys') setSettingsTab(tab);
+      // Validated against the one list of tabs rather than against a literal
+      // union written here: a third tab (Services) was added and a hand-written
+      // `=== 'general' || === 'keys'` is exactly the check that silently drops
+      // the new one and lands the user on whichever tab was last shown.
+      if (isSettingsTab(tab)) setSettingsTab(tab);
     };
     const closeSettings = () => setSettingsOpen(false);
     window.addEventListener(OPEN_SETTINGS_EVENT, openSettings);
@@ -645,10 +655,7 @@ const Topbar: Component<Props> = (props) => {
           display: 'flex', gap: '4px', padding: '10px 18px 0', 'flex-shrink': '0',
           'border-bottom': '1px solid var(--border-subtle)',
         }}>
-          <For each={[
-            { id: 'general' as const, labelKey: 'settings.tab.general' },
-            { id: 'keys' as const, labelKey: 'settings.tab.keys' },
-          ]}>
+          <For each={SETTINGS_TABS}>
             {(tab) => {
               const active = () => settingsTab() === tab.id;
               return (
@@ -676,6 +683,7 @@ const Topbar: Component<Props> = (props) => {
         {/* Scrollable content */}
         <div style={{ flex: '1', overflow: 'auto' }}>
           <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
+          <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
           <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
         </div>
       </div>
