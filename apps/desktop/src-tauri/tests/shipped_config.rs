@@ -690,3 +690,55 @@ fn the_updater_plugin_is_actually_registered() {
          `app.updater_builder()` panics on the missing plugin state"
     );
 }
+
+/// `commands/web_session.rs` answers "is the user signed in to this service?"
+/// by reading `WKWebsiteDataStore.default()`. That is only the right store while
+/// the browser panels are *on* it.
+///
+/// `wry` puts a webview on a different store in exactly two cases
+/// (`wry-0.57.0/src/wkwebview/mod.rs:228-247`): `incognito`, and a
+/// `data_store_identifier`. Either one, set anywhere in this crate, would make
+/// the probe read a store the tabs do not use — and the failure is silent and
+/// backwards: every service would come back `has_data: false`, which the rule in
+/// `web_session.rs` turns into a confident `signed_in: false`, telling a
+/// signed-in user they are signed out. It would also quietly invalidate the
+/// measured claim that sessions survive an app restart.
+///
+/// There is a runtime check for the same thing (`verify_media_knobs` compares
+/// the live pointer against the singleton and logs an error), but that one only
+/// speaks on a machine someone is watching. This one fails the build.
+#[test]
+fn the_browser_panels_use_the_default_data_store() {
+    let mut offenders = Vec::new();
+    for entry in walk(&src_tauri().join("src")) {
+        let text = std::fs::read_to_string(&entry).unwrap_or_default();
+        let code = strip_comments(&text);
+        if code.contains("data_store_identifier") || code.contains(".incognito(") {
+            offenders.push(entry.display().to_string());
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "{offenders:?} put a webview on a non-default WKWebsiteDataStore. \
+         `browser_session_probe` reads WKWebsiteDataStore.default() and would report \
+         every service as signed-out. Teach `commands/web_session.rs` which store to \
+         read before relaxing this."
+    );
+}
+
+/// Every `.rs` under a directory.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+    out
+}

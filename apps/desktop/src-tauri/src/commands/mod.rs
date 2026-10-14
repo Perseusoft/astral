@@ -11,3 +11,4 @@ pub mod ping;
 pub mod prism;
 pub mod secret;
 pub mod update;
+pub mod web_session;

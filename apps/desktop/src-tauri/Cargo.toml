@@ -55,6 +55,39 @@ time = { version = "0.3", features = ["formatting"] }
 # costs no build time and adds nothing to the supply chain. See `pip.rs`.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+# `commands/web_session.rs` asks WebKit which domains hold website data and
+# which cookie *names* exist, and `commands/browser.rs` reads back the three
+# playback-related knobs on a live `WKWebViewConfiguration`. Both want the typed
+# bindings rather than `msg_send!` by selector, because the calls take
+# completion *blocks* whose signatures are easy to get silently wrong by hand —
+# a mistyped block is a crash, not a compile error.
+#
+# All three crates are already compiled into this binary by `wry` (see
+# `wry-0.57.0/Cargo.toml`, which names objc2-web-kit with `WKWebsiteDataStore`,
+# `WKHTTPCookieStore`, `WKPreferences` and `block2` among its features), so this
+# adds no crate to the supply chain and no build time. Features are additive in
+# Cargo, so the one feature wry does *not* enable — `WKWebsiteDataRecord`, which
+# is the type `fetchDataRecordsOfTypes:` hands back — is turned on here for the
+# whole graph. `default-features = false` keeps that union as small as it can be.
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSSet",
+    "NSString",
+    "NSHTTPCookie",
+] }
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKPreferences",
+    "WKWebsiteDataStore",
+    "WKWebsiteDataRecord",
+    "WKHTTPCookieStore",
+] }
 
 [dev-dependencies]
 # `test` gives `tauri::test::mock_app`, which is the only way to obtain a real
