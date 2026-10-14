@@ -146,6 +146,13 @@ fn host_safari_version() -> Option<String> {
 /// and dots only, short, starting with a digit. A `Version/` token spliced from
 /// an unvalidated file read is a header-injection shape, and the file being
 /// Apple's own is not a reason to skip the check.
+///
+/// Not under `#[cfg(target_os = "macos")]` even though only the macOS branch
+/// calls it: the parsing and the validation are platform-independent, and
+/// cfg-ing it out would mean its tests — including the ones pinning that a
+/// newline or a quote can never reach a header — stop running on Linux and
+/// Windows CI, which is exactly where nobody would notice them rotting.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn plist_short_version(xml: &str) -> Option<String> {
     let after_key = xml.split_once("<key>CFBundleShortVersionString</key>")?.1;
     let after_open = after_key.split_once("<string>")?.1;
@@ -558,4 +565,93 @@ pub async fn browser_tab_toggle_devtools(app: AppHandle, tab_id: String) -> Resu
         }
     }
     Ok(())
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::{browser_ua, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
+
+    /// The shape of Safari's own `Info.plist`, which is XML — checked with
+    /// `file(1)` rather than assumed, because a binary plist would make this
+    /// parser return `None` and the fallback version apply.
+    const SAFARI_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Safari</string>
+	<key>CFBundleShortVersionString</key>
+	<string>27.0.1</string>
+	<key>CFBundleVersion</key>
+	<string>21623.1.2.11.10</string>
+</dict>
+</plist>"#;
+
+    #[test]
+    fn reads_the_short_version_and_not_the_build_version() {
+        // `CFBundleVersion` sits right after it and is a different number;
+        // reading the wrong one would put `Version/21623.1.2.11.10` in a header.
+        assert_eq!(plist_short_version(SAFARI_PLIST).as_deref(), Some("27.0.1"));
+    }
+
+    /// Anything that is not digits-and-dots is refused, because this value is
+    /// spliced straight into a `User-Agent`. A newline or a quote reaching a
+    /// header is the shape of a header-injection bug, and "it is Apple's own
+    /// file" is not a guarantee about a file on the user's disk.
+    #[test]
+    fn refuses_anything_that_is_not_a_version_number() {
+        for bad in [
+            "<string>27.0\nX-Evil: 1</string>",
+            "<string></string>",
+            "<string>v27</string>",
+            "<string>27.0 Safari/1</string>",
+            "<string>\"27.0\"</string>",
+            "<string>1234567890123456789</string>",
+        ] {
+            let xml = format!("<key>CFBundleShortVersionString</key>{bad}");
+            assert_eq!(
+                plist_short_version(&xml),
+                None,
+                "{bad} must not reach a User-Agent header"
+            );
+        }
+    }
+
+    #[test]
+    fn a_plist_without_the_key_yields_nothing() {
+        assert_eq!(plist_short_version("<plist><dict/></plist>"), None);
+        assert_eq!(plist_short_version(""), None);
+    }
+
+    /// The UA is WebKit's own frozen prefix plus Safari's tokens, in that order
+    /// and with exactly one space between the parts — measured against a real
+    /// `WKWebView` (see [`browser_ua`]'s note) and pinned here so a stray double
+    /// space or a missing `Safari/605.1.15` cannot ship.
+    #[test]
+    fn the_user_agent_is_the_frozen_prefix_plus_a_version() {
+        let ua = browser_ua();
+        assert!(
+            ua.starts_with(WEBKIT_UA_PREFIX),
+            "the UA must keep WebKit's genuine prefix byte-for-byte: {ua}"
+        );
+        let version = ua
+            .strip_prefix(WEBKIT_UA_PREFIX)
+            .and_then(|rest| rest.strip_prefix(" Version/"))
+            .and_then(|rest| rest.strip_suffix(" Safari/605.1.15"))
+            .expect("the UA must be <prefix> Version/<v> Safari/605.1.15");
+        assert!(
+            !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.'),
+            "the Version token must be a bare version number, got {version:?}"
+        );
+        // On a host with no readable Safari this is the fallback, which must
+        // still be a well-formed token rather than an empty one.
+        assert!(!FALLBACK_SAFARI_VERSION.is_empty());
+    }
+
+    /// `browser_ua` caches in a `OnceLock`; two calls must not disagree.
+    #[test]
+    fn the_user_agent_is_stable() {
+        assert_eq!(browser_ua(), browser_ua());
+    }
 }

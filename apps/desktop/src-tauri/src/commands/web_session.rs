@@ -254,6 +254,14 @@ fn known_auth_cookies_for(domain: &str) -> Option<&'static [&'static str]> {
 
 /// What a data store managed to tell us. Split from the WebKit calls so the
 /// rule that turns it into [`SessionProbe`]s can be tested without a webview.
+///
+/// Not cfg'd to macOS despite only the macOS branch filling it in: the rule in
+/// [`decide`] is the part of this module most worth testing and it is entirely
+/// platform-independent, so cfg-ing it out would stop its tests running on the
+/// Linux and Windows CI legs — which is precisely where a silent change to the
+/// three-state logic would go unnoticed. Same reasoning as
+/// `browser.rs::plist_short_version`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Default)]
 pub struct StoreFacts {
     /// `(registrable domain, data-type names)` for every domain holding
@@ -267,6 +275,9 @@ pub struct StoreFacts {
 
 /// Turn one domain's facts into the three-state answer. The whole rule lives
 /// here and nowhere else.
+///
+/// See [`StoreFacts`] for why this is not behind a `#[cfg]`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[must_use]
 pub fn decide(domain: &str, facts: &StoreFacts) -> SessionProbe {
     let auth_cookie_known = known_auth_cookies_for(domain).is_some();
