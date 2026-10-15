@@ -293,6 +293,95 @@ describe('the chrome, and what it refuses to be', () => {
   });
 });
 
+/**
+ * The one `browser_tab_*` command this surface can use, and the only instrument
+ * on this side for the failure it actually produced.
+ *
+ * `toggleDevtools` sat in `store/streaming.ts`, correctly wired to the
+ * Rust-returned tab id, with **no caller anywhere in the UI** — the sixteenth
+ * logged instance of this repository's "built, tested, unreachable" defect, in
+ * code merged hours earlier. It was found while a service mounted clean (four
+ * knobs true, no refusal) and painted a black video layer, which is exactly the
+ * question only the embedded page's console can answer.
+ */
+describe("reaching the webview's own console", () => {
+  const devtoolsButton = (): HTMLButtonElement | undefined =>
+    [...host.querySelectorAll('button')].find(
+      (b) => (b.getAttribute('aria-label') ?? '') === 'DevTools',
+    ) as HTMLButtonElement | undefined;
+
+  it('offers a labelled devtools control in the header', async () => {
+    mockMount(RUST_TAB_ID);
+    mount();
+    await settle();
+
+    const button = devtoolsButton();
+    expect(button, 'the surface has no devtools control at all').toBeDefined();
+    expect(button!.disabled, 'mounted, and still disabled').toBe(false);
+    // Icon-only: the header keeps exactly one control that speaks in words.
+    expect((button!.textContent ?? '').trim()).toBe('');
+    expect(button!.getAttribute('title') ?? '').toContain('developer tools');
+  });
+
+  it('labels it in Spanish too, which is the language the user reads', async () => {
+    setLanguage('es');
+    mockMount(RUST_TAB_ID);
+    mount();
+    await settle();
+
+    const button = devtoolsButton();
+    expect(button, 'no devtools control in Spanish').toBeDefined();
+    expect(button!.getAttribute('title') ?? '').toContain('herramientas de desarrollo');
+  });
+
+  /**
+   * **The load-bearing assertion.**
+   *
+   * Rust answers with a deliberately unguessable id, so a press that derived
+   * `streaming-app-netflix` — or passed the panel id, which is the mistake
+   * `browser_tab_toggle_devtools` accepts with `Ok(())` and no log line — fails
+   * here instead of opening nothing in silence.
+   */
+  it('toggles devtools with the tab id Rust returned, not one it built', async () => {
+    mockMount(SURPRISING_TAB_ID);
+    mount();
+    await settle();
+
+    devtoolsButton()!.click();
+    await settle();
+
+    const call = callsTo('browser_tab_toggle_devtools').at(-1);
+    expect(call, 'the press reached no command').toBeDefined();
+    expect(call![1]).toEqual({ tabId: SURPRISING_TAB_ID });
+    expect(JSON.stringify(call![1])).not.toContain('panel-1');
+    expect(call![1]).not.toHaveProperty('tab_id');
+  });
+
+  /**
+   * Before Rust has answered there is no id, and the store's toggle is a no-op
+   * while that is true. A control that is pressable and silently does nothing is
+   * the defect this button was added to stop repeating, so it is disabled until
+   * there is something to address.
+   */
+  it('is disabled, and sends nothing, while no mount has landed', async () => {
+    invoke.mockImplementation((command: string) => {
+      // Never resolves: the mount is in flight for the whole test.
+      if (command === 'streaming_app_mount') return new Promise(() => {});
+      return Promise.resolve(null);
+    });
+    mount();
+    await settle();
+
+    const button = devtoolsButton();
+    expect(button, 'no devtools control before the mount landed').toBeDefined();
+    expect(button!.disabled, 'pressable with no tab id to address').toBe(true);
+
+    button!.click();
+    await settle();
+    expect(callsTo('browser_tab_toggle_devtools')).toHaveLength(0);
+  });
+});
+
 describe('when Rust says no', () => {
   /**
    * The refusal is a bare string — Tauri rejects an `Err(String)` as one — and

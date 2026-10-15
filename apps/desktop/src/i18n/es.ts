@@ -1332,6 +1332,13 @@ export default {
   'streaming.surface.shrink_tip': 'Devolverlo a un panel que puedes mover y redimensionar',
   'streaming.surface.paused': 'En pausa: trae esto al frente para continuar',
   'streaming.surface.failed': 'Astral no pudo abrir {service} dentro de sí mismo.',
+  // Solo icono, igual que el control del panel de navegador: un servicio montado
+  // que pinta HTML y no vídeo no dice nada en el lado de Rust — la consola del
+  // webview es el único sitio donde habla un fallo de licencia DRM o de medios.
+  'streaming.surface.devtools': 'DevTools',
+  'streaming.surface.devtools_tip':
+    'Abre las herramientas de desarrollo de esta superficie: la consola del propio webview, donde un fallo de reproducción o de DRM dice qué salió mal',
+  'streaming.surface.devtools_waiting': 'DevTools: disponible cuando el servicio se haya montado',
 
   'connectors.session.signed_in': 'Sesión iniciada',
   'connectors.session.signed_in.detail': 'Astral ve la cookie de inicio de sesión del propio servicio — solo su nombre, nunca su valor. Es lo único aquí que prueba una sesión.',

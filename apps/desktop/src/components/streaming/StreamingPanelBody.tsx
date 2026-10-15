@@ -24,9 +24,22 @@
  * anywhere a caller likes. A back button here would be a control wired to a
  * command that answers with a refusal — which is worse than no control.
  *
- * What the header carries instead is the service's own name and brand mark, and
- * the one gesture this surface needs: fill the content area, or shrink back to
- * a panel.
+ * What the header carries instead is the service's own name and brand mark, the
+ * one gesture this surface needs — fill the content area, or shrink back to a
+ * panel — and one icon-only control: the webview's devtools.
+ *
+ * The devtools button is not browser furniture creeping back in. Every control
+ * this file refuses is one that takes a URL from TypeScript and would be
+ * refused by Rust; `browser_tab_toggle_devtools` takes only the tab id, so it
+ * is the one `browser_tab_*` command a mounted surface can actually use. And it
+ * is the only instrument this side has for the failure this surface actually
+ * produced: a mount Rust reports as perfectly clean — four knobs true, no host
+ * bounced, no refusal — with HTML painting and the video layer black. Whether
+ * EME negotiated, whether a licence request failed, whether anything threw: all
+ * of it lives in the embedded page's console and nowhere in the Rust log. It
+ * was wired in `store/streaming.ts` and reachable from nothing for the first
+ * hours of this feature's life, which is instance sixteen of this repository's
+ * named recurring defect.
  *
  * ## The positioning machinery is `BrowserPanelBody`'s, deliberately
  *
@@ -413,6 +426,80 @@ export const StreamingPanelBody: Component<Props> = (props) => {
           </span>
 
           <span style={{ flex: '1' }} />
+
+          {/* The webview's own console, reachable from the surface it belongs to.
+              `BrowserPanelBody`'s devtools control (`NavBtn`, trailing end of the
+              address strip) in the one shape this header can carry: icon-only,
+              transparent, no label beside it, so the header keeps exactly one
+              control that speaks in words. The icon and the position are its.
+
+              It is here because a mounted service is the one surface where the
+              Rust log cannot answer the question. A clean mount reports four
+              knobs true and no refusal while the player paints a black
+              rectangle — EME negotiation, a licence request and anything that
+              threw are all on the other side of the boundary, and this is the
+              only door to them.
+
+              Disabled until Rust has answered with a tab id. Not cosmetic:
+              `browser_tab_toggle_devtools` returns `Ok(())` for a webview it
+              cannot find, and `streamingStore.toggleDevtools` is a no-op while
+              the id is null — so an enabled button before the mount lands would
+              be a control that does nothing and says nothing, which is the
+              defect this whole button exists to stop repeating. */}
+          <button
+            onClick={() => void streamingStore.toggleDevtools(props.panelId)}
+            disabled={!streamingStore.tabId(props.panelId)}
+            aria-label={t('streaming.surface.devtools')}
+            title={
+              streamingStore.tabId(props.panelId)
+                ? t('streaming.surface.devtools_tip')
+                : t('streaming.surface.devtools_waiting')
+            }
+            style={{
+              display: 'inline-flex',
+              'align-items': 'center',
+              'justify-content': 'center',
+              width: '24px',
+              height: '24px',
+              'border-radius': '5px',
+              border: '1px solid var(--border-subtle)',
+              background: 'transparent',
+              color: streamingStore.tabId(props.panelId)
+                ? 'var(--text-secondary)'
+                : 'var(--text-ghost)',
+              cursor: streamingStore.tabId(props.panelId) ? 'pointer' : 'not-allowed',
+              opacity: streamingStore.tabId(props.panelId) ? '1' : '0.4',
+              'flex-shrink': '0',
+              transition: 'background 100ms, color 100ms',
+            }}
+            onMouseEnter={(e) => {
+              if (streamingStore.tabId(props.panelId)) {
+                e.currentTarget.style.background = 'var(--surface-2)';
+                e.currentTarget.style.color = 'var(--text-primary)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'transparent';
+              e.currentTarget.style.color = streamingStore.tabId(props.panelId)
+                ? 'var(--text-secondary)'
+                : 'var(--text-ghost)';
+            }}
+          >
+            {/* `BrowserPanelBody`'s devtools glyph, unchanged. */}
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="16 18 22 12 16 6" />
+              <polyline points="8 6 2 12 8 18" />
+            </svg>
+          </button>
 
           {/* The one gesture this surface needs, labelled in words rather than
               left as an icon: filling Astral is the difference between "an app"

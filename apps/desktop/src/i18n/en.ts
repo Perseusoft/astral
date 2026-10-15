@@ -1384,6 +1384,13 @@ export default {
   'streaming.surface.shrink_tip': 'Put it back in a panel you can move and resize',
   'streaming.surface.paused': 'Paused — bring this to the front to resume',
   'streaming.surface.failed': 'Astral could not open {service} inside itself.',
+  // Icon-only and borrowed verbatim from the browser panel's own control, because
+  // a mounted service that paints HTML and no video says nothing on the Rust side:
+  // the webview's console is the only place a DRM licence or a media error speaks.
+  'streaming.surface.devtools': 'DevTools',
+  'streaming.surface.devtools_tip':
+    'Open the developer tools for this surface — the webview’s own console, where a playback or DRM failure says what went wrong',
+  'streaming.surface.devtools_waiting': 'DevTools — available once the service has mounted',
 
   'connectors.session.signed_in': 'Signed in',
   'connectors.session.signed_in.detail': 'Astral can see this service’s own sign-in cookie — its name only, never its value. That is the one thing here that proves a session.',
