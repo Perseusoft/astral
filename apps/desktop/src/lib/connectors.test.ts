@@ -530,36 +530,41 @@ describe('a streaming row says how it plays only where that differs per row', ()
   });
 
   /**
-   * And the paragraph now has a third capability to keep apart from the other
-   * two, which is the whole reason this change exists.
+   * The paragraph says the row opens **inside Astral**, in both languages.
    *
-   * The user opened a service, was handed a floating panel with a URL bar, and
-   * said *"no creo que haga streaming como app y es lo que necesito que sea
-   * como app no pagina web"*. So the family paragraph has to say, in the
-   * language the user actually reads, that a row opens **as its own window**
-   * and that the browser panel is the other thing. A paragraph that describes
-   * only the browser panel would reproduce the complaint in prose while the
-   * button underneath it did the right thing.
+   * It said "as its own Astral window" before, and that was accurate right up
+   * to the moment the window opened and the user said *"uff casi solo que lo
+   * abrio en una nueva venta tiene que abrirse como componente de astral no
+   * abrir unannueva ventana"*. Right contents, wrong container. So the family
+   * paragraph has to name the container the primary press now produces — a
+   * paragraph promising a window over a button that mounts a surface would
+   * reproduce the complaint in prose while the button did the right thing,
+   * which is the exact failure this test caught the first time round.
    */
-  it('tells the user the row opens as an app window, in both languages', () => {
-    expect(en['connectors.streaming.body']).toMatch(/its own Astral window/i);
+  it('tells the user the row opens inside Astral, in both languages', () => {
+    expect(en['connectors.streaming.body']).toMatch(/inside Astral/i);
     expect(en['connectors.streaming.body']).toMatch(/no URL bar/i);
-    expect(es['connectors.streaming.body']).toMatch(/su propia ventana de Astral/i);
+    expect(es['connectors.streaming.body']).toMatch(/dentro de Astral/i);
     expect(es['connectors.streaming.body']).toMatch(/sin barra de direcciones/i);
+    // The separate window is still named, as the second offer it now is.
+    expect(en['connectors.streaming.body']).toMatch(/window of its own/i);
+    expect(es['connectors.streaming.body']).toMatch(/ventana propia/i);
     // The browser panel is still named, and still named *as the browser*.
     expect(en['connectors.streaming.body']).toMatch(/browser panel/i);
     expect(es['connectors.streaming.body']).toMatch(/panel de navegador/i);
   });
 
   /**
-   * Nobody has seen this window open.
+   * Nothing has ever mounted.
    *
-   * The Rust is compiled and unit-tested and has never run, so the paragraph
-   * must not imply otherwise. This is the same discipline as the existing
-   * "nothing here has been tested playing behind a login" clause, applied to
-   * the thing that is one step less proven than that.
+   * `streaming_app_mount` is compiled and unit-tested on the Rust side and this
+   * wiring is its first caller, so the paragraph must not imply otherwise. Same
+   * discipline as the "nothing here has been tested playing behind a login"
+   * clause, applied to the thing that is one step less proven than that — and
+   * the clause now has to be about the *surface*, not the window, because the
+   * window has since been watched opening.
    */
-  it('does not claim the app window has ever been seen working', () => {
+  it('does not claim the mounted surface has ever been seen working', () => {
     for (const dict of [en, es] as const) {
       const body = dict['connectors.streaming.body'];
       for (const claim of [/works/i, /funciona/i, /probada/i, /tested and/i]) {
@@ -599,58 +604,118 @@ describe('a streaming row says how it plays only where that differs per row', ()
     }
   });
 
-  it('opens the app-window six and frames the registry two', () => {
+  it('mounts six inside Astral and frames the registry two', () => {
     const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
     const framed = rows.filter((r) => r.readiness === 'needs-link');
-    const opened = rows.filter((r) => r.actionKey === 'connectors.streaming.action_app');
+    const mounted = rows.filter((r) => r.actionKey === 'connectors.streaming.action_mounted');
     expect(framed.map((r) => r.key)).toEqual(['streaming:youtube', 'streaming:twitch']);
-    expect(opened).toHaveLength(6);
+    expect(mounted).toHaveLength(6);
   });
 
   /**
-   * The app window is on **every** row, and the primary on all but two.
+   * The mounted surface is on **every** row, and the primary on all but two.
    *
-   * This is the assertion that would have caught the shape of the original
-   * complaint: a row whose only offer is a browser panel. Every one of the
-   * eight must have a route to `streaming_app_open`, through `actionKey` on the
-   * six and through `appKey` on the two whose primary is the finished Mini TV.
+   * This is the assertion that would have caught the shape of both complaints:
+   * first a row whose only offer was a browser panel, then a row whose primary
+   * was a separate window. Every one of the eight must have a route to
+   * `streaming_app_mount`, through `actionKey` on the six and through
+   * `mountKey` on the two whose primary is the finished Mini TV.
    */
-  it('offers the app window on all eight, as primary on six', () => {
+  it('offers the mounted surface on all eight, as primary on six', () => {
     const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
-    const APP = 'connectors.streaming.action_app';
+    const MOUNT = 'connectors.streaming.action_mounted';
     expect(rows).toHaveLength(8);
     for (const row of rows) {
       expect(
-        row.actionKey === APP || row.appKey === APP,
-        `${row.key} offers no way to open as an app`,
+        row.actionKey === MOUNT || row.mountKey === MOUNT,
+        `${row.key} offers no way to open inside Astral`,
       ).toBe(true);
     }
-    expect(rows.filter((r) => r.actionKey === APP)).toHaveLength(6);
-    expect(rows.filter((r) => r.appKey === APP).map((r) => r.key)).toEqual([
+    expect(rows.filter((r) => r.actionKey === MOUNT)).toHaveLength(6);
+    expect(rows.filter((r) => r.mountKey === MOUNT).map((r) => r.key)).toEqual([
       'streaming:youtube',
       'streaming:twitch',
     ]);
+    assertTranslated(MOUNT);
+  });
+
+  /**
+   * `mountKey` is set exactly when the primary is something else.
+   *
+   * The component routes the primary press by `readiness` alone — `needs-link`
+   * opens the paste field, everything else mounts the surface — so if a row
+   * ever carried both, the user would be shown the same action twice, and if a
+   * `needs-link` row ever lost `mountKey` it would lose the mounted surface
+   * entirely with nothing failing.
+   */
+  it('never offers the mounted surface twice on one row, nor zero times', () => {
+    for (const providers of [TABLE, null, TABLE.filter((p) => !p.slug.startsWith('twitch'))]) {
+      for (const row of streamingRows(STREAMING_SERVICES, providers, null)) {
+        const primaryIsMount = row.actionKey === 'connectors.streaming.action_mounted';
+        expect(
+          row.mountKey !== undefined,
+          `${row.key}: mountKey must be set exactly when the primary is not the mounted surface`,
+        ).toBe(!primaryIsMount);
+        expect(row.mountKey !== undefined).toBe(row.readiness === 'needs-link');
+      }
+    }
+  });
+
+  /**
+   * The separate window survives the demotion, on every row and as nobody's
+   * primary.
+   *
+   * It is the only one of the two containers that has been **measured** opening
+   * — `mediaTypesRequiringUserAction=0 elementFullscreen=true
+   * popupsWithoutGesture=true defaultDataStore=true`, on Netflix and
+   * Crunchyroll — so losing it to make a point about primacy would trade
+   * measured ground for a rearrangement. `appKey` is therefore unconditional
+   * now, which is a different invariant from `mountKey`'s and is asserted as
+   * one rather than left to be inferred.
+   */
+  it('keeps the separate window on all eight and as nobody primary', () => {
+    const APP = 'connectors.streaming.action_app';
+    for (const providers of [TABLE, null, TABLE.filter((p) => !p.slug.startsWith('twitch'))]) {
+      const rows = streamingRows(STREAMING_SERVICES, providers, null);
+      expect(rows).toHaveLength(8);
+      for (const row of rows) {
+        expect(row.appKey, `${row.key} lost the separate window`).toBe(APP);
+        expect(row.actionKey, `${row.key} made the separate window its primary`).not.toBe(APP);
+      }
+    }
     assertTranslated(APP);
   });
 
   /**
-   * `appKey` is set exactly when the primary is something else.
+   * The two labels are the same webview in two containers, so the labels have
+   * to be about the container — in both languages, because the user may be
+   * running either and will press one of them within seconds of reading it.
    *
-   * The component routes the primary press by `readiness` alone — `needs-link`
-   * opens the paste field, everything else opens the app window — so if a row
-   * ever carried both, the user would be shown the same action twice, and if a
-   * `needs-link` row ever lost `appKey` it would lose the app window entirely
-   * with nothing failing.
+   * "Open as app" was the old `action_app`, and it is exactly the word that
+   * cannot be kept: it was true of the window and is now true of the surface,
+   * so re-using it would leave the two indistinguishable at the moment the
+   * distinction became the whole point.
    */
-  it('never offers the app window twice on one row, nor zero times', () => {
-    for (const providers of [TABLE, null, TABLE.filter((p) => !p.slug.startsWith('twitch'))]) {
-      for (const row of streamingRows(STREAMING_SERVICES, providers, null)) {
-        const primaryIsApp = row.actionKey === 'connectors.streaming.action_app';
-        expect(
-          row.appKey !== undefined,
-          `${row.key}: appKey must be set exactly when the primary is not the app window`,
-        ).toBe(!primaryIsApp);
-        expect(row.appKey !== undefined).toBe(row.readiness === 'needs-link');
+  it('names the container in each label, in both languages', () => {
+    const MOUNT = 'connectors.streaming.action_mounted';
+    const APP = 'connectors.streaming.action_app';
+    expect(en[MOUNT]).toMatch(/inside Astral/i);
+    expect(es[MOUNT]).toMatch(/dentro de Astral/i);
+    expect(en[APP]).toMatch(/window/i);
+    expect(es[APP]).toMatch(/ventana/i);
+    // Neither may read as the browser panel, which is a third container.
+    expect(en[MOUNT]).not.toMatch(/browser/i);
+    expect(es[MOUNT]).not.toMatch(/navegador/i);
+    expect(en[APP]).not.toMatch(/browser/i);
+    expect(es[APP]).not.toMatch(/navegador/i);
+    // And the ambiguous old wording is gone from both dictionaries, so it
+    // cannot drift back onto one of the two buttons.
+    for (const dict of [en, es] as const) {
+      for (const key of Object.keys(dict)) {
+        if (!key.startsWith('connectors.streaming.action')) continue;
+        expect(dict[key as keyof typeof dict], `${key} still says "as app"`).not.toMatch(
+          /\bas an? app\b|\bcomo app\b/i,
+        );
       }
     }
   });
@@ -701,8 +766,10 @@ describe('a streaming row says how it plays only where that differs per row', ()
     expect(youtube.readiness).toBe('needs-link');
     expect(youtube.actionKey).toBe('connectors.streaming.action_minitv');
     expect(youtube.secondaryKey).toBe('connectors.streaming.open_site_browser');
-    // The app window joined the row without taking the primary off the Mini
-    // TV, which is the only route that keeps the playhead on pop-out.
+    // The mounted surface and the separate window both joined the row without
+    // taking the primary off the Mini TV, which is the only route that keeps
+    // the playhead on pop-out.
+    expect(youtube.mountKey).toBe('connectors.streaming.action_mounted');
     expect(youtube.appKey).toBe('connectors.streaming.action_app');
   });
 
@@ -769,11 +836,13 @@ describe('a streaming row says how it plays only where that differs per row', ()
     // and names the slug, and the browser panel is the family's sentence. A
     // third paragraph would say the same thing twice.
     expect(twitch.playKey).toBeUndefined();
-    // Still pressable: opening as an app never depended on the registry. And
-    // the primary fell back to the app window, so there is no second app
-    // button on this row.
-    expect(twitch.actionKey).toBe('connectors.streaming.action_app');
-    expect(twitch.appKey).toBeUndefined();
+    // Still pressable: opening inside Astral never depended on the registry.
+    // And the primary fell back to the mounted surface, so there is no second
+    // "inside Astral" button on this row — while the separate window, which was
+    // never this row's primary, stays.
+    expect(twitch.actionKey).toBe('connectors.streaming.action_mounted');
+    expect(twitch.mountKey).toBeUndefined();
+    expect(twitch.appKey).toBe('connectors.streaming.action_app');
     assertTranslated(twitch.blockedKey!);
   });
 });

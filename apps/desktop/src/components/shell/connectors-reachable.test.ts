@@ -421,3 +421,211 @@ describe('a streaming row can actually open the app window', () => {
     expect(body).toMatch(/activateApp\(p\.row\)/);
   });
 });
+
+/* ────────────────────────────────────────────────────────────────────
+ * The mounted surface — the half that has never mounted
+ * ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * `streaming_app_mount` compiles, is unit-tested in Rust, and **has never
+ * mounted anything**: this wiring is its first caller. The window version
+ * reached the same state once and then worked on the first press, which is the
+ * best argument for pinning the three things that silently un-ship it:
+ *
+ *   • the panel kind existing but never being rendered, so the surface is a
+ *     module nothing reaches — this project's recurring defect, logged fifteen
+ *     times;
+ *   • the row offering the mounted surface nowhere, which is the user's
+ *     correction ignored while the code to answer it sits in the tree;
+ *   • the tab id being **rebuilt** instead of kept. That one is the dangerous
+ *     one and it is why there is a static assertion as well as a dynamic one:
+ *     `browser_tab_hide`, `set_bounds`, `close` and `toggle_devtools` all
+ *     `Ok(())` for a webview they cannot find, so a wrong id does not fail —
+ *     it leaves a player painted over the canvas that ignores every command,
+ *     with nothing in any log.
+ *
+ * None of this proves a player appears. It proves the press reaches the
+ * command, that the surface that positions it is mounted where a user can get
+ * to it, and that nothing in the frontend writes a tab id of its own.
+ */
+describe('a streaming row can actually mount inside Astral', () => {
+  const commands = read('../../lib/commands.ts');
+  const surface = read('../streaming/StreamingPanelBody.tsx');
+  const streamingStore = read('../../store/streaming.ts');
+  const floatingPanel = read('../canvas/FloatingPanel.tsx');
+  const browserPanel = read('../browser/BrowserPanelBody.tsx');
+
+  it('spells the argument serviceId and takes a frame, never a URL', () => {
+    const body = code(commands);
+    expect(body).toMatch(/invoke<string>\('streaming_app_mount', \{ serviceId, \.\.\.bounds \}\)/);
+    expect(body).toMatch(/streamingAppMount = \(\s*serviceId: string,/);
+    // The snake_case spelling would satisfy TypeScript and arrive at Rust as a
+    // missing-argument error, at runtime. Asserted for the whole file.
+    expect(body).not.toMatch(/service_id/);
+    // Rust owns the table of eight precisely so this cannot be pointed
+    // anywhere; a `url` parameter here would mean that boundary had moved.
+    expect(body).not.toMatch(/streaming_app_mount[\s\S]{0,120}url/);
+  });
+
+  /** The wrapper hands back Rust's id rather than returning void. */
+  it('returns the tab id to the caller', () => {
+    expect(code(commands)).toMatch(/streamingAppMount[\s\S]{0,200}Promise<string>/);
+  });
+
+  /**
+   * Nothing in the frontend writes a tab id.
+   *
+   * The id is guessable — `streaming-app-<serviceId>` — which is exactly what
+   * makes deriving it tempting and exactly why it must not be. The grep is for
+   * the prefix itself, in code, in the three files that could plausibly build
+   * one.
+   */
+  it('never builds a tab id, in the store, the surface or the menu', () => {
+    for (const [name, source] of [
+      ['store/streaming.ts', streamingStore],
+      ['StreamingPanelBody.tsx', surface],
+      ['ConnectorsMenu.tsx', menu],
+    ] as const) {
+      expect(code(source), `${name} writes a streaming tab id of its own`).not.toMatch(
+        /['"`]streaming-app-|streaming-app-\$\{/,
+      );
+      expect(code(source), `${name} writes a webview label of its own`).not.toMatch(
+        /astral-tab-/,
+      );
+    }
+    // And the store is the only thing that supplies one, from what Rust said.
+    expect(code(streamingStore)).toMatch(/streamingAppMount\(/);
+    expect(code(streamingStore)).toMatch(/tabId/);
+  });
+
+  /**
+   * The two commands Rust refuses on a mounted id take a **URL from
+   * TypeScript**, which is the capability the id-only argument exists to
+   * remove. Neither the store nor the surface may reach for them — the refusal
+   * is a sentence naming the five that work, not an invitation to route around
+   * it.
+   */
+  it('drives the surface with the five commands that work, and not the two that refuse', () => {
+    const body = code(streamingStore);
+    for (const allowed of [
+      'browserTabSetBounds',
+      'browserTabHide',
+      'browserTabClose',
+      'browserTabToggleDevtools',
+    ]) {
+      expect(body, `the store cannot ${allowed}`).toMatch(new RegExp(`${allowed}\\(`));
+    }
+    for (const refused of ['browserTabOpen', 'browserTabNavigate', 'browser_tab_navigate']) {
+      expect(body, `the store reaches for ${refused}, which Rust refuses`).not.toMatch(refused);
+    }
+    expect(code(surface)).not.toMatch(/browserTabNavigate|browserTabOpen/);
+  });
+
+  /**
+   * The surface is mounted where a user can reach it.
+   *
+   * A `kind: 'streaming'` panel that `FloatingPanel` does not dispatch on is a
+   * panel with an empty body, and nothing about it would fail to compile.
+   */
+  it('is rendered by FloatingPanel on the streaming kind', () => {
+    expect(floatingPanel).toMatch(
+      /import \{ StreamingPanelBody \} from '\.\.\/streaming\/StreamingPanelBody'/,
+    );
+    const body = code(floatingPanel);
+    expect(body).toMatch(/<StreamingPanelBody/);
+    expect(body).toMatch(/props\.panel\.kind === 'streaming'/);
+    expect(body).toMatch(/serviceId=\{props\.panel\.streamingServiceId!\}/);
+    // And excluded from the data-panel body, or both would draw at once.
+    expect(body).toMatch(/props\.panel\.kind !== 'streaming'/);
+  });
+
+  /** And the row's press reaches it, through the spawner and not an invoke. */
+  it('opens it from the menu through the panel spawner', () => {
+    const body = code(menu);
+    expect(body).toMatch(/dataStore\.spawnStreamingPanel\(service\.id, service\.name\)/);
+    expect(body).toMatch(/p\.row\.mountKey/);
+    expect(body).toMatch(/activateMount\(p\.row\)/);
+    // The geometry the command needs is the panel's, and only the panel knows
+    // it — so the menu invokes nothing itself. (The no-`invoke(` assertion for
+    // this file lives in the app-window block above.)
+    expect(body).not.toMatch(/streamingAppMount\(/);
+  });
+
+  /**
+   * The positioning machinery is the browser panel's, reused rather than
+   * reinvented — which is what makes the five `browser_tab_*` commands enough.
+   *
+   * Each of these is a rule that exists because its absence was observed: a
+   * native webview paints above all HTML, so it covers panels stacked over it
+   * and any overlay that does not register a blocker; and narrowing one reflows
+   * the embedded page, so a horizontal clip has to hide it rather than squash
+   * it.
+   */
+  it('positions itself the way the browser panel does', () => {
+    const body = code(surface);
+    for (const rule of [
+      /ResizeObserver/,
+      /getBoundingClientRect/,
+      /astral-canvas-wrap/,
+      /draggingPanelId\(\)/,
+      /resizingPanelId\(\)/,
+      /requestAnimationFrame/,
+      /browserOverlays\.isBlocked\(\)/,
+      /isOccludedBySiblingPanel/,
+    ]) {
+      expect(body, `the surface dropped ${rule}`).toMatch(rule);
+      expect(code(browserPanel), `${rule} is no longer the browser panel's rule`).toMatch(rule);
+    }
+  });
+
+  /**
+   * Chromeless means chromeless. There is no URL to show and
+   * `browser_tab_navigate` refuses this id, so an address bar here would be a
+   * control wired to a refusal — worse than no control.
+   */
+  it('draws no address bar and no navigation', () => {
+    const body = code(surface);
+    expect(body).not.toMatch(/<input/);
+    expect(body).not.toMatch(/browser\.url_placeholder|browser\.back|browser\.forward|browser\.reload/);
+  });
+
+  /**
+   * It can fill the content area, and say so in words.
+   *
+   * The whole complaint is about things not feeling like an app, and a DRM
+   * player in a small clipped child webview is the plausible place for that to
+   * disappoint. The gesture is labelled rather than an icon, and the size comes
+   * from `canvasSize()` — measured off `.astral-canvas` — because the clip rule
+   * *hides* a webview that overhangs the canvas, so a guessed sidebar width
+   * would make the player vanish rather than merely sit wrong.
+   */
+  it('can fill Astral, and can be shrunk back, with both labelled', () => {
+    const body = code(surface);
+    expect(body).toMatch(/canvasSize\(\)/);
+    expect(body).toMatch(/streaming\.surface\.fill/);
+    expect(body).toMatch(/streaming\.surface\.shrink/);
+    expect(body).toMatch(/dataStore\.resizePanel\(/);
+    expect(body).toMatch(/dataStore\.movePanel\(/);
+    // No sidebar arithmetic, in either file that sizes a webview-bearing panel.
+    expect(body).not.toMatch(/innerWidth - \d+/);
+    expect(
+      code(floatingPanel),
+      'maximize went back to guessing the sidebar width, which hides a native webview',
+    ).not.toMatch(/innerWidth - 290/);
+  });
+
+  /** The panel kind carries an id and never a URL. */
+  it('persists the service id, not an address', () => {
+    const data = code(read('../../store/data.ts'));
+    expect(data).toMatch(/streamingServiceId/);
+    expect(data).toMatch(/kind: 'streaming'/);
+    expect(data).not.toMatch(/streamingUrl/);
+  });
+
+  /** Rust's refusal reaches the user, where the player would have been. */
+  it('shows what Rust refused rather than a blank rectangle', () => {
+    const body = code(surface);
+    expect(body).toMatch(/streamingStore\.error\(/);
+    expect(body).toMatch(/streaming\.surface\.failed/);
+  });
+});

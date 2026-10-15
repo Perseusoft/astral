@@ -1361,16 +1361,29 @@ export default {
   'connectors.badge.borrowed_id': 'may break',
 
   'connectors.streaming.title': 'Streaming',
-  'connectors.streaming.body': 'The big services, and how each one reaches you. Each one opens as its own Astral window — no URL bar, the service in the title, fullscreen, and the account you are already signed in with on this machine. The full site in a browser panel is still here as a second way in, for the support, subscription and sign-in pages an app window hands to your browser. Either way you sign in with your own account and DRM is served exactly as the service serves it — real ways in, and not the same thing as a Mini TV. The two Astral can frame itself say so on their own row. Nothing here has been tested playing behind a login, and the app window is new enough that it has not been watched opening even once.',
+  'connectors.streaming.body': 'The big services, and how each one reaches you. Each one opens inside Astral — a surface in the canvas with no URL bar and no browser furniture, filling the content area, on the account you are already signed in with on this machine. The same service in a window of its own is one press away, and so is the full site in a browser panel, which is the route to the support, subscription and sign-in pages a streaming surface hands to your browser. Either way you sign in with your own account and DRM is served exactly as the service serves it — real ways in, and not the same thing as a Mini TV. The two Astral can frame itself say so on their own row. Nothing here has been tested playing behind a login, and the surface inside Astral has not been watched opening even once.',
   'connectors.streaming.subtitle': '{domain}',
-  'connectors.streaming.action_app': 'Open as app',
+  'connectors.streaming.action_mounted': 'Open inside Astral',
+  'connectors.streaming.action_app': 'Open in its own window',
   'connectors.streaming.action_minitv': 'Paste a link',
   'connectors.streaming.open_site_browser': 'Or open the full site in a browser panel',
   'connectors.streaming.app_failed': 'Astral could not open {service} as an app: {error}',
   'connectors.streaming.play.minitv_keeps_time': 'Plays in the Mini TV — a floating window Astral frames itself, and it keeps your place when you pop it out.',
   'connectors.streaming.play.minitv_restarts': 'Plays in the Mini TV — a floating window Astral frames itself. It has no time API, so popping it out restarts from the beginning.',
   'connectors.streaming.play.registry_unread': 'Astral has not read its video registry yet, so it cannot say whether this one plays in the Mini TV.',
-  'connectors.streaming.registry_missing': 'Astral expected to frame {service} in the Mini TV through `{slug}`, and its video registry does not carry that. The Mini TV is not offered rather than offered and broken; opening it as an app is unaffected.',
+  'connectors.streaming.registry_missing': 'Astral expected to frame {service} in the Mini TV through `{slug}`, and its video registry does not carry that. The Mini TV is not offered rather than offered and broken; opening it inside Astral is unaffected.',
+
+  // The mounted streaming surface itself — `components/streaming/StreamingPanelBody.tsx`.
+  // `fill`/`shrink` are the one gesture that surface has, and they are labelled
+  // in words rather than left as an icon: a service that can only sit in a small
+  // panel is the thing the user called "not an app".
+  'streaming.surface.inside': 'inside Astral',
+  'streaming.surface.fill': 'Fill Astral',
+  'streaming.surface.fill_tip': 'Give this service the whole content area',
+  'streaming.surface.shrink': 'Shrink to panel',
+  'streaming.surface.shrink_tip': 'Put it back in a panel you can move and resize',
+  'streaming.surface.paused': 'Paused — bring this to the front to resume',
+  'streaming.surface.failed': 'Astral could not open {service} inside itself.',
 
   'connectors.session.signed_in': 'Signed in',
   'connectors.session.signed_in.detail': 'Astral can see this service’s own sign-in cookie — its name only, never its value. That is the one thing here that proves a session.',

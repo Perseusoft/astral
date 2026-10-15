@@ -196,20 +196,43 @@ export interface ConnectorRow {
   /** A second, honest way in — "open the publisher's site", "open the site". */
   secondaryKey?: string;
   /**
-   * The app-window action's label — **only when it is not already this row's
-   * primary action.**
+   * The **mounted surface**'s label, when it is not already this row's primary
+   * action.
    *
-   * The app window is what the user asked for ("que sea como app no pagina
-   * web"), so on six of the eight streaming rows it *is* the primary and lives
-   * in `actionKey`. The two Mini TV rows keep their own primary, because the
-   * Mini TV is a different and finished capability and pressing it is how a
-   * link gets pasted — so for those two the app window needs a slot of its
-   * own, and this is it.
+   * The mounted surface is a streaming service as a child webview *inside*
+   * Astral's canvas — `streaming_app_mount` — and it is now the primary on six
+   * of the eight, where it lives in `actionKey`. The two Mini TV rows keep
+   * their own primary, because the Mini TV is a different, finished capability
+   * and pressing it is how a link gets pasted, so for those two the mounted
+   * surface needs a slot of its own and this is it.
    *
-   * The invariant is therefore: `appKey` is set exactly when `actionKey` is
-   * something other than the app window, which is what lets the component
-   * route the primary press by `readiness` alone and keeps one row from
-   * offering the same action twice.
+   * The invariant: `mountKey` is set exactly when `actionKey` is something
+   * other than the mounted surface. Same shape as `appKey` below, and for the
+   * same reason — it lets the component route the primary press by `readiness`
+   * alone and keeps one row from offering the same action twice.
+   */
+  mountKey?: string;
+  /**
+   * The separate-window action's label. Set on **every** streaming row.
+   *
+   * Its own OS window — `streaming_app_open` — chromeless, host-allowlisted,
+   * native fullscreen, on the same `WKWebsiteDataStore.default()` the mounted
+   * surface uses, so a login made on one is already a login on the other.
+   *
+   * It used to be the primary on six rows, and it is not any more:
+   * *"casi solo que lo abrio en una nueva venta tiene que abrirse como
+   * componente de astral no abrir unannueva ventana"* — right contents, wrong
+   * container. It is kept, and kept reachable on all eight, because it is the
+   * only one of the two that has actually been **measured** opening
+   * (`mediaTypesRequiringUserAction=0 elementFullscreen=true
+   * popupsWithoutGesture=true defaultDataStore=true`, on both Netflix and
+   * Crunchyroll), and throwing away measured ground to make a point about
+   * primacy would be a bad trade. Demoted, not deleted.
+   *
+   * Because it is never the primary now, this is set unconditionally rather
+   * than "only when not primary" — and its label has to carry the word
+   * "window", so the user can tell which of the two containers they are about
+   * to get. That distinction is the entire complaint this change answers.
    */
   appKey?: string;
   /**
@@ -277,6 +300,27 @@ export interface ConnectorRow {
  * play**, and **do I have a session**. Everything else on the row exists to
  * keep those two from being misread.
  *
+ * ## Four ways in, and the order of them is the user's correction
+ *
+ * A streaming row offers, in this order:
+ *
+ *  1. **Inside Astral** (`actionKey` on six, `mountKey` on the Mini TV two) —
+ *     `streaming_app_mount`, a child webview in the canvas. The primary,
+ *     because *"tiene que abrirse como componente de astral no abrir unannueva
+ *     ventana"*.
+ *  2. **Its own window** (`appKey`, on all eight) — `streaming_app_open`.
+ *     Demoted from primary, kept because it is the only one of the two that has
+ *     been watched working.
+ *  3. **The Mini TV** (`actionKey` on two) — Astral frames the player itself.
+ *     Still the primary where the registry carries it; it is the only route
+ *     that keeps the playhead on pop-out.
+ *  4. **A browser panel** (`secondaryKey`, on all eight) — the full site, with
+ *     an address bar, which is still the only route to the support,
+ *     subscription and sign-in pages a closed host list hands to Safari.
+ *
+ * The first two are the same webview in two containers, so their labels have to
+ * say which container. Being handed the wrong one is the entire complaint.
+ *
  * ## The first question is answered once, not once per row
  *
  * Six of the eight play the same way — the service's own site in a browser
@@ -330,11 +374,18 @@ export function streamingRows(
       subtitleKey: 'connectors.streaming.subtitle',
       subtitleParams: { domain: service.domain },
       readiness: 'ready',
-      // The app window, which is what the user asked the feature to be: its own
-      // Astral window, no URL bar, the service in the title. `streaming_app.rs`
-      // owns the eight ids and the hosts each window may reach.
-      actionKey: 'connectors.streaming.action_app',
+      // Inside Astral, as one of its own surfaces: `streaming_app_mount`
+      // attaches the service as a child webview over a placeholder in the
+      // canvas. *"tiene que abrirse como componente de astral no abrir
+      // unannueva ventana"* — the separate window was right about everything
+      // except the container, so the container is what changed and the window
+      // moved to `appKey` on every row.
+      actionKey: 'connectors.streaming.action_mounted',
       badgeKeys: [],
+      // Its own window, on all eight. Never the primary any more, and labelled
+      // as a window so the two are never one button. It is the only one of the
+      // two that has been watched working, which is why it is still here.
+      appKey: 'connectors.streaming.action_app',
       // And the browser panel stays, demoted and *named as the browser*. It is
       // still the only route to a support page, a subscription or a login that
       // the app window's closed host list hands to Safari — but the row must
@@ -373,13 +424,14 @@ export function streamingRows(
             : 'connectors.streaming.play.minitv_restarts',
           // The Mini TV is this row's primary and stays that way: it is
           // finished, tested, and the only route that keeps the playhead when
-          // the player is popped out. So the app window — which Rust does
+          // the player is popped out. So the mounted surface — which Rust does
           // serve for both of these ids — gets its own slot rather than taking
-          // the primary off a capability that works.
-          appKey: 'connectors.streaming.action_app',
+          // the primary off a capability that works. `appKey` comes from
+          // `base`, where the separate window now lives on every row.
+          mountKey: 'connectors.streaming.action_mounted',
           // `secondaryKey` comes from `base`: the browser panel, still the
-          // honest full-site route for anything neither the Mini TV nor the
-          // app window can show.
+          // honest full-site route for anything none of the other three can
+          // show.
         };
       }
 
@@ -396,9 +448,11 @@ export function streamingRows(
         // the family's sentence. A `play.browser_fallback` line here would be
         // the third paragraph in a row saying the same thing twice.
         //
-        // No `appKey` either, and that is the invariant and not an omission:
-        // this row's primary fell back to `base`'s app window, so a second
-        // app-window button would be the same action offered twice.
+        // No `mountKey` either, and that is the invariant and not an omission:
+        // this row's primary fell back to `base`'s mounted surface, so a second
+        // "open inside Astral" button would be the same action offered twice.
+        // `appKey` stays — the separate window is on every row and was never
+        // this row's primary.
         return {
           ...base,
           blockedKey: 'connectors.streaming.registry_missing',

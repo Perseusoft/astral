@@ -189,3 +189,67 @@ export const browserSessionProbe = (domains: readonly string[]): Promise<unknown
  */
 export const streamingAppOpen = (serviceId: string): Promise<void> =>
   invoke('streaming_app_open', { serviceId });
+
+/**
+ * Mount a streaming service **inside the main window**, as one of Astral's own
+ * surfaces, and get back the tab id that drives it.
+ *
+ * This is the primary surface. *"casi solo que lo abrio en una nueva venta tiene
+ * que abrirse como componente de astral no abrir unannueva ventana"* — the
+ * contents of `streamingAppOpen` were right and the container was not, so the
+ * same service now attaches as a child webview positioned over a placeholder
+ * div, exactly the way `components/browser/BrowserPanelBody.tsx` positions a
+ * browser panel.
+ *
+ * `x`, `y`, `w`, `h` are logical pixels relative to the main window's content
+ * area — the same frame `browserTabOpen` takes, for the same reason: the
+ * frontend owns the geometry and Rust owns the URL.
+ *
+ * ## The return value is the only id you may use
+ *
+ * It is the **tab id**, and `commands/streaming_app.rs` owns its spelling.
+ * Rebuilding the string here instead of keeping what came back is the one
+ * mistake on this surface with no visible failure: `browser_tab_hide`,
+ * `browser_tab_set_bounds`, `browser_tab_close` and
+ * `browser_tab_toggle_devtools` each `get_webview` the derived label and
+ * `Ok(())` when the lookup finds nothing, so an id Rust never issued produces
+ * a player painted permanently over the canvas that silently ignores every
+ * command aimed at it, and not one line in any log. `store/streaming.ts` keeps
+ * the returned value and is the only thing that ever supplies a tab id for a
+ * mounted service.
+ *
+ * ## Five commands work on it, two refuse it
+ *
+ * Working, with no new Rust at all, because the webview's label is
+ * `astral-tab-<returned id>` and that is the whole contract the per-id
+ * commands derive: `browserTabSetBounds`, `browserTabHide`,
+ * `browserTabsHideAll`, `browserTabClose`, `browserTabToggleDevtools`.
+ *
+ * Refused, by `browser::refuse_if_mounted_service`, with a sentence naming the
+ * five that do work: `browserTabOpen` and `browserTabNavigate` — the two that
+ * take a **URL from TypeScript**. A mounted service's URL comes from Rust's
+ * table of eight and `serviceId` is the only thing this layer gets to pass,
+ * which is what keeps a Safari-UA webview sitting on the user's real cookie jar
+ * from being pointed anywhere a caller likes.
+ *
+ * ## Idempotent, and that is what makes it callable from a ResizeObserver
+ *
+ * A second call for an already-mounted service repositions and resizes that
+ * webview, re-registers it, returns the same id, and deliberately **does not
+ * re-navigate** — re-navigating would throw the user out of whatever they were
+ * watching. So it is safe on every layout change, and no caller needs to track
+ * which services are mounted.
+ *
+ * ## No event comes back
+ *
+ * Unlike `browserTabOpen` there is no `browser:page-loaded`: a mounted service
+ * has no URL bar and no tab title, so nothing in the main window has to react.
+ * Do not wait for one.
+ *
+ * Rejects with a human-readable sentence, safe to render as-is.
+ */
+export const streamingAppMount = (
+  serviceId: string,
+  bounds: { x: number; y: number; w: number; h: number },
+): Promise<string> =>
+  invoke<string>('streaming_app_mount', { serviceId, ...bounds });

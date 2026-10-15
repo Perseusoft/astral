@@ -36,44 +36,63 @@
  *    imports `byok-providers` or `byokLlmHasKey` any more, and why
  *    `connectors-reachable.test.ts` now asserts it never will again.
  *
- * ## Three ways in, and why the row has to keep them apart
+ * ## Four ways in, and why the row has to keep them apart
  *
- * A streaming row can now do three different things, and the whole honesty
- * burden of this component is that the user can tell which one they pressed:
+ * A streaming row can do four different things, and the whole honesty burden of
+ * this component is that the user can tell which one they pressed:
  *
- *  • **An app window** — `streamingAppOpen` → `commands/streaming_app.rs`. Its
- *    own Astral window, no URL bar, the service in the title, fullscreen, the
- *    user's existing session. The **primary** action on six of the eight.
+ *  • **Inside Astral** — `streaming_app_mount` → a child webview in the canvas,
+ *    positioned by `components/streaming/StreamingPanelBody.tsx` over its
+ *    placeholder, filling the content area, no URL bar and no browser
+ *    furniture. The **primary** on six of the eight, and offered on the other
+ *    two through `mountKey`.
+ *  • **Its own window** — `streamingAppOpen` → `commands/streaming_app.rs`.
+ *    Chromeless, the service in the title, native fullscreen, the same cookie
+ *    jar. On **every** row through `appKey`, and the primary on none.
  *  • **The Mini TV** — Astral frames the player itself from Rust's video
  *    registry. The primary on the two rows the registry carries, because it is
  *    the finished path and the only one that keeps the playhead on pop-out.
  *  • **A browser panel** — `browser_tab_open`, a child WKWebView with an honest
- *    Safari UA and no allow-list. Now the **secondary** on every row, and
- *    labelled as the browser, because it is still the only route to the
- *    support, subscription and sign-in pages an app window's closed host list
- *    hands to the system browser.
+ *    Safari UA and no allow-list. The **secondary** on every row, and labelled
+ *    as the browser, because it is still the only route to the support,
+ *    subscription and sign-in pages a closed host list hands to the system
+ *    browser.
  *
- * The demotion is not cosmetic. The browser panel used to be the primary, and
- * the user pressed it and said *"vi que me levanto una pagin web pero no creo
- * que haga streaming como app y es lo que necesito que sea como app no pagina
- * web"* — they were handed a web page and had asked for an app. So a row that
- * offers both without distinguishing them reproduces the complaint, and the
- * secondary's own label carries the word "browser" rather than relying on the
- * family paragraph above it.
+ * ## Two demotions, in the order they were earned
+ *
+ * The browser panel was the primary first, and the user pressed it and said
+ * *"vi que me levanto una pagin web pero no creo que haga streaming como app y
+ * es lo que necesito que sea como app no pagina web"* — handed a web page,
+ * having asked for an app. So the app window took the primary, and it worked
+ * on the first press, measured: `mediaTypesRequiringUserAction=0
+ * elementFullscreen=true popupsWithoutGesture=true defaultDataStore=true`.
+ * And then: *"uff casi solo que lo abrio en una nueva venta tiene que abrirse
+ * como componente de astral no abrir unannueva ventana"*.
+ *
+ * Right contents, wrong container. So the mounted surface is the primary now
+ * and the window is the second offer — demoted, not deleted, because it is the
+ * one of the two that has actually been **watched working**, and discarding
+ * measured ground to make a point about primacy would be a bad trade. The two
+ * labels carry "inside Astral" and "window" respectively, in both languages,
+ * because these two are the *same webview in different containers* and the
+ * container is the entire thing the user is choosing between.
  *
  * `playKey` still exists for the rows whose playback differs from what the
- * family paragraph said, and `appKey` is the app window's slot on the two rows
- * whose primary is the Mini TV — see `ConnectorRow` for that invariant.
+ * family paragraph said; `mountKey` is the mounted surface's slot on the two
+ * rows whose primary is the Mini TV — see `ConnectorRow` for that invariant.
  *
  * ## What has never run
  *
- * `streaming_app_open` is compiled and unit-tested on the Rust side and, at
- * the time this wiring was written, **had never once been executed** — nothing
- * called it. The tests here and in `connectors-reachable.test.ts` prove the
- * button reaches the command with the argument spelled the way
- * `#[tauri::command]` renames it (`serviceId`, not `service_id`, which would be
- * a runtime missing-argument error invisible to `tsc`). They do not prove a
- * window appears, and nothing in this repo can.
+ * `streaming_app_open` had never been executed when it was first wired here;
+ * it has since been watched opening both Netflix and Crunchyroll.
+ * **`streaming_app_mount` has never mounted anything** — it is compiled,
+ * unit-tested on the Rust side, and this is its first caller. The tests here
+ * and in `connectors-reachable.test.ts` prove the press reaches the command
+ * with the argument spelled the way `#[tauri::command]` renames it
+ * (`serviceId`, which would be a runtime missing-argument error invisible to
+ * `tsc` if spelled the other way), and that the tab id Rust returns is the id
+ * every later command is given. They do not prove a player appears, and nothing
+ * in this repo can.
  *
  * ## What this component is, and is not
  *
@@ -417,6 +436,43 @@ const ConnectorsMenu: Component = () => {
   }
 
   /**
+   * Inside Astral — the primary, and the answer to the correction that
+   * followed the app window working.
+   *
+   * *"uff casi solo que lo abrio en una nueva venta tiene que abrirse como
+   * componente de astral no abrir unannueva ventana"*: the window was right
+   * about everything except being a window. So this spawns a `kind:
+   * 'streaming'` panel and `components/streaming/StreamingPanelBody.tsx`
+   * mounts the service into it.
+   *
+   * ## Why this does not call `streaming_app_mount` itself
+   *
+   * The command needs `x, y, w, h` — the frame to attach the child webview at —
+   * and this menu has no idea where the panel will be until the panel has been
+   * laid out and measured. `BrowserPanelBody` has the same shape for the same
+   * reason: the surface that owns the placeholder is the only thing that can
+   * answer "where". A geometry guessed here would be a webview in the wrong
+   * place on the first frame, which on this surface is not cosmetic — the
+   * clip rule hides a webview that overhangs the canvas.
+   *
+   * ## And why there is no error branch here
+   *
+   * There is nothing to catch. The mount happens one layer down and
+   * `store/streaming.ts` keeps Rust's refusal sentence, which the surface
+   * renders where the player would have been. A failure therefore lands on the
+   * panel the user just opened rather than in a menu that has closed — the
+   * opposite of `openStreamingApp` below, which awaits precisely because *it*
+   * is the thing that would close too early.
+   */
+  function openStreamingMounted(row: ConnectorRow): void {
+    const service = streamingOf(row.key);
+    if (!service) return;
+    setAppError(null);
+    dataStore.spawnStreamingPanel(service.id, service.name);
+    hide();
+  }
+
+  /**
    * The app window — what the user asked this feature to be.
    *
    * *"no creo que haga streaming como app y es lo que necesito que sea como app
@@ -484,12 +540,12 @@ const ConnectorsMenu: Component = () => {
     switch (row.family) {
       case 'streaming': {
         // `needs-link` is the Mini TV branch: the row has no video in it, so
-        // pressing it opens the field that will. Everything else opens the app
-        // window — and that is the one-word change this whole branch needed,
-        // because `needs-link` is exactly the set of rows that carry `appKey`
-        // and therefore offer the app window on a button of their own.
+        // pressing it opens the field that will. Everything else opens the
+        // service *inside* Astral — and `needs-link` is exactly the set of rows
+        // that carry `mountKey`, so those two offer the mounted surface on a
+        // button of their own instead of losing it.
         if (row.readiness === 'needs-link') askForLink(row);
-        else void openStreamingApp(row);
+        else openStreamingMounted(row);
         return;
       }
       case 'minitv':
@@ -511,10 +567,22 @@ const ConnectorsMenu: Component = () => {
   }
 
   /**
-   * The `appKey` button — the app window on a row whose primary is the Mini TV.
+   * The `mountKey` button — the mounted surface on a row whose primary is the
+   * Mini TV.
    *
    * Same function the primary calls on the other six, so there is one path to
-   * `streaming_app_open` and not two that can drift.
+   * `streaming_app_mount` and not two that can drift.
+   */
+  function activateMount(row: ConnectorRow): void {
+    if (row.family === 'streaming') openStreamingMounted(row);
+  }
+
+  /**
+   * The `appKey` button — the service in a window of its own, on every row.
+   *
+   * No longer any row's primary, and that is the point: the window works and is
+   * measured, so it is not being thrown away, but *"tiene que abrirse como
+   * componente de astral"* means it is not what a press should land on.
    */
   function activateApp(row: ConnectorRow): void {
     if (row.family === 'streaming') void openStreamingApp(row);
@@ -793,9 +861,34 @@ const ConnectorsMenu: Component = () => {
         </div>
       </Show>
 
-      {/* The app window, on the rows whose primary is the Mini TV. Drawn above
-          the browser panel and with a solid border, because of the three ways
-          in it is the one the user asked for by name. */}
+      {/* Inside Astral, on the rows whose primary is the Mini TV. Drawn first
+          of the extra ways in, and with a solid border, because of the four it
+          is the one the user asked for by name. */}
+      <Show when={p.row.mountKey}>
+        <button
+          onClick={() => activateMount(p.row)}
+          style={{
+            'align-self': 'flex-start',
+            padding: '3px 8px',
+            'border-radius': '6px',
+            border: '1px solid var(--border-subtle)',
+            background: 'var(--surface-2)',
+            color: 'var(--text-primary)',
+            'font-size': 'var(--font-caption)',
+            'font-family': 'inherit',
+            cursor: 'pointer',
+          }}
+        >
+          {t(p.row.mountKey!)}
+        </button>
+      </Show>
+
+      {/* The same service in a window of its own — on every row, and never the
+          primary any more. Drawn below the mounted surface and above the
+          browser panel, which is the order of how much each one is "the app":
+          inside Astral, its own window, the full site. The label carries the
+          word "window" in both languages precisely so this and the one above
+          can never read as the same button. */}
       <Show when={p.row.appKey}>
         <button
           onClick={() => activateApp(p.row)}
@@ -804,8 +897,8 @@ const ConnectorsMenu: Component = () => {
             padding: '3px 8px',
             'border-radius': '6px',
             border: '1px solid var(--border-subtle)',
-            background: 'var(--surface-2)',
-            color: 'var(--text-primary)',
+            background: 'transparent',
+            color: 'var(--text-secondary, var(--text-muted))',
             'font-size': 'var(--font-caption)',
             'font-family': 'inherit',
             cursor: 'pointer',

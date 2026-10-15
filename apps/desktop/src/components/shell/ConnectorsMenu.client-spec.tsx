@@ -40,6 +40,7 @@ const { default: ConnectorsMenu } = await import('./ConnectorsMenu');
 const { resetEmbedProviders } = await import('../video/embed-providers');
 const { resetSiteSessions } = await import('../../lib/site-sessions');
 const { resetVisitedSitesForTests } = await import('../../store/visited-sites');
+const { dataStore } = await import('../../store/data');
 
 /**
  * `browser_session_probe`'s answer when it has nothing to report.
@@ -97,6 +98,9 @@ beforeEach(() => {
   resetEmbedProviders();
   resetSiteSessions();
   resetVisitedSitesForTests();
+  // The primary press spawns a panel rather than invoking anything, so the
+  // panel list is part of this file's observable surface now.
+  dataStore.clear();
   host = document.createElement('div');
   document.body.appendChild(host);
 });
@@ -530,18 +534,23 @@ describe('the menu draws the families when it opens', () => {
   });
 
   /**
-   * The press, and the exact IPC it produces.
+   * The press, and exactly what each of the four buttons produces.
    *
-   * This is the test the feature was missing. `streaming_app_open` was
-   * compiled, unit-tested in Rust, and called by nothing — so the window had
-   * never opened once. Everything else about it can be green while the button
-   * is wired to nothing, which is this project's recurring defect.
+   * This started as the test the feature was missing: `streaming_app_open` was
+   * compiled, unit-tested in Rust and called by nothing, so the window had
+   * never opened once. It then opened on the first press — and the user said
+   * *"casi solo que lo abrio en una nueva venta tiene que abrirse como
+   * componente de astral no abrir unannueva ventana"*. So the primary moved to
+   * the mounted surface and the window kept a button of its own, and the
+   * assertions below are about keeping the two *distinguishable*: same webview,
+   * different container, and the container is what the user is choosing.
    *
-   * What it does **not** prove: that a window appears. There is no window
-   * system here. It proves the user's click reaches `invoke` with the command
-   * name and the argument spelling Rust reads.
+   * What this does **not** prove: that a window appears or that a player
+   * paints. There is no window system here. It proves which code path each
+   * visible label is wired to, and — for the window — the command name and
+   * argument spelling Rust reads.
    */
-  describe('pressing a streaming row opens it as an app window', () => {
+  describe('pressing a streaming row', () => {
     /** Every brand in the streaming family, so a row can be told from a section. */
     const BRANDS = [
       'Netflix',
@@ -599,6 +608,130 @@ describe('the menu draws the families when it opens', () => {
     }
 
     /**
+     * The primary, which is the whole correction.
+     *
+     * Pressing the row has to produce a surface **inside** Astral, and this
+     * menu is deliberately not the thing that invokes `streaming_app_mount`:
+     * the command needs the frame to attach the webview at, and only the panel
+     * that owns the placeholder can measure one. So the observable here is the
+     * panel, and `StreamingPanelBody.client-spec.tsx` is where the IPC it then
+     * produces is pinned.
+     */
+    it('opens a streaming surface inside Astral, not a window', async () => {
+      mockOk();
+      await openMenu();
+
+      buttonIn(rowFor('Netflix'), 'Open inside Astral').click();
+      await settle();
+
+      const panel = dataStore.panels.find((p) => p.kind === 'streaming');
+      expect(panel, 'no streaming surface was opened').toBeDefined();
+      expect(panel!.streamingServiceId).toBe('netflix');
+      expect(panel!.title).toBe('Netflix');
+      // An id, and no URL anywhere on the panel — Rust owns where a mounted
+      // service points.
+      expect(JSON.stringify(panel)).not.toContain('http');
+      // And emphatically not the window, which is now a different button.
+      expect(invoke.mock.calls.some((c) => c[0] === 'streaming_app_open')).toBe(false);
+    });
+
+    /** Each of the six carries its own id into the surface it opens. */
+    it('opens the id the Rust table knows for each brand, inside Astral', async () => {
+      mockOk();
+      mount();
+
+      for (const [brand, id] of [
+        ['Netflix', 'netflix'],
+        ['Prime Video', 'prime-video'],
+        ['Disney+', 'disney-plus'],
+        ['HBO Max', 'hbo-max'],
+        ['Apple TV+', 'apple-tv-plus'],
+        ['Crunchyroll', 'crunchyroll'],
+      ] as const) {
+        dataStore.clear();
+        invoke.mockClear();
+        mockOk();
+        // Reopened with the real shortcut: a successful press closes the menu.
+        pressCmdJ();
+        await settle();
+        buttonIn(rowFor(brand), 'Open inside Astral').click();
+        await settle();
+        const panel = dataStore.panels.find((p) => p.kind === 'streaming');
+        expect(panel?.streamingServiceId, `${brand} opened the wrong id`).toBe(id);
+      }
+    });
+
+    /** All eight can be opened inside Astral — the complaint restated. */
+    it('offers the surface inside Astral on every one of the eight rows', async () => {
+      mockOk();
+      await openMenu();
+      for (const brand of BRANDS) {
+        expect(
+          [...rowFor(brand).querySelectorAll('button')].some(
+            (b) => (b.textContent ?? '').trim() === 'Open inside Astral',
+          ),
+          `${brand} has no way to open inside Astral`,
+        ).toBe(true);
+      }
+    });
+
+    /**
+     * The two containers are never one button.
+     *
+     * They are the same webview with the same user agent, host policy and
+     * cookie jar, and the only difference the user experiences is where it
+     * appears — which is the thing they corrected. Two labels that did not each
+     * name their container would reproduce the complaint with the code already
+     * fixed underneath.
+     */
+    it('keeps "inside Astral" and "its own window" apart on the same row', async () => {
+      mockOk();
+      await openMenu();
+      const labels = [...rowFor('Netflix').querySelectorAll('button')].map((b) =>
+        (b.textContent ?? '').trim(),
+      );
+      expect(labels).toContain('Open inside Astral');
+      expect(labels).toContain('Open in its own window');
+      // The ambiguous wording, which was true of the window and is now true of
+      // the surface, and so can be on neither.
+      expect(labels).not.toContain('Open as app');
+      // And the surface is offered above the window, which is the order of how
+      // much each one is "a component of Astral".
+      expect(labels.indexOf('Open inside Astral')).toBeLessThan(
+        labels.indexOf('Open in its own window'),
+      );
+    });
+
+    /**
+     * The Spanish labels, because the user may be reading them and the next
+     * thing that happens after reading one is pressing it.
+     */
+    it('reads "Abrir dentro de Astral" and "Abrir en su propia ventana" in Spanish', async () => {
+      const { setLanguage } = await import('../../store/language');
+      setLanguage('es');
+      try {
+        mockOk();
+        await openMenu();
+
+        const labels = [...rowFor('Netflix').querySelectorAll('button')].map((b) =>
+          (b.textContent ?? '').trim(),
+        );
+        expect(labels).toContain('Abrir dentro de Astral');
+        expect(labels).toContain('Abrir en su propia ventana');
+        expect(labels).not.toContain('Abrir como app');
+
+        buttonIn(rowFor('Netflix'), 'Abrir dentro de Astral').click();
+        await settle();
+        expect(dataStore.panels.find((p) => p.kind === 'streaming')?.streamingServiceId).toBe(
+          'netflix',
+        );
+        expect(invoke.mock.calls.some((c) => c[0] === 'streaming_app_open')).toBe(false);
+      } finally {
+        setLanguage('en');
+      }
+    });
+
+    /**
      * The argument name, measured through the real component.
      *
      * `#[tauri::command]` renames `service_id` to `serviceId`, and the wrong
@@ -610,7 +743,7 @@ describe('the menu draws the families when it opens', () => {
       mockOk();
       await openMenu();
 
-      buttonIn(rowFor('Netflix'), 'Open as app').click();
+      buttonIn(rowFor('Netflix'), 'Open in its own window').click();
       await settle();
 
       const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
@@ -646,7 +779,7 @@ describe('the menu draws the families when it opens', () => {
         // duplicate every row and `rowFor` would be choosing between two.
         pressCmdJ();
         await settle();
-        buttonIn(rowFor(brand), 'Open as app').click();
+        buttonIn(rowFor(brand), 'Open in its own window').click();
         await settle();
         const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
         expect(call![1], `${brand} sent the wrong id`).toEqual({ serviceId: id });
@@ -654,41 +787,55 @@ describe('the menu draws the families when it opens', () => {
     });
 
     /**
-     * The Mini TV rows keep their primary and gain a button.
+     * The Mini TV rows keep their primary and gain two buttons.
      *
      * YouTube's Mini TV is the finished, tested path and the only one that
      * keeps the playhead on pop-out, so pressing the row still opens the paste
-     * field. The app window is a second button on the same row.
+     * field. The surface inside Astral and the separate window are both second
+     * buttons on the same row — added beside the Mini TV, never over it.
      */
-    it('leaves YouTube pressing the Mini TV, with the app window beside it', async () => {
+    it('leaves YouTube pressing the Mini TV, with both containers beside it', async () => {
       mockOk();
       await openMenu();
 
       const row = rowFor('YouTube');
       // The primary is still the Mini TV, and pressing it opens the field
-      // rather than a window.
+      // rather than a surface or a window.
       buttonIn(row, 'Paste a link').click();
       await settle();
       expect(invoke.mock.calls.some((c) => c[0] === 'streaming_app_open')).toBe(false);
+      expect(dataStore.panels.some((p) => p.kind === 'streaming')).toBe(false);
       expect(host.textContent ?? '').toContain('The link decides the provider');
 
-      // And the app window is reachable from the same row.
-      buttonIn(rowFor('YouTube'), 'Open as app').click();
+      // The surface inside Astral is reachable from the same row.
+      buttonIn(rowFor('YouTube'), 'Open inside Astral').click();
+      await settle();
+      expect(dataStore.panels.find((p) => p.kind === 'streaming')?.streamingServiceId).toBe(
+        'youtube',
+      );
+
+      // And so is the window, which Rust serves for this id too.
+      pressCmdJ();
+      await settle();
+      buttonIn(rowFor('YouTube'), 'Open in its own window').click();
       await settle();
       const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
       expect(call![1]).toEqual({ serviceId: 'youtube' });
     });
 
-    /** All eight have a way in, which is the complaint restated as a test. */
-    it('offers the app window on every one of the eight rows', async () => {
+    /**
+     * The window kept its way in on all eight, demoted rather than deleted: it
+     * is the only one of the two containers that has been *watched* working.
+     */
+    it('offers the separate window on every one of the eight rows', async () => {
       mockOk();
       await openMenu();
       for (const brand of BRANDS) {
         expect(
           [...rowFor(brand).querySelectorAll('button')].some(
-            (b) => (b.textContent ?? '').trim() === 'Open as app',
+            (b) => (b.textContent ?? '').trim() === 'Open in its own window',
           ),
-          `${brand} has no way to open as an app`,
+          `${brand} has no way to open in a window of its own`,
         ).toBe(true);
       }
     });
@@ -704,7 +851,8 @@ describe('the menu draws the families when it opens', () => {
       await openMenu();
       const row = rowFor('Netflix');
       const labels = [...row.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim());
-      expect(labels).toContain('Open as app');
+      expect(labels).toContain('Open inside Astral');
+      expect(labels).toContain('Open in its own window');
       expect(labels).toContain('Or open the full site in a browser panel');
       // The old wording, which is what the user read as "a web page".
       expect(labels).not.toContain('Open the site');
@@ -717,6 +865,9 @@ describe('the menu draws the families when it opens', () => {
       buttonIn(rowFor('Netflix'), 'Or open the full site in a browser panel').click();
       await settle();
       expect(invoke.mock.calls.some((c) => c[0] === 'streaming_app_open')).toBe(false);
+      // A browser panel, with its address bar — not the chromeless surface.
+      expect(dataStore.panels.some((p) => p.kind === 'streaming')).toBe(false);
+      expect(dataStore.panels.some((p) => p.kind === 'browser')).toBe(true);
     });
 
     /**
@@ -736,7 +887,7 @@ describe('the menu draws the families when it opens', () => {
       });
       await openMenu();
 
-      buttonIn(rowFor('Netflix'), 'Open as app').click();
+      buttonIn(rowFor('Netflix'), 'Open in its own window').click();
       await settle();
 
       const text = host.textContent ?? '';
@@ -750,19 +901,29 @@ describe('the menu draws the families when it opens', () => {
     it('closes once the window has been asked for', async () => {
       mockOk();
       await openMenu();
-      buttonIn(rowFor('Netflix'), 'Open as app').click();
+      buttonIn(rowFor('Netflix'), 'Open in its own window').click();
+      await settle();
+      expect(host.textContent ?? '').not.toContain('Crunchyroll');
+    });
+
+    /** And so does the primary, which is the one most presses will land on. */
+    it('closes once the surface has been opened', async () => {
+      mockOk();
+      await openMenu();
+      buttonIn(rowFor('Netflix'), 'Open inside Astral').click();
       await settle();
       expect(host.textContent ?? '').not.toContain('Crunchyroll');
     });
 
     /**
-     * The label the user will actually press.
+     * The window's Spanish label, apart from the surface's and the browser's.
      *
-     * They read the Spanish. "Abrir como app" is the string that has to be on
-     * screen for *"que sea como app no pagina web"* to have been answered, and
-     * it has to be distinguishable from the browser panel's.
+     * Three containers, three sentences, in the language the user may actually
+     * be reading. "Abrir como app" used to be here and is retired in both
+     * dictionaries: it was true of the window and is now true of the surface,
+     * so it is the one wording that cannot stay.
      */
-    it('reads "Abrir como app" in Spanish, apart from the browser panel', async () => {
+    it('reads "Abrir en su propia ventana" in Spanish, apart from the other two', async () => {
       const { setLanguage } = await import('../../store/language');
       setLanguage('es');
       try {
@@ -772,10 +933,11 @@ describe('the menu draws the families when it opens', () => {
         const labels = [...rowFor('Netflix').querySelectorAll('button')].map((b) =>
           (b.textContent ?? '').trim(),
         );
-        expect(labels).toContain('Abrir como app');
+        expect(labels).toContain('Abrir en su propia ventana');
+        expect(labels).toContain('Abrir dentro de Astral');
         expect(labels).toContain('O abrir el sitio completo en un panel de navegador');
 
-        buttonIn(rowFor('Netflix'), 'Abrir como app').click();
+        buttonIn(rowFor('Netflix'), 'Abrir en su propia ventana').click();
         await settle();
         const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
         expect(call![1]).toEqual({ serviceId: 'netflix' });

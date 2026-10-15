@@ -194,11 +194,29 @@ export interface FloatingPanel {
    * older build can still restore one, and `FloatingPanel` shows it a notice
    * rather than an empty frame.
    */
-  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser';
+  /**
+   * `'streaming'` is a streaming service mounted **inside** Astral — a child
+   * webview positioned over a placeholder, like `'browser'`, but with no URL
+   * bar and no URL at all on this side: the service is named by `id` and Rust
+   * owns where it points (`commands/streaming_app.rs`). That is the whole
+   * difference between the two kinds, and it is a security boundary rather than
+   * a styling choice.
+   */
+  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser' | 'streaming';
   /** For a restored legacy 'webview' panel: the URL it was showing. */
   webviewUrl?: string;
   /** For 'browser' panels: the initial URL to load. */
   browserUrl?: string;
+  /**
+   * For `'streaming'` panels: which of Rust's eight this is, and **never a
+   * URL**.
+   *
+   * One of the ids in `lib/streaming-services.ts`, which a Rust test
+   * (`the_table_matches_the_frontends`) keeps identical to `STREAMING_APPS`.
+   * A persisted session can therefore carry one of these across a restart and
+   * the surface re-mounts from the id alone.
+   */
+  streamingServiceId?: string;
   /** For 'synthesis' panels: the AI-generated markdown body. */
   synthesis?: {
     action: 'summarize' | 'compare' | 'join' | 'speech' | 'chart' | 'translate' | 'ask';
@@ -874,6 +892,60 @@ function createDataStore() {
   }
 
   /**
+   * Spawn a streaming service as a panel **filling the canvas**, and say which
+   * panel it is.
+   *
+   * ## Why it opens filled rather than centred at 900×650
+   *
+   * Because a postage-stamp Crunchyroll would fail the request this feature
+   * answers. *"tiene que abrirse como componente de astral"* is about it
+   * feeling like the app's own surface, and a DRM player in a small clipped
+   * child webview is the plausible place for that to disappoint — so the
+   * default is the whole content area and shrinking to a panel is the gesture
+   * the user chooses, not the one they have to undo. `StreamingPanelBody` draws
+   * the labelled way back.
+   *
+   * ## Why `canvasSize()` and not `innerWidth - <a guess>`
+   *
+   * `lib/canvas-bounds.ts` measures `.astral-canvas`, which is the element
+   * panels are positioned inside, so `(0, 0)` plus that size is exactly the
+   * content area with no arithmetic about sidebars that are user-resizable and
+   * can be closed. For this surface the precision is load-bearing rather than
+   * tidy: the mounted webview is hidden outright when its frame overhangs the
+   * canvas horizontally (`StreamingPanelBody`'s `syncBounds`, which is
+   * `BrowserPanelBody`'s rule and exists because narrowing a native webview
+   * reflows the page into a squished layout). A 30px overshoot from a guessed
+   * sidebar width would therefore not look slightly wrong — the player would
+   * not be on screen at all.
+   *
+   * No URL is taken or stored. `serviceId` is one of Rust's eight and the only
+   * thing the frontend may hand `streaming_app_mount`.
+   */
+  function spawnStreamingPanel(serviceId: string, name: string): string {
+    const canvas = canvasSize();
+    const id = `streaming-${serviceId}-${Date.now()}`;
+    const panel: FloatingPanel = {
+      id,
+      serviceId: `streaming:${serviceId}`,
+      title: name,
+      items: [],
+      viewMode: 'list',
+      hints: {},
+      x: 0,
+      y: 0,
+      width: canvas.width,
+      height: canvas.height,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'streaming',
+      streamingServiceId: serviceId,
+    };
+    setState('panels', (prev) => [...prev, panel]);
+    setState('nextZ', (z) => z + 1);
+    return id;
+  }
+
+  /**
    * Bring a saved session back, with every claim of "in progress" dropped.
    *
    * A panel is persisted verbatim, and two of its fields describe work that
@@ -925,6 +997,7 @@ function createDataStore() {
     applyTranslatedItems,
     spawnNotePanel,
     spawnBrowserPanel,
+    spawnStreamingPanel,
     restorePanels,
     bringToFront,
     movePanel,

@@ -65,6 +65,7 @@ import { useBrowserBlocker } from '../../store/browser';
 import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
+import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { language } from '../../store/language';
 import { formatDate, formatDateTime, formatNumber } from '../../lib/format-locale';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
@@ -650,6 +651,28 @@ const FloatingPanel: Component<Props> = (props) => {
     cleanupResize = () => { setResizingPanelId(null); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
   }
 
+  /**
+   * Fill the canvas, or go back to where the panel was.
+   *
+   * ## Why the size is measured and not `innerWidth - 290`
+   *
+   * It used to be `window.innerWidth - 290, window.innerHeight - 140`, and every
+   * term in that is a guess `lib/canvas-bounds.ts` already exists to remove: the
+   * chat sidebar is user-resizable between 260 and 560, defaults to 320, and can
+   * be closed entirely, and the Workspace sidebar opens on the *left* and was
+   * never in the arithmetic at all. `canvasSize()` measures `.astral-canvas` —
+   * the element panels are positioned inside — so `(0, 0)` plus that size is
+   * exactly the content area, whatever the sidebars are doing.
+   *
+   * For the two kinds that hold a **native child webview** this stopped being a
+   * tidiness argument. `BrowserPanelBody` and `StreamingPanelBody` hide their
+   * webview outright when its frame overhangs the canvas horizontally by more
+   * than 8px, because narrowing a native webview reflows the embedded page into
+   * a squished layout. With the default 320px chat sidebar the old guess
+   * overshot by 30px — so maximizing a panel with a webview in it did not look
+   * slightly wrong, it made the page disappear and replaced it with the "paused"
+   * card. Measuring makes that overshoot zero.
+   */
   function toggleMaximize() {
     if (maximized()) {
       dataStore.movePanel(props.panel.id, savedPos.x, savedPos.y);
@@ -657,8 +680,9 @@ const FloatingPanel: Component<Props> = (props) => {
       setMaximized(false);
     } else {
       savedPos = { x: props.panel.x, y: props.panel.y, w: props.panel.width, h: props.panel.height };
+      const canvas = canvasSize();
       dataStore.movePanel(props.panel.id, 0, 0);
-      dataStore.resizePanel(props.panel.id, window.innerWidth - 290, window.innerHeight - 140);
+      dataStore.resizePanel(props.panel.id, canvas.width, canvas.height);
       dataStore.bringToFront(props.panel.id);
       setMaximized(true);
     }
@@ -771,13 +795,19 @@ const FloatingPanel: Component<Props> = (props) => {
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
           <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
-          <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
-            {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
-          </span>
-          <SourceBadge
-            source={inferDataSource(props.panel.serviceId)}
-            derived={(props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived}
-          />
+          {/* An item count and a data-source badge are claims about objects a
+              service sent. A mounted streaming surface has none — it is a
+              native webview, not a UADP answer — so a `0` and a provenance
+              chip would both be sentences about nothing. */}
+          <Show when={props.panel.kind !== 'streaming'}>
+            <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
+              {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
+            </span>
+            <SourceBadge
+              source={inferDataSource(props.panel.serviceId)}
+              derived={(props.panel.items[0]?.data as { derived?: unknown } | undefined)?.derived}
+            />
+          </Show>
         </div>
         <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
           {/* Service indicator */}
@@ -853,13 +883,17 @@ const FloatingPanel: Component<Props> = (props) => {
               </svg>
             </HdrBtn>
           </Show>
-          <HdrBtn
-            aria-label={t(searchOpen() ? 'panel.search_close' : 'panel.search')}
-            title={t(searchOpen() ? 'panel.search_close' : 'panel.search_tip')}
-            active={searchOpen()}
-            onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          </HdrBtn>
+          {/* Nothing to filter on a native webview. The service has its own
+              search, inside itself. */}
+          <Show when={props.panel.kind !== 'streaming'}>
+            <HdrBtn
+              aria-label={t(searchOpen() ? 'panel.search_close' : 'panel.search')}
+              title={t(searchOpen() ? 'panel.search_close' : 'panel.search_tip')}
+              active={searchOpen()}
+              onClick={() => { setSearchOpen(o => !o); setTimeout(() => searchRef?.focus(), 50); }}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            </HdrBtn>
+          </Show>
           {/* Arrange — the keyboard path to everything edge-snapping can do.
               Hidden while minimized (there is no geometry to arrange on a 36px
               strip) and while maximized (the panel already fills the canvas and
@@ -888,6 +922,15 @@ const FloatingPanel: Component<Props> = (props) => {
           }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
           </HdrBtn>
+          {/* Not on a streaming surface, and this is a conflict and not a
+              preference. `StreamingPanelBody` has its own labelled Fill/Shrink,
+              which moves and resizes the panel *without* setting `maximized` —
+              so a user who maximized from here and then shrank from there would
+              be left with `maximized() === true` on a panel that no longer
+              fills anything, and `onDragStart` refuses to drag a maximized
+              panel. One gesture for "fill the content area", and it is the one
+              that says so in words. */}
+          <Show when={props.panel.kind !== 'streaming'}>
           <button
             class="icon-btn"
             aria-label={maximized() ? t('panel.restore') : t('panel.expand')}
@@ -910,6 +953,7 @@ const FloatingPanel: Component<Props> = (props) => {
               : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
             }
           </button>
+          </Show>
           <HdrBtn aria-label={t('panel.close_to_sidebar')} onClick={() => {
             setExitAnim('hide');
             setTimeout(() => {
@@ -1071,9 +1115,24 @@ const FloatingPanel: Component<Props> = (props) => {
         />
       </Show>
 
+      {/* A streaming service mounted inside Astral. Same always-mounted rule as
+          the browser panel — the webview must survive minimize/restore, or the
+          user loses what they were watching to a 36px strip. It is handed the
+          service *id* and no URL: Rust owns where a mounted service points
+          (`commands/streaming_app.rs`). */}
+      <Show when={props.panel.kind === 'streaming' && props.panel.streamingServiceId}>
+        <StreamingPanelBody
+          panelId={props.panel.id}
+          serviceId={props.panel.streamingServiceId!}
+          serviceName={props.panel.title}
+          minimized={props.panel.minimized ?? false}
+          onResizeStart={onResizeStart}
+        />
+      </Show>
+
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
+      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && props.panel.kind !== 'streaming' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* Demo Mode: a discreet strip above the component pointing at the
             protocol data behind it. Hidden outside Demo Mode — the header icon
