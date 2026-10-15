@@ -169,6 +169,11 @@ fn main() {
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_toggle_devtools,
             commands::web_session::browser_session_probe,
+            // Streaming services as app windows (`commands/streaming_app.rs`).
+            // Takes a service id and never a URL: Rust owns the table that maps
+            // an id to its home URL and its allowed hosts, so the set of places
+            // an app window can ever point is fixed at compile time.
+            commands::streaming_app::streaming_app_open,
             commands::gateway::gateway_sign,
             commands::secret::secret_set,
             commands::secret::secret_delete,

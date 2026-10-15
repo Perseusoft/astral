@@ -693,7 +693,10 @@ fn the_updater_plugin_is_actually_registered() {
 
 /// `commands/web_session.rs` answers "is the user signed in to this service?"
 /// by reading `WKWebsiteDataStore.default()`. That is only the right store while
-/// the browser panels are *on* it.
+/// every surface that signs in is *on* it — the browser panels
+/// (`commands/browser.rs`) and, since they exist, the streaming app windows
+/// (`commands/streaming_app.rs`), which are the surface the user was promised
+/// would already hold the login they made in a panel.
 ///
 /// `wry` puts a webview on a different store in exactly two cases
 /// (`wry-0.57.0/src/wkwebview/mod.rs:228-247`): `incognito`, and a
@@ -723,6 +726,53 @@ fn the_browser_panels_use_the_default_data_store() {
          `browser_session_probe` reads WKWebsiteDataStore.default() and would report \
          every service as signed-out. Teach `commands/web_session.rs` which store to \
          read before relaxing this."
+    );
+}
+
+/// The streaming app windows must carry the same three guarantees the browser
+/// panels carry, and all three are invisible at runtime until a user clicks.
+///
+/// `the_browser_panels_use_the_default_data_store` above already covers the
+/// store for every file in `src/`, including this one, which is why that is not
+/// repeated here. What is left is the pair that is specific to a *window*:
+///
+///  * **The media knobs.** `verify_media_knobs` was measured firing on every
+///    browser panel opened on 2026-10-14, reporting
+///    `isElementFullscreenEnabled == false` and repairing it. A window that
+///    skips the call gets a fullscreen button that does nothing, and the user
+///    blames the service.
+///  * **SSO in place.** Without `on_new_window`, `wry`'s `WKUIDelegate`
+///    returns nil and a "Sign in with Google" popup opens *nothing at all*,
+///    silently. "El logear se tiene que abrir internamente en Astral."
+///
+/// Asserted as text because neither can be asserted any other way without a
+/// running app: there is no window to inspect in a `cargo test`.
+#[test]
+fn the_streaming_app_windows_keep_the_panels_guarantees() {
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/streaming_app.rs"))
+        .expect("src/commands/streaming_app.rs must be readable");
+    let code = strip_comments(&source);
+
+    assert!(
+        code.contains("verify_media_knobs"),
+        "commands/streaming_app.rs no longer calls verify_media_knobs. The app window \
+         would open with element fullscreen off — measured as the macOS default on \
+         2026-10-14 — so the player's fullscreen button would do nothing and nothing \
+         would say why"
+    );
+    assert!(
+        code.contains("on_new_window") && code.contains("NewWindowResponse::Allow"),
+        "commands/streaming_app.rs no longer allows new windows. A WKWebView whose \
+         uiDelegate declines returns nil, which means a Sign-in-with-Google popup \
+         opens nothing and logs nothing — the exact failure that made the browser \
+         panels unable to sign in"
+    );
+    assert!(
+        !code.contains("async fn streaming_app_open"),
+        "streaming_app_open must not be async. Tauri runs async commands on the \
+         runtime's worker pool, and `WebviewWindowBuilder::build` off the main thread \
+         on macOS does not fail — it hangs, with no log line and a promise that never \
+         settles (measured while building pip.rs; see its `pip_open` note)"
     );
 }
 

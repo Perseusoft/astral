@@ -10,5 +10,6 @@ pub mod gateway;
 pub mod ping;
 pub mod prism;
 pub mod secret;
+pub mod streaming_app;
 pub mod update;
 pub mod web_session;

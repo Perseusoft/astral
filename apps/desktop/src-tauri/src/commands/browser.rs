@@ -110,7 +110,7 @@ fn label_for(tab_id: &str) -> String {
 /// left alone — but on Windows it is exactly the UA-vs-engine mismatch the
 /// original comment here warned about, and it is worth fixing on the day Astral
 /// ships a Windows build that has to sign in anywhere.
-fn browser_ua() -> &'static str {
+pub(crate) fn browser_ua() -> &'static str {
     use std::sync::OnceLock;
     static UA: OnceLock<String> = OnceLock::new();
     UA.get_or_init(|| {
@@ -212,7 +212,7 @@ fn plist_short_version(xml: &str) -> Option<String> {
 /// Non-`http(s)` schemes are refused outright: a `window.open()` of
 /// `javascript:`, `file:` or a custom scheme has no legitimate SSO use and would
 /// be opening a chrome-less window on a URL the user never saw.
-fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -> bool {
+pub(crate) fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -> bool {
     let allowed = matches!(url.scheme(), "http" | "https");
     if allowed {
         tracing::info!("browser: opening popup window for {}", url.host_str().unwrap_or("?"));
@@ -254,6 +254,14 @@ fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -> bool {
 /// loud once per tab, and the two knobs that *can* be repaired after creation
 /// are repaired.
 ///
+/// It stopped being hypothetical on 2026-10-14: opening a panel logged
+/// `elementFullscreen` as **disabled** and repaired it, on every panel. Which
+/// is why `commands/streaming_app.rs` calls this on each app window it builds
+/// as well — the same webview, the same knobs, and a streaming app whose
+/// fullscreen button does nothing is the one failure that feature exists to
+/// avoid. The `label` in every line below is the webview's, so a panel reads
+/// `astral-tab-…` and an app window reads `astral-app-…`.
+///
 /// ## Why only two of three can be repaired
 ///
 /// Measured, because the usual answer ("`WKWebView.configuration` is
@@ -266,7 +274,7 @@ fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -> bool {
 /// itself rather than on `preferences`, is silently discarded. Hence a repair
 /// for two and a loud complaint for the third.
 #[cfg(target_os = "macos")]
-fn verify_media_knobs(webview: &tauri::webview::PlatformWebview, label: &str) {
+pub(crate) fn verify_media_knobs(webview: &tauri::webview::PlatformWebview, label: &str) {
     use objc2_web_kit::WKWebView;
 
     let ptr = webview.inner();

@@ -30,6 +30,7 @@
     "allow-browser-tab-close",
     "allow-browser-tab-toggle-devtools",
     "allow-browser-session-probe",
+    "allow-streaming-app-open",
     "allow-gateway-sign",
     "allow-secret-set",
     "allow-secret-delete",
