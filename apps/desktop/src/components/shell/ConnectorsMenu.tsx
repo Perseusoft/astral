@@ -36,15 +36,44 @@
  *    imports `byok-providers` or `byokLlmHasKey` any more, and why
  *    `connectors-reachable.test.ts` now asserts it never will again.
  *
- * ## Honesty, which is the whole point of the row
+ * ## Three ways in, and why the row has to keep them apart
  *
- * Six of the eight streaming services are "Astral opens the site and you sign
- * in there". That is a real capability — `browser_tab_open` is a child
- * WKWebView with an honest Safari UA and no allow-list — and it is **not** the
- * same thing as the Mini TV, which Astral frames itself from Rust's registry.
- * A row that leaves those indistinguishable is a row claiming an integration
- * that does not exist. `playKey` is mandatory on every streaming row for that
- * reason, and it is drawn before anything else on the line.
+ * A streaming row can now do three different things, and the whole honesty
+ * burden of this component is that the user can tell which one they pressed:
+ *
+ *  • **An app window** — `streamingAppOpen` → `commands/streaming_app.rs`. Its
+ *    own Astral window, no URL bar, the service in the title, fullscreen, the
+ *    user's existing session. The **primary** action on six of the eight.
+ *  • **The Mini TV** — Astral frames the player itself from Rust's video
+ *    registry. The primary on the two rows the registry carries, because it is
+ *    the finished path and the only one that keeps the playhead on pop-out.
+ *  • **A browser panel** — `browser_tab_open`, a child WKWebView with an honest
+ *    Safari UA and no allow-list. Now the **secondary** on every row, and
+ *    labelled as the browser, because it is still the only route to the
+ *    support, subscription and sign-in pages an app window's closed host list
+ *    hands to the system browser.
+ *
+ * The demotion is not cosmetic. The browser panel used to be the primary, and
+ * the user pressed it and said *"vi que me levanto una pagin web pero no creo
+ * que haga streaming como app y es lo que necesito que sea como app no pagina
+ * web"* — they were handed a web page and had asked for an app. So a row that
+ * offers both without distinguishing them reproduces the complaint, and the
+ * secondary's own label carries the word "browser" rather than relying on the
+ * family paragraph above it.
+ *
+ * `playKey` still exists for the rows whose playback differs from what the
+ * family paragraph said, and `appKey` is the app window's slot on the two rows
+ * whose primary is the Mini TV — see `ConnectorRow` for that invariant.
+ *
+ * ## What has never run
+ *
+ * `streaming_app_open` is compiled and unit-tested on the Rust side and, at
+ * the time this wiring was written, **had never once been executed** — nothing
+ * called it. The tests here and in `connectors-reachable.test.ts` prove the
+ * button reaches the command with the argument spelled the way
+ * `#[tauri::command]` renames it (`serviceId`, not `service_id`, which would be
+ * a runtime missing-argument error invisible to `tsc`). They do not prove a
+ * window appears, and nothing in this repo can.
  *
  * ## What this component is, and is not
  *
@@ -122,6 +151,7 @@ import { OPEN_CONNECTORS_EVENT, openSettingsTab } from '../../lib/connector-inte
 import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
 import { performLinkAction } from '../../lib/link-router';
 import { isPlayableLink } from '../../lib/minitv-source';
+import { streamingAppOpen } from '../../lib/commands';
 
 /* ────────────────────────────────────────────────────────────────────
  * Colour
@@ -192,6 +222,21 @@ const ConnectorsMenu: Component = () => {
   const [linkFor, setLinkFor] = createSignal<string | null>(null);
   const [linkValue, setLinkValue] = createSignal('');
   const [linkError, setLinkError] = createSignal<string | null>(null);
+
+  /**
+   * The row whose app window Rust refused, and the sentence it refused with.
+   *
+   * Keyed by row because the menu stays open on failure: `streaming_app_open`
+   * rejects with a string already written for a human, and the one place that
+   * sentence is worth anything is under the button that produced it. A thrown
+   * error swallowed into a `console.error` here would be the menu's version of
+   * "built, tested, unreachable" — a button that does nothing, silently.
+   *
+   * Not a record of which windows are *open*: `streaming_app.rs` asks the
+   * frontend not to keep one, because a second call focuses the existing window
+   * and Tauri's registry is the single copy of that fact.
+   */
+  const [appError, setAppError] = createSignal<{ key: string; message: string } | null>(null);
 
   // The "open something new" field.
   const [siteValue, setSiteValue] = createSignal('');
@@ -291,6 +336,9 @@ const ConnectorsMenu: Component = () => {
     setQuery('');
     setLinkFor(null);
     setLinkError(null);
+    // A refusal from a previous visit is stale the moment the menu reopens —
+    // the window system may well say yes this time.
+    setAppError(null);
     setTimeout(() => searchRef?.focus(), 60);
   }
 
@@ -299,6 +347,7 @@ const ConnectorsMenu: Component = () => {
     setLinkFor(null);
     setLinkValue('');
     setLinkError(null);
+    setAppError(null);
     setSiteValue('');
   }
 
@@ -367,6 +416,46 @@ const ConnectorsMenu: Component = () => {
     if (service) openSite(service.url);
   }
 
+  /**
+   * The app window — what the user asked this feature to be.
+   *
+   * *"no creo que haga streaming como app y es lo que necesito que sea como app
+   * no pagina web"*: they pressed a streaming row, got a floating panel with a
+   * URL bar, and read it as a web page. `streaming_app_open` is the answer —
+   * its own Astral window, no chrome, the service in the title, fullscreen,
+   * their existing session.
+   *
+   * Three things this deliberately does:
+   *
+   *  • passes `service.id` and nothing else. Rust owns the table, so the id is
+   *    the only way in and a URL is not a parameter this command has;
+   *  • **awaits before hiding.** Closing the menu first would throw the
+   *    refusal sentence into a menu that no longer exists, and the user would
+   *    be left pressing a button that appears to do nothing — which is the
+   *    exact defect class this project has logged fifteen times;
+   *  • keeps no note of what it opened. A second press focuses the window Rust
+   *    already built.
+   */
+  async function openStreamingApp(row: ConnectorRow): Promise<void> {
+    const service = streamingOf(row.key);
+    if (!service) return;
+    setAppError(null);
+    try {
+      await streamingAppOpen(service.id);
+      hide();
+    } catch (e) {
+      // Rust's own sentence, shown as-is — it names either the id it does not
+      // know or what the window system refused.
+      setAppError({
+        key: row.key,
+        message: t('connectors.streaming.app_failed', {
+          service: service.name,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+      });
+    }
+  }
+
   /** The link is parsed by the parser that already exists. */
   function playPastedLink(row: ConnectorRow): void {
     const url = linkValue().trim();
@@ -395,9 +484,12 @@ const ConnectorsMenu: Component = () => {
     switch (row.family) {
       case 'streaming': {
         // `needs-link` is the Mini TV branch: the row has no video in it, so
-        // pressing it opens the field that will. Everything else opens the site.
+        // pressing it opens the field that will. Everything else opens the app
+        // window — and that is the one-word change this whole branch needed,
+        // because `needs-link` is exactly the set of rows that carry `appKey`
+        // and therefore offer the app window on a button of their own.
         if (row.readiness === 'needs-link') askForLink(row);
-        else openStreamingSite(row);
+        else void openStreamingApp(row);
         return;
       }
       case 'minitv':
@@ -416,6 +508,16 @@ const ConnectorsMenu: Component = () => {
 
   function activateSecondary(row: ConnectorRow): void {
     if (row.family === 'streaming') openStreamingSite(row);
+  }
+
+  /**
+   * The `appKey` button — the app window on a row whose primary is the Mini TV.
+   *
+   * Same function the primary calls on the other six, so there is one path to
+   * `streaming_app_open` and not two that can drift.
+   */
+  function activateApp(row: ConnectorRow): void {
+    if (row.family === 'streaming') void openStreamingApp(row);
   }
 
   /* ── Pieces ───────────────────────────────────────────────────── */
@@ -688,6 +790,35 @@ const ConnectorsMenu: Component = () => {
           }}
         >
           {t(p.row.blockedKey!, p.row.blockedParams)}
+        </div>
+      </Show>
+
+      {/* The app window, on the rows whose primary is the Mini TV. Drawn above
+          the browser panel and with a solid border, because of the three ways
+          in it is the one the user asked for by name. */}
+      <Show when={p.row.appKey}>
+        <button
+          onClick={() => activateApp(p.row)}
+          style={{
+            'align-self': 'flex-start',
+            padding: '3px 8px',
+            'border-radius': '6px',
+            border: '1px solid var(--border-subtle)',
+            background: 'var(--surface-2)',
+            color: 'var(--text-primary)',
+            'font-size': 'var(--font-caption)',
+            'font-family': 'inherit',
+            cursor: 'pointer',
+          }}
+        >
+          {t(p.row.appKey!)}
+        </button>
+      </Show>
+
+      {/* Rust refused to open the window, in Rust's own words. */}
+      <Show when={appError()?.key === p.row.key}>
+        <div style={{ 'font-size': 'var(--font-caption)', color: '#FF5C5C', 'line-height': '1.5' }}>
+          {appError()!.message}
         </div>
       </Show>
 

@@ -8,21 +8,39 @@
  * sitting beside a UADP service row reads as "Astral has a Netflix connector",
  * and Astral has nothing of the kind.
  *
- * What Astral does have is two genuinely different capabilities, and the defect
- * the first version of this menu had was that it never said which was which:
+ * What Astral does have is three genuinely different capabilities, and the
+ * defect the first version of this menu had was that it never said which was
+ * which:
  *
+ *  • **An app window** — `commands/streaming_app.rs` opens the service as its
+ *    own chrome-less Astral window, fullscreen, on the user's existing session,
+ *    with a closed list of hosts it may navigate to. **All eight** below have
+ *    one, and Rust owns that table — the `id` field here is the only thing the
+ *    frontend may hand it, and a Rust test fails the build if the two lists of
+ *    ids drift apart.
  *  • **Mini TV** — `crates/prism/src/video.rs` owns a registry of services
  *    Astral can *frame*: it validates the id, writes the wrapper, and names the
  *    one origin the frame may load. Two of the eight below are in it.
  *  • **A browser panel** — `browser_tab_open` opens any URL as a child
  *    WKWebView with an honest Safari user agent and no allow-list. The user
  *    signs in themselves, on the service's own page, and DRM is served exactly
- *    as the service serves it. Six of the eight below are this.
+ *    as the service serves it.
  *
- * So every row carries `how`, and the row renders it before anything else. "We
- * open the site and you sign in there" is a real capability and worth a row; it
- * is *not* the same thing as the Mini TV, and the only dishonest version of
- * this table is the one that leaves the reader unable to tell.
+ * So every row carries `how`, and the row renders it before anything else.
+ *
+ * **`how` is about the Mini TV, not about the app window.** It answers "can
+ * Astral frame this itself?", which is the one question of the three that
+ * depends on a registry that might disagree — hence `resolvePlayback` below.
+ * The app window needs no such field: it is available for every id in the
+ * table, unconditionally, because Rust's table and this one are kept identical
+ * by a test rather than by a flag here. The row's *primary* action is the app
+ * window except where `how` is `'minitv'`, and `lib/connectors.ts` is where
+ * that choice is made and tested.
+ *
+ * "We open the site and you sign in there" is a real capability and worth
+ * offering; it is *not* the same thing as the Mini TV and *not* the same thing
+ * as an app window, and the only dishonest version of this table is the one
+ * that leaves the reader unable to tell.
  *
  * ## Why these eight
  *

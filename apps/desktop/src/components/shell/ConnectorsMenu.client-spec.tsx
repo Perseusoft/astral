@@ -449,7 +449,7 @@ describe('the menu draws the families when it opens', () => {
 
     const text = host.textContent ?? '';
     // Said once, at family level.
-    expect(text).toContain('full site in its own browser panel');
+    expect(text).toContain('full site in a browser panel');
     expect(text).toContain('Plays in the Mini TV');
     // Twitch has no time API in the registry, so the row warns before it is pressed.
     expect(text).toContain('popping it out restarts from the beginning');
@@ -475,7 +475,11 @@ describe('the menu draws the families when it opens', () => {
 
     const text = host.textContent ?? '';
     const occurrences = (needle: string): number => text.split(needle).length - 1;
-    expect(occurrences('full site in its own browser panel')).toBe(1);
+    // The *explanation* of the browser panel, which is the thing that used to
+    // be repeated six times. Its own words, not the words shared with the
+    // secondary button's label — every row carries that label now, on purpose,
+    // and counting it would be counting the fix as the defect.
+    expect(occurrences('DRM is served exactly as the service serves it')).toBe(1);
     // And the old per-row wording is gone entirely.
     expect(occurrences('full site in an Astral browser panel')).toBe(0);
     expect(occurrences('DRM as the service serves it')).toBe(0);
@@ -523,6 +527,262 @@ describe('the menu draws the families when it opens', () => {
     const text = host.textContent ?? '';
     expect(text).toContain('video registry does not carry that');
     expect(text).toContain('twitch');
+  });
+
+  /**
+   * The press, and the exact IPC it produces.
+   *
+   * This is the test the feature was missing. `streaming_app_open` was
+   * compiled, unit-tested in Rust, and called by nothing — so the window had
+   * never opened once. Everything else about it can be green while the button
+   * is wired to nothing, which is this project's recurring defect.
+   *
+   * What it does **not** prove: that a window appears. There is no window
+   * system here. It proves the user's click reaches `invoke` with the command
+   * name and the argument spelling Rust reads.
+   */
+  describe('pressing a streaming row opens it as an app window', () => {
+    /** Every brand in the streaming family, so a row can be told from a section. */
+    const BRANDS = [
+      'Netflix',
+      'Prime Video',
+      'Disney+',
+      'HBO Max',
+      'Apple TV+',
+      'Crunchyroll',
+      'YouTube',
+      'Twitch',
+    ];
+
+    /**
+     * One brand's row element.
+     *
+     * The outermost element that mentions exactly one of the eight brands and
+     * contains a button — which is the row, not the section above it and not
+     * the header row inside it.
+     */
+    function rowFor(brand: string): HTMLElement {
+      const candidates = [...host.querySelectorAll('div')].filter((d) => {
+        const text = d.textContent ?? '';
+        return (
+          text.includes(brand) &&
+          BRANDS.filter((b) => text.includes(b)).length === 1 &&
+          d.querySelector('button') !== null
+        );
+      });
+      expect(candidates.length, `no row found for ${brand}`).toBeGreaterThan(0);
+      return candidates[0] as HTMLElement;
+    }
+
+    /** A button in that row, by its exact visible label. */
+    function buttonIn(row: HTMLElement, label: string): HTMLButtonElement {
+      const match = [...row.querySelectorAll('button')].filter(
+        (b) => (b.textContent ?? '').trim() === label,
+      );
+      expect(match.length, `no button labelled "${label}"`).toBe(1);
+      return match[0] as HTMLButtonElement;
+    }
+
+    /** Rust says yes to the window and nothing else changes. */
+    function mockOk(): void {
+      invoke.mockImplementation((command: string) => {
+        if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
+        if (command === 'streaming_app_open') return Promise.resolve(null);
+        return Promise.resolve(PROVIDER_TABLE);
+      });
+    }
+
+    async function openMenu(): Promise<void> {
+      mount();
+      pressCmdJ();
+      await settle();
+    }
+
+    /**
+     * The argument name, measured through the real component.
+     *
+     * `#[tauri::command]` renames `service_id` to `serviceId`, and the wrong
+     * spelling is a *runtime* missing-argument error that no type-check and no
+     * static grep of the component would catch. So the assertion is on the
+     * object that actually crossed the boundary.
+     */
+    it('sends streaming_app_open with serviceId, not service_id', async () => {
+      mockOk();
+      await openMenu();
+
+      buttonIn(rowFor('Netflix'), 'Open as app').click();
+      await settle();
+
+      const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
+      expect(call, 'the button invoked no command at all').toBeDefined();
+      expect(call![1]).toEqual({ serviceId: 'netflix' });
+      // Spelled out, because `toEqual` above would also pass for a key added
+      // alongside the right one.
+      expect(Object.keys(call![1] as object)).toEqual(['serviceId']);
+      expect(call![1]).not.toHaveProperty('service_id');
+      // And an id, never a URL — Rust owns the table for that reason.
+      expect(JSON.stringify(call![1])).not.toContain('http');
+    });
+
+    /** Each of the six sends its own id, and the ids are Rust's. */
+    it('sends the id the Rust table knows for each brand', async () => {
+      mockOk();
+      // Mounted closed: the loop opens it, because ⌘J toggles and a press that
+      // succeeded has closed it again by the next iteration.
+      mount();
+
+      for (const [brand, id] of [
+        ['Netflix', 'netflix'],
+        ['Prime Video', 'prime-video'],
+        ['Disney+', 'disney-plus'],
+        ['HBO Max', 'hbo-max'],
+        ['Apple TV+', 'apple-tv-plus'],
+        ['Crunchyroll', 'crunchyroll'],
+      ] as const) {
+        invoke.mockClear();
+        mockOk();
+        // Reopened with the real shortcut, because a successful press closes
+        // the menu. Not remounted: a second render into the same host would
+        // duplicate every row and `rowFor` would be choosing between two.
+        pressCmdJ();
+        await settle();
+        buttonIn(rowFor(brand), 'Open as app').click();
+        await settle();
+        const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
+        expect(call![1], `${brand} sent the wrong id`).toEqual({ serviceId: id });
+      }
+    });
+
+    /**
+     * The Mini TV rows keep their primary and gain a button.
+     *
+     * YouTube's Mini TV is the finished, tested path and the only one that
+     * keeps the playhead on pop-out, so pressing the row still opens the paste
+     * field. The app window is a second button on the same row.
+     */
+    it('leaves YouTube pressing the Mini TV, with the app window beside it', async () => {
+      mockOk();
+      await openMenu();
+
+      const row = rowFor('YouTube');
+      // The primary is still the Mini TV, and pressing it opens the field
+      // rather than a window.
+      buttonIn(row, 'Paste a link').click();
+      await settle();
+      expect(invoke.mock.calls.some((c) => c[0] === 'streaming_app_open')).toBe(false);
+      expect(host.textContent ?? '').toContain('The link decides the provider');
+
+      // And the app window is reachable from the same row.
+      buttonIn(rowFor('YouTube'), 'Open as app').click();
+      await settle();
+      const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
+      expect(call![1]).toEqual({ serviceId: 'youtube' });
+    });
+
+    /** All eight have a way in, which is the complaint restated as a test. */
+    it('offers the app window on every one of the eight rows', async () => {
+      mockOk();
+      await openMenu();
+      for (const brand of BRANDS) {
+        expect(
+          [...rowFor(brand).querySelectorAll('button')].some(
+            (b) => (b.textContent ?? '').trim() === 'Open as app',
+          ),
+          `${brand} has no way to open as an app`,
+        ).toBe(true);
+      }
+    });
+
+    /**
+     * The browser panel is still here and no longer confusable with the app.
+     *
+     * Being handed a browser when they wanted an app is the whole complaint, so
+     * a row that offered both without distinguishing them would reproduce it.
+     */
+    it('names the browser panel as the browser, on its own button', async () => {
+      mockOk();
+      await openMenu();
+      const row = rowFor('Netflix');
+      const labels = [...row.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim());
+      expect(labels).toContain('Open as app');
+      expect(labels).toContain('Or open the full site in a browser panel');
+      // The old wording, which is what the user read as "a web page".
+      expect(labels).not.toContain('Open the site');
+    });
+
+    /** And it still opens a browser panel, not a window. */
+    it('keeps the browser panel on the browser path', async () => {
+      mockOk();
+      await openMenu();
+      buttonIn(rowFor('Netflix'), 'Or open the full site in a browser panel').click();
+      await settle();
+      expect(invoke.mock.calls.some((c) => c[0] === 'streaming_app_open')).toBe(false);
+    });
+
+    /**
+     * Rust refused, and the user is told why.
+     *
+     * Tauri rejects with the command's `Err(String)` as a bare string, and that
+     * string is already written for a human. The menu stays open, because a
+     * sentence shown in a menu that just closed is a sentence nobody reads.
+     */
+    it('shows the refusal and stays open when Rust says no', async () => {
+      invoke.mockImplementation((command: string) => {
+        if (command === 'browser_session_probe') return Promise.resolve(EMPTY_PROBE_REPORT);
+        if (command === 'streaming_app_open') {
+          return Promise.reject('could not build the Netflix window: no display');
+        }
+        return Promise.resolve(PROVIDER_TABLE);
+      });
+      await openMenu();
+
+      buttonIn(rowFor('Netflix'), 'Open as app').click();
+      await settle();
+
+      const text = host.textContent ?? '';
+      expect(text).toContain('could not build the Netflix window: no display');
+      expect(text).toContain('Netflix');
+      // Still open: the row, and the rest of the menu, are on screen.
+      expect(text).toContain('Crunchyroll');
+    });
+
+    /** On success the menu gets out of the way. */
+    it('closes once the window has been asked for', async () => {
+      mockOk();
+      await openMenu();
+      buttonIn(rowFor('Netflix'), 'Open as app').click();
+      await settle();
+      expect(host.textContent ?? '').not.toContain('Crunchyroll');
+    });
+
+    /**
+     * The label the user will actually press.
+     *
+     * They read the Spanish. "Abrir como app" is the string that has to be on
+     * screen for *"que sea como app no pagina web"* to have been answered, and
+     * it has to be distinguishable from the browser panel's.
+     */
+    it('reads "Abrir como app" in Spanish, apart from the browser panel', async () => {
+      const { setLanguage } = await import('../../store/language');
+      setLanguage('es');
+      try {
+        mockOk();
+        await openMenu();
+
+        const labels = [...rowFor('Netflix').querySelectorAll('button')].map((b) =>
+          (b.textContent ?? '').trim(),
+        );
+        expect(labels).toContain('Abrir como app');
+        expect(labels).toContain('O abrir el sitio completo en un panel de navegador');
+
+        buttonIn(rowFor('Netflix'), 'Abrir como app').click();
+        await settle();
+        const call = invoke.mock.calls.find((c) => c[0] === 'streaming_app_open');
+        expect(call![1]).toEqual({ serviceId: 'netflix' });
+      } finally {
+        setLanguage('en');
+      }
+    });
   });
 
   it('closes on Escape, and the rows go with it', async () => {

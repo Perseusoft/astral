@@ -529,6 +529,47 @@ describe('a streaming row says how it plays only where that differs per row', ()
     expect(es['connectors.streaming.body']).toMatch(/no lo mismo que una Mini TV/i);
   });
 
+  /**
+   * And the paragraph now has a third capability to keep apart from the other
+   * two, which is the whole reason this change exists.
+   *
+   * The user opened a service, was handed a floating panel with a URL bar, and
+   * said *"no creo que haga streaming como app y es lo que necesito que sea
+   * como app no pagina web"*. So the family paragraph has to say, in the
+   * language the user actually reads, that a row opens **as its own window**
+   * and that the browser panel is the other thing. A paragraph that describes
+   * only the browser panel would reproduce the complaint in prose while the
+   * button underneath it did the right thing.
+   */
+  it('tells the user the row opens as an app window, in both languages', () => {
+    expect(en['connectors.streaming.body']).toMatch(/its own Astral window/i);
+    expect(en['connectors.streaming.body']).toMatch(/no URL bar/i);
+    expect(es['connectors.streaming.body']).toMatch(/su propia ventana de Astral/i);
+    expect(es['connectors.streaming.body']).toMatch(/sin barra de direcciones/i);
+    // The browser panel is still named, and still named *as the browser*.
+    expect(en['connectors.streaming.body']).toMatch(/browser panel/i);
+    expect(es['connectors.streaming.body']).toMatch(/panel de navegador/i);
+  });
+
+  /**
+   * Nobody has seen this window open.
+   *
+   * The Rust is compiled and unit-tested and has never run, so the paragraph
+   * must not imply otherwise. This is the same discipline as the existing
+   * "nothing here has been tested playing behind a login" clause, applied to
+   * the thing that is one step less proven than that.
+   */
+  it('does not claim the app window has ever been seen working', () => {
+    for (const dict of [en, es] as const) {
+      const body = dict['connectors.streaming.body'];
+      for (const claim of [/works/i, /funciona/i, /probada/i, /tested and/i]) {
+        expect(body, `the family paragraph claims ${claim}`).not.toMatch(claim);
+      }
+    }
+    expect(en['connectors.streaming.body']).toMatch(/not been watched opening/i);
+    expect(es['connectors.streaming.body']).toMatch(/no se ha visto abrirse/i);
+  });
+
   /** And no row repeats it. The six browser rows carry no play sentence at all. */
   it('leaves the six browser rows with no play sentence of their own', () => {
     const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
@@ -558,12 +599,94 @@ describe('a streaming row says how it plays only where that differs per row', ()
     }
   });
 
-  it('plays the browser six and frames the registry two', () => {
+  it('opens the app-window six and frames the registry two', () => {
     const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
     const framed = rows.filter((r) => r.readiness === 'needs-link');
-    const opened = rows.filter((r) => r.actionKey === 'connectors.streaming.action_open');
+    const opened = rows.filter((r) => r.actionKey === 'connectors.streaming.action_app');
     expect(framed.map((r) => r.key)).toEqual(['streaming:youtube', 'streaming:twitch']);
     expect(opened).toHaveLength(6);
+  });
+
+  /**
+   * The app window is on **every** row, and the primary on all but two.
+   *
+   * This is the assertion that would have caught the shape of the original
+   * complaint: a row whose only offer is a browser panel. Every one of the
+   * eight must have a route to `streaming_app_open`, through `actionKey` on the
+   * six and through `appKey` on the two whose primary is the finished Mini TV.
+   */
+  it('offers the app window on all eight, as primary on six', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    const APP = 'connectors.streaming.action_app';
+    expect(rows).toHaveLength(8);
+    for (const row of rows) {
+      expect(
+        row.actionKey === APP || row.appKey === APP,
+        `${row.key} offers no way to open as an app`,
+      ).toBe(true);
+    }
+    expect(rows.filter((r) => r.actionKey === APP)).toHaveLength(6);
+    expect(rows.filter((r) => r.appKey === APP).map((r) => r.key)).toEqual([
+      'streaming:youtube',
+      'streaming:twitch',
+    ]);
+    assertTranslated(APP);
+  });
+
+  /**
+   * `appKey` is set exactly when the primary is something else.
+   *
+   * The component routes the primary press by `readiness` alone — `needs-link`
+   * opens the paste field, everything else opens the app window — so if a row
+   * ever carried both, the user would be shown the same action twice, and if a
+   * `needs-link` row ever lost `appKey` it would lose the app window entirely
+   * with nothing failing.
+   */
+  it('never offers the app window twice on one row, nor zero times', () => {
+    for (const providers of [TABLE, null, TABLE.filter((p) => !p.slug.startsWith('twitch'))]) {
+      for (const row of streamingRows(STREAMING_SERVICES, providers, null)) {
+        const primaryIsApp = row.actionKey === 'connectors.streaming.action_app';
+        expect(
+          row.appKey !== undefined,
+          `${row.key}: appKey must be set exactly when the primary is not the app window`,
+        ).toBe(!primaryIsApp);
+        expect(row.appKey !== undefined).toBe(row.readiness === 'needs-link');
+      }
+    }
+  });
+
+  /**
+   * The browser panel survives, demoted, and its label says "browser".
+   *
+   * Keeping it is only defensible if the row cannot be misread the way the
+   * first version was: the user was handed a browser and had asked for an app.
+   * So the secondary's own words have to carry the distinction, in both
+   * languages, rather than relying on the family paragraph above it.
+   */
+  it('keeps the browser panel as a secondary that names itself the browser', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    const KEY = 'connectors.streaming.open_site_browser';
+    for (const row of rows) expect(row.secondaryKey).toBe(KEY);
+    assertTranslated(KEY);
+    expect(en[KEY]).toMatch(/browser/i);
+    expect(es[KEY]).toMatch(/navegador/i);
+    // And the app action must not be confusable with it.
+    expect(en['connectors.streaming.action_app']).not.toMatch(/browser/i);
+    expect(es['connectors.streaming.action_app']).not.toMatch(/navegador/i);
+  });
+
+  /**
+   * The old labels are gone from both dictionaries.
+   *
+   * `action_open` ("Open the site") is the exact word that made the user read
+   * the feature as a web page, and a key nobody renders is a key that drifts.
+   * Same precedent as `play.browser` above.
+   */
+  it('has retired the label that promised a site', () => {
+    expect(en).not.toHaveProperty('connectors.streaming.action_open');
+    expect(es).not.toHaveProperty('connectors.streaming.action_open');
+    expect(en).not.toHaveProperty('connectors.streaming.open_site');
+    expect(es).not.toHaveProperty('connectors.streaming.open_site');
   });
 
   /**
@@ -577,7 +700,28 @@ describe('a streaming row says how it plays only where that differs per row', ()
     const youtube = rows.find((r) => r.key === 'streaming:youtube')!;
     expect(youtube.readiness).toBe('needs-link');
     expect(youtube.actionKey).toBe('connectors.streaming.action_minitv');
-    expect(youtube.secondaryKey).toBe('connectors.streaming.open_site');
+    expect(youtube.secondaryKey).toBe('connectors.streaming.open_site_browser');
+    // The app window joined the row without taking the primary off the Mini
+    // TV, which is the only route that keeps the playhead on pop-out.
+    expect(youtube.appKey).toBe('connectors.streaming.action_app');
+  });
+
+  /**
+   * YouTube's Mini TV path is finished, tested, and the only one that keeps the
+   * playhead when the player is popped out. The app window was added beside it,
+   * never over it — so the primary, the `needs-link` state that opens the paste
+   * field, and the sentence describing it all have to survive this change.
+   */
+  it('leaves the Mini TV as what YouTube and Twitch do when pressed', () => {
+    const rows = streamingRows(STREAMING_SERVICES, TABLE, null);
+    for (const key of ['streaming:youtube', 'streaming:twitch']) {
+      const row = rows.find((r) => r.key === key)!;
+      expect(row.actionKey, `${key} lost the Mini TV as its primary`).toBe(
+        'connectors.streaming.action_minitv',
+      );
+      expect(row.readiness, `${key} lost the paste-a-link state`).toBe('needs-link');
+      expect(row.playKey, `${key} stopped saying it plays in the Mini TV`).toMatch(/minitv/);
+    }
   });
 
   it('carries the registry badges rather than a second opinion', () => {
@@ -625,8 +769,11 @@ describe('a streaming row says how it plays only where that differs per row', ()
     // and names the slug, and the browser panel is the family's sentence. A
     // third paragraph would say the same thing twice.
     expect(twitch.playKey).toBeUndefined();
-    // Still pressable: opening the site never depended on the registry.
-    expect(twitch.actionKey).toBe('connectors.streaming.action_open');
+    // Still pressable: opening as an app never depended on the registry. And
+    // the primary fell back to the app window, so there is no second app
+    // button on this row.
+    expect(twitch.actionKey).toBe('connectors.streaming.action_app');
+    expect(twitch.appKey).toBeUndefined();
     assertTranslated(twitch.blockedKey!);
   });
 });

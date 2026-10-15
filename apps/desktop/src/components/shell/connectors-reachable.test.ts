@@ -321,3 +321,103 @@ describe('the family explanations are present', () => {
     expect(code(menu)).toMatch(/connectors\.uadp\.moved/);
   });
 });
+
+/* ────────────────────────────────────────────────────────────────────
+ * The app window — the half that has never run
+ * ──────────────────────────────────────────────────────────────────── */
+
+/**
+ * `streaming_app_open` exists, compiles, and is unit-tested on the Rust side.
+ * At the time this file was written **nobody had ever seen the window open**,
+ * because until this change nothing called it.
+ *
+ * That is the most dangerous state in this project's history of "built, tested,
+ * unreachable" — fifteen logged instances — and these tests are the static
+ * half of the fix. They assert the three things that each, on their own,
+ * silently un-ship the feature:
+ *
+ *   • the menu importing the wrapper but never calling it;
+ *   • the call being spelled `service_id`, which `#[tauri::command]` renames to
+ *     `serviceId` on the wire, so the snake_case spelling arrives as a
+ *     *missing-argument error at runtime* with nothing failing at build time;
+ *   • the row offering it nowhere, which is the original complaint again.
+ *
+ * None of this proves a window opens. It proves the button is wired to the
+ * command, with the argument spelled the way Rust reads it.
+ */
+describe('a streaming row can actually open the app window', () => {
+  const commands = read('../../lib/commands.ts');
+
+  it('routes through the typed wrapper rather than a bare invoke', () => {
+    const body = code(menu);
+    expect(menu).toMatch(/import \{ streamingAppOpen \} from '\.\.\/\.\.\/lib\/commands'/);
+    expect(body).toMatch(/streamingAppOpen\(/);
+    // Not a second, untyped path to the same command.
+    expect(body).not.toMatch(/invoke\(/);
+  });
+
+  /**
+   * The argument name, pinned as a literal.
+   *
+   * This is the exact shape of the defect that cost a full reconciliation pass
+   * once already: Rust served `browser_session_probe(domains)` while TypeScript
+   * called an argument-less `site_sessions`. Tauri's camelCase rename makes the
+   * same mistake available again here, and it is invisible to `tsc`.
+   */
+  it('spells the argument serviceId, the way Tauri renames it', () => {
+    const body = code(commands);
+    expect(body).toMatch(/invoke\('streaming_app_open', \{ serviceId \}\)/);
+    // The snake_case spelling would be accepted by TypeScript and refused by
+    // Rust, at runtime, as a missing argument.
+    expect(body).not.toMatch(/service_id/);
+  });
+
+  /**
+   * The id, and never a URL.
+   *
+   * Rust owns the table of eight precisely so that this command cannot be used
+   * to point a chrome-less webview with the user's real cookie jar at an
+   * arbitrary host. A `url` argument appearing here would mean that boundary
+   * had been moved into the frontend.
+   */
+  it('passes the service id and no URL', () => {
+    expect(code(menu)).toMatch(/streamingAppOpen\(service\.id\)/);
+    expect(code(commands)).toMatch(/streamingAppOpen = \(serviceId: string\)/);
+    expect(code(commands)).not.toMatch(/streaming_app_open.*url/);
+  });
+
+  /**
+   * The refusal reaches the user.
+   *
+   * `streaming_app_open` rejects with a sentence already written for a human.
+   * Swallowing it would leave a button that does nothing — the same defect as
+   * never wiring it at all, wearing a different hat.
+   */
+  it('shows what Rust refused instead of swallowing it', () => {
+    const body = code(menu);
+    expect(body).toMatch(/catch/);
+    expect(body).toMatch(/connectors\.streaming\.app_failed/);
+    expect(body).toMatch(/setAppError\(/);
+  });
+
+  /**
+   * And it keeps no record of which windows are open, because
+   * `streaming_app.rs` asks it not to: a second call focuses the window Tauri
+   * already has, and a frontend copy of that fact could only ever be the stale
+   * one — it is never told when the user closes the window.
+   */
+  it('tracks no open windows of its own', () => {
+    const body = code(menu);
+    expect(body).not.toMatch(/openWindows|openApps|setAppOpen\(/);
+    // The one app-window signal there is holds a *failure*, not a roster.
+    expect(body).toMatch(/appError/);
+  });
+
+  /** Both action slots are rendered, so neither row shape loses its way in. */
+  it('renders the app action on the primary slot and on its own', () => {
+    const body = code(menu);
+    expect(body).toMatch(/p\.row\.actionKey/);
+    expect(body).toMatch(/p\.row\.appKey/);
+    expect(body).toMatch(/activateApp\(p\.row\)/);
+  });
+});

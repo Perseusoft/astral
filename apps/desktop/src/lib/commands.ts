@@ -154,3 +154,38 @@ export async function browserTabToggleDevtools(tabId: string): Promise<void> {
  */
 export const browserSessionProbe = (domains: readonly string[]): Promise<unknown> =>
   invoke<unknown>('browser_session_probe', { domains: [...domains] });
+
+// ── Streaming app windows ─────────────────────────────────────────────────────
+
+/**
+ * Open a streaming service as its own Astral window — no URL bar, the service
+ * name in the title, native fullscreen, and the session the user already has.
+ *
+ * The whole contract is `commands/streaming_app.rs`'s module header, and these
+ * are the parts a caller here has to get right:
+ *
+ *  • **The argument is `serviceId`, not `service_id`.** `#[tauri::command]`
+ *    renames arguments to camelCase, and the snake_case spelling arrives as a
+ *    missing-argument error *at runtime* with nothing failing at build time.
+ *    That is why the id is a positional parameter of this function and the
+ *    object literal is written once, here, instead of at each call site.
+ *  • **`id`, never a URL.** Rust owns the table of eight, so the set of places
+ *    an app window can be pointed is fixed at compile time. An unknown id is
+ *    refused, by name, rather than opened.
+ *  • **Idempotent.** A second call for a service whose window is already open
+ *    focuses that window and builds nothing. So no caller needs to track which
+ *    services are open, and `streaming_app.rs` asks that none try — Tauri's own
+ *    window registry is the one copy of that fact.
+ *  • **Rejects with a sentence.** The error is a `string` already written for a
+ *    human — either `unknown streaming service: <id>` with the ids it does
+ *    know, or what the window system refused — and is safe to show as-is.
+ *  • **No events come back.** The window is a window; the user closes it, and
+ *    nothing in the main window has to react.
+ *
+ * The ids come from `lib/streaming-services.ts`, and a Rust test
+ * (`the_table_matches_the_frontends`) fails the build if the two lists drift —
+ * so this takes a plain `string` rather than a union retyped here, which would
+ * be a third copy of a list two sides already agree on.
+ */
+export const streamingAppOpen = (serviceId: string): Promise<void> =>
+  invoke('streaming_app_open', { serviceId });

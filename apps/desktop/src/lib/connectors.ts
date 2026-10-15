@@ -196,6 +196,23 @@ export interface ConnectorRow {
   /** A second, honest way in — "open the publisher's site", "open the site". */
   secondaryKey?: string;
   /**
+   * The app-window action's label — **only when it is not already this row's
+   * primary action.**
+   *
+   * The app window is what the user asked for ("que sea como app no pagina
+   * web"), so on six of the eight streaming rows it *is* the primary and lives
+   * in `actionKey`. The two Mini TV rows keep their own primary, because the
+   * Mini TV is a different and finished capability and pressing it is how a
+   * link gets pasted — so for those two the app window needs a slot of its
+   * own, and this is it.
+   *
+   * The invariant is therefore: `appKey` is set exactly when `actionKey` is
+   * something other than the app window, which is what lets the component
+   * route the primary press by `readiness` alone and keeps one row from
+   * offering the same action twice.
+   */
+  appKey?: string;
+  /**
    * How this service's video reaches the user — **only when it differs from
    * what the family paragraph already said.**
    *
@@ -313,9 +330,19 @@ export function streamingRows(
       subtitleKey: 'connectors.streaming.subtitle',
       subtitleParams: { domain: service.domain },
       readiness: 'ready',
-      actionKey: 'connectors.streaming.action_open',
+      // The app window, which is what the user asked the feature to be: its own
+      // Astral window, no URL bar, the service in the title. `streaming_app.rs`
+      // owns the eight ids and the hosts each window may reach.
+      actionKey: 'connectors.streaming.action_app',
       badgeKeys: [],
-      // No `playKey`: the browser-panel sentence is the family's, said once in
+      // And the browser panel stays, demoted and *named as the browser*. It is
+      // still the only route to a support page, a subscription or a login that
+      // the app window's closed host list hands to Safari — but the row must
+      // never again leave "app window" and "browser panel" looking like the
+      // same button, because being handed the second when they wanted the
+      // first is the entire complaint this change answers.
+      secondaryKey: 'connectors.streaming.open_site_browser',
+      // No `playKey`: the how-it-plays sentence is the family's, said once in
       // `connectors.streaming.body`. See the field's own doc for what six
       // copies of it did to the row.
       sessionKey: sessionKey(verdict),
@@ -344,10 +371,15 @@ export function streamingRows(
           playKey: provider.timeApi
             ? 'connectors.streaming.play.minitv_keeps_time'
             : 'connectors.streaming.play.minitv_restarts',
-          // The browser panel is still here, and is still the honest full-site
-          // route for anything the Mini TV cannot frame — a whole channel page,
-          // a login, a subscription.
-          secondaryKey: 'connectors.streaming.open_site',
+          // The Mini TV is this row's primary and stays that way: it is
+          // finished, tested, and the only route that keeps the playhead when
+          // the player is popped out. So the app window — which Rust does
+          // serve for both of these ids — gets its own slot rather than taking
+          // the primary off a capability that works.
+          appKey: 'connectors.streaming.action_app',
+          // `secondaryKey` comes from `base`: the browser panel, still the
+          // honest full-site route for anything neither the Mini TV nor the
+          // app window can show.
         };
       }
 
@@ -360,9 +392,13 @@ export function streamingRows(
 
       case 'registry-missing':
         // No `playKey` either: `blockedKey` below already states that the Mini
-        // TV is not on offer and names the slug, and the browser panel is the
-        // family's sentence. A `play.browser_fallback` line here would be the
-        // third paragraph in a row saying the same thing twice.
+        // TV is not on offer and names the slug, and how the row does play is
+        // the family's sentence. A `play.browser_fallback` line here would be
+        // the third paragraph in a row saying the same thing twice.
+        //
+        // No `appKey` either, and that is the invariant and not an omission:
+        // this row's primary fell back to `base`'s app window, so a second
+        // app-window button would be the same action offered twice.
         return {
           ...base,
           blockedKey: 'connectors.streaming.registry_missing',
