@@ -40,12 +40,15 @@ fn main() {
                 // value — so the streaming menu can say "signed in", "not
                 // signed in" or "cannot tell" without guessing.
                 "browser_session_probe",
-                // `commands/streaming_app.rs`. Opens one streaming service as
-                // its own Astral window. Declared here as well as in main.rs
-                // and capabilities/default.json because all three are needed:
-                // a command missing from this list is refused at runtime with
-                // "streaming_app_open not allowed. Command not found" and
+                // `commands/streaming_app.rs`. `_mount` puts one streaming
+                // service inside the main window as a child webview (the
+                // primary surface); `_open` gives it its own Astral window (the
+                // secondary one). Declared here as well as in main.rs and
+                // capabilities/default.json because all three are needed: a
+                // command missing from this list is refused at runtime with
+                // "streaming_app_mount not allowed. Command not found" and
                 // nothing complains at build time.
+                "streaming_app_mount",
                 "streaming_app_open",
                 "gateway_sign",
                 "secret_set",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-streaming-app-mount"
+description = "Enables the streaming_app_mount command without any pre-configured scope."
+commands.allow = ["streaming_app_mount"]
+
+[[permission]]
+identifier = "deny-streaming-app-mount"
+description = "Denies the streaming_app_mount command without any pre-configured scope."
+commands.deny = ["streaming_app_mount"]

@@ -1,20 +1,58 @@
-//! Streaming services as **app windows** — one Astral window per service, no
-//! URL bar, a closed host list, and the session the user already has.
+//! Streaming services as Astral surfaces — no URL bar, a closed host list, and
+//! the session the user already has.
+//!
+//! Two surfaces, one table, one policy:
+//!
+//! | command | surface | lifecycle owner |
+//! |---|---|---|
+//! | [`streaming_app_mount`] | a **child webview inside the main window**, positioned by the frontend like a browser panel | `browser_tab_*` in `commands/browser.rs` |
+//! | [`streaming_app_open`] | its **own OS window**, chromeless, native fullscreen | this module |
+//!
+//! `streaming_app_mount` is the primary one. "Casi, sólo que lo abrió en una
+//! nueva ventana — tiene que abrirse como componente de Astral, no abrir una
+//! nueva ventana": the contents were right and the container was not, so the
+//! service now mounts where the browser panels mount. `streaming_app_open`
+//! stays because it was built, measured and observed working on 2026-10-15
+//! (`mediaTypesRequiringUserAction=0 elementFullscreen=true
+//! popupsWithoutGesture=true defaultDataStore=true` on both Netflix and
+//! Crunchyroll), and throwing away measured ground to make a point about
+//! primacy would be a bad trade. It is the secondary choice, not the default.
+//!
+//! Everything below the container is shared, deliberately and by reuse rather
+//! than by copy: [`STREAMING_APPS`] (the id→host table), [`verdict_for`] (the
+//! host policy), `browser::browser_ua`, `browser::decide_new_window`,
+//! `browser::verify_media_knobs`, and the default `WKWebsiteDataStore` that
+//! makes a login made on one surface already be a login on the other.
 //!
 //! ## The contract the frontend calls
 //!
 //! ```ts
+//! // Mounted inside Astral. Returns the tab id to drive it with.
+//! const tabId = await invoke<string>('streaming_app_mount', {
+//!   serviceId: 'crunchyroll', x: 0, y: 48, w: 1280, h: 752,
+//! });
+//! await invoke('browser_tab_set_bounds', { tabId, x: 0, y: 48, w: 900, h: 600 });
+//! await invoke('browser_tab_hide', { tabId });
+//! await invoke('browser_tab_close', { tabId });
+//!
+//! // Its own window. Returns void; nothing to drive.
 //! await invoke('streaming_app_open', { serviceId: 'crunchyroll' });
 //! ```
 //!
-//! * Command: [`streaming_app_open`], registered in `main.rs` as
-//!   `commands::streaming_app::streaming_app_open`.
-//! * One argument, `service_id`, which Tauri spells **`serviceId`** on the wire
-//!   (`#[tauri::command]` renames arguments to camelCase by default — a call
-//!   that passes `service_id` arrives as a missing-argument error).
-//! * Returns `void` on success. On failure, a `string`: either
-//!   `"unknown streaming service: <id>"` or a sentence naming what the window
-//!   system refused. Both are already written for a human and are safe to show.
+//! * Commands: [`streaming_app_mount`] and [`streaming_app_open`], registered
+//!   in `main.rs` as `commands::streaming_app::…`.
+//! * `service_id` is spelled **`serviceId`** on the wire (`#[tauri::command]`
+//!   renames arguments to camelCase by default — a call that passes
+//!   `service_id` arrives as a missing-argument error). So are `x`, `y`, `w`,
+//!   `h`, which are already single letters and so are unchanged.
+//! * [`streaming_app_mount`] returns the **tab id** as a `string`. That id is
+//!   not a secret and not opaque — it is `streaming-app-<serviceId>` — but the
+//!   frontend should use the returned value rather than build it, because this
+//!   module owns the spelling.
+//! * [`streaming_app_open`] returns `void`. On failure, both return a `string`:
+//!   either `"unknown streaming service: <id>"` or a sentence naming what the
+//!   window system refused. Both are already written for a human and are safe
+//!   to show.
 //! * The eight ids are exactly the ids in `apps/desktop/src/lib/streaming-services.ts`
 //!   — `netflix`, `prime-video`, `disney-plus`, `hbo-max`, `apple-tv-plus`,
 //!   `crunchyroll`, `youtube`, `twitch`. [`the_table_matches_the_frontends`]
@@ -51,17 +89,57 @@
 //! `tests/shipped_config.rs::the_browser_panels_use_the_default_data_store`
 //! fails the build if anyone adds either.
 //!
+//! ## What the mounted surface is
+//!
+//! `WebviewBuilder` + `Window::add_child` on the main window — the same two
+//! calls `browser_tab_open` makes, with the same `user_agent`, the same
+//! `auto_resize`, the same `on_new_window`, and the same default data store.
+//! What it adds is the host policy on `on_page_load` and the fact that its URL
+//! comes from [`STREAMING_APPS`] rather than from the caller. What it drops is
+//! the `browser:page-loaded` event: a mounted service has no URL bar and no
+//! title strip, so there is nothing in the main window that has to react, and
+//! an event nobody listens for is a contract that rots.
+//!
+//! Its label is `astral-tab-<tab id>`, where the tab id is
+//! `streaming-app-<service id>` ([`MOUNT_TAB_PREFIX`]). That is not cosmetic
+//! and it is the whole design: every `browser_tab_*` command except
+//! `browser_tabs_hide_all` derives its target label from the tab id and then
+//! calls `get_webview`, so a webview built under that label is already driven
+//! by `browser_tab_set_bounds`, `browser_tab_hide`, `browser_tab_close` and
+//! `browser_tab_toggle_devtools` with no new command and no second lifecycle to
+//! keep in step. `browser_tabs_hide_all` is the one that needs the registry, so
+//! this module registers there too (`browser::remember_tab`).
+//!
+//! The two commands that take a URL from TypeScript — `browser_tab_open` and
+//! `browser_tab_navigate` — refuse a mounted id outright
+//! (`browser::refuse_if_mounted_service`). See [`is_mounted_service_tab`].
+//!
 //! ## Three things that are easy to get wrong here, and what was done
 //!
-//! **The builder.** `pip.rs` documents, from a measurement, that building a
-//! window off the main thread on macOS does not fail — it *hangs*, with no log
-//! line and no resolved promise. An `async fn` is all it takes, because Tauri
-//! runs async commands on the async runtime's worker pool. So this command is
-//! deliberately **not** `async`: `tauri-macros` classifies a non-async command
-//! as `"sync"` and runs its body inline on the thread that handles the IPC
-//! message, which is the main thread. [`streaming_app_open`] still checks that
-//! it really is on the main thread rather than trusting the classification, and
-//! bounces the build through `run_on_main_thread` if it is not.
+//! **The builder, and why the two commands disagree about `async`.**
+//! [`streaming_app_open`] is **not** `async` and [`streaming_app_mount`] is,
+//! and that asymmetry is deliberate rather than an oversight.
+//!
+//! `pip.rs` documents, from a measurement, that building a *window* off the
+//! main thread on macOS does not fail — it *hangs*, with no log line and no
+//! resolved promise, because an `async` Tauri command runs on the async
+//! runtime's worker pool rather than on the thread AppKit will accept a window
+//! from. So [`streaming_app_open`] is sync on purpose: `tauri-macros`
+//! classifies a non-async command as `"sync"` and runs its body inline on the
+//! thread that handles the IPC message, which is the main thread. It still
+//! checks that it really is on the main thread rather than trusting the
+//! classification, and bounces the build through `run_on_main_thread` if it is
+//! not.
+//!
+//! A **child webview** is a different object. `Window::add_child` does not
+//! create an `NSWindow`; it posts a message to the event loop and the webview
+//! is attached there, which is why `browser_tab_open` has been `async` since it
+//! was written and opens panels from the worker pool every day without hanging.
+//! [`streaming_app_mount`] therefore matches `browser_tab_open`'s shape and not
+//! its own sibling's — the thing it builds is the kind that is already proven
+//! async-safe, and staying `async` keeps the IPC thread free while WebKit
+//! works. Someone reading the two signatures side by side should read the
+//! difference as "window" versus "child webview", not as a bug.
 //!
 //! **The media knobs.** `verify_media_knobs` is shared with the browser panels
 //! and is not decoration: on 2026-10-14 it fired on every panel that opened,
@@ -122,7 +200,8 @@ use std::sync::{Mutex, OnceLock};
 
 use tauri::{
     webview::{NewWindowResponse, PageLoadEvent},
-    AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 use url::Url;
 
@@ -132,6 +211,24 @@ use super::browser::{browser_ua, decide_new_window};
 /// id is the rest of the label, so "is this service open?" is a question Tauri's
 /// own window registry answers and this module keeps no second copy of.
 pub const WINDOW_PREFIX: &str = "astral-app-";
+
+/// Every mounted service's **tab id** starts with this, and its webview label is
+/// therefore `astral-tab-streaming-app-<service id>`.
+///
+/// Two jobs. The first is that the id is derived and not passed, exactly as
+/// [`WINDOW_PREFIX`] makes the window label derived: "is this service mounted?"
+/// is a question Tauri's own webview registry answers from the id, and this
+/// module keeps no second copy of the answer.
+///
+/// The second is that the whole prefix is **reserved** against
+/// `browser_tab_open` and `browser_tab_navigate` — not just the eight ids that
+/// exist today. Reserving only the live ids would mean that adding a ninth
+/// service could collide with a panel a user already had open, and the collision
+/// would be silent: `browser_tab_open` would have built a policy-less webview
+/// under the label the mount then found "already open" and reused. The frontend
+/// cannot trip the reservation by accident; its panel ids are `panel-…`
+/// (`src/store/data.ts`).
+pub const MOUNT_TAB_PREFIX: &str = "streaming-app-";
 
 /// Opening geometry for the non-fullscreen state. The window opens in native
 /// fullscreen; this is the frame the user drops into when they leave it.
@@ -191,6 +288,15 @@ impl StreamingApp {
     #[must_use]
     pub fn window_label(&self) -> String {
         format!("{WINDOW_PREFIX}{}", self.id)
+    }
+
+    /// This service's **tab id** when it is mounted inside the main window.
+    ///
+    /// Returned to the frontend by [`streaming_app_mount`] and passed straight
+    /// back to the `browser_tab_*` commands. Derived, never accepted.
+    #[must_use]
+    pub fn mount_tab_id(&self) -> String {
+        format!("{MOUNT_TAB_PREFIX}{}", self.id)
     }
 
     /// The window title: the service, then the brand. The user asked for both,
@@ -396,6 +502,17 @@ pub fn app_for(service_id: &str) -> Option<&'static StreamingApp> {
     STREAMING_APPS.iter().find(|app| app.id == service_id)
 }
 
+/// Does this **tab id** name a mounted streaming service?
+///
+/// True for the whole [`MOUNT_TAB_PREFIX`] namespace, including ids for services
+/// that do not exist — see that constant for why the reservation is the prefix
+/// and not the table. Read by `commands/browser.rs` to refuse the two
+/// `browser_tab_*` commands that take a URL from TypeScript.
+#[must_use]
+pub fn is_mounted_service_tab(tab_id: &str) -> bool {
+    tab_id.starts_with(MOUNT_TAB_PREFIX)
+}
+
 // ── The host policy ───────────────────────────────────────────────────────────
 
 /// Substrings that mark a URL as part of a sign-in flow, and the reason this
@@ -490,19 +607,21 @@ fn looks_like_an_auth_step(url: &Url) -> bool {
 
 // ── Where a bounced window goes back to ───────────────────────────────────────
 
-/// The last main-frame URL each app window was allowed to be on.
+/// The last main-frame URL each surface was allowed to be on.
 ///
 /// The only state this module keeps, and it exists for one reason: when an
-/// off-list page is sent to the system browser, the window has to go *back*,
+/// off-list page is sent to the system browser, the surface has to go *back*,
 /// and going back to the service's home page would throw away whatever the user
-/// was watching or reading. Keyed by window label and cleared when the window
-/// is destroyed.
+/// was watching or reading. Keyed by **webview label**, which is what makes one
+/// map serve both surfaces — `astral-app-<id>` for a window and
+/// `astral-tab-streaming-app-<id>` for a mount. Cleared when the window is
+/// destroyed, or when `browser_tab_close` tears the mount down.
 fn last_allowed() -> &'static Mutex<HashMap<String, String>> {
     static LAST: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     LAST.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Remember where the window is, for the next bounce. A poisoned lock is not
+/// Remember where the surface is, for the next bounce. A poisoned lock is not
 /// worth failing a page load over — the consequence is a bounce that lands on
 /// the home page instead of the previous page.
 fn remember_allowed(label: &str, url: &Url) {
@@ -511,8 +630,8 @@ fn remember_allowed(label: &str, url: &Url) {
     }
 }
 
-/// Where to put the window after a bounce: the last page it was allowed on, or
-/// the service's home page on the first navigation of a fresh window.
+/// Where to put the surface after a bounce: the last page it was allowed on, or
+/// the service's home page on its first navigation.
 fn retreat_target(label: &str, service: &StreamingApp) -> String {
     last_allowed()
         .lock()
@@ -521,13 +640,191 @@ fn retreat_target(label: &str, service: &StreamingApp) -> String {
         .unwrap_or_else(|| service.home.to_owned())
 }
 
-fn forget_window(label: &str) {
+/// Drop the retreat target for a surface that no longer exists.
+///
+/// `pub(crate)` because the mounted surface is closed by `browser_tab_close`,
+/// not by anything in this module — the whole point of sharing the tab
+/// lifecycle. Harmless, and a no-op, for a label that was never a streaming
+/// surface, which is why `browser_tab_close` can call it unconditionally
+/// instead of asking first.
+pub(crate) fn forget_surface(label: &str) {
     if let Ok(mut map) = last_allowed().lock() {
         map.remove(label);
     }
 }
 
-// ── The command ───────────────────────────────────────────────────────────────
+// ── The commands ───────────────────────────────────────────────────────────────
+
+/// Mount a streaming service **inside the main window**, as one of Astral's own
+/// surfaces, and return the tab id that drives it.
+///
+/// This is the primary way to open a service. `x`, `y`, `w`, `h` are logical
+/// pixels relative to the main window's content area, exactly as
+/// `browser_tab_open` takes them — the frontend positions this over its
+/// placeholder div and clips it to the canvas, the same machinery that already
+/// positions browser panels.
+///
+/// ## What the returned tab id is for
+///
+/// Everything after the mount. The webview's label is
+/// `astral-tab-<returned id>`, which is the only thing `browser_tab_set_bounds`,
+/// `browser_tab_hide`, `browser_tabs_hide_all`, `browser_tab_close` and
+/// `browser_tab_toggle_devtools` need, so all five already work on a mounted
+/// service and there is no second lifecycle to keep in step with the panel one.
+/// That was the explicit goal: this repository has been bitten by a surface
+/// whose lifecycle was written out twice.
+///
+/// The two that are **refused**, by `browser::refuse_if_mounted_service`, are
+/// `browser_tab_open` and `browser_tab_navigate` — the two that take a URL from
+/// TypeScript. A mounted service's URL comes from [`STREAMING_APPS`], and
+/// `service_id` is the only thing the frontend gets to pass; otherwise this
+/// command would be a way to point a Safari-UA webview sitting on the user's
+/// real cookie jar at any host the caller liked.
+///
+/// ## Idempotent
+///
+/// Called again for a service that is already mounted, it repositions that
+/// webview and returns the same id. It never builds a second one and never
+/// re-navigates — re-navigating would throw the user out of whatever they were
+/// watching, and "mount" is called on every layout change. The frontend does
+/// not need to track which services are mounted, and should not try.
+///
+/// ## No event comes back
+///
+/// Nothing is emitted. `browser_tab_open` emits `browser:page-loaded` so a URL
+/// bar and a tab title can follow the page; a mounted service has neither, so
+/// there is nothing in the main window that has to react. An event nobody
+/// listens for is a contract that rots.
+///
+/// ## `async`, unlike its sibling
+///
+/// Deliberate. See the module note: a child webview is attached by the event
+/// loop and `browser_tab_open` has opened panels from the async worker pool
+/// since it was written, whereas `WebviewWindowBuilder::build` off the main
+/// thread on macOS *hangs*, which is why [`streaming_app_open`] is sync. The
+/// asymmetry is "child webview versus window", not an oversight.
+///
+/// # Errors
+///
+/// A human-readable sentence, safe to show: `service_id` is not one of the
+/// eight ids (the message lists the ones that are), the main window could not
+/// be found, the service's own home URL did not parse, or the webview system
+/// refused to attach or reposition the child.
+#[tauri::command]
+pub async fn streaming_app_mount(
+    app: AppHandle,
+    service_id: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<String, String> {
+    let service = app_for(&service_id).ok_or_else(|| unknown_service(&service_id, "mount"))?;
+
+    let tab_id = service.mount_tab_id();
+    let label = super::browser::label_for(&tab_id);
+    let position = LogicalPosition::new(x, y);
+    // A zero- or negative-sized child webview is what the frontend sends on the
+    // frame before layout has settled, and `wry` does not like it. One logical
+    // pixel is the same floor `browser_tab_open` uses.
+    let size = LogicalSize::new(w.max(1.0), h.max(1.0));
+
+    if let Some(existing) = app.get_webview(&label) {
+        existing
+            .set_position(position)
+            .map_err(|e| format!("could not move the {} surface: {e}", service.name))?;
+        existing
+            .set_size(size)
+            .map_err(|e| format!("could not resize the {} surface: {e}", service.name))?;
+        // Re-registering is how a mount survives a `browser_tab_close` followed
+        // by a mount of the same service: `close` removes the registry entry but
+        // the webview may still be alive for a moment, and a surface missing
+        // from the registry is a surface `browser_tabs_hide_all` would skip.
+        super::browser::remember_tab(tab_id.clone(), label);
+        tracing::debug!(service = service.id, "re-mounted an already-open streaming surface");
+        return Ok(tab_id);
+    }
+
+    let home = Url::parse(service.home)
+        .map_err(|e| format!("{}'s home URL is not a URL: {e}", service.name))?;
+
+    // `add_child` lives on the bare `Window`, not on `WebviewWindow`.
+    let main_window: Window<tauri::Wry> = app
+        .get_window(super::browser::MAIN_WINDOW)
+        .ok_or("the main window was not found, so there is nothing to mount into")?;
+
+    let service_for_pages = *service;
+    let label_for_pages = label.clone();
+
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(home))
+        // The measured Safari string the browser panels send. Crunchyroll serves
+        // a FairPlay-capable player on the strength of it; `commands/browser.rs`
+        // owns the string and the reasoning.
+        .user_agent(browser_ua())
+        .auto_resize()
+        // "El logear se tiene que abrir internamente en Astral, no salir de
+        // allí." Without this, `wry`'s WKUIDelegate returns nil and a
+        // "Sign in with Google" popup opens *nothing at all*, silently.
+        .on_new_window(move |url, features| {
+            if decide_new_window(&url, &features) {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
+        // The closed host list, judged on the main frame only, and judged here
+        // rather than in `on_navigation` because `wry` discards `targetFrame`
+        // there and an iframe cannot be told from a top-level navigation — see
+        // the module note. Cancelling in `on_navigation` would kill reCAPTCHA,
+        // Amazon's sign-in widgets and payment frames.
+        .on_page_load(move |webview, payload| {
+            if !matches!(payload.event(), PageLoadEvent::Started) {
+                return;
+            }
+            apply_host_policy(&label_for_pages, &service_for_pages, payload.url(), |target| {
+                webview.navigate(target)
+            });
+        })
+        // Nothing is dropped onto a streaming service, and the webview's drag
+        // drop handler otherwise swallows drops meant for the canvas behind it.
+        .disable_drag_drop_handler();
+
+    let webview = main_window
+        .add_child(builder, position, size)
+        .map_err(|e| format!("could not mount the {} surface: {e}", service.name))?;
+
+    verify_mount_knobs(&webview, &label);
+
+    // Both places, for the reason `browser::registry` documents: the label makes
+    // the per-id commands work, and the registry entry is what adds this surface
+    // to `browser_tabs_hide_all`'s sweep.
+    super::browser::remember_tab(tab_id.clone(), label.clone());
+
+    tracing::info!(
+        service = service.id,
+        label = %label,
+        tab_id = %tab_id,
+        home = service.home,
+        hosts = service.allowed_hosts.len(),
+        "mounted a streaming service inside the main window"
+    );
+    Ok(tab_id)
+}
+
+/// The refusal both commands give for an id that is not in the table, and the
+/// one place its wording lives.
+///
+/// Says which ids *are* known, because the caller that got this wrong is a
+/// frontend list that drifted from [`STREAMING_APPS`], and the message is the
+/// fastest way to see how. `surface` names what was refused so a log line
+/// distinguishes a bad id passed to the mount from one passed to the window.
+fn unknown_service(service_id: &str, surface: &str) -> String {
+    tracing::warn!(service_id, surface, "refused a streaming surface for an unknown service id");
+    format!(
+        "unknown streaming service: {service_id}. The ids Rust knows are: {}",
+        STREAMING_APPS.iter().map(|a| a.id).collect::<Vec<_>>().join(", ")
+    )
+}
 
 /// Open a streaming service as its own Astral window, or focus the one that is
 /// already open.
@@ -548,17 +845,7 @@ fn forget_window(label: &str) {
 /// `#[tauri::command]` passes; neither is a copy this function chose to make.
 #[tauri::command]
 pub fn streaming_app_open(app: AppHandle, service_id: String) -> Result<(), String> {
-    let service = app_for(&service_id).ok_or_else(|| {
-        tracing::warn!(service_id, "refused an app window for an unknown service id");
-        format!(
-            "unknown streaming service: {service_id}. The ids Rust knows are: {}",
-            STREAMING_APPS
-                .iter()
-                .map(|a| a.id)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    })?;
+    let service = app_for(&service_id).ok_or_else(|| unknown_service(&service_id, "app window"))?;
 
     let label = service.window_label();
 
@@ -642,7 +929,9 @@ fn build_app_window(app: &AppHandle, service: &StreamingApp) -> Result<(), Strin
             if !matches!(payload.event(), PageLoadEvent::Started) {
                 return;
             }
-            apply_host_policy(&window, &label_for_pages, &service_for_pages, payload.url());
+            apply_host_policy(&label_for_pages, &service_for_pages, payload.url(), |target| {
+                window.navigate(target)
+            });
         })
         // Nothing is dropped onto a streaming service, and the webview's drag
         // drop handler otherwise swallows drops meant for the window behind it.
@@ -662,7 +951,7 @@ fn build_app_window(app: &AppHandle, service: &StreamingApp) -> Result<(), Strin
     let service_id = service.id;
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
-            forget_window(&label_for_event);
+            forget_surface(&label_for_event);
             tracing::info!(service = service_id, "app window closed");
         }
     });
@@ -678,28 +967,41 @@ fn build_app_window(app: &AppHandle, service: &StreamingApp) -> Result<(), Strin
 }
 
 /// Do what [`verdict_for`] says about the document that just committed.
-fn apply_host_policy(window: &WebviewWindow, label: &str, service: &StreamingApp, url: &Url) {
+///
+/// Takes the retreat as a closure rather than a surface, because the two
+/// surfaces are two unrelated Tauri types with the same method:
+/// `WebviewWindow::navigate` and `Webview::navigate`. A closure is cheaper than
+/// a trait for one call, and it keeps the policy itself in one body — the rule
+/// must not be able to differ between a window and a mount, because the host
+/// list is the security story and two copies of it would be two stories.
+fn apply_host_policy(
+    label: &str,
+    service: &StreamingApp,
+    url: &Url,
+    navigate: impl FnOnce(Url) -> tauri::Result<()>,
+) {
     match verdict_for(service, url) {
         Verdict::LoadInPlace => remember_allowed(label, url),
         Verdict::SendToSystemBrowser => {
             let retreat = retreat_target(label, service);
             tracing::info!(
                 service = service.id,
+                label,
                 host = url.host_str().unwrap_or("?"),
-                "off-list page handed to the system browser; the app window goes back"
+                "off-list page handed to the system browser; the surface goes back"
             );
             if let Err(e) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>) {
-                // The window is still going back. Losing the page entirely is
-                // worse than losing it to Safari, but an app window parked on a
-                // store page is worse than both.
+                // The surface is still going back. Losing the page entirely is
+                // worse than losing it to Safari, but a streaming surface
+                // parked on a store page is worse than both.
                 tracing::error!(
                     service = service.id,
                     "could not hand the off-list page to the system browser: {e}"
                 );
             }
             if let Ok(target) = Url::parse(&retreat) {
-                if let Err(e) = window.navigate(target) {
-                    tracing::error!(service = service.id, "could not send the window back: {e}");
+                if let Err(e) = navigate(target) {
+                    tracing::error!(service = service.id, "could not send the surface back: {e}");
                 }
             }
         }
@@ -734,6 +1036,34 @@ fn verify_window_knobs(window: &WebviewWindow, label: &str) {
     }
 }
 
+/// [`verify_window_knobs`], for a mounted child webview.
+///
+/// Two functions rather than one generic because `WebviewWindow::with_webview`
+/// and `Webview::with_webview` are inherent methods on unrelated types with no
+/// shared trait. Both hand the same `PlatformWebview` to the same
+/// `verify_media_knobs`, which is where the whole of the behaviour lives — so
+/// what is duplicated here is a dispatch call, not a rule.
+///
+/// Not optional, and not theoretical: on 2026-10-14 and again on 2026-10-15,
+/// `verify_media_knobs` fired on **every** surface created, reporting
+/// `isElementFullscreenEnabled == false` and repairing it. Skip the call and
+/// the player's fullscreen button does nothing, and the user blames the service.
+fn verify_mount_knobs(webview: &tauri::Webview<tauri::Wry>, label: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let label = label.to_owned();
+        if let Err(e) = webview.with_webview(move |platform| {
+            super::browser::verify_media_knobs(&platform, &label);
+        }) {
+            tracing::warn!("could not inspect the mounted surface's media knobs: {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (webview, label);
+    }
+}
+
 /// Are we on the thread AppKit will accept a window from?
 ///
 /// macOS answers for real. Everywhere else the answer is the documented
@@ -756,8 +1086,8 @@ fn on_main_thread() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        app_for, looks_like_an_auth_step, verdict_for, StreamingApp, Verdict, SHARED_SSO_HOSTS,
-        STREAMING_APPS, WINDOW_PREFIX,
+        app_for, is_mounted_service_tab, looks_like_an_auth_step, unknown_service, verdict_for,
+        StreamingApp, Verdict, MOUNT_TAB_PREFIX, SHARED_SSO_HOSTS, STREAMING_APPS, WINDOW_PREFIX,
     };
     use url::Url;
 
@@ -1021,5 +1351,160 @@ mod tests {
         assert!(app_for("netflix.com").is_none());
         assert!(app_for("").is_none());
         assert!(app_for("https://evil.test").is_none());
+    }
+
+    // ── The mounted surface ──────────────────────────────────────────────
+
+    /// **The load-bearing one.** The whole design of `streaming_app_mount` is
+    /// that it needs no new commands: the webview it builds carries the label
+    /// `browser_tab_set_bounds`, `browser_tab_hide`, `browser_tab_close` and
+    /// `browser_tab_toggle_devtools` already derive from a tab id, so all four
+    /// drive it without knowing what built it.
+    ///
+    /// That holds only while `browser::label_for` and
+    /// [`StreamingApp::mount_tab_id`] agree, and if they stop agreeing **nothing
+    /// says so**: those four commands are `Ok(())` when `get_webview` finds
+    /// nothing, so a drifted prefix is a mounted service that opens, renders,
+    /// and then silently refuses to move, hide or close — a streaming player
+    /// painted permanently over the canvas with no error anywhere.
+    #[test]
+    fn the_mount_tab_id_is_the_label_the_browser_tab_commands_derive() {
+        for app in STREAMING_APPS {
+            let tab_id = app.mount_tab_id();
+            assert_eq!(
+                crate::commands::browser::label_for(&tab_id),
+                format!("astral-tab-streaming-app-{}", app.id),
+                "{}'s mounted label is not what commands/browser.rs derives from its tab \
+                 id. browser_tab_set_bounds / _hide / _close / _toggle_devtools all do \
+                 `label_for(tab_id)` then `get_webview`, and they return Ok(()) when that \
+                 finds nothing — so the surface would open and then ignore every command \
+                 aimed at it, silently",
+                app.id
+            );
+        }
+    }
+
+    /// The ids are derived from the service id and must stay unique: two
+    /// services sharing a mount tab id would mean one webview serving both, and
+    /// the second mount would silently reposition the first one's player.
+    #[test]
+    fn every_service_gets_its_own_mount_tab_id() {
+        let mut ids: Vec<String> = STREAMING_APPS.iter().map(StreamingApp::mount_tab_id).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "two services share a mount tab id");
+
+        for app in STREAMING_APPS {
+            let tab_id = app.mount_tab_id();
+            assert!(
+                tab_id.starts_with(MOUNT_TAB_PREFIX),
+                "{tab_id} is outside the reserved namespace, so browser_tab_open and \
+                 browser_tab_navigate would accept it"
+            );
+            // Tauri rejects a webview label outside this character set, and the
+            // failure is at `add_child()` — i.e. at the click, not at compile
+            // time. The label is the *tab* label, so check what Tauri will see.
+            let label = crate::commands::browser::label_for(&tab_id);
+            assert!(
+                label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/' | ':' | '.')),
+                "{label} is not a legal Tauri webview label"
+            );
+        }
+    }
+
+    /// The two surfaces are two different objects and must never collide. A
+    /// shared label would mean `streaming_app_open` finding the mounted webview
+    /// where it looked for its window, or the reverse.
+    #[test]
+    fn a_window_and_a_mount_of_the_same_service_are_different_labels() {
+        for app in STREAMING_APPS {
+            let window = app.window_label();
+            let mount = crate::commands::browser::label_for(&app.mount_tab_id());
+            assert_ne!(
+                window, mount,
+                "{}'s window and its mounted surface would be the same webview label",
+                app.id
+            );
+            assert!(window.starts_with(WINDOW_PREFIX));
+            assert!(!mount.starts_with(WINDOW_PREFIX));
+        }
+    }
+
+    /// `browser_tab_open` and `browser_tab_navigate` are the two commands that
+    /// take a URL from TypeScript, and they refuse anything in this namespace.
+    ///
+    /// Reserved by **prefix**, not by table lookup: an id for a service that
+    /// does not exist yet is refused too, so adding a ninth service cannot
+    /// collide with a panel a user already had open — a collision that would be
+    /// silent, because `browser_tab_open` would have built a policy-less webview
+    /// under the label the mount then found "already open" and reused.
+    #[test]
+    fn the_mount_namespace_is_reserved_against_the_url_bearing_commands() {
+        for app in STREAMING_APPS {
+            assert!(
+                is_mounted_service_tab(&app.mount_tab_id()),
+                "{} is mountable but its tab id is not reserved, so TypeScript could \
+                 point its webview — Safari UA, the user's real cookie jar — anywhere",
+                app.id
+            );
+        }
+        assert!(
+            is_mounted_service_tab("streaming-app-a-service-that-does-not-exist-yet"),
+            "the reservation is the namespace, not the table"
+        );
+
+        // What the frontend actually generates (`src/store/data.ts`): these must
+        // keep working as ordinary panels.
+        for panel in [
+            "panel-netflix-1760000000000",
+            "panel-detail-1760000000000-ab12",
+            "panel-synth-1760000000000-cd34",
+            "streaming",
+            "netflix",
+            "",
+        ] {
+            assert!(
+                !is_mounted_service_tab(panel),
+                "{panel:?} is an ordinary panel id and must not be refused by \
+                 browser_tab_open"
+            );
+        }
+    }
+
+    /// Both commands refuse an unknown id with the same sentence, and the
+    /// sentence lists the ids that exist — because the caller that got here is a
+    /// frontend list that drifted from `STREAMING_APPS`, and the message is the
+    /// fastest way to see how.
+    #[test]
+    fn the_refusal_names_the_ids_it_knows() {
+        let message = unknown_service("netflicks", "mount");
+        assert!(message.contains("netflicks"), "{message} must quote what was asked for");
+        for app in STREAMING_APPS {
+            assert!(
+                message.contains(app.id),
+                "{message} must list {} so a drifted frontend id is diagnosable from the \
+                 error alone",
+                app.id
+            );
+        }
+    }
+
+    /// The host policy is one body for both surfaces, so a mount is judged by
+    /// exactly the verdicts the window is. Pinned here because the policy's
+    /// `navigate` is now a closure the two surfaces supply differently, and a
+    /// future refactor could plausibly give one of them its own rule.
+    #[test]
+    fn a_mounted_surface_is_judged_by_the_same_host_policy() {
+        assert_eq!(
+            verdict_for(service("crunchyroll"), &url("https://www.crunchyroll.com/watch/X")),
+            Verdict::LoadInPlace
+        );
+        assert_eq!(
+            verdict_for(service("crunchyroll"), &url("https://store.example.com/merch")),
+            Verdict::SendToSystemBrowser
+        );
     }
 }

@@ -729,8 +729,8 @@ fn the_browser_panels_use_the_default_data_store() {
     );
 }
 
-/// The streaming app windows must carry the same three guarantees the browser
-/// panels carry, and all three are invisible at runtime until a user clicks.
+/// The streaming surfaces must carry the same guarantees the browser panels
+/// carry, and every one of them is invisible at runtime until a user clicks.
 ///
 /// `the_browser_panels_use_the_default_data_store` above already covers the
 /// store for every file in `src/`, including this one, which is why that is not
@@ -774,6 +774,83 @@ fn the_streaming_app_windows_keep_the_panels_guarantees() {
          on macOS does not fail — it hangs, with no log line and a promise that never \
          settles (measured while building pip.rs; see its `pip_open` note)"
     );
+
+    // The mirror image, and the reason the two commands' signatures differ.
+    // `streaming_app_mount` builds a *child webview*, not a window:
+    // `Window::add_child` posts to the event loop and `browser_tab_open` has
+    // been async since it was written. Making the mount sync would run WebKit's
+    // attach inline on the IPC thread for no reason and block it while that
+    // happens; it is also the shape that invites someone to "fix" the asymmetry
+    // by making `streaming_app_open` async, which is the hang.
+    assert!(
+        code.contains("pub async fn streaming_app_mount"),
+        "streaming_app_mount must stay async. It attaches a child webview, which the \
+         event loop does — unlike `WebviewWindowBuilder::build`, which must run on the \
+         main thread. Matching `browser_tab_open`'s shape is what keeps the IPC thread \
+         free, and the asymmetry with `streaming_app_open` is the documented point"
+    );
+
+    // The mount's own three. Asserted separately from the window's because they
+    // are three separate builder calls on a separate builder type, and a mount
+    // that silently lost one would look exactly like a mount that never had it.
+    assert!(
+        code.contains("verify_mount_knobs"),
+        "commands/streaming_app.rs no longer verifies the mounted surface's media \
+         knobs. `verify_media_knobs` fired on every surface opened on 2026-10-14 and \
+         2026-10-15, reporting `isElementFullscreenEnabled == false` and repairing it \
+         — without the call the player's fullscreen button does nothing"
+    );
+    assert!(
+        code.contains("fn streaming_app_mount") && code.contains("add_child"),
+        "streaming_app_mount must mount the service with `Window::add_child`. A \
+         `WebviewWindowBuilder` here would be a second OS window, which is the thing \
+         the user said was wrong: \"tiene que abrirse como componente de Astral, no \
+         abrir una nueva ventana\""
+    );
+    assert!(
+        code.contains("browser::remember_tab") || code.contains("remember_tab("),
+        "the mounted surface must be registered in `commands/browser.rs`'s tab \
+         registry. Without the entry `browser_tabs_hide_all` skips it, so going back to \
+         canvas mode would leave a streaming service painted over the canvas"
+    );
+}
+
+/// A mounted streaming service must not be reachable by the two `browser_tab_*`
+/// commands that take a **URL from TypeScript**.
+///
+/// `streaming_app_mount`'s one argument is a `serviceId`, and the reason is the
+/// standing rule that the frontend never supplies the URL of a surface that
+/// carries the user's real cookie jar and a Safari user agent. Sharing the tab
+/// registry with the browser panels is what makes one lifecycle serve both
+/// surfaces — and it is also what would hand that URL back, because
+/// `browser_tab_open` and `browser_tab_navigate` address their target by the
+/// same derived label.
+///
+/// The host policy on the mounted webview would bounce an off-list page anyway
+/// (it is enforced at page-load commit, so it catches a navigation whoever
+/// started it), but only *after* the request has gone out with the user's
+/// cookies attached. The guard is earlier. Asserted as text because there is no
+/// running app in a `cargo test` to invoke against.
+#[test]
+fn the_url_bearing_tab_commands_refuse_a_mounted_service() {
+    let browser = std::fs::read_to_string(src_tauri().join("src/commands/browser.rs"))
+        .expect("src/commands/browser.rs must be readable");
+    let code = strip_comments(&browser);
+
+    assert!(
+        code.contains("fn refuse_if_mounted_service"),
+        "commands/browser.rs no longer has the mounted-service guard"
+    );
+    for command in ["browser_tab_open", "browser_tab_navigate"] {
+        assert!(
+            code.contains(&format!("refuse_if_mounted_service(&tab_id, \"{command}\")")),
+            "{command} does not refuse a mounted streaming service's tab id. It takes a \
+             URL from TypeScript and addresses its target by the same derived label the \
+             mount uses, so it would be a way to point a Safari-UA webview on the \
+             user's real cookie jar at any host the caller liked — which is exactly \
+             what passing a serviceId instead of a URL exists to prevent"
+        );
+    }
 }
 
 /// Every `.rs` under a directory.

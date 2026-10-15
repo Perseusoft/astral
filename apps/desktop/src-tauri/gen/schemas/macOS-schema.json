@@ -543,6 +543,12 @@
           "markdownDescription": "Enables the secret_set command without any pre-configured scope."
         },
         {
+          "description": "Enables the streaming_app_mount command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-streaming-app-mount",
+          "markdownDescription": "Enables the streaming_app_mount command without any pre-configured scope."
+        },
+        {
           "description": "Enables the streaming_app_open command without any pre-configured scope.",
           "type": "string",
           "const": "allow-streaming-app-open",
@@ -787,6 +793,12 @@
           "type": "string",
           "const": "deny-secret-set",
           "markdownDescription": "Denies the secret_set command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the streaming_app_mount command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-streaming-app-mount",
+          "markdownDescription": "Denies the streaming_app_mount command without any pre-configured scope."
         },
         {
           "description": "Denies the streaming_app_open command without any pre-configured scope.",

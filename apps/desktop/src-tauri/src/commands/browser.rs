@@ -33,20 +33,46 @@ const WEBKIT_UA_PREFIX: &str =
 /// every non-macOS build, still sends a well-formed Safari string.
 const FALLBACK_SAFARI_VERSION: &str = "17.6";
 
-const MAIN_WINDOW: &str = "main";
+/// The window every tab webview is a child of.
+pub(crate) const MAIN_WINDOW: &str = "main";
 const TAB_PREFIX: &str = "astral-tab-";
 const HIDDEN_X: f64 = -100_000.0;
 const HIDDEN_Y: f64 = -100_000.0;
 
 /// Per-tab webview registry. Maps tab_id (frontend-generated) to webview label.
+///
+/// Read by exactly one command — [`browser_tabs_hide_all`], which has no tab id
+/// to derive a label from. Every other `browser_tab_*` command derives the label
+/// from the id with [`label_for`] and never consults this map. That asymmetry is
+/// what makes a *mounted* surface work with no new commands: anything whose
+/// label is `astral-tab-<its id>` is already addressable by all of them, and
+/// registering it here is only what adds it to the hide-everything sweep.
+/// `commands/streaming_app.rs`'s `streaming_app_mount` is the other thing in
+/// this crate that puts a webview in both places.
 fn registry() -> &'static Mutex<std::collections::HashMap<String, String>> {
     use std::sync::OnceLock;
     static REG: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-fn label_for(tab_id: &str) -> String {
+/// The webview label a tab id maps to. **The whole contract** between a tab id
+/// and the commands that act on it: `browser_tab_hide`, `browser_tab_set_bounds`,
+/// `browser_tab_close` and `browser_tab_toggle_devtools` each call this and then
+/// `get_webview`, so a webview built under this label with *any* id is driven by
+/// all four without their knowing what built it.
+pub(crate) fn label_for(tab_id: &str) -> String {
     format!("{TAB_PREFIX}{tab_id}")
+}
+
+/// Put an already-built child webview in the registry under `tab_id`.
+///
+/// For `commands/streaming_app.rs`, which builds its own webview (different
+/// builder: a closed host policy, no page-loaded event) but wants the one
+/// lifecycle. Idempotent: re-mounting an open service rewrites the same entry.
+pub(crate) fn remember_tab(tab_id: String, label: String) {
+    if let Ok(mut reg) = registry().lock() {
+        reg.insert(tab_id, label);
+    }
 }
 
 // ── User agent ────────────────────────────────────────────────────────────────
@@ -260,7 +286,9 @@ pub(crate) fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -
 /// as well — the same webview, the same knobs, and a streaming app whose
 /// fullscreen button does nothing is the one failure that feature exists to
 /// avoid. The `label` in every line below is the webview's, so a panel reads
-/// `astral-tab-…` and an app window reads `astral-app-…`.
+/// `astral-tab-panel-…`, an app window reads `astral-app-…`, and a streaming
+/// service mounted inside the main window reads
+/// `astral-tab-streaming-app-…` — a tab webview, hence a tab label.
 ///
 /// ## Why only two of three can be repaired
 ///
@@ -347,6 +375,43 @@ pub(crate) fn verify_media_knobs(webview: &tauri::webview::PlatformWebview, labe
     }
 }
 
+/// Refuse a tab id that belongs to a mounted streaming service.
+///
+/// `browser_tab_open` and `browser_tab_navigate` are the two commands on this
+/// surface that take a **URL from TypeScript**, and a mounted service is
+/// precisely the surface where TypeScript is not allowed to supply one: its URL
+/// comes from the table in `commands/streaming_app.rs` and `service_id` is the
+/// only thing the frontend can pass. Letting either through on a mounted id
+/// would hand back the capability the id-only argument exists to remove — a
+/// Safari-UA webview on the user's real cookie jar, pointed anywhere.
+///
+/// The host policy on the mounted webview would in fact bounce an off-list page
+/// (it is enforced at page-load commit, so it catches a navigation whoever
+/// started it), but it catches it *after* the request has gone out with the
+/// user's cookies attached and the document has begun to render. Refusing here
+/// is strictly earlier and strictly cheaper.
+///
+/// `browser_tab_open` is also refused for a second, duller reason: it *creates*
+/// a webview when the label is free. A panel built on a mounted service's label
+/// would be a webview on that service with no host policy, no
+/// `verify_media_knobs` call, and nothing to say so — a fullscreen button that
+/// does nothing, which is the failure this whole feature exists to avoid.
+///
+/// The frontend cannot trip this by accident: panel ids are `panel-…`
+/// (`src/store/data.ts`), and the reservation is the whole
+/// `streaming_app::MOUNT_TAB_PREFIX` namespace rather than only the ids of the
+/// services that exist today, so adding a ninth service cannot retroactively
+/// collide with a panel that was already open.
+fn refuse_if_mounted_service(tab_id: &str, command: &str) -> Result<(), String> {
+    if !super::streaming_app::is_mounted_service_tab(tab_id) {
+        return Ok(());
+    }
+    tracing::warn!(tab_id, command, "refused a URL-bearing browser command on a mounted service");
+    Err(format!(
+        "{command} refused: {tab_id} is a mounted streaming service, and the URL of a          mounted service is owned by Rust (commands/streaming_app.rs). Use          streaming_app_mount with a serviceId; browser_tab_set_bounds, browser_tab_hide,          browser_tabs_hide_all, browser_tab_close and browser_tab_toggle_devtools all          work on it as they do on a panel"
+    ))
+}
+
 fn normalize_url(input: &str) -> Result<url::Url, String> {
     let trimmed = input.trim();
     let candidate = if trimmed.is_empty() {
@@ -389,6 +454,7 @@ pub async fn browser_tab_open(
     w: f64,
     h: f64,
 ) -> Result<(), String> {
+    refuse_if_mounted_service(&tab_id, "browser_tab_open")?;
     let target_url = normalize_url(url.as_deref().unwrap_or(""))?;
     let label = label_for(&tab_id);
 
@@ -540,6 +606,7 @@ pub async fn browser_tab_set_bounds(
 /// Navigate a tab's webview to a new URL.
 #[tauri::command]
 pub async fn browser_tab_navigate(app: AppHandle, tab_id: String, url: String) -> Result<(), String> {
+    refuse_if_mounted_service(&tab_id, "browser_tab_navigate")?;
     let label = label_for(&tab_id);
     let parsed = normalize_url(&url)?;
     match app.get_webview(&label) {
@@ -551,13 +618,23 @@ pub async fn browser_tab_navigate(app: AppHandle, tab_id: String, url: String) -
 }
 
 /// Close a tab — destroys its child webview.
+///
+/// Also closes a **mounted streaming service**, which is the point: a mounted
+/// service is a tab webview, so it is torn down by the command that tears tabs
+/// down rather than by a second one that has to be kept in step. The one thing
+/// it needs beyond a panel is that `streaming_app`'s retreat target for the
+/// label is dropped — otherwise a re-mount could bounce back to a page from
+/// the previous session.
 #[tauri::command]
 pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), String> {
     let label = label_for(&tab_id);
     if let Some(webview) = app.get_webview(&label) {
         let _ = webview.close();
     }
-    registry().lock().unwrap().remove(&tab_id);
+    if let Ok(mut reg) = registry().lock() {
+        reg.remove(&tab_id);
+    }
+    super::streaming_app::forget_surface(&label);
     Ok(())
 }
 

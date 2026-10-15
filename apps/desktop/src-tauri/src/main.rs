@@ -169,10 +169,15 @@ fn main() {
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_toggle_devtools,
             commands::web_session::browser_session_probe,
-            // Streaming services as app windows (`commands/streaming_app.rs`).
-            // Takes a service id and never a URL: Rust owns the table that maps
-            // an id to its home URL and its allowed hosts, so the set of places
-            // an app window can ever point is fixed at compile time.
+            // Streaming services (`commands/streaming_app.rs`). Both take a
+            // service id and never a URL: Rust owns the table that maps an id
+            // to its home URL and its allowed hosts, so the set of places
+            // either surface can ever point is fixed at compile time.
+            //
+            // `_mount` is the primary one — a child webview inside the main
+            // window, driven afterwards by the `browser_tab_*` commands above.
+            // `_open` is the secondary one, a separate OS window.
+            commands::streaming_app::streaming_app_mount,
             commands::streaming_app::streaming_app_open,
             commands::gateway::gateway_sign,
             commands::secret::secret_set,
