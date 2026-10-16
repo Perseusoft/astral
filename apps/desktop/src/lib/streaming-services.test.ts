@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EmbedProvider } from '../components/video/embed-providers';
 import { hasBrandColor } from './provider-icon';
+import { WITHOUT_ARTWORK } from './provider-logos';
 import { providerMark } from './provider-mark';
 import {
   STREAMING_SERVICES,
@@ -221,9 +222,9 @@ describe('a Mini TV claim is checked, never assumed', () => {
  *
  * The fix is data, not a mechanism: an entry per brand in the one coloured-mark
  * table this app has, reached through the one resolver (`providerMark`). No
- * artwork is fetched from any brand's own server and no trademarked logo file
- * is shipped — see that table's header for why the gateway's `/v1/mark/resolve`
- * does not fit either.
+ * artwork is fetched from any brand's own server — see that table's header for
+ * why the gateway's `/v1/mark/resolve` does not fit either. The colour is the
+ * tile under the artwork too, for the six services that have some (below).
  *
  * These assertions are what makes adding a ninth service fail the suite rather
  * than ship a hash-coloured letter.
@@ -326,5 +327,114 @@ describe('every service has its own brand colour, not a hashed one', () => {
     for (const id of ['netflix', 'disney-plus', 'hbo-max', 'apple-tv-plus', 'youtube', 'twitch']) {
       expect(providerMark(id).ink, `${id} should keep a white glyph`).toBe('#FFFFFF');
     }
+  });
+});
+
+/**
+ * Every service draws a mark: its real artwork, or its letter on purpose.
+ *
+ * The failure this guards is the silent one. A logo entry whose path is empty,
+ * or a service that falls out of both the artwork table and the "deliberately
+ * none" table, renders as an empty coloured square — which looks like a
+ * loading state, not a bug, and nobody notices it in review.
+ *
+ * What this cannot prove: that a path is the right company's mark, that it is
+ * centred, or that it is legible at 13px. Those are on-screen facts and jsdom
+ * has no screen.
+ */
+describe('every service draws its brand mark', () => {
+  /** Six have Simple Icons artwork. Pinned so a lost or added entry is a decision. */
+  const WITH_ARTWORK = ['netflix', 'hbo-max', 'apple-tv-plus', 'crunchyroll', 'youtube', 'twitch'];
+
+  it('resolves every one of the eight to artwork or to its letter, never to nothing', () => {
+    for (const service of STREAMING_SERVICES) {
+      const mark = providerMark(service.id);
+      const declaredNone = Object.prototype.hasOwnProperty.call(WITHOUT_ARTWORK, service.id);
+      if (mark.logo) {
+        expect(
+          mark.logo.path.trim(),
+          `${service.name} (${service.id}) resolves to a logo with an empty path, so its ` +
+            `tile renders as an empty square`,
+        ).toMatch(/^[Mm][\d.\s-]/);
+        expect(
+          declaredNone,
+          `${service.name} (${service.id}) has artwork but is also listed in WITHOUT_ARTWORK — ` +
+            `remove one of the two`,
+        ).toBe(false);
+      } else {
+        expect(
+          declaredNone,
+          `${service.name} (${service.id}) resolves to no artwork and is not listed in ` +
+            `WITHOUT_ARTWORK in lib/provider-logos.tsx, so nobody decided it should be a letter`,
+        ).toBe(true);
+        expect(
+          mark.badge.letter.trim(),
+          `${service.name} (${service.id}) resolves to no artwork and no letter — an empty square`,
+        ).toHaveLength(1);
+      }
+    }
+  });
+
+  it('gives artwork to exactly the six Simple Icons carries', () => {
+    const withArt = STREAMING_SERVICES.filter((s) => providerMark(s.id).logo).map((s) => s.id);
+    expect(withArt.sort()).toEqual([...WITH_ARTWORK].sort());
+  });
+
+  /**
+   * Disney+ has no Simple Icons entry under any slug, and nothing may be drawn
+   * in its place. A letter on Disney blue claims nothing; a home-made logo is a
+   * fake mark and somebody else's trademark.
+   */
+  it('keeps the Disney+ letter, deliberately', () => {
+    const mark = providerMark('disney-plus');
+    expect(mark.logo, 'Disney+ has artwork — where did it come from?').toBeUndefined();
+    expect(WITHOUT_ARTWORK['disney-plus'], 'Disney+ has no recorded reason').toBeTruthy();
+    expect(mark.badge.letter).toBe('D');
+  });
+
+  /**
+   * Prime Video was in Simple Icons until v15 removed every Amazon brand
+   * (simple-icons PR #13056). jsDelivr's `@latest` URL still answers 200 with
+   * the stale 14.x file, which is how it nearly got shipped. Same rule as
+   * Disney+.
+   */
+  it('keeps the Prime Video letter, because Simple Icons removed the artwork', () => {
+    const mark = providerMark('prime-video');
+    expect(mark.logo, 'Prime Video has artwork — check simple-icons still carries it').toBeUndefined();
+    expect(WITHOUT_ARTWORK['prime-video'], 'Prime Video has no recorded reason').toBeTruthy();
+    expect(mark.badge.letter).toBe('P');
+  });
+
+  it('only excuses services that exist', () => {
+    const ids = new Set(STREAMING_SERVICES.map((s) => s.id));
+    for (const [id, reason] of Object.entries(WITHOUT_ARTWORK)) {
+      expect(ids.has(id), `WITHOUT_ARTWORK names "${id}", which is not a streaming service`).toBe(true);
+      expect(reason.trim().length, `${id} is excused with no reason`).toBeGreaterThan(0);
+    }
+  });
+
+  /**
+   * One brand hex per service. The artwork's tile reads its colour from the
+   * same table as the letter, so the square is the same colour whether or not
+   * the logo is there.
+   */
+  it('draws the artwork on the same brand colour the letter uses', () => {
+    for (const service of STREAMING_SERVICES) {
+      const mark = providerMark(service.id);
+      if (!mark.logo) continue;
+      expect(mark.logo.color, `${service.name}'s logo tile is not its brand colour`).toBe(
+        mark.badge.color,
+      );
+    }
+  });
+
+  /**
+   * Crunchyroll's moon on `#F47521` has the same problem its letter did: white
+   * is 2.83:1. The ink rule is the letter's rule, applied to the glyph.
+   */
+  it('inks Crunchyroll\'s logo in near-black, like its letter', () => {
+    const mark = providerMark('crunchyroll');
+    expect(mark.logo).toBeDefined();
+    expect(mark.ink).toBe('#101014');
   });
 });

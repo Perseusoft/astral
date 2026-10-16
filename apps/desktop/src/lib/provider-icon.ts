@@ -37,11 +37,13 @@ export interface ProviderBadge {
  *
  * ## What is NOT done here, on purpose
  *
- * No brand's artwork is fetched from the brand's own server and no trademarked
- * logo file is shipped. A favicon hotlinked on every paint is a request to
- * Netflix on every ⌘J; a bundled wordmark is someone else's trademark in the
- * repo. The brand's **own colour behind its own initial** is the cheap honest
- * version: recognisable, offline, nothing claimed.
+ * No brand's artwork is fetched from the brand's own server. A favicon
+ * hotlinked on every paint is a request to Netflix on every ⌘J. Where a
+ * streaming brand has real artwork it is a bundled Simple Icons path in
+ * `provider-logos.tsx` (CC0, offline, drawn on top of *this* colour); where it
+ * does not — Disney+ and Prime Video, see `WITHOUT_ARTWORK` there — the brand's
+ * own colour behind its own initial is the honest version: recognisable,
+ * offline, nothing claimed.
  *
  * The gateway's `POST /v1/mark/resolve` was considered and does not fit. It
  * fetches a logo from a UADP service's declared `mark_path` — it needs a
@@ -50,10 +52,11 @@ export interface ProviderBadge {
  *
  * ## Contrast
  *
- * The caller draws white on this colour. Apple TV+ is near-black rather than
- * `#000`, and the mark is drawn with a hairline ring (`ConnectorsMenu`'s `Mark`)
+ * The caller draws the glyph in `providerMark(...).ink`, which is white unless
+ * white fails on this colour (Prime Video and Crunchyroll). Apple TV+ is
+ * near-black rather than `#000`, and the mark is drawn with a hairline ring (`ConnectorsMenu`'s `Mark`)
  * so a near-black or a very light square is still a square on a dark or light
- * background. Every colour below is a brand colour dark enough for white text.
+ * background.
  */
 const KNOWN: Record<string, ProviderBadge> = {
   // ── LLM vendors ───────────────────────────────────────────────────────────

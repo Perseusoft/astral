@@ -304,6 +304,32 @@ describe('the chrome, and what it refuses to be', () => {
  * knobs true, no refusal) and painted a black video layer, which is exactly the
  * question only the embedded page's console can answer.
  */
+describe('the header mark', () => {
+  /**
+   * The mounted surface and the ⌘J row draw the same tile, from `BrandMark`.
+   * Here: the header's tile is there, for the service this surface mounted,
+   * and carries that service's artwork.
+   */
+  it('draws the mounted service\'s brand tile, with its artwork', async () => {
+    mockMount('streaming-app-youtube');
+    mount('youtube', 'YouTube');
+    await settle();
+    const tile = host.querySelector('[data-brand-mark="youtube"]');
+    expect(tile, 'the header has no brand tile for the mounted service').not.toBeNull();
+    expect(tile!.querySelector('svg path')?.getAttribute('d')).toBeTruthy();
+  });
+
+  it('draws the letter for a service with no artwork', async () => {
+    mockMount('streaming-app-disney-plus');
+    mount('disney-plus', 'Disney+');
+    await settle();
+    const tile = host.querySelector('[data-brand-mark="disney-plus"]');
+    expect(tile).not.toBeNull();
+    expect(tile!.querySelector('svg')).toBeNull();
+    expect(tile!.textContent).toBe('D');
+  });
+});
+
 describe("reaching the webview's own console", () => {
   const devtoolsButton = (): HTMLButtonElement | undefined =>
     [...host.querySelectorAll('button')].find(

@@ -3,24 +3,27 @@ import { Button } from '@astral/astral-ui';
 import { enabledModels, setEnabledModels, DEFAULT_MODELS, type OpenRouterModel } from '../../store/openrouter-models';
 import { CheckIcon } from '../../lib/icons';
 import { Dynamic } from 'solid-js/web';
-import { logoForVendor } from '../../lib/provider-logos';
-import { providerBadge } from '../../lib/provider-icon';
-import { vendorOf } from '../../lib/model-vendor';
+import { providerMark } from '../../lib/provider-mark';
 import { t } from '../../i18n';
 
-/** Round brand mark for a model id — real logo when known, else colored initial. */
+/**
+ * Round brand mark for a model id — real logo when known, else colored initial.
+ *
+ * Through `providerMark`, the one resolver, rather than composing
+ * `logoForVendor` and `providerBadge` here: that private composition is the
+ * shape of the bug `lib/provider-mark.ts` documents. The result is identical
+ * for every id — the same `vendorOf`, the same logo-colour-wins rule.
+ */
 const ModelMark: Component<{ id: string }> = (props) => {
-  const vendor = () => vendorOf(props.id);
-  const logo = () => logoForVendor(vendor());
-  const badge = () => providerBadge(props.id);
+  const mark = () => providerMark(props.id);
   return (
     <span style={{
       display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center',
       width: '24px', height: '24px', 'border-radius': '7px', 'flex-shrink': '0',
-      background: logo()?.color ?? badge().color, color: '#fff',
+      background: mark().color, color: '#fff',
       'font-size': '11px', 'font-weight': '700',
     }}>
-      <Show when={logo()} fallback={badge().letter}>
+      <Show when={mark().logo} fallback={mark().badge.letter}>
         {(l) => <Dynamic component={l().Icon} size={14} />}
       </Show>
     </span>

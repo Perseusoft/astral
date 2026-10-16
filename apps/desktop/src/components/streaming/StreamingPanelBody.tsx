@@ -89,11 +89,10 @@
  */
 
 import { type Component, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
-import { Dynamic } from 'solid-js/web';
 
 import { t } from '../../i18n';
 import { canvasSize } from '../../lib/canvas-bounds';
-import { providerMark } from '../../lib/provider-mark';
+import { BrandMark } from '../shell/BrandMark';
 import { browserOverlays } from '../../store/browser';
 import { dataStore } from '../../store/data';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
@@ -347,7 +346,6 @@ export const StreamingPanelBody: Component<Props> = (props) => {
 
   /* ── The header ───────────────────────────────────────────────── */
 
-  const mark = () => providerMark(props.serviceId);
   const error = () => streamingStore.error(props.panelId);
 
   return (
@@ -375,34 +373,9 @@ export const StreamingPanelBody: Component<Props> = (props) => {
             'flex-shrink': '0',
           }}
         >
-          <span
-            aria-hidden="true"
-            style={{
-              display: 'inline-flex',
-              'align-items': 'center',
-              'justify-content': 'center',
-              width: '20px',
-              height: '20px',
-              'border-radius': '6px',
-              background: mark().color,
-              // Two rings at low alpha, so a near-black mark gets a light edge
-              // on the dark theme and a bright one gets a dark edge on the
-              // light theme, with no new token. `ConnectorsMenu`'s Mark does
-              // the same and explains it.
-              'box-shadow': 'inset 0 0 0 1px rgba(255,255,255,0.22), 0 0 0 1px rgba(0,0,0,0.3)',
-              // Not hardcoded white: `providerMark` flips the ink for the
-              // brand colours that are too light to carry a white letter.
-              color: mark().ink,
-              'font-size': '10px',
-              'font-weight': '700',
-              'line-height': '1',
-              'flex-shrink': '0',
-            }}
-          >
-            <Show when={mark().logo} fallback={mark().badge.letter}>
-              {(logo) => <Dynamic component={logo().Icon} size={12} />}
-            </Show>
-          </span>
+          {/* The same tile as the ⌘J menu's row for this service, from the
+              same component, so the two cannot disagree about a mark. */}
+          <BrandMark seed={props.serviceId} size={20} />
           <span
             style={{
               'font-size': 'var(--font-small)',

@@ -40,6 +40,8 @@ const read = (relative: string): string => readFileSync(join(here, relative), 'u
 
 const topbar = read('Topbar.tsx');
 const menu = read('ConnectorsMenu.tsx');
+const brandMark = read('BrandMark.tsx');
+const logos = read('../../lib/provider-logos.tsx');
 const app = read('../../App.tsx');
 const canvas = read('../canvas/Canvas.tsx');
 const commandBar = read('../command/CommandBar.tsx');
@@ -242,33 +244,65 @@ describe('the actions are the ones that already existed', () => {
 
   /**
    * Marks go through the one resolver this app has — the same one the model
-   * picker and the input bar use. A second logo table, or a favicon fetched
-   * from a brand's own server on every paint, would both be new mechanisms
-   * where one already exists; the second is also a request to Netflix every
-   * time the menu opens.
+   * picker and the input bar use — via `BrandMark`, the one tile component the
+   * menu and the mounted surface share. A second logo table, or a favicon
+   * fetched from a brand's own server on every paint, would both be new
+   * mechanisms where one already exists; the second is also a request to
+   * Netflix every time the menu opens.
    */
   it('resolves marks with providerMark and hotlinks nothing', () => {
-    expect(menu).toMatch(/from '\.\.\/\.\.\/lib\/provider-mark'/);
-    expect(code(menu)).toMatch(/providerMark\(/);
-    expect(code(menu)).not.toMatch(/favicon|<img|google\.com\/s2/i);
-    // No second brand-colour table either: the one in `lib/provider-icon.ts`
-    // is reached through `providerMark`, and a brand hex written here would be
-    // a copy that drifts.
-    expect(code(menu)).not.toMatch(/#E50914|#00A8E1|#F47521|#9146FF/i);
+    expect(menu).toMatch(/import \{ BrandMark \} from '\.\/BrandMark'/);
+    expect(code(menu)).toMatch(/<BrandMark seed=\{seed\(\)\}/);
+    expect(brandMark).toMatch(/from '\.\.\/\.\.\/lib\/provider-mark'/);
+    expect(code(brandMark)).toMatch(/providerMark\(props\.seed\)/);
+    for (const [name, source] of [
+      ['ConnectorsMenu.tsx', menu],
+      ['BrandMark.tsx', brandMark],
+    ] as const) {
+      expect(code(source), `${name} hotlinks a mark`).not.toMatch(/favicon|<img|google\.com\/s2/i);
+      // No second brand-colour table either: the one in `lib/provider-icon.ts`
+      // is reached through `providerMark`, and a brand hex written here would
+      // be a copy that drifts.
+      expect(code(source), `${name} carries a brand hex`).not.toMatch(
+        /#E50914|#00A8E1|#F47521|#9146FF/i,
+      );
+    }
   });
 
   /**
-   * The letter's colour is the resolver's answer, not a hardcoded white.
+   * The glyph's colour is the resolver's answer, not a hardcoded white.
    *
    * Prime Video's `#00A8E1` and Crunchyroll's `#F47521` are their real brand
-   * colours and both are under 3:1 against white — a white letter on either is
-   * an unreadable mark. `providerMark.ink` flips to near-black for exactly
-   * those, and a surface that goes back to `color: '#fff'` silently undoes it.
+   * colours and both are under 3:1 against white — a white letter or logo on
+   * either is an unreadable mark. `providerMark.ink` flips to near-black for
+   * exactly those, and a tile that goes back to `color: '#fff'` silently
+   * undoes it — for the logo as well, whose path is filled `currentColor`.
    */
-  it('draws the mark letter in the resolved ink rather than always white', () => {
-    const body = code(menu);
-    expect(body).toMatch(/mark\(\)\.ink/);
-    expect(body).not.toMatch(/color: '#fff'/);
+  it('draws the mark glyph in the resolved ink rather than always white', () => {
+    const body = code(brandMark);
+    expect(body).toMatch(/color: mark\(\)\.ink/);
+    expect(body).not.toMatch(/color: '#fff'/i);
+    expect(code(logos)).toMatch(/fill="currentColor"/);
+    expect(code(logos)).not.toMatch(/fill="#fff"/i);
+  });
+
+  /**
+   * The ⌘J row and the mounted surface's header show the same service, so
+   * they must draw the same mark — the defect `lib/provider-mark.ts` was
+   * written to end was two surfaces composing one mark two ways. Both render
+   * `BrandMark` and neither resolves a mark of its own.
+   */
+  it('draws the same tile in the menu and in the mounted surface header', () => {
+    const surface = read('../streaming/StreamingPanelBody.tsx');
+    expect(code(surface)).toMatch(/<BrandMark seed=\{props\.serviceId\}/);
+    for (const [name, source] of [
+      ['ConnectorsMenu.tsx', menu],
+      ['StreamingPanelBody.tsx', surface],
+    ] as const) {
+      expect(code(source), `${name} resolves a mark itself instead of using BrandMark`).not.toMatch(
+        /providerMark\(|logoForVendor\(|providerBadge\(/,
+      );
+    }
   });
 });
 

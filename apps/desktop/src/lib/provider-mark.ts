@@ -53,14 +53,19 @@ export interface ProviderMark {
    * Near-black rather than pure black so the glyph sits in the same visual
    * family as the app's text, which is never `#000` either.
    *
-   * **Scope, stated rather than implied**: this governs the *letter*. The eight
-   * logos in `provider-logos.tsx` are built by an `icon()` helper that hardcodes
-   * `fill="#fff"` in the path, so a logo ignores `ink` and is drawn white on its
-   * own brand colour exactly as it was before this field existed. That is the
-   * pre-existing state and not a regression; it is only reachable for the eight
-   * vendors with artwork, every one of which was picked against white. No
-   * streaming brand has artwork, so every mark in the streaming menu is a
-   * letter and reads this field.
+   * **It governs the glyph too, letter or logo.** `provider-logos.tsx` draws
+   * every path in `currentColor`, and a surface sets `color: mark.ink`, so a
+   * logo on a tile is inked by exactly this decision. One rule rather than a
+   * second one for artwork: the legibility question — "is a white shape
+   * readable on this colour" — is the same question whether the shape is a C or
+   * Crunchyroll's moon, and 3:1 is also WCAG's floor for non-text graphics
+   * (1.4.11). Crunchyroll is the one tile where this flips a logo dark; Prime
+   * Video flips too but has no artwork (see `WITHOUT_ARTWORK`), so it is still
+   * a letter.
+   *
+   * Surfaces that hardcode `color: '#fff'` instead (the model picker, the
+   * input bar, the OpenRouter settings list) draw their logos white exactly as
+   * before; they are LLM-vendor surfaces and that is their pre-existing state.
    */
   ink: string;
   /** The vendor slug the mark was resolved from, tilde already stripped. */

@@ -110,12 +110,14 @@
  *
  * ## Marks
  *
- * `providerMark` — the one resolver this app has, already shared by the model
- * picker and the input bar. It returns real artwork when the logo set covers a
- * vendor and a stable coloured initial when it does not, which is every
- * streaming brand today. No second logo mechanism was added and no brand's
- * favicon is hotlinked from their server; when artwork for one of these lands
- * in `lib/provider-logos.tsx`, every row here picks it up with no change.
+ * `BrandMark`, shared with the mounted streaming surface's header, which draws
+ * through `providerMark` — the one resolver this app has, also used by the
+ * model picker and the input bar. It returns real artwork when the logo set covers a
+ * vendor and a stable coloured initial when it does not. Six of the eight
+ * streaming brands have Simple Icons artwork in `lib/provider-logos.tsx`;
+ * Disney+ and Prime Video do not, on purpose (`WITHOUT_ARTWORK` there says
+ * why), and draw their letter. No second logo mechanism was added and no
+ * brand's favicon is hotlinked from their server.
  *
  * ## Why the native webviews are blocked while it is open
  *
@@ -134,8 +136,8 @@ import {
   onMount,
   untrack,
 } from 'solid-js';
-import { Dynamic } from 'solid-js/web';
 import { t } from '../../i18n';
+import { BrandMark } from './BrandMark';
 import { dataStore } from '../../store/data';
 import { useBrowserBlocker } from '../../store/browser';
 import { forgetSite, visitedSites } from '../../store/visited-sites';
@@ -160,7 +162,6 @@ import {
   unclaimedProviders,
   type StreamingService,
 } from '../../lib/streaming-services';
-import { providerMark } from '../../lib/provider-mark';
 import {
   embedProviders,
   resetEmbedProviders,
@@ -591,72 +592,6 @@ const ConnectorsMenu: Component = () => {
   /* ── Pieces ───────────────────────────────────────────────────── */
 
   /**
-   * The brand mark, from the one resolver this app has.
-   *
-   * No artwork for any streaming brand is in `provider-logos.tsx` today, so
-   * every one of these draws the coloured initial `providerMark` falls back to.
-   * That is deliberate: a second logo table, or a favicon fetched from the
-   * brand's own server on every paint, would both be new mechanisms where one
-   * already exists.
-   *
-   * ## The colour is the brand's, and that is the whole fix
-   *
-   * The initial used to be painted by `hashColor`, so Netflix was a purple N,
-   * Prime Video a green P and Disney+ a magenta D. In a menu whose job is
-   * letting someone find a brand at a glance, a wrong-coloured initial is worse
-   * than useless — people scan for Netflix red. `provider-icon.ts`'s `KNOWN`
-   * table now has an entry per streaming brand, so the letter arrives on the
-   * brand's own colour and nothing in this component changed to get it.
-   *
-   * ## The ring
-   *
-   * `box-shadow`, not `border`, so it costs no layout — and two rings, not one,
-   * because a single themed token cannot do this job. Apple TV+'s mark is
-   * `#16161A`: against the dark surface it is a near-black square on a
-   * near-black background and it needs a *light* edge, while against the light
-   * theme it needs nothing. The reverse is true of a bright mark on the light
-   * theme. So the inset rim is white and the outer ring is black, each at a low
-   * alpha: whichever one is against its own background disappears, and the
-   * other draws the edge. No new theme token, and correct in both themes
-   * without either theme knowing about it.
-   *
-   * `var(--border-subtle)` was the first attempt and it is `rgba(255,255,255,
-   * 0.06)` in the dark theme, which is not an edge — the Apple TV+ square
-   * simply had no outline.
-   */
-  const Mark: Component<{ seed: string }> = (p) => {
-    const mark = () => providerMark(p.seed);
-    return (
-      <span
-        aria-hidden="true"
-        style={{
-          display: 'inline-flex',
-          'align-items': 'center',
-          'justify-content': 'center',
-          width: '22px',
-          height: '22px',
-          'border-radius': '6px',
-          background: mark().color,
-          'box-shadow': 'inset 0 0 0 1px rgba(255,255,255,0.22), 0 0 0 1px rgba(0,0,0,0.3)',
-          // Not hardcoded white. Prime Video's `#00A8E1` and Crunchyroll's
-          // `#F47521` are their real brand colours and both are far too light
-          // to carry a white letter; `providerMark` flips the ink rather than
-          // distorting the brand. See `provider-mark.ts`.
-          color: mark().ink,
-          'font-size': '11px',
-          'font-weight': '700',
-          'line-height': '1',
-          'flex-shrink': '0',
-        }}
-      >
-        <Show when={mark().logo} fallback={mark().badge.letter}>
-          {(logo) => <Dynamic component={logo().Icon} size={13} />}
-        </Show>
-      </span>
-    );
-  };
-
-  /**
    * Whether the user has a session, in the words `lib/site-sessions.ts` chose.
    *
    * Six possible sentences, never two. The ones that earn the extra four are
@@ -729,7 +664,7 @@ const ConnectorsMenu: Component = () => {
         as a mark attached to the wrong thing.
       */}
       <div style={{ display: 'flex', 'align-items': 'flex-start', gap: '10px' }}>
-        <Show when={p.seed}>{(seed) => <Mark seed={seed()} />}</Show>
+        <Show when={p.seed}>{(seed) => <BrandMark seed={seed()} size={22} />}</Show>
         <span
           title={t(readinessKey(p.row.readiness))}
           style={{
@@ -1061,7 +996,7 @@ const ConnectorsMenu: Component = () => {
     </div>
   );
 
-  /** The seed `providerMark` resolves a streaming row's mark from. */
+  /** The seed `BrandMark` resolves a streaming row's mark from: the service id. */
   const seedFor = (row: ConnectorRow): string | undefined =>
     row.family === 'streaming' ? row.key.slice('streaming:'.length) : undefined;
 
