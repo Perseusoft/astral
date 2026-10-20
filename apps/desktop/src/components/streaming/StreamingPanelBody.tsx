@@ -94,6 +94,8 @@ import { t } from '../../i18n';
 import { canvasSize } from '../../lib/canvas-bounds';
 import { BrandMark } from '../shell/BrandMark';
 import { browserOverlays } from '../../store/browser';
+import { nativeOcclusion } from '../../store/native-occlusion';
+import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { dataStore } from '../../store/data';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { streamingStore } from '../../store/streaming';
@@ -135,12 +137,27 @@ export const StreamingPanelBody: Component<Props> = (props) => {
   let placeholderRef: HTMLDivElement | undefined;
   let observer: ResizeObserver | undefined;
   let mounted = false;
+  let motion: PanelMotion | undefined;
   const [isHidden, setIsHidden] = createSignal(false);
+  /** This surface in `store/native-occlusion.ts`'s registry. */
+  const surfaceKey = () => `panel:${props.panelId}`;
 
   /** The geometry to shrink back to. Captured the first time we fill from it. */
   let windowed: { x: number; y: number; w: number; h: number } | null = null;
 
   function hideSurface() {
+    setIsHidden(true);
+    nativeOcclusion.reportSurface(surfaceKey(), null);
+    void streamingStore.hide(props.panelId);
+  }
+
+  /**
+   * Out of the way of an open popup (a header menu, a toolbar) whose rect
+   * crosses this one. Unlike `hideSurface`, the registry keeps the rect: the
+   * surface is still *where it is*, just parked while the popup is up, and the
+   * next popup's placement has to know to avoid it.
+   */
+  function hideUnderPopup() {
     setIsHidden(true);
     void streamingStore.hide(props.panelId);
   }
@@ -178,6 +195,15 @@ export const StreamingPanelBody: Component<Props> = (props) => {
 
   function syncBounds() {
     if (!placeholderRef) return;
+    // Mid-transform (the panel's entrance keyframes, a close-to-sidebar
+    // shrink), the client rect is the animated one — 6% small and 40px left at
+    // the entrance's first frame. Sending it is how the webview ended up
+    // misaligned for good; hold, and `motion` syncs again once it settles.
+    const frame = panelFrameOf(placeholderRef);
+    if (frame && isPanelTransformAnimating(frame)) {
+      motion?.follow();
+      return;
+    }
     const phRect = placeholderRef.getBoundingClientRect();
     if (isOccludedBySiblingPanel(phRect)) {
       hideSurface();
@@ -211,6 +237,12 @@ export const StreamingPanelBody: Component<Props> = (props) => {
       w: Math.max(1, Math.round(right - left)),
       h: Math.max(1, Math.round(bottom - top)),
     };
+    nativeOcclusion.reportSurface(surfaceKey(), bounds);
+    // A popup crossing this rect would be drawn under the webview.
+    if (nativeOcclusion.overlapsPopup(bounds)) {
+      hideUnderPopup();
+      return;
+    }
     setIsHidden(false);
     if (!mounted) {
       mounted = true;
@@ -224,6 +256,9 @@ export const StreamingPanelBody: Component<Props> = (props) => {
     if (placeholderRef) {
       observer = new ResizeObserver(() => syncBounds());
       observer.observe(placeholderRef);
+      // Entrance, arrangement slides, maximize: every frame while the panel
+      // frame animates, and once more when each animation ends.
+      motion = followPanelMotion(placeholderRef, syncBounds);
       requestAnimationFrame(() => syncBounds());
     }
     const onResize = () => syncBounds();
@@ -231,6 +266,8 @@ export const StreamingPanelBody: Component<Props> = (props) => {
     onCleanup(() => {
       window.removeEventListener('resize', onResize);
       observer?.disconnect();
+      motion?.dispose();
+      nativeOcclusion.reportSurface(surfaceKey(), null);
       // The panel is gone, so the webview goes with it. `browser_tab_close` is
       // the command that does it — a mounted service is a tab webview and has
       // no second lifecycle.
@@ -240,7 +277,10 @@ export const StreamingPanelBody: Component<Props> = (props) => {
 
   // Minimized, or an overlay is open somewhere in the UI. Both mean the webview
   // must get out of the way, because it renders above every dialog there is.
+  // A popup opening or closing anywhere is a reason to re-check too: the
+  // surface hides while one crosses it and comes back when it goes.
   createEffect(() => {
+    void nativeOcclusion.popupRects();
     if (props.minimized || browserOverlays.isBlocked()) hideSurface();
     else requestAnimationFrame(() => syncBounds());
   });

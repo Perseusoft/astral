@@ -59,6 +59,9 @@ const SynthesisActionBar: Component = () => {
     <Show when={selectionStore.count >= 2 && !actionBarHidden()}>
       <div
         class="synthesis-actionbar"
+        // Floats over the canvas; hide any native webview it crosses
+        // (store/native-occlusion.ts).
+        data-native-occluder
         style={{
           position: 'fixed',
           bottom: '88px',

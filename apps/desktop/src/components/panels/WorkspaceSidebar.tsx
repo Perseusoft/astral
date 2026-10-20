@@ -469,7 +469,7 @@ const NoteSection: Component<{ type: NoteItem['type']; label: string; icon: stri
 /** Toast notification — renders at bottom-center of screen */
 const CopyToast: Component = () => (
   <Show when={toastMsg()}>
-    <div style={{
+    <div data-native-occluder style={{
       position: 'fixed',
       left: `${toastPos().x}px`,
       top: `${toastPos().y}px`,

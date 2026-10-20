@@ -11,6 +11,7 @@ import { agentSendText, agentSetModel } from '../../lib/commands';
 import { applyModelSwitch } from '../../lib/model-switch';
 import { searchMode, setMode } from '../../store/search-mode';
 import { demoMode } from '../../store/demoMode';
+import { useBrowserBlocker } from '../../store/browser';
 import { modelChoice, setModelChoice } from '../../store/model-choice';
 import { talkMode, setTalkMode, isSpeaking, speak, stopSpeaking } from '../../store/voice';
 import { speechLang, voiceGreeting, language } from '../../store/language';
@@ -45,6 +46,11 @@ const InputBar: Component = () => {
   const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
   /** When set, a model switch is pending user confirmation about the conversation context. */
   const [pendingModel, setPendingModel] = createSignal<{ id: string } | null>(null);
+  // Both are full-window modals (`position: fixed; inset: 0`), and a native
+  // browser/streaming webview draws above all HTML — so, like every other
+  // full-screen sheet, they move every native webview out of the way.
+  useBrowserBlocker('input-model-picker', () => modelPickerOpen());
+  useBrowserBlocker('input-model-switch', () => pendingModel() !== null);
   /** A model the backend refused. Shown, never only logged — see model-switch.ts. */
   const [modelNotice, setModelNotice] = createSignal<string | null>(null);
 
@@ -720,6 +726,7 @@ const InputBar: Component = () => {
         {(notice) => (
           <div
             role="status"
+            data-native-occluder
             onClick={(e) => e.stopPropagation()}
             style={{
               position: 'absolute',
@@ -774,6 +781,7 @@ const InputBar: Component = () => {
         {(notice) => (
           <div
             role="alert"
+            data-native-occluder
             onClick={(e) => e.stopPropagation()}
             style={{
               position: 'absolute',
@@ -935,6 +943,7 @@ const InputBar: Component = () => {
           <Show when={examplesOpen()}>
             <div
               class="animate-fade-up"
+              data-native-occluder
               style={{
                 position: 'absolute', bottom: 'calc(100% + 12px)', left: '-12px',
                 "min-width": '300px', "max-width": '420px',
@@ -1224,6 +1233,7 @@ const InputBar: Component = () => {
           <Show when={modePickerOpen()}>
             <div
               class="animate-fade-up"
+              data-native-occluder
               style={{
                 position: 'absolute', bottom: 'calc(100% + 10px)', left: '0',
                 width: '260px',
@@ -1414,7 +1424,7 @@ const InputBar: Component = () => {
 
                 {/* Popover — selected items list */}
                 <Show when={popoverOpen()}>
-                  <div style={{
+                  <div data-native-occluder style={{
                     position: 'absolute', bottom: 'calc(100% + 8px)', left: '0',
                     "min-width": '280px', "max-width": '380px',
                     background: 'var(--surface-1)', border: '1px solid var(--border-default)',

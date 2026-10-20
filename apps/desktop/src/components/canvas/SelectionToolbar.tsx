@@ -115,6 +115,9 @@ const SelectionToolbar: Component = () => {
   return (
     <Show when={visible()}>
       <div
+        // Floats over the canvas; hide any native webview it crosses
+        // (store/native-occlusion.ts).
+        data-native-occluder
         style={{
           position: 'fixed',
           left: `${pos().x}px`,

@@ -21,6 +21,7 @@ import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode } from './store/demoMode';
 import { useBrowserBlocker } from './store/browser';
+import { useNativeOccluderWatch } from './store/native-occlusion';
 import { welcomeStore } from './store/welcome';
 import { tourSeen, tourStore } from './store/tour';
 import { introduceAstral } from './store/first-run';
@@ -78,6 +79,9 @@ const App: Component = () => {
   // modal. Verified by hand with a browser panel open underneath; see the
   // report.
   useBrowserBlocker('link-open', () => pendingLink() !== null);
+  // Menus, popovers and toolbars that are not full-screen: hide only the
+  // native webviews they actually cross, not every one (store/native-occlusion.ts).
+  useNativeOccluderWatch();
 
   // ── Session persistence ───────────────────────────────────────────
   onMount(() => {

@@ -45,6 +45,7 @@ import {
   type StreamingNowPlaying,
 } from '../../lib/commands';
 import { useBrowserBlocker } from '../../store/browser';
+import { nativeOcclusion } from '../../store/native-occlusion';
 import { dataStore } from '../../store/data';
 import { BrandMark } from './BrandMark';
 
@@ -234,7 +235,13 @@ export const StreamingNowPlayingPopover: Component<{
     entered = serviceId;
     queue(() =>
       streamingMediaMiniEnter(serviceId, rect).then(
-        () => setError(null),
+        () => {
+          setError(null);
+          // The service's webview is now *here*. Registered so a popup opened
+          // meanwhile is placed clear of it; it is never hidden by one, because
+          // Rust's `defer_if_mini` keeps a mini webview where it is.
+          if (entered === serviceId) nativeOcclusion.reportSurface(`mini:${serviceId}`, rect);
+        },
         (e: unknown) => setError(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e)),
       ),
     );
@@ -244,6 +251,7 @@ export const StreamingNowPlayingPopover: Component<{
     const serviceId = entered;
     if (!serviceId) return;
     entered = null;
+    nativeOcclusion.reportSurface(`mini:${serviceId}`, null);
     queue(() => streamingMediaMiniExit(serviceId));
   }
 

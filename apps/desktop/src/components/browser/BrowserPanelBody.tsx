@@ -3,6 +3,8 @@ import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
+import { nativeOcclusion } from '../../store/native-occlusion';
+import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 
 interface Props {
   panelId: string;
@@ -30,12 +32,22 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   let placeholderRef: HTMLDivElement | undefined;
   let observer: ResizeObserver | undefined;
   let mounted = false;
+  let motion: PanelMotion | undefined;
+  /** This webview in `store/native-occlusion.ts`'s registry. */
+  const surfaceKey = () => `panel:${props.panelId}`;
   // Tracks whether the native webview is currently hidden (occluded by a
   // sibling panel, clipped by a sidebar, minimized, or blocked by an overlay)
   // so the placeholder can show something more intentional than a blank box.
   const [isHidden, setIsHidden] = createSignal(false);
 
   function hideWebview() {
+    setIsHidden(true);
+    nativeOcclusion.reportSurface(surfaceKey(), null);
+    browserStore.hide(props.panelId);
+  }
+
+  /** Parked under an open popup that crosses it; its rect stays registered. */
+  function hideUnderPopup() {
     setIsHidden(true);
     browserStore.hide(props.panelId);
   }
@@ -70,6 +82,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   function syncBounds() {
     if (!placeholderRef) return;
+    // Never send a mid-transform rect (entrance keyframes scale the panel to
+    // 0.94 and shift it 40px) — see lib/panel-motion.ts. Hold and resync when
+    // the panel settles.
+    const frame = panelFrameOf(placeholderRef);
+    if (frame && isPanelTransformAnimating(frame)) {
+      motion?.follow();
+      return;
+    }
     const phRect = placeholderRef.getBoundingClientRect();
     if (isOccludedBySiblingPanel(phRect)) {
       hideWebview();
@@ -116,6 +136,12 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       hideWebview();
       return;
     }
+    nativeOcclusion.reportSurface(surfaceKey(), bounds);
+    // A popup crossing this rect would be drawn under the webview.
+    if (nativeOcclusion.overlapsPopup(bounds)) {
+      hideUnderPopup();
+      return;
+    }
     setIsHidden(false);
     if (!mounted) {
       mounted = true;
@@ -129,6 +155,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     if (placeholderRef) {
       observer = new ResizeObserver(() => syncBounds());
       observer.observe(placeholderRef);
+      motion = followPanelMotion(placeholderRef, syncBounds);
       requestAnimationFrame(() => syncBounds());
     }
     const onResize = () => syncBounds();
@@ -136,6 +163,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     onCleanup(() => {
       window.removeEventListener('resize', onResize);
       observer?.disconnect();
+      motion?.dispose();
+      nativeOcclusion.reportSurface(surfaceKey(), null);
       browserStore.close(props.panelId);
     });
   });
@@ -145,6 +174,8 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // Native webviews always render above HTML in the OS layer, so without this
   // they'd cover dialogs and dropdowns.
   createEffect(() => {
+    // Popups opening/closing re-run this too (hide under one, restore after).
+    void nativeOcclusion.popupRects();
     const shouldHide = props.minimized || browserOverlays.isBlocked();
     if (shouldHide) {
       hideWebview();

@@ -26,6 +26,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(
 
 const { StreamingNowPlayingPill, popoverLayout } = await import('./StreamingNowPlaying');
 const { browserOverlays } = await import('../../store/browser');
+const { nativeOcclusion } = await import('../../store/native-occlusion');
 const { dataStore } = await import('../../store/data');
 import type { StreamingNowPlaying } from '../../lib/commands';
 
@@ -150,6 +151,17 @@ describe('the video popover', () => {
     expect(calls('streaming_media_mini_enter').map((c) => c[1])).toEqual([
       { serviceId: 'crunchyroll', x: 900, y: 52, w: 320, h: 180 },
     ]);
+  });
+
+  it('registers the mini webview at the popover box while it is there, and drops it on close', async () => {
+    nativeOcclusion.resetForTests();
+    mount();
+    openPopover();
+    await settle();
+    expect(nativeOcclusion.surfaceRects()).toEqual([{ x: 900, y: 52, w: 320, h: 180 }]);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    expect(nativeOcclusion.surfaceRects()).toEqual([]);
   });
 
   it('does not re-enter on a playhead-only update', async () => {

@@ -54,6 +54,11 @@ import {
   type SnapTarget,
 } from '../../lib/panel-arrangement';
 import { canUndoLayout } from '../../store/arrangement';
+import { placePopup, toRect } from '../../lib/native-overlap';
+import { nativeOcclusion } from '../../store/native-occlusion';
+
+/** The menu's fixed width. */
+const MENU_WIDTH = 236;
 
 /** Label keys. Spelled out rather than derived from the id so every key is greppable. */
 const TARGET_KEY: Record<SnapTarget, string> = {
@@ -95,6 +100,13 @@ const ArrangeMenu: Component<{ panelId: string; accent: string }> = (props) => {
   const [focusIndex, setFocusIndex] = createSignal(0);
   let buttonRef: HTMLButtonElement | undefined;
   let menuRef: HTMLDivElement | undefined;
+  /**
+   * Where the menu opened, once measured. `null` for the one frame between
+   * rendering it (to learn its height) and placing it — during which it is
+   * invisible and flagged as still placing, so the native-webview occluder does
+   * not hide a webview under the provisional spot only to show it again.
+   */
+  const [placed, setPlaced] = createSignal<{ left: number; top: number } | null>(null);
 
   /* Measured when the menu opens, not reactively: the canvas cannot change size
      while a menu is covering it, and re-measuring on every render would make
@@ -150,6 +162,7 @@ const ArrangeMenu: Component<{ panelId: string; accent: string }> = (props) => {
 
   function openMenu(focusFirst: boolean) {
     setCanvas(canvasSize());
+    setPlaced(null);
     setFocusIndex(0);
     setOpen(true);
     if (focusFirst) {
@@ -239,10 +252,34 @@ const ArrangeMenu: Component<{ panelId: string; accent: string }> = (props) => {
     // Right-aligned to the button, hanging below it. Nudged back on screen when
     // the panel is near the right edge, which is exactly where panels end up
     // once anyone uses this menu.
-    const width = 236;
+    const width = MENU_WIDTH;
     const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
     return { left, top: r.bottom + 6 };
   };
+
+  /**
+   * Choose where the menu opens, now that it has a height.
+   *
+   * A browser or streaming panel's body is a native webview, which draws above
+   * every HTML pixel — so the conventional spot under this button is *inside*
+   * that webview and the menu would be cut off by it. Prefer a spot that
+   * crosses no native webview (beside the panel, when the window has room);
+   * when there is none, keep the conventional spot and let the occluder
+   * (`store/native-occlusion.ts`) hide just the webviews it crosses.
+   */
+  function place() {
+    if (!menuRef || !buttonRef || !open()) return;
+    const frame = buttonRef.closest<HTMLElement>('.astral-floating-panel');
+    const height = menuRef.getBoundingClientRect().height || menuRef.offsetHeight;
+    const p = placePopup({
+      anchor: toRect(buttonRef.getBoundingClientRect()),
+      size: { width: MENU_WIDTH, height },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      obstacles: nativeOcclusion.surfaceRects(),
+      frame: frame ? toRect(frame.getBoundingClientRect()) : undefined,
+    });
+    setPlaced({ left: p.left, top: p.top });
+  }
 
   return (
     <>
@@ -285,16 +322,22 @@ const ArrangeMenu: Component<{ panelId: string; accent: string }> = (props) => {
       <Show when={open()}>
         <Portal>
           <div
-            ref={menuRef}
+            ref={(el) => {
+              menuRef = el;
+              requestAnimationFrame(place);
+            }}
             data-arrange-menu
+            // Kept in step with NATIVE_PLACING_ATTR in store/native-occlusion.ts.
+            data-native-placing={placed() ? undefined : ''}
             role="menu"
             aria-label={t('arrange.menu')}
             onKeyDown={onMenuKeyDown}
             style={{
               position: 'fixed',
-              left: `${anchor().left}px`,
-              top: `${anchor().top}px`,
-              width: '236px',
+              left: `${(placed() ?? anchor()).left}px`,
+              top: `${(placed() ?? anchor()).top}px`,
+              visibility: placed() ? 'visible' : 'hidden',
+              width: `${MENU_WIDTH}px`,
               padding: '6px',
               background: 'var(--panel-bg)',
               "backdrop-filter": 'var(--panel-blur)',
