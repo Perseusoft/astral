@@ -6,6 +6,7 @@ import InputBar from './components/shell/InputBar';
 import Canvas from './components/canvas/Canvas';
 import MiniTv from './components/canvas/MiniTv';
 import { installMiniTvPopoutBridge } from './lib/minitv-popout';
+import { installStreamingMediaBridge } from './store/streaming-media';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -307,6 +308,12 @@ const App: Component = () => {
     // listened, while `openPipWindowVerified` sat on the other side with no
     // callers — both halves built, both tested, the feature impossible.
     onCleanup(installMiniTvPopoutBridge());
+
+    // What a streaming service is playing (`streaming:nowplaying`), who the OS
+    // media keys belong to (`media:key`), and "a service started with sound,
+    // pause ours" (`media:source-started`). Asks Rust once at boot too, since
+    // an HMR reload misses every event sent before it listened.
+    onCleanup(installStreamingMediaBridge());
 
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {

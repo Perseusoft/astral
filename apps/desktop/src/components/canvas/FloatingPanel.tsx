@@ -1,4 +1,4 @@
-import { type Component, type JSX, Show, For, createSignal, createMemo, createEffect, onCleanup, onMount } from 'solid-js';
+import { type Component, type JSX, Show, For, createSignal, createMemo, createEffect, createUniqueId, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
@@ -67,6 +67,7 @@ import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { language } from '../../store/language';
+import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
 import { formatDate, formatDateTime, formatNumber } from '../../lib/format-locale';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
@@ -3457,10 +3458,44 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
 
   const elapsedFmt = () => fmtDuration(elapsed());
 
+  // Astral's own player, as far as Rust's media referee is concerned: the OS
+  // media keys reach it through `media:key`, and a streaming service starting
+  // with sound pauses it (`store/streaming-media.ts`).
+  const localPlayerId = `music:${props.panelId ?? createUniqueId()}`;
+  const unregisterLocal = registerLocalPlayer(localPlayerId, {
+    pause: () => { if (isPlaying()) togglePlay(); },
+    play: () => { if (hasTrack() && !isPlaying()) togglePlay(); },
+    toggle: () => { if (hasTrack()) togglePlay(); },
+    next: () => next(),
+    prev: () => prev(),
+  });
+  let ownNowPlaying: unknown = null;
+  onCleanup(() => {
+    unregisterLocal();
+    // The panel is gone: so is its track, and the top bar must not keep a pill
+    // whose buttons drive a component that no longer exists.
+    if ((window as any).__astral_now_playing === ownNowPlaying && ownNowPlaying) {
+      (window as any).__astral_now_playing = null;
+      window.dispatchEvent(new CustomEvent('astral:nowplaying'));
+    }
+  });
+
   // Export now-playing info for the mini player in Topbar
   createEffect(() => {
+    const duration = Number(npData().duration_seconds || 0);
+    reportLocalPlayer(localPlayerId, hasTrack()
+      ? {
+          playing: isPlaying(),
+          title: s(npData().title) || s(npData().name) || '',
+          artist: npArtist(),
+          ...(npCover() ? { artwork: npCover() } : {}),
+          position: elapsed(),
+          ...(duration > 0 ? { duration } : {}),
+          present: true,
+        }
+      : { playing: false, present: false });
     if (hasTrack()) {
-      (window as any).__astral_now_playing = {
+      ownNowPlaying = (window as any).__astral_now_playing = {
         title: s(npData().title) || s(npData().name) || '',
         artist: npArtist(),
         cover: npCover(),
@@ -3473,8 +3508,8 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
         onNext: () => next(),
         onPrev: () => prev(),
       };
-    } else {
-      (window as any).__astral_now_playing = null;
+    } else if ((window as any).__astral_now_playing === ownNowPlaying) {
+      (window as any).__astral_now_playing = ownNowPlaying = null;
     }
     // Dispatch event so Topbar can react
     window.dispatchEvent(new CustomEvent('astral:nowplaying'));

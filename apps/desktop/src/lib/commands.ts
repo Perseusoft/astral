@@ -253,3 +253,108 @@ export const streamingAppMount = (
   bounds: { x: number; y: number; w: number; h: number },
 ): Promise<string> =>
   invoke<string>('streaming_app_mount', { serviceId, ...bounds });
+
+/* ── What a streaming surface is playing ─────────────────────────────────────
+ *
+ * The whole contract is `commands/streaming_media.rs`'s module header. The
+ * shapes below are its `NowPlaying`, `MediaKeyEvent`, `SourceStarted` and
+ * `LocalMediaState`, camelCase on the wire.
+ *
+ * `streaming_media_report` is deliberately absent: it is the probe's channel
+ * from inside the third-party page, and the ACL refuses it from this window.
+ */
+
+/** `streaming_media.rs` `MediaAction`. */
+export type StreamingMediaAction = 'toggle' | 'play' | 'pause' | 'next' | 'prev' | 'seek' | 'seekBy';
+
+/** `streaming:nowplaying` payload and `streaming_media_current`'s answer. */
+export interface StreamingNowPlaying {
+  serviceId: string;
+  serviceName: string;
+  /** Rust's tab id when `surface` is `mounted`; `null` for an app window. */
+  tabId: string | null;
+  surface: 'mounted' | 'window';
+  title: string;
+  artist: string;
+  /** `https` only, already validated by Rust. */
+  artwork: string | null;
+  playing: boolean;
+  muted: boolean;
+  /** Seconds, `null` when unknown. */
+  position: number | null;
+  /** Seconds, `null` when unknown or live. */
+  duration: number | null;
+  live: boolean;
+  hasVideo: boolean;
+}
+
+/** `media:key` payload. */
+export interface MediaKeyEvent {
+  action: StreamingMediaAction;
+  /** Seconds, for `seek` only. */
+  position: number | null;
+  /**
+   * `local`: Astral's own player played last and **this side must act**.
+   * `streaming`: Rust already sent it to the surface; informational.
+   */
+  target: 'local' | 'streaming' | 'none';
+  serviceId: string | null;
+}
+
+/** `media:source-started` payload: a streaming surface started playing audibly. */
+export interface MediaSourceStarted {
+  source: 'streaming';
+  serviceId: string;
+  tabId: string | null;
+}
+
+/** `media_local_state`'s `state` argument. */
+export interface LocalMediaState {
+  playing: boolean;
+  title?: string;
+  artist?: string;
+  artwork?: string;
+  position?: number;
+  duration?: number;
+  /** `false` when the in-app player has nothing loaded any more. */
+  present?: boolean;
+}
+
+export const STREAMING_NOW_PLAYING_EVENT = 'streaming:nowplaying';
+export const MEDIA_KEY_EVENT = 'media:key';
+export const MEDIA_SOURCE_STARTED_EVENT = 'media:source-started';
+
+/** The active streaming now-playing, or `null`. Ask at boot: an HMR reload misses earlier events. */
+export const streamingMediaCurrent = (): Promise<StreamingNowPlaying | null> =>
+  invoke<StreamingNowPlaying | null>('streaming_media_current');
+
+/**
+ * Drive a streaming surface. `value` is seconds: absolute for `seek`, relative
+ * for `seekBy`, ignored otherwise. Rejects with a human sentence when the
+ * service is not open.
+ */
+export const streamingMediaControl = (
+  serviceId: string,
+  action: StreamingMediaAction,
+  value?: number,
+): Promise<void> =>
+  invoke('streaming_media_control', value === undefined ? { serviceId, action } : { serviceId, action, value });
+
+/**
+ * Show a **mounted** service's video at this rect (logical px in the main
+ * window's content area — the frame `getBoundingClientRect` reports) and get
+ * its tab id back. Calling it again while mini only moves it.
+ */
+export const streamingMediaMiniEnter = (
+  serviceId: string,
+  rect: { x: number; y: number; w: number; h: number },
+): Promise<string> =>
+  invoke<string>('streaming_media_mini_enter', { serviceId, ...rect });
+
+/** Put the surface back where its panel last wanted it. A no-op when not mini. */
+export const streamingMediaMiniExit = (serviceId: string): Promise<void> =>
+  invoke('streaming_media_mini_exit', { serviceId });
+
+/** Astral's own player (music panel, Mini TV) reports its state. */
+export const mediaLocalState = (state: LocalMediaState): Promise<void> =>
+  invoke('media_local_state', { state });

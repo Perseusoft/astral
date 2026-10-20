@@ -116,6 +116,7 @@ import {
   type MiniTvInitialState,
   type PipResult,
 } from '../../lib/minitv-player-contract';
+import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
 import {
   closeMiniTv,
   cycleMiniTvPreset,
@@ -310,6 +311,9 @@ const ChromeButton: Component<{
 );
 
 /* ── The window ──────────────────────────────────────────────────────────── */
+
+/** The Mini TV's id among Astral's local players (`store/streaming-media.ts`). */
+const MINITV_LOCAL_PLAYER_ID = 'minitv';
 
 const MiniTv: Component = () => {
   /**
@@ -562,15 +566,66 @@ const MiniTv: Component = () => {
    */
   const [api, setApi] = createSignal<MiniTvPlayerApi | null>(null);
 
+  /**
+   * This window as one of Astral's own players, for Rust's media referee
+   * (`store/streaming-media.ts`): a streaming service starting with sound
+   * pauses it, and the OS media keys reach it when it played last.
+   */
+  let unregisterLocal: (() => void) | null = null;
+
+  function reportLocal(handle: MiniTvPlayerApi, status: MiniTvStatus): void {
+    const playing = status === 'playing' || status === 'stalled';
+    let position: number | undefined;
+    let duration: number | undefined;
+    try {
+      const snap = handle.snapshot();
+      position = snap.currentTime;
+      duration = snap.duration ?? undefined;
+    } catch {
+      // Mid-teardown; the state without a position is still the right state.
+    }
+    const ch = minitvChannel();
+    const source = ch?.source;
+    const poster = source && source.kind !== 'embed' ? source.poster : undefined;
+    const title = ch ? channelTitle(ch) || channelProvider(ch) : '';
+    reportLocalPlayer(MINITV_LOCAL_PLAYER_ID, {
+      playing,
+      ...(title ? { title } : {}),
+      ...(ch ? { artist: channelProvider(ch) } : {}),
+      ...(poster ? { artwork: poster } : {}),
+      ...(position !== undefined ? { position } : {}),
+      ...(duration !== undefined ? { duration } : {}),
+      present: status !== 'error',
+    });
+  }
+
   function onReady(next: MiniTvPlayerApi): void {
     setApi(next);
     registerMiniTvPlayerApi(next);
+    unregisterLocal?.();
+    unregisterLocal = registerLocalPlayer(MINITV_LOCAL_PLAYER_ID, {
+      pause: () => next.pause(),
+      play: () => void next.play(),
+      toggle: () => {
+        const st = next.status();
+        if (st === 'playing' || st === 'stalled') next.pause();
+        else void next.play();
+      },
+      seek: (seconds) => next.seek(seconds),
+    });
+    reportLocal(next, next.status());
   }
 
   function onTeardown(): void {
     setApi(null);
     registerMiniTvPlayerApi(null);
+    unregisterLocal?.();
+    unregisterLocal = null;
   }
+  onCleanup(() => {
+    unregisterLocal?.();
+    unregisterLocal = null;
+  });
 
   /**
    * Remember where playback got to, at the moments it changes meaningfully.
@@ -586,9 +641,10 @@ const MiniTv: Component = () => {
    * exactly the transitions after which the stored position would otherwise be
    * misleading.
    */
-  function onStatusChange(_status: MiniTvStatus): void {
+  function onStatusChange(status: MiniTvStatus): void {
     const handle = api();
     if (!handle) return;
+    reportLocal(handle, status);
     try {
       rememberMiniTvPlayback(handle.snapshot());
     } catch {
