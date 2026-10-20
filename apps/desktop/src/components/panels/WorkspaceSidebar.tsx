@@ -1,9 +1,12 @@
-import { type Component, Show, For, createSignal, createMemo, onCleanup } from 'solid-js';
+import { type Component, type JSX, Show, For, createSignal, createMemo } from 'solid-js';
 import { dataStore, type FloatingPanel } from '../../store/data';
 import { notesStore, type NoteItem } from '../../store/notes';
 import { SERVICE_COLORS } from '@astral/uadp-core';
 import { t } from '../../i18n';
 import { formatDate } from '../../lib/format-locale';
+import { streamingMediaControl, type StreamingNowPlaying } from '../../lib/commands';
+import { streamingNowPlaying } from '../../store/streaming-media';
+import { BrandMark } from '../shell/BrandMark';
 
 interface Props {
   open: boolean;
@@ -69,12 +72,291 @@ function panelGroup(p: FloatingPanel): string {
   return 'other';
 }
 
+/**
+ * The panel the sidebar row stands for, popped back onto the canvas from the
+ * sidebar's side. Shared by a row's click and its restore button.
+ */
+function popIn(panelId: string): void {
+  requestAnimationFrame(() => {
+    const el = document.querySelector(`[data-panel-id="${panelId}"]`) as HTMLElement | null;
+    if (!el) return;
+    el.style.transition = 'none';
+    el.style.transform = 'scale(0.3) translateX(-60vw)';
+    el.style.opacity = '0';
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 250ms ease';
+      el.style.transform = 'scale(1) translateX(0)';
+      el.style.opacity = '1';
+      setTimeout(() => { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; }, 380);
+    });
+  });
+}
+
+/**
+ * A mounted streaming service. These get their own STREAMING section and are
+ * kept out of the content-type groups: a streaming panel has no items, so
+ * `panelGroup` would file every one of them under OTHER next to web panels.
+ */
+export function isStreamingPanel(p: FloatingPanel): boolean {
+  return p.kind === 'streaming' && !!p.streamingServiceId;
+}
+
+/**
+ * What the given streaming panel is playing, or `null`.
+ *
+ * Rust reports one now-playing at a time, so this is that one when it belongs
+ * to this panel's service and to a **mounted** surface — the same service open
+ * as its own app window is a different surface and not this panel.
+ */
+export function panelNowPlaying(panel: FloatingPanel): StreamingNowPlaying | null {
+  const np = streamingNowPlaying();
+  if (!np || np.surface !== 'mounted' || np.serviceId !== panel.streamingServiceId) return null;
+  return np;
+}
+
+const SectionHeader: Component<{
+  label: string;
+  icon: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+  section?: string;
+}> = (props) => (
+  <button
+    onClick={() => props.onToggle()}
+    data-workspace-section={props.section}
+    title={t(props.collapsed ? 'workspace.group_expand' : 'workspace.group_collapse', { group: props.label })}
+    style={{
+      width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
+      padding: '6px 14px', background: 'none', border: 'none',
+      cursor: 'pointer', color: 'var(--text-secondary)',
+      "font-size": '10px', "font-weight": '600',
+      "text-transform": 'uppercase', "letter-spacing": '0.06em',
+    }}
+  >
+    <svg
+      width="8" height="8" viewBox="0 0 24 24" fill="currentColor"
+      style={{ transition: 'transform 150ms', transform: props.collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
+    >
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d={props.icon} />
+    </svg>
+    {props.label}
+    <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400' }}>
+      {props.count}
+    </span>
+  </button>
+);
+
+/** One open panel: focus on click, hide/restore and close on the right. */
+const PanelRow: Component<{
+  panel: FloatingPanel;
+  /** Drawn where the service-colour dot goes. Defaults to the dot. */
+  leading?: JSX.Element;
+  /** Drawn under the title, like a note's date line. */
+  secondary?: JSX.Element;
+  /** Drawn before the hide/close buttons. */
+  trailing?: JSX.Element;
+}> = (props) => {
+  const panel = props.panel;
+  const color = SERVICE_COLORS[panel.serviceId] || '#FF7A3D';
+  return (
+    <div
+      data-workspace-panel={panel.id}
+      title={t('workspace.focus_panel')}
+      style={{
+        display: 'flex', "align-items": 'center', gap: '8px',
+        padding: '5px 14px 5px 34px',
+        cursor: 'pointer',
+        transition: 'background 100ms',
+        opacity: (panel.hidden || panel.minimized) ? '0.45' : '1',
+      }}
+      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+      onClick={() => {
+        if (panel.hidden) {
+          dataStore.showPanel(panel.id);
+        } else if (panel.minimized) {
+          dataStore.toggleMinimize(panel.id);
+        }
+        dataStore.bringToFront(panel.id);
+        // Animate pop-in from sidebar
+        popIn(panel.id);
+      }}
+    >
+      {props.leading ?? (
+        <div style={{
+          width: '6px', height: '6px', "border-radius": '50%',
+          background: color, "flex-shrink": '0',
+        }} />
+      )}
+      <div style={{ flex: '1', "min-width": '0' }}>
+        <div style={{
+          "font-size": '11px', color: 'var(--text-primary)',
+          overflow: 'hidden', "text-overflow": 'ellipsis',
+          "white-space": 'nowrap',
+        }}>
+          {panel.title}
+        </div>
+        {props.secondary}
+      </div>
+      {props.trailing}
+      {/* Minimize / restore toggle */}
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          if (panel.hidden) {
+            dataStore.showPanel(panel.id);
+            popIn(panel.id);
+          } else {
+            dataStore.hidePanel(panel.id);
+          }
+        }}
+        title={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
+        aria-label={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
+        style={{
+          width: '18px', height: '18px', "border-radius": '4px',
+          background: 'none', border: 'none', cursor: 'pointer',
+          color: panel.hidden ? 'var(--accent-text)' : 'var(--text-ghost)',
+          display: 'flex',
+          "align-items": 'center', "justify-content": 'center',
+        }}
+      >
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          {panel.hidden
+            ? <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            : <path d="M5 12h14" />
+          }
+        </svg>
+      </button>
+      {/* Close permanently */}
+      <button
+        onClick={(e) => { e.stopPropagation(); dataStore.closePanel(panel.id); }}
+        title={t('workspace.close')}
+        aria-label={t('workspace.close')}
+        style={{
+          width: '18px', height: '18px', "border-radius": '4px',
+          background: 'none', border: 'none', cursor: 'pointer',
+          color: 'var(--text-ghost)', display: 'flex',
+          "align-items": 'center', "justify-content": 'center',
+        }}
+      >
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+  );
+};
+
+/** A TV screen, for the STREAMING header. */
+const STREAMING_ICON = 'M2 7a2 2 0 012-2h16a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2zM8 22h8M12 19v3';
+
+/** A row of a streaming panel: the service's brand tile, and what it is playing. */
+const StreamingRow: Component<{ panel: FloatingPanel }> = (props) => {
+  const np = () => panelNowPlaying(props.panel);
+  const serviceId = props.panel.streamingServiceId ?? '';
+  return (
+    <PanelRow
+      panel={props.panel}
+      leading={<BrandMark seed={serviceId} size={14} />}
+      secondary={
+        <Show when={np()}>
+          {(item) => (
+            <div
+              data-workspace-now-playing={serviceId}
+              style={{
+                "font-size": '9px', color: 'var(--text-ghost)', "margin-top": '1px',
+                overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap',
+              }}
+            >
+              {item().artist ? `${item().title} · ${item().artist}` : item().title}
+            </div>
+          )}
+        </Show>
+      }
+      trailing={
+        <Show when={np()}>
+          {(item) => {
+            const label = () => t(item().playing ? 'workspace.streaming_pause' : 'workspace.streaming_play', { service: item().serviceName });
+            return (
+              <button
+                data-workspace-playing={item().playing ? 'true' : 'false'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  streamingMediaControl(item().serviceId, 'toggle').catch((error) => {
+                    console.warn(`[media] toggle on ${item().serviceId} failed:`, error);
+                  });
+                }}
+                title={label()}
+                aria-label={label()}
+                style={{
+                  width: '18px', height: '18px', "border-radius": '4px',
+                  background: 'none', border: 'none', cursor: 'pointer',
+                  color: item().playing ? 'var(--accent-text)' : 'var(--text-ghost)',
+                  display: 'flex', "align-items": 'center', "justify-content": 'center',
+                  "flex-shrink": '0',
+                }}
+              >
+                <Show
+                  when={item().playing}
+                  fallback={
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="6 4 20 12 6 20 6 4" />
+                    </svg>
+                  }
+                >
+                  {/* Equalizer bars: playing. */}
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="3" y="9" width="4" height="12" rx="1" />
+                    <rect x="10" y="4" width="4" height="17" rx="1" />
+                    <rect x="17" y="12" width="4" height="9" rx="1" />
+                  </svg>
+                </Show>
+              </button>
+            );
+          }}
+        </Show>
+      }
+    />
+  );
+};
+
+/**
+ * STREAMING: the mounted services, and nothing else. Absent when no service is
+ * mounted — unlike NOTES/TODOS/CLIPBOARD, there is nothing to teach with a
+ * placeholder, and an empty section is noise above the panels that do exist.
+ */
+const StreamingSection: Component<{ collapsed: boolean; onToggle: () => void }> = (props) => {
+  const panels = createMemo(() => dataStore.panels.filter(isStreamingPanel));
+  return (
+    <Show when={panels().length > 0}>
+      <div data-workspace-group="streaming" style={{ "margin-bottom": '2px' }}>
+        <SectionHeader
+          section="streaming"
+          label={t('workspace.streaming')}
+          icon={STREAMING_ICON}
+          count={panels().length}
+          collapsed={props.collapsed}
+          onToggle={props.onToggle}
+        />
+        <Show when={!props.collapsed}>
+          <For each={panels()}>{(panel) => <StreamingRow panel={panel} />}</For>
+        </Show>
+      </div>
+    </Show>
+  );
+};
+
 const WorkspaceSidebar: Component<Props> = (props) => {
   const [collapsedGroups, setCollapsedGroups] = createSignal<Set<string>>(new Set());
 
   const grouped = createMemo(() => {
     const groups: Record<string, FloatingPanel[]> = {};
     for (const panel of dataStore.panels) {
+      if (isStreamingPanel(panel)) continue;
       const g = panelGroup(panel);
       if (!groups[g]) groups[g] = [];
       groups[g].push(panel);
@@ -87,11 +369,21 @@ const WorkspaceSidebar: Component<Props> = (props) => {
     });
   });
 
+  /** STREAMING sits right after OTHER, or after the last group when there is no OTHER. */
+  const hasOther = createMemo(() => grouped().some(([g]) => g === 'other'));
+
   const toggleGroup = (g: string) => {
     const s = new Set(collapsedGroups());
     s.has(g) ? s.delete(g) : s.add(g);
     setCollapsedGroups(s);
   };
+
+  const streamingSection = () => (
+    <StreamingSection
+      collapsed={collapsedGroups().has('streaming')}
+      onToggle={() => toggleGroup('streaming')}
+    />
+  );
 
   return (
     <Show when={props.open}>
@@ -156,153 +448,26 @@ const WorkspaceSidebar: Component<Props> = (props) => {
               const meta = GROUP_META[groupKey] ?? GROUP_META.other;
               const collapsed = () => collapsedGroups().has(groupKey);
               return (
-                <div style={{ "margin-bottom": '2px' }}>
-                  {/* Group header */}
-                  <button
-                    onClick={() => toggleGroup(groupKey)}
-                    title={t(collapsed() ? 'workspace.group_expand' : 'workspace.group_collapse', { group: t(meta.label) })}
-                    style={{
-                      width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
-                      padding: '6px 14px', background: 'none', border: 'none',
-                      cursor: 'pointer', color: 'var(--text-secondary)',
-                      "font-size": '10px', "font-weight": '600',
-                      "text-transform": 'uppercase', "letter-spacing": '0.06em',
-                    }}
-                  >
-                    <svg
-                      width="8" height="8" viewBox="0 0 24 24" fill="currentColor"
-                      style={{ transition: 'transform 150ms', transform: collapsed() ? 'rotate(-90deg)' : 'rotate(0deg)' }}
-                    >
-                      <path d="M6 9l6 6 6-6" />
-                    </svg>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                      <path d={meta.icon} />
-                    </svg>
-                    {t(meta.label)}
-                    <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400' }}>
-                      {panels.length}
-                    </span>
-                  </button>
-
-                  {/* Panel items */}
-                  <Show when={!collapsed()}>
-                    <For each={panels}>
-                      {(panel) => {
-                        const color = SERVICE_COLORS[panel.serviceId] || '#FF7A3D';
-                        return (
-                          <div
-                            title={t('workspace.focus_panel')}
-                            style={{
-                              display: 'flex', "align-items": 'center', gap: '8px',
-                              padding: '5px 14px 5px 34px',
-                              cursor: 'pointer',
-                              transition: 'background 100ms',
-                              opacity: (panel.hidden || panel.minimized) ? '0.45' : '1',
-                            }}
-                            onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--surface-1)'; }}
-                            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                            onClick={() => {
-                              if (panel.hidden) {
-                                dataStore.showPanel(panel.id);
-                              } else if (panel.minimized) {
-                                dataStore.toggleMinimize(panel.id);
-                              }
-                              dataStore.bringToFront(panel.id);
-                              // Animate pop-in from sidebar
-                              requestAnimationFrame(() => {
-                                const el = document.querySelector(`[data-panel-id="${panel.id}"]`) as HTMLElement | null;
-                                if (el) {
-                                  el.style.transition = 'none';
-                                  el.style.transform = 'scale(0.3) translateX(-60vw)';
-                                  el.style.opacity = '0';
-                                  requestAnimationFrame(() => {
-                                    el.style.transition = 'transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 250ms ease';
-                                    el.style.transform = 'scale(1) translateX(0)';
-                                    el.style.opacity = '1';
-                                    setTimeout(() => { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; }, 380);
-                                  });
-                                }
-                              });
-                            }}
-                          >
-                            <div style={{
-                              width: '6px', height: '6px', "border-radius": '50%',
-                              background: color, "flex-shrink": '0',
-                            }} />
-                            <span style={{
-                              "font-size": '11px', color: 'var(--text-primary)',
-                              flex: '1', overflow: 'hidden', "text-overflow": 'ellipsis',
-                              "white-space": 'nowrap', "min-width": '0',
-                            }}>
-                              {panel.title}
-                            </span>
-                            {/* Minimize / restore toggle */}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (panel.hidden) {
-                                  dataStore.showPanel(panel.id);
-                                  // Pop-in animation
-                                  requestAnimationFrame(() => {
-                                    const el = document.querySelector(`[data-panel-id="${panel.id}"]`) as HTMLElement | null;
-                                    if (el) {
-                                      el.style.transition = 'none';
-                                      el.style.transform = 'scale(0.3) translateX(-60vw)';
-                                      el.style.opacity = '0';
-                                      requestAnimationFrame(() => {
-                                        el.style.transition = 'transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 250ms ease';
-                                        el.style.transform = 'scale(1) translateX(0)';
-                                        el.style.opacity = '1';
-                                        setTimeout(() => { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; }, 380);
-                                      });
-                                    }
-                                  });
-                                } else {
-                                  dataStore.hidePanel(panel.id);
-                                }
-                              }}
-                              title={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
-                              aria-label={panel.hidden ? t('workspace.restore') : t('workspace.hide')}
-                              style={{
-                                width: '18px', height: '18px', "border-radius": '4px',
-                                background: 'none', border: 'none', cursor: 'pointer',
-                                color: panel.hidden ? 'var(--accent-text)' : 'var(--text-ghost)',
-                                display: 'flex',
-                                "align-items": 'center', "justify-content": 'center',
-                              }}
-                            >
-                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                {panel.hidden
-                                  ? <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-                                  : <path d="M5 12h14" />
-                                }
-                              </svg>
-                            </button>
-                            {/* Close permanently */}
-                            <button
-                              onClick={(e) => { e.stopPropagation(); dataStore.closePanel(panel.id); }}
-                              title={t('workspace.close')}
-                              aria-label={t('workspace.close')}
-                              style={{
-                                width: '18px', height: '18px', "border-radius": '4px',
-                                background: 'none', border: 'none', cursor: 'pointer',
-                                color: 'var(--text-ghost)', display: 'flex',
-                                "align-items": 'center', "justify-content": 'center',
-                              }}
-                            >
-                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M18 6 6 18M6 6l12 12" />
-                              </svg>
-                            </button>
-                          </div>
-                        );
-                      }}
-                    </For>
-                  </Show>
-                </div>
+                <>
+                  <div data-workspace-group={groupKey} style={{ "margin-bottom": '2px' }}>
+                    <SectionHeader
+                      section={groupKey}
+                      label={t(meta.label)}
+                      icon={meta.icon}
+                      count={panels.length}
+                      collapsed={collapsed()}
+                      onToggle={() => toggleGroup(groupKey)}
+                    />
+                    <Show when={!collapsed()}>
+                      <For each={panels}>{(panel) => <PanelRow panel={panel} />}</For>
+                    </Show>
+                  </div>
+                  <Show when={groupKey === 'other'}>{streamingSection()}</Show>
+                </>
               );
             }}
           </For>
+          <Show when={!hasOther()}>{streamingSection()}</Show>
 
           {/* Notes / Todos / Clipboard — real data from notesStore */}
           <div style={{
