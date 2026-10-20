@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.1.8",
+    "engine": "prism/0.1.9",
     "from": "https://odysee.com/@Blender:2/gaussian-splats,-dlss,-outliner,-and:f",
     "method": "declared",
     "signals": [
