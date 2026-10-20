@@ -77,6 +77,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSSet",
     "NSString",
     "NSHTTPCookie",
+    # `os_media.rs`: the Now Playing dictionary and the artwork bytes.
+    "NSDictionary",
+    "NSValue",
+    "NSData",
+    "NSObject",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
     "std",
@@ -88,6 +93,26 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKWebsiteDataRecord",
     "WKHTTPCookieStore",
 ] }
+
+# `os_media.rs`: the keyboard media keys and the system Now Playing widget
+# (`MPRemoteCommandCenter`, `MPNowPlayingInfoCenter`). The one new crate in
+# this block — the same `objc2` 0.3 family as `objc2-web-kit` above, so no new
+# runtime bindings. `souvlaki` was evaluated and rejected; `os_media.rs` says
+# why. `objc2-app-kit` and `objc2-core-foundation` are already compiled in by
+# `tao`; they are named here for `NSImage` (artwork) and `CGSize`.
+objc2-media-player = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+    "MPMediaItem",
+    "MPNowPlayingInfoCenter",
+    "MPRemoteCommand",
+    "MPRemoteCommandCenter",
+    "MPRemoteCommandEvent",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 
 [dev-dependencies]
 # `test` gives `tauri::test::mock_app`, which is the only way to obtain a real

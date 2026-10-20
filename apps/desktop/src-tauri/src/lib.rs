@@ -6,5 +6,6 @@ pub mod agent_runtime;
 pub mod commands;
 pub mod device;
 pub mod embed;
+pub mod os_media;
 pub mod pip;
 pub mod sentinel;

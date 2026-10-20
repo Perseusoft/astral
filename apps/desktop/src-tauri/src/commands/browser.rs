@@ -557,6 +557,14 @@ pub async fn browser_tab_open(
 #[tauri::command]
 pub async fn browser_tab_hide(app: AppHandle, tab_id: String) -> Result<(), String> {
     let label = label_for(&tab_id);
+    // A streaming surface shown as a popover stays shown; it goes back
+    // off-screen when it leaves mini mode (`commands/streaming_media.rs`).
+    if super::streaming_media::defer_if_mini(
+        &label,
+        super::streaming_media::Intent::Hide { x: HIDDEN_X, y: HIDDEN_Y },
+    ) {
+        return Ok(());
+    }
     if let Some(webview) = app.get_webview(&label) {
         webview
             .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
@@ -570,6 +578,12 @@ pub async fn browser_tab_hide(app: AppHandle, tab_id: String) -> Result<(), Stri
 pub async fn browser_tabs_hide_all(app: AppHandle) -> Result<(), String> {
     let labels: Vec<String> = registry().lock().unwrap().values().cloned().collect();
     for label in labels {
+        if super::streaming_media::defer_if_mini(
+            &label,
+            super::streaming_media::Intent::Hide { x: HIDDEN_X, y: HIDDEN_Y },
+        ) {
+            continue;
+        }
         if let Some(webview) = app.get_webview(&label) {
             webview
                 .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
@@ -592,6 +606,9 @@ pub async fn browser_tab_set_bounds(
     h: f64,
 ) -> Result<(), String> {
     let label = label_for(&tab_id);
+    if super::streaming_media::defer_if_mini(&label, super::streaming_media::Intent::Bounds { x, y, w, h }) {
+        return Ok(());
+    }
     if let Some(webview) = app.get_webview(&label) {
         webview
             .set_position(LogicalPosition::new(x, y))
@@ -635,6 +652,8 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
         reg.remove(&tab_id);
     }
     super::streaming_app::forget_surface(&label);
+    super::streaming_media::forget_mini(&label);
+    super::streaming_media::forget(&app, &label);
     Ok(())
 }
 

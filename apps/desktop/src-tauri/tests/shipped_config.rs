@@ -352,7 +352,14 @@ fn the_capability_and_the_command_allowlist_agree() {
         .filter_map(|p| p.strip_prefix("allow-").map(str::to_owned))
         .collect();
 
-    let ungranted: Vec<&String> = declared.difference(&granted).collect();
+    // The one command that is deliberately NOT granted here: the media probe's
+    // report channel, which only the remote streaming capability grants. See
+    // `the_streaming_pages_can_reach_exactly_one_command`.
+    let remote_only: BTreeSet<String> = granted_by("capabilities/streaming-media.json");
+    let ungranted: Vec<&String> = declared
+        .difference(&granted)
+        .filter(|name| !remote_only.contains(*name))
+        .collect();
     assert!(
         ungranted.is_empty(),
         "build.rs exposes {ungranted:?} with no `allow-` grant in \
@@ -868,4 +875,180 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The `allow-*` grants of one capability file, without the prefix.
+fn granted_by(file: &str) -> BTreeSet<String> {
+    read_json(file)["permissions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{file} must list permissions"))
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(|p| p.strip_prefix("allow-").map_or_else(|| p.to_owned(), str::to_owned))
+        .collect()
+}
+
+fn strings(value: &serde_json::Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The streaming pages — third-party sites Astral does not control — can reach
+/// `streaming_media_report` and nothing else, from the streaming surfaces only,
+/// on the services' own hosts only.
+///
+/// Every part of that sentence is a separate way to get it wrong. A capability
+/// naming `main` in `windows` applies to every child webview of the main
+/// window, including the browser panels. A second permission here hands a
+/// hostile page that command. A remote URL list that drifts from the table
+/// either opens the channel to a host no service owns or silently closes it
+/// for a host a service moved to. And a `remote` block on any *other*
+/// capability would open that capability's commands to the web.
+#[test]
+fn the_streaming_pages_can_reach_exactly_one_command() {
+    let cap = read_json("capabilities/streaming-media.json");
+    assert_eq!(
+        granted_by("capabilities/streaming-media.json"),
+        BTreeSet::from(["streaming-media-report".to_owned()]),
+        "capabilities/streaming-media.json must grant streaming_media_report and nothing else"
+    );
+
+    let webviews = strings(&cap["webviews"]);
+    let windows = strings(&cap["windows"]);
+    assert_eq!(webviews, vec!["astral-tab-streaming-app-*", "astral-app-*"]);
+    for label in webviews.iter().chain(&windows) {
+        assert!(
+            label.starts_with("astral-tab-streaming-app-") || label.starts_with("astral-app-"),
+            "streaming-media.json names {label}, which is not a streaming surface"
+        );
+    }
+    assert!(!windows.iter().any(|w| w == "main" || w == "*"), "never the main window");
+
+    // The remote URLs are the table's own hosts, both bare and with any subdomain.
+    let mut expected: Vec<String> = Vec::new();
+    for app in astral_desktop::commands::streaming_app::STREAMING_APPS {
+        for host in astral_desktop::commands::streaming_media::reporting_hosts(app) {
+            for url in [format!("https://{host}"), format!("https://*.{host}")] {
+                if !expected.contains(&url) {
+                    expected.push(url);
+                }
+            }
+        }
+    }
+    let urls = strings(&cap["remote"]["urls"]);
+    assert_eq!(
+        urls, expected,
+        "capabilities/streaming-media.json's remote.urls must be exactly the services' own \
+         hosts from STREAMING_APPS (minus the shared SSO hosts), bare and `*.`-prefixed"
+    );
+    for url in &urls {
+        assert!(url.starts_with("https://"), "{url}: https only");
+        for sso in astral_desktop::commands::streaming_app::SHARED_SSO_HOSTS {
+            assert!(!url.ends_with(sso), "{url}: a sign-in host has nothing to report");
+        }
+    }
+
+    // No other capability is reachable from the web, and the report command is
+    // granted nowhere else.
+    for other in ["capabilities/default.json", "capabilities/pip.json"] {
+        assert!(read_json(other).get("remote").is_none(), "{other} must not name remote URLs");
+        assert!(
+            !granted_by(other).contains("streaming-media-report"),
+            "{other} must not grant streaming_media_report — it is the remote pages' channel"
+        );
+    }
+    let dir = src_tauri().join("capabilities");
+    let files: Vec<String> = std::fs::read_dir(&dir)
+        .expect("capabilities dir")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    for file in files {
+        if file != "streaming-media.json" {
+            assert!(
+                read_json(&format!("capabilities/{file}")).get("remote").is_none(),
+                "capabilities/{file} names remote URLs; only streaming-media.json may"
+            );
+        }
+    }
+}
+
+/// The media controls are Astral's own frontend's: granted to the main window,
+/// never to the remote pages or to PiP.
+#[test]
+fn the_media_controls_are_local_only() {
+    let default = granted_by("capabilities/default.json");
+    for cmd in [
+        "streaming-media-current",
+        "streaming-media-control",
+        "streaming-media-mini-enter",
+        "streaming-media-mini-exit",
+        "media-local-state",
+    ] {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(cmd));
+        assert!(!granted_by("capabilities/pip.json").contains(cmd));
+    }
+}
+
+/// Both streaming surfaces carry the media probe in every frame.
+#[test]
+fn both_streaming_surfaces_carry_the_media_probe() {
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/streaming_app.rs"))
+        .expect("streaming_app.rs");
+    let code = strip_comments(&source);
+    assert_eq!(
+        code.matches(".initialization_script_for_all_frames(super::streaming_media::PROBE_JS)").count(),
+        2,
+        "the mounted surface and the app window must both inject the media probe into all frames \
+         — players live in cross-origin iframes, and a main-frame-only script cannot see them"
+    );
+}
+
+/// The remote URL patterns, run through Tauri's own matcher (the one the ACL
+/// uses at runtime), match the services' pages and nothing next to them.
+#[test]
+fn the_remote_patterns_match_what_tauri_will_see() {
+    use std::str::FromStr;
+    use tauri::utils::acl::RemoteUrlPattern;
+
+    let patterns: Vec<RemoteUrlPattern> = strings(&read_json("capabilities/streaming-media.json")["remote"]["urls"])
+        .iter()
+        .map(|u| RemoteUrlPattern::from_str(u).unwrap_or_else(|e| panic!("{u} is not a URLPattern: {e}")))
+        .collect();
+    let allowed = |raw: &str| {
+        let url = url::Url::parse(raw).expect("test url");
+        patterns.iter().any(|p| p.test(&url))
+    };
+    // What the IPC request's Origin header (or the page URL) looks like.
+    for ok in [
+        "https://www.crunchyroll.com",
+        "https://www.crunchyroll.com/watch/GY5P48XEY/episode",
+        "https://crunchyroll.com/",
+        "https://static.crunchyroll.com/vilos-v2/web/vilos/player.html",
+        "https://www.netflix.com/watch/81234567?trackId=1",
+        "https://www.youtube.com/watch?v=abc",
+        "https://www.twitch.tv/somebody",
+        "https://tv.apple.com/",
+    ] {
+        assert!(allowed(ok), "{ok} must be able to report");
+    }
+    for refused in [
+        "http://www.crunchyroll.com/",
+        "https://evilcrunchyroll.com/",
+        "https://crunchyroll.com.evil.test/",
+        "https://accounts.google.com/o/oauth2",
+        "https://appleid.apple.com/auth",
+        "https://www.facebook.com/login",
+        "https://consent.google.com/",
+        "https://www.apple.com/store",
+        "https://example.com/",
+        "http://localhost:1420/",
+        "tauri://localhost/",
+    ] {
+        assert!(!allowed(refused), "{refused} must not be able to report");
+    }
 }

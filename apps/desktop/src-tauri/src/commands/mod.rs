@@ -11,5 +11,6 @@ pub mod ping;
 pub mod prism;
 pub mod secret;
 pub mod streaming_app;
+pub mod streaming_media;
 pub mod update;
 pub mod web_session;

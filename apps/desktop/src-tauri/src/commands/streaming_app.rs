@@ -260,13 +260,12 @@ const MAIN_THREAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// [`every_service_admits_the_shared_sso_hosts`] fails the build if one stops
 /// doing so.
 ///
-/// Read by that test and by people, and by nothing at runtime — the lists below
-/// repeat these literally rather than being composed from them, so that each
-/// service's hosts can be read as one table entry instead of a union the reader
-/// has to assemble. Hence the `allow(dead_code)` outside `cfg(test)`: the same
-/// shape as `pip.rs`'s `MACOS_NON_ACTIVATING_NOTE`, a constant whose job is to
-/// be correct and legible rather than to be called.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The lists below repeat these literally rather than being composed from them,
+/// so that each service's hosts can be read as one table entry instead of a
+/// union the reader has to assemble. Read at runtime by
+/// `commands/streaming_media.rs`, which *subtracts* them: a sign-in page has no
+/// now-playing to report, so the media report channel is not opened to these
+/// hosts (`capabilities/streaming-media.json`).
 pub const SHARED_SSO_HOSTS: &[&str] = &["accounts.google.com", "appleid.apple.com", "facebook.com"];
 
 /// One service: what it is called, where it opens, and where it may go.
@@ -730,6 +729,15 @@ pub async fn streaming_app_mount(
     let size = LogicalSize::new(w.max(1.0), h.max(1.0));
 
     if let Some(existing) = app.get_webview(&label) {
+        // In mini mode the surface is a popover and stays where the popover
+        // is; the layout's bounds are kept for when it leaves mini mode.
+        if super::streaming_media::defer_if_mini(
+            &label,
+            super::streaming_media::Intent::Bounds { x, y, w, h },
+        ) {
+            super::browser::remember_tab(tab_id.clone(), label);
+            return Ok(tab_id);
+        }
         existing
             .set_position(position)
             .map_err(|e| format!("could not move the {} surface: {e}", service.name))?;
@@ -779,12 +787,20 @@ pub async fn streaming_app_mount(
         // Amazon's sign-in widgets and payment frames.
         .on_page_load(move |webview, payload| {
             if !matches!(payload.event(), PageLoadEvent::Started) {
+                super::streaming_media::surface_loaded(webview.app_handle(), &label_for_pages);
                 return;
             }
+            // The previous document's media is gone with it.
+            super::streaming_media::surface_navigated(webview.app_handle(), &label_for_pages);
             apply_host_policy(&label_for_pages, &service_for_pages, payload.url(), |target| {
                 webview.navigate(target)
             });
         })
+        // What is playing, for the top bar, the media keys and the popover.
+        // Every frame, because players live in cross-origin iframes; see
+        // `commands/streaming_media.rs` for what the page can and cannot do
+        // with it.
+        .initialization_script_for_all_frames(super::streaming_media::PROBE_JS)
         // Nothing is dropped onto a streaming service, and the webview's drag
         // drop handler otherwise swallows drops meant for the canvas behind it.
         .disable_drag_drop_handler();
@@ -929,10 +945,13 @@ fn build_app_window(app: &AppHandle, service: &StreamingApp) -> Result<(), Strin
             if !matches!(payload.event(), PageLoadEvent::Started) {
                 return;
             }
+            super::streaming_media::surface_navigated(window.app_handle(), &label_for_pages);
             apply_host_policy(&label_for_pages, &service_for_pages, payload.url(), |target| {
                 window.navigate(target)
             });
         })
+        // The same media probe the mounted surface gets.
+        .initialization_script_for_all_frames(super::streaming_media::PROBE_JS)
         // Nothing is dropped onto a streaming service, and the webview's drag
         // drop handler otherwise swallows drops meant for the window behind it.
         // The same decision as `dragDropEnabled: false` on the main window.
@@ -949,9 +968,11 @@ fn build_app_window(app: &AppHandle, service: &StreamingApp) -> Result<(), Strin
     // manager, quitting Astral — goes through one place.
     let label_for_event = label.clone();
     let service_id = service.id;
+    let app_for_event = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
             forget_surface(&label_for_event);
+            super::streaming_media::forget(&app_for_event, &label_for_event);
             tracing::info!(service = service_id, "app window closed");
         }
     });

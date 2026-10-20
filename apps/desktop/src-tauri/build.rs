@@ -50,6 +50,18 @@ fn main() {
                 // nothing complains at build time.
                 "streaming_app_mount",
                 "streaming_app_open",
+                // `commands/streaming_media.rs`. The first is called by the
+                // media probe inside the streaming page and is granted ONLY by
+                // capabilities/streaming-media.json (remote URLs of the
+                // services' own hosts) and never by default.json; the other
+                // five are Astral's own frontend's and are granted only by
+                // default.json.
+                "streaming_media_report",
+                "streaming_media_current",
+                "streaming_media_control",
+                "streaming_media_mini_enter",
+                "streaming_media_mini_exit",
+                "media_local_state",
                 "gateway_sign",
                 "secret_set",
                 "secret_delete",

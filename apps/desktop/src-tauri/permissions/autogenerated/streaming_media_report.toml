@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-streaming-media-report"
+description = "Enables the streaming_media_report command without any pre-configured scope."
+commands.allow = ["streaming_media_report"]
+
+[[permission]]
+identifier = "deny-streaming-media-report"
+description = "Denies the streaming_media_report command without any pre-configured scope."
+commands.deny = ["streaming_media_report"]

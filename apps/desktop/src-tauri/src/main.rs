@@ -10,6 +10,7 @@ mod agent_runtime;
 mod commands;
 mod device;
 mod embed;
+mod os_media;
 mod pip;
 mod sentinel;
 
@@ -154,6 +155,7 @@ fn main() {
         // top-level call because the main window does not exist until here.
         .setup(|app| {
             pip::init(app.handle());
+            os_media::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -179,6 +181,16 @@ fn main() {
             // `_open` is the secondary one, a separate OS window.
             commands::streaming_app::streaming_app_mount,
             commands::streaming_app::streaming_app_open,
+            // What is playing on a streaming surface (`commands/streaming_media.rs`).
+            // `streaming_media_report` is the one command a remote page can
+            // reach — granted only by capabilities/streaming-media.json, never
+            // by default.json. The rest are Astral's own frontend's.
+            commands::streaming_media::streaming_media_report,
+            commands::streaming_media::streaming_media_current,
+            commands::streaming_media::streaming_media_control,
+            commands::streaming_media::streaming_media_mini_enter,
+            commands::streaming_media::streaming_media_mini_exit,
+            commands::streaming_media::media_local_state,
             commands::gateway::gateway_sign,
             commands::secret::secret_set,
             commands::secret::secret_delete,
