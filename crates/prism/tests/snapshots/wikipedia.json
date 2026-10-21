@@ -6,7 +6,7 @@
   "body_md": "Prism usually refers to:\n\n- Prism (optics), a transparent optical component with flat surfaces that refract light\n- Prism (geometry), a kind of polyhedron\n\nPrism may also refer to:\n\n## Science and mathematics\n\n- Prism (geology), a type of sedimentary deposit\n- Prism (surveying), a type of target\n- Prism correction, a component of some eyeglass prescriptions\n\n## Government\n\n- PRISM, a surveillance program run by the US National Security Agency\n- Oregon Performance Reporting Information System, a state agency\n\n## Media and entertainment\n\n### Publications\n\n- Prism (character), a Marvel Comics cha… [3512 chars]",
   "derived": {
     "by": "client",
-    "engine": "prism/0.1.9",
+    "engine": "prism/0.1.10",
     "from": "https://en.wikipedia.org/wiki/Prism",
     "method": "declared",
     "signals": [
