@@ -63,6 +63,7 @@ async fn scenario(app: tauri::AppHandle) {
             40.0,
             400.0,
             500.0,
+            None,
         )
         .await
         .expect("browser_tab_open");

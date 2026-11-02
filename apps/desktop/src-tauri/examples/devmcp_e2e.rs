@@ -224,6 +224,14 @@ async fn phase_2a(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
 
     let r = text(&mcp.call("back", json!({"tabId": T})).await);
     check("back waits and reports", r.contains("\"navigated\":true") && r.contains("native.html"), &r);
+    // hard_reload (reloadFromOrigin) settles like reload: a new document at the
+    // same URL, waited for.
+    let r = text(&mcp.call("hard_reload", json!({"tabId": T})).await);
+    check(
+        "hard_reload waits for the new document and reports",
+        r.contains("\"navigated\":true") && r.contains("\"newDocument\":true") && r.contains("\"settled\":true") && r.contains("native.html"),
+        &r,
+    );
 
     let b = text(
         &mcp.call(
