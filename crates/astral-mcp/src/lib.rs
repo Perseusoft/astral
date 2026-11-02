@@ -9,6 +9,10 @@
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
 //! | [`capture`] | validation/redaction of everything drained from a page |
 //! | [`hub`] | `DevHub`: per-tab network/console ring buffers |
+//! | [`tools`] | what each tool does: reading, acting (native input, navigation settle), verifying, batches |
+//! | [`input`] | native (trusted) input: key strokes, text, clicks |
+//! | [`nav`] | did an action navigate? the settle state machine |
+//! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
 //! | [`scripts`] | the isolated-world agent script and the page-world capture script |
 //! | [`untrusted`] | marking page text as untrusted for the agent |
 //! | [`urls`] | which URLs an agent may open |
@@ -20,9 +24,13 @@ pub mod audit;
 pub mod bridge;
 pub mod capture;
 pub mod hub;
+pub mod input;
+pub mod nav;
 pub mod policy;
 pub mod scripts;
 pub mod server;
+pub mod snapdiff;
+pub mod tools;
 pub mod transport;
 pub mod untrusted;
 pub mod urls;

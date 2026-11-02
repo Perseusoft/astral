@@ -55,7 +55,8 @@ use astral_mcp::audit::AuditLog;
 use astral_mcp::hub::DevHub;
 use astral_mcp::policy::{tab_reachable, Settings, TabKind};
 use astral_mcp::scripts;
-use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, TabInfo};
+use astral_mcp::input::{NativeInput, NativeReport};
+use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, PageState, TabInfo};
 use astral_mcp::transport::DevPaths;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager};
@@ -421,6 +422,17 @@ impl Host for DevMcp {
             None
         };
         webkit::snapshot(&wv, height).await
+    }
+
+    async fn page_state(&self, tab_id: &str) -> Result<PageState, String> {
+        let wv = self.webview(tab_id)?;
+        let (url, loading) = webkit::page_state(&wv).await?;
+        Ok(PageState { url, loading })
+    }
+
+    async fn native_input(&self, tab_id: &str, input: NativeInput) -> Result<NativeReport, String> {
+        let wv = self.webview(tab_id)?;
+        webkit::native_input(&wv, input).await
     }
 
     fn on_client(&self, event: ClientEvent) {

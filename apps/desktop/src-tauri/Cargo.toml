@@ -87,6 +87,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSObject",
     # `devmcp/webkit.rs`: the error a failed `callAsyncJavaScript` hands back.
     "NSError",
+    # `devmcp/webkit.rs`: native input timestamps (`systemUptime`) and the
+    # tab's URL for navigation detection.
+    "NSProcessInfo",
+    "NSDate",
+    "NSURL",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
     "std",
@@ -128,7 +133,9 @@ objc2-media-player = { version = "0.3", default-features = false, features = [
     "MPRemoteCommandCenter",
     "MPRemoteCommandEvent",
 ] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder"] }
+# `NSEvent`/`NSWindow`/`NSGraphicsContext`/`NSApplication`: `devmcp/webkit.rs`
+# builds trusted mouse and key events and hands them to a tab's `WKWebView`.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphicsContext", "NSApplication"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 
 [dev-dependencies]

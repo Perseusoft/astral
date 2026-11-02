@@ -20,6 +20,12 @@ class H(http.server.BaseHTTPRequestHandler):
             extra = {'Set-Cookie': 'sid=SECRETCOOKIE; Path=/'}
             if p == '/csp.html': extra['Content-Security-Policy'] = "script-src 'self' 'unsafe-inline'; connect-src *"
             return self.send(200, html, 'text/html', extra)
+        if p in ('/native.html', '/hn.html'):
+            return self.send(200, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), p[1:])).read(), 'text/html')
+        if p == '/next.html':
+            # Slow enough that a navigation is visibly in flight after the click.
+            time.sleep(0.4)
+            return self.send(200, '<!doctype html><title>Next</title><h1>Next page</h1><p id=q></p><script>document.getElementById("q").textContent = location.search; setTimeout(() => fetch("/data.json?late=next"), 50);</script>', 'text/html')
         if p == '/frame.html':
             return self.send(200, '<button id=fb>Inner button</button>', 'text/html')
         if p == '/data.json':
