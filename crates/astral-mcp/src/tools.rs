@@ -1,0 +1,1043 @@
+//! The tools: what each `tools/call` does once `server.rs` has authorized it.
+//!
+//! Actions that may navigate (click, Enter, a submitting `type`, `select`,
+//! `navigate/back/forward/reload`) record what the tab showed before
+//! (`nav::Before`) and then settle (`nav::NavWatch`), so their result says
+//! `navigated` and, when it did, waits for the new page to load and go quiet.
+//!
+//! click / type / press_key use native, trusted input when the host has it
+//! (`input.rs`), confirm the page actually received it (the `agent.js` input
+//! probe, or the field's content) and fall back to synthetic DOM events
+//! otherwise; the result says which in `input` ("native" | "synthetic") and
+//! why in `inputNote`.
+//!
+//! Every action result carries `target`, the element's fingerprint (shape in
+//! `js/agent.js`, `fingerprint()`), for the test-mode locator cache.
+
+// Product names (WebKit, WebDriver, AppKit) are prose here, not identifiers.
+#![allow(clippy::doc_markdown)]
+
+use std::fmt::Write as _;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::capture::{ConsoleLevel, NetKind};
+use crate::hub::{ConsoleQuery, NetworkQuery};
+use crate::input::{self, NativeInput, NativeReport};
+use crate::nav::{self, Before, Landed, NavWatch, Obs, Verdict};
+use crate::policy::{self, Settings, TabKind, ToolSpec};
+use crate::server::{
+    arg_bool, arg_str, arg_u64, capped, json_text, now_ms, refresh_capture, require, Handler, Host, NavAction, Out, SnapState,
+    TabInfo, ToolOut, NETWORK_IDLE_MS, PAGE_CALL_TIMEOUT,
+};
+use crate::snapdiff;
+use crate::urls::agent_url;
+
+/// Tools a `batch` may run. Everything that reads or acts on the batch's one
+/// tab; nothing that opens tabs, evaluates code, reads network/console or
+/// takes screenshots.
+pub const BATCH_TOOLS: &[&str] = &[
+    "click", "type", "select", "press_key", "scroll", "wait_for", "navigate", "back", "forward", "reload", "find", "snapshot",
+    "snapshot_diff", "verify_text_visible", "verify_element", "verify_value", "verify_url",
+];
+pub const MAX_BATCH_STEPS: usize = 30;
+
+/// How the agent asked for input to be delivered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputMode {
+    /// Native, falling back to synthetic (the default).
+    Auto,
+    /// Native or an error.
+    Native,
+    Synthetic,
+}
+
+fn input_mode(args: &Map<String, Value>) -> Result<InputMode, String> {
+    match arg_str(args, "input") {
+        None | Some("auto") => Ok(InputMode::Auto),
+        Some("native") => Ok(InputMode::Native),
+        Some("synthetic") => Ok(InputMode::Synthetic),
+        Some(o) => Err(format!("input must be auto, native or synthetic, not {:?}", o.chars().take(20).collect::<String>())),
+    }
+}
+
+fn valid_ref(r: &str) -> Result<&str, String> {
+    let ok = r.len() >= 2 && r.len() <= 8 && r.starts_with('e') && r[1..].chars().all(|c| c.is_ascii_digit());
+    if ok {
+        Ok(r)
+    } else {
+        Err(format!("not a ref: {:?} (refs look like e12)", r.chars().take(20).collect::<String>()))
+    }
+}
+
+/// A `{role, name, text, nth, exact}` locator, validated before it reaches the page.
+pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
+    let o = v.as_object().ok_or("locator must be an object {role, name, text, nth, exact}")?;
+    let mut out = Map::new();
+    for (k, val) in o {
+        match k.as_str() {
+            "role" => {
+                let r = val.as_str().ok_or("locator.role must be a string")?;
+                if r.is_empty() || r.len() > 40 || !r.chars().all(|c| c.is_ascii_alphabetic()) {
+                    return Err("locator.role must be an ARIA role name such as button, link, textbox".into());
+                }
+                out.insert("role".into(), json!(r.to_ascii_lowercase()));
+            }
+            "name" | "text" => {
+                let s = val.as_str().ok_or_else(|| format!("locator.{k} must be a string"))?;
+                if s.chars().count() > 500 {
+                    return Err(format!("locator.{k} is longer than 500 characters"));
+                }
+                out.insert(k.clone(), json!(s));
+            }
+            "nth" => {
+                let n = val.as_u64().filter(|n| *n <= 10_000).ok_or("locator.nth must be an integer from 0")?;
+                out.insert("nth".into(), json!(n));
+            }
+            "exact" => {
+                out.insert("exact".into(), json!(val.as_bool().ok_or("locator.exact must be a boolean")?));
+            }
+            other => return Err(format!("unknown locator key {:?}: use role, name, text, nth, exact", other.chars().take(20).collect::<String>())),
+        }
+    }
+    if !out.contains_key("role") && !out.contains_key("name") && !out.contains_key("text") {
+        return Err("a locator needs at least one of role, name, text".into());
+    }
+    Ok(Value::Object(out))
+}
+
+/// `{ref}` or `{locator}` for an op, from the tool's `ref`/`locator` arguments.
+fn target(args: &Map<String, Value>, required: bool) -> Result<Map<String, Value>, String> {
+    let mut m = Map::new();
+    if let Some(r) = arg_str(args, "ref") {
+        m.insert("ref".into(), json!(valid_ref(r)?));
+    } else if let Some(l) = args.get("locator") {
+        m.insert("locator".into(), sanitize_locator(l)?);
+    } else if required {
+        return Err("pass ref (from snapshot or find) or locator {role, name}".into());
+    }
+    Ok(m)
+}
+
+/// The top-level `role/name/text/nth/exact` arguments of `find` and
+/// `verify_element`, as a locator object.
+fn top_level_locator(args: &Map<String, Value>) -> Result<Value, String> {
+    let mut m = Map::new();
+    for k in ["role", "name", "text", "nth", "exact"] {
+        if let Some(v) = args.get(k) {
+            m.insert(k.into(), v.clone());
+        }
+    }
+    sanitize_locator(&Value::Object(m))
+}
+
+fn before_of(v: &Value) -> Before {
+    Before {
+        url: v.get("url").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        doc: v.get("doc").and_then(Value::as_str).unwrap_or_default().to_owned(),
+    }
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The navigation part of an action result.
+fn put_landed(out: &mut Map<String, Value>, l: &Landed) {
+    out.insert("navigated".into(), json!(l.navigated));
+    if l.navigated {
+        out.insert("url".into(), json!(l.url));
+        out.insert("newDocument".into(), json!(l.new_document));
+        out.insert("settled".into(), json!(l.settled));
+        if l.new_document {
+            out.insert("note".into(), json!("the tab shows a new document: refs from earlier snapshots are stale"));
+        }
+    }
+}
+
+fn put_native(out: &mut Map<String, Value>, used: Option<NativeReport>, note: Option<String>) {
+    out.insert("input".into(), json!(if used.is_some() { "native" } else { "synthetic" }));
+    if let Some(r) = used {
+        if !r.on_screen {
+            out.insert("onScreen".into(), json!(false));
+        }
+    }
+    if let Some(n) = note {
+        out.insert("inputNote".into(), json!(n));
+    }
+}
+
+/// Glob (`*` = any run of characters, whole URL) when the pattern has a `*`,
+/// substring otherwise.
+#[must_use]
+pub fn url_matches(url: &str, pattern: &str) -> bool {
+    if !pattern.contains('*') {
+        return url.contains(pattern);
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !url.starts_with(first) || url.len() < first.len() + last.len() || !url.ends_with(last) {
+        return false;
+    }
+    let mut rest = &url[first.len()..url.len() - last.len()];
+    for p in &parts[1..parts.len() - 1] {
+        match rest.find(p) {
+            Some(i) => rest = &rest[i + p.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// A step result that counts as a failure in a `batch`.
+#[must_use]
+pub fn step_failed(v: &Value) -> bool {
+    ["ok", "pass", "met"].iter().any(|k| v.get(*k) == Some(&Value::Bool(false)))
+}
+
+fn ms(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+impl<H: Host> Handler<H> {
+    /// Run an authorized tool. Boxed because `batch` runs tools.
+    #[allow(clippy::too_many_lines)] // one arm per tool reads better than thirty functions
+    pub(crate) fn run<'a>(
+        &'a self,
+        spec: &'static ToolSpec,
+        id: &'a str,
+        tab: Option<&'a TabInfo>,
+        tabs: &'a [TabInfo],
+        settings: &'a Settings,
+        args: &'a Map<String, Value>,
+    ) -> Pin<Box<dyn Future<Output = ToolOut> + Send + 'a>> {
+        Box::pin(async move {
+            let host = &*self.shared.host;
+            match spec.name {
+                "list_tabs" => {
+                    let visible: Vec<&TabInfo> = tabs.iter().filter(|t| policy::tab_reachable(settings, t.kind, t.shared)).collect();
+                    let trailer = if visible.is_empty() {
+                        "No tabs are shared with you. Ask the user to share a tab with AI in Astral, or open one with open_tab.".to_owned()
+                    } else {
+                        String::new()
+                    };
+                    Ok(Out::PageText {
+                        what: "the list of Astral tabs (titles and URLs are page-controlled)".into(),
+                        body: json_text(&json!({ "tabs": visible })),
+                        trailer,
+                    })
+                }
+                "snapshot" => self.snapshot(id, args).await,
+                "snapshot_diff" => self.snapshot_diff(id).await,
+                "find" => {
+                    let mut a = top_level_locator(args)?.as_object().cloned().unwrap_or_default();
+                    a.insert("limit".into(), json!(arg_u64(args, "limit").unwrap_or(20).clamp(1, 50)));
+                    let v = self.page(id, "find", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+                    Ok(Out::Page(format!("the elements of tab {id} matching a locator"), v))
+                }
+                "read_page" => self.read_page(id, tab).await,
+                "open_tab" => {
+                    let url = agent_url(require(args, "url")?)?;
+                    let new_id = host.open_tab(url).await?;
+                    let loaded = self.wait_loaded(&new_id, Duration::from_secs(10)).await;
+                    Ok(Out::Plain(json!({
+                        "tabId": new_id,
+                        "loaded": loaded,
+                        "note": "The tab is shared with you. snapshot it next."
+                    })))
+                }
+                "navigate" => {
+                    if tab.is_some_and(|t| t.kind == TabKind::Streaming) {
+                        return Err("navigate is not available on streaming tabs: their URL is owned by Astral".into());
+                    }
+                    let url = agent_url(require(args, "url")?)?;
+                    self.navigate(id, tab, NavAction::Url(url), args).await
+                }
+                "back" => self.navigate(id, tab, NavAction::Back, args).await,
+                "forward" => self.navigate(id, tab, NavAction::Forward, args).await,
+                "reload" => self.navigate(id, tab, NavAction::Reload, args).await,
+                "click" => self.click(id, args).await,
+                "type" => self.type_text(id, args, settings).await,
+                "select" => {
+                    let mut a = target(args, true)?;
+                    let values: Vec<String> = args
+                        .get("values")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).take(100).map(str::to_owned).collect())
+                        .unwrap_or_default();
+                    if values.is_empty() {
+                        return Err("`values` must be a non-empty array of strings".into());
+                    }
+                    a.insert("values".into(), json!(values));
+                    let v = self.page(id, "select", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+                    let before = before_of(&v);
+                    self.remember(id, &before);
+                    let landed = self.settle(id, before, nav::SELECT_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+                    let mut out = Map::new();
+                    for k in ["selected", "ref", "fingerprint"] {
+                        if let Some(x) = v.get(k) {
+                            out.insert(if k == "fingerprint" { "target".into() } else { k.into() }, x.clone());
+                        }
+                    }
+                    put_landed(&mut out, &landed);
+                    Ok(Out::Page(format!("the result of select in tab {id}"), Value::Object(out)))
+                }
+                "press_key" => self.press_key(id, args).await,
+                "scroll" => {
+                    let mut a = target(args, false)?;
+                    let num = |k: &str| args.get(k).and_then(Value::as_f64).filter(|n| n.is_finite()).map(|n| n.clamp(-100_000.0, 100_000.0));
+                    a.insert("dx".into(), json!(num("dx")));
+                    a.insert("dy".into(), json!(num("dy")));
+                    a.insert("to".into(), json!(arg_str(args, "to")));
+                    let mut v = self.page(id, "scroll", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+                    if let Some(o) = v.as_object_mut() {
+                        o.remove("doc");
+                        if let Some(fp) = o.remove("fingerprint").filter(|f| !f.is_null()) {
+                            o.insert("target".into(), fp);
+                        }
+                    }
+                    Ok(Out::Page(format!("the result of scroll in tab {id}"), v))
+                }
+                "wait_for" => self.wait_for(id, args).await,
+                "verify_text_visible" => {
+                    let text = require(args, "text")?;
+                    if text.chars().count() > 2000 {
+                        return Err("text longer than 2000 characters".into());
+                    }
+                    let t = verify_timeout(args);
+                    let v = self
+                        .page(id, "verifyText", json!({ "text": text, "exact": arg_bool(args, "exact"), "timeoutMs": t }), Duration::from_millis(t + 3000))
+                        .await?;
+                    Ok(Out::Page(format!("a check of tab {id}"), v))
+                }
+                "verify_element" => {
+                    let mut a = if let Some(r) = arg_str(args, "ref") {
+                        let mut m = Map::new();
+                        m.insert("ref".into(), json!(valid_ref(r)?));
+                        m
+                    } else {
+                        top_level_locator(args)?.as_object().cloned().unwrap_or_default()
+                    };
+                    if let Some(s) = arg_str(args, "state") {
+                        a.insert("state".into(), json!(s));
+                    }
+                    let t = verify_timeout(args);
+                    a.insert("timeoutMs".into(), json!(t));
+                    let v = self.page(id, "verifyElement", Value::Object(a), Duration::from_millis(t + 3000)).await?;
+                    Ok(Out::Page(format!("a check of tab {id}"), v))
+                }
+                "verify_value" => {
+                    let mut a = target(args, true)?;
+                    let value = args.get("value").and_then(Value::as_str).ok_or("missing string argument `value`")?;
+                    a.insert("value".into(), json!(value));
+                    a.insert("exact".into(), json!(args.get("exact").and_then(Value::as_bool).unwrap_or(true)));
+                    let t = verify_timeout(args);
+                    a.insert("timeoutMs".into(), json!(t));
+                    let v = self.page(id, "verifyValue", Value::Object(a), Duration::from_millis(t + 3000)).await?;
+                    Ok(Out::Page(format!("a check of tab {id}"), v))
+                }
+                "verify_url" => self.verify_url(id, tab, args).await,
+                "batch" => self.batch(id, tab, tabs, settings, args).await,
+                "network_requests" => {
+                    refresh_capture(host, id).await;
+                    let kinds = match arg_str(args, "kind") {
+                        Some("fetch") => Some(vec![NetKind::Fetch]),
+                        Some("xhr") => Some(vec![NetKind::Xhr]),
+                        Some("resource") => Some(vec![NetKind::Resource]),
+                        Some("api") => Some(vec![NetKind::Fetch, NetKind::Xhr]),
+                        _ => None,
+                    };
+                    #[allow(clippy::cast_possible_truncation)]
+                    let q = NetworkQuery {
+                        since: arg_u64(args, "since").unwrap_or(0),
+                        filter: arg_str(args, "filter").map(|f| f.chars().take(200).collect()),
+                        kinds,
+                        limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize,
+                    };
+                    let (mut entries, next) = host.hub().network(id, &q);
+                    if !arg_bool(args, "includeBodies") {
+                        for e in &mut entries {
+                            e.request_body = None;
+                            e.response_body = None;
+                        }
+                    }
+                    let body = json_text(&json!({
+                        "entries": entries,
+                        "nextSince": next,
+                        "notes": "durationMs/timing in ms. timing.detailed=false means a cross-origin resource without Timing-Allow-Origin: the browser withholds its phases. status 0 on resource entries means unknown (WebKit does not expose it). Credentials in headers, URLs and bodies are redacted."
+                    }));
+                    Ok(Out::PageText { what: format!("network activity of tab {id}"), body, trailer: String::new() })
+                }
+                "network_stats" => {
+                    refresh_capture(host, id).await;
+                    let stats = host.hub().stats(id);
+                    Ok(Out::PageText { what: format!("per-endpoint network latency of tab {id}"), body: json_text(&stats), trailer: String::new() })
+                }
+                "console_messages" => {
+                    refresh_capture(host, id).await;
+                    let level = match arg_str(args, "level") {
+                        Some(l) => Some(ConsoleLevel::parse(l).ok_or("level must be log, info, warn, error or debug")?),
+                        None => None,
+                    };
+                    #[allow(clippy::cast_possible_truncation)]
+                    let q = ConsoleQuery { since: arg_u64(args, "since").unwrap_or(0), level, limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize };
+                    let (entries, next) = host.hub().console(id, &q);
+                    Ok(Out::PageText { what: format!("console output of tab {id}"), body: json_text(&json!({ "messages": entries, "nextSince": next })), trailer: String::new() })
+                }
+                "screenshot" => Ok(Out::Image(host.screenshot(id, arg_bool(args, "fullPage")).await?)),
+                "evaluate" => {
+                    let expr = require(args, "expression")?;
+                    if expr.len() > 100_000 {
+                        return Err("expression longer than 100000 bytes".into());
+                    }
+                    let v = self.page(id, "evaluate", json!({ "expression": expr }), PAGE_CALL_TIMEOUT).await?;
+                    let result = v.get("result").cloned().unwrap_or(Value::Null);
+                    Ok(Out::PageText { what: format!("the value of an expression evaluated in tab {id}"), body: json_text(&result), trailer: String::new() })
+                }
+                other => Err(format!("{other} is not implemented")),
+            }
+        })
+    }
+
+    // ── Reading ─────────────────────────────────────────────────────────────
+
+    async fn snapshot(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
+        let mut a = Map::new();
+        if let Some(r) = arg_str(args, "ref") {
+            a.insert("ref".into(), json!(valid_ref(r)?));
+        }
+        let compact = args.get("compact").and_then(Value::as_bool).unwrap_or(true);
+        let interactive = arg_bool(args, "interactive");
+        a.insert("compact".into(), json!(compact));
+        a.insert("interactive".into(), json!(interactive));
+        if let Some(d) = arg_u64(args, "depth") {
+            a.insert("depth".into(), json!(d.clamp(1, 100)));
+        }
+        if let Some(m) = arg_u64(args, "maxChars") {
+            a.insert("maxChars".into(), json!(m.clamp(1000, 200_000)));
+        }
+        let js_args = Value::Object(a);
+        let v = self.page(id, "snapshot", js_args.clone(), PAGE_CALL_TIMEOUT).await?;
+        let tree = str_of(&v, "tree").to_owned();
+        if arg_str(args, "ref").is_none() {
+            self.snaps_lock().insert(id.to_owned(), SnapState { doc: str_of(&v, "doc").to_owned(), tree: tree.clone(), args: js_args });
+        }
+        Ok(Out::PageText { what: format!("an accessibility snapshot of tab {id}"), body: tree, trailer: snapshot_meta(&v, compact, interactive) })
+    }
+
+    fn snaps_lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, SnapState>> {
+        self.snaps.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn snapshot_diff(&self, id: &str) -> ToolOut {
+        let prev = self.snaps_lock().get(id).cloned();
+        let Some(prev) = prev else {
+            let mut out = self.snapshot(id, &Map::new()).await?;
+            if let Out::PageText { trailer, .. } = &mut out {
+                trailer.push_str("\nNo earlier snapshot of this tab in this session, so this is a full one; the next snapshot_diff will be a diff.");
+            }
+            return Ok(out);
+        };
+        let v = self.page(id, "snapshot", prev.args.clone(), PAGE_CALL_TIMEOUT).await?;
+        let tree = str_of(&v, "tree").to_owned();
+        let doc = str_of(&v, "doc").to_owned();
+        self.snaps_lock().insert(id.to_owned(), SnapState { doc: doc.clone(), tree: tree.clone(), args: prev.args.clone() });
+        let compact = prev.args.get("compact").and_then(Value::as_bool).unwrap_or(true);
+        let interactive = prev.args.get("interactive").and_then(Value::as_bool).unwrap_or(false);
+        if !doc.is_empty() && !prev.doc.is_empty() && doc != prev.doc {
+            return Ok(Out::PageText {
+                what: format!("an accessibility snapshot of tab {id}"),
+                body: tree,
+                trailer: format!(
+                    "{}\nThe tab shows a new document since your last snapshot (it navigated or reloaded): this is a full snapshot and earlier refs are stale.",
+                    snapshot_meta(&v, compact, interactive)
+                ),
+            });
+        }
+        let d = snapdiff::diff(&prev.tree, &tree);
+        let mut trailer = String::new();
+        if v.get("truncated").and_then(Value::as_bool) == Some(true) {
+            trailer = "The snapshot behind this diff was truncated: changes past the cut are not seen.".into();
+        }
+        Ok(Out::PageText { what: format!("the changes in tab {id} since your last snapshot of it"), body: d.render(200), trailer })
+    }
+
+    async fn read_page(&self, id: &str, tab: Option<&TabInfo>) -> ToolOut {
+        let v = self.page(id, "html", json!({}), PAGE_CALL_TIMEOUT).await?;
+        let html = str_of(&v, "html").to_owned();
+        // The URL WebKit reports, not the one the page claims.
+        let url = tab.map(|t| t.url.clone()).unwrap_or_default();
+        let (derived, typed) = tokio::task::spawn_blocking(move || {
+            let capture = prism::Capture::new(&url, &html, now_ms() / 1000).map_err(|e| e.to_string())?;
+            let d = prism::Prism::new().refract(&capture);
+            Ok::<(Value, bool), String>((d.to_json(), d.is_typed()))
+        })
+        .await
+        .map_err(|e| format!("read_page failed: {e}"))??;
+        if typed {
+            return Ok(Out::PageText { what: format!("the structured content of tab {id}, derived by Prism"), body: json_text(&derived), trailer: String::new() });
+        }
+        // Prism found no declared type (the floor, uadp:web_page): add the
+        // page's readable text, outline and links, which is what an agent
+        // reading e.g. a link aggregator actually needs.
+        let readable = self.page(id, "readable", json!({}), PAGE_CALL_TIMEOUT).await.unwrap_or_else(|e| json!({ "error": e }));
+        Ok(Out::PageText {
+            what: format!("the content of tab {id}: Prism's structured object first, then the page's readable text, headings and links"),
+            body: json_text(&json!({ "prism": derived, "readable": readable })),
+            trailer: String::new(),
+        })
+    }
+
+    // ── Navigation detection ────────────────────────────────────────────────
+
+    fn remember(&self, tab: &str, before: &Before) {
+        self.shared.last_before.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(tab.to_owned(), before.clone());
+    }
+
+    /// One look at the tab for `NavWatch`.
+    async fn observe(&self, tab: &str, refresh: bool, t0: Instant) -> Obs {
+        let host = &*self.shared.host;
+        let ps = host.page_state(tab).await.ok();
+        let info = self.page(tab, "info", json!({}), Duration::from_millis(1500)).await.ok();
+        if refresh {
+            refresh_capture(host, tab).await;
+        }
+        let (inflight, quiet_ms) = host.hub().idle_state(tab, now_ms());
+        let s = |k: &str| info.as_ref().and_then(|v| v.get(k)).and_then(Value::as_str).map(str::to_owned);
+        Obs {
+            elapsed_ms: ms(t0.elapsed()),
+            loading: ps.as_ref().map(|p| p.loading),
+            url: s("url").or_else(|| ps.map(|p| p.url)),
+            doc: s("doc"),
+            ready_state: s("readyState"),
+            inflight,
+            quiet_ms,
+        }
+    }
+
+    /// Watch for a navigation the last action may have started; see `nav.rs`.
+    pub(crate) async fn settle(&self, tab: &str, before: Before, start_ms: u64, timeout_ms: u64, quiet_ms: i64) -> Landed {
+        let mut w = NavWatch::new(before, start_ms, timeout_ms, quiet_ms);
+        let t0 = Instant::now();
+        loop {
+            let o = self.observe(tab, w.started(), t0).await;
+            if let Verdict::Done(l) = w.observe(&o) {
+                return l;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    }
+
+    /// After `open_tab`: until WebKit is done loading (None when the host cannot tell).
+    async fn wait_loaded(&self, tab: &str, timeout: Duration) -> Option<bool> {
+        let t0 = Instant::now();
+        loop {
+            let ps = self.shared.host.page_state(tab).await.ok()?;
+            // A view created a moment ago may not have started its load yet.
+            if !ps.loading && !ps.url.is_empty() && ps.url != "about:blank" {
+                let ready = self.page(tab, "info", json!({}), Duration::from_millis(1500)).await.ok();
+                if ready.as_ref().is_some_and(|v| str_of(v, "readyState") == "complete") {
+                    return Some(true);
+                }
+            }
+            if t0.elapsed() >= timeout {
+                return Some(false);
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+
+    async fn navigate(&self, id: &str, tab: Option<&TabInfo>, action: NavAction, args: &Map<String, Value>) -> ToolOut {
+        let before = match self.page(id, "info", json!({}), Duration::from_millis(1500)).await {
+            Ok(v) => before_of(&v),
+            Err(_) => Before { url: tab.map(|t| t.url.clone()).unwrap_or_default(), doc: String::new() },
+        };
+        self.remember(id, &before);
+        self.shared.host.navigate(id, action).await?;
+        let timeout = arg_u64(args, "timeoutMs").unwrap_or(nav::SETTLE_TIMEOUT_MS).clamp(500, 30_000);
+        let landed = self.settle(id, before, nav::NAVIGATE_START_MS, timeout, NETWORK_IDLE_MS).await;
+        let mut out = Map::new();
+        put_landed(&mut out, &landed);
+        out.insert("waitedMs".into(), json!(landed.waited_ms));
+        if !landed.navigated {
+            out.insert("note".into(), json!("no navigation was seen within the wait: there may be nowhere to go (back/forward), or the page refused"));
+        }
+        Ok(Out::Page(format!("where tab {id} landed"), Value::Object(out)))
+    }
+
+    async fn wait_for(&self, tab: &str, args: &Map<String, Value>) -> ToolOut {
+        let timeout_ms = arg_u64(args, "timeoutMs").unwrap_or(5000).clamp(50, 30_000);
+        if arg_bool(args, "navigation") {
+            // Waits for the tab to show something other than what it showed
+            // before the last action — met at once if that action already
+            // navigated.
+            let last = self.shared.last_before.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(tab).cloned();
+            let before = match last {
+                Some(b) => b,
+                None => self.page(tab, "info", json!({}), Duration::from_millis(1500)).await.map(|v| before_of(&v)).unwrap_or_default(),
+            };
+            let l = self.settle(tab, before, timeout_ms, timeout_ms, NETWORK_IDLE_MS).await;
+            let mut out = Map::new();
+            out.insert("met".into(), json!(l.navigated));
+            put_landed(&mut out, &l);
+            out.insert("waitedMs".into(), json!(l.waited_ms));
+            return Ok(Out::Page(format!("where tab {tab} landed"), Value::Object(out)));
+        }
+        if arg_bool(args, "networkIdle") {
+            // Idle means: WebKit is not loading, the document is complete, no
+            // fetch/XHR is in flight and nothing was fetched for 500 ms. The
+            // loading flag is what keeps this from answering about a page that
+            // is about to be replaced.
+            let t0 = Instant::now();
+            loop {
+                let o = self.observe(tab, true, t0).await;
+                let loading = o.loading.unwrap_or(false);
+                let complete = o.ready_state.as_deref().is_none_or(|r| r == "complete");
+                if !loading && complete && o.inflight == 0 && o.quiet_ms >= NETWORK_IDLE_MS {
+                    return Ok(Out::Plain(json!({ "met": true, "waitedMs": o.elapsed_ms })));
+                }
+                if o.elapsed_ms >= timeout_ms {
+                    return Ok(Out::Plain(json!({ "met": false, "waitedMs": o.elapsed_ms, "inflight": o.inflight, "loading": loading, "readyState": o.ready_state })));
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+        if arg_str(args, "text").is_none() && arg_str(args, "ref").is_none() {
+            return Err("wait_for needs text, ref, networkIdle or navigation".into());
+        }
+        if let Some(r) = arg_str(args, "ref") {
+            valid_ref(r)?;
+        }
+        let v = self
+            .page(
+                tab,
+                "waitFor",
+                json!({ "text": arg_str(args, "text"), "ref": arg_str(args, "ref"), "gone": arg_bool(args, "gone"), "timeoutMs": timeout_ms }),
+                Duration::from_millis(timeout_ms + 3000),
+            )
+            .await?;
+        Ok(Out::Plain(json!({ "met": v.get("met"), "waitedMs": v.get("waitedMs") })))
+    }
+
+    // ── Acting ──────────────────────────────────────────────────────────────
+
+    /// Did the page see the native pointer events? Navigation counts as yes.
+    async fn confirm_pointer(&self, id: &str, before: &Before) -> bool {
+        self.confirm(id, before, "trustedMouseDown").await
+    }
+
+    async fn confirm(&self, id: &str, before: &Before, field: &str) -> bool {
+        for _ in 0..8 {
+            match self.page(id, "probe", json!({}), Duration::from_millis(1500)).await {
+                Ok(v) => {
+                    if str_of(&v, "doc") != before.doc || v.get("armed") == Some(&Value::Bool(false)) || v.get(field) == Some(&Value::Bool(true)) {
+                        return true;
+                    }
+                }
+                // The document is being replaced: something happened.
+                Err(_) => return true,
+            }
+            if self.shared.host.page_state(id).await.is_ok_and(|p| p.loading) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        false
+    }
+
+    async fn click(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
+        let target_args = target(args, true)?;
+        let count: u8 = if arg_bool(args, "doubleClick") { 2 } else { 1 };
+        let mode = input_mode(args)?;
+        let pt = self.page(id, "point", Value::Object(target_args), PAGE_CALL_TIMEOUT).await?;
+        let rf = str_of(&pt, "ref").to_owned();
+        let fp = pt.get("fingerprint").cloned().unwrap_or(Value::Null);
+        let obscured = pt.get("obscuredBy").filter(|o| !o.is_null()).cloned();
+        let mut out = Map::new();
+        if let Some(cover) = &obscured {
+            if !arg_bool(args, "force") {
+                out.insert("ok".into(), json!(false));
+                out.insert("clicked".into(), json!(false));
+                out.insert("ref".into(), json!(rf));
+                out.insert("target".into(), fp);
+                out.insert("obscuredBy".into(), cover.clone());
+                out.insert("error".into(), json!("another element covers the target at every point tried: dismiss or act on obscuredBy (it has a ref), scroll, or pass force=true to click the target anyway"));
+                return Ok(Out::Page(format!("the result of click in tab {id}"), Value::Object(out)));
+            }
+            out.insert("obscuredBy".into(), cover.clone());
+        }
+        let before = before_of(&pt);
+        self.remember(id, &before);
+        let x = pt.get("x").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
+        let y = pt.get("y").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0);
+        let mut note = None;
+        let mut used = None;
+        if mode != InputMode::Synthetic && obscured.is_none() {
+            match self.shared.host.native_input(id, NativeInput::Click { x, y, count }).await {
+                Ok(rep) => {
+                    if self.confirm_pointer(id, &before).await {
+                        used = Some(rep);
+                    } else if mode == InputMode::Native {
+                        return Err("the native click was sent but the page saw no trusted mousedown".into());
+                    } else {
+                        note = Some("the page saw no native mousedown (a listener may have swallowed it); sent a synthetic click".to_owned());
+                    }
+                }
+                Err(e) if mode == InputMode::Native => return Err(e),
+                Err(e) => note = Some(e),
+            }
+        } else if obscured.is_some() {
+            note = Some("force=true: a synthetic click goes to the target even though something covers it".to_owned());
+        }
+        if used.is_none() {
+            self.page(id, "click", json!({ "ref": rf, "clickCount": count }), PAGE_CALL_TIMEOUT).await?;
+        }
+        let landed = self.settle(id, before, nav::ACTION_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+        out.insert("clicked".into(), json!(true));
+        out.insert("ref".into(), json!(rf));
+        out.insert("target".into(), fp);
+        put_native(&mut out, used, note);
+        put_landed(&mut out, &landed);
+        Ok(Out::Page(format!("the result of click in tab {id}"), Value::Object(out)))
+    }
+
+    /// Poll `checkField` until the field holds what was typed (or time runs out).
+    async fn await_field(&self, id: &str, chars: usize) -> Option<Value> {
+        let budget = Duration::from_millis((800 + 3 * chars as u64).min(15_000));
+        let t0 = Instant::now();
+        let mut last = None;
+        loop {
+            if let Ok(v) = self.page(id, "checkField", json!({}), Duration::from_millis(1500)).await {
+                if v.get("matches") == Some(&Value::Bool(true)) {
+                    return Some(v);
+                }
+                last = Some(v);
+            }
+            if t0.elapsed() >= budget {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one flow: focus, type natively or not, verify, submit, settle
+    async fn type_text(&self, id: &str, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
+        let mut a = target(args, true)?;
+        let text = require(args, "text")?;
+        let chars = text.chars().count();
+        if chars > 100_000 {
+            return Err("text longer than 100000 characters".into());
+        }
+        let submit = arg_bool(args, "submit");
+        let append = arg_bool(args, "append");
+        let mode = input_mode(args)?;
+        // From the user's settings, never from the agent's arguments.
+        let allow_password = settings.groups.password_fields;
+        a.insert("text".into(), json!(text));
+        a.insert("append".into(), json!(append));
+        a.insert("allowPassword".into(), json!(allow_password));
+        let f = self.page(id, "focusField", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+        let r = str_of(&f, "ref").to_owned();
+        let before = before_of(&f);
+        self.remember(id, &before);
+        let multiline = f.get("multiline").and_then(Value::as_bool).unwrap_or(false);
+        let mut out = Map::new();
+        let mut note = None;
+        let mut used: Option<NativeReport> = None;
+        if mode != InputMode::Synthetic {
+            match input::text_strokes(text, multiline) {
+                Err(e) if mode == InputMode::Native => return Err(e),
+                Err(e) => note = Some(e),
+                Ok(mut strokes) => {
+                    if strokes.is_empty() && !append {
+                        // Typing "" replaces the selected content with nothing.
+                        strokes.push(input::backspace());
+                    }
+                    if strokes.is_empty() {
+                        used = Some(NativeReport::default());
+                    } else {
+                        match self.shared.host.native_input(id, NativeInput::Keys(strokes)).await {
+                            Ok(rep) => {
+                                let check = self.await_field(id, chars).await;
+                                let matches = check.as_ref().and_then(|v| v.get("matches")).and_then(Value::as_bool);
+                                let changed = check.as_ref().and_then(|v| v.get("changed")).and_then(Value::as_bool);
+                                match (matches, changed) {
+                                    (Some(true), _) => used = Some(rep),
+                                    (Some(false), Some(true)) => {
+                                        used = Some(rep);
+                                        out.insert("valueMatches".into(), json!(false));
+                                        note = Some("the field holds something other than the text typed (an input mask, maxlength, or the page rewrote it)".into());
+                                    }
+                                    _ if mode == InputMode::Native => return Err("native typing did not reach the field".into()),
+                                    _ => note = Some("native typing did not reach the field; typed synthetically".into()),
+                                }
+                            }
+                            Err(e) if mode == InputMode::Native => return Err(e),
+                            Err(e) => note = Some(e),
+                        }
+                    }
+                }
+            }
+        }
+        let mut submitted = Value::Null;
+        if used.is_none() {
+            let v = self
+                .page(id, "type", json!({ "ref": r, "text": text, "append": append, "submit": submit, "allowPassword": allow_password }), PAGE_CALL_TIMEOUT)
+                .await?;
+            submitted = v.get("submitted").cloned().unwrap_or(Value::Null);
+        } else if submit {
+            if self.shared.host.native_input(id, NativeInput::Keys(vec![input::enter()])).await.is_ok() {
+                submitted = json!("enter");
+            } else {
+                let v = self.page(id, "pressKey", json!({ "key": "Enter", "ref": r }), PAGE_CALL_TIMEOUT).await?;
+                submitted = v.get("effect").cloned().unwrap_or(json!("enter"));
+            }
+        }
+        out.insert("typed".into(), json!(chars));
+        out.insert("ref".into(), json!(r));
+        out.insert("target".into(), f.get("fingerprint").cloned().unwrap_or(Value::Null));
+        put_native(&mut out, used, note);
+        if submit {
+            out.insert("submitted".into(), submitted);
+            let landed = self.settle(id, before, nav::ACTION_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+            put_landed(&mut out, &landed);
+        }
+        Ok(Out::Page(format!("the result of type in tab {id}"), Value::Object(out)))
+    }
+
+    async fn press_key(&self, id: &str, args: &Map<String, Value>) -> ToolOut {
+        let key = require(args, "key")?;
+        let combo = input::parse_combo(key)?;
+        let mode = input_mode(args)?;
+        let a = target(args, false)?;
+        let f = self.page(id, "focusTarget", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+        let r = f.get("ref").and_then(Value::as_str).map(str::to_owned);
+        let before = before_of(&f);
+        self.remember(id, &before);
+        let mut note = None;
+        let mut used = None;
+        if combo.stroke.modifiers.command {
+            if mode == InputMode::Native {
+                return Err("Cmd combinations are never sent as native input".into());
+            }
+            note = Some("Cmd combinations are sent as synthetic events, so they cannot paste the user's clipboard or reach Astral's own shortcuts".to_owned());
+        } else if mode != InputMode::Synthetic {
+            match self.shared.host.native_input(id, NativeInput::Keys(vec![combo.stroke.clone()])).await {
+                Ok(rep) => {
+                    if self.confirm(id, &before, "trustedKeyDown").await {
+                        used = Some(rep);
+                    } else if mode == InputMode::Native {
+                        return Err("the native key was sent but the page saw no trusted keydown".into());
+                    } else {
+                        note = Some("the page saw no native keydown; sent a synthetic one".to_owned());
+                    }
+                }
+                Err(e) if mode == InputMode::Native => return Err(e),
+                Err(e) => note = Some(e),
+            }
+        }
+        let mut out = Map::new();
+        out.insert("pressed".into(), json!(key));
+        if used.is_none() {
+            let v = self.page(id, "pressKey", json!({ "key": key, "ref": r }), PAGE_CALL_TIMEOUT).await?;
+            if let Some(e) = v.get("effect").filter(|e| !e.is_null()) {
+                out.insert("effect".into(), e.clone());
+            }
+        }
+        if let Some(r) = &r {
+            out.insert("ref".into(), json!(r));
+            out.insert("target".into(), f.get("fingerprint").cloned().unwrap_or(Value::Null));
+        }
+        put_native(&mut out, used, note);
+        if combo.may_navigate() {
+            let landed = self.settle(id, before, nav::ACTION_SETTLE_MS, nav::SETTLE_TIMEOUT_MS, nav::SETTLE_QUIET_MS).await;
+            put_landed(&mut out, &landed);
+        }
+        Ok(Out::Page(format!("the result of press_key in tab {id}"), Value::Object(out)))
+    }
+
+    // ── Checking ────────────────────────────────────────────────────────────
+
+    async fn verify_url(&self, id: &str, tab: Option<&TabInfo>, args: &Map<String, Value>) -> ToolOut {
+        let pattern = require(args, "pattern")?;
+        if pattern.is_empty() || pattern.chars().count() > 2000 {
+            return Err("pattern must be 1 to 2000 characters".into());
+        }
+        let timeout = Duration::from_millis(verify_timeout(args));
+        let t0 = Instant::now();
+        loop {
+            let url = if let Ok(p) = self.shared.host.page_state(id).await {
+                p.url
+            } else {
+                let tabs = self.shared.host.list_tabs().await;
+                tabs.iter().find(|t| t.id == id).map(|t| t.url.clone()).or_else(|| tab.map(|t| t.url.clone())).unwrap_or_default()
+            };
+            let pass = url_matches(&url, pattern);
+            if pass || t0.elapsed() >= timeout {
+                let how = if pattern.contains('*') { "matches the pattern" } else { "contains the text" };
+                let evidence = format!("the tab is at {url}{}", if pass { format!(", which {how}") } else { String::new() });
+                return Ok(Out::Page(format!("a check of tab {id}"), json!({ "pass": pass, "evidence": capped(&evidence) })));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn batch(&self, id: &str, tab: Option<&TabInfo>, tabs: &[TabInfo], settings: &Settings, args: &Map<String, Value>) -> ToolOut {
+        let steps = args.get("steps").and_then(Value::as_array).ok_or("`steps` must be an array of {tool, args}")?;
+        if steps.is_empty() || steps.len() > MAX_BATCH_STEPS {
+            return Err(format!("a batch has 1 to {MAX_BATCH_STEPS} steps"));
+        }
+        let facts = tab.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        let mut results = Vec::with_capacity(steps.len());
+        let mut stopped_at = None;
+        for (i, step) in steps.iter().enumerate() {
+            let tool = step.get("tool").and_then(Value::as_str).unwrap_or_default();
+            let mut step_args = step.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
+            // Every step runs on the batch's tab, whatever it says.
+            step_args.insert("tabId".into(), json!(id));
+            let outcome = if BATCH_TOOLS.contains(&tool) {
+                match policy::authorize(settings, tool, Some(id), facts) {
+                    Ok(spec) => self.run(spec, id, tab, tabs, settings, &step_args).await.map(Out::into_step),
+                    Err(e) => Err(e.to_string()),
+                }
+            } else {
+                Err(format!("{:?} cannot run in a batch: use one of {}", tool.chars().take(40).collect::<String>(), BATCH_TOOLS.join(", ")))
+            };
+            self.record(&format!("batch:{}", tool.chars().take(40).collect::<String>()), Some(id.to_owned()), outcome.as_ref().err().map(String::as_str));
+            match outcome {
+                Ok(v) => {
+                    let failed = step_failed(&v);
+                    results.push(json!({ "step": i, "tool": tool, "ok": !failed, "result": v }));
+                    if failed {
+                        stopped_at = Some(i);
+                        break;
+                    }
+                }
+                Err(e) => {
+                    results.push(json!({ "step": i, "tool": tool, "ok": false, "error": e }));
+                    stopped_at = Some(i);
+                    break;
+                }
+            }
+        }
+        let completed = results.len() - usize::from(stopped_at.is_some());
+        Ok(Out::Page(
+            format!("the results of a batch of {} steps in tab {id}", steps.len()),
+            json!({ "ok": stopped_at.is_none(), "completed": completed, "steps": steps.len(), "stoppedAt": stopped_at, "results": results }),
+        ))
+    }
+}
+
+fn verify_timeout(args: &Map<String, Value>) -> u64 {
+    arg_u64(args, "timeoutMs").unwrap_or(0).min(30_000)
+}
+
+fn snapshot_meta(v: &Value, compact: bool, interactive: bool) -> String {
+    let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let mut s = format!(
+        "refs: {} shown ({} new) · truncated: {} · cross-origin iframes (opaque): {} · mode: {}",
+        n("refs"),
+        n("newRefs"),
+        v.get("truncated").and_then(Value::as_bool).unwrap_or(false),
+        n("opaqueIframes"),
+        match (interactive, compact) {
+            (true, _) => "interactive",
+            (false, true) => "compact",
+            (false, false) => "full",
+        }
+    );
+    if v.get("truncated").and_then(Value::as_bool) == Some(true) {
+        if let Some(c) = v.get("cutInside").and_then(Value::as_str) {
+            let _ = write!(s, " · cut inside {}", untrusted_ref(c));
+        }
+    }
+    s
+}
+
+/// A ref as printed outside the untrusted block: only `e` + digits survive.
+fn untrusted_ref(r: &str) -> String {
+    valid_ref(r).map(str::to_owned).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_patterns() {
+        assert!(url_matches("https://news.ycombinator.com/item?id=1", "item?id="));
+        assert!(!url_matches("https://a/", "b"));
+        assert!(url_matches("https://a.example/x/y?q=1", "https://*.example/*"));
+        assert!(url_matches("https://a.example/x/y", "*/x/*"));
+        assert!(!url_matches("https://a.example/x", "https://*.org/*"));
+        assert!(url_matches("https://a/b", "*"));
+        assert!(url_matches("https://a/b", "https://a/b*"));
+        assert!(!url_matches("https://a/", "https://a/*b"));
+    }
+
+    #[test]
+    fn locators_are_validated() {
+        assert_eq!(sanitize_locator(&json!({"role": "Button", "name": "Save"})).unwrap(), json!({"role": "button", "name": "Save"}));
+        assert!(sanitize_locator(&json!({"nth": 1})).is_err(), "needs role, name or text");
+        assert!(sanitize_locator(&json!({"role": "button\"]"})).is_err());
+        assert!(sanitize_locator(&json!({"role": "button", "css": "#x"})).is_err());
+        assert!(sanitize_locator(&json!({"text": "x".repeat(501)})).is_err());
+        assert!(sanitize_locator(&json!("button")).is_err());
+        let full = sanitize_locator(&json!({"role": "link", "name": "More", "nth": 2, "exact": true})).unwrap();
+        assert_eq!(full["nth"], 2);
+    }
+
+    #[test]
+    fn targets_take_a_ref_or_a_locator() {
+        let m = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(target(&m(json!({"ref": "e12"})), true).unwrap()["ref"], "e12");
+        assert!(target(&m(json!({"ref": "12"})), true).is_err());
+        assert!(target(&m(json!({"ref": "e1x"})), true).is_err());
+        assert!(target(&m(json!({"locator": {"role": "button", "name": "Go"}})), true).unwrap().contains_key("locator"));
+        assert!(target(&m(json!({})), true).is_err());
+        assert!(target(&m(json!({})), false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn input_modes() {
+        let m = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(input_mode(&m(json!({}))).unwrap(), InputMode::Auto);
+        assert_eq!(input_mode(&m(json!({"input": "synthetic"}))).unwrap(), InputMode::Synthetic);
+        assert_eq!(input_mode(&m(json!({"input": "native"}))).unwrap(), InputMode::Native);
+        assert!(input_mode(&m(json!({"input": "telepathy"}))).is_err());
+    }
+
+    #[test]
+    fn batch_failure_rule() {
+        assert!(step_failed(&json!({"pass": false, "evidence": "x"})));
+        assert!(step_failed(&json!({"met": false})));
+        assert!(step_failed(&json!({"ok": false, "clicked": false})));
+        assert!(!step_failed(&json!({"pass": true})));
+        assert!(!step_failed(&json!({"clicked": true, "navigated": false})));
+        assert!(!step_failed(&json!({"text": "- button"})));
+    }
+
+    #[test]
+    fn landed_fields() {
+        let mut m = Map::new();
+        put_landed(&mut m, &Landed { navigated: false, url: "https://a/".into(), new_document: false, settled: true, waited_ms: 400 });
+        assert_eq!(Value::Object(m.clone()), json!({"navigated": false}));
+        m.clear();
+        put_landed(&mut m, &Landed { navigated: true, url: "https://b/".into(), new_document: true, settled: true, waited_ms: 900 });
+        assert_eq!(m["url"], "https://b/");
+        assert!(m["note"].as_str().unwrap().contains("stale"));
+    }
+
+    #[test]
+    fn batch_tools_exist_and_exclude_the_dangerous_ones() {
+        for t in BATCH_TOOLS {
+            assert!(policy::spec(t).is_some(), "{t}");
+        }
+        for t in ["batch", "evaluate", "open_tab", "screenshot", "network_requests", "console_messages", "list_tabs"] {
+            assert!(!BATCH_TOOLS.contains(&t), "{t}");
+        }
+    }
+}

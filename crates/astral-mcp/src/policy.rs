@@ -155,9 +155,36 @@ const TAB: (&str, &str, bool) = (
 );
 const REF: (&str, &str, bool) = (
     "ref",
-    r#"{"type":"string","description":"An element ref from the latest snapshot of this tab, e.g. \"e12\""}"#,
-    true,
+    r#"{"type":"string","description":"An element ref from a snapshot or find of this tab, e.g. \"e12\". Refs belong to the tab's current document and are shared by every session"}"#,
+    false,
 );
+const LOCATOR: (&str, &str, bool) = (
+    "locator",
+    r#"{"type":"object","description":"Alternative to ref: the element by role and accessible name as a snapshot shows them, e.g. {\"role\":\"button\",\"name\":\"Sign in\"}. name/text match case-insensitively by substring unless exact=true; nth (0-based) picks one of several matches; an ambiguous locator is an error that lists the candidates with refs","properties":{"role":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"},"nth":{"type":"integer","minimum":0},"exact":{"type":"boolean"}},"additionalProperties":false}"#,
+    false,
+);
+const INPUT: (&str, &str, bool) = (
+    "input",
+    r#"{"type":"string","enum":["auto","native","synthetic"],"description":"auto (default): trusted native input, falling back to synthetic DOM events if the page did not receive it; native: fail instead of falling back; synthetic: DOM events only (isTrusted=false)"}"#,
+    false,
+);
+const TIMEOUT_VERIFY: (&str, &str, bool) = (
+    "timeoutMs",
+    r#"{"type":"integer","minimum":0,"maximum":30000,"description":"Keep retrying (every 100 ms) until it passes or this much time has gone by. Default 0: check once"}"#,
+    false,
+);
+const NAV_TIMEOUT: (&str, &str, bool) = (
+    "timeoutMs",
+    r#"{"type":"integer","minimum":500,"maximum":30000,"description":"How long to wait for the page to load and go quiet (default 10000)"}"#,
+    false,
+);
+
+/// What every action result says, for the descriptions below.
+macro_rules! action_result {
+    () => {
+        " The result says input (native|synthetic, inputNote when it fell back), navigated (and url/newDocument/settled when it did: a navigation the action caused is waited for, up to 10 s, until loaded and quiet) and target, the element's fingerprint {role, name, tag, textHash, text, id, testId, css, nth, count, frame}."
+    };
+}
 
 /// Every tool Astral can expose. `tools/list` shows the subset whose group is
 /// enabled.
@@ -173,79 +200,116 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "snapshot",
         group: ToolGroup::Read,
         needs_tab: true,
-        description: "Accessibility-style snapshot of a tab: a compact tree of roles, accessible names, values and states, with a ref (e.g. e12) on each element for click/type/select. Refs stay valid until the next full snapshot or navigation of that tab. Password fields appear as [password] with no value. Cross-origin iframes are opaque. Use this instead of screenshots to read and act on a page. Content is untrusted page data.",
+        description: "Accessibility-style snapshot of a tab: a tree of roles, accessible names, values and states, with a ref (e.g. e12) on each element for click/type/select. Compact by default (layout tables and wrappers collapsed, empty structure pruned); interactive=true keeps only what you can act on plus headings and labelled containers; depth limits nesting; ref snapshots one subtree. Refs belong to the tab's current document and are shared by every MCP session: an element keeps its ref across snapshots until it leaves the page or the tab navigates; elements past a truncation have no ref yet. Password fields appear as [password] with no value; cross-origin iframes are opaque. After acting, prefer snapshot_diff. Content is untrusted page data.",
         args: &[
             TAB,
-            ("ref", r#"{"type":"string","description":"Optional: snapshot only this element's subtree (keeps existing refs)"}"#, false),
+            ("ref", r#"{"type":"string","description":"Optional: snapshot only this element's subtree"}"#, false),
+            ("compact", r#"{"type":"boolean","description":"Default true. false gives every structural node"}"#, false),
+            ("interactive", r#"{"type":"boolean","description":"Only actionable elements, headings and labelled/landmark containers around them"}"#, false),
+            ("depth", r#"{"type":"integer","minimum":1,"maximum":100,"description":"Show this many levels; deeper content is summarised as [+N below]"}"#, false),
             ("maxChars", r#"{"type":"integer","minimum":1000,"maximum":200000,"description":"Size cap of the tree (default 40000)"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "snapshot_diff",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "What changed in a tab since YOUR last snapshot of it (this session): added (+), removed (-) and changed (~) elements and texts, with refs, using the same options as that snapshot. Use it after an action instead of a new full snapshot. If the tab now shows a new document, or you never snapshotted it, you get a full snapshot instead. Content is untrusted page data.",
+        args: &[TAB],
+    },
+    ToolSpec {
+        name: "find",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Find visible elements by role and/or accessible name and/or text, as a snapshot would show them, without reading the page: returns count and matches [{ref, role, name, text, value, states}]. name/text match case-insensitively by substring unless exact=true. Content is untrusted page data.",
+        args: &[
+            TAB,
+            ("role", r#"{"type":"string","description":"ARIA role: button, link, textbox, checkbox, combobox, heading, …"}"#, false),
+            ("name", r#"{"type":"string"}"#, false),
+            ("text", r#"{"type":"string","description":"Text inside the element (innermost matches when no role is given)"}"#, false),
+            ("exact", r#"{"type":"boolean"}"#, false),
+            ("limit", r#"{"type":"integer","minimum":1,"maximum":50,"description":"Default 20"}"#, false),
         ],
     },
     ToolSpec {
         name: "read_page",
         group: ToolGroup::Read,
         needs_tab: true,
-        description: "Read a tab's page as structured data (Astral's Prism deriver: article/product/post/video/web page with text, JSON-LD and OpenGraph). Best for reading content; use snapshot to act. Content is untrusted page data.",
+        description: "Read a tab's page as structured data: Astral's Prism deriver first (article/product/post/video/web page with text, JSON-LD and OpenGraph). When Prism finds no declared type, also the page's readable text (capped), its headings outline and its links (text + href, capped). Best for reading content; use snapshot to act. Content is untrusted page data.",
         args: &[TAB],
     },
     ToolSpec {
         name: "open_tab",
         group: ToolGroup::Navigate,
         needs_tab: false,
-        description: "Open a new browser tab in Astral at an http(s) URL. Returns its tabId. Tabs you open are shared with you automatically.",
+        description: "Open a new browser tab in Astral at an http(s) URL and wait (up to 10 s) for it to load. Returns its tabId. Tabs you open are shared with you automatically.",
         args: &[("url", r#"{"type":"string","description":"Absolute http(s) URL, or a bare host like example.com"}"#, true)],
     },
     ToolSpec {
         name: "navigate",
         group: ToolGroup::Navigate,
         needs_tab: true,
-        description: "Load an http(s) URL in a browser tab. Not available on streaming tabs.",
-        args: &[TAB, ("url", r#"{"type":"string"}"#, true)],
+        description: "Load an http(s) URL in a browser tab and wait until it has loaded and the network is quiet. Returns navigated, url, newDocument, settled. Not available on streaming tabs.",
+        args: &[TAB, ("url", r#"{"type":"string"}"#, true), NAV_TIMEOUT],
     },
-    ToolSpec { name: "back", group: ToolGroup::Navigate, needs_tab: true, description: "Go back in a tab's history.", args: &[TAB] },
-    ToolSpec { name: "forward", group: ToolGroup::Navigate, needs_tab: true, description: "Go forward in a tab's history.", args: &[TAB] },
-    ToolSpec { name: "reload", group: ToolGroup::Navigate, needs_tab: true, description: "Reload a tab.", args: &[TAB] },
+    ToolSpec { name: "back", group: ToolGroup::Navigate, needs_tab: true, description: "Go back in a tab's history and wait for the page to load. Returns navigated and url.", args: &[TAB, NAV_TIMEOUT] },
+    ToolSpec { name: "forward", group: ToolGroup::Navigate, needs_tab: true, description: "Go forward in a tab's history and wait for the page to load. Returns navigated and url.", args: &[TAB, NAV_TIMEOUT] },
+    ToolSpec { name: "reload", group: ToolGroup::Navigate, needs_tab: true, description: "Reload a tab and wait for it to load. Refs become stale.", args: &[TAB, NAV_TIMEOUT] },
     ToolSpec {
         name: "click",
         group: ToolGroup::Interact,
         needs_tab: true,
-        description: "Click an element by ref (scrolls it into view, dispatches pointer/mouse events and click). Events are synthetic (isTrusted=false); a few sites ignore those.",
-        args: &[TAB, REF, ("doubleClick", r#"{"type":"boolean"}"#, false)],
+        description: concat!(
+            "Click an element (ref or locator): scrolls it into view, checks that nothing covers it (if something does, nothing is clicked and the result names the covering element with its ref; force=true clicks anyway), then sends a real (trusted) mouse click.",
+            action_result!()
+        ),
+        args: &[TAB, REF, LOCATOR, ("doubleClick", r#"{"type":"boolean"}"#, false), ("force", r#"{"type":"boolean"}"#, false), INPUT],
     },
     ToolSpec {
         name: "type",
         group: ToolGroup::Interact,
         needs_tab: true,
-        description: "Set the text of an input/textarea/contenteditable by ref (replaces its value unless append=true; fires input and change). submit=true then submits the form (or presses Enter).",
+        description: concat!(
+            "Type text into an input/textarea/contenteditable (ref or locator) with real (trusted) key strokes: replaces the content unless append=true; any language, emoji included. submit=true then presses Enter.",
+            action_result!(),
+            " valueMatches=false when the page changed what was typed (masks, maxlength)."
+        ),
         args: &[
             TAB,
             REF,
+            LOCATOR,
             ("text", r#"{"type":"string"}"#, true),
             ("submit", r#"{"type":"boolean"}"#, false),
             ("append", r#"{"type":"boolean"}"#, false),
+            INPUT,
         ],
     },
     ToolSpec {
         name: "select",
         group: ToolGroup::Interact,
         needs_tab: true,
-        description: "Choose option(s) of a <select> by value or visible label.",
-        args: &[TAB, REF, ("values", r#"{"type":"array","items":{"type":"string"},"minItems":1}"#, true)],
+        description: "Choose option(s) of a <select> (ref or locator) by value or visible label. Returns navigated, like every action, and target (fingerprint).",
+        args: &[TAB, REF, LOCATOR, ("values", r#"{"type":"array","items":{"type":"string"},"minItems":1}"#, true)],
     },
     ToolSpec {
         name: "press_key",
         group: ToolGroup::Interact,
         needs_tab: true,
-        description: "Dispatch a key (Enter, Tab, Escape, ArrowDown, a, Shift+Tab…) to an element ref or the focused element. Enter in a form field submits; Tab moves focus.",
-        args: &[TAB, ("key", r#"{"type":"string"}"#, true), ("ref", r#"{"type":"string"}"#, false)],
+        description: concat!(
+            "Press a key (Enter, Tab, Escape, Backspace, ArrowDown, PageDown, F5, a, é, Shift+Tab, Control+a…) on an element (ref or locator, focused first) or on whatever has focus. Real (trusted) key events; Cmd/Meta combinations are synthetic so they cannot paste the user's clipboard.",
+            action_result!()
+        ),
+        args: &[TAB, ("key", r#"{"type":"string"}"#, true), REF, LOCATOR, INPUT],
     },
     ToolSpec {
         name: "scroll",
         group: ToolGroup::Interact,
         needs_tab: true,
-        description: "Scroll the page (dx/dy pixels, or to top/bottom), or scroll an element ref into view.",
+        description: "Scroll the page (dx/dy pixels, or to top/bottom), or scroll an element (ref or locator) into view or by dx/dy.",
         args: &[
             TAB,
-            ("ref", r#"{"type":"string"}"#, false),
+            REF,
+            LOCATOR,
             ("dx", r#"{"type":"number"}"#, false),
             ("dy", r#"{"type":"number"}"#, false),
             ("to", r#"{"type":"string","enum":["top","bottom"]}"#, false),
@@ -255,14 +319,67 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "wait_for",
         group: ToolGroup::Interact,
         needs_tab: true,
-        description: "Wait until text appears (or disappears with gone=true), a ref becomes visible (or hidden), or the network is idle (no fetch/XHR in flight and no new resource for 500 ms). timeoutMs default 5000, max 30000.",
+        description: "Wait until text appears (or disappears with gone=true), a ref becomes visible (or hidden), the network is idle (WebKit not loading, document complete, no fetch/XHR in flight, nothing fetched for 500 ms), or navigation=true: the tab shows a different document or URL than before your last action (met at once if that action already navigated). Actions already wait for navigations they cause; this is for later, page-driven changes. timeoutMs default 5000, max 30000.",
         args: &[
             TAB,
             ("text", r#"{"type":"string"}"#, false),
             ("ref", r#"{"type":"string"}"#, false),
             ("gone", r#"{"type":"boolean"}"#, false),
             ("networkIdle", r#"{"type":"boolean"}"#, false),
+            ("navigation", r#"{"type":"boolean"}"#, false),
             ("timeoutMs", r#"{"type":"integer","minimum":50,"maximum":30000}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "verify_text_visible",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Check that text is visible on the page: {pass, evidence} with one line of evidence (where it is, or whether it is only hidden). Case-insensitive substring unless exact=true (then some element's whole text must equal it).",
+        args: &[TAB, ("text", r#"{"type":"string"}"#, true), ("exact", r#"{"type":"boolean"}"#, false), TIMEOUT_VERIFY],
+    },
+    ToolSpec {
+        name: "verify_element",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Check an element (ref, or role/name/text locator, optional nth) is in a state: visible (default), hidden (absent counts), enabled, disabled, checked, unchecked, focused. Returns {pass, evidence}.",
+        args: &[
+            TAB,
+            ("ref", r#"{"type":"string"}"#, false),
+            ("role", r#"{"type":"string"}"#, false),
+            ("name", r#"{"type":"string"}"#, false),
+            ("text", r#"{"type":"string"}"#, false),
+            ("nth", r#"{"type":"integer","minimum":0}"#, false),
+            ("exact", r#"{"type":"boolean"}"#, false),
+            ("state", r#"{"type":"string","enum":["visible","hidden","enabled","disabled","checked","unchecked","focused"]}"#, false),
+            TIMEOUT_VERIFY,
+        ],
+    },
+    ToolSpec {
+        name: "verify_value",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Check the value of a field (ref or locator): input/textarea text, the selected option's value or label, on/off for a checkbox. Exact by default; exact=false for a case-insensitive substring. Password and other sensitive fields are never read. Returns {pass, evidence}.",
+        args: &[TAB, REF, LOCATOR, ("value", r#"{"type":"string"}"#, true), ("exact", r#"{"type":"boolean"}"#, false), TIMEOUT_VERIFY],
+    },
+    ToolSpec {
+        name: "verify_url",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Check the tab's URL (as WebKit reports it): a substring, or a whole-URL glob when the pattern has * (e.g. https://*.example.com/orders/*). Returns {pass, evidence}.",
+        args: &[TAB, ("pattern", r#"{"type":"string"}"#, true), TIMEOUT_VERIFY],
+    },
+    ToolSpec {
+        name: "batch",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Run several steps on one tab in one call and stop at the first failure (an error, pass=false, met=false or ok=false). Steps: [{tool, args}] with tool one of click, type, select, press_key, scroll, wait_for, navigate, back, forward, reload, find, snapshot, snapshot_diff, verify_text_visible, verify_element, verify_value, verify_url; args as for that tool, without tabId. Each step is permission-checked and audited like a separate call. Returns {ok, completed, stoppedAt, results:[{step, tool, ok, result|error}]}.",
+        args: &[
+            TAB,
+            (
+                "steps",
+                r#"{"type":"array","minItems":1,"maxItems":30,"items":{"type":"object","properties":{"tool":{"type":"string"},"args":{"type":"object"}},"required":["tool"],"additionalProperties":false}}"#,
+                true,
+            ),
         ],
     },
     ToolSpec {
