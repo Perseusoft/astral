@@ -109,6 +109,13 @@ async fn scenario(app: tauri::AppHandle) {
     if std::env::var_os("PROFILES_E2E_PROBE").is_some() {
         let ids = app.fetch_data_store_identifiers().await.unwrap_or_default();
         println!("INFO stores at start: {}", ids.len());
+        // A deleted project's cookies must not come back at the next launch
+        // (they used to: `removeDataStoreForIdentifier:` left them in the
+        // network process, which flushed them back to disk).
+        if ids.contains(&browser_profile::profile_uuid("proj-b")) {
+            let c = browser_profile::project_store_contents(&app, "proj-b").await;
+            check("next launch: deleted project B has no cookies", c.as_ref().is_ok_and(|c| c.cookies.is_empty()), &format!("{c:?}"));
+        }
         for id in ids {
             let r = app.remove_data_store(id).await;
             check(&format!("next launch: remove store {}", browser_profile::format_uuid(&id)), r.is_ok(), &format!("{r:?}"));
@@ -163,6 +170,13 @@ async fn scenario(app: tauri::AppHandle) {
     let cleared = browser_site_data::clear_webview(&a2, "127.0.0.1".into(), vec![browser_site_data::SiteDataKind::Cookies]).await;
     check("clear cookies on project A matched the 127.0.0.1 record", cleared.as_ref().is_ok_and(|c| c.iter().any(|n| n == "127.0.0.1")), &format!("{cleared:?}"));
     check("…removed A's cookie but kept its localStorage", read(&a2, "a").await == "-|1", &read(&a2, "a").await);
+    // The store is held by a live tab: check the network process's cookie
+    // storage itself, and a second tab on the same jar, not just this page.
+    let c = browser_profile::project_store_contents(&app, "proj-a").await;
+    check("…A's cookie store (held by a live tab) is empty", c.as_ref().is_ok_and(|c| c.cookies.is_empty()), &format!("{c:?}"));
+    let a4 = open(&app, "panel-a4", &url, profile(json!({"kind": "project", "id": "proj-a"}))).await.expect("project a, fresh tab");
+    check("…a fresh tab on A sees no cookie either", read(&a4, "a").await == "-|1", &read(&a4, "a").await);
+    close(&app, "panel-a4").await;
     check("…and did not touch the default jar", read(&d, "d").await == "1|1", &read(&d, "d").await);
     let cleared = browser_site_data::clear_webview(&a2, "127.0.0.1".into(), vec![browser_site_data::SiteDataKind::All]).await;
     check("clear all on project A", cleared.is_ok(), &format!("{cleared:?}"));
@@ -186,16 +200,20 @@ async fn scenario(app: tauri::AppHandle) {
     // delete wipes it now and removes it at the next launch (PROFILES_E2E_PROBE
     // run below proves the removal half).
     let del = browser_profile::delete_profile(&app, "proj-b").await;
+    println!("INFO first delete: {del:?}");
     check(
-        "delete project B: wiped now, removal deferred to next launch",
-        del.as_ref().is_ok_and(|d| d.removed_store || (d.wiped && d.removal_pending_restart)),
+        "delete project B: wiped (verified) and removed or removal deferred",
+        del.as_ref().is_ok_and(|d| d.wiped && d.warning.is_none() && (d.removed_store || d.removal_pending_restart)),
         &format!("{del:?}"),
     );
     let b2 = open(&app, "panel-b2", &url, profile(json!({"kind": "project", "id": "proj-b"}))).await.expect("project b reopen");
     write(&b2, "b", "1").await;
     close(&app, "panel-b2").await;
     let del = browser_profile::delete_profile(&app, "proj-b").await;
-    check("delete project B again", del.is_ok(), &format!("{del:?}"));
+    println!("INFO second delete: {del:?}");
+    check("delete project B again: wiped (verified)", del.as_ref().is_ok_and(|d| d.wiped && d.warning.is_none()), &format!("{del:?}"));
+    let c = browser_profile::project_store_contents(&app, "proj-b").await;
+    check("…B's cookie store is empty after the delete", c.as_ref().is_ok_and(|c| c.cookies.is_empty()), &format!("{c:?}"));
     let b3 = open(&app, "panel-b3", &url, profile(json!({"kind": "project", "id": "proj-b"}))).await.expect("project b reopen 2");
     check("…a deleted project's jar is empty when reopened", read(&b3, "b").await == "-|-", &read(&b3, "b").await);
     close(&app, "panel-b3").await;

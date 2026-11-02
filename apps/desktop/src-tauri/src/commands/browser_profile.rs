@@ -16,7 +16,11 @@
 //!   inUse: boolean; openTabs: string[]; sizeBytes?: number;
 //! }
 //! await invoke<BrowserProfileInfo[]>('browser_profiles_list');
-//! await invoke<{ id: string; removedStore: boolean }>('browser_profile_delete', { id });
+//! await invoke<{
+//!   id: string; removedStore: boolean; removalPendingRestart: boolean;
+//!   wiped: boolean;     // data proven gone now (macOS: read back through WebKit)
+//!   warning?: string;   // set when it could not be proven; show it to the user
+//! }>('browser_profile_delete', { id });
 //! ```
 //!
 //! ## Semantics per platform
@@ -517,22 +521,37 @@ pub struct BrowserProfileDeleted {
     pub id: String,
     /// The data store existed and is gone from disk now.
     pub removed_store: bool,
-    /// The platform would not drop the store while Astral runs (macOS keeps
-    /// the store of a webview this session used). Its contents were wiped now
-    /// where the platform allows it (`wiped`), and the store itself is removed
-    /// at the next launch.
+    /// The delete is finished at the next launch: the platform would not
+    /// drop the store while Astral runs (macOS keeps the store of a webview
+    /// this session used), or its data could not be proven gone (`warning`).
+    /// Its contents were wiped now where the platform allows it (`wiped`).
     pub removal_pending_restart: bool,
-    /// Every cookie, storage and cache entry in the store was deleted now.
+    /// Every cookie, storage and cache entry in the store was deleted now —
+    /// on macOS verified by reading the store back through WebKit (its
+    /// cookie store and its data records) after the wipe. Never `true` on a
+    /// guess.
     pub wiped: bool,
+    /// Set when the profile's data could not be proven gone now (`wiped` is
+    /// `false` with a store present): what is left, or what failed. The UI
+    /// should show it rather than report a clean delete. The delete is
+    /// retried at the next launch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
+/// The outcome of emptying a store now: `Err` names what is left or failed.
+type Wipe = Result<(), String>;
+
 /// What happened to a store on delete.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Removal {
     NoStore,
-    Removed,
+    /// The platform dropped the store; `wiped` says whether its data is
+    /// proven gone (macOS: `removeDataStoreForIdentifier:` alone does not
+    /// drop the network process's cookies, see `remove_store`).
+    Removed { wiped: Wipe },
     /// Refused while running; `wiped` says whether its data was cleared now.
-    Deferred { wiped: bool },
+    Deferred { wiped: Wipe },
 }
 
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
@@ -603,14 +622,37 @@ pub async fn delete_profile(app: &tauri::AppHandle, id: &str) -> Result<BrowserP
     }
     let removal = remove_store(app, &id).await?;
     let path = index_path();
-    let out = match removal {
-        Removal::NoStore | Removal::Removed => {
+    let out = match &removal {
+        Removal::NoStore => {
             remove_from_index(path.as_ref(), &id)?;
-            BrowserProfileDeleted { removed_store: removal == Removal::Removed, removal_pending_restart: false, wiped: removal == Removal::Removed, id }
+            BrowserProfileDeleted { id, removed_store: false, removal_pending_restart: false, wiped: false, warning: None }
+        }
+        Removal::Removed { wiped: Ok(()) } => {
+            remove_from_index(path.as_ref(), &id)?;
+            BrowserProfileDeleted { id, removed_store: true, removal_pending_restart: false, wiped: true, warning: None }
+        }
+        // Gone from disk, but data may still be live in the platform's
+        // processes: keep the entry so the next launch wipes and removes it
+        // again.
+        Removal::Removed { wiped: Err(e) } => {
+            mark_pending_removal(path.as_ref(), &id)?;
+            BrowserProfileDeleted {
+                id,
+                removed_store: true,
+                removal_pending_restart: true,
+                wiped: false,
+                warning: Some(format!("the profile's data could not be proven deleted until Astral restarts: {e}")),
+            }
         }
         Removal::Deferred { wiped } => {
             mark_pending_removal(path.as_ref(), &id)?;
-            BrowserProfileDeleted { removed_store: false, removal_pending_restart: true, wiped, id }
+            BrowserProfileDeleted {
+                id,
+                removed_store: false,
+                removal_pending_restart: true,
+                wiped: wiped.is_ok(),
+                warning: wiped.as_ref().err().map(|e| format!("the profile's data could not be proven deleted until Astral restarts: {e}")),
+            }
         }
     };
     tracing::info!(profile = %out.id, ?removal, "browser profiles: deleted");
@@ -629,11 +671,11 @@ pub fn init(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         for id in pending {
             match remove_store(&app, &id).await {
-                Ok(Removal::NoStore | Removal::Removed) => {
+                Ok(Removal::NoStore | Removal::Removed { wiped: Ok(()) }) => {
                     let _ = remove_from_index(index_path().as_ref(), &id);
                     tracing::info!(profile = %id, "browser profiles: finished a deferred delete");
                 }
-                Ok(Removal::Deferred { .. }) | Err(_) => {
+                Ok(Removal::Removed { wiped: Err(_) } | Removal::Deferred { .. }) | Err(_) => {
                     tracing::warn!(profile = %id, "browser profiles: deferred delete still refused; will retry next launch");
                 }
             }
@@ -651,53 +693,229 @@ async fn remove_store(app: &tauri::AppHandle, id: &str) -> Result<Removal, Strin
     if !known.contains(&uuid) {
         return Ok(Removal::NoStore);
     }
-    // Measured on macOS 27 (`examples/profiles_e2e.rs`): a store any webview
-    // used this session cannot be removed until the app quits — a closed
-    // panel's WKWebView keeps it alive — while the same call at the next launch
-    // succeeds. So when WebKit refuses, empty the store now and finish at the
-    // next launch.
+    // Wipe FIRST, whatever happens to the store afterwards. Measured on macOS
+    // 27 (`examples/profiles_e2e.rs`): `removeDataStoreForIdentifier:` can
+    // succeed and still leave the identifier's cookies alive in the network
+    // process — the next `dataStoreForIdentifier:` with the same UUID (a new
+    // object) lists them in `getAllCookies`, `document.cookie` sees them, and
+    // they are flushed back to disk and survive into the next launch, while
+    // localStorage really is gone. `removeDataOfTypes:` on the session plus an
+    // explicit `deleteCookie:` per cookie does empty it; [`wipe_store`] reads
+    // the store back to prove it.
+    let wiped = wipe_store(app, uuid)
+        .await
+        .inspect_err(|e| tracing::warn!(profile = id, error = %e, "browser profiles: could not empty the store"));
+    // Measured on macOS 27: a store any webview used this session is
+    // sometimes refused until the app quits (a closed panel's WKWebView keeps
+    // it alive), while the same call at the next launch succeeds. Then the
+    // (now empty) store is removed at the next launch.
     match app.remove_data_store(uuid).await {
-        Ok(()) => Ok(Removal::Removed),
+        Ok(()) => Ok(Removal::Removed { wiped }),
         Err(e) => {
-            tracing::info!(profile = id, error = %e, "browser profiles: store busy; wiping it and removing it at next launch");
-            let wiped = wipe_store(app, uuid).await;
-            if let Err(e) = &wiped {
-                tracing::warn!(profile = id, error = %e, "browser profiles: could not wipe the busy store");
-            }
-            Ok(Removal::Deferred { wiped: wiped.is_ok() })
+            tracing::info!(profile = id, error = %e, "browser profiles: store busy; removing it at next launch");
+            Ok(Removal::Deferred { wiped })
         }
     }
 }
 
-/// Delete every kind of website data in a project's store, now.
+/// Run `f` on the main thread with a reply slot; await the reply.
 #[cfg(target_os = "macos")]
-async fn wipe_store(app: &tauri::AppHandle, uuid: [u8; 16]) -> Result<(), String> {
-    use std::sync::Arc;
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let tx = Arc::new(Mutex::new(Some(tx)));
+async fn on_main<T: Send + 'static>(
+    app: &tauri::AppHandle,
+    what: &str,
+    f: impl FnOnce(objc2::MainThreadMarker, Reply<T>) + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<T>();
+    let tx: Reply<T> = std::sync::Arc::new(Mutex::new(Some(tx)));
     app.run_on_main_thread(move || {
-        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
-        // SAFETY: main thread (proven by `mtm`). `dataStoreForIdentifier:`
-        // with a non-zero UUID (v5, never zero) returns the live store for
-        // that identifier; `distantPast` covers every modification date; the
-        // block is retained by WebKit until it is called.
-        unsafe {
-            let store = objc2_web_kit::WKWebsiteDataStore::dataStoreForIdentifier(&objc2_foundation::NSUUID::from_bytes(uuid), mtm);
-            let types = objc2_web_kit::WKWebsiteDataStore::allWebsiteDataTypes(mtm);
-            let since = objc2_foundation::NSDate::distantPast();
-            let done = block2::RcBlock::new(move || {
-                if let Some(tx) = lock(&tx).take() {
-                    let _ = tx.send(());
-                }
-            });
-            store.removeDataOfTypes_modifiedSince_completionHandler(&types, &since, &done);
+        // Not on the main thread: dropping `tx` reports "abandoned".
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            f(mtm, tx);
         }
     })
     .map_err(|e| format!("run_on_main_thread: {e}"))?;
     tokio::time::timeout(std::time::Duration::from_secs(20), rx)
         .await
-        .map_err(|_| "WebKit did not finish wiping the store within 20 s".to_owned())?
-        .map_err(|_| "the wipe was abandoned".to_owned())
+        .map_err(|_| format!("WebKit did not finish {what} within 20 s"))?
+        .map_err(|_| format!("{what} was abandoned"))
+}
+
+#[cfg(target_os = "macos")]
+type Reply<T> = std::sync::Arc<Mutex<Option<tokio::sync::oneshot::Sender<T>>>>;
+
+#[cfg(target_os = "macos")]
+fn reply<T>(r: &Reply<T>, v: T) {
+    if let Some(tx) = lock(r).take() {
+        let _ = tx.send(v);
+    }
+}
+
+/// The live store object for a project UUID.
+///
+/// # Safety
+///
+/// Main thread (`mtm`). `uuid` is never all-zero (v5), which WebKit rejects.
+#[cfg(target_os = "macos")]
+unsafe fn store_for(uuid: [u8; 16], mtm: objc2::MainThreadMarker) -> objc2::rc::Retained<objc2_web_kit::WKWebsiteDataStore> {
+    // SAFETY: per this function's contract.
+    unsafe { objc2_web_kit::WKWebsiteDataStore::dataStoreForIdentifier(&objc2_foundation::NSUUID::from_bytes(uuid), mtm) }
+}
+
+/// What is left in a project's store: cookies as `name@domain` (never their
+/// values) and website data records as `site:[types]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreContents {
+    pub cookies: Vec<String>,
+    pub records: Vec<String>,
+}
+
+impl StoreContents {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cookies.is_empty() && self.records.is_empty()
+    }
+}
+
+/// Read back a project's store through WebKit: `getAllCookies` on its
+/// `httpCookieStore` (the network process's live cookie storage, which is
+/// what a tab on this profile would see) and every data record.
+///
+/// Note that this asks WebKit for the store by identifier, which brings it
+/// back into existence if it had been removed.
+///
+/// # Errors
+///
+/// Below macOS 14, a bad id, or WebKit not answering.
+#[cfg(target_os = "macos")]
+#[allow(dead_code)] // for `examples/profiles_e2e.rs`; the bin target compiles this module too
+pub async fn project_store_contents(app: &tauri::AppHandle, id: &str) -> Result<StoreContents, String> {
+    if !project_profiles_supported() {
+        return Err("project profiles require macOS 14 or later".into());
+    }
+    store_contents(app, profile_uuid(&validate_project_id(id)?)).await
+}
+
+#[cfg(target_os = "macos")]
+async fn store_contents(app: &tauri::AppHandle, uuid: [u8; 16]) -> Result<StoreContents, String> {
+    use objc2_foundation::{NSArray, NSHTTPCookie};
+    use objc2_web_kit::WKWebsiteDataRecord;
+    let cookies = on_main(app, "listing the store's cookies", move |mtm, tx| {
+        // SAFETY: main thread (`mtm`); the block has the type the header
+        // declares and is retained by WebKit until called.
+        unsafe {
+            let done = block2::RcBlock::new(move |c: std::ptr::NonNull<NSArray<NSHTTPCookie>>| {
+                let names = c.as_ref().iter().map(|k| format!("{}@{}", k.name(), k.domain())).collect::<Vec<_>>();
+                reply(&tx, names);
+            });
+            store_for(uuid, mtm).httpCookieStore().getAllCookies(&done);
+        }
+    })
+    .await?;
+    let records = on_main(app, "listing the store's records", move |mtm, tx| {
+        // SAFETY: as above.
+        unsafe {
+            let done = block2::RcBlock::new(move |r: std::ptr::NonNull<NSArray<WKWebsiteDataRecord>>| {
+                let recs = r
+                    .as_ref()
+                    .iter()
+                    .map(|x| {
+                        let types: Vec<String> =
+                            x.dataTypes().iter().map(|t| t.to_string().trim_start_matches("WKWebsiteDataType").to_owned()).collect();
+                        format!("{}:[{}]", x.displayName(), types.join(","))
+                    })
+                    .collect::<Vec<_>>();
+                reply(&tx, recs);
+            });
+            let types = objc2_web_kit::WKWebsiteDataStore::allWebsiteDataTypes(mtm);
+            store_for(uuid, mtm).fetchDataRecordsOfTypes_completionHandler(&types, &done);
+        }
+    })
+    .await?;
+    Ok(StoreContents { cookies, records })
+}
+
+/// `removeDataOfTypes:` every type since `distantPast` on the store.
+#[cfg(target_os = "macos")]
+async fn remove_all_data(app: &tauri::AppHandle, uuid: [u8; 16]) -> Result<(), String> {
+    on_main(app, "wiping the store", move |mtm, tx| {
+        // SAFETY: main thread (`mtm`); `distantPast` covers every
+        // modification date; the block is retained by WebKit until called.
+        unsafe {
+            let types = objc2_web_kit::WKWebsiteDataStore::allWebsiteDataTypes(mtm);
+            let since = objc2_foundation::NSDate::distantPast();
+            let done = block2::RcBlock::new(move || reply(&tx, ()));
+            store_for(uuid, mtm).removeDataOfTypes_modifiedSince_completionHandler(&types, &since, &done);
+        }
+    })
+    .await
+}
+
+/// `deleteCookie:` every cookie `getAllCookies` lists; resolves once WebKit
+/// has acknowledged each deletion. Returns how many were deleted.
+#[cfg(target_os = "macos")]
+async fn delete_all_cookies(app: &tauri::AppHandle, uuid: [u8; 16]) -> Result<usize, String> {
+    use objc2_foundation::{NSArray, NSHTTPCookie};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    on_main(app, "deleting the store's cookies", move |mtm, tx| {
+        // SAFETY: main thread (`mtm`). The cookie store is retained by the
+        // outer block for as long as it runs; each `deleteCookie:` completion
+        // block is retained by WebKit until called, and holds only Arcs.
+        unsafe {
+            let cookie_store = store_for(uuid, mtm).httpCookieStore();
+            let deleter = cookie_store.clone();
+            let listed = block2::RcBlock::new(move |c: std::ptr::NonNull<NSArray<NSHTTPCookie>>| {
+                let cookies = c.as_ref();
+                let total = cookies.count();
+                if total == 0 {
+                    reply(&tx, 0);
+                    return;
+                }
+                let left = std::sync::Arc::new(AtomicUsize::new(total));
+                for cookie in cookies {
+                    let left = std::sync::Arc::clone(&left);
+                    let tx = std::sync::Arc::clone(&tx);
+                    let done = block2::RcBlock::new(move || {
+                        if left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                            reply(&tx, total);
+                        }
+                    });
+                    deleter.deleteCookie_completionHandler(&cookie, Some(&done));
+                }
+            });
+            cookie_store.getAllCookies(&listed);
+        }
+    })
+    .await
+}
+
+/// Empty a project's store now — every cookie, storage and cache entry — and
+/// prove it by reading the store back. Up to three rounds, because a write
+/// the network process had in flight can land after a round's completion.
+///
+/// # Errors
+///
+/// WebKit failing, or the read-back still finding data (named in the error).
+#[cfg(target_os = "macos")]
+async fn wipe_store(app: &tauri::AppHandle, uuid: [u8; 16]) -> Result<(), String> {
+    let mut left = StoreContents::default();
+    for round in 1..=3 {
+        remove_all_data(app, uuid).await?;
+        // `removeDataOfTypes:` is not enough on its own for a store a webview
+        // held this session (see `remove_store`), so delete each cookie
+        // through the cookie store as well.
+        let deleted = delete_all_cookies(app, uuid).await?;
+        left = store_contents(app, uuid).await?;
+        tracing::debug!(round, deleted, ?left, "browser profiles: wipe round");
+        if left.is_empty() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    Err(format!(
+        "the store still holds {} cookie(s) and {} data record(s) after wiping it",
+        left.cookies.len(),
+        left.records.len()
+    ))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -709,10 +927,10 @@ async fn remove_store(_app: &tauri::AppHandle, id: &str) -> Result<Removal, Stri
     // A browser process that has not exited yet (WebView2) can hold files
     // open; that is retried at the next launch rather than failing.
     match std::fs::remove_dir_all(&dir) {
-        Ok(()) => Ok(Removal::Removed),
+        Ok(()) => Ok(Removal::Removed { wiped: Ok(()) }),
         Err(e) => {
             tracing::info!(profile = id, error = %e, "browser profiles: directory busy; removing it at next launch");
-            Ok(Removal::Deferred { wiped: false })
+            Ok(Removal::Deferred { wiped: Err(format!("the profile directory is busy ({e})")) })
         }
     }
 }
