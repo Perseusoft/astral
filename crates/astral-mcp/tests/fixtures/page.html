@@ -1,0 +1,43 @@
+<!doctype html><html><head><title>Harness Page</title>
+<script type="application/ld+json">{"@type":"Article","headline":"Harness headline"}</script></head>
+<body>
+<nav aria-label="Main"><a href="/a">Home</a> <a href="javascript:void(0)">JS link</a></nav>
+<main>
+<h1>Welcome</h1>
+<p>Some intro text for the page.</p>
+<form id=f onsubmit="event.preventDefault(); document.body.dataset.submitted = (document.body.dataset.submitted|0) + 1;">
+  <label for=email>Email</label><input id=email name=email value="pre@x.com">
+  <label>Password <input type=password id=pw name=pw value="hunter2"></label>
+  <input type=hidden name=csrf_token value="CSRFSECRET">
+  <select id=sel aria-label="Fruit"><option value=a>Apple</option><option value=b>Banana</option></select>
+  <input type=checkbox id=cb aria-label="Remember me">
+  <button id=btn type=button onclick="document.body.dataset.clicked='yes'">Do it</button>
+  <button type=submit>Send</button>
+</form>
+<div style="display:none"><button>Hidden button</button></div>
+<div aria-hidden="true"><button>Aria hidden</button></div>
+<div id=react-like></div>
+<iframe src="/frame.html" title="Same origin frame"></iframe>
+<iframe src="http://127.0.0.1:XPORT/frame.html" title="Cross frame"></iframe>
+<img src="/img.png" alt="Logo">
+<img src="http://127.0.0.1:XPORT/img.png" alt="Cross logo">
+</main>
+<script>
+// React-like value tracker: an instance property on the node, in the page world.
+(function(){
+  const el = document.getElementById('email');
+  const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  let tracked = el.value;
+  Object.defineProperty(el, 'value', { configurable: true, get(){ return desc.get.call(this); }, set(v){ tracked = String(v); desc.set.call(this, v); } });
+  el.addEventListener('input', () => { const actual = desc.get.call(el); document.body.dataset.reactChange = (actual !== tracked) ? 'fired:' + actual : 'suppressed'; tracked = actual; });
+})();
+window.pageSeesAgent = typeof globalThis.__astralDev;
+console.log('hello from page', {a: 1});
+console.warn('a warning');
+setTimeout(() => { Promise.reject(new Error('boom-rejection')); }, 10);
+setTimeout(() => { nonexistentFn(); }, 20);
+fetch('/data.json?x=1', { method: 'POST', headers: { 'Authorization': 'Bearer SECRET', 'X-Trace': 'ok', 'Content-Type': 'application/json' }, body: '{"q":1}' });
+fetch('http://127.0.0.1:XPORT/x.json');
+const x = new XMLHttpRequest(); x.open('GET', '/data.json?xhr=1'); x.setRequestHeader('X-Auth-Token', 'T'); x.send();
+</script>
+</body></html>

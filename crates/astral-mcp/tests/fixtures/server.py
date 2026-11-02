@@ -1,0 +1,39 @@
+import http.server, sys, json, threading, time, os
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, code, body, ctype, extra=None):
+        b = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(b)))
+        for k, v in (extra or {}).items(): self.send_header(k, v)
+        self.end_headers(); self.wfile.write(b)
+    def do_OPTIONS(self):
+        self.send(204, b'', 'text/plain', {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*'})
+    def do_GET(self): self.route()
+    def do_POST(self): self.route()
+    def route(self):
+        p = self.path.split('?')[0]
+        port = self.server.server_address[1]
+        if p in ('/', '/page.html', '/csp.html'):
+            html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'page.html')).read().replace('XPORT', str(port + 1))
+            extra = {'Set-Cookie': 'sid=SECRETCOOKIE; Path=/'}
+            if p == '/csp.html': extra['Content-Security-Policy'] = "script-src 'self' 'unsafe-inline'; connect-src *"
+            return self.send(200, html, 'text/html', extra)
+        if p == '/frame.html':
+            return self.send(200, '<button id=fb>Inner button</button>', 'text/html')
+        if p == '/data.json':
+            n = int(self.headers.get('Content-Length') or 0)
+            if n: self.rfile.read(n)
+            time.sleep(0.05)
+            return self.send(200, json.dumps({'hello': 'world', 'items': [1, 2, 3]}), 'application/json', {'X-Api-Key': 'leak', 'Set-Cookie': 'a=b'})
+        if p == '/x.json':
+            return self.send(200, '{"cross":true}', 'application/json', {'Access-Control-Allow-Origin': '*'})
+        if p == '/img.png':
+            return self.send(200, b'\x89PNG\r\n\x1a\n' + b'0' * 100, 'image/png')
+        self.send(404, 'nope', 'text/plain')
+for port in (int(sys.argv[1]), int(sys.argv[1]) + 1):
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', port), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+print('ready', flush=True)
+threading.Event().wait()

@@ -85,7 +85,7 @@ if (!globalThis.__astralDev) {
 
     // ── Resource timing ─────────────────────────────────────────────────────
     // PerformanceObserver from this world observes the document's own timeline
-    // (measured: see crates/astral-mcp/tests/webkit_harness.swift). Entries
+    // (measured: see crates/astral-mcp/tests/fixtures/webkit_harness.swift). Entries
     // are buffered here and drained by Rust.
     const resources = [];
     let droppedResources = 0;
