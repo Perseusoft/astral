@@ -243,6 +243,11 @@ fn main() {
             devmcp::clients::devmcp_client_targets,
             devmcp::clients::devmcp_client_install,
             devmcp::clients::devmcp_client_uninstall,
+            // Resource usage per web view and process (`commands/resources.rs`).
+            // Main window only, like Developer mode.
+            commands::resources::resources_snapshot,
+            commands::resources::resources_watch,
+            commands::resources::resources_unwatch,
         ])
         .build(tauri::generate_context!())
         .expect("error building tauri")

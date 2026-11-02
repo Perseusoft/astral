@@ -74,6 +74,9 @@
     "allow-devmcp-status",
     "allow-devmcp-client-targets",
     "allow-devmcp-client-install",
-    "allow-devmcp-client-uninstall"
+    "allow-devmcp-client-uninstall",
+    "allow-resources-snapshot",
+    "allow-resources-watch",
+    "allow-resources-unwatch"
   ]
 }

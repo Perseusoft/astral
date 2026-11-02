@@ -121,6 +121,12 @@ fn main() {
                 "devmcp_client_targets",
                 "devmcp_client_install",
                 "devmcp_client_uninstall",
+                // `commands/resources.rs`: memory/CPU per web view and
+                // process. Main window only (default.json; each command also
+                // re-checks the caller's label).
+                "resources_snapshot",
+                "resources_watch",
+                "resources_unwatch",
             ]),
         ),
     )

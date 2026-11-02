@@ -63,6 +63,10 @@ time = { version = "0.3", features = ["formatting"] }
 # costs no build time and adds nothing to the supply chain. See `pip.rs`.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+# `commands/resources.rs`: `proc_pid_rusage`, `proc_listallpids`,
+# `proc_pidpath`, `mach_timebase_info`, `dlsym`. Already in the graph (tokio,
+# tao, wry all depend on it), so naming it adds nothing.
+libc = "0.2"
 # `commands/web_session.rs` asks WebKit which domains hold website data and
 # which cookie *names* exist, and `commands/browser.rs` reads back the three
 # playback-related knobs on a live `WKWebViewConfiguration`. Both want the typed
