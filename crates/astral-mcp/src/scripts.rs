@@ -1,0 +1,93 @@
+//! The two page scripts and the calling conventions around them.
+//!
+//! | script | world | installed | role |
+//! |---|---|---|---|
+//! | [`AGENT_JS`] | isolated `WKContentWorld` [`ISOLATED_WORLD`] | user script (document start, main frame) + prepended to every call | snapshot, refs, click/type/…, HTML for Prism, resource timing |
+//! | [`CAPTURE_JS`] | the page's own world | user script (document start, main frame) + evaluated once into an already-loaded document | fetch/XHR/console wrapping, drained by Rust |
+//!
+//! Both start with [`SCRIPT_MARKER`], which is how the host finds and removes
+//! exactly these user scripts (and none of wry's/Tauri's) on disable.
+//!
+//! Every call into the isolated world goes through `callAsyncJavaScript` with
+//! its inputs as *arguments*, never spliced into source: [`agent_call_body`]
+//! reads `op` and `args` (a JSON string) as local variables. The only values
+//! ever spliced into source are the capture key and config in
+//! [`capture_source`], both serialised by `serde_json`.
+
+use serde_json::Value;
+
+pub const AGENT_JS: &str = include_str!("../js/agent.js");
+pub const CAPTURE_JS: &str = include_str!("../js/capture.js");
+/// Name of the isolated content world.
+pub const ISOLATED_WORLD: &str = "astral-devmcp";
+/// Prefix of both scripts' source.
+pub const SCRIPT_MARKER: &str = "/*astral-devmcp:";
+
+/// Function body for `callAsyncJavaScript` in the isolated world. Arguments:
+/// `op` (string) and `args` (JSON string). Returns a JSON string
+/// `{"ok":true,"value":…}` or `{"ok":false,"error":"…"}`.
+#[must_use]
+pub fn agent_call_body() -> String {
+    format!("{AGENT_JS}\nreturn await globalThis.__astralDev.call(op, args);")
+}
+
+/// The capture script with its key and config filled in.
+#[must_use]
+pub fn capture_source(key: &str, bodies: bool) -> String {
+    let key = serde_json::to_string(key).unwrap_or_else(|_| "\"__astral_devmcp\"".into());
+    let cfg = serde_json::json!({ "bodies": bodies }).to_string();
+    CAPTURE_JS
+        .replacen("const KEY = __ASTRAL_DEVMCP_KEY__;", &format!("const KEY = {key};"), 1)
+        .replacen("const CFG = __ASTRAL_DEVMCP_CFG__;", &format!("const CFG = {cfg};"), 1)
+}
+
+/// Page-world body that drains the capture. Argument: `key`. Returns the drain
+/// JSON string, or `null` when the capture is not installed in this document.
+pub const CAPTURE_DRAIN_BODY: &str =
+    "const d = Object.getOwnPropertyDescriptor(window, key); return (d && d.value && typeof d.value.drain === 'function') ? d.value.drain() : null;";
+
+/// Page-world body that reconfigures (or disables) an installed capture.
+/// Arguments: `key`, `cfg` (JSON string `{"enabled":bool,"bodies":bool}`).
+pub const CAPTURE_CONFIGURE_BODY: &str =
+    "const d = Object.getOwnPropertyDescriptor(window, key); if (d && d.value && typeof d.value.configure === 'function') { d.value.configure(JSON.parse(cfg)); return true; } return false;";
+
+/// Unwrap an isolated-world call result.
+///
+/// # Errors
+///
+/// The page-side error message, or a description of a malformed result.
+pub fn parse_op_result(raw: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(raw).map_err(|_| "the page returned a malformed result".to_owned())?;
+    match v.get("ok").and_then(Value::as_bool) {
+        Some(true) => Ok(v.get("value").cloned().unwrap_or(Value::Null)),
+        Some(false) => Err(crate::capture::clean_text(v.get("error").and_then(Value::as_str).unwrap_or("failed"), 500, false)),
+        None => Err("the page returned a malformed result".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_scripts_carry_the_marker() {
+        assert!(AGENT_JS.starts_with(SCRIPT_MARKER));
+        assert!(capture_source("k", false).starts_with(SCRIPT_MARKER));
+    }
+
+    #[test]
+    fn capture_placeholders_are_filled_with_json_literals() {
+        let s = capture_source("k\"; alert(1); \"", true);
+        assert!(!s.contains("__ASTRAL_DEVMCP_KEY__") && !s.contains("__ASTRAL_DEVMCP_CFG__"));
+        assert!(s.contains(r#"const KEY = "k\"; alert(1); \"";"#));
+        assert!(s.contains(r#"const CFG = {"bodies":true};"#));
+    }
+
+    #[test]
+    fn op_results() {
+        assert_eq!(parse_op_result(r#"{"ok":true,"value":{"a":1}}"#).unwrap()["a"], 1);
+        assert_eq!(parse_op_result(r#"{"ok":false,"error":"stale ref e3"}"#).unwrap_err(), "stale ref e3");
+        assert!(parse_op_result("nope").is_err());
+        assert!(parse_op_result("{}").is_err());
+    }
+}

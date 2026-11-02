@@ -1,0 +1,28 @@
+//! Astral Developer mode: let an AI agent (Claude Code, …) drive the browser
+//! tabs the user shared, over MCP, without screenshots.
+//!
+//! | module | what |
+//! |---|---|
+//! | [`policy`] | settings, the tool catalog, the permission matrix |
+//! | [`server`] | the MCP server (rmcp) that runs inside Astral, behind [`server::Host`] |
+//! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
+//! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
+//! | [`capture`] | validation/redaction of everything drained from a page |
+//! | [`hub`] | `DevHub`: per-tab network/console ring buffers |
+//! | [`scripts`] | the isolated-world agent script and the page-world capture script |
+//! | [`untrusted`] | marking page text as untrusted for the agent |
+//! | [`urls`] | which URLs an agent may open |
+//! | [`audit`] | the append-only audit log |
+
+#![warn(clippy::pedantic)]
+
+pub mod audit;
+pub mod bridge;
+pub mod capture;
+pub mod hub;
+pub mod policy;
+pub mod scripts;
+pub mod server;
+pub mod transport;
+pub mod untrusted;
+pub mod urls;

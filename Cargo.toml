@@ -10,6 +10,7 @@ members = [
     "crates/prism",
     "crates/prism-service",
     "crates/mobile-core",
+    "crates/astral-mcp",
 ]
 
 [workspace.package]

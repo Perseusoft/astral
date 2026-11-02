@@ -1,0 +1,44 @@
+[package]
+name = "astral-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Astral Developer mode: MCP server engine (in-app) and the stdio bridge an AI agent launches"
+
+[lib]
+name = "astral_mcp"
+path = "src/lib.rs"
+
+# The stdio bridge an MCP client (Claude Code, …) launches. It only
+# authenticates to the running app's local socket and pipes bytes; every MCP
+# decision is made inside Astral by `server.rs`.
+[[bin]]
+name = "astral-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+tracing = "0.1"
+url = "2"
+dirs = "5.0"
+ring = "0.17"
+base64 = "0.22"
+# CancellationToken, already in the graph through rmcp.
+tokio-util = "0.7"
+prism = { path = "../prism" }
+# The official MCP Rust SDK. `server` only: no macros, no HTTP transports —
+# the app serves MCP over an authenticated Unix socket (see transport.rs) and
+# the tool schemas are written out by hand in policy.rs.
+rmcp = { version = "3.8", default-features = false, features = ["server"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
