@@ -16,6 +16,36 @@ import {
   type Size,
 } from '../lib/panel-layout';
 import { forgetArrangement, freeArrangementSlots } from './arrangement';
+import type { TabProfile } from '../lib/commands';
+import { isDefaultProfile, parseTabProfile } from '../lib/browser-profile';
+
+/** The visible browser panel on top of the stack, or `null`. */
+export function frontmostBrowserPanelId(panels: readonly { id: string; kind?: string; hidden?: boolean; minimized: boolean; zIndex: number }[]): string | null {
+  let best: { id: string; zIndex: number } | null = null;
+  for (const p of panels) {
+    if (p.kind !== 'browser' || p.hidden || p.minimized) continue;
+    if (!best || p.zIndex > best.zIndex) best = p;
+  }
+  return best?.id ?? null;
+}
+
+/**
+ * The panels that may be written to (and read back from) the saved session.
+ *
+ * Ephemeral browser panels are left out. Decision: they are **not restored**
+ * after a restart, neither as a fresh ephemeral tab nor any other way. An
+ * ephemeral tab's promise is "nothing persisted; private to the tab, gone
+ * when it closes" (`browser_profile.rs`); writing its URL into localStorage
+ * would break the first half, and bringing it back on a new empty jar would
+ * show a page signed out of whatever the user did there — a private window
+ * that silently reappears is the surprise, not the one that stays closed.
+ * Applied on save and again on restore, for sessions written before this.
+ */
+export function persistablePanels<P extends { kind?: string; browserProfile?: unknown }>(panels: readonly P[]): P[] {
+  return panels.filter(
+    (p) => !(p.kind === 'browser' && (p.browserProfile as { kind?: unknown } | undefined)?.kind === 'ephemeral'),
+  );
+}
 
 /**
  * The manifest blocks a panel needs to draw a service's navigation (§18).
@@ -207,6 +237,16 @@ export interface FloatingPanel {
   webviewUrl?: string;
   /** For 'browser' panels: the initial URL to load. */
   browserUrl?: string;
+  /**
+   * For 'browser' panels: the cookie/storage jar its webview is built on
+   * (`commands/browser_profile.rs`). Absent = the shared default jar, which is
+   * what every panel saved before profiles had.
+   *
+   * Persisted with the panel, so a restored project panel reopens on the same
+   * project jar. Ephemeral panels are never persisted at all — see
+   * `persistablePanels`.
+   */
+  browserProfile?: TabProfile;
   /**
    * For `'streaming'` panels: which of Rust's eight this is, and **never a
    * URL**.
@@ -867,7 +907,7 @@ function createDataStore() {
    * chose, and resolves only when a webview of exactly that id exists. A panel
    * that already has the id is returned as-is rather than duplicated.
    */
-  function spawnBrowserPanel(url: string = 'https://www.google.com', opts: { id?: string } = {}): string {
+  function spawnBrowserPanel(url: string = 'https://www.google.com', opts: { id?: string; profile?: TabProfile } = {}): string {
     if (opts.id && state.panels.some((p) => p.id === opts.id)) return opts.id;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -891,6 +931,7 @@ function createDataStore() {
       zIndex: state.nextZ,
       kind: 'browser',
       browserUrl: url,
+      ...(opts.profile && !isDefaultProfile(opts.profile) ? { browserProfile: opts.profile } : {}),
     };
     setState('panels', (prev) => [...prev, panel]);
     setState('nextZ', (z) => z + 1);
@@ -974,8 +1015,13 @@ function createDataStore() {
   function restorePanels(panels: FloatingPanel[], nextZ?: number) {
     setState(
       'panels',
-      panels.map((panel) => {
+      persistablePanels(panels).map((panel) => {
         const next = { ...panel };
+        if (next.kind === 'browser') {
+          const profile = parseTabProfile(next.browserProfile);
+          if (profile) next.browserProfile = profile;
+          else delete next.browserProfile;
+        }
         if (next.refresh?.status === 'pending') delete next.refresh;
         if (next.synthesis?.status === 'streaming') {
           next.synthesis = {

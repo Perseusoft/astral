@@ -106,9 +106,92 @@ export const secretList = (scope: SecretScope): Promise<string[]> =>
 
 // ── Browser commands ──────────────────────────────────────────────────────────
 
-export async function browserTabOpen(args: { tabId: string; url?: string; x: number; y: number; w: number; h: number }): Promise<void> {
-  await invoke('browser_tab_open', args);
+/**
+ * Which cookie/storage jar a browser panel uses (`commands/browser_profile.rs`
+ * `ProfileRequest`, tagged by `kind`). Only applies when the webview is
+ * created: Rust refuses to re-open an existing tab on another profile.
+ */
+export type TabProfile =
+  | { kind: 'default' }
+  | { kind: 'ephemeral' }
+  | { kind: 'project'; id: string; label?: string };
+
+/**
+ * Create (or move/show) a tab's webview. `profile` is left out of the IPC
+ * arguments for the default jar, so a default tab sends exactly what it sent
+ * before profiles existed.
+ */
+export async function browserTabOpen(args: {
+  tabId: string;
+  url?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  profile?: TabProfile;
+}): Promise<void> {
+  const { profile, ...rest } = args;
+  await invoke('browser_tab_open', profile && profile.kind !== 'default' ? { ...rest, profile } : rest);
 }
+
+/** `browser_profile.rs` `BrowserProfileInfo`. `createdAt` is ms epoch. */
+export interface BrowserProfileInfo {
+  id: string;
+  label: string;
+  createdAt: number;
+  uuid: string;
+  inUse: boolean;
+  openTabs: string[];
+  sizeBytes?: number;
+}
+
+/** `browser_profile.rs` `BrowserProfileDeleted`. */
+export interface BrowserProfileDeleted {
+  id: string;
+  removedStore: boolean;
+  /** The platform kept the store while Astral runs; it is removed at the next launch. */
+  removalPendingRestart: boolean;
+  /** Every cookie, storage and cache entry in it was deleted now. */
+  wiped: boolean;
+  /**
+   * Present only when the data could not be proven gone (then `wiped` is
+   * false and the profile stays pending removal until the next launch). The
+   * UI shows it instead of reporting a clean delete.
+   */
+  warning?: string;
+}
+
+/** Every project profile Astral has opened, with the tabs on it now. Main window only. */
+export const browserProfilesList = (): Promise<BrowserProfileInfo[]> => invoke<BrowserProfileInfo[]>('browser_profiles_list');
+
+/** Refused (rejects) while a tab uses the profile. */
+export const browserProfileDelete = (id: string): Promise<BrowserProfileDeleted> =>
+  invoke<BrowserProfileDeleted>('browser_profile_delete', { id });
+
+/** `browser_site_data.rs` `SiteDataKind`. */
+export type SiteDataKind = 'cookies' | 'localStorage' | 'sessionStorage' | 'indexedDB' | 'cache' | 'serviceWorkers' | 'all';
+
+/** `browser_site_data.rs` `ClearSiteDataResult`. `cleared` are registrable domains. */
+export interface ClearSiteDataResult {
+  host: string;
+  cleared: string[];
+  kinds: SiteDataKind[];
+  reloaded: boolean;
+}
+
+/**
+ * Clear the tab's site data in its **own** data store. The unit WebKit removes
+ * is the registrable domain, so `app.example.com` clears `example.com` and all
+ * its subdomains (and `localhost` every port). Main window only.
+ */
+export const browserTabClearSiteData = (
+  tabId: string,
+  kinds: SiteDataKind[],
+  reload: boolean,
+): Promise<ClearSiteDataResult> => invoke<ClearSiteDataResult>('browser_tab_clear_site_data', { tabId, kinds, reload });
+
+/** Reload bypassing the cache. */
+export const browserTabHardReload = (tabId: string): Promise<void> => invoke('browser_tab_hard_reload', { tabId });
 
 export async function browserTabSetBounds(args: { tabId: string; x: number; y: number; w: number; h: number }): Promise<void> {
   await invoke('browser_tab_set_bounds', args);
@@ -408,6 +491,8 @@ export interface DevMcpStatus {
   socketPath?: string;
   auditLogPath?: string;
   bridgePath?: string;
+  /** Why `bridgePath` is missing or must not be written into a client config. */
+  bridgeWarning?: string;
   connectCommand: string;
   clients: DevMcpClient[];
   sharedTabs: string[];
@@ -469,3 +554,99 @@ export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void
 export const devmcpDisconnect = (): Promise<void> => invoke('devmcp_disconnect');
 
 export const devmcpStatus = (): Promise<DevMcpStatus> => invoke<DevMcpStatus>('devmcp_status');
+
+
+/* ── One-click MCP client setup (`devmcp/clients.rs`) ───────────────────── */
+
+export type McpClientId = 'claudeCode' | 'cursor' | 'vscode' | 'windsurf' | 'devinDesktop' | 'claudeDesktop';
+
+/** `clients.rs` `ClientTarget`. */
+export interface McpClientTarget {
+  id: McpClientId;
+  name: string;
+  /** The client looks installed on this machine. */
+  detected: boolean;
+  method: 'cli' | 'file';
+  configPath?: string;
+  cliPath?: string;
+  /** An `astral` entry exists. */
+  installed: boolean;
+  installedCommand?: string;
+  /** Installed and pointing at this Astral's bridge. */
+  upToDate: boolean;
+  /** `false`: `configPath` is the best-known location, not one the client documents. */
+  pathDocumented: boolean;
+  /** e.g. the config file is not valid JSON. */
+  error?: string;
+}
+
+/** `clients.rs` `ClientChange`. */
+export interface McpClientChange {
+  target: McpClientId;
+  action: 'added' | 'updated' | 'removed' | 'unchanged' | 'absent';
+  method: 'cli' | 'file';
+  configPath?: string;
+  backupPath?: string;
+  before?: unknown;
+  after?: unknown;
+  cliCommand?: string[];
+  note?: string;
+}
+
+export const devmcpClientTargets = (): Promise<McpClientTarget[]> => invoke<McpClientTarget[]>('devmcp_client_targets');
+
+/** Only ever on a user click. Rejects when the bridge cannot be written into a config. */
+export const devmcpClientInstall = (target: McpClientId): Promise<McpClientChange> =>
+  invoke<McpClientChange>('devmcp_client_install', { target });
+
+export const devmcpClientUninstall = (target: McpClientId): Promise<McpClientChange> =>
+  invoke<McpClientChange>('devmcp_client_uninstall', { target });
+
+/* ── Resources: the task manager (`commands/resources.rs`) ──────────────── */
+
+export const RESOURCES_UPDATE_EVENT = 'resources:update';
+
+export type ProcessKind = 'ui' | 'webcontent' | 'networking' | 'gpu' | 'other';
+export type ResourceTabKind = 'main' | 'browser' | 'streaming' | 'app-window' | 'pip' | 'other';
+
+export interface ProcessUsage {
+  pid: number;
+  kind: ProcessKind;
+  name: string;
+  footprintBytes: number;
+  residentBytes: number;
+  /** `null` on the first sample of a process. */
+  cpuPercent: number | null;
+  /** Labels of the web views using this process. */
+  webviews: string[];
+}
+
+export interface TabUsage {
+  label: string;
+  /** The id the `browser_tab_*` commands take; `null` for windows. */
+  tabId: string | null;
+  kind: ResourceTabKind;
+  pid: number | null;
+  /** Non-empty: the numbers are the shared process's, not this tab's alone. */
+  sharedWith: string[];
+  footprintBytes: number | null;
+  cpuPercent: number | null;
+}
+
+export interface ResourcesSnapshot {
+  ts: number;
+  /** Computed by Rust over the de-duplicated processes. Never sum tabs instead. */
+  totals: { footprintBytes: number; cpuPercent: number | null };
+  processes: ProcessUsage[];
+  tabs: TabUsage[];
+  platformSupported: boolean;
+  notes: string[];
+}
+
+export const resourcesSnapshot = (): Promise<ResourcesSnapshot> => invoke<ResourcesSnapshot>('resources_snapshot');
+
+/** Emits `resources:update` every `intervalMs` (Rust clamps to 1000‥60000). Replaces any earlier watch. */
+export const resourcesWatch = (intervalMs: number): Promise<number> => invoke<number>('resources_watch', { intervalMs });
+
+/** Rust cannot tell when nobody is looking any more: the UI must call this. */
+export const resourcesUnwatch = (): Promise<boolean> => invoke<boolean>('resources_unwatch');

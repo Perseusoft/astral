@@ -17,7 +17,9 @@ import LinkOpenDialog from './components/shell/LinkOpenDialog';
 import TourGuide from './components/shell/TourGuide';
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
-import { dataStore } from './store/data';
+import { dataStore, frontmostBrowserPanelId, persistablePanels } from './store/data';
+import { browserStore } from './store/browser';
+import { ResourcesView } from './components/dev/ResourcesView';
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode } from './store/demoMode';
@@ -332,6 +334,19 @@ const App: Component = () => {
     };
     window.addEventListener('keydown', onTabShortcut);
     onCleanup(() => window.removeEventListener('keydown', onTabShortcut));
+
+    // Shift+Cmd+R / Shift+Ctrl+R — hard reload the frontmost browser panel.
+    // Only reaches here while Astral's own UI has keyboard focus: a key
+    // pressed inside a tab's page goes to that native webview, not to us.
+    const onHardReloadShortcut = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== 'r') return;
+      const id = frontmostBrowserPanelId(dataStore.panels);
+      if (!id) return;
+      e.preventDefault();
+      void browserStore.hardReload(id).catch((error) => console.warn('[browser] hard reload failed:', error));
+    };
+    window.addEventListener('keydown', onHardReloadShortcut);
+    onCleanup(() => window.removeEventListener('keydown', onHardReloadShortcut));
   });
 
   // ── Offering the tour ─────────────────────────────────────────────
@@ -375,7 +390,7 @@ const App: Component = () => {
     const panels = dataStore.panels;
     const _sig = panels.map(p => `${p.id}:${p.x}:${p.y}:${p.width}:${p.height}:${p.minimized}:${p.hidden}`).join('|');
     if (panels.length === 0) return;
-    debouncedSave('workspace', { panels, nextZ: dataStore.nextZ }, 800);
+    debouncedSave('workspace', { panels: persistablePanels(panels), nextZ: dataStore.nextZ }, 800);
   });
 
   // Save before page unload
@@ -384,7 +399,7 @@ const App: Component = () => {
       try {
         const msgs = chatStore.messages.slice(-MAX_PERSISTED_MESSAGES);
         if (msgs.length) localStorage.setItem('astral:session:chat', JSON.stringify({ v: 1, ts: Date.now(), data: { messages: msgs } }));
-        const panels = dataStore.panels;
+        const panels = persistablePanels(dataStore.panels);
         if (panels.length) localStorage.setItem('astral:session:workspace', JSON.stringify({ v: 1, ts: Date.now(), data: { panels, nextZ: dataStore.nextZ } }));
         const notes = notesStore.items;
         if (notes.length) localStorage.setItem('astral:session:notes', JSON.stringify({ v: 1, ts: Date.now(), data: { items: notes } }));
@@ -407,6 +422,9 @@ const App: Component = () => {
           because it adopts by hover, not by call site: one listener covers the
           shell, the panels and `packages/uadp-renderer` alike. */}
       <TooltipLayer />
+
+      {/* Resources (RAM/CPU) — opened from a panel's chip, its Dev menu or the top bar. */}
+      <ResourcesView />
 
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />

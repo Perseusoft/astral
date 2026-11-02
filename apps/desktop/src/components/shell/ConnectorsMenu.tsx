@@ -169,6 +169,7 @@ import {
 } from '../video/embed-providers';
 import { OPEN_CONNECTORS_EVENT, openSettingsTab } from '../../lib/connector-intents';
 import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
+import { devmcpEnabled } from '../../store/devmcp';
 import { performLinkAction } from '../../lib/link-router';
 import { isPlayableLink } from '../../lib/minitv-source';
 import { streamingAppOpen } from '../../lib/commands';
@@ -1118,6 +1119,35 @@ const ConnectorsMenu: Component = () => {
               >
                 {t('connectors.title')}
               </span>
+              {/* Developer mode, one press away from here. Quiet while off. */}
+              <button
+                data-connectors-devmode
+                onClick={() => {
+                  openSettingsTab(OPEN_SETTINGS_EVENT, 'developer');
+                  hide();
+                }}
+                title={t('connectors.devmode_tip')}
+                style={{
+                  display: 'inline-flex',
+                  'align-items': 'center',
+                  gap: '6px',
+                  padding: '4px 9px',
+                  'border-radius': '8px',
+                  border: `1px solid ${devmcpEnabled() ? 'rgba(139,92,246,0.45)' : 'var(--border-subtle)'}`,
+                  background: devmcpEnabled() ? 'rgba(139,92,246,0.10)' : 'transparent',
+                  color: devmcpEnabled() ? '#8b5cf6' : 'var(--text-muted)',
+                  'font-size': 'var(--font-caption)',
+                  'font-family': 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="16 18 22 12 16 6" />
+                  <polyline points="8 6 2 12 8 18" />
+                </svg>
+                {t('connectors.devmode')}
+                <span style={{ opacity: '0.75' }}>· {t(devmcpEnabled() ? 'connectors.devmode_on' : 'connectors.devmode_off')}</span>
+              </button>
               <button
                 onClick={hide}
                 title={t('connectors.close')}

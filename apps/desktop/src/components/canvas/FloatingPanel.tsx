@@ -67,6 +67,8 @@ import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
+import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
+import BrowserDevMenu from '../dev/BrowserDevMenu';
 import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
 import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
@@ -810,6 +812,9 @@ const FloatingPanel: Component<Props> = (props) => {
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
           <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
           <DevAgentDot tabId={devTabId()} />
+          <Show when={props.panel.kind === 'browser'}>
+            <ProfileBadge profile={props.panel.browserProfile} />
+          </Show>
           {/* An item count and a data-source badge are claims about objects a
               service sent. A mounted streaming surface has none — it is a
               native webview, not a UADP answer — so a `0` and a provenance
@@ -829,6 +834,14 @@ const FloatingPanel: Component<Props> = (props) => {
               Browser panels only — see DevShareToggle. */}
           <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
             <DevShareToggle tabId={devTabId()} />
+          </Show>
+          {/* The tab's memory, live (store/resources.ts); opens Resources. */}
+          <Show when={(props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>
+            <ResourceChip tabId={devTabId()} />
+          </Show>
+          {/* Profile, clear site data, hard reload, resources. */}
+          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
+            <BrowserDevMenu panelId={props.panel.id} accent={color()} />
           </Show>
           {/* Service indicator */}
           <div class="icon-btn" style={{ width: '20px', height: '20px', opacity: '0.5', cursor: 'default' }} title={props.panel.serviceId}>
@@ -1138,6 +1151,7 @@ const FloatingPanel: Component<Props> = (props) => {
           initialUrl={props.panel.browserUrl ?? 'https://www.google.com'}
           minimized={props.panel.minimized ?? false}
           onResizeStart={onResizeStart}
+          profile={props.panel.browserProfile}
         />
       </Show>
 

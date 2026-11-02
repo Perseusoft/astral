@@ -13,6 +13,10 @@ import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { demoMode } from '../../store/demoMode';
 import { updateAvailable, updateStatus } from '../../store/updates';
 import { isTauri } from '../../lib/platform';
+import type { TabProfile } from '../../lib/commands';
+import { projectDisplayName } from '../../lib/browser-profile';
+import { browserProfiles, refreshBrowserProfiles } from '../../store/browser-profiles';
+import { closeResourcesView, openResourcesView, resourcesViewOpen } from '../../store/resources';
 import {
   CLOSE_SETTINGS_EVENT,
   OPEN_SETTINGS_EVENT,
@@ -380,6 +384,22 @@ const Topbar: Component<Props> = (props) => {
         {/* Developer mode: an AI agent is connected. Only drawn while one is. */}
         <DevMcpTopbarIndicator onOpen={() => { setSettingsTab('developer'); setSettingsOpen(true); }} />
 
+        {/* Resources: memory and CPU of Astral, its panels and pages. */}
+        <button
+          class="icon-btn"
+          data-resources-open
+          onClick={() => (resourcesViewOpen() ? closeResourcesView() : openResourcesView())}
+          title={t('resources.topbar_tip')}
+          aria-label={t('resources.topbar_tip')}
+          aria-pressed={resourcesViewOpen()}
+          style={resourcesViewOpen() ? { background: 'var(--surface-1)', color: 'var(--text-primary)' } : {}}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="6" width="16" height="12" rx="2" />
+            <path d="M8 10v4M12 10v4M16 10v4M4 18v2M20 18v2M4 4v2M20 4v2" />
+          </svg>
+        </button>
+
         {/* Cart button */}
         <button class="icon-btn" data-tour="cart" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })} aria-label={t('topbar.cart', { count: String(cartStore.count) })}
           style={{ position: 'relative', ...(cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}) }}>
@@ -733,6 +753,8 @@ const UrlPill: Component = () => {
 
   function open() {
     setExpanded(true);
+    setProfileChoice('default');
+    void refreshBrowserProfiles();
     setTimeout(() => inputRef?.focus(), 50);
   }
 
@@ -741,10 +763,25 @@ const UrlPill: Component = () => {
     setValue('');
   }
 
+  /** `default` | `ephemeral` | `project:<id>` — the jar the new panel opens on. */
+  const [profileChoice, setProfileChoice] = createSignal('default');
+  let pillRef: HTMLDivElement | undefined;
+
+  function chosenProfile(): TabProfile | undefined {
+    const v = profileChoice();
+    if (v === 'ephemeral') return { kind: 'ephemeral' };
+    if (v.startsWith('project:')) {
+      const id = v.slice('project:'.length);
+      const known = browserProfiles()?.find((p) => p.id === id);
+      return { kind: 'project', id, ...(known && known.label !== id ? { label: known.label } : {}) };
+    }
+    return undefined;
+  }
+
   function submit() {
     const raw = value().trim();
     // Spawn a new browser FloatingPanel — normalizeUserUrl handles empty/search/domain
-    dataStore.spawnBrowserPanel(raw);
+    dataStore.spawnBrowserPanel(raw, { profile: chosenProfile() });
     close();
   }
 
@@ -780,6 +817,7 @@ const UrlPill: Component = () => {
       cursor: expanded() ? 'text' : 'pointer',
       "margin-left": '4px',
     }}
+      ref={pillRef}
       data-tour="url"
       title={expanded() ? undefined : t('topbar.url.tip')}
       onClick={() => { if (!expanded()) open(); }}
@@ -813,7 +851,12 @@ const UrlPill: Component = () => {
             if (e.key === 'Enter') { e.preventDefault(); submit(); }
             if (e.key === 'Escape') { e.preventDefault(); close(); }
           }}
-          onBlur={() => { if (!value().trim()) close(); }}
+          onBlur={(e) => {
+            // Moving to the profile picker beside it is not leaving the pill.
+            const next = e.relatedTarget as Node | null;
+            if (next && pillRef?.contains(next)) return;
+            if (!value().trim()) close();
+          }}
           placeholder={t('topbar.url.placeholder')}
           style={{
             background: 'transparent', border: 'none', outline: 'none',
@@ -822,6 +865,32 @@ const UrlPill: Component = () => {
             "font-family": 'inherit',
           }}
         />
+        <select
+          data-url-profile
+          aria-label={t('topbar.url.profile_label')}
+          title={t('topbar.url.profile_label')}
+          value={profileChoice()}
+          onChange={(e) => {
+            setProfileChoice(e.currentTarget.value);
+            inputRef?.focus();
+          }}
+          onBlur={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (next && pillRef?.contains(next)) return;
+            if (!value().trim()) close();
+          }}
+          style={{
+            background: 'transparent', border: 'none', outline: 'none',
+            color: profileChoice() === 'default' ? 'var(--text-muted)' : 'var(--accent)',
+            "font-size": '10px', "font-family": 'inherit', "max-width": '110px', cursor: 'pointer',
+          }}
+        >
+          <option value="default">{t('profile.default')}</option>
+          <option value="ephemeral">{t('profile.ephemeral')}</option>
+          <For each={browserProfiles() ?? []}>
+            {(p) => <option value={`project:${p.id}`}>{t('profile.project', { name: projectDisplayName(p) })}</option>}
+          </For>
+        </select>
       </Show>
     </div>
   );
