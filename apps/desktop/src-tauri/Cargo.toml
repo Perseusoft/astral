@@ -11,7 +11,7 @@ description.workspace = true
 [dependencies]
 tauri = { version = "2", features = ["default", "unstable", "devtools"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio.workspace = true
 reqwest.workspace = true
 thiserror.workspace = true
@@ -36,6 +36,11 @@ tracing = "0.1"
 # it. `env-filter` so `RUST_LOG` still works for a developer.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 regex = "1"
+# `devmcp/clients.rs` edits other apps' MCP config files and must carry every
+# value it does not own over byte for byte: `RawValue` (serde_json's additive
+# `raw_value` feature, enabled above) holds them verbatim and an `IndexMap`
+# keeps their order. indexmap 2 is already in the graph.
+indexmap = { version = "2", features = ["serde"] }
 urlencoding = "2"
 url = "2"
 tauri-plugin-opener = "2.5.3"
@@ -87,6 +92,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSObject",
     # `devmcp/webkit.rs`: the error a failed `callAsyncJavaScript` hands back.
     "NSError",
+    # `commands/browser_profile.rs`: a project profile's data store identifier
+    # (`WKWebsiteDataStore.identifier`) and the macOS 14 check that gates
+    # `dataStoreForIdentifier:`.
+    "NSUUID",
+    "NSProcessInfo",
+    # …and `NSDate.distantPast`, to wipe a deleted project's store.
+    "NSDate",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
     "std",

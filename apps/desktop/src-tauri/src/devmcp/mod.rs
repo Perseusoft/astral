@@ -23,7 +23,10 @@
 //! interface DevMcpClient { sessionId: number; name?: string; version?: string; connectedAt: number }
 //! interface DevMcpStatus {
 //!   settings: DevMcpSettings; listening: boolean; platformSupported: boolean;
-//!   socketPath?: string; auditLogPath?: string; bridgePath?: string; connectCommand: string;
+//!   socketPath?: string; auditLogPath?: string;
+//!   bridgePath?: string;     // absolute path of the astral-mcp bridge (bundled sidecar, or next to the dev binary)
+//!   bridgeWarning?: string;  // why bridgePath is missing or should not be written into a client config
+//!   connectCommand: string;  // `claude mcp add --scope user astral -- "<bridgePath>"`
 //!   clients: DevMcpClient[]; sharedTabs: string[]; error?: string;
 //! }
 //! await invoke<DevMcpSettings>('devmcp_get_settings');
@@ -40,10 +43,23 @@
 //!   // Create a browser panel whose id is exactly `tabId` and mount it (browser_tab_open(tabId, url, …)).
 //!   // Rust resolves the request when that webview is created; it times out after 15 s.
 //! ```
+//!
+//! One-click client setup (`devmcp_client_targets`, `devmcp_client_install`,
+//! `devmcp_client_uninstall`) is documented in `clients.rs`.
+//!
+//! ## Where the bridge comes from
+//!
+//! Release builds ship `astral-mcp` as a Tauri `externalBin` sidecar
+//! (`tauri.sidecar.conf.json`, merged only by the release workflow), which
+//! lands next to the app's executable: `Astral.app/Contents/MacOS/astral-mcp`,
+//! beside `astral.exe` on Windows, `/usr/bin/astral-mcp` for the .deb. In
+//! `cargo tauri dev` the `beforeDevCommand` builds it into the same
+//! `target/debug` as the app. [`resolve_bridge`] finds it in both.
 
 // Product names (PiP, WebKit) are prose here, not identifiers.
 #![allow(clippy::doc_markdown)]
 
+pub mod clients;
 pub mod webkit;
 
 use std::collections::{HashMap, HashSet};
@@ -181,10 +197,11 @@ impl DevMcp {
     }
 
     fn status(&self) -> DevMcpStatus {
-        let bridge = bridge_path();
+        let resolved = resolve_bridge();
+        let bridge = resolved.path;
         let connect_command = match &bridge {
-            Some(p) => format!("claude mcp add astral -- \"{}\"", p.display()),
-            None => "claude mcp add astral -- astral-mcp".to_owned(),
+            Some(p) => format!("claude mcp add --scope user astral -- \"{}\"", p.display()),
+            None => "claude mcp add --scope user astral -- astral-mcp".to_owned(),
         };
         DevMcpStatus {
             settings: *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -193,6 +210,7 @@ impl DevMcp {
             socket_path: self.paths.as_ref().map(|p| p.socket.display().to_string()),
             audit_log_path: self.audit.as_ref().map(|a| a.path().display().to_string()),
             bridge_path: bridge.map(|p| p.display().to_string()),
+            bridge_warning: resolved.warning,
             connect_command,
             clients: lock(&self.clients_cache).clone(),
             shared_tabs: {
@@ -299,11 +317,86 @@ impl DevMcp {
     }
 }
 
-fn bridge_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let name = if cfg!(windows) { "astral-mcp.exe" } else { "astral-mcp" };
-    let p = exe.parent()?.join(name);
-    p.exists().then_some(p)
+/// Where the bridge is, and whether that path is fit to write into a client's
+/// config.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedBridge {
+    pub path: Option<PathBuf>,
+    pub warning: Option<String>,
+    /// The warning means a client config must not be written with this path.
+    pub blocking: bool,
+}
+
+const BRIDGE_NAME: &str = if cfg!(windows) { "astral-mcp.exe" } else { "astral-mcp" };
+
+/// The `astral-mcp` bridge next to the running executable — the bundled
+/// sidecar in an installed build, `target/<profile>/astral-mcp` in dev.
+#[must_use]
+pub fn resolve_bridge() -> ResolvedBridge {
+    let Some(exe) = std::env::current_exe().ok().map(|e| e.canonicalize().unwrap_or(e)) else {
+        return ResolvedBridge { warning: Some("cannot locate Astral's own executable".into()), blocking: true, ..Default::default() };
+    };
+    let Some(dir) = exe.parent() else {
+        return ResolvedBridge::default();
+    };
+    let candidate = dir.join(BRIDGE_NAME);
+    if !candidate.is_file() {
+        let hint = if cfg!(debug_assertions) {
+            " In development, run `cargo build -p astral-mcp` (cargo tauri dev does it through beforeDevCommand)."
+        } else {
+            " This installation is missing its bundled bridge; reinstall Astral."
+        };
+        return ResolvedBridge {
+            warning: Some(format!("{BRIDGE_NAME} was not found next to Astral ({}).{hint}", dir.display())),
+            blocking: true,
+            ..Default::default()
+        };
+    }
+    stable_bridge(candidate)
+}
+
+/// Paths that are real but change between launches cannot go into a config.
+fn stable_bridge(candidate: PathBuf) -> ResolvedBridge {
+    let shown = candidate.display().to_string();
+    // Gatekeeper's App Translocation runs a quarantined app from a random
+    // read-only path until the user moves it; that path dies with the launch.
+    if shown.contains("/AppTranslocation/") {
+        return ResolvedBridge {
+            path: Some(candidate),
+            warning: Some("Astral is running from a temporary (translocated) location. Move Astral.app to Applications and reopen it before connecting an MCP client.".into()),
+            blocking: true,
+        };
+    }
+    // An AppImage is mounted at a new /tmp/.mount_* path on every launch, so
+    // the bridge is copied to a stable place first.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() {
+        return match copy_out_of_appimage(&candidate) {
+            Ok(stable) => ResolvedBridge { path: Some(stable), warning: None, blocking: false },
+            Err(e) => ResolvedBridge {
+                path: Some(candidate),
+                warning: Some(format!("could not copy the bridge out of the AppImage ({e}); its path changes on every launch")),
+                blocking: true,
+            },
+        };
+    }
+    ResolvedBridge { path: Some(candidate), warning: None, blocking: false }
+}
+
+#[cfg(target_os = "linux")]
+fn copy_out_of_appimage(from: &std::path::Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dest_dir = dirs::data_dir().ok_or("no data directory")?.join("astral").join("bin");
+    let dest = dest_dir.join(BRIDGE_NAME);
+    let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
+    if std::fs::read(&dest).ok().as_deref() != Some(bytes.as_slice()) {
+        std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+        let tmp = dest_dir.join(format!(".{BRIDGE_NAME}.tmp-{}", std::process::id()));
+        std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+    }
+    Ok(dest)
 }
 
 /// What `devmcp_status` returns (camelCase on the wire).
@@ -319,6 +412,8 @@ pub struct DevMcpStatus {
     pub audit_log_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_warning: Option<String>,
     pub connect_command: String,
     pub clients: Vec<ClientInfo>,
     pub shared_tabs: Vec<String>,
@@ -351,6 +446,7 @@ impl Host for DevMcp {
             out.push(TabInfo {
                 shared: self.is_shared(&id),
                 title: astral_mcp::capture::clean_text(&title, 200, false),
+                profile: crate::commands::browser_profile::profile_of(&id),
                 id,
                 url,
                 kind,
@@ -385,6 +481,7 @@ impl Host for DevMcp {
             NavAction::Back => webkit::history(&wv, webkit::History::Back).await,
             NavAction::Forward => webkit::history(&wv, webkit::History::Forward).await,
             NavAction::Reload => webkit::history(&wv, webkit::History::Reload).await,
+            NavAction::HardReload => crate::commands::browser_site_data::hard_reload_webview(&wv).await,
         }
     }
 

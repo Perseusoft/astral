@@ -160,6 +160,8 @@ fn main() {
             // Developer mode (MCP). Off by default; starts the socket only if
             // the user left it on.
             devmcp::init(app.handle());
+            // Finish any project-profile deletes WebKit refused last session.
+            commands::browser_profile::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -174,6 +176,13 @@ fn main() {
             commands::browser::browser_tab_navigate,
             commands::browser::browser_tab_close,
             commands::browser::browser_tab_toggle_devtools,
+            // Per-panel data profiles and site data (`commands/browser_profile.rs`,
+            // `commands/browser_site_data.rs`). The profile list/delete and the
+            // clear are main-window-only and re-check the caller's label.
+            commands::browser_profile::browser_profiles_list,
+            commands::browser_profile::browser_profile_delete,
+            commands::browser_site_data::browser_tab_clear_site_data,
+            commands::browser_site_data::browser_tab_hard_reload,
             commands::web_session::browser_session_probe,
             // Streaming services (`commands/streaming_app.rs`). Both take a
             // service id and never a URL: Rust owns the table that maps an id
@@ -230,6 +239,10 @@ fn main() {
             devmcp::devmcp_set_tab_shared,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
+            // One-click MCP client setup: only ever run from a user button.
+            devmcp::clients::devmcp_client_targets,
+            devmcp::clients::devmcp_client_install,
+            devmcp::clients::devmcp_client_uninstall,
         ])
         .build(tauri::generate_context!())
         .expect("error building tauri")

@@ -303,12 +303,27 @@ pub(crate) fn decide_new_window(url: &url::Url, _features: &NewWindowFeatures) -
 /// for two and a loud complaint for the third.
 #[cfg(target_os = "macos")]
 pub(crate) fn verify_media_knobs(webview: &tauri::webview::PlatformWebview, label: &str) {
+    // Streaming surfaces and default panels: a wrong store is logged loudly
+    // inside, and is not a reason to refuse the surface.
+    let _ = verify_knobs_and_store(webview, label, &astral_mcp::server::TabProfile::Default);
+}
+
+/// [`verify_media_knobs`], plus whether the webview is on the data store its
+/// profile asked for. `Err` only for that store check, which
+/// `browser_tab_open` turns into a refused tab for non-default profiles: an
+/// ephemeral or project tab must never quietly land on the user's real jar.
+#[cfg(target_os = "macos")]
+pub(crate) fn verify_knobs_and_store(
+    webview: &tauri::webview::PlatformWebview,
+    label: &str,
+    expected: &astral_mcp::server::TabProfile,
+) -> Result<(), String> {
     use objc2_web_kit::WKWebView;
 
     let ptr = webview.inner();
     if ptr.is_null() {
         tracing::warn!("browser {label}: no WKWebView to inspect");
-        return;
+        return Err("no WKWebView to inspect".into());
     }
 
     // SAFETY: `PlatformWebview::inner()` is the `WKWebView` backing this tab,
@@ -346,32 +361,29 @@ pub(crate) fn verify_media_knobs(webview: &tauri::webview::PlatformWebview, labe
 
         // The data store, while we are here. `commands/web_session.rs` reads
         // the *default* store to answer "is the user signed in", and that is
-        // only the right store while browser panels keep using it. wry picks
-        // another one for `incognito` or a `data_store_identifier`; this crate
-        // sets neither, and this line is what would say so if that changed.
-        let store_is_default = {
-            use objc2::MainThreadMarker;
-            MainThreadMarker::new().is_some_and(|mtm| {
-                let default = objc2_web_kit::WKWebsiteDataStore::defaultDataStore(mtm);
-                std::ptr::eq(
-                    objc2::rc::Retained::as_ptr(&config.websiteDataStore()),
-                    objc2::rc::Retained::as_ptr(&default),
-                )
-            })
+        // only the right store while default panels and streaming surfaces
+        // keep using it. wry picks another one for `incognito` or a
+        // `data_store_identifier`, which only `commands/browser_profile.rs`
+        // sets, and only for a tab whose profile asked for it.
+        let store_check = match objc2::MainThreadMarker::new() {
+            Some(mtm) => super::browser_profile::store_matches(&config.websiteDataStore(), expected, mtm),
+            None => Err("not on the main thread".to_owned()),
         };
-        if !store_is_default {
+        if let Err(e) = &store_check {
             tracing::error!(
-                "browser {label}: this panel is NOT on WKWebsiteDataStore.default() — sessions \
-                 will not persist the way they were measured to, and browser_session_probe is \
-                 reading a store this tab does not use."
+                "browser {label}: {e}. For a default panel: sessions will not persist the way \
+                 they were measured to, and browser_session_probe is reading a store this tab \
+                 does not use."
             );
         }
 
         tracing::info!(
             "browser {label}: mediaTypesRequiringUserAction={media_types} elementFullscreen={} \
-             popupsWithoutGesture={popups_need_no_gesture} defaultDataStore={store_is_default}",
+             popupsWithoutGesture={popups_need_no_gesture} profile={expected:?} storeOk={}",
             preferences.isElementFullscreenEnabled(),
+            store_check.is_ok(),
         );
+        store_check
     }
 }
 
@@ -444,7 +456,19 @@ pub struct PageLoadedPayload {
 /// `x`, `y`, `w`, `h` are in logical pixels relative to the main window's
 /// content area. The frontend is responsible for passing the correct bounds
 /// (e.g. the canvas area below the topbar).
+///
+/// `profile` picks the tab's cookie/storage jar (`commands/browser_profile.rs`);
+/// omitted means the shared default store, exactly as before profiles. It only
+/// applies when the webview is created: re-opening an existing tab with a
+/// different profile is refused rather than silently ignored.
+///
+/// # Errors
+///
+/// A mounted streaming service's id, an invalid URL or profile, a profile the
+/// platform cannot honour (or that the webview did not land on), or Tauri
+/// failing to create or move the webview.
 #[tauri::command]
+#[allow(clippy::too_many_arguments, clippy::many_single_char_names, clippy::too_many_lines)] // the IPC shape: bounds are four scalars
 pub async fn browser_tab_open(
     app: AppHandle,
     tab_id: String,
@@ -453,15 +477,31 @@ pub async fn browser_tab_open(
     y: f64,
     w: f64,
     h: f64,
+    profile: Option<super::browser_profile::ProfileRequest>,
 ) -> Result<(), String> {
     refuse_if_mounted_service(&tab_id, "browser_tab_open")?;
     let target_url = normalize_url(url.as_deref().unwrap_or(""))?;
     let label = label_for(&tab_id);
+    let (profile, profile_label) = match &profile {
+        Some(p) => {
+            let (resolved, label) = p.resolve()?;
+            (Some(resolved), label)
+        }
+        None => (None, None),
+    };
 
-    if app.get_webview(&label).is_some() {
+    if let Some(webview) = app.get_webview(&label) {
         // Webview already exists — show it at the requested bounds and
         // optionally navigate to a new URL.
-        let webview = app.get_webview(&label).unwrap();
+        if let Some(wanted) = &profile {
+            let current = super::browser_profile::profile_of(&tab_id);
+            if *wanted != current {
+                return Err(format!(
+                    "tab {tab_id} is open on profile {current:?}; a profile only applies when a tab is \
+                     created, so close it and open it again to use {wanted:?}"
+                ));
+            }
+        }
         webview
             .set_position(LogicalPosition::new(x, y))
             .map_err(|e| format!("set_position: {e}"))?;
@@ -485,6 +525,7 @@ pub async fn browser_tab_open(
     let tab_id_for_handler = tab_id.clone();
     let app_for_handler = app.clone();
 
+    let profile = profile.unwrap_or_default();
     let label_for_knobs = label.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target_url))
         .user_agent(browser_ua())
@@ -517,6 +558,10 @@ pub async fn browser_tab_open(
             }
         });
 
+    // The one place a panel can leave the default store, and it refuses
+    // (rather than degrades) when the platform cannot honour the profile.
+    let builder = super::browser_profile::apply(builder, &profile)?;
+
     let webview = main_window
         .add_child(
             builder,
@@ -534,20 +579,53 @@ pub async fn browser_tab_open(
     // no equivalent check for WebView2 or WebKitGTK today. A failure to dispatch
     // is logged and swallowed — a diagnostic must never be the reason a tab
     // fails to open.
+    //
+    // For a non-default profile the store check is not a diagnostic but a
+    // gate: the tab is closed and the open refused if the webview is not on
+    // the store it asked for (wry falls back to the default store silently).
     #[cfg(target_os = "macos")]
-    if let Err(e) = webview.with_webview(move |platform| {
-        verify_media_knobs(&platform, &label_for_knobs);
-    }) {
-        tracing::warn!("browser: could not inspect the new webview's media knobs: {e}");
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let expected = profile.clone();
+        let dispatched = webview.with_webview(move |platform| {
+            let _ = tx.send(verify_knobs_and_store(&platform, &label_for_knobs, &expected));
+        });
+        let verdict = match dispatched {
+            Err(e) => Err(format!("could not inspect the new webview: {e}")),
+            Ok(()) => match tokio::time::timeout(std::time::Duration::from_secs(5), rx).await {
+                Ok(Ok(v)) => v,
+                Ok(Err(_)) => Err("the webview went away before it could be inspected".to_owned()),
+                Err(_) => Err("the webview could not be inspected within 5 s".to_owned()),
+            },
+        };
+        if let Err(e) = verdict {
+            if profile == astral_mcp::server::TabProfile::Default {
+                tracing::warn!("browser: {e}");
+            } else {
+                tracing::error!(tab = %tab_id, ?profile, "browser: refusing the tab: {e}");
+                let _ = webview.close();
+                return Err(format!("Astral could not put this tab on the {profile:?} profile ({e}), so it was not opened"));
+            }
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
+        // No read-back on WebView2/WebKitGTK yet: the profile rests on the
+        // builder knobs alone, and says so.
+        if profile != astral_mcp::server::TabProfile::Default {
+            tracing::info!(tab = %tab_id, ?profile, "browser: profile applied (not verifiable on this platform)");
+        }
         let _ = (&webview, label_for_knobs);
     }
 
+    if let astral_mcp::server::TabProfile::Project { id } = &profile {
+        super::browser_profile::note_project_opened(id, profile_label.as_deref());
+    }
+    super::browser_profile::remember(&tab_id, profile);
+
     registry()
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(tab_id.clone(), label);
 
     // Developer mode: resolve an agent's pending open_tab, and install the
@@ -658,6 +736,8 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     super::streaming_app::forget_surface(&label);
     super::streaming_media::forget_mini(&label);
     super::streaming_media::forget(&app, &label);
+    // An ephemeral tab's jar dies with its webview (and any popup it opened).
+    super::browser_profile::forget(&tab_id);
     crate::devmcp::tab_closed(&tab_id);
     Ok(())
 }

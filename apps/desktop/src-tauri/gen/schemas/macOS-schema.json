@@ -369,16 +369,40 @@
           "markdownDescription": "Enables the agent_set_model command without any pre-configured scope."
         },
         {
+          "description": "Enables the browser_profile_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-browser-profile-delete",
+          "markdownDescription": "Enables the browser_profile_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the browser_profiles_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-browser-profiles-list",
+          "markdownDescription": "Enables the browser_profiles_list command without any pre-configured scope."
+        },
+        {
           "description": "Enables the browser_session_probe command without any pre-configured scope.",
           "type": "string",
           "const": "allow-browser-session-probe",
           "markdownDescription": "Enables the browser_session_probe command without any pre-configured scope."
         },
         {
+          "description": "Enables the browser_tab_clear_site_data command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-browser-tab-clear-site-data",
+          "markdownDescription": "Enables the browser_tab_clear_site_data command without any pre-configured scope."
+        },
+        {
           "description": "Enables the browser_tab_close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-browser-tab-close",
           "markdownDescription": "Enables the browser_tab_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the browser_tab_hard_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-browser-tab-hard-reload",
+          "markdownDescription": "Enables the browser_tab_hard_reload command without any pre-configured scope."
         },
         {
           "description": "Enables the browser_tab_hide command without any pre-configured scope.",
@@ -427,6 +451,24 @@
           "type": "string",
           "const": "allow-byok-llm-has-key",
           "markdownDescription": "Enables the byok_llm_has_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_client_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-client-install",
+          "markdownDescription": "Enables the devmcp_client_install command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_client_targets command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-client-targets",
+          "markdownDescription": "Enables the devmcp_client_targets command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_client_uninstall command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-client-uninstall",
+          "markdownDescription": "Enables the devmcp_client_uninstall command without any pre-configured scope."
         },
         {
           "description": "Enables the devmcp_disconnect command without any pre-configured scope.",
@@ -687,16 +729,40 @@
           "markdownDescription": "Denies the agent_set_model command without any pre-configured scope."
         },
         {
+          "description": "Denies the browser_profile_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-browser-profile-delete",
+          "markdownDescription": "Denies the browser_profile_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the browser_profiles_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-browser-profiles-list",
+          "markdownDescription": "Denies the browser_profiles_list command without any pre-configured scope."
+        },
+        {
           "description": "Denies the browser_session_probe command without any pre-configured scope.",
           "type": "string",
           "const": "deny-browser-session-probe",
           "markdownDescription": "Denies the browser_session_probe command without any pre-configured scope."
         },
         {
+          "description": "Denies the browser_tab_clear_site_data command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-browser-tab-clear-site-data",
+          "markdownDescription": "Denies the browser_tab_clear_site_data command without any pre-configured scope."
+        },
+        {
           "description": "Denies the browser_tab_close command without any pre-configured scope.",
           "type": "string",
           "const": "deny-browser-tab-close",
           "markdownDescription": "Denies the browser_tab_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the browser_tab_hard_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-browser-tab-hard-reload",
+          "markdownDescription": "Denies the browser_tab_hard_reload command without any pre-configured scope."
         },
         {
           "description": "Denies the browser_tab_hide command without any pre-configured scope.",
@@ -745,6 +811,24 @@
           "type": "string",
           "const": "deny-byok-llm-has-key",
           "markdownDescription": "Denies the byok_llm_has_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_client_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-client-install",
+          "markdownDescription": "Denies the devmcp_client_install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_client_targets command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-client-targets",
+          "markdownDescription": "Denies the devmcp_client_targets command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_client_uninstall command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-client-uninstall",
+          "markdownDescription": "Denies the devmcp_client_uninstall command without any pre-configured scope."
         },
         {
           "description": "Denies the devmcp_disconnect command without any pre-configured scope.",

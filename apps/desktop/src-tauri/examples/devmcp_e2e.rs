@@ -78,7 +78,7 @@ async fn scenario(app: tauri::AppHandle) {
     let bridge = std::env::var("DEVMCP_E2E_BRIDGE").expect("DEVMCP_E2E_BRIDGE");
     let base = format!("http://127.0.0.1:{port}");
 
-    astral_desktop::commands::browser::browser_tab_open(app.clone(), "panel-e2e".into(), Some(format!("{base}/page.html")), 0.0, 40.0, 900.0, 700.0)
+    astral_desktop::commands::browser::browser_tab_open(app.clone(), "panel-e2e".into(), Some(format!("{base}/page.html")), 0.0, 40.0, 900.0, 700.0, None)
         .await
         .expect("browser_tab_open");
     tokio::time::sleep(Duration::from_secs(3)).await;

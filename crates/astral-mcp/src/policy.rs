@@ -166,7 +166,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active. Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope.",
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope.",
         args: &[],
     },
     ToolSpec {
@@ -204,6 +204,13 @@ pub const CATALOG: &[ToolSpec] = &[
     ToolSpec { name: "back", group: ToolGroup::Navigate, needs_tab: true, description: "Go back in a tab's history.", args: &[TAB] },
     ToolSpec { name: "forward", group: ToolGroup::Navigate, needs_tab: true, description: "Go forward in a tab's history.", args: &[TAB] },
     ToolSpec { name: "reload", group: ToolGroup::Navigate, needs_tab: true, description: "Reload a tab.", args: &[TAB] },
+    ToolSpec {
+        name: "hard_reload",
+        group: ToolGroup::Navigate,
+        needs_tab: true,
+        description: "Reload a tab bypassing the HTTP cache (end-to-end revalidation, like Cmd+Shift+R). Cookies and storage are kept.",
+        args: &[TAB],
+    },
     ToolSpec {
         name: "click",
         group: ToolGroup::Interact,

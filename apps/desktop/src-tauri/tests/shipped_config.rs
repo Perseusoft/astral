@@ -700,39 +700,62 @@ fn the_updater_plugin_is_actually_registered() {
 
 /// `commands/web_session.rs` answers "is the user signed in to this service?"
 /// by reading `WKWebsiteDataStore.default()`. That is only the right store while
-/// every surface that signs in is *on* it — the browser panels
-/// (`commands/browser.rs`) and, since they exist, the streaming app windows
+/// every surface that signs in to a *service* is on it — default browser panels
+/// (`commands/browser.rs`) and the streaming surfaces
 /// (`commands/streaming_app.rs`), which are the surface the user was promised
 /// would already hold the login they made in a panel.
 ///
 /// `wry` puts a webview on a different store in exactly two cases
 /// (`wry-0.57.0/src/wkwebview/mod.rs:228-247`): `incognito`, and a
-/// `data_store_identifier`. Either one, set anywhere in this crate, would make
-/// the probe read a store the tabs do not use — and the failure is silent and
-/// backwards: every service would come back `has_data: false`, which the rule in
-/// `web_session.rs` turns into a confident `signed_in: false`, telling a
-/// signed-in user they are signed out. It would also quietly invalidate the
-/// measured claim that sessions survive an app restart.
+/// `data_store_identifier`. Since per-panel profiles exist, both are set — but
+/// in **one** file, `commands/browser_profile.rs`, and only for a panel whose
+/// `profile` asked for it. Anywhere else (a streaming surface above all) they
+/// would make the probe read a store the surface does not use, and the failure
+/// is silent and backwards: every service would come back `has_data: false`,
+/// which the rule in `web_session.rs` turns into a confident `signed_in: false`.
 ///
-/// There is a runtime check for the same thing (`verify_media_knobs` compares
-/// the live pointer against the singleton and logs an error), but that one only
-/// speaks on a machine someone is watching. This one fails the build.
+/// There is a runtime check for the same thing (`verify_knobs_and_store`
+/// compares the live store against the profile and refuses a non-default tab
+/// that missed), but that one only speaks on a machine someone is watching.
+/// This one fails the build.
 #[test]
 fn the_browser_panels_use_the_default_data_store() {
+    const THE_ONE_FILE: &str = "browser_profile.rs";
     let mut offenders = Vec::new();
     for entry in walk(&src_tauri().join("src")) {
+        if entry.file_name().is_some_and(|n| n == THE_ONE_FILE) {
+            continue;
+        }
         let text = std::fs::read_to_string(&entry).unwrap_or_default();
         let code = strip_comments(&text);
-        if code.contains("data_store_identifier") || code.contains(".incognito(") {
+        if code.contains("data_store_identifier") || code.contains(".incognito(") || code.contains(".data_directory(") {
             offenders.push(entry.display().to_string());
         }
     }
     assert!(
         offenders.is_empty(),
-        "{offenders:?} put a webview on a non-default WKWebsiteDataStore. \
+        "{offenders:?} put a webview on a non-default WKWebsiteDataStore. Only \
+         commands/browser_profile.rs may, and only for a panel profile. \
          `browser_session_probe` reads WKWebsiteDataStore.default() and would report \
-         every service as signed-out. Teach `commands/web_session.rs` which store to \
-         read before relaxing this."
+         every service as signed-out."
+    );
+
+    // …and in that file, only behind a non-default profile: the Default arm
+    // must hand the builder back untouched.
+    let profiles = strip_comments(
+        &std::fs::read_to_string(src_tauri().join("src/commands").join(THE_ONE_FILE))
+            .expect("src/commands/browser_profile.rs must be readable"),
+    );
+    assert!(
+        profiles.contains("TabProfile::Default => Ok(builder),"),
+        "browser_profile::apply must leave a default panel's builder untouched"
+    );
+
+    // A panel opened without a profile must stay a default panel.
+    let browser = strip_comments(&std::fs::read_to_string(src_tauri().join("src/commands/browser.rs")).unwrap());
+    assert!(
+        browser.contains("let profile = profile.unwrap_or_default();"),
+        "browser_tab_open must treat an omitted profile as the default store"
     );
 }
 

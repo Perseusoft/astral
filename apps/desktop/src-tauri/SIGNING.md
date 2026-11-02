@@ -87,3 +87,21 @@ a fault.
 without it, items are scoped to this application alone, which is what we want.
 Add a group only if a second signed binary of ours ever has to read the same
 items — and note that doing so widens who can.
+
+## The `astral-mcp` sidecar
+
+Since Developer mode ships its MCP bridge inside the bundle
+(`Astral.app/Contents/MacOS/astral-mcp`, a Tauri `externalBin` merged from
+`tauri.sidecar.conf.json` by the release workflow only), the `.app` holds two
+Mach-O executables. The bundler signs every `externalBin` with the same
+identity before it signs the bundle — ad-hoc today, a Developer ID with the
+hardened runtime once `APPLE_SIGNING_IDENTITY` is set — and notarization
+rejects a bundle with any unsigned or non-hardened executable inside, so the
+sidecar is not optional for notarization either.
+
+The release workflow checks it on both macOS legs right after the build
+(`codesign --verify --strict` on the sidecar, `--deep --strict` on the app).
+The bridge needs no entitlements: it reads a token file and connects to a Unix
+socket in the user's data directory. MCP clients launch it by absolute path,
+so users who have run the one-click setup keep a working config across updates
+as long as Astral stays at the same location.

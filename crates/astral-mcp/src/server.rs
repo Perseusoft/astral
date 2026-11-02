@@ -25,7 +25,7 @@ use rmcp::model::{
 };
 use rmcp::service::{NotificationContext, Peer, RequestContext};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -60,6 +60,25 @@ pub struct TabInfo {
     /// On screen right now (the panel the user is looking at, or a streaming
     /// window).
     pub active: bool,
+    /// Which cookie/storage jar the tab uses. Streaming surfaces are always
+    /// `default`.
+    pub profile: TabProfile,
+}
+
+/// A tab's website data profile, on the wire as
+/// `{"kind":"default"}` | `{"kind":"ephemeral"}` | `{"kind":"project","id":"…"}`.
+///
+/// * `default`: the shared persistent store every panel used before profiles.
+/// * `ephemeral`: nothing is persisted; the jar is private to the tab (and the
+///   popups it opens) and is gone when the tab closes.
+/// * `project`: persistent, but isolated per project id.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TabProfile {
+    #[default]
+    Default,
+    Ephemeral,
+    Project { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +87,8 @@ pub enum NavAction {
     Back,
     Forward,
     Reload,
+    /// Reload bypassing the HTTP cache (`reloadFromOrigin`).
+    HardReload,
 }
 
 /// An MCP client connected or went away.
@@ -548,10 +569,11 @@ impl<H: Host> Handler<H> {
                 host.navigate(id, NavAction::Url(url)).await?;
                 Ok(vec![ContentBlock::text("navigating; refs from earlier snapshots are now stale")])
             }
-            "back" | "forward" | "reload" => {
+            "back" | "forward" | "reload" | "hard_reload" => {
                 let action = match spec.name {
                     "back" => NavAction::Back,
                     "forward" => NavAction::Forward,
+                    "hard_reload" => NavAction::HardReload,
                     _ => NavAction::Reload,
                 };
                 host.navigate(id, action).await?;
