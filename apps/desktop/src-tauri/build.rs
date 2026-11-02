@@ -105,6 +105,14 @@ fn main() {
                 "playback_yielded",
                 "playback_release",
                 "playback_owner",
+                // Developer mode (`src/devmcp/`), main window only. The
+                // agent itself never uses IPC: it reaches Astral through the
+                // local MCP socket.
+                "devmcp_get_settings",
+                "devmcp_set_settings",
+                "devmcp_set_tab_shared",
+                "devmcp_disconnect",
+                "devmcp_status",
             ]),
         ),
     )

@@ -4,6 +4,7 @@
 
 pub mod agent_runtime;
 pub mod commands;
+pub mod devmcp;
 pub mod device;
 pub mod embed;
 pub mod os_media;

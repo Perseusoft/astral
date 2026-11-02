@@ -429,6 +429,36 @@
           "markdownDescription": "Enables the byok_llm_has_key command without any pre-configured scope."
         },
         {
+          "description": "Enables the devmcp_disconnect command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-disconnect",
+          "markdownDescription": "Enables the devmcp_disconnect command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_get_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-get-settings",
+          "markdownDescription": "Enables the devmcp_get_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_set_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-set-settings",
+          "markdownDescription": "Enables the devmcp_set_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_set_tab_shared command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-set-tab-shared",
+          "markdownDescription": "Enables the devmcp_set_tab_shared command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devmcp_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devmcp-status",
+          "markdownDescription": "Enables the devmcp_status command without any pre-configured scope."
+        },
+        {
           "description": "Enables the fetch_url command without any pre-configured scope.",
           "type": "string",
           "const": "allow-fetch-url",
@@ -715,6 +745,36 @@
           "type": "string",
           "const": "deny-byok-llm-has-key",
           "markdownDescription": "Denies the byok_llm_has_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_disconnect command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-disconnect",
+          "markdownDescription": "Denies the devmcp_disconnect command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_get_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-get-settings",
+          "markdownDescription": "Denies the devmcp_get_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_set_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-set-settings",
+          "markdownDescription": "Denies the devmcp_set_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_set_tab_shared command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-set-tab-shared",
+          "markdownDescription": "Denies the devmcp_set_tab_shared command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devmcp_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devmcp-status",
+          "markdownDescription": "Denies the devmcp_status command without any pre-configured scope."
         },
         {
           "description": "Denies the fetch_url command without any pre-configured scope.",

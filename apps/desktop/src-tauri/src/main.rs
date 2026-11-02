@@ -8,6 +8,7 @@
 
 mod agent_runtime;
 mod commands;
+mod devmcp;
 mod device;
 mod embed;
 mod os_media;
@@ -156,6 +157,9 @@ fn main() {
         .setup(|app| {
             pip::init(app.handle());
             os_media::init(app.handle());
+            // Developer mode (MCP). Off by default; starts the socket only if
+            // the user left it on.
+            devmcp::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -217,7 +221,22 @@ fn main() {
             uadp_register_domain,
             uadp_list_services,
             uadp_services,
+            // Developer mode (`devmcp/`). Main window only — the capability
+            // grants them to `main` and each command re-checks the caller's
+            // label. Nothing here is reachable from a page: the agent talks to
+            // Astral over a local socket, not over IPC.
+            devmcp::devmcp_get_settings,
+            devmcp::devmcp_set_settings,
+            devmcp::devmcp_set_tab_shared,
+            devmcp::devmcp_disconnect,
+            devmcp::devmcp_status,
         ])
-        .run(tauri::generate_context!())
-        .expect("error running tauri");
+        .build(tauri::generate_context!())
+        .expect("error building tauri")
+        .run(|_app, event| {
+            // No socket or token may outlive the app.
+            if let tauri::RunEvent::Exit = event {
+                devmcp::shutdown();
+            }
+        });
 }

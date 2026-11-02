@@ -25,6 +25,9 @@ llm-client = { path = "../../../crates/llm-client" }
 uadp-client = { path = "../../../crates/uadp-client" }
 prism = { path = "../../../crates/prism" }
 agent-runtime = { path = "../../../crates/agent-runtime" }
+# Developer mode (`src/devmcp/`): the MCP engine, permission matrix, capture
+# validation and page scripts. The platform half lives in this crate.
+astral-mcp = { path = "../../../crates/astral-mcp" }
 dirs = "5.0"
 tracing = "0.1"
 # Without a subscriber every `tracing::` call in this crate compiles to a
@@ -82,6 +85,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSValue",
     "NSData",
     "NSObject",
+    # `devmcp/webkit.rs`: the error a failed `callAsyncJavaScript` hands back.
+    "NSError",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
     "std",
@@ -92,6 +97,18 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKWebsiteDataStore",
     "WKWebsiteDataRecord",
     "WKHTTPCookieStore",
+    # `devmcp/webkit.rs`: Developer mode runs its agent library in an isolated
+    # content world through `callAsyncJavaScript`, installs its scripts as
+    # `WKUserScript`s, drives history and takes `WKSnapshotConfiguration`
+    # screenshots. All of it is the same crate wry already compiles in.
+    "WKContentWorld",
+    "WKFrameInfo",
+    "WKUserScript",
+    "WKUserContentController",
+    "WKSnapshotConfiguration",
+    "WKNavigation",
+    "objc2-app-kit",
+    "objc2-core-foundation",
 ] }
 
 # `os_media.rs`: the keyboard media keys and the system Now Playing widget
@@ -111,7 +128,7 @@ objc2-media-player = { version = "0.3", default-features = false, features = [
     "MPRemoteCommandCenter",
     "MPRemoteCommandEvent",
 ] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 
 [dev-dependencies]

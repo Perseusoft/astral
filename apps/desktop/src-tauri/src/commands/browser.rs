@@ -548,7 +548,11 @@ pub async fn browser_tab_open(
     registry()
         .lock()
         .unwrap()
-        .insert(tab_id, label);
+        .insert(tab_id.clone(), label);
+
+    // Developer mode: resolve an agent's pending open_tab, and install the
+    // capture if this tab is one an agent may reach.
+    crate::devmcp::tab_created(&tab_id);
 
     Ok(())
 }
@@ -654,6 +658,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     super::streaming_app::forget_surface(&label);
     super::streaming_media::forget_mini(&label);
     super::streaming_media::forget(&app, &label);
+    crate::devmcp::tab_closed(&tab_id);
     Ok(())
 }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devmcp-disconnect"
+description = "Enables the devmcp_disconnect command without any pre-configured scope."
+commands.allow = ["devmcp_disconnect"]
+
+[[permission]]
+identifier = "deny-devmcp-disconnect"
+description = "Denies the devmcp_disconnect command without any pre-configured scope."
+commands.deny = ["devmcp_disconnect"]

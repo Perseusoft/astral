@@ -1,0 +1,668 @@
+//! Developer mode: an AI agent (Claude Code, …) drives the browser tabs the
+//! user shared with it, over MCP, without screenshots.
+//!
+//! Verified end to end against a real panel by `examples/devmcp_e2e.rs`.
+//!
+//! The engine — MCP server, permission matrix, capture validation, the stdio
+//! bridge — is the `astral-mcp` crate. This module is the platform half: it
+//! owns the settings, the per-tab "shared with AI" flags and the capture
+//! scripts, implements [`astral_mcp::server::Host`] against Tauri webviews
+//! (`webkit.rs` on macOS), and exposes the commands and events the settings
+//! UI and the banner use.
+//!
+//! ## Contract for the frontend (main window only)
+//!
+//! ```ts
+//! type Scope = 'shared' | 'browser' | 'browser_and_streaming';
+//! interface DevMcpSettings {
+//!   enabled: boolean;            // default false
+//!   scope: Scope;                // default 'shared'
+//!   groups: { read, navigate, interact, network, console, screenshot: boolean;  // default true
+//!             evaluate, passwordFields: boolean };                              // default false
+//! }
+//! interface DevMcpClient { sessionId: number; name?: string; version?: string; connectedAt: number }
+//! interface DevMcpStatus {
+//!   settings: DevMcpSettings; listening: boolean; platformSupported: boolean;
+//!   socketPath?: string; auditLogPath?: string; bridgePath?: string; connectCommand: string;
+//!   clients: DevMcpClient[]; sharedTabs: string[]; error?: string;
+//! }
+//! await invoke<DevMcpSettings>('devmcp_get_settings');
+//! await invoke<DevMcpStatus>('devmcp_set_settings', { settings });
+//! await invoke('devmcp_set_tab_shared', { tabId, shared });
+//! await invoke('devmcp_disconnect');
+//! await invoke<DevMcpStatus>('devmcp_status');
+//!
+//! listen<{ sessionId, state: 'connected'|'disconnected', clientName?, clientVersion?, ts }>('devmcp:client', …);
+//! listen<{ sessionId, tool, tabId?, ok, ts }>('devmcp:activity', …);
+//! listen<{ tabId, shared }>('devmcp:tab-shared', …);       // the agent opened (and so shared) a tab
+//! listen<DevMcpStatus>('devmcp:status', …);                 // after any settings/connection change
+//! listen<{ requestId, tabId, url }>('devmcp:open-tab-request', …);
+//!   // Create a browser panel whose id is exactly `tabId` and mount it (browser_tab_open(tabId, url, …)).
+//!   // Rust resolves the request when that webview is created; it times out after 15 s.
+//! ```
+
+// Product names (PiP, WebKit) are prose here, not identifiers.
+#![allow(clippy::doc_markdown)]
+
+pub mod webkit;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::Duration;
+
+use astral_mcp::audit::AuditLog;
+use astral_mcp::hub::DevHub;
+use astral_mcp::policy::{tab_reachable, Settings, TabKind};
+use astral_mcp::scripts;
+use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, TabInfo};
+use astral_mcp::transport::DevPaths;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
+use url::Url;
+
+use crate::commands::browser::{label_for, MAIN_WINDOW};
+use crate::commands::streaming_app::{MOUNT_TAB_PREFIX, WINDOW_PREFIX};
+
+const TAB_PREFIX: &str = "astral-tab-";
+/// How often captured network/console activity is pulled out of the pages.
+const DRAIN_EVERY: Duration = Duration::from_secs(2);
+const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub const EVENT_CLIENT: &str = "devmcp:client";
+pub const EVENT_ACTIVITY: &str = "devmcp:activity";
+pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
+pub const EVENT_STATUS: &str = "devmcp:status";
+pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
+
+/// The state behind every command, event and MCP session.
+pub struct DevMcp {
+    app: AppHandle,
+    settings: RwLock<Settings>,
+    shared_tabs: Mutex<HashSet<String>>,
+    hub: DevHub,
+    /// Random per launch: the page-world property name of the capture API.
+    capture_key: String,
+    /// Tab id → whether bodies are captured, for every tab whose webview
+    /// carries our scripts right now.
+    installed: Mutex<HashMap<String, bool>>,
+    pending_opens: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+    server: tokio::sync::Mutex<Option<McpServer<DevMcp>>>,
+    listening: Mutex<bool>,
+    clients_cache: Mutex<Vec<ClientInfo>>,
+    last_error: Mutex<Option<String>>,
+    paths: Option<DevPaths>,
+    audit: Option<AuditLog>,
+    settings_path: Option<PathBuf>,
+}
+
+static STATE: OnceLock<Arc<DevMcp>> = OnceLock::new();
+
+fn state() -> Result<&'static Arc<DevMcp>, String> {
+    STATE.get().ok_or_else(|| "Developer mode is not initialised yet".to_owned())
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// ── Settings persistence ─────────────────────────────────────────────────────
+
+fn settings_path() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("astral").join("devmcp-settings.json"))
+}
+
+fn load_settings(path: Option<&PathBuf>) -> Settings {
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings(path: Option<&PathBuf>, s: &Settings) -> Result<(), String> {
+    let Some(path) = path else { return Err("no data directory to save settings in".into()) };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not save Developer settings: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| format!("could not save Developer settings: {e}"))
+}
+
+// ── Tabs ─────────────────────────────────────────────────────────────────────
+
+/// The tab a webview label is, if it is one an agent could ever reach.
+/// The main window, PiP, popups and anything else map to `None`.
+#[must_use]
+pub fn tab_of_label(label: &str) -> Option<(String, TabKind)> {
+    if let Some(id) = label.strip_prefix(TAB_PREFIX) {
+        if id.is_empty() {
+            return None;
+        }
+        let kind = if id.starts_with(MOUNT_TAB_PREFIX) { TabKind::Streaming } else { TabKind::Browser };
+        return Some((id.to_owned(), kind));
+    }
+    if label.starts_with(WINDOW_PREFIX) && crate::commands::streaming_media::surface_for_label(label).is_some() {
+        return Some((label.to_owned(), TabKind::Streaming));
+    }
+    None
+}
+
+/// The webview label of a tab id, verified to round-trip.
+#[must_use]
+pub fn label_of_tab(tab_id: &str) -> Option<String> {
+    let label = if tab_id.starts_with(WINDOW_PREFIX) { tab_id.to_owned() } else { label_for(tab_id) };
+    match tab_of_label(&label) {
+        Some((id, _)) if id == tab_id => Some(label),
+        _ => None,
+    }
+}
+
+impl DevMcp {
+    fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
+        let _ = self.app.emit_to(EventTarget::webview(MAIN_WINDOW), event, payload);
+    }
+
+    fn webview(&self, tab_id: &str) -> Result<tauri::Webview, String> {
+        label_of_tab(tab_id)
+            .and_then(|l| self.app.get_webview(&l))
+            .ok_or_else(|| format!("tab {tab_id} does not exist or is not shared with AI"))
+    }
+
+    fn is_shared(&self, tab_id: &str) -> bool {
+        lock(&self.shared_tabs).contains(tab_id)
+    }
+
+    /// Every tab webview that exists, with its kind.
+    fn tab_webviews(&self) -> Vec<(String, TabKind, tauri::Webview)> {
+        self.app
+            .webviews()
+            .into_iter()
+            .filter_map(|(label, wv)| tab_of_label(&label).map(|(id, kind)| (id, kind, wv)))
+            .collect()
+    }
+
+    fn status(&self) -> DevMcpStatus {
+        let bridge = bridge_path();
+        let connect_command = match &bridge {
+            Some(p) => format!("claude mcp add astral -- \"{}\"", p.display()),
+            None => "claude mcp add astral -- astral-mcp".to_owned(),
+        };
+        DevMcpStatus {
+            settings: *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner),
+            listening: *lock(&self.listening),
+            platform_supported: cfg!(target_os = "macos"),
+            socket_path: self.paths.as_ref().map(|p| p.socket.display().to_string()),
+            audit_log_path: self.audit.as_ref().map(|a| a.path().display().to_string()),
+            bridge_path: bridge.map(|p| p.display().to_string()),
+            connect_command,
+            clients: lock(&self.clients_cache).clone(),
+            shared_tabs: {
+                let mut v: Vec<String> = lock(&self.shared_tabs).iter().cloned().collect();
+                v.sort();
+                v
+            },
+            error: lock(&self.last_error).clone(),
+        }
+    }
+
+    fn emit_status(&self) {
+        self.emit(EVENT_STATUS, self.status());
+    }
+
+    /// Start or stop the socket to match `enabled`, and tell connected clients
+    /// their tool list may have changed.
+    async fn apply_server(self: &Arc<Self>) {
+        let enabled = self.settings.read().is_ok_and(|s| s.enabled);
+        let mut guard = self.server.lock().await;
+        match (enabled, guard.is_some()) {
+            (true, false) => {
+                let Some(paths) = self.paths.clone() else {
+                    *lock(&self.last_error) = Some("no data directory for the MCP socket".into());
+                    return;
+                };
+                match McpServer::start(Arc::clone(self), paths, self.audit.clone()) {
+                    Ok(s) => {
+                        *guard = Some(s);
+                        *lock(&self.listening) = true;
+                        *lock(&self.last_error) = None;
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "devmcp: could not start the MCP socket");
+                        *lock(&self.last_error) = Some(e.to_string());
+                    }
+                }
+            }
+            (false, true) => {
+                if let Some(s) = guard.take() {
+                    s.stop();
+                }
+                *lock(&self.listening) = false;
+                lock(&self.clients_cache).clear();
+                self.hub.clear();
+            }
+            (true, true) => {
+                if let Some(s) = guard.as_ref() {
+                    s.notify_tools_changed();
+                }
+            }
+            (false, false) => {}
+        }
+    }
+
+    /// Make every tab's capture scripts match the settings: installed (with the
+    /// right body flag) exactly on the tabs an agent can reach, removed from
+    /// every other.
+    fn sync_capture(&self) {
+        let settings = *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bodies = settings.groups.network;
+        let tabs = self.tab_webviews();
+        let live: HashSet<String> = tabs.iter().map(|(id, _, _)| id.clone()).collect();
+        lock(&self.installed).retain(|id, _| live.contains(id));
+        for (id, kind, wv) in tabs {
+            let want = tab_reachable(&settings, kind, self.is_shared(&id));
+            let current = lock(&self.installed).get(&id).copied();
+            match (want, current) {
+                (true, Some(b)) if b == bodies => {}
+                (true, _) => {
+                    let capture = scripts::capture_source(&self.capture_key, bodies);
+                    match webkit::install(&wv, &capture, scripts::AGENT_JS) {
+                        Ok(()) => {
+                            lock(&self.installed).insert(id.clone(), bodies);
+                            // The current document gets the capture now; the
+                            // user script covers every later one.
+                            let wv2 = wv.clone();
+                            let key = self.capture_key.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if current.is_some() {
+                                    let cfg = serde_json::json!({ "enabled": true, "bodies": bodies }).to_string();
+                                    let _ = webkit::call_js(&wv2, webkit::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
+                                } else {
+                                    let _ = webkit::call_js(&wv2, webkit::World::Page, format!("{capture}\nreturn null;"), vec![], Duration::from_secs(3)).await;
+                                }
+                            });
+                        }
+                        Err(e) => tracing::debug!(tab = %id, error = %e, "devmcp: capture not installed"),
+                    }
+                }
+                (false, Some(_)) => {
+                    let _ = webkit::uninstall(&wv);
+                    lock(&self.installed).remove(&id);
+                    self.hub.forget(&id);
+                    let key = self.capture_key.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let cfg = serde_json::json!({ "enabled": false }).to_string();
+                        let _ = webkit::call_js(&wv, webkit::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
+                    });
+                }
+                (false, None) => {}
+            }
+        }
+    }
+}
+
+fn bridge_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let name = if cfg!(windows) { "astral-mcp.exe" } else { "astral-mcp" };
+    let p = exe.parent()?.join(name);
+    p.exists().then_some(p)
+}
+
+/// What `devmcp_status` returns (camelCase on the wire).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevMcpStatus {
+    pub settings: Settings,
+    pub listening: bool,
+    pub platform_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub socket_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit_log_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_path: Option<String>,
+    pub connect_command: String,
+    pub clients: Vec<ClientInfo>,
+    pub shared_tabs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+// ── Host ─────────────────────────────────────────────────────────────────────
+
+impl Host for DevMcp {
+    fn settings(&self) -> Settings {
+        *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn hub(&self) -> &DevHub {
+        &self.hub
+    }
+
+    async fn list_tabs(&self) -> Vec<TabInfo> {
+        let tabs = self.tab_webviews();
+        let mut out = Vec::with_capacity(tabs.len());
+        for (id, kind, wv) in tabs {
+            let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
+            let title = webkit::title(&wv).await.unwrap_or_default();
+            let active = if id.starts_with(WINDOW_PREFIX) {
+                true
+            } else {
+                wv.position().is_ok_and(|p| p.x > -50_000 && p.y > -50_000)
+            };
+            out.push(TabInfo {
+                shared: self.is_shared(&id),
+                title: astral_mcp::capture::clean_text(&title, 200, false),
+                id,
+                url,
+                kind,
+                active,
+            });
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
+        let wv = self.webview(tab_id)?;
+        webkit::call_js(&wv, webkit::World::Isolated, scripts::agent_call_body(), vec![("op", op.to_owned()), ("args", args_json)], timeout)
+            .await?
+            .ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
+    async fn drain_page(&self, tab_id: &str) -> Result<Option<String>, String> {
+        let wv = self.webview(tab_id)?;
+        webkit::call_js(&wv, webkit::World::Page, scripts::CAPTURE_DRAIN_BODY.into(), vec![("key", self.capture_key.clone())], Duration::from_secs(3)).await
+    }
+
+    async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
+        let wv = self.webview(tab_id)?;
+        match action {
+            NavAction::Url(url) => {
+                if crate::commands::streaming_app::is_mounted_service_tab(tab_id) || tab_id.starts_with(WINDOW_PREFIX) {
+                    return Err("navigate is not available on streaming tabs".into());
+                }
+                wv.navigate(url).map_err(|e| format!("navigate: {e}"))
+            }
+            NavAction::Back => webkit::history(&wv, webkit::History::Back).await,
+            NavAction::Forward => webkit::history(&wv, webkit::History::Forward).await,
+            NavAction::Reload => webkit::history(&wv, webkit::History::Reload).await,
+        }
+    }
+
+    async fn open_tab(&self, url: Url) -> Result<String, String> {
+        let tab_id = format!("panel-mcp-{}", &astral_mcp::transport::new_token().map_err(|e| e.to_string())?[..10]);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        lock(&self.pending_opens).insert(tab_id.clone(), tx);
+        lock(&self.shared_tabs).insert(tab_id.clone());
+        self.emit(EVENT_OPEN_TAB_REQUEST, serde_json::json!({ "requestId": tab_id, "tabId": tab_id, "url": url.as_str() }));
+        if tokio::time::timeout(OPEN_TAB_TIMEOUT, rx).await.is_ok_and(|r| r.is_ok()) {
+            self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true }));
+            self.emit_status();
+            Ok(tab_id)
+        } else {
+            lock(&self.pending_opens).remove(&tab_id);
+            lock(&self.shared_tabs).remove(&tab_id);
+            Err("Astral did not open the tab within 15 s (the window may be busy, or this build's UI does not handle agent tab requests yet)".into())
+        }
+    }
+
+    async fn screenshot(&self, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
+        let wv = self.webview(tab_id)?;
+        let height = if full_page {
+            let raw = webkit::call_js(
+                &wv,
+                webkit::World::Isolated,
+                "return String(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));".into(),
+                vec![],
+                Duration::from_secs(3),
+            )
+            .await?;
+            raw.and_then(|s| s.parse::<f64>().ok()).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.min(16_384.0))
+        } else {
+            None
+        };
+        webkit::snapshot(&wv, height).await
+    }
+
+    fn on_client(&self, event: ClientEvent) {
+        if let Ok(guard) = self.server.try_lock() {
+            if let Some(s) = guard.as_ref() {
+                *lock(&self.clients_cache) = s.clients();
+            }
+        }
+        tracing::info!(session = event.session_id, state = event.state, client = ?event.client_name, "devmcp: MCP client");
+        self.emit(EVENT_CLIENT, event);
+        self.emit_status();
+    }
+
+    fn on_activity(&self, event: Activity) {
+        self.emit(EVENT_ACTIVITY, event);
+    }
+}
+
+// ── Lifecycle hooks ──────────────────────────────────────────────────────────
+
+/// Called once from `setup`. Loads settings, starts the socket if Developer
+/// mode was left on, and starts the drain ticker.
+pub fn init(app: &AppHandle) {
+    let settings_path = settings_path();
+    let settings = load_settings(settings_path.as_ref());
+    let paths = DevPaths::default_location();
+    let audit = dirs::data_dir().map(|d| AuditLog::new(d.join("astral").join("devmcp-audit.log")));
+    let capture_key = match astral_mcp::transport::new_token() {
+        Ok(t) => format!("__astral_dev_{}", &t[..16]),
+        Err(_) => "__astral_dev_capture".to_owned(),
+    };
+    let st = Arc::new(DevMcp {
+        app: app.clone(),
+        settings: RwLock::new(settings),
+        shared_tabs: Mutex::new(HashSet::new()),
+        hub: DevHub::new(),
+        capture_key,
+        installed: Mutex::new(HashMap::new()),
+        pending_opens: Mutex::new(HashMap::new()),
+        server: tokio::sync::Mutex::new(None),
+        listening: Mutex::new(false),
+        clients_cache: Mutex::new(Vec::new()),
+        last_error: Mutex::new(None),
+        paths,
+        audit,
+        settings_path,
+    });
+    if STATE.set(Arc::clone(&st)).is_err() {
+        return;
+    }
+    if settings.enabled {
+        let s = Arc::clone(&st);
+        tauri::async_runtime::spawn(async move { s.apply_server().await });
+    }
+    // The ticker: keeps page buffers small and lets captured activity survive
+    // navigations. Idle (one settings read) while Developer mode is off.
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(DRAIN_EVERY).await;
+            if !Host::settings(&*st).enabled {
+                continue;
+            }
+            let ids: Vec<String> = lock(&st.installed).keys().cloned().collect();
+            for id in ids {
+                server::refresh_capture(&*st, &id).await;
+            }
+        }
+    });
+}
+
+/// Called when Astral quits, so no socket or token outlives the app.
+pub fn shutdown() {
+    if let Some(st) = STATE.get() {
+        if let Some(paths) = &st.paths {
+            astral_mcp::transport::cleanup(paths);
+        }
+    }
+}
+
+/// A tab webview was just created (`browser_tab_open`, `streaming_app_mount`,
+/// a streaming window). Resolves an agent's pending `open_tab` and installs
+/// the capture if the tab is reachable.
+pub fn tab_created(tab_id: &str) {
+    let Ok(st) = state() else { return };
+    if let Some(tx) = lock(&st.pending_opens).remove(tab_id) {
+        let _ = tx.send(());
+    }
+    if st.settings.read().is_ok_and(|s| s.enabled) {
+        st.sync_capture();
+    }
+}
+
+/// A tab is gone: drop its buffers, its share flag and its install record.
+pub fn tab_closed(tab_id: &str) {
+    let Ok(st) = state() else { return };
+    st.hub.forget(tab_id);
+    lock(&st.installed).remove(tab_id);
+    if lock(&st.shared_tabs).remove(tab_id) {
+        st.emit_status();
+    }
+}
+
+// ── Commands (main window only) ──────────────────────────────────────────────
+
+fn main_only(webview: &tauri::Webview) -> Result<(), String> {
+    if webview.label() == MAIN_WINDOW {
+        Ok(())
+    } else {
+        Err("Developer mode commands are only available to Astral's main window".into())
+    }
+}
+
+/// The persisted Developer mode settings.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devmcp_get_settings(webview: tauri::Webview) -> Result<Settings, String> {
+    main_only(&webview)?;
+    Ok(Host::settings(&**state()?))
+}
+
+/// Save and apply settings live: starts/stops the socket, re-syncs capture,
+/// sends `tools/list_changed`. Returns the new status.
+///
+/// # Errors
+///
+/// When called from anything but the main window, or when the settings cannot be saved.
+#[tauri::command]
+pub async fn devmcp_set_settings(webview: tauri::Webview, settings: Settings) -> Result<DevMcpStatus, String> {
+    main_only(&webview)?;
+    let st = Arc::clone(state()?);
+    save_settings(st.settings_path.as_ref(), &settings)?;
+    *st.settings.write().unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
+    st.apply_server().await;
+    st.sync_capture();
+    tracing::info!(enabled = settings.enabled, scope = ?settings.scope, "devmcp: settings changed");
+    st.emit_status();
+    Ok(st.status())
+}
+
+/// Mark a tab shared (or not) with AI. Applies to the next call.
+///
+/// # Errors
+///
+/// When called from anything but the main window, or for an id that is not a tab.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devmcp_set_tab_shared(webview: tauri::Webview, tab_id: String, shared: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    let st = state()?;
+    if label_of_tab(&tab_id).is_none() {
+        return Err(format!("{tab_id} is not a tab"));
+    }
+    {
+        let mut set = lock(&st.shared_tabs);
+        if shared {
+            set.insert(tab_id.clone());
+        } else {
+            set.remove(&tab_id);
+        }
+    }
+    st.sync_capture();
+    st.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": shared }));
+    st.emit_status();
+    Ok(())
+}
+
+/// Kill every MCP session and rotate the token.
+///
+/// # Errors
+///
+/// When called from anything but the main window, or when the new token cannot be written.
+#[tauri::command]
+pub async fn devmcp_disconnect(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    let st = Arc::clone(state()?);
+    let guard = st.server.lock().await;
+    if let Some(s) = guard.as_ref() {
+        s.disconnect_all().map_err(|e| e.to_string())?;
+    }
+    drop(guard);
+    lock(&st.clients_cache).clear();
+    st.emit_status();
+    Ok(())
+}
+
+/// Listening state, clients, shared tabs and the connect command.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+pub async fn devmcp_status(webview: tauri::Webview) -> Result<DevMcpStatus, String> {
+    main_only(&webview)?;
+    let st = state()?;
+    if let Some(s) = st.server.lock().await.as_ref() {
+        *lock(&st.clients_cache) = s.clients();
+    }
+    Ok(st.status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_tab_surfaces_map_to_tabs() {
+        assert_eq!(tab_of_label("astral-tab-panel-1"), Some(("panel-1".into(), TabKind::Browser)));
+        assert_eq!(tab_of_label("astral-tab-streaming-app-netflix"), Some(("streaming-app-netflix".into(), TabKind::Streaming)));
+        assert_eq!(tab_of_label("astral-app-netflix"), Some(("astral-app-netflix".into(), TabKind::Streaming)));
+        for never in ["main", "pip", "astral-tab-", "astral-app-unknown-service", "popup-1", ""] {
+            assert_eq!(tab_of_label(never), None, "{never} must never be a target");
+        }
+    }
+
+    #[test]
+    fn tab_ids_round_trip_and_nothing_else_does() {
+        for id in ["panel-1", "streaming-app-netflix", "astral-app-netflix", "panel-mcp-0a1b2c3d4e"] {
+            let label = label_of_tab(id).unwrap();
+            assert_eq!(tab_of_label(&label).unwrap().0, id);
+        }
+        assert_eq!(label_of_tab("astral-app-nope"), None);
+        assert_eq!(label_of_tab(""), None);
+    }
+
+    #[test]
+    fn settings_persist_and_bad_files_fall_back_to_defaults() {
+        let dir = std::env::temp_dir().join(format!("astral-devmcp-test-{}", std::process::id()));
+        let path = dir.join("devmcp-settings.json");
+        let s = Settings {
+            enabled: true,
+            groups: astral_mcp::policy::Groups { evaluate: true, ..Default::default() },
+            ..Settings::default()
+        };
+        save_settings(Some(&path), &s).unwrap();
+        assert_eq!(load_settings(Some(&path)), s);
+        std::fs::write(&path, "{not json").unwrap();
+        assert_eq!(load_settings(Some(&path)), Settings::default());
+        assert_eq!(load_settings(None), Settings::default());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
