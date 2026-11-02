@@ -29,6 +29,25 @@
 //! * `takeSnapshotWithConfiguration:` returns the page for a view moved to
 //!   (-100000, -100000) — where hidden panels live — and a `rect` taller than
 //!   the view renders the full page.
+//!
+//! ## Native input (measured on macOS 27, `tests/fixtures/webkit_harness.swift`)
+//!
+//! Real `NSEvent`s handed straight to the view (`-[WKWebView mouseDown:]`,
+//! `-mouseUp:`, `-keyDown:`, `-keyUp:` — public `NSResponder` methods, no SPI)
+//! reach the page as DOM events with `isTrusted === true`:
+//!
+//! * with Astral **not** the active app and its window not key: no app is
+//!   activated, the user's frontmost app keeps focus;
+//! * for a hidden panel parked at (-100000, -100000), for an ordered-out
+//!   window and for a minimised one;
+//! * text in any script (é, 日, 😀) as `characters:` with key code 0, as
+//!   WebKit's WebDriver does; a multi-character `characters:` string is
+//!   inserted whole (used for long text, `astral_mcp::input`).
+//!
+//! The same events through `-[NSWindow sendEvent:]` (WebDriver's route) are
+//! swallowed while the window is not key in the active app, so they are not
+//! used. Side effect, the same as a real click: focusing a field in the page
+//! makes the tab's view first responder of Astral's window (WebKit does it).
 
 
 // Framework names (WebKit, WKWebView) are prose here, as in the rest of
@@ -71,7 +90,10 @@ mod imp {
     use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebView};
 
     use super::{History, World};
+    use astral_mcp::input::{Modifiers, NativeInput, NativeReport};
     use astral_mcp::scripts::{ISOLATED_WORLD, SCRIPT_MARKER};
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+    use objc2_foundation::NSProcessInfo;
 
     type Reply<T> = Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<T, String>>>>>;
 
@@ -269,6 +291,138 @@ mod imp {
         .await
     }
 
+    /// WebKit's URL and `isLoading` for the view.
+    pub async fn page_state(webview: &tauri::Webview) -> Result<(String, bool), String> {
+        on_webview(webview, Duration::from_secs(2), |wk, _, tx| {
+            // SAFETY: main thread; plain property reads of a live view.
+            let (url, loading) = unsafe {
+                (wk.URL().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default(), wk.isLoading())
+            };
+            reply(&tx, Ok((url, loading)));
+        })
+        .await
+    }
+
+    static EVENT_NUMBER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(1);
+
+    fn next_event_number() -> isize {
+        EVENT_NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn uptime() -> f64 {
+        NSProcessInfo::processInfo().systemUptime()
+    }
+
+    fn flags(m: Modifiers) -> NSEventModifierFlags {
+        let mut f = NSEventModifierFlags::empty();
+        if m.shift {
+            f |= NSEventModifierFlags::Shift;
+        }
+        if m.control {
+            f |= NSEventModifierFlags::Control;
+        }
+        if m.option {
+            f |= NSEventModifierFlags::Option;
+        }
+        if m.command {
+            f |= NSEventModifierFlags::Command;
+        }
+        f
+    }
+
+    /// The view is inside the visible content of a visible, unminimised window.
+    fn on_screen(wk: &WKWebView, window: &NSWindow) -> bool {
+        if !window.isVisible() || window.isMiniaturized() {
+            return false;
+        }
+        let Some(content) = window.contentView() else { return false };
+        let r = wk.convertRect_toView(wk.bounds(), None);
+        let c = content.convertRect_toView(content.bounds(), None);
+        r.origin.x < c.origin.x + c.size.width
+            && r.origin.x + r.size.width > c.origin.x
+            && r.origin.y < c.origin.y + c.size.height
+            && r.origin.y + r.size.height > c.origin.y
+    }
+
+    fn deliver(wk: &WKWebView, mtm: MainThreadMarker, input: &NativeInput) -> Result<NativeReport, String> {
+        let window = wk.window().ok_or("the tab's view is not in a window")?;
+        let report = NativeReport {
+            app_active: NSApplication::sharedApplication(mtm).isActive(),
+            window_key: window.isKeyWindow(),
+            on_screen: on_screen(wk, &window),
+        };
+        let win_no = window.windowNumber();
+        match input {
+            NativeInput::Click { x, y, count } => {
+                // CSS px → view points: page zoom and magnification; WKWebView
+                // is flipped (origin top-left) but check rather than assume.
+                // SAFETY: main thread; property reads of a live view.
+                let zoom = unsafe { wk.pageZoom() * wk.magnification() };
+                let b = wk.bounds();
+                let (vx, vy) = (x * zoom, y * zoom);
+                if !(vx.is_finite() && vy.is_finite() && vx >= 0.0 && vy >= 0.0 && vx <= b.size.width && vy <= b.size.height) {
+                    return Err("the point to click is outside the tab's view".into());
+                }
+                let pv = if wk.isFlipped() { CGPoint::new(vx, vy) } else { CGPoint::new(vx, b.size.height - vy) };
+                let pw = wk.convertPoint_toView(pv, None);
+                for i in 1..=isize::from(*count) {
+                    for (ty, pressure) in [(NSEventType::LeftMouseDown, 1.0), (NSEventType::LeftMouseUp, 0.0)] {
+                        let ev = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                            ty,
+                            pw,
+                            NSEventModifierFlags::empty(),
+                            uptime(),
+                            win_no,
+                            None,
+                            next_event_number(),
+                            i,
+                            pressure,
+                        )
+                        .ok_or("AppKit refused to build a mouse event")?;
+                        // Straight to the view, not through -[NSWindow sendEvent:]:
+                        // see the module header for why.
+                        if ty == NSEventType::LeftMouseDown {
+                            wk.mouseDown(&ev);
+                        } else {
+                            wk.mouseUp(&ev);
+                        }
+                    }
+                }
+            }
+            NativeInput::Keys(strokes) => {
+                for s in strokes {
+                    let chars = NSString::from_str(&s.chars);
+                    let bare = NSString::from_str(&s.chars_ignoring_modifiers);
+                    for ty in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                        let ev = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                            ty,
+                            CGPoint::new(0.0, 0.0),
+                            flags(s.modifiers),
+                            uptime(),
+                            win_no,
+                            None,
+                            &chars,
+                            &bare,
+                            false,
+                            s.key_code,
+                        )
+                        .ok_or("AppKit refused to build a key event")?;
+                        if ty == NSEventType::KeyDown {
+                            wk.keyDown(&ev);
+                        } else {
+                            wk.keyUp(&ev);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    pub async fn native_input(webview: &tauri::Webview, input: NativeInput) -> Result<NativeReport, String> {
+        on_webview(webview, Duration::from_secs(20), move |wk, mtm, tx| reply(&tx, deliver(wk, mtm, &input))).await
+    }
+
     pub async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
         on_webview(webview, Duration::from_secs(15), move |wk, mtm, tx| {
             // SAFETY: main thread; a fresh configuration; the block is
@@ -390,6 +544,40 @@ pub async fn history(webview: &tauri::Webview, h: History) -> Result<(), String>
     {
         let _ = (webview, h);
         Err(UNSUPPORTED.into())
+    }
+}
+
+/// WebKit's URL for the tab and whether it is loading.
+///
+/// # Errors
+///
+/// When the webview cannot be reached, or off macOS.
+pub async fn page_state(webview: &tauri::Webview) -> Result<(String, bool), String> {
+    #[cfg(target_os = "macos")]
+    {
+        imp::page_state(webview).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = webview;
+        Err(UNSUPPORTED.into())
+    }
+}
+
+/// Deliver trusted input to the tab's view (see the module header).
+///
+/// # Errors
+///
+/// When the view is not in a window, the point is outside it, or off macOS.
+pub async fn native_input(webview: &tauri::Webview, input: astral_mcp::input::NativeInput) -> Result<astral_mcp::input::NativeReport, String> {
+    #[cfg(target_os = "macos")]
+    {
+        imp::native_input(webview, input).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (webview, input);
+        Err("native input is macOS-only in this phase; synthetic events are used".into())
     }
 }
 

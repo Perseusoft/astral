@@ -4,7 +4,7 @@
 //! is run by hand (macOS):
 //!
 //! ```text
-//! python3 crates/astral-mcp/tests/fixtures/server.py 18765 &   # the test page, on 18765 and (cross-origin) 18766
+//! python3 crates/astral-mcp/tests/fixtures/server.py 18765 &   # the test pages, on 18765 and (cross-origin) 18766
 //! cargo build -p astral-mcp
 //! HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d)/dev \
 //!   DEVMCP_E2E_PORT=18765 DEVMCP_E2E_BRIDGE=target/debug/astral-mcp \
@@ -12,8 +12,16 @@
 //! ```
 //!
 //! `HOME` is overridden so the settings file and audit log go to a scratch
-//! directory, never the user's. The example writes settings (enabled, scope
-//! `browser`, evaluate on), opens a panel through the real
+//! directory, never the user's. Keep `ASTRAL_DEV_DIR` short (`mktemp -d`):
+//! the socket path must fit in a Unix socket address (104 bytes on macOS).
+//! The second half (`phase_2a`) drives trusted input through the real
+//! `devmcp/webkit.rs` path: isTrusted seen by a page listener, an obscured
+//! target, non-ASCII typing, a click that navigates followed by
+//! `wait_for(networkIdle)`, a batch, compact snapshots of an HN-like page, the
+//! `read_page` fallback, and a click on a hidden (off-screen) panel.
+//!
+//! The example writes settings (enabled, scope `browser`, evaluate on),
+//! opens a panel through the real
 //! `browser_tab_open`, launches the real `astral-mcp` bridge and drives a
 //! scripted MCP session through it. Prints one line per check; exits 1 on the
 //! first failure.
@@ -98,7 +106,7 @@ async fn scenario(app: tauri::AppHandle) {
     check("list_tabs shows the panel with its WebKit title", tabs.contains("panel-e2e") && tabs.contains("Harness Page"), &tabs);
     check("list_tabs never lists the main window", !tabs.contains("\"id\": \"main\""), &tabs);
 
-    let snap = text(&mcp.call("snapshot", json!({"tabId": "panel-e2e"})).await);
+    let snap = text(&mcp.call("snapshot", json!({"tabId": "panel-e2e", "compact": false})).await);
     check("snapshot returns a tree with refs (isolated world)", snap.contains("[ref=e") && snap.contains("button \"Do it\""), &snap);
     check("snapshot hides password values", snap.contains("[password]") && !snap.contains("hunter2"), &snap);
     check("snapshot inlines the same-origin iframe and marks the cross-origin one", snap.contains("Inner button") && snap.contains("cross-origin: opaque"), &snap);
@@ -121,7 +129,7 @@ async fn scenario(app: tauri::AppHandle) {
     check("evaluate cannot read document.cookie", text(&r).contains("not available"), &r.to_string());
 
     let idle = text(&mcp.call("wait_for", json!({"tabId": "panel-e2e", "networkIdle": true, "timeoutMs": 5000})).await);
-    check("wait_for networkIdle", idle.contains("\"met\": true"), &idle);
+    check("wait_for networkIdle", idle.contains("\"met\":true"), &idle);
 
     let net = text(&mcp.call("network_requests", json!({"tabId": "panel-e2e", "includeBodies": true})).await);
     check("network_requests: fetch + XHR captured", net.contains("data.json?x=1") && net.contains("\"xhr\""), &net);
@@ -164,11 +172,96 @@ async fn scenario(app: tauri::AppHandle) {
     let r = mcp.call("snapshot", json!({"tabId": "main"})).await;
     check("the main window is never a target", r["isError"] == true, &r.to_string());
 
+    phase_2a(&mut mcp, &app, &base).await;
+
     drop(mcp);
     let _ = child.kill().await;
     println!("ALL PASS");
     astral_desktop::devmcp::shutdown();
     app.exit(0);
+}
+
+/// Trusted input, navigation settle, compact snapshots, diff, verify, batch.
+#[allow(clippy::too_many_lines, clippy::many_single_char_names)] // a script of checks
+async fn phase_2a(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
+    const T: &str = "panel-e2e";
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": format!("{base}/native.html")})).await);
+    check("navigate waits for the load and says where it landed", r.contains("\"navigated\":true") && r.contains("native.html") && r.contains("\"settled\":true"), &r);
+
+    let r = text(&mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": "Trust me"}})).await);
+    check("click by locator goes out as native input", r.contains("\"input\":\"native\"") && r.contains("\"navigated\":false"), &r);
+    check("click results carry the target fingerprint", r.contains("\"textHash\"") && r.contains("\"css\":\"#trust\""), &r);
+    let v = text(&mcp.call("evaluate", json!({"tabId": T, "expression": "document.body.dataset.trust"})).await);
+    check("the page saw a trusted click (isTrusted === true, page listener)", v.contains("mousedown:true:trust") && v.contains("click:true:trust"), &v);
+
+    let r = text(&mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": "Covered"}})).await);
+    check("a covered target is not clicked and the cover is named", r.contains("\"clicked\":false") && r.contains("Cookie banner") && r.contains("\"ref\":\"e"), &r);
+
+    let r = text(&mcp.call("type", json!({"tabId": T, "locator": {"role": "textbox", "name": "Name"}, "text": "Héllo 日本 😀"})).await);
+    check("type goes out as native key strokes", r.contains("\"input\":\"native\"") && !r.contains("valueMatches"), &r);
+    let v = text(&mcp.call("evaluate", json!({"tabId": T, "expression": "[document.getElementById('name').value, document.body.dataset.trust]"})).await);
+    check("non-ASCII text typed natively lands exactly, with trusted keydowns", v.contains("Héllo 日本 😀") && v.contains("keydown:true:name"), &v);
+
+    let snap = text(&mcp.call("snapshot", json!({"tabId": T})).await);
+    check("snapshot is compact by default", snap.contains("mode: compact") && snap.contains("button \"Trust me\""), &snap);
+    let r = text(&mcp.call("type", json!({"tabId": T, "locator": {"role": "textbox", "name": "Name"}, "text": "changed"})).await);
+    check("type replaces the content", r.contains("\"input\":\"native\""), &r);
+    let d = text(&mcp.call("snapshot_diff", json!({"tabId": T})).await);
+    check("snapshot_diff shows only what changed", d.contains("changed") && d.contains("\"changed\"") && !d.contains("Trust me"), &d);
+
+    let f = text(&mcp.call("find", json!({"tabId": T, "role": "link", "name": "go next"})).await);
+    check("find resolves a role+name locator to a ref", f.contains("\"count\":1") && f.contains("\"ref\":\"e"), &f);
+
+    // The HN bug: a click that navigates, then wait_for(networkIdle).
+    let r = text(&mcp.call("click", json!({"tabId": T, "locator": {"role": "link", "name": "Go next"}})).await);
+    check("a click that navigates waits for the new page and says so", r.contains("\"navigated\":true") && r.contains("next.html?from=native") && r.contains("\"newDocument\":true"), &r);
+    let idle = text(&mcp.call("wait_for", json!({"tabId": T, "networkIdle": true, "timeoutMs": 5000})).await);
+    check("wait_for(networkIdle) after it is about the new page", idle.contains("\"met\":true"), &idle);
+    let snap = text(&mcp.call("snapshot", json!({"tabId": T})).await);
+    check("the next snapshot is the new page", snap.contains("Next page"), &snap);
+    let w = text(&mcp.call("wait_for", json!({"tabId": T, "navigation": true, "timeoutMs": 3000})).await);
+    check("wait_for(navigation) is met at once after an action that navigated", w.contains("\"met\":true"), &w);
+
+    let r = text(&mcp.call("back", json!({"tabId": T})).await);
+    check("back waits and reports", r.contains("\"navigated\":true") && r.contains("native.html"), &r);
+
+    let b = text(
+        &mcp.call(
+            "batch",
+            json!({"tabId": T, "steps": [
+                {"tool": "verify_text_visible", "args": {"text": "We use cookies"}},
+                {"tool": "verify_element", "args": {"role": "button", "name": "Trust me", "state": "enabled"}},
+                {"tool": "type", "args": {"locator": {"role": "textbox", "name": "Search"}, "text": "q1", "submit": true}},
+                {"tool": "verify_url", "args": {"pattern": "*/next.html?q=q1"}},
+                {"tool": "verify_text_visible", "args": {"text": "Next page", "timeoutMs": 2000}},
+                {"tool": "verify_text_visible", "args": {"text": "this text is not there"}},
+                {"tool": "click", "args": {"locator": {"role": "link", "name": "never runs"}}}
+            ]}),
+        )
+        .await,
+    );
+    check("batch runs steps in order, submits natively and stops at the first failure", b.contains("\"completed\":5") && b.contains("\"stoppedAt\":5") && b.contains("next.html?q=q1") && !b.contains("never runs\""), &b);
+
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": format!("{base}/hn.html")})).await);
+    check("navigate to an HN-like page", r.contains("\"navigated\":true"), &r);
+    let snap = text(&mcp.call("snapshot", json!({"tabId": T})).await);
+    check("layout tables collapse (no table/row/cell)", !snap.contains("- table") && !snap.contains("- row") && !snap.contains("- cell") && snap.contains("link \"Story number 1 about something\""), &snap[..snap.len().min(1500)]);
+    let page = text(&mcp.call("read_page", json!({"tabId": T})).await);
+    check("read_page falls back to readable text and links when Prism finds no type", page.contains("\"readable\"") && page.contains("Story number 1 about something") && page.contains("\"links\""), &page[..page.len().min(1500)]);
+    let r = text(&mcp.call("snapshot", json!({"tabId": T, "maxChars": 1000})).await);
+    check("a truncated snapshot says where it was cut and that the rest has no refs yet", r.contains("truncated: true") && r.contains("no refs yet"), &r);
+    let r = mcp.call("click", json!({"tabId": T, "ref": "e9999"})).await;
+    check("a ref never issued explains itself", r["isError"] == true && text(&r).contains("never issued"), &r.to_string());
+
+    // A hidden panel (parked off-screen, as Astral hides tabs) still gets trusted input.
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": format!("{base}/native.html")})).await);
+    check("back to the native page", r.contains("\"navigated\":true"), &r);
+    astral_desktop::commands::browser::browser_tab_hide(app.clone(), T.into()).await.expect("browser_tab_hide");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let r = text(&mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": "Trust me"}})).await);
+    check("a hidden panel is clicked natively and the result says it is off-screen", r.contains("\"input\":\"native\"") && r.contains("\"onScreen\":false"), &r);
+    let v = text(&mcp.call("evaluate", json!({"tabId": T, "expression": "document.body.dataset.trust"})).await);
+    check("the hidden page saw a trusted click", v.contains("click:true:trust"), &v);
 }
 
 fn main() {
@@ -191,7 +284,7 @@ fn main() {
                 scenario(handle).await;
             });
             tauri::async_runtime::spawn(async {
-                tokio::time::sleep(Duration::from_secs(120)).await;
+                tokio::time::sleep(Duration::from_secs(240)).await;
                 println!("FAIL timeout");
                 astral_desktop::devmcp::shutdown();
                 std::process::exit(1);

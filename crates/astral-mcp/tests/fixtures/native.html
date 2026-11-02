@@ -1,0 +1,12 @@
+<!doctype html><html><head><title>Native Input</title></head><body style="margin:0;font:14px sans-serif">
+<button id=trust style="position:absolute;left:40px;top:40px;width:140px;height:40px">Trust me</button>
+<div style="position:absolute;left:40px;top:120px;width:200px;height:50px"><button id=covered style="width:200px;height:50px">Covered</button></div>
+<div id=overlay role=dialog aria-label="Cookie banner" style="position:absolute;left:30px;top:110px;width:260px;height:80px;background:rgba(0,0,0,.5)">We use cookies</div>
+<label style="position:absolute;left:40px;top:200px">Name <input id=name style="width:300px"></label>
+<textarea id=notes aria-label="Notes" style="position:absolute;left:40px;top:240px;width:300px;height:60px"></textarea>
+<a id=go href="/next.html?from=native" style="position:absolute;left:40px;top:330px">Go next</a>
+<form id=search action="/next.html" style="position:absolute;left:40px;top:370px"><input name=q aria-label="Search"></form>
+<script>
+window.trust = [];
+for (const t of ['mousedown', 'click', 'keydown', 'input']) document.addEventListener(t, (e) => { trust.push(t + ':' + e.isTrusted + ':' + (e.target.id || e.target.localName)); document.body.dataset.trust = trust.join(' '); }, true);
+</script></body></html>
