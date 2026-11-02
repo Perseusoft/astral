@@ -1,0 +1,406 @@
+/**
+ * Developer mode / MCP — the main window's half.
+ *
+ * Rust owns everything that matters (`src-tauri/src/devmcp/mod.rs`, and the
+ * permission matrix in `crates/astral-mcp/src/policy.rs`): the settings, the
+ * socket, which tabs are shared, and the check every tool call goes through.
+ * This module only mirrors it so the UI can show it:
+ *
+ *  • **Status.** `devmcp:status` carries the whole picture after any change,
+ *    and `devmcp_status` is asked once at boot because an HMR reload misses
+ *    every event sent before it listened. Listeners go first; the boot answer
+ *    is dropped if a status event arrived while it was in flight — the event is
+ *    the newer fact (same rule as `store/streaming-media.ts`).
+ *  • **Shared tabs.** `devmcp:tab-shared` (the user's toggle, or an agent's
+ *    `open_tab`) on top of `status.sharedTabs`.
+ *  • **Clients.** `devmcp:client`, then a `devmcp_status` to reconcile: the
+ *    status Rust emits right after a client event reads a cache refreshed with
+ *    `try_lock`, which can be one change behind.
+ *  • **Activity.** `devmcp:activity` on a tab lights that panel's banner for
+ *    `BANNER_IDLE_MS`, then it fades to the panel's dot.
+ *  • **Agent tabs.** `devmcp:open-tab-request` creates a browser panel whose
+ *    id is exactly the requested tab id, through the same `spawnBrowserPanel`
+ *    every other browser panel uses.
+ *
+ * Plain signals replaced whole, like `streaming-media.ts`, to keep clear of
+ * the Solid store trap where deleting a key inside a setter deletes nothing.
+ */
+
+import { createSignal } from 'solid-js';
+
+import {
+  DEVMCP_ACTIVITY_EVENT,
+  DEVMCP_CLIENT_EVENT,
+  DEVMCP_OPEN_TAB_REQUEST_EVENT,
+  DEVMCP_STATUS_EVENT,
+  DEVMCP_TAB_SHARED_EVENT,
+  devmcpDisconnect,
+  devmcpSetSettings,
+  devmcpSetTabShared,
+  devmcpStatus,
+  type DevMcpActivityEvent,
+  type DevMcpClient,
+  type DevMcpClientEvent,
+  type DevMcpOpenTabRequest,
+  type DevMcpSettings,
+  type DevMcpStatus,
+  type DevMcpTabSharedEvent,
+} from '../lib/commands';
+import { isTauri } from '../lib/platform';
+import { browserStore } from './browser';
+import { dataStore } from './data';
+
+/** How long a panel's "being controlled" banner stays after the agent's last call there. */
+export const BANNER_IDLE_MS = 5_000;
+
+/**
+ * How long an agent-opened panel gets to create its own webview before it is
+ * created off-screen instead. Well inside Rust's 15 s `open_tab` timeout.
+ */
+export const OPEN_TAB_FALLBACK_MS = 1_500;
+
+/** Rust's prefixes for streaming surfaces (`commands/streaming_app.rs`). */
+const STREAMING_MOUNT_PREFIX = 'streaming-app-';
+const STREAMING_WINDOW_PREFIX = 'astral-app-';
+
+/** A tab id Rust could have produced: a panel id, `panel-mcp-…`, `streaming-app-…`. */
+const TAB_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/* ── State ────────────────────────────────────────────────────────────────── */
+
+export interface TabActivity {
+  sessionId: number;
+  tool: string;
+  ok: boolean;
+  ts: number;
+}
+
+const [status, setStatus] = createSignal<DevMcpStatus | null>(null);
+const [shared, setShared] = createSignal<ReadonlySet<string>>(new Set());
+const [clients, setClients] = createSignal<readonly DevMcpClient[]>([]);
+const [activity, setActivity] = createSignal<ReadonlyMap<string, TabActivity>>(new Map());
+
+const bannerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** The last `devmcp_status` / `devmcp:status`, or `null` before the first one. */
+export { status as devmcpStatusSignal };
+
+/** The settings Rust has, or `null` before the first status. */
+export const devmcpSettings = (): DevMcpSettings | null => status()?.settings ?? null;
+
+/** Developer mode is on (as far as Rust last said). */
+export const devmcpEnabled = (): boolean => !!status()?.settings.enabled;
+
+/** Connected MCP clients. */
+export const devmcpClients = (): readonly DevMcpClient[] => clients();
+
+/** At least one MCP client is connected. */
+export const devmcpClientConnected = (): boolean => clients().length > 0;
+
+/** Ids of the tabs shared with AI. Reactive. */
+export const devmcpSharedTabs = (): ReadonlySet<string> => shared();
+
+export function isTabShared(tabId: string): boolean {
+  return shared().has(tabId);
+}
+
+/** `policy.rs` `TabKind`, read off the id the way `devmcp::tab_of_label` does. */
+export function tabKindOf(tabId: string): 'browser' | 'streaming' {
+  return tabId.startsWith(STREAMING_MOUNT_PREFIX) || tabId.startsWith(STREAMING_WINDOW_PREFIX) ? 'streaming' : 'browser';
+}
+
+/**
+ * `policy.rs` `tab_reachable`, mirrored to decide what to *show*. Rust
+ * re-checks it on every call; a drift here could only mislabel a panel.
+ */
+export function isTabReachable(tabId: string): boolean {
+  const s = status()?.settings;
+  if (!s?.enabled) return false;
+  const kind = tabKindOf(tabId);
+  switch (s.scope) {
+    case 'browser_and_streaming':
+      return true;
+    case 'browser':
+      return kind === 'browser';
+    case 'shared':
+      return kind === 'browser' && isTabShared(tabId);
+  }
+}
+
+const KNOWN_CLIENTS: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  'claude-ai': 'Claude',
+  cursor: 'Cursor',
+  'cursor-vscode': 'Cursor',
+  'visual-studio-code': 'VS Code',
+  windsurf: 'Windsurf',
+  codex: 'Codex',
+  'codex-mcp-client': 'Codex',
+  zed: 'Zed',
+};
+
+/**
+ * A client's display name, or `null` when it gave none. Client-supplied text:
+ * only ever rendered as text, and capped so a long one cannot push the
+ * banner's Stop button out of the header.
+ */
+export function clientDisplayName(name: string | undefined | null): string | null {
+  const raw = (name ?? '').trim();
+  if (!raw) return null;
+  const known = KNOWN_CLIENTS[raw.toLowerCase()];
+  if (known) return known;
+  return raw.length > 40 ? `${raw.slice(0, 39)}…` : raw;
+}
+
+export interface PanelBanner {
+  /** The client's display name, or `null` when it gave none. */
+  client: string | null;
+  tool: string;
+  ok: boolean;
+}
+
+/**
+ * What the banner on this tab's panel says, or `null` when there is none: no
+ * call there in the last `BANNER_IDLE_MS`, or the client that made it is gone.
+ */
+export function bannerFor(tabId: string): PanelBanner | null {
+  const a = activity().get(tabId);
+  if (!a) return null;
+  const client = clients().find((c) => c.sessionId === a.sessionId);
+  if (!client) return null;
+  return { client: clientDisplayName(client.name), tool: a.tool, ok: a.ok };
+}
+
+/**
+ * Whether the panel's persistent dot shows: a client is connected and could
+ * reach this tab right now.
+ */
+export function showsAgentDot(tabId: string): boolean {
+  return devmcpClientConnected() && isTabReachable(tabId);
+}
+
+/* ── Applying what Rust says ──────────────────────────────────────────────── */
+
+function dropActivity(keep: (a: TabActivity, tabId: string) => boolean): void {
+  const prev = activity();
+  let changed = false;
+  const next = new Map<string, TabActivity>();
+  for (const [tabId, a] of prev) {
+    if (keep(a, tabId)) next.set(tabId, a);
+    else {
+      changed = true;
+      const timer = bannerTimers.get(tabId);
+      if (timer) clearTimeout(timer);
+      bannerTimers.delete(tabId);
+    }
+  }
+  if (changed) setActivity(next);
+}
+
+/** `devmcp:status`, and every command that answers with a status. */
+export function applyDevMcpStatus(next: DevMcpStatus | null | undefined): void {
+  if (!next || typeof next !== 'object' || !next.settings) return;
+  setStatus(next);
+  setShared(new Set(next.sharedTabs ?? []));
+  setClients([...(next.clients ?? [])]);
+  const live = new Set((next.clients ?? []).map((c) => c.sessionId));
+  dropActivity((a) => next.settings.enabled && live.has(a.sessionId));
+}
+
+/** `devmcp:tab-shared`. */
+export function applyTabShared(e: DevMcpTabSharedEvent): void {
+  if (!e || typeof e.tabId !== 'string') return;
+  const prev = shared();
+  if (prev.has(e.tabId) === !!e.shared) return;
+  const next = new Set(prev);
+  if (e.shared) next.add(e.tabId);
+  else next.delete(e.tabId);
+  setShared(next);
+}
+
+/** `devmcp:client`. */
+export function applyClientEvent(e: DevMcpClientEvent): void {
+  if (!e || typeof e.sessionId !== 'number') return;
+  if (e.state === 'connected') {
+    const rest = clients().filter((c) => c.sessionId !== e.sessionId);
+    setClients([...rest, { sessionId: e.sessionId, name: e.clientName, version: e.clientVersion, connectedAt: e.ts }]);
+  } else {
+    if (clients().some((c) => c.sessionId === e.sessionId)) {
+      setClients(clients().filter((c) => c.sessionId !== e.sessionId));
+    }
+    dropActivity((a) => a.sessionId !== e.sessionId);
+  }
+}
+
+/** `devmcp:activity`. Only calls that name a tab light a banner. */
+export function applyActivity(e: DevMcpActivityEvent): void {
+  if (!e || typeof e.tabId !== 'string' || !e.tabId) return;
+  const tabId = e.tabId;
+  const next = new Map(activity());
+  next.set(tabId, { sessionId: e.sessionId, tool: String(e.tool ?? ''), ok: !!e.ok, ts: e.ts });
+  setActivity(next);
+  const old = bannerTimers.get(tabId);
+  if (old) clearTimeout(old);
+  bannerTimers.set(
+    tabId,
+    setTimeout(() => {
+      bannerTimers.delete(tabId);
+      dropActivity((_, id) => id !== tabId);
+    }, BANNER_IDLE_MS),
+  );
+}
+
+/* ── Agent-opened tabs ────────────────────────────────────────────────────── */
+
+function isHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `devmcp:open-tab-request`: open a browser panel whose id is exactly
+ * `tabId`, the normal way (`dataStore.spawnBrowserPanel` → `BrowserPanelBody`
+ * → `browser_tab_open(tabId, url, bounds)`), and mark it shared here at once —
+ * Rust already did.
+ *
+ * If the panel cannot create its webview soon (the Settings sheet is open and
+ * every webview is parked, the canvas is narrower than the panel…), the
+ * webview is created off-screen so the agent's `open_tab` resolves; the panel
+ * moves it into place when it can show it.
+ *
+ * Returns the panel id, or `null` for a payload that is not a request Rust
+ * could have sent (Rust then times out and tells the agent).
+ */
+export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
+  if (!req || typeof req.tabId !== 'string' || typeof req.url !== 'string') return null;
+  if (!TAB_ID.test(req.tabId) || tabKindOf(req.tabId) !== 'browser' || !isHttpUrl(req.url)) {
+    console.warn('[devmcp] ignored a malformed open-tab request:', req);
+    return null;
+  }
+  const id = dataStore.spawnBrowserPanel(req.url, { id: req.tabId });
+  const panel = dataStore.panels.find((p) => p.id === id);
+  if (panel?.hidden) dataStore.showPanel(id);
+  applyTabShared({ tabId: id, shared: true });
+  setTimeout(() => {
+    const still = dataStore.panels.find((p) => p.id === id);
+    if (!still || browserStore.isOpen(id)) return;
+    void browserStore.mountHidden(id, req.url, { w: Math.max(320, still.width - 12), h: Math.max(200, still.height - 90) });
+  }, OPEN_TAB_FALLBACK_MS);
+  return id;
+}
+
+/* ── Commands ─────────────────────────────────────────────────────────────── */
+
+/** Ask Rust for the status and apply it. Resolves `null` when it failed. */
+export async function refreshDevMcpStatus(): Promise<DevMcpStatus | null> {
+  if (!isTauri()) return null;
+  try {
+    const next = await devmcpStatus();
+    applyDevMcpStatus(next);
+    return next;
+  } catch (error) {
+    console.warn('[devmcp] devmcp_status failed:', error);
+    return null;
+  }
+}
+
+/**
+ * Save and apply settings. Shown at once and put back if Rust refuses.
+ * Rejects with Rust's message, for the settings pane to show.
+ */
+export async function updateDevMcpSettings(next: DevMcpSettings): Promise<void> {
+  const before = status();
+  if (before) setStatus({ ...before, settings: next });
+  try {
+    applyDevMcpStatus(await devmcpSetSettings(next));
+  } catch (error) {
+    if (before) setStatus(before);
+    throw error;
+  }
+}
+
+/** Share a tab with AI, or stop. Shown at once and put back if Rust refuses. */
+export async function setTabSharedWithAi(tabId: string, value: boolean): Promise<void> {
+  const was = isTabShared(tabId);
+  applyTabShared({ tabId, shared: value });
+  try {
+    await devmcpSetTabShared(tabId, value);
+  } catch (error) {
+    applyTabShared({ tabId, shared: was });
+    console.warn('[devmcp] devmcp_set_tab_shared failed:', error);
+  }
+}
+
+/** Disconnect every client (Rust also rotates the token). */
+export async function disconnectDevMcpClients(): Promise<void> {
+  try {
+    await devmcpDisconnect();
+    setClients([]);
+    dropActivity(() => false);
+  } catch (error) {
+    console.warn('[devmcp] devmcp_disconnect failed:', error);
+    throw error;
+  }
+}
+
+/* ── Wiring ───────────────────────────────────────────────────────────────── */
+
+/**
+ * Listen to Rust and ask for the status. Call once from the app shell; returns
+ * the cleanup. A no-op outside Tauri.
+ */
+export function installDevMcpBridge(): () => void {
+  if (typeof window === 'undefined' || !isTauri()) return () => {};
+  let disposed = false;
+  let sawStatus = false;
+  const stops: Array<() => void> = [];
+
+  void (async () => {
+    try {
+      const { listen } = await import('@tauri-apps/api/event');
+      const pairs = await Promise.all([
+        listen<DevMcpStatus>(DEVMCP_STATUS_EVENT, (e) => {
+          sawStatus = true;
+          applyDevMcpStatus(e.payload);
+        }),
+        listen<DevMcpClientEvent>(DEVMCP_CLIENT_EVENT, (e) => {
+          applyClientEvent(e.payload);
+          void refreshDevMcpStatus();
+        }),
+        listen<DevMcpActivityEvent>(DEVMCP_ACTIVITY_EVENT, (e) => applyActivity(e.payload)),
+        listen<DevMcpTabSharedEvent>(DEVMCP_TAB_SHARED_EVENT, (e) => applyTabShared(e.payload)),
+        listen<DevMcpOpenTabRequest>(DEVMCP_OPEN_TAB_REQUEST_EVENT, (e) => {
+          handleOpenTabRequest(e.payload);
+        }),
+      ]);
+      if (disposed) {
+        pairs.forEach((stop) => stop());
+        return;
+      }
+      stops.push(...pairs);
+      const current = await devmcpStatus();
+      if (!disposed && !sawStatus) applyDevMcpStatus(current);
+    } catch (error) {
+      console.warn('[devmcp] Developer mode bridge unavailable:', error);
+    }
+  })();
+
+  return () => {
+    disposed = true;
+    stops.splice(0).forEach((stop) => stop());
+  };
+}
+
+/** Cold start, for tests. */
+export function resetDevMcpForTests(): void {
+  for (const timer of bannerTimers.values()) clearTimeout(timer);
+  bannerTimers.clear();
+  setStatus(null);
+  setShared(new Set<string>());
+  setClients([]);
+  setActivity(new Map());
+}

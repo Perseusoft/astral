@@ -78,9 +78,24 @@ export function normalizeUserUrl(input: string): string {
   return 'https://www.google.com/search?q=' + encodeURIComponent(raw);
 }
 
+/**
+ * Tabs whose native webview has been asked for (`browser_tab_open` sent) and
+ * not closed since. Not reactive: only read to decide between "create" and
+ * "move", never rendered.
+ */
+const opened = new Set<string>();
+
+/** Where Rust parks a hidden webview (`commands/browser.rs` `HIDDEN_X/Y`). */
+const OFF_SCREEN = -100_000;
+
 export const browserStore = {
   getPanel(id: string): BrowserPanelState | undefined {
     return state.panels[id];
+  },
+
+  /** Whether this tab's webview was already created (by `mount` or `mountHidden`). */
+  isOpen(panelId: string): boolean {
+    return opened.has(panelId);
   },
 
   /** Called by BrowserPanelBody onMount when bounds are first known. */
@@ -91,11 +106,28 @@ export const browserStore = {
         history: [url], current: 0, title: t('browser.new_tab'), isLoading: true,
       });
     }
+    opened.add(panelId);
     try {
       await browserTabOpen({ tabId: panelId, url, ...bounds });
     } catch (e) {
+      opened.delete(panelId);
       console.error('[browser] mount failed:', e);
     }
+  },
+
+  /**
+   * Create the webview now, parked off-screen, for a panel that cannot show it
+   * yet.
+   *
+   * An agent's `open_tab` (Developer mode) waits for the webview to exist, and
+   * `BrowserPanelBody` only creates it once its placeholder is on screen and
+   * nothing covers it — which can be never within Rust's 15 s while, say, the
+   * Settings sheet is open. The body then finds the tab open and only moves it
+   * into place (`setBounds`), so the page is not loaded twice.
+   */
+  async mountHidden(panelId: string, initialUrl: string, size: { w: number; h: number } = { w: 900, h: 600 }) {
+    if (opened.has(panelId)) return;
+    await browserStore.mount(panelId, initialUrl, { x: OFF_SCREEN, y: OFF_SCREEN, w: size.w, h: size.h });
   },
 
   async setBounds(panelId: string, bounds: { x: number; y: number; w: number; h: number }) {
@@ -148,6 +180,7 @@ export const browserStore = {
   },
 
   async close(panelId: string) {
+    opened.delete(panelId);
     await browserTabClose(panelId).catch(() => {});
     setState('panels', (prev) => {
       const next = { ...prev };

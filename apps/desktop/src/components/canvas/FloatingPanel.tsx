@@ -66,6 +66,8 @@ import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
+import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
+import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
 import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
 import { formatDate, formatDateTime, formatNumber } from '../../lib/format-locale';
@@ -468,6 +470,17 @@ const FloatingPanel: Component<Props> = (props) => {
   });
 
   const color = () => SERVICE_COLORS[props.panel.serviceId] || '#FF7A3D';
+  /**
+   * This panel's tab id in Developer mode (`devmcp/mod.rs`), `null` when it
+   * is not a tab: a browser panel's own id, a mounted streaming service's
+   * `streaming-app-<svc>` once Rust has mounted it.
+   */
+  const devTabId = (): string | null =>
+    props.panel.kind === 'browser'
+      ? props.panel.id
+      : props.panel.kind === 'streaming'
+        ? streamingStore.tabId(props.panel.id)
+        : null;
 
   /**
    * The UADP inspector only makes sense where there is a UADP object behind the
@@ -796,6 +809,7 @@ const FloatingPanel: Component<Props> = (props) => {
         <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "min-width": '0', flex: '1' }}>
           <div style={{ width: '8px', height: '8px', "border-radius": '50%', background: color(), "flex-shrink": '0' }} />
           <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-medium)', color: 'var(--text-secondary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{props.panel.title}</span>
+          <DevAgentDot tabId={devTabId()} />
           {/* An item count and a data-source badge are claims about objects a
               service sent. A mounted streaming surface has none — it is a
               native webview, not a UADP answer — so a `0` and a provenance
@@ -811,6 +825,11 @@ const FloatingPanel: Component<Props> = (props) => {
           </Show>
         </div>
         <div style={{ display: 'flex', "align-items": 'center', gap: '2px' }}>
+          {/* Developer mode: share this browser panel with a connected AI.
+              Browser panels only — see DevShareToggle. */}
+          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
+            <DevShareToggle tabId={devTabId()} />
+          </Show>
           {/* Service indicator */}
           <div class="icon-btn" style={{ width: '20px', height: '20px', opacity: '0.5', cursor: 'default' }} title={props.panel.serviceId}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={color()} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -967,6 +986,12 @@ const FloatingPanel: Component<Props> = (props) => {
           </HdrBtn>
         </div>
       </div>
+
+      {/* Developer mode: an agent is acting on this panel. Chrome in normal
+          flow under the header, never over the native webview below it. */}
+      <Show when={!props.panel.minimized}>
+        <DevActivityBanner tabId={devTabId()} />
+      </Show>
 
       {/* Content language (§19) — Astral's chrome, deliberately above the body and
           outside every themed region: a statement about whose words these are,

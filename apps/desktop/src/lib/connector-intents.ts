@@ -88,6 +88,9 @@ export const SETTINGS_TABS = [
   { id: 'general' as const, labelKey: 'settings.tab.general' },
   { id: 'services' as const, labelKey: 'settings.tab.services' },
   { id: 'keys' as const, labelKey: 'settings.tab.keys' },
+  // Last: it is for developers, and the one tab whose switch hands a page to
+  // someone else.
+  { id: 'developer' as const, labelKey: 'settings.tab.developer' },
 ];
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]['id'];

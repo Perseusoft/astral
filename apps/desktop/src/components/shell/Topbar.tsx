@@ -21,6 +21,8 @@ import {
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
 import ServicesSettings from '../settings/ServicesSettings';
+import DeveloperSettings from '../settings/DeveloperSettings';
+import { DevMcpTopbarIndicator } from './DevMcpTopbarIndicator';
 import ConnectorsMenu from './ConnectorsMenu';
 import { StreamingNowPlayingPill } from './StreamingNowPlaying';
 import { localStartedAt, streamingNowPlaying, streamingStartedAt } from '../../store/streaming-media';
@@ -375,6 +377,9 @@ const Topbar: Component<Props> = (props) => {
         {/* Show-chat moved to a floating bubble (FAB) in App.tsx so the
             topbar stays clean when the sidebar is collapsed. */}
 
+        {/* Developer mode: an AI agent is connected. Only drawn while one is. */}
+        <DevMcpTopbarIndicator onOpen={() => { setSettingsTab('developer'); setSettingsOpen(true); }} />
+
         {/* Cart button */}
         <button class="icon-btn" data-tour="cart" onClick={() => cartStore.toggleCart()} title={t('topbar.cart', { count: String(cartStore.count) })} aria-label={t('topbar.cart', { count: String(cartStore.count) })}
           style={{ position: 'relative', ...(cartStore.count > 0 ? { background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.2)', color: '#f59e0b' } : {}) }}>
@@ -707,6 +712,7 @@ const Topbar: Component<Props> = (props) => {
           <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
           <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
           <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
+          <Show when={settingsTab() === 'developer'}><DeveloperSettings /></Show>
         </div>
       </div>
     </Show>

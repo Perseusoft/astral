@@ -358,3 +358,114 @@ export const streamingMediaMiniExit = (serviceId: string): Promise<void> =>
 /** Astral's own player (music panel, Mini TV) reports its state. */
 export const mediaLocalState = (state: LocalMediaState): Promise<void> =>
   invoke('media_local_state', { state });
+
+/* ── Developer mode / MCP ────────────────────────────────────────────────────
+ *
+ * The whole contract is `src-tauri/src/devmcp/mod.rs`'s module header, and
+ * the permission matrix behind it is `crates/astral-mcp/src/policy.rs`. Every
+ * shape below is a Rust struct serialised camelCase. Rust enforces what an
+ * agent may do on every call; nothing here is a security boundary — this side
+ * only shows the user what they allowed and what is happening.
+ *
+ * Every command is refused unless it comes from the main window.
+ */
+
+/** `policy.rs` `Scope`: which tabs an agent can reach at all. */
+export type DevMcpScope = 'shared' | 'browser' | 'browser_and_streaming';
+
+/** `policy.rs` `Groups`. `passwordFields` is not a tool group: it lets `type` write into password inputs. */
+export interface DevMcpGroups {
+  read: boolean;
+  navigate: boolean;
+  interact: boolean;
+  network: boolean;
+  console: boolean;
+  screenshot: boolean;
+  evaluate: boolean;
+  passwordFields: boolean;
+}
+
+/** `policy.rs` `Settings`. */
+export interface DevMcpSettings {
+  enabled: boolean;
+  scope: DevMcpScope;
+  groups: DevMcpGroups;
+}
+
+/** `server.rs` `ClientInfo`. `connectedAt` is ms epoch. */
+export interface DevMcpClient {
+  sessionId: number;
+  name?: string;
+  version?: string;
+  connectedAt: number;
+}
+
+/** `devmcp/mod.rs` `DevMcpStatus`. */
+export interface DevMcpStatus {
+  settings: DevMcpSettings;
+  listening: boolean;
+  platformSupported: boolean;
+  socketPath?: string;
+  auditLogPath?: string;
+  bridgePath?: string;
+  connectCommand: string;
+  clients: DevMcpClient[];
+  sharedTabs: string[];
+  error?: string;
+}
+
+/** `devmcp:client` — `server.rs` `ClientEvent`. */
+export interface DevMcpClientEvent {
+  sessionId: number;
+  state: 'connected' | 'disconnected';
+  clientName?: string;
+  clientVersion?: string;
+  ts: number;
+}
+
+/** `devmcp:activity` — `server.rs` `Activity`. `tabId` is absent for tools that name no tab. */
+export interface DevMcpActivityEvent {
+  sessionId: number;
+  tool: string;
+  tabId?: string;
+  ok: boolean;
+  ts: number;
+}
+
+/** `devmcp:tab-shared`. */
+export interface DevMcpTabSharedEvent {
+  tabId: string;
+  shared: boolean;
+}
+
+/**
+ * `devmcp:open-tab-request`: an agent called `open_tab`. The UI must create a
+ * browser panel whose id is exactly `tabId` and mount it; Rust resolves the
+ * request when that webview is created and gives up after 15 s.
+ */
+export interface DevMcpOpenTabRequest {
+  requestId: string;
+  tabId: string;
+  url: string;
+}
+
+export const DEVMCP_CLIENT_EVENT = 'devmcp:client';
+export const DEVMCP_ACTIVITY_EVENT = 'devmcp:activity';
+export const DEVMCP_TAB_SHARED_EVENT = 'devmcp:tab-shared';
+export const DEVMCP_STATUS_EVENT = 'devmcp:status';
+export const DEVMCP_OPEN_TAB_REQUEST_EVENT = 'devmcp:open-tab-request';
+
+export const devmcpGetSettings = (): Promise<DevMcpSettings> => invoke<DevMcpSettings>('devmcp_get_settings');
+
+/** Save and apply live (starts/stops the socket). Resolves with the new status. */
+export const devmcpSetSettings = (settings: DevMcpSettings): Promise<DevMcpStatus> =>
+  invoke<DevMcpStatus>('devmcp_set_settings', { settings });
+
+/** Rejects for an id that is not a tab. */
+export const devmcpSetTabShared = (tabId: string, shared: boolean): Promise<void> =>
+  invoke('devmcp_set_tab_shared', { tabId, shared });
+
+/** Kill every MCP session and rotate the token: a client has to reconnect from scratch. */
+export const devmcpDisconnect = (): Promise<void> => invoke('devmcp_disconnect');
+
+export const devmcpStatus = (): Promise<DevMcpStatus> => invoke<DevMcpStatus>('devmcp_status');

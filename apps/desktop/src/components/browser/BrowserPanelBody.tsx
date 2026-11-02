@@ -82,6 +82,15 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
   function syncBounds() {
     if (!placeholderRef) return;
+    // Minimized, or a full-screen sheet is up: stay hidden. Every caller —
+    // the ResizeObserver, the panels effect, the first frame — goes through
+    // here, and without this a panel created while the Settings sheet was
+    // open (say, a tab an agent opened in Developer mode) put its webview on
+    // top of the sheet.
+    if (props.minimized || browserOverlays.isBlocked()) {
+      hideWebview();
+      return;
+    }
     // Never send a mid-transform rect (entrance keyframes scale the panel to
     // 0.94 and shift it 40px) — see lib/panel-motion.ts. Hold and resync when
     // the panel settles.
@@ -145,7 +154,11 @@ export const BrowserPanelBody: Component<Props> = (props) => {
     setIsHidden(false);
     if (!mounted) {
       mounted = true;
-      browserStore.mount(props.panelId, props.initialUrl, bounds);
+      // Already created off-screen (an agent's `open_tab` while this panel
+      // could not be shown — `browserStore.mountHidden`): move it, do not
+      // load the page a second time.
+      if (browserStore.isOpen(props.panelId)) browserStore.setBounds(props.panelId, bounds);
+      else browserStore.mount(props.panelId, props.initialUrl, bounds);
     } else {
       browserStore.setBounds(props.panelId, bounds);
     }

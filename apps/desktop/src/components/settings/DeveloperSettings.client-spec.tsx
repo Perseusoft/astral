@@ -1,0 +1,219 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const { render } = await import('solid-js/web');
+
+/**
+ * Settings → Developer, rendered for real, with every `invoke` watched.
+ *
+ * What it pins: each control sends `devmcp_set_settings` with the **whole**
+ * settings object (Rust deserialises `Settings`, and a partial object would
+ * silently reset the missing fields to their defaults), everything but the
+ * master switch is disabled while the mode is off, the risky groups are
+ * marked, an unsupported platform says so and cannot be switched on, and the
+ * connection block shows Rust's command, clients and audit log.
+ *
+ * Runs only under `apps/desktop/vitest.solid.config.ts`.
+ */
+
+const invoke = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+
+const { default: DeveloperSettings } = await import('./DeveloperSettings');
+const dev = await import('../../store/devmcp');
+const { setLanguage } = await import('../../store/language');
+import type { DevMcpSettings, DevMcpStatus } from '../../lib/commands';
+
+const settings = (over: Partial<DevMcpSettings> = {}): DevMcpSettings => ({
+  enabled: true,
+  scope: 'shared',
+  groups: {
+    read: true,
+    navigate: true,
+    interact: true,
+    network: true,
+    console: true,
+    screenshot: true,
+    evaluate: false,
+    passwordFields: false,
+  },
+  ...over,
+});
+
+const status = (over: Partial<DevMcpStatus> = {}): DevMcpStatus => ({
+  settings: settings(),
+  listening: true,
+  platformSupported: true,
+  connectCommand: 'claude mcp add astral -- "/Applications/Astral.app/astral-mcp"',
+  auditLogPath: '/Users/me/Library/Application Support/astral/devmcp-audit.jsonl',
+  clients: [],
+  sharedTabs: [],
+  ...over,
+});
+
+let current: DevMcpStatus;
+let dispose: (() => void) | undefined;
+let host: HTMLDivElement;
+
+const calls = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd);
+const sent = () => calls('devmcp_set_settings').map((c) => (c[1] as { settings: DevMcpSettings }).settings);
+const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector<T & HTMLElement>(sel);
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+function mount(s: DevMcpStatus): void {
+  current = s;
+  dev.applyDevMcpStatus(s);
+  dispose = render(() => <DeveloperSettings />, host);
+}
+
+beforeEach(() => {
+  setLanguage('en');
+  invoke.mockReset();
+  invoke.mockImplementation((cmd: string, args?: { settings?: DevMcpSettings }) => {
+    if (cmd === 'devmcp_status') return Promise.resolve(current);
+    if (cmd === 'devmcp_set_settings') {
+      current = { ...current, settings: args!.settings! };
+      return Promise.resolve(current);
+    }
+    return Promise.resolve(null);
+  });
+  dev.resetDevMcpForTests();
+  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+  host = document.createElement('div');
+  document.body.appendChild(host);
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  host.remove();
+  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+});
+
+describe('while the mode is off', () => {
+  it('only the master switch can be used', () => {
+    mount(status({ settings: settings({ enabled: false }), listening: false }));
+    expect(q<HTMLButtonElement>('[data-devmcp-switch="enabled"]')!.disabled).toBe(false);
+    expect(q<HTMLFieldSetElement>('fieldset[data-devmcp-controls]')!.disabled).toBe(true);
+    for (const el of host.querySelectorAll<HTMLButtonElement>('[data-devmcp-scope], [data-devmcp-group] button, [data-devmcp-disconnect]')) {
+      expect(el.disabled, el.outerHTML.slice(0, 60)).toBe(true);
+    }
+    expect(q('[data-devmcp-connection]')!.textContent).toContain('Off');
+  });
+
+  it('the master switch turns it on with the whole settings object', async () => {
+    mount(status({ settings: settings({ enabled: false }), listening: false }));
+    q('[data-devmcp-switch="enabled"]')!.click();
+    await settle();
+    expect(sent()).toEqual([settings({ enabled: true })]);
+    expect(q<HTMLFieldSetElement>('fieldset[data-devmcp-controls]')!.disabled).toBe(false);
+  });
+
+  it('warns what a connected AI can do', () => {
+    mount(status({ settings: settings({ enabled: false }) }));
+    expect(q('[data-devmcp-warning]')!.textContent).toMatch(/read and act on every page/);
+  });
+});
+
+describe('while the mode is on', () => {
+  it('a scope sends the whole settings with that scope', async () => {
+    mount(status());
+    const radio = q<HTMLButtonElement>('[data-devmcp-scope="browser"]')!;
+    expect(radio.getAttribute('aria-checked')).toBe('false');
+    radio.click();
+    await settle();
+    expect(sent()).toEqual([settings({ scope: 'browser' })]);
+    expect(radio.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('each scope has its consequence written under it', () => {
+    mount(status());
+    expect(q('[data-devmcp-scope="browser"]')!.textContent).toMatch(/logged in/);
+    expect(q('[data-devmcp-scope="browser_and_streaming"]')!.textContent).toMatch(/streaming/);
+    expect(q('[data-devmcp-scope="shared"]')!.textContent).toMatch(/AI opens itself/);
+  });
+
+  it('a group switch sends the whole settings with that group flipped', async () => {
+    mount(status());
+    q('[data-devmcp-switch="evaluate"]')!.click();
+    await settle();
+    const s = settings();
+    expect(sent()).toEqual([{ ...s, groups: { ...s.groups, evaluate: true } }]);
+  });
+
+  it('marks evaluate and password fields as risky, and only those', () => {
+    mount(status());
+    const risky = [...host.querySelectorAll('[data-devmcp-group][data-risky="true"]')].map((el) => el.getAttribute('data-devmcp-group'));
+    expect(risky).toEqual(['evaluate', 'passwordFields']);
+    expect(host.querySelectorAll('[data-devmcp-risky]')).toHaveLength(2);
+    expect(q('[data-devmcp-switch="evaluate"]')!.getAttribute('aria-checked')).toBe('false');
+    expect(q('[data-devmcp-switch="passwordFields"]')!.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('shows a refusal and puts the switch back', async () => {
+    mount(status());
+    invoke.mockImplementation((cmd: string) =>
+      cmd === 'devmcp_set_settings' ? Promise.reject('could not save Developer settings: read-only') : Promise.resolve(current),
+    );
+    q('[data-devmcp-switch="read"]')!.click();
+    await settle();
+    expect(q('[data-devmcp-error]')!.textContent).toMatch(/read-only/);
+    expect(q('[data-devmcp-switch="read"]')!.getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('connection', () => {
+  it('shows listening, the command, the clients and the audit log', () => {
+    mount(status({ clients: [{ sessionId: 3, name: 'claude-code', version: '2.0.1', connectedAt: Date.UTC(2026, 10, 2, 9, 30) }] }));
+    expect(q('[data-devmcp-connection]')!.getAttribute('data-devmcp-connection')).toBe('ok');
+    expect(q('[data-devmcp-command]')!.textContent).toBe(current.connectCommand);
+    const client = q('[data-devmcp-client="3"]')!;
+    expect(client.textContent).toContain('Claude Code');
+    expect(client.textContent).toContain('2.0.1');
+    expect(client.textContent).toMatch(/since/);
+    expect(q('[data-devmcp-audit]')!.textContent).toBe(current.auditLogPath);
+  });
+
+  it('copies the command', async () => {
+    mount(status());
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    q('[data-devmcp-copy]')!.click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith(current.connectCommand);
+    expect(q('[data-devmcp-copy]')!.textContent).toBe('Copied');
+  });
+
+  it('Disconnect all calls devmcp_disconnect, and is off with nobody to disconnect', async () => {
+    mount(status());
+    expect(q<HTMLButtonElement>('[data-devmcp-disconnect]')!.disabled).toBe(true);
+    dev.applyClientEvent({ sessionId: 1, state: 'connected', clientName: 'cursor', ts: 1 });
+    const button = q<HTMLButtonElement>('[data-devmcp-disconnect]')!;
+    expect(button.disabled).toBe(false);
+    button.click();
+    await settle();
+    expect(calls('devmcp_disconnect')).toEqual([['devmcp_disconnect']]);
+    expect(q('[data-devmcp-no-clients]')).not.toBeNull();
+  });
+
+  it('says so honestly when the platform is not supported, and cannot be switched on', () => {
+    mount(status({ settings: settings({ enabled: false }), listening: false, platformSupported: false }));
+    expect(q('[data-devmcp-unsupported]')).not.toBeNull();
+    expect(q('[data-devmcp-connection]')!.textContent).toContain('Not supported');
+    expect(q<HTMLButtonElement>('[data-devmcp-switch="enabled"]')!.disabled).toBe(true);
+  });
+
+  it('shows Rust\'s error', () => {
+    mount(status({ listening: false, error: 'socket path too long' }));
+    expect(q('[data-devmcp-connection]')!.getAttribute('data-devmcp-connection')).toBe('error');
+    expect(q('[data-devmcp-connection]')!.textContent).toContain('socket path too long');
+  });
+
+  it('asks Rust for the status when it opens', async () => {
+    mount(status());
+    await settle();
+    expect(calls('devmcp_status').length).toBeGreaterThanOrEqual(1);
+  });
+});
