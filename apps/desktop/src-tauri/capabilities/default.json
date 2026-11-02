@@ -67,6 +67,9 @@
     "allow-devmcp-set-settings",
     "allow-devmcp-set-tab-shared",
     "allow-devmcp-disconnect",
-    "allow-devmcp-status"
+    "allow-devmcp-status",
+    "allow-resources-snapshot",
+    "allow-resources-watch",
+    "allow-resources-unwatch"
   ]
 }

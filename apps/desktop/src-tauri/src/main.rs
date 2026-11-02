@@ -230,6 +230,11 @@ fn main() {
             devmcp::devmcp_set_tab_shared,
             devmcp::devmcp_disconnect,
             devmcp::devmcp_status,
+            // Resource usage per web view and process (`commands/resources.rs`).
+            // Main window only, like Developer mode.
+            commands::resources::resources_snapshot,
+            commands::resources::resources_watch,
+            commands::resources::resources_unwatch,
         ])
         .build(tauri::generate_context!())
         .expect("error building tauri")

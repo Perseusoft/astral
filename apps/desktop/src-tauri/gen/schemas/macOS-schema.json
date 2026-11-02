@@ -555,6 +555,24 @@
           "markdownDescription": "Enables the prism_shareable command without any pre-configured scope."
         },
         {
+          "description": "Enables the resources_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resources-snapshot",
+          "markdownDescription": "Enables the resources_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the resources_unwatch command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resources-unwatch",
+          "markdownDescription": "Enables the resources_unwatch command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the resources_watch command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-resources-watch",
+          "markdownDescription": "Enables the resources_watch command without any pre-configured scope."
+        },
+        {
           "description": "Enables the secret_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-secret-delete",
@@ -871,6 +889,24 @@
           "type": "string",
           "const": "deny-prism-shareable",
           "markdownDescription": "Denies the prism_shareable command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resources_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resources-snapshot",
+          "markdownDescription": "Denies the resources_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resources_unwatch command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resources-unwatch",
+          "markdownDescription": "Denies the resources_unwatch command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the resources_watch command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-resources-watch",
+          "markdownDescription": "Denies the resources_watch command without any pre-configured scope."
         },
         {
           "description": "Denies the secret_delete command without any pre-configured scope.",

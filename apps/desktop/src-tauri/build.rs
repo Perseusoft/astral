@@ -113,6 +113,12 @@ fn main() {
                 "devmcp_set_tab_shared",
                 "devmcp_disconnect",
                 "devmcp_status",
+                // `commands/resources.rs`: memory/CPU per web view and
+                // process. Main window only (default.json; each command also
+                // re-checks the caller's label).
+                "resources_snapshot",
+                "resources_watch",
+                "resources_unwatch",
             ]),
         ),
     )
