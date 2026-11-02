@@ -4,7 +4,7 @@
   "version": "0.1.10",
   "identifier": "tech.perseusoft.astral",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "cargo build -p astral-mcp && pnpm dev",
     "beforeBuildCommand": "pnpm build",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"

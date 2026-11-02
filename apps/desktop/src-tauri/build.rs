@@ -35,6 +35,11 @@ fn main() {
                 "browser_tab_navigate",
                 "browser_tab_close",
                 "browser_tab_toggle_devtools",
+                // `commands/browser_profile.rs` and `commands/browser_site_data.rs`.
+                "browser_profiles_list",
+                "browser_profile_delete",
+                "browser_tab_clear_site_data",
+                "browser_tab_hard_reload",
                 // `commands/web_session.rs`. Reads which domains hold
                 // website data and which cookie *names* exist — never a cookie
                 // value — so the streaming menu can say "signed in", "not
@@ -113,6 +118,9 @@ fn main() {
                 "devmcp_set_tab_shared",
                 "devmcp_disconnect",
                 "devmcp_status",
+                "devmcp_client_targets",
+                "devmcp_client_install",
+                "devmcp_client_uninstall",
             ]),
         ),
     )

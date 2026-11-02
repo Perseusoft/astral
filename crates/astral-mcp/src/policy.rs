@@ -193,7 +193,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "list_tabs",
         group: ToolGroup::Read,
         needs_tab: false,
-        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active. Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope.",
+        description: "List the Astral tabs you may use: id, title, url, kind (browser|streaming), shared, active, profile (the tab's cookie/storage jar: default, ephemeral, or project with an id). Only tabs the user shared with AI (or that you opened) appear unless the user widened the scope.",
         args: &[],
     },
     ToolSpec {
@@ -255,6 +255,13 @@ pub const CATALOG: &[ToolSpec] = &[
     ToolSpec { name: "back", group: ToolGroup::Navigate, needs_tab: true, description: "Go back in a tab's history and wait for the page to load. Returns navigated and url.", args: &[TAB, NAV_TIMEOUT] },
     ToolSpec { name: "forward", group: ToolGroup::Navigate, needs_tab: true, description: "Go forward in a tab's history and wait for the page to load. Returns navigated and url.", args: &[TAB, NAV_TIMEOUT] },
     ToolSpec { name: "reload", group: ToolGroup::Navigate, needs_tab: true, description: "Reload a tab and wait for it to load. Refs become stale.", args: &[TAB, NAV_TIMEOUT] },
+    ToolSpec {
+        name: "hard_reload",
+        group: ToolGroup::Navigate,
+        needs_tab: true,
+        description: "Reload a tab bypassing the HTTP cache (end-to-end revalidation, like Cmd+Shift+R) and wait for it to load. Cookies and storage are kept. Returns navigated, url, settled. Refs become stale.",
+        args: &[TAB, NAV_TIMEOUT],
+    },
     ToolSpec {
         name: "click",
         group: ToolGroup::Interact,
@@ -372,7 +379,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "batch",
         group: ToolGroup::Read,
         needs_tab: true,
-        description: "Run several steps on one tab in one call and stop at the first failure (an error, pass=false, met=false or ok=false). Steps: [{tool, args}] with tool one of click, type, select, press_key, scroll, wait_for, navigate, back, forward, reload, find, snapshot, snapshot_diff, verify_text_visible, verify_element, verify_value, verify_url; args as for that tool, without tabId. Each step is permission-checked and audited like a separate call. Returns {ok, completed, stoppedAt, results:[{step, tool, ok, result|error}]}.",
+        description: "Run several steps on one tab in one call and stop at the first failure (an error, pass=false, met=false or ok=false). Steps: [{tool, args}] with tool one of click, type, select, press_key, scroll, wait_for, navigate, back, forward, reload, hard_reload, find, snapshot, snapshot_diff, verify_text_visible, verify_element, verify_value, verify_url; args as for that tool, without tabId. Each step is permission-checked and audited like a separate call. Returns {ok, completed, stoppedAt, results:[{step, tool, ok, result|error}]}.",
         args: &[
             TAB,
             (

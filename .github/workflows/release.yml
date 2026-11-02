@@ -129,6 +129,35 @@ jobs:
             echo "WARNING: .env.production not found, using defaults"
           fi
 
+      - name: Build the astral-mcp sidecar
+        # Developer mode's stdio bridge (crates/astral-mcp), shipped inside the
+        # installers as a Tauri `externalBin` so `devmcp_status.bridgePath` and
+        # the one-click client setup can point MCP clients at an absolute path
+        # that exists: Astral.app/Contents/MacOS/astral-mcp, beside astral.exe,
+        # /usr/bin/astral-mcp in the .deb.
+        #
+        # The bundler looks for `binaries/astral-mcp-<target triple>[.exe]` and
+        # strips the triple when it copies it in. Built for exactly the triple
+        # the app is built for — the host's when the leg passes no --target.
+        #
+        # `externalBin` lives in tauri.sidecar.conf.json and is merged with
+        # `--config` below, ONLY here: in tauri.conf.json it would make every
+        # `cargo build`/`cargo test` of the desktop crate fail until this file
+        # existed (tauri-build checks it), and `cargo tauri dev` gets the bridge
+        # from `beforeDevCommand` instead.
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          TRIPLE="${RUST_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+          cargo build --release -p astral-mcp --target "$TRIPLE"
+          EXT=""
+          case "$TRIPLE" in *windows*) EXT=".exe" ;; esac
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp "target/${TRIPLE}/release/astral-mcp${EXT}" "apps/desktop/src-tauri/binaries/astral-mcp-${TRIPLE}${EXT}"
+          ls -la apps/desktop/src-tauri/binaries
+
       - name: Build Tauri app
         id: tauri
         uses: tauri-apps/tauri-action@v0.5
@@ -138,7 +167,42 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/desktop
-          args: ${{ matrix.args }}
+          # The sidecar config is merged here and nowhere else (see the step
+          # above). Absolute, so it does not depend on the action's cwd.
+          args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json
+
+      - name: The bundled MCP bridge is inside the app and signed (macOS)
+        # The bundler signs every `externalBin` with the app's identity before
+        # it signs the bundle (today ad-hoc, `signingIdentity: "-"`; with
+        # APPLE_SIGNING_IDENTITY set, a Developer ID with the hardened runtime,
+        # which notarization requires of every Mach-O inside the .app). A
+        # sidecar missing from Contents/MacOS, or unsigned, fails `codesign
+        # --deep --strict` on the bundle — and notarization later — so it is
+        # checked here rather than discovered by a user's MCP client.
+        if: startsWith(matrix.platform, 'macos')
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          APP=$(find "target/${RUST_TARGET}/release/bundle/macos" -maxdepth 1 -name "*.app" -type d | head -1)
+          echo "app: ${APP}"
+          test -x "${APP}/Contents/MacOS/astral-mcp"
+          codesign --verify --strict --verbose=2 "${APP}/Contents/MacOS/astral-mcp"
+          codesign --display --verbose=2 "${APP}/Contents/MacOS/astral-mcp" 2>&1 | grep -E "^(Identifier|Authority|Signature|CodeDirectory)" || true
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+          lipo -archs "${APP}/Contents/MacOS/astral-mcp"
+          if [ "$(uname -m)" = "$(lipo -archs "${APP}/Contents/MacOS/astral-mcp")" ]; then
+            "${APP}/Contents/MacOS/astral-mcp" --version
+          fi
+
+      - name: The bundled MCP bridge is inside the .deb (Linux)
+        if: matrix.platform == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEB=$(find target/release/bundle/deb -name "*.deb" | head -1)
+          dpkg-deb -c "${DEB}" | grep -E "usr/bin/astral-mcp$"
 
       - name: List produced bundles (debug)
         shell: bash

@@ -1,6 +1,9 @@
 # Rust
 target/
 Cargo.lock
+# The astral-mcp sidecar, built per target triple by the release workflow
+# (see apps/desktop/src-tauri/tauri.sidecar.conf.json). Never committed.
+apps/desktop/src-tauri/binaries/
 
 # Node
 node_modules/

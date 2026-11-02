@@ -16,7 +16,7 @@ use astral_mcp::bridge;
 use astral_mcp::hub::DevHub;
 use astral_mcp::input::{NativeInput, NativeReport};
 use astral_mcp::policy::{Groups, Settings, TabKind};
-use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, PageState, TabInfo};
+use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, PageState, TabInfo, TabProfile};
 use astral_mcp::transport::DevPaths;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
@@ -36,6 +36,8 @@ struct Page {
     swallow: bool,
     /// The ref `point` last aimed at: where a native click lands.
     aimed: String,
+    /// What the last `Host::navigate` was asked to do.
+    last_nav: Option<NavAction>,
 }
 
 struct Fake {
@@ -60,6 +62,7 @@ impl Fake {
                 trusted_down: false,
                 swallow: false,
                 aimed: String::new(),
+                last_nav: None,
             }),
             activity: Mutex::new(vec![]),
         }
@@ -87,7 +90,7 @@ impl Host for Fake {
     }
     async fn list_tabs(&self) -> Vec<TabInfo> {
         let url = self.page.lock().unwrap().url.clone();
-        vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true }]
+        vec![TabInfo { id: "p1".into(), title: "Fake".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
     }
     async fn call_isolated(&self, _tab: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
         let args: Value = serde_json::from_str(&args_json).unwrap();
@@ -132,8 +135,10 @@ impl Host for Fake {
     async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
-    async fn navigate(&self, _tab_id: &str, _action: NavAction) -> Result<(), String> {
-        self.page.lock().unwrap().nav_started = Some(Instant::now());
+    async fn navigate(&self, _tab_id: &str, action: NavAction) -> Result<(), String> {
+        let mut p = self.page.lock().unwrap();
+        p.nav_started = Some(Instant::now());
+        p.last_nav = Some(action);
         Ok(())
     }
     async fn open_tab(&self, _url: Url) -> Result<String, String> {
@@ -330,5 +335,26 @@ async fn snapshot_diff_reports_changes_then_a_new_document() {
     assert_eq!(nav["navigated"], true, "{nav}");
     let after = text(&c.call("snapshot_diff", json!({"tabId": "p1"})).await);
     assert!(after.contains("new document") && after.contains("Page two"), "{after}");
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hard_reload_settles_like_reload_and_runs_in_a_batch() {
+    let (host, server, mut c, _d) = connect().await;
+    let r = c.call("hard_reload", json!({"tabId": "p1"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    assert_eq!(host.page.lock().unwrap().last_nav, Some(NavAction::HardReload));
+    assert_eq!(v["navigated"], true, "{v}");
+    assert_eq!(v["newDocument"], true, "{v}");
+    assert_eq!(v["settled"], true, "{v}");
+    assert!(v["url"].is_string(), "{v}");
+    assert!(v["waitedMs"].is_u64(), "{v}");
+
+    host.page.lock().unwrap().last_nav = None;
+    let v = body(&c.call("batch", json!({"tabId": "p1", "steps": [{"tool": "hard_reload", "args": {}}]})).await);
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["completed"], 1, "{v}");
+    assert_eq!(host.page.lock().unwrap().last_nav, Some(NavAction::HardReload));
     server.stop();
 }

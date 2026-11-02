@@ -4,6 +4,8 @@
 //! frontend can call via `invoke()`.
 
 pub mod browser;
+pub mod browser_profile;
+pub mod browser_site_data;
 pub mod byok;
 pub mod fetch_url;
 pub mod gateway;

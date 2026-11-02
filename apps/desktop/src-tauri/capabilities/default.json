@@ -29,6 +29,10 @@
     "allow-browser-tab-navigate",
     "allow-browser-tab-close",
     "allow-browser-tab-toggle-devtools",
+    "allow-browser-profiles-list",
+    "allow-browser-profile-delete",
+    "allow-browser-tab-clear-site-data",
+    "allow-browser-tab-hard-reload",
     "allow-browser-session-probe",
     "allow-streaming-app-mount",
     "allow-streaming-app-open",
@@ -67,6 +71,9 @@
     "allow-devmcp-set-settings",
     "allow-devmcp-set-tab-shared",
     "allow-devmcp-disconnect",
-    "allow-devmcp-status"
+    "allow-devmcp-status",
+    "allow-devmcp-client-targets",
+    "allow-devmcp-client-install",
+    "allow-devmcp-client-uninstall"
   ]
 }

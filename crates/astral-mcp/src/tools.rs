@@ -1,7 +1,7 @@
 //! The tools: what each `tools/call` does once `server.rs` has authorized it.
 //!
 //! Actions that may navigate (click, Enter, a submitting `type`, `select`,
-//! `navigate/back/forward/reload`) record what the tab showed before
+//! `navigate/back/forward/reload/hard_reload`) record what the tab showed before
 //! (`nav::Before`) and then settle (`nav::NavWatch`), so their result says
 //! `navigated` and, when it did, waits for the new page to load and go quiet.
 //!
@@ -40,8 +40,8 @@ use crate::urls::agent_url;
 /// tab; nothing that opens tabs, evaluates code, reads network/console or
 /// takes screenshots.
 pub const BATCH_TOOLS: &[&str] = &[
-    "click", "type", "select", "press_key", "scroll", "wait_for", "navigate", "back", "forward", "reload", "find", "snapshot",
-    "snapshot_diff", "verify_text_visible", "verify_element", "verify_value", "verify_url",
+    "click", "type", "select", "press_key", "scroll", "wait_for", "navigate", "back", "forward", "reload", "hard_reload", "find",
+    "snapshot", "snapshot_diff", "verify_text_visible", "verify_element", "verify_value", "verify_url",
 ];
 pub const MAX_BATCH_STEPS: usize = 30;
 
@@ -259,6 +259,7 @@ impl<H: Host> Handler<H> {
                 "back" => self.navigate(id, tab, NavAction::Back, args).await,
                 "forward" => self.navigate(id, tab, NavAction::Forward, args).await,
                 "reload" => self.navigate(id, tab, NavAction::Reload, args).await,
+                "hard_reload" => self.navigate(id, tab, NavAction::HardReload, args).await,
                 "click" => self.click(id, args).await,
                 "type" => self.type_text(id, args, settings).await,
                 "select" => {
