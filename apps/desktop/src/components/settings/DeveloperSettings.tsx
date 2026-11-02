@@ -3,6 +3,8 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { t } from '../../i18n';
 import type { DevMcpGroups, DevMcpScope, DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
+import BrowserProfilesCard from './BrowserProfilesCard';
+import McpClientsCard from './McpClientsCard';
 import {
   clientDisplayName,
   devmcpClients,
@@ -236,6 +238,11 @@ const DeveloperSettings: Component = () => {
             <div role="alert" data-devmcp-error style={{ ...HINT, color: RISK }}>{saveError()}</div>
           </Show>
         </div>
+
+        {/* Connect your AI tool — directly under the master switch, and usable
+            whatever the switch says: it only edits the tool's config file, so
+            "turn on, then Connect" is two clicks with nothing to scroll to. */}
+        <McpClientsCard bridgeWarning={status()?.bridgeWarning} enabled={enabled()} />
 
         <fieldset
           data-devmcp-controls
@@ -504,6 +511,9 @@ const DeveloperSettings: Component = () => {
             </Show>
           </div>
         </fieldset>
+
+        {/* Project profiles work with or without Developer mode. */}
+        <BrowserProfilesCard />
       </Show>
     </div>
   );

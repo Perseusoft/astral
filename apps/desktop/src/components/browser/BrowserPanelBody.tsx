@@ -4,6 +4,7 @@ import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
 import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import type { TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 
 interface Props {
@@ -14,6 +15,12 @@ interface Props {
    * resize grip on top of the placeholder area. The native FloatingPanel grips
    * sit underneath the OS-level webview and become unclickable. */
   onResizeStart: (e: MouseEvent) => void;
+  /**
+   * The data store the webview is created on (`FloatingPanel.browserProfile`).
+   * Read once, when the webview is first created: a profile cannot change for
+   * a live tab.
+   */
+  profile?: TabProfile;
 }
 
 /**
@@ -158,7 +165,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       // could not be shown — `browserStore.mountHidden`): move it, do not
       // load the page a second time.
       if (browserStore.isOpen(props.panelId)) browserStore.setBounds(props.panelId, bounds);
-      else browserStore.mount(props.panelId, props.initialUrl, bounds);
+      else browserStore.mount(props.panelId, props.initialUrl, bounds, props.profile);
     } else {
       browserStore.setBounds(props.panelId, bounds);
     }
@@ -354,6 +361,24 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               </svg>
             }
           />
+        </div>
+      </Show>
+
+      <Show when={!props.minimized && panelState()?.openError}>
+        <div
+          role="alert"
+          data-browser-open-error
+          style={{
+            padding: '6px 10px',
+            'font-size': 'var(--font-caption)',
+            color: '#ef4444',
+            background: 'rgba(239,68,68,0.08)',
+            'border-bottom': '1px solid rgba(239,68,68,0.3)',
+            'flex-shrink': '0',
+            'line-height': '1.4',
+          }}
+        >
+          {t('devmenu.open_failed', { error: panelState()!.openError! })}
         </div>
       </Show>
 

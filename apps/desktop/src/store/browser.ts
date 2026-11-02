@@ -9,6 +9,11 @@ import {
   browserTabNavigate,
   browserTabClose,
   browserTabToggleDevtools,
+  browserTabClearSiteData,
+  browserTabHardReload,
+  type ClearSiteDataResult,
+  type SiteDataKind,
+  type TabProfile,
 } from '../lib/commands';
 import { recordSiteVisit } from './visited-sites';
 
@@ -17,6 +22,11 @@ export interface BrowserPanelState {
   current: number;
   title: string;
   isLoading: boolean;
+  /**
+   * Why the webview could not be created (Rust's message), e.g. a project
+   * profile on macOS before 14. Shown by the panel instead of a blank page.
+   */
+  openError?: string;
 }
 
 interface State {
@@ -98,8 +108,24 @@ export const browserStore = {
     return opened.has(panelId);
   },
 
-  /** Called by BrowserPanelBody onMount when bounds are first known. */
-  async mount(panelId: string, initialUrl: string, bounds: { x: number; y: number; w: number; h: number }) {
+  /** The URL the tab is on now (as far as page-loaded events said), or `null`. */
+  currentUrl(panelId: string): string | null {
+    const p = state.panels[panelId];
+    return p ? p.history[p.current] ?? null : null;
+  },
+
+  /**
+   * Called by BrowserPanelBody onMount when bounds are first known.
+   *
+   * `profile` picks the webview's data store; it only applies here, when the
+   * webview is created (Rust refuses a different one for an existing tab).
+   */
+  async mount(
+    panelId: string,
+    initialUrl: string,
+    bounds: { x: number; y: number; w: number; h: number },
+    profile?: TabProfile,
+  ) {
     const url = normalizeUserUrl(initialUrl);
     if (!state.panels[panelId]) {
       setState('panels', panelId, {
@@ -108,9 +134,10 @@ export const browserStore = {
     }
     opened.add(panelId);
     try {
-      await browserTabOpen({ tabId: panelId, url, ...bounds });
+      await browserTabOpen({ tabId: panelId, url, ...bounds, profile });
     } catch (e) {
       opened.delete(panelId);
+      if (state.panels[panelId]) setState('panels', panelId, { isLoading: false, openError: String(e) });
       console.error('[browser] mount failed:', e);
     }
   },
@@ -169,6 +196,23 @@ export const browserStore = {
     if (!p) return;
     setState('panels', panelId, 'isLoading', true);
     await browserTabNavigate(panelId, p.history[p.current]).catch(() => {});
+  },
+
+  /**
+   * Bypass the cache. The loading flag is left alone: whether WebKit's
+   * cache-bypassing reload raises `browser:page-loaded` has not been checked,
+   * and a spinner nothing settles is worse than none.
+   */
+  async hardReload(panelId: string): Promise<void> {
+    await browserTabHardReload(panelId);
+  },
+
+  /**
+   * Clear the tab's site data in its own jar and reload it. Rejects with
+   * Rust's message (a non-web page has no site data, for one).
+   */
+  async clearSiteData(panelId: string, kinds: SiteDataKind[]): Promise<ClearSiteDataResult> {
+    return browserTabClearSiteData(panelId, kinds, true);
   },
 
   async toggleDevtools(panelId: string) {
