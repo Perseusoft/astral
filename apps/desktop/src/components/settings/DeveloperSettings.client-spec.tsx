@@ -328,3 +328,79 @@ describe('Error Inbox: slow API threshold', () => {
     expect(input().min).toBe('100');
   });
 });
+
+describe('code mode: scripts and compact tools', () => {
+  const sw = (key: string) => q<HTMLButtonElement>(`[data-devmcp-switch="${key}"]`)!;
+  const withCode = (script: boolean, compactTools: boolean): DevMcpSettings => {
+    const s = settings();
+    return { ...s, groups: { ...s.groups, script }, compactTools };
+  };
+
+  it('reads both as off when the backend does not send them', () => {
+    mount(status());
+    expect(sw('script').getAttribute('aria-checked')).toBe('false');
+    expect(sw('compactTools').getAttribute('aria-checked')).toBe('false');
+    expect(sw('compactTools').disabled).toBe(true);
+    expect(q('[data-devmcp-compact-needs-script]')).not.toBeNull();
+  });
+
+  it('is not marked risky, and says it saves tokens', () => {
+    mount(status());
+    expect(q('[data-devmcp-group="script"]')!.getAttribute('data-risky')).toBeNull();
+    expect(q('[data-devmcp-script-hint]')!.textContent).toBe('Recommended to save tokens');
+    expect(q('[data-devmcp-group="script"]')!.textContent).toMatch(/no network or disk/);
+  });
+
+  it('turning scripts on sends the whole settings with script on, and unlocks compact mode', async () => {
+    mount(status());
+    sw('script').click();
+    await settle();
+    expect(sent()).toEqual([withCode(true, false)]);
+    expect(sw('script').getAttribute('aria-checked')).toBe('true');
+    expect(sw('compactTools').disabled).toBe(false);
+    expect(q('[data-devmcp-compact-needs-script]')).toBeNull();
+  });
+
+  it('compact mode sends the whole settings with compactTools on', async () => {
+    mount(status({ settings: withCode(true, false) }));
+    sw('compactTools').click();
+    await settle();
+    expect(sent()).toEqual([withCode(true, true)]);
+    expect(sw('compactTools').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('cannot be switched on while scripts are off', async () => {
+    mount(status());
+    sw('compactTools').click();
+    await settle();
+    expect(sent()).toEqual([]);
+  });
+
+  it('turning scripts off turns compact mode off in the same write', async () => {
+    mount(status({ settings: withCode(true, true) }));
+    sw('script').click();
+    await settle();
+    expect(sent()).toEqual([withCode(false, false)]);
+    expect(sw('compactTools').getAttribute('aria-checked')).toBe('false');
+    expect(sw('compactTools').disabled).toBe(true);
+  });
+
+  it('shows a stale compactTools as off while scripts are off', () => {
+    mount(status({ settings: withCode(false, true) }));
+    expect(sw('compactTools').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('both are disabled while Developer mode is off', () => {
+    mount(status({ settings: { ...withCode(true, false), enabled: false } }));
+    expect(sw('script').disabled).toBe(true);
+    expect(sw('compactTools').disabled).toBe(true);
+  });
+
+  it('speaks Spanish', () => {
+    setLanguage('es');
+    mount(status());
+    expect(q('[data-devmcp-group="script"]')!.textContent).toContain('Scripts (modo código)');
+    expect(q('[data-devmcp-script-hint]')!.textContent).toBe('Recomendado para ahorrar tokens');
+    expect(q('[data-devmcp-compact]')!.textContent).toContain('Modo compacto');
+  });
+});
