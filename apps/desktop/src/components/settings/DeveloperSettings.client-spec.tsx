@@ -176,14 +176,75 @@ describe('connection', () => {
     expect(q('[data-devmcp-audit]')!.textContent).toBe(current.auditLogPath);
   });
 
-  it('copies the command', async () => {
+  it('copies the command, says so for a moment, then goes back', async () => {
     mount(status());
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    q('[data-devmcp-copy]')!.click();
+    const button = q<HTMLButtonElement>('[data-devmcp-copy]')!;
+    expect(button.getAttribute('aria-label')).toBe('Copy the command');
+    vi.useFakeTimers();
+    try {
+      button.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writeText).toHaveBeenCalledWith(current.connectCommand);
+      expect(button.textContent).toBe('Copied');
+      expect(button.getAttribute('aria-label')).toBe('Copied');
+      await vi.advanceTimersByTimeAsync(1_600);
+      expect(button.textContent).toBe('Copy');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders a long command in full, wrapping rather than scrolling or clipping', () => {
+    const long =
+      'claude mcp add --scope user astral -- "/Users/someone/Develop/PerseuSoft/GitHub/astral/target/debug/astral-mcp"';
+    mount(status({ connectCommand: long }));
+    const code = q('[data-devmcp-command]')!;
+    expect(code.textContent).toBe(long);
+    // Every box from the code up to the card: nothing may scroll sideways,
+    // refuse to wrap, or cap the height.
+    const card = q('[data-devmcp-connection-card]')!;
+    for (let el: HTMLElement | null = code; el && el !== card.parentElement; el = el.parentElement) {
+      const style = el.style;
+      expect(style.overflowX || style.overflow, el.outerHTML.slice(0, 60)).not.toMatch(/auto|scroll|hidden/);
+      expect(style.whiteSpace, el.outerHTML.slice(0, 60)).not.toBe('nowrap');
+      expect(style.textOverflow).not.toBe('ellipsis');
+      expect(style.height).toBe('');
+      expect(style.maxHeight).toBe('');
+    }
+    expect(code.style.whiteSpace).toBe('pre-wrap');
+    expect(code.style.overflowWrap).toBe('anywhere');
+    // The copy control sits inside the block, not beside it.
+    expect(q('[data-devmcp-command-block] [data-devmcp-copy]')).not.toBeNull();
+  });
+
+  it('presents the command as the manual alternative to the Connect buttons', () => {
+    mount(status());
+    expect(host.textContent).toContain('Set up from the terminal');
+    expect(host.textContent).toMatch(/same as the Connect button above/);
+  });
+
+  it('wraps the audit log path, keeps it whole in the tooltip, and copies it', async () => {
+    mount(status());
+    const audit = q('[data-devmcp-audit]')!;
+    expect(audit.getAttribute('title')).toBe(current.auditLogPath);
+    expect(audit.style.whiteSpace).toBe('pre-wrap');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    q('[data-devmcp-audit-copy]')!.click();
     await settle();
-    expect(writeText).toHaveBeenCalledWith(current.connectCommand);
-    expect(q('[data-devmcp-copy]')!.textContent).toBe('Copied');
+    expect(writeText).toHaveBeenCalledWith(current.auditLogPath);
+  });
+
+  it('Disconnect all is neutral, not red, while nobody is connected', () => {
+    mount(status());
+    const button = q<HTMLButtonElement>('[data-devmcp-disconnect]')!;
+    expect(button.disabled).toBe(true);
+    expect(button.style.color).toBe('var(--text-muted)');
+    dev.applyClientEvent({ sessionId: 1, state: 'connected', clientName: 'cursor', ts: 1 });
+    expect(button.disabled).toBe(false);
+    expect(button.style.color).not.toBe('var(--text-muted)');
   });
 
   it('Disconnect all calls devmcp_disconnect, and is off with nobody to disconnect', async () => {

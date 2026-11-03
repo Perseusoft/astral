@@ -57,7 +57,29 @@ const TITLE = {
 
 const HINT = { 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' } as const;
 
+const SUBTITLE = {
+  'font-size': 'var(--font-caption)',
+  'font-weight': 'var(--font-weight-bold)',
+  color: 'var(--text-secondary)',
+} as const;
+
+/**
+ * Monospace text that wraps instead of scrolling or clipping: breaks at spaces
+ * first, and inside a long token (a path) only when it has to.
+ */
+const WRAPPING_CODE = {
+  display: 'block',
+  flex: '1',
+  'min-width': '0',
+  margin: '0',
+  'white-space': 'pre-wrap',
+  'overflow-wrap': 'anywhere',
+  'word-break': 'normal',
+  'user-select': 'all',
+} as const;
+
 const RISK = '#ef4444';
+const OK = '#10b981';
 
 interface SwitchProps {
   checked: boolean;
@@ -110,16 +132,81 @@ function ToggleSwitch(props: SwitchProps) {
   );
 }
 
+interface CopyButtonProps {
+  /** The attribute that tags the button for tests, e.g. `data-devmcp-copy`. */
+  attr: string;
+  text: () => string | undefined;
+  /** Tooltip and accessible name, e.g. "Copy the command". */
+  label: string;
+}
+
+/** A small "Copy" button that says "Copied" (with a check) for 1.5 s after it worked. */
+function CopyButton(props: CopyButtonProps) {
+  const [copied, setCopied] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+
+  async function copy(): Promise<void> {
+    const text = props.text();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setCopied(false), 1_500);
+    } catch (error) {
+      console.warn('[devmcp] could not copy to the clipboard:', error);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      {...{ [props.attr]: '' }}
+      title={props.label}
+      aria-label={copied() ? t('devmcp.connection.copied') : props.label}
+      onClick={() => void copy()}
+      style={{
+        display: 'inline-flex',
+        'align-items': 'center',
+        gap: '5px',
+        'flex-shrink': '0',
+        padding: '3px 8px',
+        'border-radius': '6px',
+        border: '1px solid var(--border-default)',
+        background: 'var(--surface-1)',
+        color: copied() ? 'var(--text-primary)' : 'var(--text-secondary)',
+        cursor: 'pointer',
+        'font-size': 'var(--font-caption)',
+        'font-family': 'inherit',
+        'line-height': '1.4',
+      }}
+    >
+      <Show
+        when={copied()}
+        fallback={
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+        }
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={OK} stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </Show>
+      <span aria-live="polite">{copied() ? t('devmcp.connection.copied') : t('devmcp.connection.copy')}</span>
+    </button>
+  );
+}
+
 const DeveloperSettings: Component = () => {
   const [saveError, setSaveError] = createSignal<string | null>(null);
-  const [copied, setCopied] = createSignal(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   onMount(() => {
     // The pane may be the first thing to ask (an HMR reload, a missed event).
     void refreshDevMcpStatus();
   });
-  onCleanup(() => clearTimeout(copiedTimer));
 
   const status = () => devmcpStatusSignal();
   const settings = (): DevMcpSettings | null => status()?.settings ?? null;
@@ -142,18 +229,7 @@ const DeveloperSettings: Component = () => {
   const setGroup = (key: keyof DevMcpGroups, value: boolean) =>
     save((s) => ({ ...s, groups: { ...s.groups, [key]: value } }));
 
-  async function copyCommand(): Promise<void> {
-    const command = status()?.connectCommand;
-    if (!command) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => setCopied(false), 1_500);
-    } catch (error) {
-      console.warn('[devmcp] could not copy the connect command:', error);
-    }
-  }
+  const canDisconnect = () => enabled() && devmcpClients().length > 0;
 
   const connectionLine = (): { text: string; tone: 'ok' | 'muted' | 'error' } => {
     const s = status();
@@ -379,8 +455,8 @@ const DeveloperSettings: Component = () => {
           </div>
 
           {/* Connection */}
-          <div style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
-            <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+          <div data-devmcp-connection-card style={{ ...CARD, display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
               <span style={{ ...TITLE, flex: '1' }}>{t('devmcp.connection.title')}</span>
               <span
                 data-devmcp-connection={connectionLine().tone}
@@ -389,7 +465,7 @@ const DeveloperSettings: Component = () => {
                   'align-items': 'center',
                   gap: '6px',
                   'font-size': 'var(--font-caption)',
-                  color: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? '#10b981' : 'var(--text-muted)',
+                  color: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? OK : 'var(--text-muted)',
                 }}
               >
                 <span
@@ -398,59 +474,87 @@ const DeveloperSettings: Component = () => {
                     width: '7px',
                     height: '7px',
                     'border-radius': '50%',
-                    background: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? '#10b981' : 'var(--text-ghost)',
+                    background: connectionLine().tone === 'error' ? RISK : connectionLine().tone === 'ok' ? OK : 'var(--text-ghost)',
                   }}
                 />
                 {connectionLine().text}
               </span>
             </div>
 
-            <div>
-              <div style={{ ...HINT, 'margin-bottom': '4px' }}>{t('devmcp.connection.command_label')}</div>
-              <div style={{ display: 'flex', gap: '6px', 'align-items': 'stretch' }}>
-                <code
-                  data-devmcp-command
-                  class="mono"
+            {/* The manual alternative to the one-click Connect buttons in
+                McpClientsCard above. The block wraps instead of scrolling: a
+                bundle or `target/debug` path is longer than the card is wide,
+                and a single clipped line with a scrollbar over it cannot be read. */}
+            <section aria-labelledby="devmcp-manual-title" style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+              <div id="devmcp-manual-title" style={SUBTITLE}>{t('devmcp.connection.manual_title')}</div>
+              <div style={HINT}>{t('devmcp.connection.command_label')}</div>
+              <div
+                data-devmcp-command-block
+                style={{
+                  'border-radius': '8px',
+                  border: '1px solid var(--border-default)',
+                  background: 'var(--surface-2)',
+                  'min-width': '0',
+                }}
+              >
+                <div
                   style={{
-                    flex: '1',
-                    'min-width': '0',
-                    padding: '6px 8px',
-                    'border-radius': '6px',
-                    background: 'var(--surface-2)',
-                    border: '1px solid var(--border-subtle)',
-                    'font-size': '11px',
-                    color: 'var(--text-primary)',
-                    overflow: 'auto',
-                    'white-space': 'nowrap',
-                    'user-select': 'all',
+                    display: 'flex',
+                    'align-items': 'center',
+                    gap: '8px',
+                    padding: '4px 4px 4px 12px',
+                    'border-bottom': '1px solid var(--border-subtle)',
                   }}
                 >
-                  {status()?.connectCommand}
-                </code>
+                  <span style={{ flex: '1', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
+                    {t('devmcp.connection.terminal')}
+                  </span>
+                  <CopyButton
+                    attr="data-devmcp-copy"
+                    text={() => status()?.connectCommand}
+                    label={t('devmcp.connection.copy_tip')}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '8px', padding: '10px 12px', 'font-size': '12px', 'line-height': '1.6' }}>
+                  <span aria-hidden="true" class="mono" style={{ color: 'var(--text-muted)', 'user-select': 'none', 'flex-shrink': '0' }}>
+                    $
+                  </span>
+                  <code data-devmcp-command style={{ ...WRAPPING_CODE, color: 'var(--text-primary)' }}>
+                    {status()?.connectCommand}
+                  </code>
+                </div>
+              </div>
+            </section>
+
+            <section
+              aria-labelledby="devmcp-clients-title"
+              style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '12px' }}
+            >
+              <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
+                <div id="devmcp-clients-title" style={{ ...SUBTITLE, flex: '1' }}>{t('devmcp.connection.clients_title')}</div>
                 <button
                   type="button"
-                  data-devmcp-copy
-                  title={t('devmcp.connection.copy_tip')}
-                  onClick={() => void copyCommand()}
+                  data-devmcp-disconnect
+                  title={t('devmcp.connection.disconnect_tip')}
+                  disabled={!canDisconnect()}
+                  onClick={() => void disconnectDevMcpClients().catch(() => {})}
                   style={{
-                    padding: '0 10px',
-                    'border-radius': '6px',
-                    border: '1px solid var(--border-subtle)',
-                    background: 'transparent',
-                    color: 'var(--text-secondary)',
-                    cursor: enabled() ? 'pointer' : 'not-allowed',
+                    padding: '4px 10px',
+                    'border-radius': '7px',
+                    // Red only when there is something to cut off. With nobody
+                    // connected it is an unavailable action, not a warning.
+                    border: `1px solid ${canDisconnect() ? `${RISK}66` : 'var(--border-subtle)'}`,
+                    background: canDisconnect() ? `${RISK}14` : 'transparent',
+                    color: canDisconnect() ? RISK : 'var(--text-muted)',
+                    cursor: canDisconnect() ? 'pointer' : 'not-allowed',
                     'font-size': 'var(--font-caption)',
+                    'font-weight': 'var(--font-weight-bold)',
                     'font-family': 'inherit',
+                    'flex-shrink': '0',
                   }}
                 >
-                  {copied() ? t('devmcp.connection.copied') : t('devmcp.connection.copy')}
+                  {t('devmcp.connection.disconnect_all')}
                 </button>
-              </div>
-            </div>
-
-            <div>
-              <div style={{ ...HINT, 'font-weight': 'var(--font-weight-bold)', 'margin-bottom': '4px' }}>
-                {t('devmcp.connection.clients_title')}
               </div>
               <Show
                 when={devmcpClients().length > 0}
@@ -459,13 +563,16 @@ const DeveloperSettings: Component = () => {
                 <ul data-devmcp-clients style={{ margin: '0', padding: '0', 'list-style': 'none', display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
                   <For each={devmcpClients()}>
                     {(client) => (
-                      <li data-devmcp-client={client.sessionId} style={{ display: 'flex', gap: '8px', 'align-items': 'baseline', 'font-size': 'var(--font-small)' }}>
-                        <span aria-hidden="true" style={{ width: '6px', height: '6px', 'border-radius': '50%', background: '#10b981', 'flex-shrink': '0', 'align-self': 'center' }} />
+                      <li
+                        data-devmcp-client={client.sessionId}
+                        style={{ display: 'flex', gap: '4px 8px', 'flex-wrap': 'wrap', 'align-items': 'baseline', 'font-size': 'var(--font-small)' }}
+                      >
+                        <span aria-hidden="true" style={{ width: '6px', height: '6px', 'border-radius': '50%', background: OK, 'flex-shrink': '0', 'align-self': 'center' }} />
                         <span style={{ color: 'var(--text-primary)', 'font-weight': 'var(--font-weight-medium)' }}>
                           {clientDisplayName(client.name) ?? t('devmcp.connection.unknown_client')}
                         </span>
                         <Show when={client.version}>
-                          <span class="mono" style={{ 'font-size': '10px', color: 'var(--text-ghost)' }}>{client.version}</span>
+                          <span class="mono" style={{ 'font-size': '10px', color: 'var(--text-muted)' }}>{client.version}</span>
                         </Show>
                         <span style={{ ...HINT, 'margin-left': 'auto' }}>
                           {t('devmcp.connection.client_since', { time: formatDateTime(client.connectedAt) })}
@@ -475,39 +582,24 @@ const DeveloperSettings: Component = () => {
                   </For>
                 </ul>
               </Show>
-            </div>
-
-            <div style={{ display: 'flex', 'justify-content': 'flex-end' }}>
-              <button
-                type="button"
-                data-devmcp-disconnect
-                title={t('devmcp.connection.disconnect_tip')}
-                disabled={!enabled() || devmcpClients().length === 0}
-                onClick={() => void disconnectDevMcpClients().catch(() => {})}
-                style={{
-                  padding: '6px 12px',
-                  'border-radius': '7px',
-                  border: `1px solid ${RISK}55`,
-                  background: `${RISK}10`,
-                  color: RISK,
-                  cursor: enabled() && devmcpClients().length > 0 ? 'pointer' : 'not-allowed',
-                  opacity: enabled() && devmcpClients().length > 0 ? '1' : '0.5',
-                  'font-size': 'var(--font-caption)',
-                  'font-weight': 'var(--font-weight-bold)',
-                  'font-family': 'inherit',
-                }}
-              >
-                {t('devmcp.connection.disconnect_all')}
-              </button>
-            </div>
+            </section>
 
             <Show when={status()?.auditLogPath}>
-              <div>
-                <div style={HINT}>{t('devmcp.connection.audit_log')}</div>
-                <code data-devmcp-audit class="mono" style={{ 'font-size': '11px', color: 'var(--text-secondary)', 'word-break': 'break-all', 'user-select': 'all' }}>
-                  {status()!.auditLogPath}
-                </code>
-              </div>
+              {(path) => (
+                <section style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'border-top': '1px solid var(--border-subtle)', 'padding-top': '12px' }}>
+                  <div style={HINT}>{t('devmcp.connection.audit_log')}</div>
+                  <div style={{ display: 'flex', gap: '8px', 'align-items': 'flex-start' }}>
+                    <code
+                      data-devmcp-audit
+                      title={path()}
+                      style={{ ...WRAPPING_CODE, 'font-size': '11px', 'line-height': '1.6', color: 'var(--text-secondary)', 'padding-top': '2px' }}
+                    >
+                      {path()}
+                    </code>
+                    <CopyButton attr="data-devmcp-audit-copy" text={path} label={t('devmcp.connection.copy_path_tip')} />
+                  </div>
+                </section>
+              )}
             </Show>
           </div>
         </fieldset>
