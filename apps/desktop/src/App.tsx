@@ -14,6 +14,7 @@ import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSideba
 import NoteAssistant from './components/shell/NoteAssistant';
 import WelcomeDialog from './components/shell/WelcomeDialog';
 import LinkOpenDialog from './components/shell/LinkOpenDialog';
+import WhatsNewDialog from './components/shell/WhatsNewDialog';
 import TourGuide from './components/shell/TourGuide';
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -35,6 +36,7 @@ import { routeLink } from './lib/link-router';
 import { OPEN_LINK_EVENT, type OpenLinkRequest } from '@astral/uadp-renderer';
 import { initVoiceBridge } from './store/voice';
 import { startUpdateWatch } from './store/updates';
+import { startWhatsNewWatch } from './store/whats-new';
 import { restoreModelChoice } from './lib/model-restore';
 import { modelChoice, setModelChoice } from './store/model-choice';
 import { isTauri } from './lib/platform';
@@ -115,6 +117,11 @@ const App: Component = () => {
     // people learn to dismiss prompts unread. The offer lives in Settings →
     // General, beside the version number. A no-op outside a Tauri host.
     onCleanup(startUpdateWatch());
+
+    // Release notes after an update: one local read shortly after launch. The
+    // dialog itself waits for the welcome dialog and the tour (see its
+    // `suppressed` below). Never throws; a no-op outside a Tauri host.
+    onCleanup(startWhatsNewWatch());
 
     // Restore chat
     const savedChat = loadSession<{ messages: any[] }>('chat');
@@ -484,6 +491,11 @@ const App: Component = () => {
           including a browser panel, because a browser panel is one of the two
           things it offers. */}
       <LinkOpenDialog />
+
+      {/* "What's new in Astral {version}" — after an update, once onboarding is
+          out of the way; or on demand from Settings → General. Tracked against
+          native webviews by `useNativeOccluderWatch` through its role="dialog". */}
+      <WhatsNewDialog suppressed={welcomeStore.open || tourStore.active || pendingLink() !== null} />
 
       {/* Guided tour — spotlight + bubble over the live app */}
       <TourGuide />

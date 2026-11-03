@@ -9,6 +9,12 @@ import {
   updateProgress,
   updateStatus,
 } from '../../store/updates';
+import {
+  loadWhatsNewEnabled,
+  openReleaseNotes,
+  setWhatsNewEnabled,
+  whatsNewEnabled,
+} from '../../store/whats-new';
 
 /**
  * "What version am I on, and is there a newer one?" — answered in one card.
@@ -18,6 +24,11 @@ import {
  * and a modal on every launch is how software teaches people to dismiss modals
  * unread. What the background check is allowed to do on its own is put a dot on
  * the settings button; everything else happens here, when the user came looking.
+ *
+ * The one dialog in this area is about the *past*, not the offer: the release
+ * notes shown once after an update has already been installed
+ * (`WhatsNewDialog`). Its "see what's new" button and its opt-out live at the
+ * bottom of this card.
  *
  * The version line is unconditional. It renders before the first check lands,
  * while the check is in flight, and after a check that failed — because the
@@ -53,6 +64,9 @@ const UpdateRow: Component = () => {
   // limit keeps this from becoming a request every time the sheet is toggled.
   onMount(() => {
     void checkForUpdate();
+    // Also tells us whether this backend has release notes at all: while it is
+    // unknown (`null`) the "what's new" row is not drawn.
+    void loadWhatsNewEnabled();
   });
 
   const status = updateStatus;
@@ -197,6 +211,69 @@ const UpdateRow: Component = () => {
       <Show when={offered() && !busy() && status()?.requires_privileges}>
         <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-ghost)', 'line-height': '1.5' }}>
           {t('settings.update.privileges_note')}
+        </div>
+      </Show>
+
+      {/* Release notes. Only drawn once the backend has answered — an older
+          build without the commands shows nothing rather than a dead button. */}
+      <Show when={whatsNewEnabled() !== null}>
+        <div
+          data-whats-new-settings
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            gap: '12px',
+            'padding-top': '10px',
+            'border-top': '1px solid var(--border-subtle)',
+          }}
+        >
+          <div style={{ flex: '1', 'min-width': '0' }}>
+            <div id="whats-new-toggle-label" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)', 'font-weight': 'var(--font-weight-bold)' }}>
+              {t('settings.update.whats_new_toggle')}
+            </div>
+            <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+              {t('settings.update.whats_new_toggle_desc')}
+            </div>
+          </div>
+          <button
+            data-whats-new-open
+            onClick={() => void openReleaseNotes()}
+            title={t('settings.update.whats_new_hint')}
+            style={{ ...BUTTON_STYLE, 'flex-shrink': '0' }}
+          >
+            {t('settings.update.whats_new')}
+          </button>
+          <button
+            role="switch"
+            data-whats-new-toggle
+            aria-checked={whatsNewEnabled() === true}
+            aria-labelledby="whats-new-toggle-label"
+            onClick={() => void setWhatsNewEnabled(!whatsNewEnabled())}
+            style={{
+              'flex-shrink': '0',
+              width: '40px',
+              height: '22px',
+              'border-radius': '11px',
+              border: 'none',
+              cursor: 'pointer',
+              background: whatsNewEnabled() ? 'var(--accent)' : 'var(--border-default)',
+              position: 'relative',
+              transition: 'background 200ms ease',
+              padding: '0',
+            }}
+          >
+            <div style={{
+              position: 'absolute',
+              top: '3px',
+              left: whatsNewEnabled() ? '21px' : '3px',
+              width: '16px',
+              height: '16px',
+              'border-radius': '50%',
+              background: '#fff',
+              transition: 'left 200ms ease',
+              'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
+            }} />
+          </button>
         </div>
       </Show>
 
