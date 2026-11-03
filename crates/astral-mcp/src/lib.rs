@@ -12,6 +12,7 @@
 //! | [`errors`] | Error Inbox: error events, grouping, redacted previews |
 //! | [`sourcemaps`] | resolving local dev-server stack frames through source maps |
 //! | [`tools`] | what each tool does: reading, acting (native input, navigation settle), verifying, batches |
+//! | [`listing`] | `network_requests` / `console_messages`: filters and compact lines |
 //! | [`input`] | native (trusted) input: key strokes, text, clicks |
 //! | [`nav`] | did an action navigate? the settle state machine |
 //! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
@@ -28,6 +29,7 @@ pub mod capture;
 pub mod errors;
 pub mod hub;
 pub mod input;
+pub mod listing;
 pub mod nav;
 pub mod policy;
 pub mod scripts;

@@ -34,16 +34,75 @@ struct TabLog {
 #[derive(Debug, Clone, Default)]
 pub struct NetworkQuery {
     pub since: u64,
+    /// Substring of the URL (case-insensitive).
     pub filter: Option<String>,
     /// `None` = all; `Some(&[Fetch, Xhr])` = API calls only.
     pub kinds: Option<Vec<NetKind>>,
     pub limit: usize,
+    pub status: Option<StatusFilter>,
+    /// Only requests that took at least this long.
+    pub min_duration_ms: Option<f64>,
+    /// Upper-case HTTP method. Resource entries (no captured method) count
+    /// as `GET`.
+    pub method: Option<String>,
+}
+
+/// The `status` filter of `network_requests`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusFilter {
+    /// Answered >= 400, or no answer at all (an error, or an API call with
+    /// status 0).
+    Error,
+    /// Everything that is not [`StatusFilter::Error`].
+    Ok,
+    /// An inclusive status range: `500`, `5xx`, `400-499`.
+    Range(u16, u16),
+}
+
+impl StatusFilter {
+    /// `error` | `ok` | `404` | `5xx` | `400-499`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().to_ascii_lowercase();
+        match s.as_str() {
+            "error" | "errors" | "failed" => return Some(Self::Error),
+            "ok" | "success" => return Some(Self::Ok),
+            _ => {}
+        }
+        if let Some(d) = s.strip_suffix("xx").filter(|d| d.len() == 1) {
+            let d: u16 = d.parse().ok().filter(|d| (1..=9).contains(d))?;
+            return Some(Self::Range(d * 100, d * 100 + 99));
+        }
+        if let Some((a, b)) = s.split_once('-') {
+            let (a, b): (u16, u16) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+            return (a <= b && b <= 999).then_some(Self::Range(a, b));
+        }
+        let n: u16 = s.parse().ok().filter(|n| *n <= 999)?;
+        Some(Self::Range(n, n))
+    }
+
+    #[must_use]
+    pub fn matches(self, e: &NetworkEntry) -> bool {
+        match self {
+            Self::Error => is_failed(e),
+            Self::Ok => !is_failed(e),
+            Self::Range(a, b) => (a..=b).contains(&e.status),
+        }
+    }
+}
+
+/// Did a request fail: answered >= 400, or got no answer (an error, or an
+/// API call that ended with status 0)?
+#[must_use]
+pub fn is_failed(e: &NetworkEntry) -> bool {
+    e.error.is_some() || e.status >= 400 || (is_api(e.kind) && e.status == 0)
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ConsoleQuery {
     pub since: u64,
-    pub level: Option<ConsoleLevel>,
+    /// `None` = every level.
+    pub levels: Option<Vec<ConsoleLevel>>,
     pub limit: usize,
 }
 
@@ -181,6 +240,9 @@ impl DevHub {
                 .filter(|e| e.seq > q.since)
                 .filter(|e| q.kinds.as_ref().is_none_or(|k| k.contains(&e.kind)))
                 .filter(|e| filter.as_deref().is_none_or(|f| e.url.to_ascii_lowercase().contains(f)))
+                .filter(|e| q.status.is_none_or(|s| s.matches(e)))
+                .filter(|e| q.min_duration_ms.is_none_or(|m| e.duration_ms >= m))
+                .filter(|e| q.method.as_deref().is_none_or(|m| e.method.as_deref().unwrap_or("GET") == m))
                 .cloned()
                 .collect();
             if out.len() > limit {
@@ -198,7 +260,7 @@ impl DevHub {
             let mut out: Vec<ConsoleEntry> = log
                 .console
                 .iter()
-                .filter(|e| e.seq > q.since && q.level.is_none_or(|l| l == e.level))
+                .filter(|e| e.seq > q.since && q.levels.as_ref().is_none_or(|l| l.contains(&e.level)))
                 .cloned()
                 .collect();
             if out.len() > limit {
@@ -232,7 +294,7 @@ impl DevHub {
                     EndpointStats {
                         endpoint,
                         count: es.len(),
-                        errors: es.iter().filter(|e| e.error.is_some() || (is_api(e.kind) && (e.status == 0 || e.status >= 400))).count(),
+                        errors: es.iter().filter(|e| is_failed(e)).count(),
                         p50_ms: percentile(&d, 50.0),
                         p95_ms: percentile(&d, 95.0),
                         max_ms: d.last().copied().unwrap_or(0.0),
@@ -409,6 +471,37 @@ mod tests {
         assert!(hub.network("b", &NetworkQuery::default()).0.is_empty());
         hub.forget("a");
         assert!(hub.network("a", &NetworkQuery::default()).0.is_empty());
+    }
+
+    #[test]
+    fn status_filters_parse() {
+        assert_eq!(StatusFilter::parse("error"), Some(StatusFilter::Error));
+        assert_eq!(StatusFilter::parse("OK"), Some(StatusFilter::Ok));
+        assert_eq!(StatusFilter::parse("5xx"), Some(StatusFilter::Range(500, 599)));
+        assert_eq!(StatusFilter::parse("404"), Some(StatusFilter::Range(404, 404)));
+        assert_eq!(StatusFilter::parse("400-499"), Some(StatusFilter::Range(400, 499)));
+        for bad in ["", "0xx", "x", "500-400", "1000", "5xxx"] {
+            assert_eq!(StatusFilter::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn network_filters_combine() {
+        let hub = DevHub::new();
+        let mut failed = net(NetKind::Fetch, "https://a/offline", 5.0, 0);
+        failed.error = Some("Load failed".into());
+        let mut post = net(NetKind::Xhr, "https://a/pay", 2456.0, 500);
+        post.method = Some("POST".into());
+        hub.ingest_page("t", page(vec![net(NetKind::Fetch, "https://a/ok", 10.0, 200), post, net(NetKind::Fetch, "https://a/me", 30.0, 401), failed]), 0);
+        hub.ingest_resources("t", ResourceDrain { resources: vec![net(NetKind::Resource, "https://a/logo.png", 3000.0, 0)], ..Default::default() }, 0);
+        let urls = |q: NetworkQuery| hub.network("t", &q).0.into_iter().map(|e| e.url).collect::<Vec<_>>();
+        assert_eq!(urls(NetworkQuery { status: Some(StatusFilter::Error), ..Default::default() }), ["https://a/pay", "https://a/me", "https://a/offline"]);
+        assert_eq!(urls(NetworkQuery { status: Some(StatusFilter::Ok), ..Default::default() }), ["https://a/ok", "https://a/logo.png"]);
+        assert_eq!(urls(NetworkQuery { status: StatusFilter::parse("5xx"), ..Default::default() }), ["https://a/pay"]);
+        assert_eq!(urls(NetworkQuery { min_duration_ms: Some(1000.0), ..Default::default() }), ["https://a/pay", "https://a/logo.png"]);
+        assert_eq!(urls(NetworkQuery { method: Some("POST".into()), ..Default::default() }), ["https://a/pay"]);
+        assert_eq!(urls(NetworkQuery { method: Some("GET".into()), kinds: Some(vec![NetKind::Resource]), ..Default::default() }), ["https://a/logo.png"]);
+        assert_eq!(urls(NetworkQuery { status: Some(StatusFilter::Error), limit: 1, ..Default::default() }).len(), 1, "limit keeps the newest");
     }
 
     #[test]

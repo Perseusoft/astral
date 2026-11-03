@@ -739,6 +739,9 @@ pub(crate) enum Out {
     Page(String, Value),
     /// Page-derived text (a snapshot tree), wrapped, plus a trailer of our own.
     PageText { what: String, body: String, trailer: String },
+    /// Page-derived lines for the model (wrapped, plus our trailer) and the
+    /// same entries as structured `data` for scripts and batches.
+    Lines { what: String, body: String, trailer: String, data: Value },
     /// JSON with no page content in it.
     Plain(Value),
     Image(Vec<u8>),
@@ -748,7 +751,7 @@ impl Out {
     fn into_content(self) -> Vec<ContentBlock> {
         match self {
             Out::Page(what, v) => vec![ContentBlock::text(untrusted::wrap(&what, &capped(&json_compact(&v))))],
-            Out::PageText { what, body, trailer } => {
+            Out::PageText { what, body, trailer } | Out::Lines { what, body, trailer, .. } => {
                 let mut s = untrusted::wrap(&what, &capped(&body));
                 if !trailer.is_empty() {
                     s.push('\n');
@@ -764,7 +767,7 @@ impl Out {
     /// As one `batch` step result.
     pub(crate) fn into_step(self) -> Value {
         match self {
-            Out::Page(_, v) | Out::Plain(v) => v,
+            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 let mut m = Map::new();
                 m.insert("text".into(), Value::String(body));

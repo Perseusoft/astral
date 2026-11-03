@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connected AI coding agents can read the Error Inbox through the MCP `errors` and `error_detail` tools and get live updates as new errors arrive.
 - The slow API threshold for the Error Inbox can be set in Settings > Developer.
 - DevLab, a fake web app for trying out the developer tools: run `node tools/devlab/server.mjs`.
+- Agents can filter network requests by status, duration, URL and method, and network and console listings are now one compact line per entry, using far fewer tokens; full headers and timing are available on request.
 
 ### Fixed
 

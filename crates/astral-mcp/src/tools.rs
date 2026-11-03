@@ -24,9 +24,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use crate::capture::{ConsoleLevel, NetKind};
 use crate::errors::{self, ErrorKind};
-use crate::hub::{ConsoleQuery, DevHub, NetworkQuery};
+use crate::hub::DevHub;
+use crate::listing;
 use crate::input::{self, NativeInput, NativeReport};
 use crate::nav::{self, Before, Landed, NavWatch, Obs, Verdict};
 use crate::policy::{self, Settings, TabKind, ToolSpec};
@@ -345,33 +345,35 @@ impl<H: Host> Handler<H> {
                 "batch" => self.batch(id, tab, tabs, settings, args).await,
                 "network_requests" => {
                     refresh_capture(host, id).await;
-                    let kinds = match arg_str(args, "kind") {
-                        Some("fetch") => Some(vec![NetKind::Fetch]),
-                        Some("xhr") => Some(vec![NetKind::Xhr]),
-                        Some("resource") => Some(vec![NetKind::Resource]),
-                        Some("api") => Some(vec![NetKind::Fetch, NetKind::Xhr]),
-                        _ => None,
-                    };
-                    #[allow(clippy::cast_possible_truncation)]
-                    let q = NetworkQuery {
-                        since: arg_u64(args, "since").unwrap_or(0),
-                        filter: arg_str(args, "filter").map(|f| f.chars().take(200).collect()),
-                        kinds,
-                        limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize,
-                    };
+                    let (q, detail, include_bodies) = listing::network_query(args)?;
                     let (mut entries, next) = host.hub().network(id, &q);
-                    if !arg_bool(args, "includeBodies") {
+                    if !include_bodies {
                         for e in &mut entries {
                             e.request_body = None;
                             e.response_body = None;
                         }
                     }
-                    let body = json_text(&json!({
-                        "entries": entries,
-                        "nextSince": next,
-                        "notes": "durationMs/timing in ms. timing.detailed=false means a cross-origin resource without Timing-Allow-Origin: the browser withholds its phases. status 0 on resource entries means unknown (WebKit does not expose it). Credentials in headers, URLs and bodies are redacted."
-                    }));
-                    Ok(Out::PageText { what: format!("network activity of tab {id}"), body, trailer: String::new() })
+                    let origin = tab.and_then(|t| listing::origin_of(&t.url));
+                    let objects: Vec<Value> = entries.iter().map(|e| listing::net_object(e, &detail)).collect();
+                    let body = if entries.is_empty() {
+                        "(no matching requests)".to_owned()
+                    } else if detail == listing::Detail::Compact {
+                        entries.iter().map(|e| listing::net_line(e, origin.as_deref())).collect::<Vec<_>>().join("\n")
+                    } else {
+                        objects.iter().map(crate::server::json_compact).collect::<Vec<_>>().join("\n")
+                    };
+                    let mut trailer = format!("{} shown · nextSince={next} (pass since={next} for only newer entries).", entries.len());
+                    if detail == listing::Detail::Compact && !entries.is_empty() {
+                        trailer.push_str(" Lines: seq METHOD path status duration size initiator (- = unknown; ERR = no response). verbose=true or fields=[requestHeaders,responseHeaders,timing,…] for detail.");
+                    } else if !entries.is_empty() {
+                        trailer.push_str(" Times in ms. timing.detailed=false: a cross-origin resource without Timing-Allow-Origin. Credentials in headers, URLs and bodies are redacted.");
+                    }
+                    Ok(Out::Lines {
+                        what: format!("network activity of tab {id}"),
+                        body,
+                        trailer,
+                        data: json!({ "entries": objects, "nextSince": next }),
+                    })
                 }
                 "network_stats" => {
                     refresh_capture(host, id).await;
@@ -380,14 +382,21 @@ impl<H: Host> Handler<H> {
                 }
                 "console_messages" => {
                     refresh_capture(host, id).await;
-                    let level = match arg_str(args, "level") {
-                        Some(l) => Some(ConsoleLevel::parse(l).ok_or("level must be log, info, warn, error or debug")?),
-                        None => None,
-                    };
-                    #[allow(clippy::cast_possible_truncation)]
-                    let q = ConsoleQuery { since: arg_u64(args, "since").unwrap_or(0), level, limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize };
+                    let (q, verbose) = listing::console_query(args)?;
                     let (entries, next) = host.hub().console(id, &q);
-                    Ok(Out::PageText { what: format!("console output of tab {id}"), body: json_text(&json!({ "messages": entries, "nextSince": next })), trailer: String::new() })
+                    let objects: Vec<Value> = entries.iter().map(|c| listing::console_object(c, verbose)).collect();
+                    let body = if entries.is_empty() {
+                        "(no matching console messages)".to_owned()
+                    } else if verbose {
+                        objects.iter().map(crate::server::json_compact).collect::<Vec<_>>().join("\n")
+                    } else {
+                        entries.iter().map(listing::console_line).collect::<Vec<_>>().join("\n")
+                    };
+                    let mut trailer = format!("{} shown · nextSince={next}.", entries.len());
+                    if !verbose && !entries.is_empty() {
+                        trailer.push_str(" Lines: seq level[/kind] first line of the text @source:line:col. verbose=true for full text and stacks.");
+                    }
+                    Ok(Out::Lines { what: format!("console output of tab {id}"), body, trailer, data: json!({ "messages": objects, "nextSince": next }) })
                 }
                 "errors" => {
                     refresh_capture(host, id).await;

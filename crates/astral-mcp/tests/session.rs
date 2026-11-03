@@ -208,9 +208,17 @@ async fn a_scripted_session_end_to_end() {
 
     // ── network + console, redacted ──
     let net = text(&c.call("network_requests", json!({"tabId": "panel-1"})).await);
-    assert!(net.contains("shared.example/api") && !net.contains("SECRET") && !net.contains("Bearer X"), "{net}");
+    // Compact by default: one line, path only on the tab's own origin.
+    assert!(net.contains("1 GET /api?token=%5Bredacted%5D 200 12ms - fetch") && !net.contains("SECRET") && !net.contains("Bearer X"), "{net}");
+    assert!(!net.contains("authorization"), "headers only on request: {net}");
+    let verbose = text(&c.call("network_requests", json!({"tabId": "panel-1", "fields": ["requestHeaders"]})).await);
+    assert!(verbose.contains("\"authorization\",\"[redacted]\"") && !verbose.contains("Bearer X"), "{verbose}");
+    let none = text(&c.call("network_requests", json!({"tabId": "panel-1", "status": "error"})).await);
+    assert!(none.contains("(no matching requests)"), "{none}");
+    let r = c.call("network_requests", json!({"tabId": "panel-1", "status": "teapot"})).await;
+    assert_eq!(r["isError"], true);
     let con = text(&c.call("console_messages", json!({"tabId": "panel-1", "level": "error"})).await);
-    assert!(con.contains("boom"));
+    assert!(con.contains("boom"), "{con}");
     let stats = text(&c.call("network_stats", json!({"tabId": "panel-1"})).await);
     assert!(stats.contains("GET https://shared.example/api"), "{stats}");
 
