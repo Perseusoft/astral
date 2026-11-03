@@ -100,6 +100,8 @@ interface SwitchProps {
   risky?: boolean;
   onToggle: () => void;
   testId?: string;
+  /** Id(s) of the text that explains the switch, for `aria-describedby`. */
+  describedBy?: string;
 }
 
 function ToggleSwitch(props: SwitchProps) {
@@ -109,6 +111,7 @@ function ToggleSwitch(props: SwitchProps) {
       role="switch"
       aria-checked={props.checked}
       aria-label={props.label}
+      aria-describedby={props.describedBy}
       title={props.label}
       disabled={props.disabled}
       data-devmcp-switch={props.testId}
@@ -240,6 +243,21 @@ const DeveloperSettings: Component = () => {
   const setScope = (scope: DevMcpScope) => save((s) => ({ ...s, scope }));
   const setGroup = (key: keyof DevMcpGroups, value: boolean) =>
     save((s) => ({ ...s, groups: { ...s.groups, [key]: value } }));
+
+  // Code mode. Both fields are optional (a backend from before #26 does not
+  // send them), so they are read as `?? false`. Compact mode only means
+  // something with scripts on, so turning scripts off turns it off in the
+  // same write — a stale `compactTools: true` would hide every tool but
+  // run_script the moment scripts came back on.
+  const scriptOn = () => settings()?.groups.script ?? false;
+  const compactOn = () => scriptOn() && (settings()?.compactTools ?? false);
+  const setScript = (value: boolean) =>
+    save((s) => ({
+      ...s,
+      groups: { ...s.groups, script: value },
+      compactTools: value ? (s.compactTools ?? false) : false,
+    }));
+  const setCompact = (value: boolean) => save((s) => ({ ...s, compactTools: value }));
 
   const slowApiMs = () => settings()?.slowApiMs ?? DEFAULT_SLOW_API_MS;
   const [slowDraft, setSlowDraft] = createSignal<string | null>(null);
@@ -478,6 +496,85 @@ const DeveloperSettings: Component = () => {
                   );
                 }}
               </For>
+
+              {/* Code mode: not marked risky — a script can only call the
+                  tools the groups above allow, on the tabs the scope allows,
+                  and every inner call is audited like a direct one. */}
+              <div
+                data-devmcp-group="script"
+                style={{ display: 'flex', 'flex-direction': 'column', gap: '8px', padding: '8px 0', 'border-top': '1px solid var(--border-subtle)' }}
+              >
+                <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+                  <div style={{ flex: '1', 'min-width': '0' }}>
+                    <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap' }}>
+                      <span id="devmcp-script-title" style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
+                        {t('devmcp.group.script')}
+                      </span>
+                      <span
+                        data-devmcp-script-hint
+                        style={{
+                          'font-size': '9px',
+                          'font-weight': '700',
+                          'text-transform': 'uppercase',
+                          'letter-spacing': '0.04em',
+                          // The themed green: OK (#10b981) is too light to read as text on the light theme.
+                          color: 'var(--green)',
+                          border: '1px solid color-mix(in srgb, var(--green) 40%, transparent)',
+                          background: 'color-mix(in srgb, var(--green) 8%, transparent)',
+                          padding: '1px 6px',
+                          'border-radius': '999px',
+                        }}
+                      >
+                        {t('devmcp.group.script_hint')}
+                      </span>
+                    </div>
+                    <div id="devmcp-script-desc" style={HINT}>{t('devmcp.group.script_desc')}</div>
+                  </div>
+                  <ToggleSwitch
+                    testId="script"
+                    checked={scriptOn()}
+                    label={t('devmcp.group.script')}
+                    describedBy="devmcp-script-desc"
+                    disabled={!enabled()}
+                    onToggle={() => void setScript(!scriptOn())}
+                  />
+                </div>
+
+                <div
+                  data-devmcp-compact
+                  data-available={scriptOn() ? 'true' : 'false'}
+                  style={{
+                    display: 'flex',
+                    'align-items': 'center',
+                    gap: '12px',
+                    'margin-left': '14px',
+                    'padding-left': '12px',
+                    'border-left': '2px solid var(--border-subtle)',
+                    opacity: scriptOn() ? '1' : '0.55',
+                    transition: 'opacity 200ms ease',
+                  }}
+                >
+                  <div style={{ flex: '1', 'min-width': '0' }}>
+                    <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
+                      {t('devmcp.compact.title')}
+                    </div>
+                    <div id="devmcp-compact-desc" style={HINT}>{t('devmcp.compact.desc')}</div>
+                    <Show when={!scriptOn()}>
+                      <div id="devmcp-compact-needs" data-devmcp-compact-needs-script style={{ ...HINT, color: 'var(--text-secondary)' }}>
+                        {t('devmcp.compact.needs_script')}
+                      </div>
+                    </Show>
+                  </div>
+                  <ToggleSwitch
+                    testId="compactTools"
+                    checked={compactOn()}
+                    label={t('devmcp.compact.title')}
+                    describedBy={scriptOn() ? 'devmcp-compact-desc' : 'devmcp-compact-desc devmcp-compact-needs'}
+                    disabled={!enabled() || !scriptOn()}
+                    onToggle={() => void setCompact(!compactOn())}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 

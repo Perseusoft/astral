@@ -466,6 +466,13 @@ export interface DevMcpGroups {
   screenshot: boolean;
   evaluate: boolean;
   passwordFields: boolean;
+  /**
+   * Code mode (issue #26): agents may call `run_script`, sandboxed JavaScript
+   * that calls Astral's tools and returns only what the script returns. Off by
+   * default. Optional only because a backend built before code mode does not
+   * send it; read it through `?? false`.
+   */
+  script?: boolean;
 }
 
 /** `policy.rs` `Settings`. */
@@ -480,6 +487,13 @@ export interface DevMcpSettings {
    * read it through `?? DEFAULT_SLOW_API_MS`.
    */
   slowApiMs?: number;
+  /**
+   * Code mode's compact tool list: agents only see `run_script`, `list_tabs`,
+   * `open_tab`, `snapshot`, `screenshot` and `errors`; everything else is
+   * reached from scripts. Only meaningful with `groups.script`. Optional for
+   * the same reason as `groups.script`; read it through `?? false`.
+   */
+  compactTools?: boolean;
 }
 
 /** `slowApiMs` when Rust did not say. */
