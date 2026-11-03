@@ -650,3 +650,41 @@ export const resourcesWatch = (intervalMs: number): Promise<number> => invoke<nu
 
 /** Rust cannot tell when nobody is looking any more: the UI must call this. */
 export const resourcesUnwatch = (): Promise<boolean> => invoke<boolean>('resources_unwatch');
+
+/* ── What's new: release notes after an update (`commands/whats_new.rs`) ── */
+
+/** One `### Heading` block of a changelog entry. */
+export interface ReleaseSection {
+  /** `"Added" | "Changed" | "Fixed"` or anything else the changelog used. */
+  title: string;
+  /** One bullet each. May contain `inline code` in backticks. */
+  items: string[];
+}
+
+export interface ReleaseEntry {
+  version: string;
+  /** `YYYY-MM-DD` as written in the changelog, or null when it had none. */
+  date: string | null;
+  sections: ReleaseSection[];
+}
+
+export interface WhatsNew {
+  currentVersion: string;
+  /** The version the user ran before this launch; null on a first install. */
+  previousVersion: string | null;
+  /** Newest first. */
+  entries: ReleaseEntry[];
+}
+
+/** Non-null only right after an update with notes the user has not seen (≤ 5 versions). */
+export const whatsNewPending = (): Promise<WhatsNew | null> => invoke<WhatsNew | null>('whats_new_pending');
+
+/** The latest `limit` released versions, regardless of what was seen. No side effects. */
+export const whatsNewList = (limit: number): Promise<WhatsNew> => invoke<WhatsNew>('whats_new_list', { limit });
+
+/** Mark the running version's notes as seen. */
+export const whatsNewDismiss = (): Promise<void> => invoke('whats_new_dismiss');
+
+export const whatsNewGetEnabled = (): Promise<boolean> => invoke<boolean>('whats_new_get_enabled');
+
+export const whatsNewSetEnabled = (enabled: boolean): Promise<void> => invoke('whats_new_set_enabled', { enabled });
