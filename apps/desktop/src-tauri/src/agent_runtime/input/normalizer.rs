@@ -3,9 +3,7 @@
 //! Converts text, voice transcriptions, and design deltas into a single
 //! [`UnifiedInput`] representation that the rest of the pipeline consumes.
 
-use super::{
-    ComponentConfigDelta, FieldChange, LayerMeta, Modality, UnifiedInput,
-};
+use super::{ComponentConfigDelta, LayerMeta, Modality, UnifiedInput};
 
 /// Normalizes raw inputs from any modality into [`UnifiedInput`].
 pub struct InputNormalizer {
@@ -128,6 +126,7 @@ fn describe_design_delta(component_type: &str, delta: &ComponentConfigDelta) -> 
 
 #[cfg(test)]
 mod tests {
+    use super::super::FieldChange;
     use super::*;
 
     #[test]
