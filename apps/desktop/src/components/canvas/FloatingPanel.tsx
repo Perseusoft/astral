@@ -69,6 +69,7 @@ import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
 import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
 import BrowserDevMenu from '../dev/BrowserDevMenu';
+import { ErrorBadge } from '../dev/ErrorInbox';
 import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
 import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
@@ -834,6 +835,11 @@ const FloatingPanel: Component<Props> = (props) => {
               Browser panels only — see DevShareToggle. */}
           <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
             <DevShareToggle tabId={devTabId()} />
+          </Show>
+          {/* Error Inbox: unseen errors on this tab (store/devtools-errors.ts).
+              Hidden at zero and while Developer mode is off. */}
+          <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
+            <ErrorBadge tabId={devTabId()} />
           </Show>
           {/* The tab's memory, live (store/resources.ts); opens Resources. */}
           <Show when={(props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>

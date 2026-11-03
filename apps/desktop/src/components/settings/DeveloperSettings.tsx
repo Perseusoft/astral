@@ -1,7 +1,7 @@
 import { type Component, For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
-import type { DevMcpGroups, DevMcpScope, DevMcpSettings } from '../../lib/commands';
+import { DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import BrowserProfilesCard from './BrowserProfilesCard';
 import McpClientsCard from './McpClientsCard';
@@ -27,6 +27,18 @@ import {
  * `<fieldset>`: the choices are still visible (so the user can read what they
  * would be turning on), but cannot be changed until they turn it on.
  */
+
+/** Bounds of the Error Inbox's slow-API threshold. */
+export const SLOW_API_MIN_MS = 100;
+export const SLOW_API_MAX_MS = 60_000;
+
+/** A typed threshold as a value Rust can take, or `null` when it is not one. */
+export function parseSlowApiMs(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return n >= SLOW_API_MIN_MS && n <= SLOW_API_MAX_MS ? n : null;
+}
 
 const SCOPES: readonly DevMcpScope[] = ['shared', 'browser', 'browser_and_streaming'];
 
@@ -228,6 +240,21 @@ const DeveloperSettings: Component = () => {
   const setScope = (scope: DevMcpScope) => save((s) => ({ ...s, scope }));
   const setGroup = (key: keyof DevMcpGroups, value: boolean) =>
     save((s) => ({ ...s, groups: { ...s.groups, [key]: value } }));
+
+  const slowApiMs = () => settings()?.slowApiMs ?? DEFAULT_SLOW_API_MS;
+  const [slowDraft, setSlowDraft] = createSignal<string | null>(null);
+  const slowInvalid = () => {
+    const d = slowDraft();
+    return d !== null && parseSlowApiMs(d) === null;
+  };
+  function commitSlowApi() {
+    const d = slowDraft();
+    if (d === null) return;
+    const n = parseSlowApiMs(d);
+    if (n === null) return;
+    setSlowDraft(null);
+    if (n !== slowApiMs()) void save((s) => ({ ...s, slowApiMs: n }));
+  }
 
   const canDisconnect = () => enabled() && devmcpClients().length > 0;
 
@@ -452,6 +479,56 @@ const DeveloperSettings: Component = () => {
                 }}
               </For>
             </div>
+          </div>
+
+          {/* Error Inbox */}
+          <div data-devmcp-errors-card style={{ ...CARD, display: 'flex', 'align-items': 'center', gap: '12px', 'flex-wrap': 'wrap' }}>
+            <div style={{ flex: '1', 'min-width': '220px' }}>
+              <label for="devmcp-slow-api" style={{ ...TITLE, display: 'block', 'margin-bottom': '2px' }}>
+                {t('devmcp.slow_api.title')}
+              </label>
+              <div id="devmcp-slow-api-desc" style={HINT}>{t('devmcp.slow_api.desc')}</div>
+              <Show when={slowInvalid()}>
+                <div role="alert" data-devmcp-slow-api-invalid style={{ ...HINT, color: RISK }}>
+                  {t('devmcp.slow_api.invalid', { min: String(SLOW_API_MIN_MS), max: String(SLOW_API_MAX_MS) })}
+                </div>
+              </Show>
+            </div>
+            <input
+              id="devmcp-slow-api"
+              data-devmcp-slow-api
+              type="number"
+              inputmode="numeric"
+              min={SLOW_API_MIN_MS}
+              max={SLOW_API_MAX_MS}
+              step={100}
+              disabled={!enabled()}
+              aria-describedby="devmcp-slow-api-desc"
+              aria-invalid={slowInvalid() ? 'true' : undefined}
+              value={slowDraft() ?? String(slowApiMs())}
+              onInput={(e) => setSlowDraft(e.currentTarget.value)}
+              onBlur={commitSlowApi}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitSlowApi();
+                } else if (e.key === 'Escape' && slowDraft() !== null) {
+                  e.preventDefault();
+                  setSlowDraft(null);
+                }
+              }}
+              style={{
+                width: '110px',
+                padding: '6px 10px',
+                'border-radius': '8px',
+                border: `1px solid ${slowInvalid() ? RISK : 'var(--border-default)'}`,
+                background: 'var(--surface-2)',
+                color: 'var(--text-primary)',
+                'font-size': 'var(--font-small)',
+                'font-family': 'inherit',
+                'text-align': 'right',
+              }}
+            />
           </div>
 
           {/* Connection */}
