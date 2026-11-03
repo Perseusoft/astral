@@ -246,6 +246,18 @@ describe('commands', () => {
     expect(dev.devmcpSettings()).toEqual(next);
   });
 
+  it('set_settings forwards the code-mode keys untouched', async () => {
+    const base = settings();
+    const next: DevMcpSettings = { ...base, groups: { ...base.groups, script: true }, compactTools: true };
+    dev.applyDevMcpStatus(status());
+    invoke.mockResolvedValueOnce(status({ settings: next }));
+    await dev.updateDevMcpSettings(next);
+    const sentSettings = (calls('devmcp_set_settings')[0][1] as { settings: DevMcpSettings }).settings;
+    expect(sentSettings.groups.script).toBe(true);
+    expect(sentSettings.compactTools).toBe(true);
+    expect(dev.devmcpSettings()).toEqual(next);
+  });
+
   it('puts the settings back when Rust refuses', async () => {
     dev.applyDevMcpStatus(status({ settings: settings({ enabled: false }) }));
     invoke.mockRejectedValueOnce('could not save Developer settings: disk full');

@@ -396,6 +396,40 @@ describe('code mode: scripts and compact tools', () => {
     expect(sw('compactTools').disabled).toBe(true);
   });
 
+  // Rust resets `groups.script` and `compactTools` to false whenever a
+  // `devmcp_set_settings` payload omits them, so every other control must
+  // carry them through untouched.
+  it('every other control keeps script and compactTools in its write', async () => {
+    mount(status({ settings: withCode(true, true) }));
+    const slow = () => q<HTMLInputElement>('[data-devmcp-slow-api]')!;
+
+    q('[data-devmcp-scope="browser"]')!.click();
+    await settle();
+    sw('evaluate').click();
+    await settle();
+    slow().value = '2500';
+    slow().dispatchEvent(new Event('input', { bubbles: true }));
+    slow().dispatchEvent(new FocusEvent('blur'));
+    await settle();
+    sw('enabled').click();
+    await settle();
+
+    const writes = sent();
+    expect(writes).toHaveLength(4);
+    for (const w of writes) {
+      expect(w.groups.script).toBe(true);
+      expect(w.compactTools).toBe(true);
+    }
+    const base = withCode(true, true);
+    expect(writes[3]).toEqual({
+      ...base,
+      enabled: false,
+      scope: 'browser',
+      groups: { ...base.groups, evaluate: true },
+      slowApiMs: 2500,
+    });
+  });
+
   it('speaks Spanish', () => {
     setLanguage('es');
     mount(status());
