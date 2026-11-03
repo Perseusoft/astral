@@ -52,9 +52,13 @@ export function filterCounts(groups: readonly ErrorGroup[]): Record<ErrorFilter,
   return counts;
 }
 
-/** Newest change first. */
+/**
+ * Most recently changed first, the order Rust lists them in: a tab's `seq`
+ * grows on every change, so `seq` desc is exact where `lastTs` (page clock)
+ * may tie or drift.
+ */
 export function sortGroups(groups: readonly ErrorGroup[]): ErrorGroup[] {
-  return [...groups].sort((a, b) => b.lastTs - a.lastTs || b.seq - a.seq);
+  return [...groups].sort((a, b) => b.seq - a.seq);
 }
 
 /* ── Titles ──────────────────────────────────────────────────────────────── */
@@ -96,11 +100,71 @@ export function errorTitle(group: ErrorGroup): string {
   return firstLine(group.message) || t(`errors.kind.${group.kind}`);
 }
 
-/** The message under a request headline, when it says something the headline does not. */
-export function errorSubtitle(group: ErrorGroup): string | null {
-  if (!group.request || !['http', 'slow', 'network'].includes(group.kind)) return null;
+const REQUEST_KINDS: readonly ErrorKind[] = ['http', 'slow', 'network'];
+
+/** `api.other.com` when the request went to another origin than the page's; `null` otherwise. */
+export function foreignHost(requestUrl: string, pageUrl: string): string | null {
+  try {
+    const req = new URL(requestUrl);
+    let page: URL | null = null;
+    try {
+      page = new URL(pageUrl);
+    } catch {
+      page = null;
+    }
+    if (page && page.origin === req.origin) return null;
+    return req.host || null;
+  } catch {
+    return null;
+  }
+}
+
+function startsWithCi(text: string, prefix: string): boolean {
+  return text.toLowerCase().startsWith(prefix.toLowerCase());
+}
+
+/**
+ * What the backend's message adds to a request headline, if anything.
+ *
+ * Rust builds these messages itself: `POST /api/pay → 500 Internal Server
+ * Error`, `GET /x failed: Failed to fetch`, `GET /x took 2456 ms`. The
+ * headline already has method, path, status and duration, so only the tail
+ * (status text, failure reason) is kept. A message in any other shape is
+ * shown whole unless it equals the headline.
+ */
+export function messageExtra(group: ErrorGroup): string | null {
+  const r = group.request;
   const msg = firstLine(group.message);
-  return msg && msg !== errorTitle(group) ? msg : null;
+  if (!r || !REQUEST_KINDS.includes(group.kind) || !msg) return null;
+  const base = `${r.method} ${requestPath(r.url)}`;
+  let rest: string | null = null;
+  if (group.kind === 'http' && startsWithCi(msg, `${base} → ${r.status ?? 0}`)) {
+    rest = msg.slice(`${base} → ${r.status ?? 0}`.length);
+  } else if (group.kind === 'slow' && startsWithCi(msg, `${base} took `)) {
+    rest = '';
+  } else if (group.kind === 'network' && startsWithCi(msg, `${base} failed:`)) {
+    rest = msg.slice(`${base} failed:`.length);
+  }
+  if (rest != null) return rest.trim() || null;
+  return msg !== errorTitle(group) ? msg : null;
+}
+
+/**
+ * The line under a request headline: the host when the request left the
+ * page's origin (the grouping key includes it, the headline does not), then
+ * whatever the message adds. `null` when there is nothing to say.
+ */
+export function errorSubtitle(group: ErrorGroup): string | null {
+  const r = group.request;
+  if (!r) return null;
+  const parts: string[] = [];
+  if (REQUEST_KINDS.includes(group.kind) || group.kind === 'resource') {
+    const host = foreignHost(r.url, group.pageUrl);
+    if (host) parts.push(host);
+  }
+  const extra = messageExtra(group);
+  if (extra) parts.push(extra);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 /** "after a click on «Pay»". */
@@ -165,10 +229,12 @@ export function prettyBody(preview: string): { text: string; json: boolean } {
 }
 
 /**
- * The line number of `snippet[0]`. The contract carries the lines without
- * their start, so they are taken as centred on `line` (clamped at line 1).
+ * The 1-based line number of `snippet[0]`: Rust's `snippetStart` when it
+ * sent one, otherwise the lines are taken as centred on `line` (clamped at 1).
  */
 export function snippetStartLine(resolved: ErrorResolvedSource): number {
+  const start = resolved.snippetStart;
+  if (typeof start === 'number' && Number.isInteger(start) && start >= 1) return start;
   const n = resolved.snippet?.length ?? 0;
   return Math.max(1, resolved.line - Math.floor(n / 2));
 }
@@ -220,8 +286,14 @@ export function buildErrorReport(group: ErrorGroup): string {
   const out: string[] = [];
   const kind = t(`errors.kind.${group.kind}`);
   out.push(`### ${kind}: ${errorTitle(group)}`);
-  const msg = (group.message ?? '').trim();
-  if (msg && msg !== errorTitle(group)) out.push(fence(clip(msg, BODY_LIMIT)));
+  if (group.request && REQUEST_KINDS.includes(group.kind)) {
+    // The request line below carries method, full URL, status and duration.
+    const extra = messageExtra(group);
+    if (extra) out.push(fence(clip(extra, BODY_LIMIT)));
+  } else {
+    const msg = (group.message ?? '').trim();
+    if (msg && msg !== errorTitle(group)) out.push(fence(clip(msg, BODY_LIMIT)));
+  }
 
   const facts: string[] = [];
   facts.push(`- ${t('errors.report.page')}: ${group.pageUrl}`);

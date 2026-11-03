@@ -30,7 +30,7 @@ import {
 
 /** Bounds of the Error Inbox's slow-API threshold. */
 export const SLOW_API_MIN_MS = 100;
-export const SLOW_API_MAX_MS = 60_000;
+export const SLOW_API_MAX_MS = 120_000;
 
 /** A typed threshold as a value Rust can take, or `null` when it is not one. */
 export function parseSlowApiMs(raw: string): number | null {

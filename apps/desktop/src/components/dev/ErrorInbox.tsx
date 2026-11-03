@@ -356,7 +356,7 @@ const GroupRow: Component<{
           </span>
           <Show when={errorSubtitle(g())}>
             {(sub) => (
-              <span style={{ 'font-size': '10.5px', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{sub()}</span>
+              <span data-error-subtitle style={{ 'font-size': '10.5px', color: 'var(--text-secondary)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{sub()}</span>
             )}
           </Show>
           <Show when={g().action}>

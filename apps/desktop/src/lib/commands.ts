@@ -717,6 +717,8 @@ export interface ErrorResolvedSource {
   col: number;
   /** Lines of source around `line` (source-mapped), when Rust could read them. */
   snippet?: string[];
+  /** 1-based line number of `snippet[0]`; present with `snippet` (absent from older backends). */
+  snippetStart?: number;
 }
 
 export interface ErrorSource {

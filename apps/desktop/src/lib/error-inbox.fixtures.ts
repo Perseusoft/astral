@@ -1,5 +1,7 @@
 /**
  * Realistic Error Inbox groups, for tests and screenshots. Not imported by the app.
+ * Messages of request kinds are in the shape Rust builds them (`errors.rs`
+ * `request_message`): path without origin, then status / reason / duration.
  *
  * A checkout page: "Pagar" posts to /api/checkout, which answers 500, and the
  * page then throws reading the missing order id; search is slow; the profile
@@ -15,7 +17,7 @@ export const CHECKOUT_500: ErrorGroup = {
   id: 'g-checkout',
   seq: 7,
   kind: 'http',
-  message: 'POST https://shop.example.com/api/checkout 500 (Internal Server Error)',
+  message: 'POST /api/checkout → 500 Internal Server Error',
   count: 3,
   firstTs: FIXTURE_NOW - 5 * 60_000,
   lastTs: FIXTURE_NOW - 20_000,
@@ -69,6 +71,7 @@ export const TYPE_ERROR: ErrorGroup = {
         '  navigate(`/orders/${orderId}`);',
         '}',
       ],
+      snippetStart: 40,
     },
   },
   stack:
@@ -80,7 +83,7 @@ export const SEARCH_SLOW: ErrorGroup = {
   id: 'g-search',
   seq: 5,
   kind: 'slow',
-  message: 'GET /api/search took 2512 ms (threshold 1500 ms)',
+  message: 'GET /api/search?q=zapatillas&page=1 took 2512 ms',
   count: 2,
   firstTs: FIXTURE_NOW - 3 * 60_000,
   lastTs: FIXTURE_NOW - 2 * 60_000,
@@ -108,7 +111,7 @@ export const PROFILE_401: ErrorGroup = {
   id: 'g-profile',
   seq: 4,
   kind: 'http',
-  message: 'GET https://shop.example.com/api/profile 401 (Unauthorized)',
+  message: 'GET /api/profile → 401 Unauthorized',
   count: 1,
   firstTs: FIXTURE_NOW - 6 * 60_000,
   lastTs: FIXTURE_NOW - 6 * 60_000,
@@ -144,7 +147,7 @@ export const CORS: ErrorGroup = {
   id: 'g-cors',
   seq: 3,
   kind: 'network',
-  message: 'CORS: No \'Access-Control-Allow-Origin\' header is present on the requested resource.',
+  message: 'GET /sdk/config.json failed: CORS: No \'Access-Control-Allow-Origin\' header is present on the requested resource.',
   count: 1,
   firstTs: FIXTURE_NOW - 8 * 60_000,
   lastTs: FIXTURE_NOW - 8 * 60_000,
@@ -172,11 +175,17 @@ export const RESOURCE: ErrorGroup = {
   id: 'g-resource',
   seq: 1,
   kind: 'resource',
-  message: 'Failed to load image https://shop.example.com/img/banner-xmas.webp (404)',
+  message: '<img> failed to load: /img/banner-xmas.webp',
   count: 1,
   firstTs: FIXTURE_NOW - 10 * 60_000,
   lastTs: FIXTURE_NOW - 10 * 60_000,
   pageUrl: PAGE,
+  request: {
+    method: 'GET',
+    url: 'https://shop.example.com/img/banner-xmas.webp',
+    requestHeaders: [],
+    responseHeaders: [],
+  },
 };
 
 export const ALL_GROUPS: ErrorGroup[] = [TYPE_ERROR, CHECKOUT_500, REJECTION, SEARCH_SLOW, PROFILE_401, CORS, CONSOLE, RESOURCE];

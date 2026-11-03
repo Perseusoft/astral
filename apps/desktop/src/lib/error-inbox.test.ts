@@ -9,7 +9,9 @@ import {
   errorSubtitle,
   errorTitle,
   filterCounts,
+  foreignHost,
   formatDuration,
+  messageExtra,
   prettyBody,
   relativeTime,
   requestPath,
@@ -51,6 +53,38 @@ describe('titles', () => {
     expect(errorSubtitle(TYPE_ERROR)).toBeNull();
   });
 
+  it('keeps only what the backend message adds to the headline', () => {
+    // `POST /api/checkout → 500 Internal Server Error` → the status text.
+    expect(messageExtra(CHECKOUT_500)).toBe('Internal Server Error');
+    expect(errorSubtitle(CHECKOUT_500)).toBe('Internal Server Error');
+    expect(errorSubtitle(PROFILE_401)).toBe('Unauthorized');
+    // `GET /x took 2512 ms` says nothing the headline does not.
+    expect(messageExtra(SEARCH_SLOW)).toBeNull();
+    expect(errorSubtitle(SEARCH_SLOW)).toBeNull();
+    // `GET /x failed: <reason>` → the reason.
+    expect(messageExtra(CORS)).toMatch(/^CORS: No 'Access-Control-Allow-Origin'/);
+    // A status with no text, and a method in another case.
+    expect(errorSubtitle({ ...CHECKOUT_500, message: 'POST /api/checkout → 500' })).toBeNull();
+    expect(errorSubtitle({ ...CHECKOUT_500, message: 'post /api/checkout → 500 Boom' })).toBe('Boom');
+    // A message in another shape is kept whole.
+    expect(errorSubtitle({ ...CHECKOUT_500, message: 'upstream exploded' })).toBe('upstream exploded');
+  });
+
+  it('names the host when the request left the page origin', () => {
+    expect(foreignHost('https://api.other.com:8443/x', 'https://shop.example.com/cart')).toBe('api.other.com:8443');
+    expect(foreignHost('https://shop.example.com/api', 'https://shop.example.com/cart')).toBeNull();
+    expect(foreignHost('not a url', 'https://shop.example.com/')).toBeNull();
+    expect(errorSubtitle(CORS)).toMatch(/^cdn\.payments\.example\.net · CORS/);
+    const other = { ...CHECKOUT_500, request: { ...CHECKOUT_500.request!, url: 'https://pay.example.net/api/checkout' } };
+    expect(errorTitle(other)).toBe('POST /api/checkout → 500');
+    expect(errorSubtitle(other)).toBe('pay.example.net · Internal Server Error');
+    // Same-origin resource: the message is the headline, nothing under it.
+    expect(errorTitle(RESOURCE)).toBe('<img> failed to load: /img/banner-xmas.webp');
+    expect(errorSubtitle(RESOURCE)).toBeNull();
+    const cdnImg = { ...RESOURCE, request: { ...RESOURCE.request!, url: 'https://cdn.example.org/img/banner-xmas.webp' } };
+    expect(errorSubtitle(cdnImg)).toBe('cdn.example.org');
+  });
+
   it('formats durations and paths', () => {
     setLanguage('en');
     expect(formatDuration(812)).toBe('812 ms');
@@ -79,9 +113,12 @@ describe('filters', () => {
     expect(filterCounts(ALL_GROUPS)).toEqual({ all: 8, console: 3, api: 2, network: 2, slow: 1 });
   });
 
-  it('sorts newest first', () => {
+  it('sorts most recently changed first, by seq', () => {
     expect(sortGroups(ALL_GROUPS)[0].id).toBe(TYPE_ERROR.id);
     expect(sortGroups(ALL_GROUPS).at(-1)!.id).toBe(RESOURCE.id);
+    // seq wins over the page clock.
+    const bumped = { ...RESOURCE, seq: 20, lastTs: RESOURCE.lastTs };
+    expect(sortGroups([...ALL_GROUPS.filter((g) => g.id !== RESOURCE.id), bumped])[0].id).toBe(RESOURCE.id);
   });
 });
 
@@ -98,8 +135,14 @@ describe('details', () => {
     expect(prettyBody('<html>')).toEqual({ text: '<html>', json: false });
   });
 
-  it('centres the snippet on the error line', () => {
+  it('numbers the snippet from snippetStart', () => {
     expect(snippetStartLine(TYPE_ERROR.source!.resolved!)).toBe(40);
+    // The error on the snippet's first line (centring would say 2).
+    expect(snippetStartLine({ file: 'a', line: 3, col: 1, snippet: ['x', 'y', 'z'], snippetStart: 3 })).toBe(3);
+  });
+
+  it('centres the snippet on the error line without snippetStart', () => {
+    expect(snippetStartLine({ file: 'a', line: 42, col: 1, snippet: ['a', 'b', 'c', 'd', 'e'] })).toBe(40);
     expect(snippetStartLine({ file: 'a', line: 1, col: 1, snippet: ['x', 'y', 'z'] })).toBe(1);
   });
 
@@ -120,6 +163,17 @@ describe('report for AI', () => {
     expect(report).toContain('src/checkout/submitOrder.ts:42:27');
     expect(report).toMatch(/>42 \| {3}const orderId = body\.order\.id;/);
     expect(report).toContain('db 640 ms (orders insert)');
+  });
+
+  it('marks the right snippet line when snippetStart is off-centre', () => {
+    const top = { ...TYPE_ERROR, source: { ...TYPE_ERROR.source!, resolved: { file: 'src/a.ts', line: 3, col: 1, snippet: ['hit()', 'b()', 'c()'], snippetStart: 3 } } };
+    expect(buildErrorReport(top)).toMatch(/>3 \| hit\(\)\n 4 \| b\(\)\n 5 \| c\(\)/);
+  });
+
+  it('does not repeat the request line in the message', () => {
+    const report = buildErrorReport(SEARCH_SLOW);
+    expect(report).not.toContain('took 2512 ms');
+    expect(buildErrorReport(CHECKOUT_500)).toContain('Internal Server Error');
   });
 
   it('never carries cookie or authorization values', () => {

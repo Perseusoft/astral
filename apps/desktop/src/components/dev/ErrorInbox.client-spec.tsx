@@ -281,6 +281,44 @@ describe('the list', () => {
     expect(calls('devtools_errors_mark_seen').length).toBeGreaterThanOrEqual(2);
   });
 
+  it('re-sorts merged groups by seq, most recently changed first', async () => {
+    await boot();
+    await openInbox();
+    expect(qa('[data-error-group]')[0].dataset.errorGroup).toBe('g-typeerror');
+    const bumped: ErrorGroup = { ...fx.PROFILE_401, seq: 10, count: 2 };
+    incremental = { tabId: TAB, groups: [bumped], nextSeq: 10 };
+    emit({ tabId: TAB, total: 8, unseen: 1, latest: bumped });
+    await settle();
+    expect(errors.errorList(TAB)!.groups.map((g) => g.seq)).toEqual([10, 8, 7, 6, 5, 3, 2, 1]);
+    expect(qa('[data-error-group]')[0].dataset.errorGroup).toBe('g-profile');
+  });
+
+  it('shows what the backend message adds, and the host of a cross-origin request', async () => {
+    await boot();
+    await openInbox();
+    const sub = (id: string) => row(id).querySelector('[data-error-subtitle]')?.textContent ?? null;
+    expect(sub('g-checkout')).toBe('Internal Server Error');
+    expect(sub('g-search')).toBeNull();
+    expect(sub('g-cors')).toMatch(/^cdn\.payments\.example\.net · CORS/);
+    expect(sub('g-resource')).toBeNull();
+  });
+
+  it('numbers and marks the snippet from snippetStart', async () => {
+    const top: ErrorGroup = {
+      ...fx.TYPE_ERROR,
+      source: { ...fx.TYPE_ERROR.source!, resolved: { file: 'src/a.ts', line: 3, col: 1, snippet: ['hit()', 'b()', 'c()'], snippetStart: 3 } },
+    };
+    list = { tabId: TAB, groups: [top], nextSeq: 9 };
+    await boot();
+    await openInbox();
+    row('g-typeerror').querySelector<HTMLButtonElement>('[data-error-toggle]')!.click();
+    await settle();
+    const lines = [...row('g-typeerror').querySelectorAll<HTMLElement>('[data-snippet-line]')];
+    expect(lines.map((l) => l.dataset.snippetLine)).toEqual(['3', '4', '5']);
+    expect(lines[0].dataset.hit).toBe('true');
+    expect(lines[0].textContent).toContain('hit()');
+  });
+
   it('Escape closes and gives focus back to the badge', async () => {
     await boot();
     await openInbox();
@@ -360,6 +398,46 @@ describe('clear', () => {
     q<HTMLButtonElement>('[data-error-close]')!.click();
     await settle();
     expect(badge()).toBeNull();
+  });
+});
+
+describe('counts without an event', () => {
+  // Rust does not emit devtools:errors for clear or mark-seen: the store must
+  // update its own counts.
+  it('mark seen drops unseen to 0 and keeps the total', async () => {
+    await boot();
+    expect(errors.errorCounts(TAB)).toEqual({ total: 8, unseen: 3 });
+    await errors.markErrorsSeen(TAB);
+    expect(calls('devtools_errors_mark_seen')).toHaveLength(1);
+    expect(errors.errorCounts(TAB)).toEqual({ total: 8, unseen: 0 });
+    expect(badge()!.dataset.unseen).toBe('0');
+    expect(badge()!.textContent).toBe('8');
+  });
+
+  it('clear zeroes both counts and empties a loaded list, keeping the cursor', async () => {
+    await boot();
+    await errors.loadErrors(TAB);
+    await errors.clearErrors(TAB);
+    expect(calls('devtools_errors_clear')).toHaveLength(1);
+    expect(errors.errorCounts(TAB)).toEqual({ total: 0, unseen: 0 });
+    expect(errors.errorList(TAB)).toEqual({ groups: [], nextSeq: 9 });
+    expect(badge()).toBeNull();
+    // The next fetch asks only for what came after the clear.
+    await errors.loadErrors(TAB);
+    expect(calls('devtools_errors_list').at(-1)![1]).toEqual({ tabId: TAB, sinceSeq: 9 });
+    expect(errors.errorList(TAB)!.groups).toHaveLength(0);
+  });
+
+  it('a failed clear leaves the counts alone', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await boot();
+      invoke.mockImplementation(() => Promise.reject('boom'));
+      await errors.clearErrors(TAB);
+      expect(errors.errorCounts(TAB)).toEqual({ total: 8, unseen: 3 });
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

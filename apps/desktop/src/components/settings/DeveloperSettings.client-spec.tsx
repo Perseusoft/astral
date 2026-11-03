@@ -19,7 +19,7 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 
-const { default: DeveloperSettings } = await import('./DeveloperSettings');
+const { default: DeveloperSettings, parseSlowApiMs, SLOW_API_MAX_MS, SLOW_API_MIN_MS } = await import('./DeveloperSettings');
 const dev = await import('../../store/devmcp');
 const { setLanguage } = await import('../../store/language');
 import type { DevMcpSettings, DevMcpStatus } from '../../lib/commands';
@@ -315,5 +315,16 @@ describe('Error Inbox: slow API threshold', () => {
   it('is disabled while Developer mode is off', () => {
     mount(status({ settings: settings({ enabled: false }) }));
     expect(input().disabled).toBe(true);
+  });
+
+  it('takes the range Rust clamps to, 100..=120000', () => {
+    expect([SLOW_API_MIN_MS, SLOW_API_MAX_MS]).toEqual([100, 120_000]);
+    expect(parseSlowApiMs('100')).toBe(100);
+    expect(parseSlowApiMs('120000')).toBe(120_000);
+    expect(parseSlowApiMs('99')).toBeNull();
+    expect(parseSlowApiMs('120001')).toBeNull();
+    mount(status());
+    expect(input().max).toBe('120000');
+    expect(input().min).toBe('100');
   });
 });
