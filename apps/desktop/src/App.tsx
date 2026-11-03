@@ -8,6 +8,7 @@ import MiniTv from './components/canvas/MiniTv';
 import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
 import { installDevMcpBridge } from './store/devmcp';
+import { installDevtoolsErrorsBridge } from './store/devtools-errors';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -331,6 +332,7 @@ const App: Component = () => {
     // Developer mode / MCP: settings, shared tabs, connected agents, and the
     // browser panels an agent asks to open (`store/devmcp.ts`).
     onCleanup(installDevMcpBridge());
+    onCleanup(installDevtoolsErrorsBridge());
 
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {

@@ -473,7 +473,17 @@ export interface DevMcpSettings {
   enabled: boolean;
   scope: DevMcpScope;
   groups: DevMcpGroups;
+  /**
+   * Error Inbox: a request slower than this (ms) is reported as a `slow`
+   * group. Rust defaults it to {@link DEFAULT_SLOW_API_MS}. Optional here
+   * only because a backend built before the Error Inbox does not send it;
+   * read it through `?? DEFAULT_SLOW_API_MS`.
+   */
+  slowApiMs?: number;
 }
+
+/** `slowApiMs` when Rust did not say. */
+export const DEFAULT_SLOW_API_MS = 1500;
 
 /** `server.rs` `ClientInfo`. `connectedAt` is ms epoch. */
 export interface DevMcpClient {
@@ -688,3 +698,108 @@ export const whatsNewDismiss = (): Promise<void> => invoke('whats_new_dismiss');
 export const whatsNewGetEnabled = (): Promise<boolean> => invoke<boolean>('whats_new_get_enabled');
 
 export const whatsNewSetEnabled = (enabled: boolean): Promise<void> => invoke('whats_new_set_enabled', { enabled });
+
+/* ── Error Inbox (GitHub #25) ───────────────────────────────────────────────
+ *
+ * Rust collects, per browser tab, console errors, uncaught exceptions,
+ * unhandled rejections, failed / slow requests, network (CORS, DNS) and
+ * resource failures, and groups repeats of the same error. Shapes are
+ * camelCase Rust structs. Cookie / Authorization values are redacted in Rust
+ * before anything reaches this side; `lib/error-inbox.ts` strips those
+ * headers again before anything is copied or sent to a model.
+ */
+
+export type ErrorKind = 'console' | 'exception' | 'rejection' | 'http' | 'network' | 'slow' | 'resource';
+
+export interface ErrorResolvedSource {
+  file: string;
+  line: number;
+  col: number;
+  /** Lines of source around `line` (source-mapped), when Rust could read them. */
+  snippet?: string[];
+}
+
+export interface ErrorSource {
+  url: string;
+  line: number;
+  col: number;
+  resolved?: ErrorResolvedSource;
+}
+
+export interface ServerTimingEntry {
+  name: string;
+  dur?: number;
+  desc?: string;
+}
+
+export interface ErrorRequest {
+  method: string;
+  url: string;
+  status?: number;
+  durationMs?: number;
+  requestHeaders: [string, string][];
+  responseHeaders: [string, string][];
+  responseBodyPreview?: string;
+  serverTiming?: ServerTimingEntry[];
+}
+
+/** The user action that came right before the error, when there was one. */
+export interface ErrorAction {
+  kind: 'click' | 'submit' | 'key' | 'navigate';
+  label: string;
+  role?: string;
+  ts: number;
+}
+
+/** One error and its repeats. `seq` grows every time the group changes. Times are ms epoch. */
+export interface ErrorGroup {
+  id: string;
+  seq: number;
+  kind: ErrorKind;
+  message: string;
+  count: number;
+  firstTs: number;
+  lastTs: number;
+  pageUrl: string;
+  source?: ErrorSource;
+  stack?: string;
+  request?: ErrorRequest;
+  action?: ErrorAction;
+}
+
+export interface ErrorList {
+  tabId: string;
+  groups: ErrorGroup[];
+  /** Pass back as `sinceSeq` to get only what changed after this list. */
+  nextSeq: number;
+}
+
+export interface ErrorTabSummary {
+  tabId: string;
+  total: number;
+  unseen: number;
+}
+
+export interface ErrorSummary {
+  tabs: ErrorTabSummary[];
+}
+
+/** `devtools:errors` — a tab's error groups changed. */
+export interface DevtoolsErrorsEvent {
+  tabId: string;
+  total: number;
+  unseen: number;
+  latest: ErrorGroup;
+}
+
+export const DEVTOOLS_ERRORS_EVENT = 'devtools:errors';
+
+/** A tab's groups; with `sinceSeq`, only the ones that changed after it. */
+export const devtoolsErrorsList = (tabId: string, sinceSeq?: number): Promise<ErrorList> =>
+  invoke<ErrorList>('devtools_errors_list', sinceSeq == null ? { tabId } : { tabId, sinceSeq });
+
+export const devtoolsErrorsClear = (tabId: string): Promise<void> => invoke('devtools_errors_clear', { tabId });
+
+export const devtoolsErrorsSummary = (): Promise<ErrorSummary> => invoke<ErrorSummary>('devtools_errors_summary');
+
+export const devtoolsErrorsMarkSeen = (tabId: string): Promise<void> => invoke('devtools_errors_mark_seen', { tabId });

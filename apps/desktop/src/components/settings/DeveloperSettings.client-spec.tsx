@@ -278,3 +278,42 @@ describe('connection', () => {
     expect(calls('devmcp_status').length).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('Error Inbox: slow API threshold', () => {
+  const input = () => q<HTMLInputElement>('[data-devmcp-slow-api]')!;
+  const type = (value: string) => {
+    input().value = value;
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  it('shows the default when Rust did not send one, and Rust\'s value when it did', () => {
+    mount(status());
+    expect(input().value).toBe('1500');
+    dispose?.();
+    mount(status({ settings: { ...settings(), slowApiMs: 3000 } }));
+    expect(input().value).toBe('3000');
+  });
+
+  it('saves the whole settings with the new threshold on blur', async () => {
+    mount(status());
+    type('2500');
+    input().dispatchEvent(new FocusEvent('blur'));
+    await settle();
+    expect(sent()).toEqual([{ ...settings(), slowApiMs: 2500 }]);
+  });
+
+  it('refuses a value out of range and says why', async () => {
+    mount(status());
+    type('5');
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(sent()).toEqual([]);
+    expect(q('[data-devmcp-slow-api-invalid]')).not.toBeNull();
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('is disabled while Developer mode is off', () => {
+    mount(status({ settings: settings({ enabled: false }) }));
+    expect(input().disabled).toBe(true);
+  });
+});
