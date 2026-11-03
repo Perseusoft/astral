@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A resources view showing memory and CPU per tab and per process.
 - A "What's new" summary after Astral updates itself, which can be turned off in Settings.
 - When an update is available, Settings shows its full release notes, grouped by section.
+- Error Inbox in Developer mode: each browser panel shows a badge with its new errors, and opens a list of console errors, failed and slow API calls, and network failures, grouped by repeat and linked to the click that caused them.
+- Error Inbox entries on localhost point to your original source code through source maps, and "Copy for AI" or "Ask AI" hands an error to a model with cookies and authorization headers removed.
+- Connected AI coding agents can read the Error Inbox through the MCP `errors` and `error_detail` tools and get live updates as new errors arrive.
+- The slow API threshold for the Error Inbox can be set in Settings > Developer.
+- DevLab, a fake web app for trying out the developer tools: run `node tools/devlab/server.mjs`.
 
 ### Fixed
 
