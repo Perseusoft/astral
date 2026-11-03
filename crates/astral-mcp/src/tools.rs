@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::capture::{ConsoleLevel, NetKind};
-use crate::hub::{ConsoleQuery, NetworkQuery};
+use crate::errors::{self, ErrorKind};
+use crate::hub::{ConsoleQuery, DevHub, NetworkQuery};
 use crate::input::{self, NativeInput, NativeReport};
 use crate::nav::{self, Before, Landed, NavWatch, Obs, Verdict};
 use crate::policy::{self, Settings, TabKind, ToolSpec};
@@ -387,6 +388,39 @@ impl<H: Host> Handler<H> {
                     let q = ConsoleQuery { since: arg_u64(args, "since").unwrap_or(0), level, limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize };
                     let (entries, next) = host.hub().console(id, &q);
                     Ok(Out::PageText { what: format!("console output of tab {id}"), body: json_text(&json!({ "messages": entries, "nextSince": next })), trailer: String::new() })
+                }
+                "errors" => {
+                    refresh_capture(host, id).await;
+                    let kinds = match args.get("kinds") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => {
+                            let arr = v.as_array().ok_or("kinds must be an array of kind names")?;
+                            let mut out = Vec::new();
+                            for k in arr {
+                                let name = k.as_str().unwrap_or_default();
+                                out.push(ErrorKind::parse(name).ok_or_else(|| {
+                                    format!("unknown kind {:?}: use console, exception, rejection, http, network, slow, resource", name.chars().take(20).collect::<String>())
+                                })?);
+                            }
+                            Some(out)
+                        }
+                    };
+                    let (body, trailer) = errors_parts(host.hub(), id, settings, arg_u64(args, "sinceSeq").unwrap_or(0), kinds.as_deref());
+                    Ok(Out::PageText { what: format!("the Error Inbox of tab {id} (messages, URLs and labels are page-controlled)"), body, trailer })
+                }
+                "error_detail" => {
+                    let gid = require(args, "id")?;
+                    if gid.len() != 16 || !gid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err("not an error group id: ids are 16 hex digits, as errors lists them".into());
+                    }
+                    refresh_capture(host, id).await;
+                    let Some((group, samples)) = host.hub().errors.detail(id, gid) else {
+                        return Err(format!("no error group {gid} in tab {id} (it may have been cleared or evicted): call errors again"));
+                    };
+                    if !group.kind.allowed(&settings.groups) {
+                        return Err(format!("{} errors need the {} tool group, which the user turned off", group.kind.as_str(), if group.kind.group() == policy::ToolGroup::Console { "console" } else { "network" }));
+                    }
+                    Ok(Out::Page(format!("an Error Inbox group of tab {id}"), json!({ "group": group, "samples": samples })))
                 }
                 "screenshot" => Ok(Out::Image(host.screenshot(id, arg_bool(args, "fullPage")).await?)),
                 "evaluate" => {
@@ -958,6 +992,40 @@ fn snapshot_meta(v: &Value, compact: bool, interactive: bool) -> String {
     s
 }
 
+/// The `errors` tool / resource answer: (compact lines, our own trailer).
+/// Only kinds the settings allow are listed; the trailer says what was hidden.
+pub(crate) fn errors_parts(hub: &DevHub, tab: &str, settings: &Settings, since: u64, kinds: Option<&[ErrorKind]>) -> (String, String) {
+    let list = hub.errors.list(tab, since);
+    let mut hidden = 0usize;
+    let mut lines = Vec::new();
+    for g in &list.groups {
+        if !g.kind.allowed(&settings.groups) {
+            hidden += 1;
+            continue;
+        }
+        if kinds.is_some_and(|k| !k.contains(&g.kind)) {
+            continue;
+        }
+        lines.push(errors::compact_line(g));
+    }
+    let body = if lines.is_empty() {
+        if since > 0 { "(no new or recurring errors since that cursor)".to_owned() } else { "(no errors captured in this tab)".to_owned() }
+    } else {
+        lines.join("\n")
+    };
+    let mut trailer = format!("nextSeq={} (pass sinceSeq={} to get only groups that are new or recurred after this). Most recently changed first. error_detail(id) has the stack, request and a redacted response preview.", list.next_seq, list.next_seq);
+    if hidden > 0 {
+        let _ = write!(trailer, " {hidden} group(s) hidden: their kind needs a tool group (console or network) the user turned off.");
+    }
+    (body, trailer)
+}
+
+/// The same answer as one text, for the `astral://tabs/<tab>/errors` resource.
+pub(crate) fn errors_text(hub: &DevHub, tab: &str, settings: &Settings, since: u64, kinds: Option<&[ErrorKind]>) -> String {
+    let (body, trailer) = errors_parts(hub, tab, settings, since, kinds);
+    format!("{}\n{trailer}", crate::untrusted::wrap(&format!("the Error Inbox of tab {tab} (messages, URLs and labels are page-controlled)"), &capped(&body)))
+}
+
 /// A ref as printed outside the untrusted block: only `e` + digits survive.
 fn untrusted_ref(r: &str) -> String {
     valid_ref(r).map(str::to_owned).unwrap_or_default()
@@ -1037,7 +1105,7 @@ mod tests {
         for t in BATCH_TOOLS {
             assert!(policy::spec(t).is_some(), "{t}");
         }
-        for t in ["batch", "evaluate", "open_tab", "screenshot", "network_requests", "console_messages", "list_tabs"] {
+        for t in ["batch", "evaluate", "open_tab", "screenshot", "network_requests", "console_messages", "list_tabs", "errors", "error_detail"] {
             assert!(!BATCH_TOOLS.contains(&t), "{t}");
         }
     }

@@ -15,7 +15,17 @@
 //
 // The two placeholders on the `KEY` and `CFG` lines below are replaced by
 // Rust with JSON literals (`serde_json::to_string`) before injection: a random
-// per-launch property name and `{"bodies": bool}`.
+// per-launch property name and `{"bodies": bool, "full": bool, "slowApiMs": n}`.
+//
+// Error Inbox: besides the network/console log (kept only when `full`, i.e. on
+// a tab an agent can reach), the script reports *error events* (`errs`) on
+// every browser panel while Developer mode is on: console.error, uncaught
+// exceptions, unhandled rejections, resources that failed to load, fetch/XHR
+// answered >= 400 (with a redacted 2 KB body preview), requests that got no
+// answer, and API calls slower than `slowApiMs`. Each carries the last user
+// action (click / submit / Enter / navigation) if it happened at most 5 s
+// before the error — for a request, before the request *started*. Action
+// labels are accessible names; a field's value is never read.
 (function () {
   'use strict';
   const KEY = __ASTRAL_DEVMCP_KEY__;
@@ -38,8 +48,16 @@
   const BODY_BUDGET = 4 * 1024 * 1024;
   let bodyBytes = 0;
 
+  const MAX_ERRS = 200;
+  const PREVIEW = 2048;
+  const ACTION_WINDOW = 5000;
+
   let enabled = true;
   let bodies = !!(CFG && CFG.bodies);
+  let full = !(CFG && CFG.full === false);
+  let slowMs = slowOf(CFG);
+  let errs = [];
+  let droppedErr = 0;
   let net = [];
   let con = [];
   let droppedNet = 0;
@@ -78,8 +96,12 @@
       else bodyBytes += b.length;
     }
   }
+  function slowOf(c) {
+    const n = Number(c && c.slowApiMs);
+    return Number.isFinite(n) && n >= 100 ? n : 1500;
+  }
   function push(buf, entry, which) {
-    if (!enabled) return;
+    if (!enabled || !full) return;
     if (which === 'net') budget(entry);
     if (buf.length >= MAX_ENTRIES) { buf.shift(); if (which === 'net') droppedNet++; else droppedCon++; }
     buf.push(entry);
@@ -110,6 +132,161 @@
     return { body: out, truncated };
   }
 
+  // ── Error Inbox: actions, previews, events ───────────────────────────────
+  function clip(s) {
+    s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    return s.length > 60 ? s.slice(0, 59) + '…' : s;
+  }
+  const INTERACTIVE = 'a[href],button,input,select,textarea,summary,label,[role],[onclick],[tabindex],[contenteditable]';
+  function roleOf(el) {
+    try {
+      const r = el.getAttribute && el.getAttribute('role');
+      if (r) return r.split(/\s+/)[0];
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'a') return 'link';
+      if (tag === 'button' || tag === 'summary') return 'button';
+      if (tag === 'input') {
+        const t = String(el.type || 'text').toLowerCase();
+        if (t === 'button' || t === 'submit' || t === 'reset' || t === 'image') return 'button';
+        if (t === 'checkbox' || t === 'radio') return t;
+        return 'textbox';
+      }
+      if (tag === 'select') return 'combobox';
+      if (tag === 'textarea') return 'textbox';
+      return tag || undefined;
+    } catch (_) { return undefined; }
+  }
+  // The accessible name, approximately — and never what the user typed: for
+  // fields it is the label, placeholder, name or id, not the value.
+  function nameOf(el) {
+    try {
+      const aria = el.getAttribute && el.getAttribute('aria-label');
+      if (aria && aria.trim()) return clip(aria);
+      const by = el.getAttribute && el.getAttribute('aria-labelledby');
+      if (by) {
+        const t = by.split(/\s+/).map((id) => { const n = document.getElementById(id); return n ? n.textContent : ''; }).join(' ');
+        if (t.trim()) return clip(t);
+      }
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        const t = String(el.type || '').toLowerCase();
+        // A button-like input's value is its visible label, not user input.
+        if (tag === 'input' && (t === 'button' || t === 'submit' || t === 'reset')) return clip(el.value || t);
+        if (tag === 'input' && t === 'image') return clip(el.alt || 'image');
+        if (el.labels && el.labels[0]) return clip(el.labels[0].textContent);
+        return clip(el.placeholder || el.name || el.id || tag);
+      }
+      if (el.isContentEditable) return clip(el.getAttribute('placeholder') || el.id || 'editable');
+      if (tag === 'img') return clip(el.alt || '');
+      const txt = el.innerText != null ? el.innerText : el.textContent;
+      if (txt && String(txt).trim()) return clip(txt);
+      return clip(el.title || el.id || '');
+    } catch (_) { return ''; }
+  }
+  let lastAction = { kind: 'navigate', label: navLabel(), ts: Date.now() };
+  function navLabel() { try { return clip(location.pathname || '/'); } catch (_) { return '/'; } }
+  function setAction(kind, el) {
+    if (!enabled) return;
+    lastAction = { kind, label: el ? nameOf(el) : navLabel(), role: el ? roleOf(el) : undefined, ts: Date.now() };
+  }
+  function actionAt(t) {
+    const a = lastAction;
+    return a && t >= a.ts && t - a.ts <= ACTION_WINDOW ? { kind: a.kind, label: a.label, role: a.role, ts: a.ts } : null;
+  }
+  function elementOf(t) {
+    return t && t.nodeType === 1 ? t : (t && t.parentElement) || null;
+  }
+  try {
+    window.addEventListener('click', (e) => {
+      const t = elementOf(e.target);
+      if (t) setAction('click', (t.closest && t.closest(INTERACTIVE)) || t);
+    }, true);
+    window.addEventListener('submit', (e) => {
+      const f = e.target;
+      if (!f) return;
+      if (e.submitter) { setAction('submit', e.submitter); return; }
+      lastAction = { kind: 'submit', label: clip((f.getAttribute && (f.getAttribute('aria-label') || f.getAttribute('name'))) || f.id || 'form'), role: 'form', ts: Date.now() };
+    }, true);
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      const t = elementOf(e.target);
+      if (t) setAction('key', t);
+    }, true);
+    window.addEventListener('popstate', () => setAction('navigate', null), true);
+    window.addEventListener('hashchange', () => setAction('navigate', null), true);
+    if (window.history && typeof history.pushState === 'function') {
+      const oPush = history.pushState;
+      history.pushState = function () {
+        const r = oPush.apply(this, arguments);
+        setAction('navigate', null);
+        return r;
+      };
+    }
+  } catch (_) {}
+
+  const SECRET_KEY = /secret|token|api[-_]?key|password|passwd|authorization|cookie|session|credential/i;
+  function redactJson(v, depth) {
+    if (depth > 20 || v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map((x) => redactJson(x, depth + 1));
+    const o = {};
+    for (const k of Object.keys(v)) {
+      const x = v[k];
+      o[k] = SECRET_KEY.test(k) && (x === null || typeof x !== 'object') ? '[redacted]' : redactJson(x, depth + 1);
+    }
+    return o;
+  }
+  // Rust redacts again (the page owns this code); here so a credential is
+  // never even kept in the page-side buffer.
+  function previewOf(text) {
+    let t = String(text == null ? '' : text);
+    const s = t.trim();
+    if (s[0] === '{' || s[0] === '[') { try { t = JSON.stringify(redactJson(JSON.parse(s), 0)); } catch (_) {} }
+    t = t.replace(/eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '[redacted-jwt]')
+      .replace(/\b(bearer|basic|token)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, '$1 [redacted]')
+      .replace(/("?[\w-]*(?:secret|token|api[-_]?key|password|passwd|authorization|set-cookie|cookie|session|credential)[\w-]*"?\s*[:=]\s*)("(?:[^"\\]|\\.)*"?|[^\s,&;}\]]+)/gi,
+        (m, k, v) => k + (v[0] === '"' ? '"[redacted]"' : '[redacted]'));
+    return t.slice(0, PREVIEW);
+  }
+  async function previewOfResponse(res) {
+    try {
+      const r = await readCapped(res);
+      return r.body == null ? null : previewOf(r.body);
+    } catch (_) { return null; }
+  }
+  function previewOfXhr(xhr) {
+    try {
+      const type = xhr.getResponseHeader('content-type') || '';
+      if ((xhr.responseType === '' || xhr.responseType === 'text') && TEXTY.test(type)) return previewOf(String(xhr.responseText || '').slice(0, MAX_BODY));
+      if (xhr.responseType === 'json') return previewOf(JSON.stringify(xhr.response));
+    } catch (_) {}
+    return null;
+  }
+  function pushErr(e) {
+    if (!enabled) return;
+    try { e.pageUrl = String(location.href).slice(0, 2048); } catch (_) {}
+    if (!e.ts) e.ts = Date.now();
+    if (e.action === undefined) e.action = actionAt(e.ts);
+    if (errs.length >= MAX_ERRS) { errs.shift(); droppedErr++; }
+    errs.push(e);
+  }
+  function errorText(x) {
+    try {
+      if (x instanceof Error) return (x.name || 'Error') + ': ' + x.message;
+      if (x && typeof x === 'object' && typeof x.message === 'string') return (x.name ? x.name + ': ' : '') + x.message;
+    } catch (_) {}
+    return fmt(x);
+  }
+  // After a request finished: report it if it failed or was slow.
+  function requestOutcome(req, status, statusText, durationMs, preview, action) {
+    const request = Object.assign({}, req, { status, statusText, durationMs });
+    if (status >= 400) {
+      request.bodyPreview = preview;
+      pushErr({ kind: 'http', request, action });
+    } else if (status > 0 && durationMs > slowMs) {
+      pushErr({ kind: 'slow', request, action });
+    }
+  }
+
   // ── fetch ─────────────────────────────────────────────────────────────────
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
@@ -130,12 +307,18 @@
         reqBody = bodyOfRequest(init && init.body);
       } catch (_) {}
       inflight++; lastActivity = Date.now();
+      const action = actionAt(ts);
       const p = origFetch.apply(this, arguments);
       p.then(async (res) => {
+        const duration = performance.now() - t0;
+        const req = { method, url, startTs: ts, requestHeaders: reqHeaders, responseHeaders: redactHeaders(headerPairs(res.headers)) };
+        let preview = null;
+        if (res.status >= 400) { try { preview = await previewOfResponse(res.clone()); } catch (_) {} }
+        requestOutcome(req, res.status, res.statusText, duration, preview, action);
         const entry = {
           id, kind: 'fetch', method, url, ts, status: res.status, statusText: res.statusText,
-          duration: performance.now() - t0, requestHeaders: reqHeaders,
-          responseHeaders: redactHeaders(headerPairs(res.headers)), requestBody: reqBody,
+          duration, requestHeaders: reqHeaders,
+          responseHeaders: req.responseHeaders, requestBody: reqBody,
           responseType: res.type, redirected: res.redirected,
         };
         if (bodies) {
@@ -144,8 +327,14 @@
         }
         push(net, entry, 'net');
       }, (err) => {
-        push(net, { id, kind: 'fetch', method, url, ts, status: 0, duration: performance.now() - t0,
-          requestHeaders: reqHeaders, requestBody: reqBody, error: String((err && err.message) || err).slice(0, 300) }, 'net');
+        const duration = performance.now() - t0;
+        const why = String((err && err.message) || err).slice(0, 300);
+        push(net, { id, kind: 'fetch', method, url, ts, status: 0, duration,
+          requestHeaders: reqHeaders, requestBody: reqBody, error: why }, 'net');
+        // A request the page itself cancelled is not an error.
+        if (!(err && err.name === 'AbortError')) {
+          pushErr({ kind: 'network', message: why || 'network error', request: { method, url, startTs: ts, requestHeaders: reqHeaders, durationMs: duration }, action });
+        }
       }).finally(() => { inflight = Math.max(0, inflight - 1); lastActivity = Date.now(); });
       return p;
     };
@@ -177,6 +366,11 @@
         const reqBody = bodyOfRequest(body);
         inflight++; lastActivity = Date.now();
         const xhr = this;
+        const action = actionAt(ts);
+        let ended = null;
+        xhr.addEventListener('abort', function () { ended = 'abort'; });
+        xhr.addEventListener('timeout', function () { ended = 'timeout'; });
+        xhr.addEventListener('error', function () { ended = 'error'; });
         xhr.addEventListener('loadend', function () {
           inflight = Math.max(0, inflight - 1); lastActivity = Date.now();
           const resHeaders = [];
@@ -192,6 +386,14 @@
             responseHeaders: redactHeaders(resHeaders), requestBody: reqBody,
           };
           if (xhr.status === 0) entry.error = 'network error, abort or CORS';
+          const req = { method: m.method, url: m.url, startTs: ts, requestHeaders: entry.requestHeaders, responseHeaders: entry.responseHeaders };
+          if (xhr.status === 0) {
+            if (ended !== 'abort') {
+              pushErr({ kind: 'network', message: ended === 'timeout' ? 'timeout' : 'network error or CORS', request: Object.assign(req, { durationMs: entry.duration }), action });
+            }
+          } else {
+            requestOutcome(req, xhr.status, xhr.statusText, entry.duration, xhr.status >= 400 ? previewOfXhr(xhr) : null, action);
+          }
           if (bodies) {
             try {
               const type = xhr.getResponseHeader('content-type') || '';
@@ -233,31 +435,68 @@
         let text = '';
         for (let i = 0; i < arguments.length && text.length < MAX_ARG; i++) text += (i ? ' ' : '') + fmt(arguments[i]);
         push(con, { level, text: text.slice(0, MAX_ARG), ts: Date.now() }, 'con');
+        if (level === 'error') {
+          try {
+            let msg = '';
+            let stack = null;
+            for (let i = 0; i < arguments.length && msg.length < MAX_ARG; i++) {
+              const a = arguments[i];
+              msg += (i ? ' ' : '') + (a instanceof Error ? errorText(a) : fmt(a));
+              if (!stack && a instanceof Error && a.stack) stack = String(a.stack);
+            }
+            // No Error passed: where console.error was called from, minus
+            // this wrapper's own frame.
+            if (!stack) { try { stack = String(new Error().stack || '').split('\n').slice(1).join('\n'); } catch (_) {} }
+            pushErr({ kind: 'console', message: msg.slice(0, MAX_ARG), stack: stack ? stack.slice(0, MAX_ARG) : null });
+          } catch (_) {}
+        }
       }
       return orig.apply(this, arguments);
     };
   }
+  const RESOURCE_TAGS = /^(img|script|link|video|audio|source|track|iframe|embed|object|image|input)$/;
   window.addEventListener('error', (e) => {
-    if (!enabled || !e || e.target !== window) return;
+    if (!enabled || !e) return;
+    const t = e.target;
+    if (t && t !== window && t.nodeType === 1) {
+      // A sub-resource failed to load (capture phase: these do not bubble).
+      const tag = String(t.tagName || '').toLowerCase();
+      if (!RESOURCE_TAGS.test(tag)) return;
+      const src = t.currentSrc || t.src || t.href || (t.getAttribute && (t.getAttribute('src') || t.getAttribute('href'))) || '';
+      if (!src) return;
+      pushErr({ kind: 'resource', tag, request: { method: 'GET', url: absolute(src) } });
+      return;
+    }
+    if (t !== window && t != null) return;
+    const stack = e.error && e.error.stack ? String(e.error.stack).slice(0, MAX_ARG) : null;
     push(con, { level: 'error', kind: 'uncaught', text: String(e.message || 'error').slice(0, MAX_ARG),
       source: String(e.filename || '').slice(0, 500), line: e.lineno || 0, column: e.colno || 0,
-      stack: e.error && e.error.stack ? String(e.error.stack).slice(0, MAX_ARG) : null, ts: Date.now() }, 'con');
+      stack, ts: Date.now() }, 'con');
+    pushErr({ kind: 'exception', message: String(e.message || (e.error && errorText(e.error)) || 'error').slice(0, MAX_ARG), stack,
+      source: e.filename ? { url: String(e.filename).slice(0, 2048), line: e.lineno || 0, col: e.colno || 0 } : null });
   }, true);
   window.addEventListener('unhandledrejection', (e) => {
     if (!enabled) return;
-    push(con, { level: 'error', kind: 'unhandledrejection', text: fmt(e && e.reason).slice(0, MAX_ARG), ts: Date.now() }, 'con');
+    const reason = e && e.reason;
+    push(con, { level: 'error', kind: 'unhandledrejection', text: fmt(reason).slice(0, MAX_ARG), ts: Date.now() }, 'con');
+    let stack = null;
+    try { if (reason && reason.stack) stack = String(reason.stack).slice(0, MAX_ARG); } catch (_) {}
+    pushErr({ kind: 'rejection', message: ('Unhandled rejection: ' + errorText(reason)).slice(0, MAX_ARG), stack });
   });
 
   const api = Object.freeze({
     drain() {
-      const out = { net, con, droppedNet, droppedCon, inflight, lastActivityMsAgo: Date.now() - lastActivity, enabled };
-      net = []; con = []; droppedNet = 0; droppedCon = 0; bodyBytes = 0;
+      const out = { net, con, errs, droppedNet, droppedCon, droppedErr, inflight, lastActivityMsAgo: Date.now() - lastActivity, enabled };
+      net = []; con = []; errs = []; droppedNet = 0; droppedCon = 0; droppedErr = 0; bodyBytes = 0;
       return JSON.stringify(out);
     },
     configure(c) {
       enabled = !(c && c.enabled === false);
       bodies = !!(c && c.bodies);
-      if (!enabled) { net = []; con = []; bodyBytes = 0; }
+      full = !(c && c.full === false);
+      slowMs = slowOf(c);
+      if (!enabled || !full) { net = []; con = []; bodyBytes = 0; }
+      if (!enabled) errs = [];
     },
   });
   try { Object.defineProperty(window, KEY, { value: api, enumerable: false, configurable: false, writable: false }); } catch (_) {}

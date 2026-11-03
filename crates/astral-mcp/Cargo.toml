@@ -36,6 +36,10 @@ prism = { path = "../prism" }
 # the app serves MCP over an authenticated Unix socket (see transport.rs) and
 # the tool schemas are written out by hand in policy.rs.
 rmcp = { version = "3.8", default-features = false, features = ["server"] }
+# Credential redaction of failed-response previews (errors.rs).
+regex = "1"
+# Error Inbox: resolving a local dev server's stack frames to original source.
+sourcemap = { version = "9", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

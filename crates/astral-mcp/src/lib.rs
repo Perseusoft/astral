@@ -8,7 +8,9 @@
 //! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
 //! | [`capture`] | validation/redaction of everything drained from a page |
-//! | [`hub`] | `DevHub`: per-tab network/console ring buffers |
+//! | [`hub`] | `DevHub`: per-tab network/console ring buffers and the Error Inbox |
+//! | [`errors`] | Error Inbox: error events, grouping, redacted previews |
+//! | [`sourcemaps`] | resolving local dev-server stack frames through source maps |
 //! | [`tools`] | what each tool does: reading, acting (native input, navigation settle), verifying, batches |
 //! | [`input`] | native (trusted) input: key strokes, text, clicks |
 //! | [`nav`] | did an action navigate? the settle state machine |
@@ -23,6 +25,7 @@
 pub mod audit;
 pub mod bridge;
 pub mod capture;
+pub mod errors;
 pub mod hub;
 pub mod input;
 pub mod nav;
@@ -30,6 +33,7 @@ pub mod policy;
 pub mod scripts;
 pub mod server;
 pub mod snapdiff;
+pub mod sourcemaps;
 pub mod tools;
 pub mod transport;
 pub mod untrusted;

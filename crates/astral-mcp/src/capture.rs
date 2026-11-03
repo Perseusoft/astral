@@ -160,6 +160,9 @@ pub struct PageDrain {
     pub dropped_console: u64,
     pub inflight: u32,
     pub last_activity_ms_ago: u64,
+    /// Error Inbox events (`errs`), validated by `errors.rs`.
+    pub errors: Vec<crate::errors::ErrorEvent>,
+    pub dropped_errors: u64,
 }
 
 /// One validated drain of the isolated-world resource observer.
@@ -198,7 +201,7 @@ pub fn clean_text(s: &str, max: usize, multiline: bool) -> String {
     out
 }
 
-fn clamp(v: f64, max: f64) -> f64 {
+pub(crate) fn clamp(v: f64, max: f64) -> f64 {
     if v.is_finite() {
         v.clamp(0.0, max)
     } else {
@@ -206,16 +209,16 @@ fn clamp(v: f64, max: f64) -> f64 {
     }
 }
 
-fn num(v: &Value, key: &str) -> f64 {
+pub(crate) fn num(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn string(v: &Value, key: &str, max: usize, multiline: bool) -> Option<String> {
+pub(crate) fn string(v: &Value, key: &str, max: usize, multiline: bool) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(|s| clean_text(s, max, multiline))
 }
 
 /// A timestamp the page claims, accepted only if plausible; otherwise `now`.
-fn plausible_ts(v: &Value, key: &str, now_ms: i64) -> i64 {
+pub(crate) fn plausible_ts(v: &Value, key: &str, now_ms: i64) -> i64 {
     let ts = num(v, key);
     // Within the last 30 days and not more than a minute in the future.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
@@ -254,7 +257,7 @@ pub fn is_sensitive_field(name: &str) -> bool {
         || matches!(n.as_str(), "key" | "code" | "sig" | "auth" | "otp" | "pin" | "refresh" | "x-amz-credential")
 }
 
-fn headers(v: &Value, key: &str) -> Vec<(String, String)> {
+pub(crate) fn headers(v: &Value, key: &str) -> Vec<(String, String)> {
     let Some(arr) = v.get(key).and_then(Value::as_array) else { return Vec::new() };
     arr.iter()
         .filter_map(|pair| {
@@ -487,6 +490,8 @@ pub fn parse_page_drain(raw: &str, now_ms: i64) -> Result<PageDrain, CaptureErro
         dropped_console: count(&v, "droppedCon", 1e9) as u64,
         inflight: count(&v, "inflight", 10_000.0) as u32,
         last_activity_ms_ago: count(&v, "lastActivityMsAgo", 1e12) as u64,
+        errors: crate::errors::parse_error_events(&v, now_ms),
+        dropped_errors: count(&v, "droppedErr", 1e9) as u64,
     })
 }
 

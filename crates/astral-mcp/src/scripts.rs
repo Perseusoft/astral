@@ -31,11 +31,32 @@ pub fn agent_call_body() -> String {
     format!("{AGENT_JS}\nreturn await globalThis.__astralDev.call(op, args);")
 }
 
+/// How the page-world capture runs in one tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureConfig {
+    /// Keep request/response bodies of every fetch/XHR (`network_requests`).
+    pub bodies: bool,
+    /// Keep the network and console logs. `false` on a tab no agent can
+    /// reach: only Error Inbox events are kept there.
+    pub full: bool,
+    /// Report API calls slower than this as `slow` errors.
+    pub slow_api_ms: u32,
+}
+
+impl CaptureConfig {
+    /// The JSON the script's `configure` takes (`enabled` always true).
+    #[must_use]
+    pub fn configure_json(&self) -> String {
+        serde_json::json!({ "enabled": true, "bodies": self.bodies, "full": self.full, "slowApiMs": self.slow_api_ms }).to_string()
+    }
+}
+
 /// The capture script with its key and config filled in.
 #[must_use]
-pub fn capture_source(key: &str, bodies: bool) -> String {
+pub fn capture_source(key: &str, cfg: &CaptureConfig) -> String {
     let key = serde_json::to_string(key).unwrap_or_else(|_| "\"__astral_devmcp\"".into());
-    let cfg = serde_json::json!({ "bodies": bodies }).to_string();
+    let cfg = serde_json::to_string(cfg).unwrap_or_else(|_| "{}".into());
     CAPTURE_JS
         .replacen("const KEY = __ASTRAL_DEVMCP_KEY__;", &format!("const KEY = {key};"), 1)
         .replacen("const CFG = __ASTRAL_DEVMCP_CFG__;", &format!("const CFG = {cfg};"), 1)
@@ -47,7 +68,7 @@ pub const CAPTURE_DRAIN_BODY: &str =
     "const d = Object.getOwnPropertyDescriptor(window, key); return (d && d.value && typeof d.value.drain === 'function') ? d.value.drain() : null;";
 
 /// Page-world body that reconfigures (or disables) an installed capture.
-/// Arguments: `key`, `cfg` (JSON string `{"enabled":bool,"bodies":bool}`).
+/// Arguments: `key`, `cfg` (JSON string `{"enabled":bool,"bodies":bool,"full":bool,"slowApiMs":number}`).
 pub const CAPTURE_CONFIGURE_BODY: &str =
     "const d = Object.getOwnPropertyDescriptor(window, key); if (d && d.value && typeof d.value.configure === 'function') { d.value.configure(JSON.parse(cfg)); return true; } return false;";
 
@@ -69,18 +90,21 @@ pub fn parse_op_result(raw: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
 
+    const CFG: CaptureConfig = CaptureConfig { bodies: false, full: true, slow_api_ms: 1500 };
+
     #[test]
     fn both_scripts_carry_the_marker() {
         assert!(AGENT_JS.starts_with(SCRIPT_MARKER));
-        assert!(capture_source("k", false).starts_with(SCRIPT_MARKER));
+        assert!(capture_source("k", &CFG).starts_with(SCRIPT_MARKER));
     }
 
     #[test]
     fn capture_placeholders_are_filled_with_json_literals() {
-        let s = capture_source("k\"; alert(1); \"", true);
+        let s = capture_source("k\"; alert(1); \"", &CaptureConfig { bodies: true, ..CFG });
         assert!(!s.contains("__ASTRAL_DEVMCP_KEY__") && !s.contains("__ASTRAL_DEVMCP_CFG__"));
         assert!(s.contains(r#"const KEY = "k\"; alert(1); \"";"#));
-        assert!(s.contains(r#"const CFG = {"bodies":true};"#));
+        assert!(s.contains(r#"const CFG = {"bodies":true,"full":true,"slowApiMs":1500};"#));
+        assert!(CFG.configure_json().contains(r#""enabled":true"#));
     }
 
     #[test]
