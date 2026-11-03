@@ -74,6 +74,13 @@ fn main() {
                 "byok_llm_has_key",
                 "update_check",
                 "update_install",
+                // `commands/whats_new.rs`: release notes after an update, from
+                // the CHANGELOG compiled into the binary. Main window only.
+                "whats_new_pending",
+                "whats_new_list",
+                "whats_new_dismiss",
+                "whats_new_get_enabled",
+                "whats_new_set_enabled",
                 "video_embed_base",
                 // Measured missing on 2026-10-13. Registered in `main.rs`
                 // and read by the frontend

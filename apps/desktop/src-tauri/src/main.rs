@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_runtime;
+mod changelog;
 mod commands;
 mod devmcp;
 mod device;
@@ -86,6 +87,11 @@ fn start_logging() -> Option<std::path::PathBuf> {
 }
 
 fn main() {
+    // Before logging, because logging creates `astral.log` — the file that
+    // tells an upgrade from an older build apart from a fresh install. See
+    // `commands/whats_new.rs`.
+    let whats_new = commands::whats_new::prepare();
+
     // Before anything that logs. `main` itself resolves the sentinel URL and the
     // device id, and both are worth having in the file when they are the thing
     // that went wrong.
@@ -136,6 +142,10 @@ fn main() {
         log = ?log_path,
         "astral starting"
     );
+    match whats_new {
+        Ok(startup) => tracing::info!(?startup, "what's new: state ready"),
+        Err(error) => tracing::warn!(%error, "what's new: could not record state"),
+    }
 
     // Create the AstralMind orchestrator.
     let mind = AstralMind::new(config, sentinel);
@@ -211,6 +221,13 @@ fn main() {
             commands::byok::byok_llm_has_key,
             commands::update::update_check,
             commands::update::update_install,
+            // Release notes after an update (`commands/whats_new.rs`). The
+            // notes are the CHANGELOG compiled into this binary.
+            commands::whats_new::whats_new_pending,
+            commands::whats_new::whats_new_list,
+            commands::whats_new::whats_new_dismiss,
+            commands::whats_new::whats_new_get_enabled,
+            commands::whats_new::whats_new_set_enabled,
             embed::video_embed_base,
             embed::video_embed_providers,
             pip::pip_open,

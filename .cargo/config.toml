@@ -1,0 +1,4 @@
+# `cargo xtask <command>` — release tooling that lives in `xtask/`.
+# See `cargo xtask help` and RELEASE.md.
+[alias]
+xtask = "run --quiet --package xtask --"

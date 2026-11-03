@@ -2,11 +2,28 @@
 
 ## How to cut a release
 
-1. Bump the version in two files (keep them in sync):
-   - `apps/desktop/src-tauri/tauri.conf.json` → `"version"` field
-   - `apps/desktop/src-tauri/Cargo.toml` → `version` (or the workspace root `Cargo.toml` if version is set there)
-2. Commit the bump: `git commit -am "chore: bump version to v0.2.0"`
-3. Tag and push: `git tag v0.2.0 && git push --tags`
+1. Make sure `CHANGELOG.md` → `## [Unreleased]` says, for users, what this
+   release changes (`### Added` / `### Changed` / `### Fixed`). The bump refuses
+   an empty `[Unreleased]`. These notes are what installed copies show — in
+   Settings before updating (`latest.json` → `notes`) and in "What's new" after.
+2. Check, then bump every version source in one go:
+
+   ```bash
+   cargo xtask preflight            # versions agree + gitleaks (staged + commits since last tag)
+   cargo xtask bump 0.2.0 --check   # dry run: lists every file it would change
+   cargo xtask bump 0.2.0           # Cargo.toml, tauri.conf.json, prism snapshots,
+                                    # Cargo.lock, CHANGELOG [Unreleased] -> [0.2.0] - today
+   ```
+
+   Never edit the version by hand: the release workflow refuses a tag that does
+   not match `tauri.conf.json` and `Cargo.toml`.
+3. Commit the bump: `git commit -am "chore: 0.2.0 — <one line>"`
+4. Tag and push: `git tag v0.2.0 && git push --tags`
+
+`cargo xtask release-notes 0.2.0` prints that version's CHANGELOG section — the
+same text the workflow puts in `latest.json`. gitleaks is required locally
+(`brew install gitleaks`); its config is `.gitleaks.toml`, and historical false
+positives are listed by fingerprint in `.gitleaksignore`.
 
 The CI workflow (`.github/workflows/release.yml`) detects any `v*` tag, builds `.dmg` / `.msi` / `.AppImage` / `.deb` across macOS (arm64 + x86_64), Ubuntu 22.04, and Windows, uploads them to Cloudflare R2, and publishes a GitHub Release. The workflow can also be triggered manually via `workflow_dispatch` for testing.
 

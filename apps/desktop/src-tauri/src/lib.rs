@@ -3,6 +3,7 @@
 //! Contains Tauri command modules exposed to the frontend via IPC.
 
 pub mod agent_runtime;
+pub mod changelog;
 pub mod commands;
 pub mod devmcp;
 pub mod device;

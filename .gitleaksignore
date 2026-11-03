@@ -1,0 +1,7 @@
+# Historical gitleaks findings that are known false positives, by fingerprint
+# (<commit>:<file>:<rule>:<line>). Only history goes here; a finding in new code
+# is fixed or explained in .gitleaks.toml.
+#
+# A unit-test JWT with a fake signature ("s3cr3t-s1gnatur3") in a test module
+# of a file that no longer exists.
+c0cb99bc119b8998d5e4845c2b2248b668ea7211:apps/desktop/src-tauri/src/credential.rs:jwt:48
