@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-errors-clear"
+description = "Enables the devtools_errors_clear command without any pre-configured scope."
+commands.allow = ["devtools_errors_clear"]
+
+[[permission]]
+identifier = "deny-devtools-errors-clear"
+description = "Denies the devtools_errors_clear command without any pre-configured scope."
+commands.deny = ["devtools_errors_clear"]

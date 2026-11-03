@@ -19,6 +19,7 @@
 //!   scope: Scope;                // default 'shared'
 //!   groups: { read, navigate, interact, network, console, screenshot: boolean;  // default true
 //!             evaluate, passwordFields: boolean };                              // default false
+//!   slowApiMs: number;           // default 1500 (clamped to 100..=120000): Error Inbox `slow` threshold
 //! }
 //! interface DevMcpClient { sessionId: number; name?: string; version?: string; connectedAt: number }
 //! interface DevMcpStatus {
@@ -43,6 +44,26 @@
 //!   // Create a browser panel whose id is exactly `tabId` and mount it (browser_tab_open(tabId, url, …)).
 //!   // Rust resolves the request when that webview is created; it times out after 15 s.
 //! ```
+//!
+//! ## Error Inbox (`errors.rs` in `astral-mcp`), main window only
+//!
+//! While Developer mode is on, every browser panel (never a streaming
+//! surface) carries the capture script, so errors are collected even in tabs
+//! not shared with AI; those tabs run it in errors-only mode (no network or
+//! console log is kept). Agents still see an inbox only for tabs they can
+//! reach, filtered by the console/network groups. Off: no capture at all.
+//!
+//! ```ts
+//! // ErrorGroup / ErrorList: see crates/astral-mcp/src/errors.rs (camelCase).
+//! // All timestamps (firstTs, lastTs, action.ts) are epoch milliseconds.
+//! await invoke<ErrorList>('devtools_errors_list', { tabId, sinceSeq });   // sinceSeq optional; groups most recently changed first
+//! await invoke('devtools_errors_clear', { tabId });
+//! await invoke<{ tabs: { tabId: string; total: number; unseen: number }[] }>('devtools_errors_summary');
+//! await invoke('devtools_errors_mark_seen', { tabId });
+//! listen<{ tabId: string; total: number; unseen: number; latest: ErrorGroup }>('devtools:errors', …);  // ≤ 4/s per tab
+//! ```
+//! `total` counts groups; `unseen` counts groups new or recurred since the
+//! last `devtools_errors_mark_seen` (or clear).
 //!
 //! One-click client setup (`devmcp_client_targets`, `devmcp_client_install`,
 //! `devmcp_client_uninstall`) is documented in `clients.rs`.
@@ -69,8 +90,9 @@ use std::time::Duration;
 
 use astral_mcp::audit::AuditLog;
 use astral_mcp::hub::DevHub;
-use astral_mcp::policy::{tab_reachable, Settings, TabKind};
-use astral_mcp::scripts;
+use astral_mcp::errors::{ErrorGroup, ErrorList};
+use astral_mcp::policy::{tab_reachable, Settings, TabFacts, TabKind};
+use astral_mcp::scripts::{self, CaptureConfig};
 use astral_mcp::input::{NativeInput, NativeReport};
 use astral_mcp::server::{self, Activity, ClientEvent, ClientInfo, Host, McpServer, NavAction, PageState, TabInfo};
 use astral_mcp::transport::DevPaths;
@@ -91,6 +113,9 @@ pub const EVENT_ACTIVITY: &str = "devmcp:activity";
 pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
 pub const EVENT_STATUS: &str = "devmcp:status";
 pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
+pub const EVENT_ERRORS: &str = "devtools:errors";
+/// `devtools:errors` is sent at most this often per tab (trailing edge kept).
+const ERRORS_EVENT_EVERY: Duration = Duration::from_millis(250);
 
 /// The state behind every command, event and MCP session.
 pub struct DevMcp {
@@ -100,9 +125,12 @@ pub struct DevMcp {
     hub: DevHub,
     /// Random per launch: the page-world property name of the capture API.
     capture_key: String,
-    /// Tab id → whether bodies are captured, for every tab whose webview
+    /// Tab id → how its capture is configured, for every tab whose webview
     /// carries our scripts right now.
-    installed: Mutex<HashMap<String, bool>>,
+    installed: Mutex<HashMap<String, CaptureConfig>>,
+    /// Per tab: when `devtools:errors` was last sent, and the group waiting
+    /// to be sent once the throttle allows (`Some` = a send is scheduled).
+    errors_throttle: Mutex<HashMap<String, (std::time::Instant, Option<ErrorGroup>)>>,
     pending_opens: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     server: tokio::sync::Mutex<Option<McpServer<DevMcp>>>,
     listening: Mutex<bool>,
@@ -267,32 +295,48 @@ impl DevMcp {
         }
     }
 
-    /// Make every tab's capture scripts match the settings: installed (with the
-    /// right body flag) exactly on the tabs an agent can reach, removed from
-    /// every other.
+    /// What capture a tab should run: full on a tab an agent can reach,
+    /// errors-only on every other browser panel, none otherwise (Developer
+    /// mode off, or a streaming surface out of scope).
+    fn wanted_capture(&self, settings: &Settings, kind: TabKind, id: &str) -> Option<CaptureConfig> {
+        let slow_api_ms = settings.slow_api_ms();
+        if tab_reachable(settings, kind, self.is_shared(id)) {
+            Some(CaptureConfig { bodies: settings.groups.network, full: true, slow_api_ms })
+        } else if settings.enabled && kind == TabKind::Browser {
+            Some(CaptureConfig { bodies: false, full: false, slow_api_ms })
+        } else {
+            None
+        }
+    }
+
+    /// Make every tab's capture scripts match the settings (see
+    /// [`Self::wanted_capture`]), and remove them from every other tab.
     fn sync_capture(&self) {
         let settings = *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let bodies = settings.groups.network;
         let tabs = self.tab_webviews();
         let live: HashSet<String> = tabs.iter().map(|(id, _, _)| id.clone()).collect();
         lock(&self.installed).retain(|id, _| live.contains(id));
         for (id, kind, wv) in tabs {
-            let want = tab_reachable(&settings, kind, self.is_shared(&id));
+            let want = self.wanted_capture(&settings, kind, &id);
             let current = lock(&self.installed).get(&id).copied();
             match (want, current) {
-                (true, Some(b)) if b == bodies => {}
-                (true, _) => {
-                    let capture = scripts::capture_source(&self.capture_key, bodies);
+                (Some(w), Some(c)) if w == c => {}
+                (Some(w), _) => {
+                    let capture = scripts::capture_source(&self.capture_key, &w);
                     match webkit::install(&wv, &capture, scripts::AGENT_JS) {
                         Ok(()) => {
-                            lock(&self.installed).insert(id.clone(), bodies);
+                            lock(&self.installed).insert(id.clone(), w);
+                            if current.is_some_and(|c| c.full && !w.full) {
+                                // No longer reachable: its log goes, its inbox stays.
+                                self.hub.forget_log(&id);
+                            }
                             // The current document gets the capture now; the
                             // user script covers every later one.
                             let wv2 = wv.clone();
                             let key = self.capture_key.clone();
                             tauri::async_runtime::spawn(async move {
                                 if current.is_some() {
-                                    let cfg = serde_json::json!({ "enabled": true, "bodies": bodies }).to_string();
+                                    let cfg = w.configure_json();
                                     let _ = webkit::call_js(&wv2, webkit::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
                                 } else {
                                     let _ = webkit::call_js(&wv2, webkit::World::Page, format!("{capture}\nreturn null;"), vec![], Duration::from_secs(3)).await;
@@ -302,18 +346,79 @@ impl DevMcp {
                         Err(e) => tracing::debug!(tab = %id, error = %e, "devmcp: capture not installed"),
                     }
                 }
-                (false, Some(_)) => {
+                (None, Some(_)) => {
                     let _ = webkit::uninstall(&wv);
                     lock(&self.installed).remove(&id);
                     self.hub.forget(&id);
+                    lock(&self.errors_throttle).remove(&id);
                     let key = self.capture_key.clone();
                     tauri::async_runtime::spawn(async move {
                         let cfg = serde_json::json!({ "enabled": false }).to_string();
                         let _ = webkit::call_js(&wv, webkit::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
                     });
                 }
-                (false, None) => {}
+                (None, None) => {}
             }
+        }
+    }
+
+    /// Tell connected MCP clients the resource list (one Error Inbox per
+    /// reachable tab) may have changed.
+    fn notify_resources_changed(&self) {
+        if let Ok(guard) = self.server.try_lock() {
+            if let Some(s) = guard.as_ref() {
+                s.notify_resources_changed();
+            }
+        }
+    }
+
+    /// Send `devtools:errors` for a tab now (with `latest`, or the newest group).
+    fn emit_errors(&self, tab_id: &str, latest: Option<ErrorGroup>) {
+        let latest = latest.or_else(|| self.hub.errors.list(tab_id, 0).groups.into_iter().next());
+        let Some(latest) = latest else { return };
+        let (total, unseen) = self.hub.errors.counts(tab_id);
+        self.emit(EVENT_ERRORS, ErrorsEvent { tab_id: tab_id.to_owned(), total, unseen, latest });
+    }
+}
+
+/// `devtools:errors` payload.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorsEvent {
+    pub tab_id: String,
+    pub total: usize,
+    pub unseen: usize,
+    pub latest: ErrorGroup,
+}
+
+/// `devtools_errors_summary` result.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorsSummary {
+    pub tabs: Vec<astral_mcp::errors::TabErrorSummary>,
+}
+
+/// The throttle decision for one `devtools:errors`: send now, or schedule a
+/// trailing send after the returned delay (`None`: one is already scheduled).
+fn throttle_errors(
+    state: &mut HashMap<String, (std::time::Instant, Option<ErrorGroup>)>,
+    tab_id: &str,
+    latest: ErrorGroup,
+    now: std::time::Instant,
+) -> Result<(), Option<Duration>> {
+    match state.get_mut(tab_id) {
+        Some((last, pending)) if now.duration_since(*last) < ERRORS_EVENT_EVERY => {
+            let scheduled = pending.is_some();
+            *pending = Some(latest);
+            if scheduled {
+                Err(None)
+            } else {
+                Err(Some(ERRORS_EVENT_EVERY.saturating_sub(now.duration_since(*last))))
+            }
+        }
+        _ => {
+            state.insert(tab_id.to_owned(), (now, None));
+            Ok(())
         }
     }
 }
@@ -546,6 +651,82 @@ impl Host for DevMcp {
     fn on_activity(&self, event: Activity) {
         self.emit(EVENT_ACTIVITY, event);
     }
+
+    fn capture_full(&self, tab_id: &str) -> bool {
+        lock(&self.installed).get(tab_id).is_none_or(|c| c.full)
+    }
+
+    async fn fetch_dev_resource(&self, url: Url, max_bytes: usize) -> Result<Vec<u8>, String> {
+        fetch_local(url, max_bytes).await
+    }
+
+    fn on_errors(&self, tab_id: &str, changed: &[ErrorGroup]) {
+        let Some(latest) = changed.last().cloned() else { return };
+        // Agents: only reachable tabs, only kinds their groups allow (checked
+        // by `notify_errors`).
+        if let Some((_, kind)) = label_of_tab(tab_id).as_deref().and_then(tab_of_label) {
+            if let Ok(guard) = self.server.try_lock() {
+                if let Some(s) = guard.as_ref() {
+                    s.notify_errors(tab_id, TabFacts { kind, shared: self.is_shared(tab_id) }, changed);
+                }
+            }
+        }
+        // The UI: throttled per tab, trailing edge kept.
+        let decision = throttle_errors(&mut lock(&self.errors_throttle), tab_id, latest.clone(), std::time::Instant::now());
+        match decision {
+            Ok(()) => self.emit_errors(tab_id, Some(latest)),
+            Err(Some(wait)) => {
+                let tab = tab_id.to_owned();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    let Ok(st) = state() else { return };
+                    let pending = lock(&st.errors_throttle).get_mut(&tab).and_then(|(last, p)| {
+                        *last = std::time::Instant::now();
+                        p.take()
+                    });
+                    if pending.is_some() {
+                        st.emit_errors(&tab, pending);
+                    }
+                });
+            }
+            Err(None) => {}
+        }
+    }
+}
+
+/// GET a local dev-server URL for source maps: no redirects (one to another
+/// host would bypass the locality check), 2 s timeout, capped body.
+async fn fetch_local(url: Url, max_bytes: usize) -> Result<Vec<u8>, String> {
+    if !astral_mcp::sourcemaps::is_local_dev_url(&url) {
+        return Err("not a local URL".into());
+    }
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    let client = CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(astral_mcp::sourcemaps::FETCH_TIMEOUT)
+                .no_proxy()
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err("too large".into());
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if out.len() + chunk.len() > max_bytes {
+            return Err("too large".into());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 // ── Lifecycle hooks ──────────────────────────────────────────────────────────
@@ -568,6 +749,7 @@ pub fn init(app: &AppHandle) {
         hub: DevHub::new(),
         capture_key,
         installed: Mutex::new(HashMap::new()),
+        errors_throttle: Mutex::new(HashMap::new()),
         pending_opens: Mutex::new(HashMap::new()),
         server: tokio::sync::Mutex::new(None),
         listening: Mutex::new(false),
@@ -627,6 +809,8 @@ pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };
     st.hub.forget(tab_id);
     lock(&st.installed).remove(tab_id);
+    lock(&st.errors_throttle).remove(tab_id);
+    st.notify_resources_changed();
     if lock(&st.shared_tabs).remove(tab_id) {
         st.emit_status();
     }
@@ -668,6 +852,7 @@ pub async fn devmcp_set_settings(webview: tauri::Webview, settings: Settings) ->
     *st.settings.write().unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
     st.apply_server().await;
     st.sync_capture();
+    st.notify_resources_changed();
     tracing::info!(enabled = settings.enabled, scope = ?settings.scope, "devmcp: settings changed");
     st.emit_status();
     Ok(st.status())
@@ -695,6 +880,7 @@ pub fn devmcp_set_tab_shared(webview: tauri::Webview, tab_id: String, shared: bo
         }
     }
     st.sync_capture();
+    st.notify_resources_changed();
     st.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": shared }));
     st.emit_status();
     Ok(())
@@ -734,6 +920,59 @@ pub async fn devmcp_status(webview: tauri::Webview) -> Result<DevMcpStatus, Stri
     Ok(st.status())
 }
 
+// ── Error Inbox commands (main window only) ──────────────────────────────────
+
+/// A tab's grouped errors, most recently changed first; with `sinceSeq`,
+/// only groups new or recurred after that cursor.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_errors_list(webview: tauri::Webview, tab_id: String, since_seq: Option<u64>) -> Result<ErrorList, String> {
+    main_only(&webview)?;
+    Ok(state()?.hub.errors.list(&tab_id, since_seq.unwrap_or(0)))
+}
+
+/// Empty a tab's inbox (its seq keeps counting).
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_errors_clear(webview: tauri::Webview, tab_id: String) -> Result<(), String> {
+    main_only(&webview)?;
+    state()?.hub.errors.clear(&tab_id);
+    Ok(())
+}
+
+/// `{ tabs: [{ tabId, total, unseen }] }` for every tab with an inbox.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_errors_summary(webview: tauri::Webview) -> Result<ErrorsSummary, String> {
+    main_only(&webview)?;
+    Ok(ErrorsSummary { tabs: state()?.hub.errors.summary() })
+}
+
+/// Mark every group of a tab seen (`unseen` drops to 0).
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_errors_mark_seen(webview: tauri::Webview, tab_id: String) -> Result<(), String> {
+    main_only(&webview)?;
+    state()?.hub.errors.mark_seen(&tab_id);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,6 +995,40 @@ mod tests {
         }
         assert_eq!(label_of_tab("astral-app-nope"), None);
         assert_eq!(label_of_tab(""), None);
+    }
+
+    fn group(id: &str) -> ErrorGroup {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "seq": 1, "kind": "console", "message": "m", "count": 1, "firstTs": 0, "lastTs": 0, "pageUrl": ""
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn errors_events_are_throttled_per_tab_keeping_the_latest() {
+        let mut st = HashMap::new();
+        let t0 = std::time::Instant::now();
+        assert_eq!(throttle_errors(&mut st, "a", group("1"), t0), Ok(()));
+        // Within 250 ms: schedule one trailing send…
+        let wait = throttle_errors(&mut st, "a", group("2"), t0 + Duration::from_millis(100)).unwrap_err();
+        assert_eq!(wait, Some(Duration::from_millis(150)));
+        // …and only one; the pending group is replaced by the newest.
+        assert_eq!(throttle_errors(&mut st, "a", group("3"), t0 + Duration::from_millis(120)), Err(None));
+        assert_eq!(st["a"].1.as_ref().unwrap().id, "3");
+        // Another tab is independent; after the window, sends go straight out.
+        assert_eq!(throttle_errors(&mut st, "b", group("x"), t0 + Duration::from_millis(120)), Ok(()));
+        assert_eq!(throttle_errors(&mut st, "a", group("4"), t0 + Duration::from_millis(400)), Ok(()));
+    }
+
+    #[test]
+    fn the_wire_shapes_match_the_ui_contract() {
+        let ev = serde_json::to_value(ErrorsEvent { tab_id: "panel-1".into(), total: 2, unseen: 1, latest: group("abc") }).unwrap();
+        assert_eq!(ev["tabId"], "panel-1");
+        assert_eq!(ev["latest"]["firstTs"], 0);
+        let sum = serde_json::to_value(ErrorsSummary { tabs: vec![astral_mcp::errors::TabErrorSummary { tab_id: "p".into(), total: 1, unseen: 0 }] }).unwrap();
+        assert_eq!(sum, serde_json::json!({"tabs": [{"tabId": "p", "total": 1, "unseen": 0}]}));
+        let list = serde_json::to_value(ErrorList { tab_id: "p".into(), groups: vec![], next_seq: 3 }).unwrap();
+        assert_eq!(list, serde_json::json!({"tabId": "p", "groups": [], "nextSeq": 3}));
     }
 
     #[test]

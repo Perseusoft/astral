@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-errors-list"
+description = "Enables the devtools_errors_list command without any pre-configured scope."
+commands.allow = ["devtools_errors_list"]
+
+[[permission]]
+identifier = "deny-devtools-errors-list"
+description = "Denies the devtools_errors_list command without any pre-configured scope."
+commands.deny = ["devtools_errors_list"]
