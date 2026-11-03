@@ -1,0 +1,35 @@
+# gitleaks configuration for the Astral repository.
+#
+# Run it with `cargo xtask preflight` (staged changes + commits since the last
+# tag) — the release workflow runs the same scan on each tag's own commits.
+#
+# The default ruleset is extended, never replaced. Every allowlist entry below
+# says why it is safe; anything without a reason does not belong here.
+
+title = "Astral gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures: fake keys and tokens written to exercise redaction, key-leak and auth tests"
+paths = [
+  '''(^|/)tests?/''',
+  '''\.test\.(ts|tsx|js|mjs)$''',
+  '''\.spec\.(ts|tsx|js|mjs)$''',
+  '''-spec\.(ts|tsx)$''',
+  '''(^|/)__fixtures__/''',
+  '''crates/prism/tests/(fixtures|snapshots)/''',
+]
+
+[[allowlists]]
+description = "The updater's minisign PUBLIC key — public by design, compiled into every build"
+regexes = [
+  # base64 of "untrusted comment: minisign public key"
+  '''dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk[A-Za-z0-9+/=]*''',
+]
+
+[[allowlists]]
+description = "Sentinel seed data: base64 of the literal word 'fake-...', not a credential"
+paths = ['''packages/astral-sentinel/src/db/seed\.ts$''']
+regexes = ['''ZmFrZS[A-Za-z0-9+/=]*''']

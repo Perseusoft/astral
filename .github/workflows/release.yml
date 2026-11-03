@@ -57,8 +57,86 @@ jobs:
         # releases.
         run: node scripts/check-gateway-contract.mjs
 
+  # ── Is this tag the release it claims to be, and is it clean? ───────────
+  #
+  # Two cheap refusals before twenty minutes of builds:
+  #
+  # 1. The tag names the version the app was built as. The updater compares
+  #    `tauri.conf.json`'s version, not the tag; a `v0.1.12` tag on a tree
+  #    still saying 0.1.11 publishes a "new" release every installed 0.1.11
+  #    considers itself already up to date with — and the CHANGELOG section,
+  #    the prism snapshots and the What's-new notes all disagree with the
+  #    download page. `cargo xtask bump` writes all of them together; this is
+  #    the check that it was used.
+  # 2. gitleaks over the commits this tag adds (previous v* tag..this tag), not
+  #    the whole history: history holds old, known-fake findings documented in
+  #    .gitleaks.toml / .gitleaksignore, and a release is not the moment to
+  #    relitigate them. `cargo xtask preflight` runs the same scan locally.
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The previous tag and every commit since it must be present for the
+          # range scan below.
+          fetch-depth: 0
+
+      - name: The tag, Cargo.toml and tauri.conf.json name one version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'${VERSION}' is not a release tag (vMAJOR.MINOR.PATCH[-pre])."
+            exit 1
+          fi
+          TAG_VERSION="${VERSION#v}"
+          CONF_VERSION=$(jq -r '.version' apps/desktop/src-tauri/tauri.conf.json)
+          CARGO_VERSION=$(awk '/^\[workspace\.package\]/{s=1;next} /^\[/{s=0} s && /^version[[:space:]]*=/{gsub(/.*=[[:space:]]*"|".*/,""); print; exit}' Cargo.toml)
+          echo "tag=${TAG_VERSION} tauri.conf.json=${CONF_VERSION} Cargo.toml=${CARGO_VERSION}"
+          if [ "$TAG_VERSION" != "$CONF_VERSION" ] || [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+            echo "::error::Tag ${VERSION} does not match the version in the tree (tauri.conf.json ${CONF_VERSION}, Cargo.toml ${CARGO_VERSION}). Run 'cargo xtask bump ${TAG_VERSION}', commit, and tag that commit."
+            exit 1
+          fi
+          if ! grep -q "^## \[${TAG_VERSION}\]" CHANGELOG.md; then
+            echo "::warning::CHANGELOG.md has no [${TAG_VERSION}] section; latest.json will fall back to the release commit subject for its notes."
+          fi
+
+      - name: Install gitleaks (pinned binary)
+        # The binary, not gitleaks/gitleaks-action: the action requires a paid
+        # license key for organization-owned repositories. Pinned by version
+        # AND by checksum, because this runs on the job that gates a release.
+        shell: bash
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          curl -sSfL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: No secrets in the commits this tag adds
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "${VERSION}^" 2>/dev/null || true)
+          if [ -n "$PREV" ]; then
+            RANGE="${PREV}..${VERSION}"
+          else
+            # The first tag: scan just the tagged commit rather than all history.
+            RANGE="-1 ${VERSION}"
+          fi
+          echo "Scanning ${RANGE}"
+          gitleaks git --no-banner --redact --verbose --exit-code 1 \
+            --config .gitleaks.toml --log-opts="${RANGE}" .
+
   build:
-    needs: gateway-contract
+    needs: [gateway-contract, preflight]
     strategy:
       fail-fast: false
       matrix:
@@ -277,7 +355,7 @@ jobs:
             target/*/release/bundle/**/*-setup.exe
 
   upload:
-    needs: [gateway-contract, build]
+    needs: [gateway-contract, preflight, build]
     runs-on: ubuntu-latest
 
     env:
@@ -562,6 +640,24 @@ jobs:
           echo "=== platforms block ==="
           jq 'to_entries | map({ (.key): .value.url }) | add' /tmp/platforms.json
 
+      - name: Release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          # This version's CHANGELOG section, verbatim Markdown (`### Added`,
+          # `- item`), for latest.json `notes`. The same extraction as
+          # `cargo xtask release-notes X.Y.Z` — from the heading
+          # `## [X.Y.Z]` to the next `## ` heading or the link-definition
+          # block — done in awk so this job needs no Rust toolchain.
+          # Empty file when there is no section; the manifest step then falls
+          # back to the release commit subject.
+          awk -v ver="${VERSION#v}" '
+            /^## / { if (found) exit; if (index($0, "## [" ver "]") == 1) { found = 1; next } }
+            found && /^\[[^]]+\]: / { exit }
+            found { print }
+          ' CHANGELOG.md > /tmp/release-notes.md || true
+          echo "=== release notes ($(wc -c < /tmp/release-notes.md) bytes) ==="
+          cat /tmp/release-notes.md
+
       - name: Build the release manifest
         shell: bash
         run: |
@@ -588,12 +684,16 @@ jobs:
           # rejects the whole document if `pub_date` is not RFC 3339, which is
           # why it is `date -u` output and never anything hand-formatted.
           #
-          # `notes` is the subject line of the release commit and nothing more.
-          # The client renders it in a download panel
-          # (packages/uadp-renderer/src/lib/release-manifest.ts), where a full
-          # commit body neither fits nor informs, and the release notes for this
-          # project run to paragraphs. jq slices by codepoint, so a long subject
-          # cannot be cut through the middle of a multi-byte character.
+          # `notes` is this version's CHANGELOG.md section (previous step):
+          # Markdown, several lines, written for users — the in-app updater
+          # shows it in Settings as "what you are about to install". Only when
+          # the CHANGELOG has no section for this version does it fall back to
+          # the subject line of the release commit, as it always was: a full
+          # commit body neither fits nor informs, and the commit messages for
+          # this project run to paragraphs. jq slices by codepoint, so a long
+          # subject cannot be cut through the middle of a multi-byte character.
+          # The download page's reader (release-manifest.ts) keeps `notes` as
+          # an opaque string and renders none of it today.
           #
           # -a keeps the output pure ASCII: the em dashes and emoji this project
           # writes in prose become \uXXXX escapes. That is the same string once
@@ -602,14 +702,18 @@ jobs:
             --arg version "$VERSION" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg notes_raw "$RELEASE_NOTES_RAW" \
+            --rawfile changelog_notes /tmp/release-notes.md \
             --slurpfile platforms /tmp/platforms.json \
             '(($notes_raw | split("\n") | (.[0] // "") | sub("\r$"; "")
                           | .[0:160] | sub("^\\s+"; "") | sub("\\s+$"; ""))) as $subject
+             | ($changelog_notes | gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $section
              | {
                  version: $version,
                  date: $date,
                  pub_date: $date,
-                 notes: (if $subject == "" then $version else $subject end),
+                 notes: (if $section != "" then $section
+                         elif $subject == "" then $version
+                         else $subject end),
                  base_url: "https://downloads.perseusoft.tech/astral-releases/\($version)",
                  assets: {
                    macos_arm: "Astral_\($version)_aarch64.dmg",
@@ -660,8 +764,14 @@ jobs:
           base_url_str = base_url if isinstance(base_url, str) else ""
           base_url_str = base_url_str.rstrip("/")
           notes = doc.get("notes")
-          if not isinstance(notes, str) or not notes.strip() or "\n" in notes:
-              problems.append(f"notes is not a non-empty single line: {notes!r}")
+          # Multi-line is expected now: `notes` is the CHANGELOG section. It must
+          # still be a non-empty string — the updater hands it to the UI as-is —
+          # and bounded, so a runaway extraction (a missing next heading) cannot
+          # put the whole file in every client's update check.
+          if not isinstance(notes, str) or not notes.strip():
+              problems.append(f"notes is not a non-empty string: {notes!r}")
+          elif len(notes) > 8000:
+              problems.append(f"notes is {len(notes)} characters; the CHANGELOG extraction ran past its section")
           assets = doc.get("assets")
           if not isinstance(assets, dict) or not assets:
               problems.append("assets is missing or empty")
