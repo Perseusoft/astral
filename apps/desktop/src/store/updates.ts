@@ -36,6 +36,11 @@ export type UpdateState = 'up_to_date' | 'available' | 'unsupported' | 'error';
 
 export interface AvailableUpdate {
   version: string;
+  /**
+   * latest.json `notes`: the version's CHANGELOG.md section as Markdown
+   * (`### Added\n\n- item`), or a single line (the release commit subject) on
+   * older manifests. Render through `parseReleaseNotes` in `lib/whats-new.ts`.
+   */
   notes: string | null;
   date: string | null;
 }

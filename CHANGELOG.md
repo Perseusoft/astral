@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clear a site's data or hard-reload a panel from its menu.
 - A resources view showing memory and CPU per tab and per process.
 - A "What's new" summary after Astral updates itself, which can be turned off in Settings.
+- When an update is available, Settings shows its full release notes, grouped by section.
 
 ### Fixed
 

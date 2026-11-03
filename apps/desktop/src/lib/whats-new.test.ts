@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatReleaseDate, sectionHeadingKey, splitInlineCode } from './whats-new';
+import { formatReleaseDate, parseReleaseNotes, sectionHeadingKey, splitInlineCode } from './whats-new';
 
 describe('splitInlineCode', () => {
   it('keeps plain text as one segment', () => {
@@ -56,5 +56,45 @@ describe('formatReleaseDate', () => {
     expect(formatReleaseDate(null, 'en')).toBeNull();
     expect(formatReleaseDate('  ', 'en')).toBeNull();
     expect(formatReleaseDate('Unreleased', 'en')).toBe('Unreleased');
+  });
+});
+
+describe('parseReleaseNotes', () => {
+  it('returns nothing for no notes', () => {
+    expect(parseReleaseNotes(null)).toEqual([]);
+    expect(parseReleaseNotes('')).toEqual([]);
+    expect(parseReleaseNotes(' \n\n ')).toEqual([]);
+  });
+
+  it('keeps a legacy one-line commit subject as one untitled item', () => {
+    expect(parseReleaseNotes('chore(release): v0.1.10')).toEqual([
+      { title: null, items: ['chore(release): v0.1.10'] },
+    ]);
+  });
+
+  it('splits CHANGELOG markdown into titled sections', () => {
+    const notes = '### Added\n\n- One `thing`.\n- Two.\n\n### Fixed\n\n- A bug.';
+    expect(parseReleaseNotes(notes)).toEqual([
+      { title: 'Added', items: ['One `thing`.', 'Two.'] },
+      { title: 'Fixed', items: ['A bug.'] },
+    ]);
+  });
+
+  it('handles CRLF, star bullets and wrapped continuation lines', () => {
+    const notes = '### Changed\r\n\r\n* First line\r\n  wraps here.\r\n- Second.';
+    expect(parseReleaseNotes(notes)).toEqual([
+      { title: 'Changed', items: ['First line wraps here.', 'Second.'] },
+    ]);
+  });
+
+  it('drops headings without bullets and keeps bullets above any heading', () => {
+    expect(parseReleaseNotes('- Loose.\n\n### Removed\n\n### Fixed\n- Kept.')).toEqual([
+      { title: null, items: ['Loose.'] },
+      { title: 'Fixed', items: ['Kept.'] },
+    ]);
+  });
+
+  it('never interprets markup', () => {
+    expect(parseReleaseNotes('- <b>bold</b>')).toEqual([{ title: null, items: ['<b>bold</b>'] }]);
   });
 });

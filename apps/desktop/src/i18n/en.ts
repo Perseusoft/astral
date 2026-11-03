@@ -338,6 +338,7 @@ export default {
   'settings.update.installing': 'Installing — Astral will restart…',
   'settings.update.released': 'Released {date}',
   'settings.update.restart_note': 'Astral restarts itself once the update is in place.',
+  'settings.update.notes_label': 'Release notes for version {version}',
   'settings.update.privileges_note': 'Your system will ask for your password to install this update.',
   'settings.update.whats_new': 'See what\'s new',
   'settings.update.whats_new_hint': 'Release notes for the latest versions of Astral',

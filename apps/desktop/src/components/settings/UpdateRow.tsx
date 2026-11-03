@@ -1,4 +1,4 @@
-import { type Component, Show, createMemo, onMount } from 'solid-js';
+import { type Component, For, Show, createMemo, onMount } from 'solid-js';
 import { t, locale } from '../../i18n';
 import {
   checkForUpdate,
@@ -15,6 +15,8 @@ import {
   setWhatsNewEnabled,
   whatsNewEnabled,
 } from '../../store/whats-new';
+import { parseReleaseNotes, sectionHeadingKey } from '../../lib/whats-new';
+import InlineText from '../shell/InlineText';
 
 /**
  * "What version am I on, and is there a newer one?" — answered in one card.
@@ -114,6 +116,9 @@ const UpdateRow: Component = () => {
     });
   });
 
+  /** The offered version's notes as sections; empty when there are none. */
+  const notesSections = createMemo(() => parseReleaseNotes(offered()?.notes));
+
   const version = () => status()?.current_version ?? '';
 
   return (
@@ -184,17 +189,70 @@ const UpdateRow: Component = () => {
         </Show>
       </div>
 
-      {/* Release notes — one line, straight from the release commit subject. */}
-      <Show when={offered()?.notes}>
-        <div style={{
-          'font-size': 'var(--font-caption)',
-          color: 'var(--text-secondary)',
-          'line-height': '1.5',
-          padding: '8px 10px',
-          background: 'rgba(255,255,255,0.04)',
-          'border-radius': '8px',
-        }}>
-          {offered()?.notes}
+      {/* Release notes of the offered version. From latest.json `notes`: the
+          version's CHANGELOG.md section (`### Added` + `- item` Markdown), or
+          on older manifests a single line, the release commit subject. Parsed
+          into sections with the same localized headings and inline `code` as
+          the What's-new dialog, and capped in height so a long release does
+          not push the install button's context off the card. */}
+      <Show when={offered() && notesSections().length > 0}>
+        <div
+          data-update-notes
+          role="region"
+          tabIndex={0}
+          aria-label={t('settings.update.notes_label', { version: offered()?.version ?? '' })}
+          style={{
+            'font-size': 'var(--font-caption)',
+            color: 'var(--text-secondary)',
+            'line-height': '1.5',
+            padding: '8px 10px',
+            background: 'rgba(255,255,255,0.04)',
+            'border-radius': '8px',
+            'max-height': '160px',
+            'overflow-y': 'auto',
+            'overscroll-behavior': 'contain',
+          }}
+        >
+          <For each={notesSections()}>
+            {(section, i) => (
+              <div style={{ 'margin-top': i() === 0 ? '0' : '8px' }}>
+                <Show when={section.title}>
+                  {(title) => (
+                    <div
+                      data-update-notes-section
+                      style={{
+                        'font-weight': 'var(--font-weight-bold)',
+                        color: 'var(--accent-text)',
+                        'text-transform': 'uppercase',
+                        'letter-spacing': '0.06em',
+                        'margin-bottom': '2px',
+                      }}
+                    >
+                      {(() => {
+                        const key = sectionHeadingKey(title());
+                        return key ? t(key) : title();
+                      })()}
+                    </div>
+                  )}
+                </Show>
+                <Show
+                  // A legacy one-line note is a sentence, not a list.
+                  when={section.title !== null || section.items.length > 1}
+                  fallback={<div><InlineText text={section.items[0]} /></div>}
+                >
+                  <ul style={{ margin: '0', 'padding-left': '16px', 'list-style': 'disc outside' }}>
+                    <For each={section.items}>
+                      {(item) => (
+                        <li style={{ 'margin-top': '1px' }}>
+                          <InlineText text={item} />
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+              </div>
+            )}
+          </For>
         </div>
       </Show>
 

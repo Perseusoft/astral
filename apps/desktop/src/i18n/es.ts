@@ -315,6 +315,7 @@ export default {
   'settings.update.installing': 'Instalando — Astral se reiniciará…',
   'settings.update.released': 'Publicada el {date}',
   'settings.update.restart_note': 'Astral se reinicia solo cuando la actualización está lista.',
+  'settings.update.notes_label': 'Notas de la versión {version}',
   'settings.update.privileges_note': 'El sistema te pedirá la contraseña para instalar esta actualización.',
   'settings.update.whats_new': 'Ver novedades',
   'settings.update.whats_new_hint': 'Notas de las últimas versiones de Astral',

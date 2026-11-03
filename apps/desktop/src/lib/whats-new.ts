@@ -76,3 +76,75 @@ export function formatReleaseDate(raw: string | null, locale: string): string | 
   if (Number.isNaN(parsed.getTime())) return trimmed;
   return parsed.toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' });
 }
+
+/** One `### Title` block of an update's notes. `title` is null for bullets above any heading. */
+export interface NotesSection {
+  title: string | null;
+  items: string[];
+}
+
+/**
+ * Parse an update offer's `notes` (latest.json) into sections.
+ *
+ * Since releases carry their CHANGELOG.md section, `notes` is Keep-a-Changelog
+ * Markdown: `### Added\n\n- item\n- item\n\n### Fixed\n\n- item`. Older
+ * manifests carry a single line, the release commit subject. Both come out the
+ * same shape:
+ *
+ * - `### Title` (or `## Title`) starts a section; headings with no bullets are
+ *   dropped.
+ * - `- item` / `* item` is a bullet. An indented line that follows a bullet is
+ *   a wrapped continuation of it and is joined with a space.
+ * - Any other non-blank line is prose and becomes an item of its own — so a
+ *   legacy one-line note is one untitled section with one item.
+ *
+ * Text only: inline backticks are left for `splitInlineCode`, and nothing is
+ * ever turned into HTML.
+ */
+export function parseReleaseNotes(notes: string | null | undefined): NotesSection[] {
+  if (!notes) return [];
+  const sections: NotesSection[] = [];
+  let current: NotesSection | null = null;
+  let lastWasBullet = false;
+
+  const target = (): NotesSection => {
+    if (!current) {
+      current = { title: null, items: [] };
+      sections.push(current);
+    }
+    return current;
+  };
+
+  for (const raw of notes.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = raw.trimEnd();
+    if (line.trim() === '') {
+      lastWasBullet = false;
+      continue;
+    }
+    const heading = /^#{2,6}\s+(.*)$/.exec(line.trim());
+    if (heading) {
+      current = { title: heading[1].trim(), items: [] };
+      sections.push(current);
+      lastWasBullet = false;
+      continue;
+    }
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (bullet) {
+      const text = bullet[1].trim();
+      if (text) {
+        target().items.push(text);
+        lastWasBullet = true;
+      }
+      continue;
+    }
+    const sec = target();
+    if (lastWasBullet && /^\s/.test(line) && sec.items.length > 0) {
+      sec.items[sec.items.length - 1] += ` ${line.trim()}`;
+      continue;
+    }
+    sec.items.push(line.trim());
+    lastWasBullet = false;
+  }
+
+  return sections.filter((s) => s.items.length > 0);
+}

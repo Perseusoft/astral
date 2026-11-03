@@ -7,8 +7,8 @@
 //! binary and one signature over the downloaded archive; the download URL and
 //! that signature are the two values an attacker most wants to influence. They
 //! are read from the manifest, verified and consumed entirely inside this
-//! module, and the webview is handed nothing but a version string, a date, a
-//! line of release notes and a state. There is no IPC command here that takes a
+//! module, and the webview is handed nothing but a version string, a date, the
+//! release notes text and a state. There is no IPC command here that takes a
 //! URL.
 //!
 //! ## What the configuration does and does not say
@@ -88,7 +88,10 @@ pub enum UpdateState {
 pub struct AvailableUpdate {
     /// The version the manifest announces, normalised by the plugin's semver parse.
     pub version: String,
-    /// One line of release notes, when the manifest carries any.
+    /// The manifest's release notes, when it carries any: the version's
+    /// CHANGELOG.md section (`### Added` + `- item` Markdown), or on older
+    /// manifests a single line, the release commit subject. Plain text — the
+    /// webview parses it into sections and never renders it as HTML.
     pub notes: Option<String>,
     /// RFC 3339 publication date, when the manifest carries a `pub_date`.
     pub date: Option<String>,

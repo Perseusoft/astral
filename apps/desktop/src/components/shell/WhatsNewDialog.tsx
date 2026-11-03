@@ -25,35 +25,11 @@ import { type Component, For, Show, createEffect, createSignal, onCleanup } from
 import { Portal } from 'solid-js/web';
 import { Button } from '@astral/astral-ui';
 import { locale, t } from '../../i18n';
-import { formatReleaseDate, sectionHeadingKey, splitInlineCode } from '../../lib/whats-new';
+import { formatReleaseDate, sectionHeadingKey } from '../../lib/whats-new';
+import InlineText from './InlineText';
 import { closeWhatsNew, setWhatsNewEnabled, whatsNewView } from '../../store/whats-new';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-const InlineText: Component<{ text: string }> = (props) => (
-  <For each={splitInlineCode(props.text)}>
-    {(seg) =>
-      seg.code ? (
-        <code
-          style={{
-            'font-family': "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-            'font-size': '0.92em',
-            padding: '1px 5px',
-            'border-radius': '4px',
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border-subtle)',
-            color: 'var(--text-primary)',
-            'word-break': 'break-word',
-          }}
-        >
-          {seg.text}
-        </code>
-      ) : (
-        seg.text
-      )
-    }
-  </For>
-);
 
 export interface WhatsNewDialogProps {
   /**
