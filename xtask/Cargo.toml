@@ -1,0 +1,13 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Release tooling for the Astral workspace: version bump, release notes, secret scan."
+
+# Deliberately tiny: this runs on a release machine and in CI, and every crate
+# here is one more thing that has to build before a release can be cut. `semver`
+# is already in the workspace graph (tauri depends on it).
+[dependencies]
+semver = "1"
