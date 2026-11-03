@@ -22,6 +22,9 @@ pub struct AuditRecord<'a> {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<&'a str>,
+    /// The tool call this one was made from, e.g. `run_script:3fa2c19b`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<&'a str>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +75,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = AuditLog::new(dir.path().join("audit.log"));
         for ok in [true, false] {
-            log.record(&AuditRecord { ts: 1, session: 2, client: Some("claude-code"), tool: "click", tab_id: Some("p1"), ok, error: (!ok).then_some("stale ref") });
+            log.record(&AuditRecord { ts: 1, session: 2, client: Some("claude-code"), tool: "click", tab_id: Some("p1"), ok, error: (!ok).then_some("stale ref"), via: ok.then_some("run_script:00ff") });
         }
         let text = std::fs::read_to_string(log.path()).unwrap();
         let lines: Vec<_> = text.lines().collect();
@@ -81,6 +84,9 @@ mod tests {
         assert_eq!(v["tool"], "click");
         assert_eq!(v["ok"], false);
         assert_eq!(v["tabId"], "p1");
+        assert!(v.get("via").is_none());
+        let first: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(first["via"], "run_script:00ff");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

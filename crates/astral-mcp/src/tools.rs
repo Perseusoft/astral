@@ -343,6 +343,7 @@ impl<H: Host> Handler<H> {
                 }
                 "verify_url" => self.verify_url(id, tab, args).await,
                 "batch" => self.batch(id, tab, tabs, settings, args).await,
+                "run_script" => self.run_script(args).await,
                 "network_requests" => {
                     refresh_capture(host, id).await;
                     let (q, detail, include_bodies) = listing::network_query(args)?;
@@ -414,8 +415,10 @@ impl<H: Host> Handler<H> {
                             Some(out)
                         }
                     };
-                    let (body, trailer) = errors_parts(host.hub(), id, settings, arg_u64(args, "sinceSeq").unwrap_or(0), kinds.as_deref());
-                    Ok(Out::PageText { what: format!("the Error Inbox of tab {id} (messages, URLs and labels are page-controlled)"), body, trailer })
+                    let since = arg_u64(args, "sinceSeq").unwrap_or(0);
+                    let (body, trailer) = errors_parts(host.hub(), id, settings, since, kinds.as_deref());
+                    let data = errors_data(host.hub(), id, settings, since, kinds.as_deref());
+                    Ok(Out::Lines { what: format!("the Error Inbox of tab {id} (messages, URLs and labels are page-controlled)"), body, trailer, data })
                 }
                 "error_detail" => {
                     let gid = require(args, "id")?;
@@ -1027,6 +1030,42 @@ pub(crate) fn errors_parts(hub: &DevHub, tab: &str, settings: &Settings, since: 
         let _ = write!(trailer, " {hidden} group(s) hidden: their kind needs a tool group (console or network) the user turned off.");
     }
     (body, trailer)
+}
+
+/// The `errors` answer as data, for `run_script`: one object per visible group.
+pub(crate) fn errors_data(hub: &DevHub, tab: &str, settings: &Settings, since: u64, kinds: Option<&[ErrorKind]>) -> Value {
+    let list = hub.errors.list(tab, since);
+    let mut hidden = 0usize;
+    let mut groups = Vec::new();
+    for g in &list.groups {
+        if !g.kind.allowed(&settings.groups) {
+            hidden += 1;
+            continue;
+        }
+        if kinds.is_some_and(|k| !k.contains(&g.kind)) {
+            continue;
+        }
+        let mut o = Map::new();
+        o.insert("id".into(), json!(g.id));
+        o.insert("kind".into(), json!(g.kind.as_str()));
+        o.insert("count".into(), json!(g.count));
+        o.insert("message".into(), json!(g.message.lines().next().unwrap_or_default().chars().take(300).collect::<String>()));
+        if let Some(a) = &g.action {
+            o.insert("action".into(), json!({ "kind": a.kind, "label": a.label, "role": a.role }));
+        }
+        if let Some(src) = &g.source {
+            let at = match &src.resolved {
+                Some(r) => format!("{}:{}:{}", r.file, r.line, r.col),
+                None => format!("{}:{}:{}", src.url, src.line, src.col),
+            };
+            o.insert("at".into(), json!(at));
+        }
+        if let Some(r) = &g.request {
+            o.insert("request".into(), json!({ "method": r.method, "url": r.url, "status": r.status, "durationMs": r.duration_ms }));
+        }
+        groups.push(Value::Object(o));
+    }
+    json!({ "groups": groups, "nextSeq": list.next_seq, "hidden": hidden })
 }
 
 /// The same answer as one text, for the `astral://tabs/<tab>/errors` resource.

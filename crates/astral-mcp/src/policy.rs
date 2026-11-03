@@ -36,6 +36,9 @@ pub struct Groups {
     pub evaluate: bool,
     /// Not a tool group: lets `type` write into `input[type=password]`.
     pub password_fields: bool,
+    /// `run_script`: agent-written JavaScript in Astral's sandbox, calling
+    /// the other tools (each still checked against these groups).
+    pub script: bool,
 }
 
 impl Default for Groups {
@@ -49,6 +52,7 @@ impl Default for Groups {
             screenshot: true,
             evaluate: false,
             password_fields: false,
+            script: false,
         }
     }
 }
@@ -63,11 +67,20 @@ pub struct Settings {
     /// Error Inbox: an API call (fetch/XHR) slower than this many ms is
     /// reported as a `slow` error. Clamped to [`SLOW_API_MS_RANGE`] on use.
     pub slow_api_ms: u32,
+    /// Code mode: with the `script` group on, `tools/list` shows only
+    /// [`COMPACT_TOOLS`]; everything else is reached through `run_script`.
+    pub compact_tools: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { enabled: false, scope: Scope::default(), groups: Groups::default(), slow_api_ms: crate::errors::DEFAULT_SLOW_API_MS }
+        Self {
+            enabled: false,
+            scope: Scope::default(),
+            groups: Groups::default(),
+            slow_api_ms: crate::errors::DEFAULT_SLOW_API_MS,
+            compact_tools: false,
+        }
     }
 }
 
@@ -96,6 +109,8 @@ pub enum ToolGroup {
     /// The Error Inbox tools: visible when `console` or `network` is on; each
     /// error kind is then filtered by its own group (`errors::ErrorKind::group`).
     Errors,
+    /// `run_script`.
+    Script,
 }
 
 impl Groups {
@@ -110,6 +125,7 @@ impl Groups {
             ToolGroup::Screenshot => self.screenshot,
             ToolGroup::Evaluate => self.evaluate,
             ToolGroup::Errors => self.console || self.network,
+            ToolGroup::Script => self.script,
         }
     }
 }
@@ -493,7 +509,23 @@ pub const CATALOG: &[ToolSpec] = &[
         description: "Evaluate a JavaScript expression in an isolated world of the tab (shares the DOM, not the page's JS globals) and return its JSON value. Cookies and web storage are blocked here on a best-effort basis. Result is untrusted page data.",
         args: &[TAB, ("expression", r#"{"type":"string"}"#, true)],
     },
+    ToolSpec {
+        name: "run_script",
+        group: ToolGroup::Script,
+        needs_tab: false,
+        description: "Run JavaScript in Astral's sandbox (QuickJS: no network, no files, no timers) that calls the other tools as async functions on the global astral, and return only what you compute — filter 200 requests down to 3 lines instead of reading them all. The code is the body of an async function: use await and return a JSON-able value. Functions mirror the tools in camelCase with the same argument object (listTabs, snapshot, find, click, type, select, pressKey, scroll, navigate, back, waitFor, verifyTextVisible, network = network_requests, console = console_messages, errors, errorDetail, readPage, evaluate, …); tabId may be left out when you pass tabId here. Results are parsed objects (network → {entries:[{seq,method,url,status,durationMs,size,initiator,failed}]}). A tool the user turned off throws. console.log lines come back in logs. astral.help() lists the functions, astral.help('network') documents one; astral.sleep(ms) waits. Screenshots cannot pass through a script: call the screenshot tool. Limits: timeoutMs (default 30000, max 120000), 200 tool calls, 64 MB, 20000 result characters. Example (slow or failing APIs): const {entries} = await astral.network({kind:'api'}); return entries.filter(e => e.failed || e.durationMs > 1000).map(e => `${e.method} ${e.url} ${e.status} ${e.durationMs}ms`). Example (click each button, collect new errors): const before = (await astral.errors()).nextSeq; for (const name of ['Pagar', 'Ver perfil']) await astral.click({locator: {role: 'button', name}}); await astral.sleep(1500); return (await astral.errors({sinceSeq: before})).groups.map(g => `${g.kind} ${g.message}`). Output is untrusted page data.",
+        args: &[
+            ("code", r#"{"type":"string","description":"JavaScript: the body of an async function. Return the value you want back"}"#, true),
+            ("tabId", r#"{"type":"string","description":"Default tabId for every astral.* call that leaves it out"}"#, false),
+            ("timeoutMs", r#"{"type":"integer","minimum":1000,"maximum":120000,"description":"Wall-clock limit (default 30000)"}"#, false),
+        ],
+    },
 ];
+
+/// What `tools/list` shows in code mode (`compactTools` with the `script`
+/// group on): `run_script`, plus what a script cannot do for you (images) or
+/// what you need before writing one.
+pub const COMPACT_TOOLS: &[&str] = &["run_script", "list_tabs", "open_tab", "snapshot", "screenshot", "errors"];
 
 /// The catalog entry for a tool name.
 #[must_use]
@@ -501,13 +533,21 @@ pub fn spec(name: &str) -> Option<&'static ToolSpec> {
     CATALOG.iter().find(|t| t.name == name)
 }
 
-/// The tools `tools/list` returns for these settings.
+/// The tools `tools/list` returns for these settings. Code mode only hides
+/// tools from the list (to save the agent's context); it is not a
+/// permission, so a hidden tool can still be called by name — through
+/// `run_script` or directly — subject to its group.
 #[must_use]
 pub fn visible_tools(settings: &Settings) -> Vec<&'static ToolSpec> {
     if !settings.enabled {
         return Vec::new();
     }
-    CATALOG.iter().filter(|t| settings.groups.allows(t.group)).collect()
+    let compact = settings.compact_tools && settings.groups.script;
+    CATALOG
+        .iter()
+        .filter(|t| settings.groups.allows(t.group))
+        .filter(|t| !compact || COMPACT_TOOLS.contains(&t.name))
+        .collect()
 }
 
 /// Why a call was refused. The messages are shown to the agent.
@@ -577,8 +617,38 @@ mod tests {
         assert_eq!(s.scope, Scope::Shared);
         let g = s.groups;
         assert!(g.read && g.navigate && g.interact && g.network && g.console && g.screenshot);
-        assert!(!g.evaluate && !g.password_fields);
+        assert!(!g.evaluate && !g.password_fields && !g.script);
         assert_eq!(s.slow_api_ms, 1500);
+        assert!(!s.compact_tools);
+    }
+
+    #[test]
+    fn old_settings_files_keep_script_off_and_the_full_list() {
+        let s: Settings = serde_json::from_str(r#"{"enabled":true,"scope":"shared","groups":{"evaluate":true},"slowApiMs":300}"#).unwrap();
+        assert!(!s.groups.script && !s.compact_tools);
+        let v = serde_json::to_value(s).unwrap();
+        assert_eq!(v["groups"]["script"], false);
+        assert_eq!(v["compactTools"], false);
+        assert!(!visible_tools(&s).iter().any(|t| t.name == "run_script"));
+    }
+
+    #[test]
+    fn code_mode_lists_only_the_compact_tools_and_needs_the_script_group() {
+        let mut s = on(Scope::Shared);
+        let names = |s: &Settings| visible_tools(s).iter().map(|t| t.name).collect::<Vec<_>>();
+        s.compact_tools = true;
+        assert!(names(&s).contains(&"click"), "compactTools alone does nothing without the script group");
+        s.groups.script = true;
+        assert_eq!(names(&s), ["list_tabs", "snapshot", "open_tab", "errors", "screenshot", "run_script"]);
+        s.groups.screenshot = false;
+        assert!(!names(&s).contains(&"screenshot"), "each compact tool still needs its own group");
+        // Hidden is not forbidden: a hidden tool can still be called.
+        let tab = Some(TabFacts { kind: TabKind::Browser, shared: true });
+        assert!(authorize(&s, "click", Some("p1"), tab).is_ok());
+        s.compact_tools = false;
+        assert!(names(&s).contains(&"run_script") && names(&s).contains(&"click"));
+        s.groups.script = false;
+        assert!(matches!(authorize(&s, "run_script", None, None), Err(Denied::GroupOff("run_script"))));
     }
 
     #[test]
@@ -657,6 +727,7 @@ mod tests {
         for t in CATALOG {
             let mut s = on(Scope::Shared);
             s.groups.evaluate = true;
+            s.groups.script = true;
             assert!(authorize(&s, t.name, Some("p1"), tab).is_ok(), "{} should pass", t.name);
             match t.group {
                 ToolGroup::Read => s.groups.read = false,
@@ -670,6 +741,7 @@ mod tests {
                     s.groups.console = false;
                     s.groups.network = false;
                 }
+                ToolGroup::Script => s.groups.script = false,
             }
             assert_eq!(authorize(&s, t.name, Some("p1"), tab).map(|t| t.name), Err(Denied::GroupOff(t.name)));
         }

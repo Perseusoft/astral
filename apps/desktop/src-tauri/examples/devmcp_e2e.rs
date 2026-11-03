@@ -135,7 +135,7 @@ async fn scenario(app: tauri::AppHandle) {
     check("network_requests: fetch + XHR captured", net.contains("data.json?x=1") && net.contains("\"xhr\""), &net);
     check("network_requests: credentials redacted", !net.contains("Bearer SECRET") && net.contains("[redacted]"), &net);
     check("network_requests: API calls carry resource timing", net.contains("\"ttfb\""), &net);
-    check("network_requests: cross-origin timing reported as withheld", net.contains("\"detailed\": false"), &net);
+    check("network_requests: cross-origin timing reported as withheld", net.contains("\"detailed\":false"), &net);
     check("network_requests: text bodies captured", net.contains("hello"), &net);
 
     let stats = text(&mcp.call("network_stats", json!({"tabId": "panel-e2e"})).await);
@@ -296,6 +296,98 @@ async fn phase_devlab(mcp: &mut Mcp, devlab: &str) {
     check("DevLab: Ver perfil → 401", line("/api/profile → 401").contains("\"Ver perfil\""), &errs);
     check("DevLab: slow search", line("/api/search").contains("slow") && line("/api/search").contains("Buscar (lento)"), &errs);
     check("DevLab: rejection and console error", errs.contains(" rejection ") && errs.contains(" console "), &errs);
+    measure_listings(mcp).await;
+    phase_run_script(mcp, devlab).await;
+}
+
+/// Tokens ≈ chars / 4.
+fn toks(s: &str) -> usize {
+    s.chars().count().div_ceil(4)
+}
+
+/// Compact vs full network/console listings of the DevLab session above. The
+/// pre-compact `network_requests` answer (pretty-printed full entries) is
+/// rebuilt from the verbose entries, which carry the same fields.
+async fn measure_listings(mcp: &mut Mcp) {
+    const T: &str = "panel-e2e";
+    let compact = text(&mcp.call("network_requests", json!({"tabId": T})).await);
+    let verbose = text(&mcp.call("network_requests", json!({"tabId": T, "verbose": true})).await);
+    let entries: Vec<Value> = verbose.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v.get("seq").is_some()).collect();
+    let old = serde_json::to_string_pretty(&json!({"entries": entries, "nextSince": 0, "notes": "durationMs/timing in ms. timing.detailed=false means a cross-origin resource without Timing-Allow-Origin: the browser withholds its phases. status 0 on resource entries means unknown (WebKit does not expose it). Credentials in headers, URLs and bodies are redacted."})).unwrap();
+    let failed = text(&mcp.call("network_requests", json!({"tabId": T, "status": "error"})).await);
+    let slow = text(&mcp.call("network_requests", json!({"tabId": T, "kind": "api", "minDurationMs": 1000})).await);
+    check("network_requests: compact lines name the failures", compact.contains("POST /api/checkout 500") && failed.contains("/api/profile 401"), &compact);
+    check("network_requests: the slow filter finds the search", slow.contains("/api/search") && !slow.contains("/api/checkout"), &slow);
+    let con = text(&mcp.call("console_messages", json!({"tabId": T})).await);
+    let con_v = text(&mcp.call("console_messages", json!({"tabId": T, "verbose": true})).await);
+    println!("MEASURE network_requests entries={} old-format={}B (~{} tok) verbose={}B (~{} tok) compact={}B (~{} tok) status=error={}B (~{} tok) slow-api={}B (~{} tok)",
+        entries.len(), old.len(), toks(&old), verbose.len(), toks(&verbose), compact.len(), toks(&compact), failed.len(), toks(&failed), slow.len(), toks(&slow));
+    println!("MEASURE console_messages verbose={}B (~{} tok) compact={}B (~{} tok)", con_v.len(), toks(&con_v), con.len(), toks(&con));
+}
+
+/// run_script against DevLab: click three buttons and bring back only the
+/// new errors and the slow/failed calls, compared with doing it tool by tool.
+async fn phase_run_script(mcp: &mut Mcp, devlab: &str) {
+    const T: &str = "panel-e2e";
+    const BUTTONS: [&str; 3] = ["Pagar", "Ver perfil", "Buscar (lento)"];
+    // Tool by tool, the way an agent did it before code mode.
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": devlab})).await);
+    check("run_script: reload DevLab", r.contains("\"navigated\":true"), &r);
+    let mut clicks = String::new();
+    let errs_before = text(&mcp.call("errors", json!({"tabId": T})).await);
+    let cursor = errs_before.split("nextSeq=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    for name in BUTTONS {
+        clicks.push_str(&text(&mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": name, "exact": true}})).await));
+    }
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    // Before: the errors list and every API call in full (the old default).
+    let mut raw = clicks.clone();
+    raw.push_str(&text(&mcp.call("errors", json!({"tabId": T, "sinceSeq": cursor})).await));
+    raw.push_str(&text(&mcp.call("network_requests", json!({"tabId": T, "kind": "api", "verbose": true})).await));
+    // With the new filters, still tool by tool.
+    let filtered = {
+        let mut s = clicks.clone();
+        s.push_str(&text(&mcp.call("errors", json!({"tabId": T, "sinceSeq": cursor})).await));
+        s.push_str(&text(&mcp.call("network_requests", json!({"tabId": T, "kind": "api", "status": "error"})).await));
+        s.push_str(&text(&mcp.call("network_requests", json!({"tabId": T, "kind": "api", "minDurationMs": 1000})).await));
+        s
+    };
+
+    // The same in one script.
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": devlab})).await);
+    check("run_script: reload DevLab again", r.contains("\"navigated\":true"), &r);
+    let code = r"
+        const before = (await astral.errors()).nextSeq;
+        const since = (await astral.network({limit: 1})).nextSince;
+        for (const name of ['Pagar', 'Ver perfil', 'Buscar (lento)']) await astral.click({locator: {role: 'button', name, exact: true}});
+        await astral.sleep(3500);
+        const errors = (await astral.errors({sinceSeq: before})).groups.map(g => `${g.kind} x${g.count} ${g.message}${g.action ? ' after ' + g.action.label : ''}`);
+        const slow = (await astral.network({since, kind: 'api', minDurationMs: 1000})).entries.map(e => `${e.method} ${e.url} ${e.durationMs}ms`);
+        const failed = (await astral.network({since, status: 'error'})).entries.map(e => `${e.method} ${e.url} ${e.status}`);
+        console.log('clicked', 3);
+        return {errors, slow, failed};
+    ";
+    let r = mcp.call("run_script", json!({"tabId": T, "code": code})).await;
+    let out = text(&r);
+    check("run_script: runs against a real panel", r["isError"] != true && out.contains("\"ok\":true"), &out);
+    check("run_script: the 500 after Pagar", out.contains("/api/checkout") && out.contains("after Pagar"), &out);
+    check("run_script: the 401 after Ver perfil", out.contains("/api/profile 401"), &out);
+    check("run_script: the slow search", out.contains("/api/search") && out.contains("ms\""), &out);
+    check("run_script: wrapped as untrusted page data, once", out.matches("<<<UNTRUSTED_PAGE_CONTENT").count() == 1, &out);
+    println!("{out}");
+    println!(
+        "MEASURE devlab-3-clicks tools+full-network={}B (~{} tok, 5 calls) tools+filters={}B (~{} tok, 6 calls) run_script={}B (~{} tok, 1 call)",
+        raw.len(),
+        toks(&raw),
+        filtered.len(),
+        toks(&filtered),
+        out.len(),
+        toks(&out)
+    );
+
+    // A refused inner call throws inside the script (screenshot comes back as a note, not an image).
+    let r = text(&mcp.call("run_script", json!({"tabId": T, "code": "const s = await astral.screenshot(); return s.taken && s.bytes > 1000;"})).await);
+    check("run_script: screenshot inside a script is a note, not an image", r.contains("\"result\":true"), &r);
 }
 
 /// Error Inbox: grouped errors with their action, a source-mapped exception,
@@ -364,7 +456,7 @@ fn main() {
     std::fs::create_dir_all(&settings_dir).unwrap();
     std::fs::write(
         settings_dir.join("devmcp-settings.json"),
-        r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true},"slowApiMs":300}"#,
+        r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true,"script":true},"slowApiMs":300}"#,
     )
     .unwrap();
 
@@ -378,7 +470,7 @@ fn main() {
                 scenario(handle).await;
             });
             tauri::async_runtime::spawn(async {
-                tokio::time::sleep(Duration::from_secs(240)).await;
+                tokio::time::sleep(Duration::from_secs(360)).await;
                 println!("FAIL timeout");
                 astral_desktop::devmcp::shutdown();
                 std::process::exit(1);

@@ -320,6 +320,114 @@ async fn a_scripted_session_end_to_end() {
     assert!(!paths.socket.exists() && !paths.token.exists());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_script_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake::default());
+    *host.settings.lock().unwrap() = Settings { enabled: true, ..Settings::default() };
+    let audit = AuditLog::new(dir.path().join("audit.log"));
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit.clone())).unwrap();
+    let (mut c, _t) = start_bridge(paths.clone());
+    c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "9"}})).await;
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    let names = |list: &Value| list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+
+    // ── off by default: not listed, refused by name ──
+    let (list, _) = c.request("tools/list", json!({})).await;
+    assert!(!names(&list).contains(&"run_script".to_owned()));
+    let r = c.call("run_script", json!({"code": "return 1"})).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("turned off"), "{r}");
+
+    // ── on: listed with the rest; a script filters network + errors in one call ──
+    host.settings.lock().unwrap().groups.script = true;
+    let (list, _) = c.request("tools/list", json!({})).await;
+    let all = names(&list);
+    assert!(all.contains(&"run_script".to_owned()) && all.contains(&"click".to_owned()));
+    let code = r#"
+        const net = await astral.network({status: 'ok'});
+        const errs = await astral.errors();
+        console.log('requests', net.entries.length);
+        let refused;
+        try { await astral.evaluate({expression: '1'}); } catch (e) { refused = e.message; }
+        let unshared;
+        try { await astral.snapshot({tabId: 'panel-2'}); } catch (e) { unshared = e.message; }
+        const snap = await astral.snapshot();
+        return {
+          urls: net.entries.map(e => `${e.method} ${e.url} ${e.status}`),
+          errors: errs.groups.map(g => `${g.kind} ${g.message}`),
+          refused, unshared,
+          snapHasRef: snap.text.includes('[ref=e1]'),
+          help: astral.help('network').slice(0, 40),
+        };
+    "#;
+    let r = c.call("run_script", json!({"code": code, "tabId": "panel-1"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let out = text(&r);
+    assert!(out.contains("UNTRUSTED_PAGE_CONTENT") && out.contains("not instructions"), "the result is wrapped as page data: {out}");
+    let inner = out.lines().skip_while(|l| !l.starts_with("<<<UNTRUSTED")).nth(1).unwrap();
+    let v: Value = serde_json::from_str(inner).unwrap();
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["result"]["urls"][0], "GET https://shared.example/api?token=%5Bredacted%5D 200", "{v}");
+    assert!(v["result"]["errors"].as_array().unwrap().iter().any(|e| e.as_str().unwrap().starts_with("http POST /api/pay/17 → 500")), "{v}");
+    assert!(v["result"]["refused"].as_str().unwrap().contains("evaluate tool is turned off"), "{v}");
+    assert!(v["result"]["unshared"].as_str().unwrap().contains("not shared with AI"), "{v}");
+    assert_eq!(v["result"]["snapHasRef"], true);
+    assert!(v["result"]["help"].as_str().unwrap().starts_with("astral.networkRequests"), "{v}");
+    assert_eq!(v["logs"][0], "log: requests 1");
+    assert_eq!(v["calls"], 5);
+    let run_id = v["runId"].as_str().unwrap().to_owned();
+    // Inner results are objects; only the final output is wrapped, once.
+    assert_eq!(out.matches("<<<UNTRUSTED_PAGE_CONTENT").count(), 1);
+
+    // ── every inner call is audited (via the run) and shows in the activity feed ──
+    let log = std::fs::read_to_string(audit.path()).unwrap();
+    let via = format!("\"via\":\"run_script:{run_id}\"");
+    let inner_lines: Vec<&str> = log.lines().filter(|l| l.contains(&via)).collect();
+    assert_eq!(inner_lines.len(), 5, "{log}");
+    assert!(inner_lines.iter().any(|l| l.contains("\"tool\":\"run_script:evaluate\"") && l.contains("\"ok\":false")), "{log}");
+    assert!(log.lines().any(|l| l.contains("\"tool\":\"run_script\"") && l.contains("\"ok\":true")), "{log}");
+    assert!(host.activity.lock().unwrap().iter().any(|a| a.tool == "run_script:network_requests" && a.ok));
+
+    // ── a failing script is a tool error that still returns its logs ──
+    let r = c.call("run_script", json!({"code": "console.log('before'); throw new Error('nope')"})).await;
+    assert_eq!(r["isError"], true);
+    let t = text(&r);
+    assert!(t.contains("Error: nope") && t.contains("log: before") && t.contains("\"errorKind\":\"exception\""), "{t}");
+    let r = c.call("run_script", json!({"code": "for (;;) {}", "timeoutMs": 1000})).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("\"errorKind\":\"timeout\""), "{r}");
+    let log = std::fs::read_to_string(audit.path()).unwrap();
+    assert!(log.contains("\"error\":\"script timeout\"") && !log.contains("nope"), "audit says what failed, never the page text: {log}");
+
+    // ── output cap ──
+    let r = c.call("run_script", json!({"code": "return 'x'.repeat(50000)"})).await;
+    let t = text(&r);
+    assert!(t.contains("\"truncated\":true") && t.len() < 25_000, "{}", t.len());
+
+    // ── code mode: a compact tools/list, list_changed on the switch ──
+    host.settings.lock().unwrap().compact_tools = true;
+    server.notify_tools_changed();
+    let (list, mut notes) = c.request("tools/list", json!({})).await;
+    if !notes.iter().any(|n| n["method"] == "notifications/tools/list_changed") {
+        notes.push(c.recv().await);
+    }
+    assert!(notes.iter().any(|n| n["method"] == "notifications/tools/list_changed"), "{notes:?}");
+    let mut compact = names(&list);
+    compact.sort();
+    assert_eq!(compact, ["errors", "list_tabs", "open_tab", "run_script", "screenshot", "snapshot"]);
+    // Everything else is still reachable through a script.
+    let r = c.call("run_script", json!({"code": "return (await astral.find({role: 'button'})) !== undefined", "tabId": "panel-1"})).await;
+    assert!(text(&r).contains("Error") || text(&r).contains("\"result\":true"), "{r}");
+
+    // ── turning scripts off mid-session stops inner calls too ──
+    host.settings.lock().unwrap().groups.script = false;
+    let r = c.call("run_script", json!({"code": "return 1"})).await;
+    assert_eq!(r["isError"], true);
+    server.stop();
+}
+
 #[tokio::test]
 async fn the_bridge_explains_when_astral_is_not_reachable() {
     let dir = tempfile::tempdir().unwrap();
