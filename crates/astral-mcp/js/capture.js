@@ -224,28 +224,71 @@
     }
   } catch (_) {}
 
-  const SECRET_KEY = /secret|token|api[-_]?key|password|passwd|authorization|cookie|session|credential/i;
+  // Which keys and values are credentials. Mirrors
+  // crates/astral-mcp/src/redact.rs (see its docs for the reasoning): error
+  // codes such as {"code":"payment_gateway_error"} must survive.
+  const CRED_KEYS = new Set(['password', 'passwd', 'pwd', 'passcode', 'passphrase', 'secret', 'token', 'accesstoken', 'refreshtoken', 'idtoken',
+    'authtoken', 'bearertoken', 'sessiontoken', 'apikey', 'xapikey', 'apisecret', 'clientsecret', 'privatekey', 'secretkey',
+    'accesskey', 'secretaccesskey', 'authorization', 'proxyauthorization', 'auth', 'cookie', 'setcookie', 'session',
+    'sessionid', 'sid', 'otp', 'totp', 'mfacode', 'pin', 'cvv', 'cvc', 'csrf', 'csrftoken', 'xsrf', 'xsrftoken',
+    'codeverifier', 'signature', 'credential', 'credentials', 'jwt']);
+  const CRED_WORDS = ['password', 'passwd', 'secret', 'token', 'apikey', 'privatekey', 'credential', 'cookie', 'sessionid', 'authorization', 'accesskey'];
+  const AMBIGUOUS_KEYS = new Set(['code', 'key', 'sig']);
+  // 0 keep, 1 any scalar, 2 strings, 3 secret-looking values only.
+  function keyRule(k) {
+    const n = String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!n) return 0;
+    if (CRED_KEYS.has(n)) return 1;
+    if (CRED_WORDS.some((w) => n.includes(w))) return 2;
+    return AMBIGUOUS_KEYS.has(n) ? 3 : 0;
+  }
+  const PREFIXED_KEY = /\b(?:(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36})/g;
+  function redactValues(t) {
+    return String(t)
+      .replace(/eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '[redacted-jwt]')
+      .replace(/\b(bearer|basic|token)(\s+)([A-Za-z0-9._~+\/=-]{8,})/gi,
+        (m, s, sp, v) => (s.toLowerCase() !== 'token' || (/\d/.test(v) && /[A-Za-z]/.test(v)) ? s + sp + '[redacted]' : m))
+      .replace(PREFIXED_KEY, '[redacted]');
+  }
+  function looksSecret(v) {
+    v = String(v).trim();
+    const wordy = v.split(/[_\-./~]/).every((seg) => /^[A-Za-z]*$/.test(seg) || /^\d{1,4}$/.test(seg));
+    return (v.length >= 16 && !wordy && /^[A-Za-z0-9._~+\/=-]+$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) || redactValues(v) !== v;
+  }
+  function redactScalar(k, x) {
+    if (x === null || x === undefined) return false;
+    const r = keyRule(k);
+    return r === 1 || (r === 2 && typeof x === 'string') || (r === 3 && typeof x === 'string' && looksSecret(x));
+  }
   function redactJson(v, depth) {
+    if (typeof v === 'string') return redactValues(v);
     if (depth > 20 || v === null || typeof v !== 'object') return v;
     if (Array.isArray(v)) return v.map((x) => redactJson(x, depth + 1));
     const o = {};
     for (const k of Object.keys(v)) {
       const x = v[k];
-      o[k] = SECRET_KEY.test(k) && (x === null || typeof x !== 'object') ? '[redacted]' : redactJson(x, depth + 1);
+      o[k] = (x === null || typeof x !== 'object') && redactScalar(k, x) ? '[redacted]' : redactJson(x, depth + 1);
     }
     return o;
+  }
+  function redactText(t) {
+    return redactValues(String(t).replace(/("?)([A-Za-z_][\w.-]{0,63})("?\s*[:=]\s*)("(?:[^"\\]|\\.)*"?|[^\s,&;}\]"]+)/g, (m, q1, k, sep, v) => {
+      const quoted = v[0] === '"';
+      const inner = v.replace(/^"|"$/g, '');
+      const r = keyRule(k);
+      const hide = r === 1 || (r === 2 && (quoted || !/^[\d.]+$/.test(inner))) || (r === 3 && looksSecret(inner));
+      return hide ? q1 + k + sep + (quoted ? '"[redacted]"' : '[redacted]') : m;
+    }));
   }
   // Rust redacts again (the page owns this code); here so a credential is
   // never even kept in the page-side buffer.
   function previewOf(text) {
-    let t = String(text == null ? '' : text);
+    const t = String(text == null ? '' : text);
     const s = t.trim();
-    if (s[0] === '{' || s[0] === '[') { try { t = JSON.stringify(redactJson(JSON.parse(s), 0)); } catch (_) {} }
-    t = t.replace(/eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '[redacted-jwt]')
-      .replace(/\b(bearer|basic|token)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, '$1 [redacted]')
-      .replace(/("?[\w-]*(?:secret|token|api[-_]?key|password|passwd|authorization|set-cookie|cookie|session|credential)[\w-]*"?\s*[:=]\s*)("(?:[^"\\]|\\.)*"?|[^\s,&;}\]]+)/gi,
-        (m, k, v) => k + (v[0] === '"' ? '"[redacted]"' : '[redacted]'));
-    return t.slice(0, PREVIEW);
+    if (s[0] === '{' || s[0] === '[') {
+      try { return JSON.stringify(redactJson(JSON.parse(s), 0)).slice(0, PREVIEW); } catch (_) {}
+    }
+    return redactText(t).slice(0, PREVIEW);
   }
   async function previewOfResponse(res) {
     try {

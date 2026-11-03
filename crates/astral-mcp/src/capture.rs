@@ -10,7 +10,8 @@
 //!   truncated; every number must be finite and is clamped;
 //! * headers are **re-redacted** here ([`is_sensitive_header`]) whatever the
 //!   script claims to have done, and so are credential-looking query
-//!   parameters and JSON/form body fields ([`redact_url`], [`redact_body`]);
+//!   parameters and JSON/form body fields ([`redact_url`], [`redact_body`];
+//!   which names and values count as credentials is `redact.rs`);
 //! * unknown fields are dropped (serde ignores them) and entries of an unknown
 //!   kind or level are discarded whole.
 //!
@@ -36,7 +37,7 @@ pub const MAX_DURATION_MS: f64 = 3_600_000.0;
 /// Largest byte count believed (1 TB).
 pub const MAX_BYTES: f64 = 1e12;
 
-const REDACTED: &str = "[redacted]";
+use crate::redact::REDACTED;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CaptureError {
@@ -245,18 +246,6 @@ pub fn is_sensitive_header(name: &str) -> bool {
             .any(|w| n.contains(w))
 }
 
-/// Is a query/body field name credential-looking?
-#[must_use]
-pub fn is_sensitive_field(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    // Substrings only where they cannot be an ordinary word ("sig" would
-    // catch "design", "auth" would catch "author"); the short ones are exact.
-    ["token", "secret", "password", "passwd", "apikey", "api_key", "api-key", "session", "signature", "csrf", "xsrf", "code_verifier", "access_key", "private_key", "authorization", "credential"]
-        .iter()
-        .any(|w| n.contains(w))
-        || matches!(n.as_str(), "key" | "code" | "sig" | "auth" | "otp" | "pin" | "refresh" | "x-amz-credential")
-}
-
 pub(crate) fn headers(v: &Value, key: &str) -> Vec<(String, String)> {
     let Some(arr) = v.get(key).and_then(Value::as_array) else { return Vec::new() };
     arr.iter()
@@ -269,7 +258,7 @@ pub(crate) fn headers(v: &Value, key: &str) -> Vec<(String, String)> {
             let value = if is_sensitive_header(&name) {
                 REDACTED.to_owned()
             } else {
-                clean_text(p.get(1)?.as_str().unwrap_or_default(), MAX_HEADER_VALUE_CHARS, false)
+                crate::redact::redact_secret_values(&clean_text(p.get(1)?.as_str().unwrap_or_default(), MAX_HEADER_VALUE_CHARS, false))
             };
             Some((name, value))
         })
@@ -294,7 +283,7 @@ pub fn redact_url(raw: &str) -> String {
                 let pairs: Vec<(String, String)> = u
                     .query_pairs()
                     .map(|(k, v)| {
-                        let v = if is_sensitive_field(&k) { REDACTED.to_owned() } else { v.into_owned() };
+                        let v = if crate::redact::is_sensitive_query_param(&k) { REDACTED.to_owned() } else { v.into_owned() };
                         (k.into_owned(), v)
                     })
                     .collect();
@@ -311,22 +300,6 @@ pub fn redact_url(raw: &str) -> String {
     }
 }
 
-fn redact_json(v: &mut Value) {
-    match v {
-        Value::Object(map) => {
-            for (k, val) in map.iter_mut() {
-                if is_sensitive_field(k) && !val.is_object() && !val.is_array() {
-                    *val = Value::String(REDACTED.to_owned());
-                } else {
-                    redact_json(val);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(redact_json),
-        _ => {}
-    }
-}
-
 /// A text body with credential-looking JSON or form fields replaced, capped.
 ///
 /// JSON that parses is walked; `a=b&c=d` that looks like a form is re-encoded;
@@ -339,15 +312,15 @@ pub fn redact_body(body: &str) -> (String, bool) {
     let redacted = if trimmed.starts_with('{') || trimmed.starts_with('[') {
         match serde_json::from_str::<Value>(trimmed) {
             Ok(mut v) => {
-                redact_json(&mut v);
+                crate::redact::redact_json(&mut v);
                 v.to_string()
             }
-            Err(_) => body.to_owned(),
+            Err(_) => crate::redact::redact_text(body),
         }
     } else if !trimmed.contains(char::is_whitespace) && trimmed.contains('=') && !trimmed.starts_with('<') {
         url::form_urlencoded::parse(trimmed.as_bytes())
             .map(|(k, v)| {
-                let v = if is_sensitive_field(&k) { REDACTED.into() } else { v };
+                let v: String = if crate::redact::redact_scalar(&k, &Value::String(v.to_string())) { REDACTED.into() } else { crate::redact::redact_secret_values(&v) };
                 (k, v)
             })
             .fold(url::form_urlencoded::Serializer::new(String::new()), |mut s, (k, v)| {
@@ -356,7 +329,7 @@ pub fn redact_body(body: &str) -> (String, bool) {
             })
             .finish()
     } else {
-        body.to_owned()
+        crate::redact::redact_text(body)
     };
     let mut cut = redacted.len().min(MAX_BODY_BYTES);
     while !redacted.is_char_boundary(cut) {
@@ -548,6 +521,12 @@ mod tests {
         let (f, _) = redact_body("grant_type=password&client_secret=xyz&username=bob");
         assert!(f.contains("client_secret=%5Bredacted%5D"), "{f}");
         assert!(f.contains("username=bob"));
+
+        // Error codes are not credentials (#25); an OAuth code in a URL is.
+        let (e, _) = redact_body(r#"{"error":{"code":"payment_gateway_error","message":"Gateway timeout"}}"#);
+        assert!(e.contains(r#""code":"payment_gateway_error""#), "{e}");
+        let (f, _) = redact_body("code=payment_failed&password=x");
+        assert!(f.contains("code=payment_failed") && !f.contains("password=x"), "{f}");
 
         let big = "x".repeat(MAX_BODY_BYTES + 10);
         let (c, t) = redact_body(&big);

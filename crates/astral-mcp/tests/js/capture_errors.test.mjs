@@ -86,6 +86,27 @@ test('a failed fetch after a click carries the action and a redacted preview', a
   assert.equal(d.net.length, 1, 'full mode keeps the network log too');
 });
 
+test('previews keep error codes and hide only credentials (#25)', async () => {
+  const p = page();
+  const body = { error: { code: 'payment_gateway_error', message: 'Gateway timeout' }, max_tokens: 100, oauth: { code: '4/0AX4XfWh7Qm3Lp9TzKc2vB8nY1sR6dE5uI0oP' }, apiKey: 'k-1', note: 'Bearer abcdefghijkl ghp_abcdefghijklmnopqrstuvwxyz0123456789' };
+  p.queue(() => Promise.resolve(new Response(JSON.stringify(body), { status: 502, headers: { 'content-type': 'application/json' } })));
+  await p.ctx.fetch('/api/checkout', { method: 'POST' });
+  await settle();
+  const e = p.drain().errs.find((x) => x.kind === 'http');
+  const v = JSON.parse(e.request.bodyPreview);
+  assert.equal(v.error.code, 'payment_gateway_error');
+  assert.equal(v.max_tokens, 100);
+  assert.equal(v.oauth.code, '[redacted]');
+  assert.equal(v.apiKey, '[redacted]');
+  assert.ok(!v.note.includes('abcdefghijkl') && !v.note.includes('ghp_'), v.note);
+  // Text that does not parse: the same rules on key=value pairs.
+  p.queue(() => Promise.resolve(new Response('error code=payment_failed password=hunter2 session_id: s1', { status: 500, headers: { 'content-type': 'text/plain' } })));
+  await p.ctx.fetch('/api/x');
+  await settle();
+  const t = p.drain().errs.find((x) => x.kind === 'http').request.bodyPreview;
+  assert.ok(t.includes('code=payment_failed') && !t.includes('hunter2') && !t.includes('s1'), t);
+});
+
 test('slow calls link to the click that started them; aborts are not errors', async () => {
   const p = page();
   p.fire('click', { target: el('button', { innerText: 'Buscar (lento)' }) });

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Deleting a project profile now empties its cookie jar too.
+- Error Inbox response previews no longer hide error codes such as `"code": "payment_gateway_error"`; only credentials (passwords, tokens, API keys, session ids, OAuth codes in URLs and similar) are redacted, and well-known API key formats are caught wherever they appear.
 
 ## [0.1.10] - 2026-10-21
 

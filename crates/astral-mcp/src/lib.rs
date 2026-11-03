@@ -7,6 +7,7 @@
 //! | [`server`] | the MCP server (rmcp) that runs inside Astral, behind [`server::Host`] |
 //! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
+//! | [`redact`] | which names and values are credentials |
 //! | [`capture`] | validation/redaction of everything drained from a page |
 //! | [`hub`] | `DevHub`: per-tab network/console ring buffers and the Error Inbox |
 //! | [`errors`] | Error Inbox: error events, grouping, redacted previews |
@@ -32,6 +33,7 @@ pub mod input;
 pub mod listing;
 pub mod nav;
 pub mod policy;
+pub mod redact;
 pub mod scripts;
 pub mod server;
 pub mod snapdiff;
