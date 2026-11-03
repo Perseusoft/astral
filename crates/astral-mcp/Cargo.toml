@@ -40,6 +40,12 @@ rmcp = { version = "3.8", default-features = false, features = ["server"] }
 regex = "1"
 # Error Inbox: resolving a local dev server's stack frames to original source.
 sourcemap = { version = "9", default-features = false }
+# run_script: an embedded JavaScript engine (QuickJS, MIT) for agent scripts.
+# No default features beyond `std`: no module loader, no quickjs-libc (no
+# fs, no network, no timers), no allocator override. Builds QuickJS's C
+# sources with the platform C compiler (cc); bindings are pregenerated for
+# the CI/release targets.
+rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

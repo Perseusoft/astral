@@ -376,26 +376,14 @@ pub fn group_id(fingerprint: &str) -> String {
 
 // ── Redaction ────────────────────────────────────────────────────────────────
 
-static JWT: LazyLock<Regex> = LazyLock::new(|| re(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"));
-static AUTH_SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}"));
-/// A credential-looking key followed by `:` or `=` and its value (JSON string,
-/// or a bare run up to a delimiter).
-static SECRET_KV: LazyLock<Regex> = LazyLock::new(|| {
-    re(r#"(?i)("?[\w-]*(?:secret|token|api[-_]?key|password|passwd|authorization|set-cookie|cookie|session|credential)[\w-]*"?\s*[:=]\s*)("(?:[^"\\]|\\.)*"?|[^\s,&;}\]]+)"#)
-});
-
 /// A failed response's body as kept for the inbox: credential-looking JSON
 /// fields, `key=value` pairs, JWTs and bearer tokens replaced, then capped at
 /// [`PREVIEW_BYTES`] (on a char boundary).
 #[must_use]
 pub fn redact_preview(body: &str) -> String {
-    let (walked, _) = redact_body(body);
-    let s = JWT.replace_all(&walked, "[redacted-jwt]");
-    let s = AUTH_SCHEME.replace_all(&s, "$1 [redacted]");
-    let s = SECRET_KV.replace_all(&s, |c: &regex::Captures<'_>| {
-        let quoted = c[2].starts_with('"');
-        format!("{}{}", &c[1], if quoted { "\"[redacted]\"" } else { "[redacted]" })
-    });
+    // The whole body is redacted before the cut, so a secret straddling
+    // the cut is not half-kept (rules: `redact.rs`).
+    let (s, _) = redact_body(body);
     let mut cut = s.len().min(PREVIEW_BYTES);
     while !s.is_char_boundary(cut) {
         cut -= 1;
@@ -922,6 +910,9 @@ mod tests {
         let f = redact_preview("user=bob&password=hunter2&client_secret=zz");
         assert!(!f.contains("hunter2") && !f.contains("zz") && f.contains("user=bob"), "{f}");
         let html = redact_preview("<p>Set-Cookie: sid=abc123; HttpOnly</p>");
+        // #25: an error code is what the developer needs to see.
+        let p = redact_preview(r#"{"error":{"code":"payment_gateway_error","message":"Gateway timeout","request_id":"req_1"}}"#);
+        assert!(p.contains(r#""code":"payment_gateway_error""#) && p.contains("req_1"), "{p}");
         assert!(!html.contains("abc123"), "{html}");
         assert_eq!(redact_preview(&"é".repeat(3000)).len() % 2, 0, "cut on a char boundary");
     }

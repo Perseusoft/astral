@@ -18,9 +18,16 @@
 //!   enabled: boolean;            // default false
 //!   scope: Scope;                // default 'shared'
 //!   groups: { read, navigate, interact, network, console, screenshot: boolean;  // default true
-//!             evaluate, passwordFields: boolean };                              // default false
+//!             evaluate, passwordFields: boolean;                                // default false
+//!             script: boolean };   // default false: the `run_script` tool (agent JS in Astral's sandbox)
 //!   slowApiMs: number;           // default 1500 (clamped to 100..=120000): Error Inbox `slow` threshold
+//!   compactTools: boolean;       // default false. Code mode: with groups.script on, tools/list shows only
+//!                                // run_script, list_tabs, open_tab, snapshot, screenshot, errors (each still
+//!                                // subject to its own group); the rest is reached through run_script.
 //! }
+//! // Missing keys in a saved file or in devmcp_set_settings take their defaults, so older
+//! // frontends keep working. Changing groups/compactTools sends notifications/tools/list_changed
+//! // to connected agents.
 //! interface DevMcpClient { sessionId: number; name?: string; version?: string; connectedAt: number }
 //! interface DevMcpStatus {
 //!   settings: DevMcpSettings; listening: boolean; platformSupported: boolean;
@@ -1054,11 +1061,18 @@ mod tests {
         let path = dir.join("devmcp-settings.json");
         let s = Settings {
             enabled: true,
-            groups: astral_mcp::policy::Groups { evaluate: true, ..Default::default() },
+            groups: astral_mcp::policy::Groups { evaluate: true, script: true, ..Default::default() },
+            compact_tools: true,
             ..Settings::default()
         };
         save_settings(Some(&path), &s).unwrap();
         assert_eq!(load_settings(Some(&path)), s);
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!((raw["groups"]["script"].clone(), raw["compactTools"].clone()), (serde_json::json!(true), serde_json::json!(true)));
+        // A file from before code mode: script off, full tool list.
+        std::fs::write(&path, r#"{"enabled":true,"scope":"shared","groups":{"evaluate":true},"slowApiMs":300}"#).unwrap();
+        let old = load_settings(Some(&path));
+        assert!(old.enabled && old.groups.evaluate && !old.groups.script && !old.compact_tools);
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(load_settings(Some(&path)), Settings::default());
         assert_eq!(load_settings(None), Settings::default());

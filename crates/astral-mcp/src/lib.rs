@@ -7,14 +7,18 @@
 //! | [`server`] | the MCP server (rmcp) that runs inside Astral, behind [`server::Host`] |
 //! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
+//! | [`sandbox`] | `run_script`'s QuickJS sandbox: limits, `astral.*`, console capture |
+//! | [`redact`] | which names and values are credentials |
 //! | [`capture`] | validation/redaction of everything drained from a page |
 //! | [`hub`] | `DevHub`: per-tab network/console ring buffers and the Error Inbox |
 //! | [`errors`] | Error Inbox: error events, grouping, redacted previews |
 //! | [`sourcemaps`] | resolving local dev-server stack frames through source maps |
 //! | [`tools`] | what each tool does: reading, acting (native input, navigation settle), verifying, batches |
+//! | [`listing`] | `network_requests` / `console_messages`: filters and compact lines |
 //! | [`input`] | native (trusted) input: key strokes, text, clicks |
 //! | [`nav`] | did an action navigate? the settle state machine |
 //! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
+//! | [`script`] | `run_script`: the bridge from the sandbox to permission-checked, audited tool calls; `astral.help` |
 //! | [`scripts`] | the isolated-world agent script and the page-world capture script |
 //! | [`untrusted`] | marking page text as untrusted for the agent |
 //! | [`urls`] | which URLs an agent may open |
@@ -28,8 +32,12 @@ pub mod capture;
 pub mod errors;
 pub mod hub;
 pub mod input;
+pub mod listing;
 pub mod nav;
 pub mod policy;
+pub mod redact;
+pub mod sandbox;
+pub mod script;
 pub mod scripts;
 pub mod server;
 pub mod snapdiff;
