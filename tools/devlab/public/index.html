@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevLab — Tienda de pruebas</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script>
+    // Apply theme before paint to avoid a flash.
+    (function () {
+      var t = localStorage.getItem('devlab:theme') ||
+        (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <script src="/assets/version.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="topbar" role="banner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <span class="brand-name">DevLab</span>
+      <span class="brand-sub">Tienda de pruebas para Astral</span>
+    </div>
+    <nav aria-label="Principal" class="topnav">
+      <a href="/" data-route="/" data-testid="nav-home">Tienda</a>
+      <a href="/settings" data-route="/settings" data-testid="nav-settings">Ajustes</a>
+      <a href="/orders/42" data-testid="nav-order-42">Pedido 42</a>
+    </nav>
+    <div class="topbar-right">
+      <span class="badge" id="asset-version" data-testid="asset-version" title="Versión del recurso cacheado /assets/version.js">asset: —</span>
+      <button type="button" class="btn ghost" id="theme-toggle" data-testid="theme-toggle" aria-pressed="false">Cambiar tema</button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <!-- ================= Tienda (home route) ================= -->
+    <div id="view-home" data-view="/">
+      <div class="grid">
+        <section class="card" aria-labelledby="login-title" data-testid="login-section">
+          <h2 id="login-title">Sesión</h2>
+          <form id="login-form" aria-label="Iniciar sesión" data-testid="login-form" novalidate>
+            <div class="field">
+              <label for="login-user">Usuario</label>
+              <input id="login-user" name="user" autocomplete="username" placeholder="demo" data-testid="login-user" required>
+            </div>
+            <div class="field">
+              <label for="login-pass">Contraseña</label>
+              <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder="demo" data-testid="login-password" required>
+            </div>
+            <div class="row">
+              <button type="submit" class="btn primary" data-testid="login-submit">Iniciar sesión</button>
+              <span class="hint">Usuario <code>demo</code> / contraseña <code>demo</code></span>
+            </div>
+            <p id="login-error" class="error" role="alert" data-testid="login-error" hidden></p>
+          </form>
+          <div id="session-box" hidden>
+            <p id="session-status" role="status" data-testid="session-status"></p>
+            <button type="button" class="btn" id="logout-btn" data-testid="logout">Cerrar sesión</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="storage-title" data-testid="storage-section">
+          <div class="card-head">
+            <h2 id="storage-title">Estado de almacenamiento</h2>
+            <button type="button" class="btn small" id="storage-refresh" data-testid="storage-refresh">Actualizar estado</button>
+          </div>
+          <dl class="kv" id="storage-state" aria-live="polite" data-testid="storage-state">
+            <dt>Cookies (document.cookie)</dt><dd data-testid="storage-cookies">—</dd>
+            <dt>Cookies vistas por el servidor</dt><dd data-testid="storage-server-cookies">—</dd>
+            <dt>localStorage</dt><dd data-testid="storage-local">—</dd>
+            <dt>sessionStorage</dt><dd data-testid="storage-session">—</dd>
+            <dt>IndexedDB</dt><dd data-testid="storage-idb">—</dd>
+          </dl>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="products-title" data-testid="products-section">
+        <div class="card-head">
+          <h2 id="products-title">Productos</h2>
+          <span class="hint" id="products-meta" data-testid="products-meta">Cargando…</span>
+        </div>
+        <ul class="products" id="product-list" aria-label="Lista de productos" data-testid="product-list" aria-busy="true"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="actions-title" data-testid="actions-section">
+        <h2 id="actions-title">Escenarios</h2>
+        <p class="hint">Cada botón dispara un escenario distinto de red / consola / navegación.</p>
+        <div class="actions" role="group" aria-label="Escenarios de prueba">
+          <button type="button" class="btn primary" data-action="save-order" data-testid="btn-save-order">Guardar pedido</button>
+          <div class="search-group">
+            <label for="search-q" class="sr-only">Término de búsqueda</label>
+            <input id="search-q" type="search" placeholder="teclado" value="teclado" data-testid="search-input">
+            <button type="button" class="btn" data-action="slow-search" data-testid="btn-slow-search">Buscar (lento)</button>
+          </div>
+          <button type="button" class="btn danger" data-action="checkout" data-testid="btn-checkout">Pagar</button>
+          <button type="button" class="btn" data-action="profile" data-testid="btn-profile">Ver perfil</button>
+          <button type="button" class="btn" data-action="report" data-testid="btn-report">Cargar reporte</button>
+          <button type="button" class="btn" data-action="flaky" data-testid="btn-flaky">Llamada inestable</button>
+          <button type="button" class="btn" data-action="xhr" data-testid="btn-xhr">Petición XHR</button>
+          <button type="button" class="btn" data-action="config" data-testid="btn-config">Cargar configuración (caché)</button>
+          <button type="button" class="btn warn" data-action="console-error" data-testid="btn-console-error">Error en consola</button>
+          <button type="button" class="btn warn" data-action="reject" data-testid="btn-reject">Promesa rechazada</button>
+          <button type="button" class="btn" data-action="modal" data-testid="btn-modal" aria-haspopup="dialog" aria-controls="order-dialog">Abrir modal</button>
+          <button type="button" class="btn" data-action="navigate" data-testid="btn-navigate">Navegar a detalle</button>
+          <button type="button" class="btn" data-action="spa-settings" data-testid="btn-spa-settings">Ir a ajustes (SPA)</button>
+        </div>
+        <output id="result" class="result" data-testid="result" aria-live="polite">Pulsa un botón para empezar.</output>
+      </section>
+    </div>
+
+    <!-- ================= Ajustes (pushState route) ================= -->
+    <div id="view-settings" data-view="/settings" hidden>
+      <section class="card" aria-labelledby="settings-title" data-testid="settings-section">
+        <h2 id="settings-title">Ajustes</h2>
+        <p>Esta vista es una ruta SPA (<code>history.pushState</code>) dentro del mismo documento: no hubo navegación real.</p>
+        <div class="field">
+          <label for="settings-name">Nombre visible</label>
+          <input id="settings-name" data-testid="settings-name" value="Usuaria Demo">
+        </div>
+        <label class="check"><input type="checkbox" id="settings-news" data-testid="settings-news"> Recibir novedades</label>
+        <div class="row">
+          <button type="button" class="btn" id="settings-back" data-testid="settings-back">Volver a la tienda</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" aria-labelledby="log-title" data-testid="activity-section">
+      <div class="card-head">
+        <h2 id="log-title">Registro de actividad</h2>
+        <button type="button" class="btn small ghost" id="log-clear" data-testid="log-clear">Limpiar registro</button>
+      </div>
+      <ol class="log" id="activity-log" role="log" aria-live="polite" aria-label="Registro de actividad" data-testid="activity-log"></ol>
+    </section>
+  </main>
+
+  <dialog id="order-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-desc" data-testid="order-dialog">
+    <form method="dialog" id="dialog-form" aria-label="Datos del pedido">
+      <h2 id="dialog-title">Datos de envío</h2>
+      <p id="dialog-desc" class="hint">Completa los datos del pedido. Este modal bloquea el resto de la página.</p>
+      <div class="field">
+        <label for="dialog-name">Nombre del cliente</label>
+        <input id="dialog-name" name="name" required data-testid="dialog-name">
+      </div>
+      <div class="field">
+        <label for="dialog-address">Dirección</label>
+        <input id="dialog-address" name="address" data-testid="dialog-address">
+      </div>
+      <div class="field">
+        <label for="dialog-notes">Notas</label>
+        <textarea id="dialog-notes" name="notes" rows="3" data-testid="dialog-notes"></textarea>
+      </div>
+      <div class="row end">
+        <button type="submit" value="cancel" class="btn ghost" formnovalidate data-testid="dialog-cancel">Cancelar</button>
+        <button type="submit" value="confirm" class="btn primary" data-testid="dialog-confirm">Confirmar envío</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <script src="/app.js"></script>
+</body>
+</html>
