@@ -260,6 +260,10 @@ fn main() {
             devmcp::clients::devmcp_client_targets,
             devmcp::clients::devmcp_client_install,
             devmcp::clients::devmcp_client_uninstall,
+            devmcp::devtools_errors_list,
+            devmcp::devtools_errors_clear,
+            devmcp::devtools_errors_summary,
+            devmcp::devtools_errors_mark_seen,
             // Resource usage per web view and process (`commands/resources.rs`).
             // Main window only, like Developer mode.
             commands::resources::resources_snapshot,

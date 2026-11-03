@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-errors-mark-seen"
+description = "Enables the devtools_errors_mark_seen command without any pre-configured scope."
+commands.allow = ["devtools_errors_mark_seen"]
+
+[[permission]]
+identifier = "deny-devtools-errors-mark-seen"
+description = "Denies the devtools_errors_mark_seen command without any pre-configured scope."
+commands.deny = ["devtools_errors_mark_seen"]

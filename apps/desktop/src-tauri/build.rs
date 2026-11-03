@@ -128,6 +128,11 @@ fn main() {
                 "devmcp_client_targets",
                 "devmcp_client_install",
                 "devmcp_client_uninstall",
+                // Error Inbox (`src/devmcp/mod.rs`), main window only.
+                "devtools_errors_list",
+                "devtools_errors_clear",
+                "devtools_errors_summary",
+                "devtools_errors_mark_seen",
                 // `commands/resources.rs`: memory/CPU per web view and
                 // process. Main window only (default.json; each command also
                 // re-checks the caller's label).

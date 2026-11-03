@@ -80,6 +80,10 @@
     "allow-devmcp-client-targets",
     "allow-devmcp-client-install",
     "allow-devmcp-client-uninstall",
+    "allow-devtools-errors-list",
+    "allow-devtools-errors-clear",
+    "allow-devtools-errors-summary",
+    "allow-devtools-errors-mark-seen",
     "allow-resources-snapshot",
     "allow-resources-watch",
     "allow-resources-unwatch"

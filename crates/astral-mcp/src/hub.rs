@@ -14,6 +14,8 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use crate::capture::{ConsoleEntry, ConsoleLevel, NetKind, NetworkEntry, PageDrain, ResourceDrain};
+use crate::errors::{ErrorGroup, ErrorStore};
+use crate::sourcemaps::SourceMapCache;
 
 pub const MAX_ENTRIES_PER_TAB: usize = 1000;
 
@@ -71,6 +73,10 @@ pub struct NetworkStats {
 #[derive(Debug, Default)]
 pub struct DevHub {
     inner: Mutex<(u64, HashMap<String, TabLog>)>,
+    /// The Error Inbox, fed by the same drains.
+    pub errors: ErrorStore,
+    /// Parsed source maps of local dev servers, for the inbox.
+    pub sourcemaps: SourceMapCache,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -106,7 +112,14 @@ impl DevHub {
     /// A fetch/XHR entry whose URL matches a not-yet-paired resource entry of
     /// the same initiator gets that entry's timing, and the resource entry is
     /// removed — one row per request, not two.
-    pub fn ingest_page(&self, tab: &str, drain: PageDrain, now_ms: i64) {
+    ///
+    /// The drain's error events go to the Error Inbox; the groups they
+    /// created or updated are returned.
+    pub fn ingest_page(&self, tab: &str, mut drain: PageDrain, now_ms: i64) -> Vec<ErrorGroup> {
+        let errors = std::mem::take(&mut drain.errors);
+        if drain.dropped_errors > 0 {
+            tracing::debug!(tab, dropped = drain.dropped_errors, "devmcp: the page dropped error events between drains");
+        }
         self.with(|seq, tabs| {
             let log = tabs.entry(tab.to_owned()).or_default();
             log.dropped_network += drain.dropped_network;
@@ -131,6 +144,7 @@ impl DevHub {
                 push_bounded(&mut log.console, c, &mut log.dropped_console);
             }
         });
+        self.errors.ingest(tab, errors)
     }
 
     /// Ingest an isolated-world resource drain.
@@ -234,6 +248,13 @@ impl DevHub {
 
     /// Forget a tab entirely (closed).
     pub fn forget(&self, tab: &str) {
+        self.forget_log(tab);
+        self.errors.forget(tab);
+    }
+
+    /// Forget a tab's network and console log but keep its Error Inbox (the
+    /// tab is no longer reachable by agents, but still captured for errors).
+    pub fn forget_log(&self, tab: &str) {
         self.with(|_, tabs| {
             tabs.remove(tab);
         });
@@ -242,6 +263,8 @@ impl DevHub {
     /// Forget everything (Developer mode turned off).
     pub fn clear(&self) {
         self.with(|_, tabs| tabs.clear());
+        self.errors.clear_all();
+        self.sourcemaps.clear();
     }
 }
 
@@ -277,7 +300,7 @@ pub fn endpoint_key(e: &NetworkEntry) -> String {
     format!("{verb} {target}")
 }
 
-fn fold_segment(s: &str) -> String {
+pub(crate) fn fold_segment(s: &str) -> String {
     let digits = s.chars().filter(char::is_ascii_digit).count();
     let hexish = s.len() >= 16 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     if (!s.is_empty() && digits == s.len()) || hexish || (s.len() > 24 && digits * 3 >= s.len()) {

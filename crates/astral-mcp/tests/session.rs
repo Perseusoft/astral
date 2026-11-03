@@ -12,7 +12,7 @@ use std::time::Duration;
 use astral_mcp::audit::AuditLog;
 use astral_mcp::bridge;
 use astral_mcp::hub::DevHub;
-use astral_mcp::policy::{Scope, Settings, TabKind};
+use astral_mcp::policy::{Scope, Settings, TabFacts, TabKind};
 use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, TabInfo, TabProfile};
 use astral_mcp::transport::{self, DevPaths};
 use serde_json::{json, Value};
@@ -56,7 +56,17 @@ impl Host for Fake {
     }
     async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
         Ok(Some(json!({"net": [{"kind": "fetch", "method": "GET", "url": "https://shared.example/api?token=SECRET", "status": 200, "duration": 12,
-            "requestHeaders": [["authorization", "Bearer X"]]}], "con": [{"level": "error", "text": "boom"}]}).to_string()))
+            "requestHeaders": [["authorization", "Bearer X"]]}], "con": [{"level": "error", "text": "boom"}],
+            "errs": [
+                {"kind": "http", "pageUrl": "https://shared.example/", "ts": now(),
+                 "request": {"method": "POST", "url": "https://shared.example/api/pay/17", "status": 500, "statusText": "Internal Server Error",
+                             "startTs": now() - 300, "durationMs": 300, "requestHeaders": [["authorization", "Bearer X"]],
+                             "responseHeaders": [["content-type", "application/json"]],
+                             "bodyPreview": "{\"error\":\"card declined\",\"token\":\"tok_live_1\"}"},
+                 "action": {"kind": "click", "label": "Pagar", "role": "button", "ts": now() - 400}},
+                {"kind": "exception", "message": "TypeError: undefined is not an object (evaluating 'r.total')", "ts": now(),
+                 "stack": "pay@https://shared.example/app.js:12:5", "source": {"url": "https://shared.example/app.js", "line": 12, "col": 5}}
+            ]}).to_string()))
     }
     async fn navigate(&self, _tab_id: &str, _action: NavAction) -> Result<(), String> {
         Ok(())
@@ -73,6 +83,10 @@ impl Host for Fake {
     fn on_activity(&self, event: Activity) {
         self.activity.lock().unwrap().push(event);
     }
+}
+
+fn now() -> i64 {
+    astral_mcp::server::now_ms()
 }
 
 struct Client {
@@ -140,6 +154,7 @@ async fn a_scripted_session_end_to_end() {
     assert_eq!(init["result"]["serverInfo"]["name"], "astral", "{init}");
     assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
+    assert_eq!(init["result"]["capabilities"]["resources"]["subscribe"], true, "{init}");
     c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
 
     // ── tools/list: defaults hide evaluate ──
@@ -199,6 +214,48 @@ async fn a_scripted_session_end_to_end() {
     let stats = text(&c.call("network_stats", json!({"tabId": "panel-1"})).await);
     assert!(stats.contains("GET https://shared.example/api"), "{stats}");
 
+    // ── Error Inbox: grouped, with the action, redacted ──
+    let errs = text(&c.call("errors", json!({"tabId": "panel-1"})).await);
+    assert!(errs.contains("POST /api/pay/17 → 500 Internal Server Error | after click \"Pagar\" (button)"), "{errs}");
+    assert!(errs.contains("exception ×") && errs.contains("at https://shared.example/app.js:12:5"), "{errs}");
+    assert!(errs.contains("UNTRUSTED_PAGE_CONTENT") && errs.contains("nextSeq="), "{errs}");
+    let id = errs.lines().find(|l| l.contains("POST /api/pay")).unwrap().split_whitespace().next().unwrap().to_owned();
+    let r = c.call("error_detail", json!({"tabId": "panel-1", "id": id})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let detail = text(&r);
+    assert!(detail.contains("responseBodyPreview") && detail.contains("card declined"), "{detail}");
+    assert!(!detail.contains("tok_live_1") && !detail.contains("Bearer X"), "{detail}");
+    let only = text(&c.call("errors", json!({"tabId": "panel-1", "kinds": ["exception"]})).await);
+    assert!(only.contains("exception ×") && !only.contains("POST /api/pay"), "{only}");
+    let r = c.call("errors", json!({"tabId": "panel-2"})).await;
+    assert_eq!(r["isError"], true, "an unshared tab's inbox is not reachable");
+    let r = c.call("error_detail", json!({"tabId": "panel-1", "id": "zz"})).await;
+    assert_eq!(r["isError"], true);
+
+    // ── …as a resource, with live updates for subscribers ──
+    let (res, _) = c.request("resources/list", json!({})).await;
+    let uris: Vec<&str> = res["result"]["resources"].as_array().unwrap().iter().filter_map(|r| r["uri"].as_str()).collect();
+    assert_eq!(uris, vec!["astral://tabs/panel-1/errors"], "{res}");
+    let (read, _) = c.request("resources/read", json!({"uri": "astral://tabs/panel-1/errors"})).await;
+    assert!(read["result"]["contents"][0]["text"].as_str().unwrap().contains("POST /api/pay"), "{read}");
+    let (sub, _) = c.request("resources/subscribe", json!({"uri": "astral://tabs/panel-1/errors"})).await;
+    assert!(sub.get("error").is_none(), "{sub}");
+    let (bad, _) = c.request("resources/subscribe", json!({"uri": "astral://tabs/panel-2/errors"})).await;
+    assert!(bad.get("error").is_some(), "{bad}");
+    let groups = host.hub.errors.list("panel-1", 0).groups;
+    server.notify_errors("panel-1", TabFacts { kind: TabKind::Browser, shared: true }, &groups);
+    let note = c.recv().await;
+    assert_eq!(note["method"], "notifications/resources/updated", "{note}");
+    assert_eq!(note["params"]["uri"], "astral://tabs/panel-1/errors");
+
+    // ── with the network group off, request errors are hidden (and error_detail refuses them) ──
+    host.settings.lock().unwrap().groups.network = false;
+    let errs = text(&c.call("errors", json!({"tabId": "panel-1"})).await);
+    assert!(!errs.contains("POST /api/pay") && errs.contains("exception ×") && errs.contains("hidden"), "{errs}");
+    let r = c.call("error_detail", json!({"tabId": "panel-1", "id": id})).await;
+    assert_eq!(r["isError"], true);
+    host.settings.lock().unwrap().groups.network = true;
+
     // ── open_tab vets the URL first ──
     let r = c.call("open_tab", json!({"url": "file:///etc/passwd"})).await;
     assert_eq!(r["isError"], true);
@@ -211,7 +268,12 @@ async fn a_scripted_session_end_to_end() {
     assert_eq!(r["content"][0]["mimeType"], "image/png");
 
     // ── a live settings change: evaluate on, scope widened, list_changed sent ──
-    *host.settings.lock().unwrap() = Settings { enabled: true, scope: Scope::BrowserAndStreaming, groups: astral_mcp::policy::Groups { evaluate: true, ..Default::default() } };
+    *host.settings.lock().unwrap() = Settings {
+        enabled: true,
+        scope: Scope::BrowserAndStreaming,
+        groups: astral_mcp::policy::Groups { evaluate: true, ..Default::default() },
+        ..Settings::default()
+    };
     server.notify_tools_changed();
     let (list, notes) = c.request("tools/list", json!({})).await;
     let mut notes = notes;
