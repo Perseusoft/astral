@@ -26,6 +26,22 @@ class H(http.server.BaseHTTPRequestHandler):
             # Slow enough that a navigation is visibly in flight after the click.
             time.sleep(0.4)
             return self.send(200, '<!doctype html><title>Next</title><h1>Next page</h1><p id=q></p><script>document.getElementById("q").textContent = location.search; setTimeout(() => fetch("/data.json?late=next"), 50);</script>', 'text/html')
+        # Error Inbox fixture: a "minified" script with a source map back to
+        # src/checkout.ts (every column of line 1 maps to line 3, col 3).
+        if p == '/errors.html':
+            return self.send(200, ERRORS_HTML, 'text/html')
+        if p == '/errors.min.js':
+            return self.send(200, 'function pay(o){return o.total.amount}window.payNow=function(){pay({})};\n//# sourceMappingURL=errors.min.js.map\n', 'application/javascript')
+        if p == '/errors.min.js.map':
+            return self.send(200, json.dumps({'version': 3, 'file': 'errors.min.js', 'sources': ['src/checkout.ts'],
+                'sourcesContent': ['// checkout\nexport function pay(order: Order) {\n  return order.total.amount;\n}\n'], 'names': [], 'mappings': 'AAEE'}), 'application/json')
+        if p == '/api/fail':
+            n = int(self.headers.get('Content-Length') or 0)
+            if n: self.rfile.read(n)
+            return self.send(500, json.dumps({'error': 'card declined', 'token': 'tok_live_SECRET'}), 'application/json', {'Server-Timing': 'db;dur=12.5;desc="charge"'})
+        if p == '/api/slow':
+            time.sleep(0.6)
+            return self.send(200, '{"ok":true}', 'application/json')
         if p == '/frame.html':
             return self.send(200, '<button id=fb>Inner button</button>', 'text/html')
         if p == '/data.json':
@@ -38,6 +54,14 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == '/img.png':
             return self.send(200, b'\x89PNG\r\n\x1a\n' + b'0' * 100, 'image/png')
         self.send(404, 'nope', 'text/plain')
+ERRORS_HTML = """<!doctype html><title>Errors</title>
+<script src="/errors.min.js"></script>
+<button id=pay onclick="fetch('/api/fail',{method:'POST',headers:{Authorization:'Bearer SECRET'}}).then(function(){setTimeout(payNow)})">Pagar</button>
+<button id=slow onclick="fetch('/api/slow')">Buscar (lento)</button>
+<button id=img onclick="var i=new Image();i.src='/missing.png';document.body.appendChild(i)">Imagen rota</button>
+<button id=rej onclick="Promise.reject(new Error('boom-rejection-inbox'))">Promesa rechazada</button>
+<button id=con onclick="console.error('order 1234 failed')">Error en consola</button>
+"""
 for port in (int(sys.argv[1]), int(sys.argv[1]) + 1):
     s = http.server.ThreadingHTTPServer(('127.0.0.1', port), H)
     threading.Thread(target=s.serve_forever, daemon=True).start()

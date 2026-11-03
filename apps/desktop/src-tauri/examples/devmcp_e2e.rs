@@ -173,6 +173,10 @@ async fn scenario(app: tauri::AppHandle) {
     check("the main window is never a target", r["isError"] == true, &r.to_string());
 
     phase_2a(&mut mcp, &app, &base).await;
+    if let Ok(devlab) = std::env::var("DEVMCP_E2E_DEVLAB") {
+        phase_devlab(&mut mcp, &devlab).await;
+    }
+    phase_errors(&mut mcp, &app, &base).await;
 
     drop(mcp);
     let _ = child.kill().await;
@@ -272,13 +276,95 @@ async fn phase_2a(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     check("the hidden page saw a trusted click", v.contains("click:true:trust"), &v);
 }
 
+/// Optional: the Error Inbox against the DevLab fixture app
+/// (`node tools/devlab/server.mjs`, then `DEVMCP_E2E_DEVLAB=http://127.0.0.1:4555`).
+async fn phase_devlab(mcp: &mut Mcp, devlab: &str) {
+    const T: &str = "panel-e2e";
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": devlab})).await);
+    check("navigate to DevLab", r.contains("\"navigated\":true"), &r);
+    for name in ["Pagar", "Ver perfil", "Promesa rechazada", "Error en consola", "Buscar (lento)"] {
+        let r = mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": name, "exact": true}})).await;
+        check(&format!("DevLab: click {name}"), r["isError"] != true, &r.to_string());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let errs = text(&mcp.call("errors", json!({"tabId": T})).await);
+    println!("{errs}");
+    let line = |needle: &str| errs.lines().find(|l| l.contains(needle)).unwrap_or_default().to_owned();
+    check("DevLab: Pagar → 500 linked to the click", line("/api/checkout → 500").contains("\"Pagar\""), &errs);
+    check("DevLab: Pagar's TypeError", errs.lines().any(|l| l.contains(" exception ") && l.contains("TypeError")), &errs);
+    check("DevLab: Ver perfil → 401", line("/api/profile → 401").contains("\"Ver perfil\""), &errs);
+    check("DevLab: slow search", line("/api/search").contains("slow") && line("/api/search").contains("Buscar (lento)"), &errs);
+    check("DevLab: rejection and console error", errs.contains(" rejection ") && errs.contains(" console "), &errs);
+}
+
+/// Error Inbox: grouped errors with their action, a source-mapped exception,
+/// redacted previews, the `devtools:errors` event, errors-only capture on an
+/// unshared panel, and nothing at all once Developer mode is off.
+#[allow(clippy::too_many_lines)] // a script of checks
+async fn phase_errors(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
+    use tauri::{Listener, Manager};
+    const T: &str = "panel-e2e";
+    let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = std::sync::Arc::clone(&events);
+    app.listen_any("devtools:errors", move |e| sink.lock().unwrap().push(e.payload().to_owned()));
+
+    let r = text(&mcp.call("navigate", json!({"tabId": T, "url": format!("{base}/errors.html")})).await);
+    check("navigate to the errors fixture", r.contains("\"navigated\":true"), &r);
+    for name in ["Pagar", "Buscar (lento)", "Imagen rota", "Promesa rechazada", "Error en consola"] {
+        let r = mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": name}})).await;
+        check(&format!("click {name}"), r["isError"] != true, &r.to_string());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let errs = text(&mcp.call("errors", json!({"tabId": T})).await);
+    let line = |needle: &str| errs.lines().find(|l| l.contains(needle)).unwrap_or_default().to_owned();
+    check("errors: the 500 is grouped with the click that caused it", line("POST /api/fail → 500").contains("after click \"Pagar\" (button)"), &errs);
+    check("errors: the uncaught TypeError resolves through the source map", line("exception").contains("at src/checkout.ts:3:3"), &errs);
+    check("errors: the slow call links to its click", line("GET /api/slow took").contains("Buscar (lento)"), &errs);
+    check("errors: the broken image", errs.contains("<img> failed to load: /missing.png"), &errs);
+    check("errors: the unhandled rejection", line("rejection").contains("boom-rejection-inbox"), &errs);
+    check("errors: console.error", line("console").contains("order 1234 failed"), &errs);
+    let id_of = |l: String| l.split_whitespace().next().unwrap_or_default().to_owned();
+    let d = text(&mcp.call("error_detail", json!({"tabId": T, "id": id_of(line("POST /api/fail"))})).await);
+    check("error_detail: redacted preview, Server-Timing, redacted Authorization", d.contains("card declined") && !d.contains("tok_live_SECRET") && d.contains("\"charge\"") && !d.contains("Bearer SECRET"), &d);
+    let d = text(&mcp.call("error_detail", json!({"tabId": T, "id": id_of(line("exception"))})).await);
+    check("error_detail: original source snippet", d.contains("return order.total.amount;") && d.contains("\"snippetStart\":2"), &d);
+    let again = text(&mcp.call("errors", json!({"tabId": T, "sinceSeq": errs.split("nextSeq=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0)})).await);
+    check("errors(sinceSeq) returns nothing new", again.contains("no new or recurring errors"), &again);
+    let evs = events.lock().unwrap().clone();
+    check("devtools:errors reached the app, with counts and the latest group", evs.iter().any(|e| e.contains("\"tabId\":\"panel-e2e\"") && e.contains("\"unseen\"") && e.contains("\"latest\"")), &format!("{evs:?}"));
+
+    // Scope back to shared: the panel is no longer an agent's, but the inbox keeps working.
+    let mut settings = astral_mcp::policy::Settings { enabled: true, ..Default::default() };
+    settings.groups.evaluate = true;
+    astral_desktop::devmcp::apply_settings(settings).await.expect("apply_settings");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let wv = app.get_webview(&format!("astral-tab-{T}")).expect("panel webview");
+    wv.eval("console.error('unshared-inbox-check'); fetch('/api/fail', {method: 'POST'})").expect("eval");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let inbox = astral_desktop::devmcp::errors_of(T).expect("inbox");
+    let msgs: Vec<&str> = inbox.groups.iter().map(|g| g.message.as_str()).collect();
+    check("an unshared panel is still captured for the inbox", msgs.iter().any(|m| m.contains("unshared-inbox-check")), &format!("{msgs:?}"));
+    let r = mcp.call("errors", json!({"tabId": T})).await;
+    check("…but its inbox is not an agent's", r["isError"] == true, &r.to_string());
+
+    // Developer mode off: no capture, nothing kept.
+    astral_desktop::devmcp::apply_settings(astral_mcp::policy::Settings::default()).await.expect("apply_settings");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = wv.eval("console.error('after-off')");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let inbox = astral_desktop::devmcp::errors_of(T).expect("inbox");
+    check("Developer mode off keeps no errors", inbox.groups.is_empty(), &format!("{:?}", inbox.groups));
+}
+
 fn main() {
     let dir = std::env::var("HOME").expect("HOME");
     let settings_dir = std::path::Path::new(&dir).join("Library/Application Support/astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
     std::fs::write(
         settings_dir.join("devmcp-settings.json"),
-        r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true}}"#,
+        r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true},"slowApiMs":300}"#,
     )
     .unwrap();
 

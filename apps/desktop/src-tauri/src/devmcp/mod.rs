@@ -847,6 +847,16 @@ pub fn devmcp_get_settings(webview: tauri::Webview) -> Result<Settings, String> 
 #[tauri::command]
 pub async fn devmcp_set_settings(webview: tauri::Webview, settings: Settings) -> Result<DevMcpStatus, String> {
     main_only(&webview)?;
+    apply_settings(settings).await
+}
+
+/// What `devmcp_set_settings` does, without the caller check (used by the
+/// e2e example).
+///
+/// # Errors
+///
+/// When Developer mode is not initialised or the settings cannot be saved.
+pub async fn apply_settings(settings: Settings) -> Result<DevMcpStatus, String> {
     let st = Arc::clone(state()?);
     save_settings(st.settings_path.as_ref(), &settings)?;
     *st.settings.write().unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
@@ -921,6 +931,13 @@ pub async fn devmcp_status(webview: tauri::Webview) -> Result<DevMcpStatus, Stri
 }
 
 // ── Error Inbox commands (main window only) ──────────────────────────────────
+
+/// A tab's Error Inbox, from Rust (used by the e2e example).
+#[must_use]
+#[allow(dead_code)] // the binary does not call it; the library's example does
+pub fn errors_of(tab_id: &str) -> Option<ErrorList> {
+    state().ok().map(|st| st.hub.errors.list(tab_id, 0))
+}
 
 /// A tab's grouped errors, most recently changed first; with `sinceSeq`,
 /// only groups new or recurred after that cursor.
