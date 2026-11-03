@@ -17,3 +17,4 @@ pub mod streaming_app;
 pub mod streaming_media;
 pub mod update;
 pub mod web_session;
+pub mod whats_new;

@@ -54,6 +54,9 @@ tauri-plugin-updater = "2"
 # for the webview. `tauri-plugin-updater` hands it over as a `time::OffsetDateTime`
 # and does not re-export the crate.
 time = { version = "0.3", features = ["formatting"] }
+# "What's new" (`commands/whats_new.rs`, `changelog.rs`) compares CHANGELOG
+# versions with the running one. Already in the graph through tauri.
+semver = "1"
 
 # Raising the PiP window above another app's *fullscreen* space is a separate
 # AppKit property from always-on-top (`NSWindowCollectionBehaviorFullScreenAuxiliary`
