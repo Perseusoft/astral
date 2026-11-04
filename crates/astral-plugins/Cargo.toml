@@ -23,6 +23,9 @@ uadp-client = { path = "../uadp-client", default-features = false }
 identity-broker = { path = "../identity-broker" }
 # The untrusted-content nonce.
 ring = "0.17"
+# Inlining plugin covers as `data:` URLs (the webview has no token). Already
+# in the graph (desktop, astral-mcp).
+base64 = "0.22"
 dirs = "5.0"
 tracing = "0.1"
 url = "2"

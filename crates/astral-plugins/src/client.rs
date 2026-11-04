@@ -21,6 +21,8 @@ use std::time::Duration;
 pub const MANIFEST_MAX: usize = 256 * 1024;
 /// Largest action/state response read.
 pub const RESPONSE_MAX: usize = 4 * 1024 * 1024;
+/// Image types a cover may have.
+pub const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml"];
 /// Largest error or pairing response read.
 const SMALL_MAX: usize = 16 * 1024;
 /// Per-request timeout (not applied to the event stream).
@@ -101,6 +103,8 @@ struct ErrorWire {
     needed: Option<String>,
     #[serde(default)]
     attempts_left: Option<u32>,
+    #[serde(default)]
+    retry_after_ms: Option<u64>,
 }
 
 /// Whether a pairing id is safe to put in a path.
@@ -204,7 +208,14 @@ impl PluginClient {
         }
         let code = if wire.error.is_empty() { format!("http_{status}") } else { clean_message(&wire.error) };
         let message = wire.message.as_deref().map(clean_message).filter(|m| !m.is_empty()).unwrap_or_else(|| code.clone());
-        PluginError::Remote { status, code, message, attempts_left: wire.attempts_left, needed: wire.needed }
+        PluginError::Remote {
+            status,
+            code,
+            message,
+            attempts_left: wire.attempts_left,
+            needed: wire.needed,
+            retry_after_ms: wire.retry_after_ms,
+        }
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response, PluginError> {
@@ -275,7 +286,14 @@ impl PluginClient {
             let code = if wire.error.is_empty() { format!("http_{status}") } else { clean_message(&wire.error) };
             let message =
                 wire.message.as_deref().map(clean_message).filter(|m| !m.is_empty()).unwrap_or_else(|| code.clone());
-            return Err(PluginError::Remote { status, code, message, attempts_left: wire.attempts_left, needed: None });
+            return Err(PluginError::Remote {
+                status,
+                code,
+                message,
+                attempts_left: wire.attempts_left,
+                needed: None,
+                retry_after_ms: wire.retry_after_ms,
+            });
         }
         let bytes = self.read_capped(resp, SMALL_MAX).await?;
         let wire: PairGrantedWire = serde_json::from_slice(&bytes)
@@ -325,6 +343,28 @@ impl PluginClient {
             return Ok(Value::Null);
         }
         serde_json::from_slice(&bytes).map_err(|_| PluginError::Contract(format!("{}: response is not JSON", self.plugin)))
+    }
+
+    /// `GET` an image from the plugin (a cover), for inlining as a `data:`
+    /// URL. Only `image/{png,jpeg,gif,webp,avif,svg+xml}`, at most `max`
+    /// bytes.
+    ///
+    /// # Errors
+    ///
+    /// As [`PluginClient::request`], or a non-image / oversized answer.
+    pub async fn image(&self, path: &str, token: &Token, max: usize) -> Result<(String, Vec<u8>), PluginError> {
+        let resp = self.send(self.http.get(self.url(path)?).bearer_auth(token.expose())).await?;
+        let mime = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !IMAGE_TYPES.contains(&mime.as_str()) {
+            return Err(PluginError::Contract(format!("{}: cover is not an image", self.plugin)));
+        }
+        let bytes = self.read_capped(resp, max).await?;
+        Ok((mime, bytes))
     }
 
     /// Open the event stream. The caller reads it with `Response::chunk` and

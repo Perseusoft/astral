@@ -79,6 +79,8 @@ pub enum PluginError {
         attempts_left: Option<u32>,
         /// `needed` on `scope_missing`.
         needed: Option<String>,
+        /// `retry_after_ms` on `rate_limited` (SDK C2).
+        retry_after_ms: Option<u64>,
     },
 
     /// The plugin could not be reached (connection refused, timeout, …).

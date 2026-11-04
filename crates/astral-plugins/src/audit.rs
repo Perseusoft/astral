@@ -21,7 +21,7 @@ const TAIL_BYTES: u64 = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditLine {
-    /// Epoch seconds.
+    /// Epoch milliseconds.
     pub ts: i64,
     /// Plugin id.
     pub plugin: String,

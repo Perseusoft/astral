@@ -109,6 +109,7 @@ fn serialize_event(ev: &BrokerEvent) -> String {
     match ev {
         BrokerEvent::Presence(p) => serde_json::to_string(p).unwrap(),
         BrokerEvent::State(s) => serde_json::to_string(s).unwrap(),
+        BrokerEvent::Queue(q) => serde_json::to_string(q).unwrap(),
     }
 }
 
@@ -124,7 +125,7 @@ async fn discover_pair_connect_act_and_never_leak_the_token() {
     assert!(!s.paired);
     assert_eq!(s.plugin_type, PluginType::Music);
     assert_eq!(s.default_scopes, vec!["player:read", "player:control", "library:read"]);
-    assert!(s.gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb && g.subject.as_deref() == Some("shuffle")));
+    assert!(s.gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb && g.action.as_deref() == Some("shuffle")));
     // Not paired: nothing is callable.
     assert!(matches!(h.broker.action("mockplayer", "playback.state", Value::Null, "ui").await, Err(PluginError::NotPaired(_))));
 
@@ -153,6 +154,8 @@ async fn discover_pair_connect_act_and_never_leak_the_token() {
 
     let state = h.wait_state("mockplayer", |s| s["uadp_type"] == "uadp:playback_state").await;
     assert_eq!(state["playing"], false);
+    // The cover behind the token reaches the UI as a data: URL.
+    assert_eq!(state["item"]["thumbnail_url"], "data:image/svg+xml;base64,PHN2Zy8+");
 
     let after = h.broker.action("mockplayer", "playback.control", json!({ "action": "toggle" }), "ui").await.unwrap();
     assert_eq!(after["playing"], true);
@@ -172,6 +175,25 @@ async fn discover_pair_connect_act_and_never_leak_the_token() {
     let q = h.broker.action("mockplayer", "queue.list", json!({ "limit": 500, "cursor": "c1" }), "ui").await.unwrap();
     let query = q["query"].as_str().unwrap();
     assert!(query.contains("limit=100") && query.contains("cursor=c1"), "{query}");
+    // A cover on the Internet is never followed: dropped.
+    assert!(q["items"][0]["thumbnail_url"].is_null());
+    // An endpoint path names its single action.
+    let by_path = h.broker.action("mockplayer", "/uadp/v1/queue", Value::Null, "ui").await.unwrap();
+    assert!(by_path["items"].is_array());
+
+    // SSE `queue` events are forwarded.
+    mock.send_event("queue", &json!({ "items": [], "cursor": null }));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match tokio::time::timeout_at(deadline, h.events.recv()).await.expect("no queue event") {
+            Ok(ev @ BrokerEvent::Queue(_)) => {
+                events.push(ev);
+                break;
+            }
+            Ok(ev) => events.push(ev),
+            Err(_) => {}
+        }
+    }
 
     // Undeclared actions and bad params are refused before sending.
     assert!(matches!(
@@ -252,7 +274,7 @@ async fn an_unknown_protocol_major_is_listed_but_cannot_pair() {
     h.broker.rescan().await;
     let s = h.broker.summary("future").unwrap();
     assert_eq!(s.status, PluginStatus::Discovered);
-    assert!(s.error.unwrap().contains("astral-plugin/2"));
+    assert!(s.message.unwrap().contains("astral-plugin/2"));
     assert!(h.broker.pair_begin("future", None).await.is_err());
     assert!(!mock.seen().iter().any(|r| r.path == "/uadp/v1/pair"));
     mock.stop();
@@ -267,7 +289,7 @@ async fn conformance_reports_a_minimal_plugin_without_downgrading_it() {
     let s = h.broker.summary("minimal").unwrap();
     assert_eq!(s.plugin_type, PluginType::Music);
     for missing in ["queue.list", "library.list", "seek", "volume"] {
-        assert!(s.gaps.iter().any(|g| g.subject.as_deref() == Some(missing)), "{missing}: {:?}", s.gaps);
+        assert!(s.gaps.iter().any(|g| g.action.as_deref() == Some(missing)), "{missing}: {:?}", s.gaps);
     }
     assert!(s.gaps.iter().all(|g| !g.downgrades()));
     mock.stop();
@@ -363,12 +385,15 @@ async fn actions_are_rate_limited_client_side() {
     let mock = Mock::start("busy").await;
     let mut h = harness();
     h.pair(&mock, &["player:read"]).await;
-    let mut limited = 0;
-    for _ in 0..30 {
-        if matches!(h.broker.action("busy", "playback.state", Value::Null, "ui").await, Err(PluginError::RateLimited(_))) {
-            limited += 1;
-        }
-    }
+    // 60 at once: 20 go now, the rest wait for the window once (≤ 1 s), 20
+    // more go, and the remainder is refused without reaching the plugin.
+    let calls = (0..60).map(|_| h.broker.action("busy", "playback.state", Value::Null, "ui"));
+    let results = futures_util::future::join_all(calls).await;
+    let limited = results.iter().filter(|r| matches!(r, Err(PluginError::RateLimited(_)))).count();
+    let ok = results.iter().filter(|r| r.is_ok()).count();
+    assert!(ok <= 41, "{ok}");
+    let sent = mock.seen().iter().filter(|r| r.path == "/uadp/v1/playback").count();
+    assert_eq!(sent, ok);
     assert!(limited >= 10, "{limited}");
     mock.stop();
 }

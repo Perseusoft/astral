@@ -76,7 +76,8 @@ impl Mock {
             state: Mutex::new(json!({ "uadp_type": "uadp:playback_state", "uadp_version": "1.0", "id": format!("{id}:playback"),
                 "ts": 1, "label": "Flowers — Miley Cyrus", "item_id": "trk_1", "position_s": 3.0, "playing": false,
                 "item": { "uadp_type": "uadp:media_item", "id": "trk_1", "type": "track", "title": "Flowers",
-                          "creator": { "name": "Miley Cyrus" }, "duration_s": 200 },
+                          "creator": { "name": "Miley Cyrus" }, "duration_s": 200,
+                          "thumbnail_url": format!("http://127.0.0.1:{port}/uadp/v1/cover/trk_1") },
                 "capabilities": { "seek": true, "volume": true, "shuffle": false, "repeat": false, "previous": true },
                 "volume": 0.5, "ext": {} })),
             seen: Mutex::new(Vec::new()),
@@ -95,6 +96,7 @@ impl Mock {
             .route("/uadp/v1/queue", get(list))
             .route("/uadp/v1/library/tracks", get(list))
             .route("/uadp/v1/events", get(events))
+            .route("/uadp/v1/cover/{cid}", get(cover))
             .with_state(Arc::clone(&mock));
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -289,12 +291,20 @@ async fn control(State(m): S, method: Method, uri: Uri, h: HeaderMap, Json(body)
     Json(new).into_response()
 }
 
+async fn cover(State(m): S, method: Method, uri: Uri, h: HeaderMap) -> Response {
+    if let Err(r) = m.guard(&method, &uri, &h, None, Some("player:read")) {
+        return r;
+    }
+    Response::builder().header("content-type", "image/svg+xml").body(Body::from("<svg/>")).unwrap()
+}
+
 async fn list(State(m): S, method: Method, uri: Uri, h: HeaderMap) -> Response {
     let scope = if uri.path().ends_with("/tracks") { "library:read" } else { "player:read" };
     if let Err(r) = m.guard(&method, &uri, &h, None, Some(scope)) {
         return r;
     }
-    Json(json!({ "items": [ { "uadp_type": "uadp:media_item", "id": "trk_1", "type": "track", "title": "Flowers" } ],
+    Json(json!({ "items": [ { "uadp_type": "uadp:media_item", "id": "trk_1", "type": "track", "title": "Flowers",
+                              "thumbnail_url": "https://tracker.example/pixel.png" } ],
                  "cursor": null, "query": uri.query() }))
     .into_response()
 }

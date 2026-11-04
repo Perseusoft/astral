@@ -37,7 +37,7 @@ use crate::sse::SseParser;
 use crate::store::{PairedRecord, PairedStore};
 use crate::types::{music::PlaybackState, Method, PluginType};
 use crate::vault::TokenVault;
-use crate::{now_secs, untrusted, valid_plugin_id, PluginError};
+use crate::{now_ms, now_secs, untrusted, valid_plugin_id, PluginError};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -50,6 +50,11 @@ use tokio::task::JoinHandle;
 
 /// Client-side action budget per plugin per second (§4.2).
 const RATE_PER_SEC: usize = 20;
+/// Cover fetches stop when this many requests were made in the last second,
+/// leaving the rest of [`RATE_PER_SEC`] to the user's actions.
+const COVER_RATE: usize = 12;
+/// Longest `retry_after_ms` an action waits out once before failing.
+const RETRY_429_MAX_MS: u64 = 1000;
 /// Longest pairing window honoured, whatever the plugin says.
 const PAIRING_MAX: Duration = Duration::from_secs(600);
 /// Largest SSE event accepted.
@@ -130,25 +135,30 @@ pub enum PluginStatus {
     Unreachable,
 }
 
-/// One action, as the UI and the agent see it.
+/// One callable action and the endpoint implementing it, as the UI and the
+/// agent see it (`PluginSummary.endpoints[]`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PluginActionInfo {
-    /// Action name.
-    pub name: String,
+pub struct PluginEndpointInfo {
+    /// Action name — what `plugin_action` takes.
+    pub action: String,
+    /// Path template (`:name` segments are filled from params).
+    pub path: String,
     /// `GET` / `POST`.
     pub method: &'static str,
-    /// Scopes it needs.
+    /// The scope the manifest declares for the endpoint (or the profile's).
+    pub scope: Option<String>,
+    /// Every scope Astral requires before calling it.
     pub scopes: Vec<String>,
     /// Whether every needed scope was granted.
     pub granted: bool,
     /// Whether the user must confirm it.
     pub confirm: bool,
+    /// Always `false`: deprecated endpoints are not listed.
+    pub deprecated: bool,
     /// For the generated form.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// For the generated form.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub body_params: Option<Map<String, Value>>,
 }
 
@@ -178,15 +188,21 @@ pub struct PluginSummary {
     pub offered_scopes: Vec<String>,
     /// Scopes ticked by default in the pairing dialog.
     pub default_scopes: Vec<String>,
-    /// Callable actions (deprecated and unresolvable ones omitted).
-    pub actions: Vec<PluginActionInfo>,
+    /// Names of the callable actions (declared, resolvable, not deprecated).
+    pub actions: Vec<String>,
+    /// The same actions with their endpoint, scopes and confirmation flag.
+    pub endpoints: Vec<PluginEndpointInfo>,
     /// Conformance gaps.
     pub gaps: Vec<Gap>,
-    /// Epoch seconds of the pairing.
+    /// Epoch **milliseconds** of the pairing.
     pub paired_at: Option<i64>,
-    /// Why it cannot be used right now, for the user.
+    /// A sentence for the user: why it cannot be used right now, or that it
+    /// was downgraded to `generic`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub message: Option<String>,
+    /// `ai_hints.rendering.accent` when it is a `#rrggbb` colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
     /// Whether `plugin_launch` has a verified executable.
     pub can_launch: bool,
     /// Per-plugin options.
@@ -229,6 +245,20 @@ pub struct StateEvent {
     pub state: Option<Value>,
 }
 
+/// `plugin:queue` payload: the body of the SSE `queue` event (SDK C6, same
+/// shape as `GET /uadp/v1/queue`), covers inlined.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueEvent {
+    /// Plugin id.
+    pub plugin_id: String,
+    /// Effective type.
+    #[serde(rename = "type")]
+    pub plugin_type: PluginType,
+    /// `{ items, cursor, total? }`.
+    pub queue: Value,
+}
+
 /// What the broker announces.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrokerEvent {
@@ -236,6 +266,8 @@ pub enum BrokerEvent {
     Presence(PresenceEvent),
     /// → `plugin:state`.
     State(StateEvent),
+    /// → `plugin:queue`.
+    Queue(QueueEvent),
 }
 
 #[derive(Debug)]
@@ -299,6 +331,7 @@ struct Inner {
     events: broadcast::Sender<BrokerEvent>,
     generation: AtomicU64,
     scan_lock: tokio::sync::Mutex<()>,
+    covers: crate::covers::CoverCache,
 }
 
 /// The plugin broker. Cheap to clone.
@@ -349,6 +382,7 @@ impl PluginBroker {
                 events,
                 generation: AtomicU64::new(0),
                 scan_lock: tokio::sync::Mutex::new(()),
+                covers: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -390,6 +424,17 @@ impl PluginBroker {
 
     fn emit_state(&self, id: &str, plugin_type: PluginType, state: Option<Value>) {
         let _ = self.inner.events.send(BrokerEvent::State(StateEvent { plugin_id: id.to_owned(), plugin_type, state }));
+    }
+
+    fn emit_queue(&self, id: &str, queue: Value, generation: u64) {
+        let t = {
+            let entries = lock(&self.inner.entries);
+            match entries.get(id) {
+                Some(e) if e.conn.as_ref().map(|c| c.generation) == Some(generation) => e.effective,
+                _ => return,
+            }
+        };
+        let _ = self.inner.events.send(BrokerEvent::Queue(QueueEvent { plugin_id: id.to_owned(), plugin_type: t, queue }));
     }
 
     /// Set a status, announcing it when it changed. With `generation`, only
@@ -434,7 +479,7 @@ impl PluginBroker {
 
     fn audit(&self, id: &str, action: &str, via: &str, result: Result<(), &PluginError>) {
         self.inner.audit.record(&AuditLine {
-            ts: now_secs(),
+            ts: now_ms(),
             plugin: id.to_owned(),
             tool: format!("plugin:{id}:{action}"),
             via: via.to_owned(),
@@ -879,31 +924,44 @@ impl PluginBroker {
         let m = e.and_then(|e| e.manifest.clone());
         let reg = e.and_then(|e| e.registry.as_ref());
         let held: Vec<String> = rec.as_ref().map(|r| r.scopes.clone()).unwrap_or_default();
-        let actions = m
+        let endpoints: Vec<PluginEndpointInfo> = m
             .as_ref()
             .map(|m| {
                 m.actions
                     .iter()
                     .filter_map(|a| m.resolve(a))
                     .filter(|r| !r.deprecated)
-                    .map(|r| PluginActionInfo {
+                    .map(|r| PluginEndpointInfo {
                         granted: rec.is_some() && subset(&r.scopes, &held),
-                        name: r.name,
+                        scope: r.scopes.last().cloned(),
+                        action: r.name,
+                        path: r.path,
                         method: r.method.as_str(),
                         scopes: r.scopes,
                         confirm: r.confirm,
+                        deprecated: false,
                         description: r.description,
                         body_params: r.body_params,
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let declared_type = m
-            .as_ref()
-            .map(|m| m.plugin.plugin_type.clone())
-            .or_else(|| reg.map(|r| r.plugin_type.clone()))
-            .or_else(|| rec.as_ref().map(|r| r.plugin_type.clone()))
-            .unwrap_or_default();
+        let actions = endpoints.iter().map(|e| e.action.clone()).collect();
+        let effective = e.map_or_else(|| PluginType::parse(&declared_type_of(m.as_deref(), reg, rec.as_ref())), |e| e.effective);
+        let message = e.and_then(|e| e.error.clone()).or_else(|| {
+            let downgraded = m.as_ref().is_some_and(|m| m.declared_type() != effective);
+            downgraded.then(|| {
+                let missing: Vec<&str> =
+                    e.map(|e| e.gaps.iter().filter(|g| g.required).filter_map(|g| g.action.as_deref()).collect()).unwrap_or_default();
+                format!("does not implement {}; shown as a generic plugin", missing.join(", "))
+            })
+        });
+        let accent = m.as_ref().and_then(|m| {
+            let a = m.ai_hints.extra.get("rendering")?.get("accent")?.as_str()?;
+            let ok = a.len() == 7 && a.starts_with('#') && a[1..].chars().all(|c| c.is_ascii_hexdigit());
+            ok.then(|| a.to_owned())
+        });
+        let declared_type = declared_type_of(m.as_deref(), reg, rec.as_ref());
         let name = m
             .as_ref()
             .map(|m| m.service_name.clone())
@@ -913,7 +971,7 @@ impl PluginBroker {
         Ok(PluginSummary {
             id: id.to_owned(),
             name,
-            plugin_type: e.map_or_else(|| PluginType::parse(&declared_type), |e| e.effective),
+            plugin_type: effective,
             declared_type,
             version: reg.map(|r| r.version.clone()).unwrap_or_default(),
             status: e.map_or(PluginStatus::Absent, |e| e.status),
@@ -922,9 +980,11 @@ impl PluginBroker {
             offered_scopes: m.as_ref().map(|m| m.auth.scopes.clone()).unwrap_or_default(),
             default_scopes: m.as_deref().map(Self::default_scopes).unwrap_or_default(),
             actions,
+            endpoints,
             gaps: e.map(|e| e.gaps.clone()).unwrap_or_default(),
-            paired_at: rec.as_ref().map(|r| r.paired_at),
-            error: e.and_then(|e| e.error.clone()),
+            paired_at: rec.as_ref().map(|r| r.paired_at.saturating_mul(1000)),
+            message,
+            accent,
             can_launch: rec.as_ref().is_some_and(|r| r.exe.is_some()),
             options: rec.map(|r| r.options).unwrap_or_default(),
         })
@@ -974,10 +1034,35 @@ impl PluginBroker {
     /// Anything refused before sending (not paired, not running,
     /// unauthorized, unknown action, scope missing, invalid params, rate
     /// limited) or the plugin's own error.
+    ///
+    /// `action` may also be an endpoint path (`/uadp/v1/export`) when exactly
+    /// one callable action lives there; it is translated to that action's
+    /// name, so scopes and confirmation still apply.
     pub async fn action(&self, id: &str, action: &str, params: Value, via: &str) -> Result<Value, PluginError> {
-        let result = self.action_inner(id, action, params).await;
-        self.audit(id, action, via, result.as_ref().map(|_| ()));
+        let name = self.canonical_action(id, action);
+        let result = self.action_inner(id, &name, params).await;
+        self.audit(id, &name, via, result.as_ref().map(|_| ()));
         result
+    }
+
+    fn canonical_action(&self, id: &str, action: &str) -> String {
+        if !action.starts_with('/') {
+            return action.to_owned();
+        }
+        let Ok((_, m)) = self.present(id) else { return action.to_owned() };
+        let mut names: Vec<String> = m
+            .actions
+            .iter()
+            .filter_map(|a| m.resolve(a))
+            .filter(|r| !r.deprecated && r.path == action)
+            .map(|r| r.name)
+            .collect();
+        names.dedup();
+        if names.len() == 1 {
+            names.remove(0)
+        } else {
+            action.to_owned()
+        }
     }
 
     async fn action_inner(&self, id: &str, action: &str, params: Value) -> Result<Value, PluginError> {
@@ -1014,7 +1099,7 @@ impl PluginBroker {
             check_control(&m, &params, last_state.as_ref())?;
         }
         let path = fill_path(&resolved.path, &mut params)?;
-        self.take_rate(id)?;
+        self.wait_rate(id).await?;
 
         let vault = Arc::clone(&self.inner.vault);
         let token = {
@@ -1024,20 +1109,25 @@ impl PluginBroker {
         .ok_or_else(|| PluginError::NotPaired(id.to_owned()))?;
 
         let client = self.client(id, port);
-        let result = match resolved.method {
-            Method::Get => {
-                let query = query_of(&params, &m)?;
-                client.request(Method::Get, &path, &query, None, &token).await
+        let query = if resolved.method == Method::Get { query_of(&params, &m)? } else { Vec::new() };
+        let body = (resolved.method == Method::Post).then_some(Value::Object(params));
+        let mut result = client.request(resolved.method, &path, &query, body.as_ref(), &token).await;
+        // A `429` means the plugin did nothing, so one retry is safe even for
+        // a mutation; only when the wait is short enough to be invisible.
+        if let Err(PluginError::Remote { status: 429, retry_after_ms: Some(ms), .. }) = &result {
+            if *ms <= RETRY_429_MAX_MS {
+                tokio::time::sleep(Duration::from_millis(*ms + 10)).await;
+                self.record_request(id);
+                result = client.request(resolved.method, &path, &query, body.as_ref(), &token).await;
             }
-            Method::Post => client.request(Method::Post, &path, &[], Some(&Value::Object(params)), &token).await,
-        };
-        drop(token);
+        }
         match result {
             Err(PluginError::Unauthorized(p)) => {
                 self.unauthorized(id);
                 Err(PluginError::Unauthorized(p))
             }
-            Ok(v) => {
+            Ok(mut v) => {
+                crate::covers::inline(&client, &token, &self.inner.covers, &|| self.take_rate_below(id, COVER_RATE).is_ok(), &mut v).await;
                 self.maybe_update_state(id, &m, &resolved, &v);
                 Ok(v)
             }
@@ -1061,14 +1151,45 @@ impl PluginBroker {
         }
     }
 
+    /// Count a request the plugin will count (stream open, state poll)
+    /// without refusing it.
+    fn record_request(&self, id: &str) {
+        if let Some(e) = lock(&self.inner.entries).get_mut(id) {
+            e.rate.push_back(Instant::now());
+            if e.rate.len() > RATE_PER_SEC * 4 {
+                e.rate.pop_front();
+            }
+        }
+    }
+
+    /// Take an action slot, waiting (once, at most a second) for the oldest
+    /// request to leave the window rather than failing a short burst.
+    async fn wait_rate(&self, id: &str) -> Result<(), PluginError> {
+        if self.take_rate(id).is_ok() {
+            return Ok(());
+        }
+        let wait = lock(&self.inner.entries)
+            .get(id)
+            .and_then(|e| e.rate.front().copied())
+            .map_or(Duration::ZERO, |t| Duration::from_secs(1).saturating_sub(t.elapsed()));
+        tokio::time::sleep(wait + Duration::from_millis(5)).await;
+        self.take_rate(id)
+    }
+
     fn take_rate(&self, id: &str) -> Result<(), PluginError> {
+        self.take_rate_below(id, RATE_PER_SEC)
+    }
+
+    /// Spend one request of the per-plugin budget if fewer than `limit` were
+    /// spent in the last second.
+    fn take_rate_below(&self, id: &str, limit: usize) -> Result<(), PluginError> {
         let mut entries = lock(&self.inner.entries);
         let e = entries.get_mut(id).ok_or_else(|| PluginError::NotRunning(id.to_owned()))?;
         let now = Instant::now();
         while e.rate.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(1)) {
             e.rate.pop_front();
         }
-        if e.rate.len() >= RATE_PER_SEC {
+        if e.rate.len() >= limit {
             return Err(PluginError::RateLimited(id.to_owned()));
         }
         e.rate.push_back(now);
@@ -1116,6 +1237,13 @@ impl PluginBroker {
         let store = self.inner.store.clone();
         blocking(move || store.save(&saved)).await?
     }
+}
+
+fn declared_type_of(m: Option<&PluginManifest>, reg: Option<&RegistryEntry>, rec: Option<&PairedRecord>) -> String {
+    m.map(|m| m.plugin.plugin_type.clone())
+        .or_else(|| reg.map(|r| r.plugin_type.clone()))
+        .or_else(|| rec.map(|r| r.plugin_type.clone()))
+        .unwrap_or_default()
 }
 
 /// Fill `:name` segments from `params` (removing them). Values must be ids:
@@ -1306,7 +1434,11 @@ async fn connection(weak: Weak<Inner>, id: String, port: u16, m: Arc<PluginManif
         let cfg = broker.inner.cfg.clone();
         let client = broker.client(&id, port);
 
-        let first = fetch_state(&client, &m, &token).await;
+        broker.record_request(&id);
+        let mut first = fetch_state(&client, &m, &token).await;
+        if let Ok(Some(state)) = &mut first {
+            crate::covers::inline(&client, &token, &broker.inner.covers, &|| broker.take_rate_below(&id, COVER_RATE).is_ok(), state).await;
+        }
         let end = match (&first, m.sse()) {
             (Err(PluginError::Unauthorized(_)), _) => StreamEnd::Unauthorized,
             (Err(_), None) => StreamEnd::Retry,
@@ -1386,6 +1518,7 @@ async fn stream(
     backoff: &mut Option<Duration>,
 ) -> StreamEnd {
     let path = if path.is_empty() { EVENTS_ENDPOINT } else { path };
+    broker.record_request(id);
     let mut resp = match client.events(path, token).await {
         Ok(r) => r,
         Err(PluginError::Unauthorized(_)) => return StreamEnd::Unauthorized,
@@ -1411,8 +1544,15 @@ async fn stream(
                 }
                 "bye" => return StreamEnd::Bye,
                 name if Some(name) == state_event && ev.data.len() <= RESPONSE_MAX => {
-                    if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(&ev.data) {
+                    if let Ok(mut v @ Value::Object(_)) = serde_json::from_str::<Value>(&ev.data) {
+                        crate::covers::inline(client, token, &broker.inner.covers, &|| broker.take_rate_below(id, COVER_RATE).is_ok(), &mut v).await;
                         broker.set_state(id, Some(v), Some(generation));
+                    }
+                }
+                "queue" if ev.data.len() <= RESPONSE_MAX => {
+                    if let Ok(mut v @ Value::Object(_)) = serde_json::from_str::<Value>(&ev.data) {
+                        crate::covers::inline(client, token, &broker.inner.covers, &|| broker.take_rate_below(id, COVER_RATE).is_ok(), &mut v).await;
+                        broker.emit_queue(id, v, generation);
                     }
                 }
                 _ => {}

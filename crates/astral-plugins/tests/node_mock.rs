@@ -27,6 +27,13 @@ fn mock_path() -> PathBuf {
     )
 }
 
+/// One UI action, paced: the mock counts every authenticated request toward
+/// 20/s (SDK C1), including cover fetches and the stream, as a real plugin may.
+async fn act(broker: &PluginBroker, action: &str, params: Value) -> Result<Value, PluginError> {
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    broker.action("nodemusic", action, params, "ui").await
+}
+
 async fn wait_for(broker: &PluginBroker, events: &mut tokio::sync::broadcast::Receiver<BrokerEvent>, id: &str, status: PluginStatus) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while broker.summary(id).map(|s| s.status).ok() != Some(status) {
@@ -104,46 +111,50 @@ async fn the_broker_drives_the_reference_node_mock() {
     let state = broker.state("nodemusic").unwrap().unwrap();
     assert_eq!(state["uadp_type"], "uadp:playback_state");
     let was_playing = state["playing"].as_bool().unwrap();
+    if !state["item"].is_null() {
+        let cover = state["item"]["thumbnail_url"].as_str().unwrap_or("");
+        assert!(cover.starts_with("data:image/"), "cover not inlined: {cover:.60}");
+    }
 
     // Control.
-    let after = broker.action("nodemusic", "playback.control", json!({ "action": "toggle" }), "ui").await.unwrap();
+    let after = act(&broker, "playback.control", json!({ "action": "toggle" })).await.unwrap();
     assert_eq!(after["playing"].as_bool(), Some(!was_playing));
-    broker.action("nodemusic", "playback.control", json!({ "action": "volume", "value": 0.3 }), "ui").await.unwrap();
-    broker.action("nodemusic", "playback.control", json!({ "action": "shuffle", "on": true }), "ui").await.unwrap();
-    broker.action("nodemusic", "playback.control", json!({ "action": "repeat", "mode": "off" }), "ui").await.unwrap();
-    broker.action("nodemusic", "playback.control", json!({ "action": "seek", "position_s": 1 }), "ui").await.unwrap();
+    act(&broker, "playback.control", json!({ "action": "volume", "value": 0.3 })).await.unwrap();
+    act(&broker, "playback.control", json!({ "action": "shuffle", "on": true })).await.unwrap();
+    act(&broker, "playback.control", json!({ "action": "repeat", "mode": "off" })).await.unwrap();
+    act(&broker, "playback.control", json!({ "action": "seek", "position_s": 1 })).await.unwrap();
 
     // Lists, paging, path parameters.
-    let page = broker.action("nodemusic", "library.list", json!({ "limit": 5 }), "ui").await.unwrap();
+    let page = act(&broker, "library.list", json!({ "limit": 5 })).await.unwrap();
     assert_eq!(page["items"].as_array().unwrap().len(), 5);
     let cursor = page["cursor"].as_str().expect("a 50-track library has a second page").to_owned();
-    let next = broker.action("nodemusic", "library.list", json!({ "limit": 5, "cursor": cursor }), "ui").await.unwrap();
+    let next = act(&broker, "library.list", json!({ "limit": 5, "cursor": cursor })).await.unwrap();
     assert_ne!(page["items"][0]["id"], next["items"][0]["id"]);
-    broker.action("nodemusic", "queue.list", Value::Null, "ui").await.unwrap();
-    let lists = broker.action("nodemusic", "playlist.list", Value::Null, "ui").await.unwrap();
+    act(&broker, "queue.list", Value::Null).await.unwrap();
+    let lists = act(&broker, "playlist.list", Value::Null).await.unwrap();
     let pl = lists["items"][0]["id"].as_str().unwrap().to_owned();
-    let one = broker.action("nodemusic", "playlist.get", json!({ "id": pl }), "ui").await.unwrap();
+    let one = act(&broker, "playlist.get", json!({ "id": pl })).await.unwrap();
     assert!(one["items"].is_array());
-    let found = broker.action("nodemusic", "search.catalog", json!({ "q": "a" }), "ui").await;
+    let found = act(&broker, "search.catalog", json!({ "q": "a" })).await;
     assert!(matches!(found, Err(PluginError::Remote { status: 422, .. })), "C10: q shorter than min_length: {found:?}");
 
     // Scope enforcement on our side: queue:write and library:write were not approved.
     for (action, params) in [("queue.add", json!({ "item_id": "x" })), ("playlist.add", json!({ "id": pl, "item_id": "x" }))] {
-        let r = broker.action("nodemusic", action, params, "ui").await;
+        let r = act(&broker, action, params).await;
         assert!(matches!(r, Err(PluginError::ScopeMissing { .. })), "{action}: {r:?}");
     }
     let s = broker.summary("nodemusic").unwrap();
-    let info = s.actions.iter().find(|a| a.name == "playlist.add").unwrap();
+    let info = s.endpoints.iter().find(|a| a.action == "playlist.add").unwrap();
     assert!(info.confirm && !info.granted);
 
     // Revoke on both sides, then pair again with a read-only scope.
     broker.revoke("nodemusic").await.unwrap();
     assert!(vault.get("nodemusic").unwrap().is_none());
-    assert!(matches!(broker.action("nodemusic", "playback.state", Value::Null, "ui").await, Err(PluginError::NotPaired(_))));
+    assert!(matches!(act(&broker, "playback.state", Value::Null).await, Err(PluginError::NotPaired(_))));
     let started = broker.pair_begin("nodemusic", Some(vec!["player:read".into()])).await.unwrap();
     broker.pair_complete("nodemusic", &started.pairing_id, "123456", vec!["player:read".into()]).await.unwrap();
     wait_for(&broker, &mut events, "nodemusic", PluginStatus::Connected).await;
-    let r = broker.action("nodemusic", "playback.control", json!({ "action": "pause" }), "ui").await;
+    let r = act(&broker, "playback.control", json!({ "action": "pause" })).await;
     assert!(matches!(r, Err(PluginError::ScopeMissing { .. })), "{r:?}");
 
     // Kill the app outright: no `bye`, the registry file stays behind, the

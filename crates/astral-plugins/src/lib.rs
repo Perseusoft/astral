@@ -17,6 +17,7 @@
 //! | [`store`] | Non-secret pairing records (scopes, `exe`, options) |
 //! | [`broker`] | [`PluginBroker`]: the per-plugin state machine, pairing, actions, auto-reconnect |
 //! | [`untrusted`] | Wrapping plugin data before it can reach an LLM |
+//! | [`covers`] | `thumbnail_url` → `data:` URL, so the webview never needs a token |
 //! | [`audit`] | Append-only log of plugin actions |
 //!
 //! ## Security invariants
@@ -42,6 +43,7 @@ pub mod audit;
 pub mod broker;
 pub mod client;
 pub mod conformance;
+pub mod covers;
 pub mod error;
 pub mod manifest;
 pub mod registry;
@@ -52,7 +54,7 @@ pub mod untrusted;
 pub mod vault;
 
 pub use broker::{
-    BrokerConfig, BrokerEvent, PairingStarted, PluginActionInfo, PluginBroker, PluginStatus,
+    BrokerConfig, BrokerEvent, PairingStarted, PluginBroker, PluginEndpointInfo, PluginStatus, QueueEvent,
     PluginSummary,
 };
 pub use conformance::{Gap, GapKind};
@@ -82,6 +84,13 @@ pub fn valid_plugin_id(id: &str) -> bool {
     id.len() <= 64
         && (first.is_ascii_lowercase() || first.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Milliseconds since the Unix epoch.
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Seconds since the Unix epoch.

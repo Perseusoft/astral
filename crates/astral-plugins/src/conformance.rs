@@ -34,7 +34,9 @@ pub enum GapKind {
     CategoryMismatch,
 }
 
-/// One gap.
+/// One gap. On the wire: `{ kind, action?, required, message }` — `action`
+/// is the action, verb or event concerned; `required` is true when the gap
+/// downgrades the plugin to `generic`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gap {
@@ -42,14 +44,17 @@ pub struct Gap {
     pub kind: GapKind,
     /// The action, verb or event concerned.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subject: Option<String>,
+    pub action: Option<String>,
+    /// Whether it downgrades the plugin (same as [`Gap::downgrades`]).
+    pub required: bool,
     /// English sentence for logs and the developer view.
     pub message: String,
 }
 
 impl Gap {
-    fn new(kind: GapKind, subject: Option<&str>, message: String) -> Self {
-        Self { kind, subject: subject.map(str::to_owned), message }
+    fn new(kind: GapKind, action: Option<&str>, message: String) -> Self {
+        let required = matches!(kind, GapKind::MissingRequired | GapKind::MissingRequiredVerb);
+        Self { kind, action: action.map(str::to_owned), required, message }
     }
 
     /// Whether this gap downgrades the plugin to `generic`.
@@ -169,14 +174,14 @@ mod tests {
         let gaps = conformance(&m);
         assert!(gaps.iter().all(|g| !g.downgrades()), "{gaps:?}");
         assert_eq!(effective_type(&m, &gaps), PluginType::Music);
-        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptional && g.subject.as_deref() == Some("queue.add")));
+        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptional && g.action.as_deref() == Some("queue.add")));
         assert!(!gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb), "{gaps:?}");
 
         let mut v = sdk_music_manifest();
         v["endpoints"][1]["body_params"]["action"] = "play|pause|toggle|next|previous|seek".into();
         let gaps = conformance(&manifest(&v));
-        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb && g.subject.as_deref() == Some("shuffle")));
-        assert!(!gaps.iter().any(|g| g.subject.as_deref() == Some("seek")));
+        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb && g.action.as_deref() == Some("shuffle")));
+        assert!(!gaps.iter().any(|g| g.action.as_deref() == Some("seek")));
     }
 
     #[test]
@@ -185,7 +190,7 @@ mod tests {
         v["actions"] = serde_json::json!(["playback.state", "queue.list"]);
         let m = manifest(&v);
         let gaps = conformance(&m);
-        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingRequired && g.subject.as_deref() == Some("playback.control")));
+        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingRequired && g.action.as_deref() == Some("playback.control")));
         assert_eq!(effective_type(&m, &gaps), PluginType::Generic);
     }
 
@@ -196,7 +201,7 @@ mod tests {
         v.as_object_mut().unwrap().remove("realtime");
         let m = manifest(&v);
         let gaps = conformance(&m);
-        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingRequiredVerb && g.subject.as_deref() == Some("next")));
+        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingRequiredVerb && g.action.as_deref() == Some("next")));
         assert!(gaps.iter().any(|g| g.kind == GapKind::NoStream));
         assert_eq!(effective_type(&m, &gaps), PluginType::Generic);
     }
@@ -206,6 +211,7 @@ mod tests {
         let g = Gap::new(GapKind::MissingOptionalVerb, Some("seek"), "does not declare seek".into());
         let v = serde_json::to_value(&g).unwrap();
         assert_eq!(v["kind"], "missing_optional_verb");
-        assert_eq!(v["subject"], "seek");
+        assert_eq!(v["action"], "seek");
+        assert_eq!(v["required"], false);
     }
 }
