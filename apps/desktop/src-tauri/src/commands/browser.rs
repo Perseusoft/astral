@@ -750,11 +750,45 @@ pub async fn browser_tab_toggle_devtools(app: AppHandle, tab_id: String) -> Resu
         if webview.is_devtools_open() {
             webview.close_devtools();
         } else {
+            inspector_opens_detached();
             webview.open_devtools();
         }
     }
     Ok(())
 }
+
+/// The user-defaults key WebKit reads, when an inspector opens, to decide
+/// whether it docks into the inspected view's window
+/// (`WebInspectorUIProxy::shouldOpenAttached`, page-group preferences). WebKit
+/// writes it itself when the user docks or undocks the inspector.
+#[cfg(target_os = "macos")]
+const INSPECTOR_STARTS_ATTACHED: &str = "__WebInspectorPageGroupLevel1__.WebKit2InspectorStartsAttached";
+
+/// Open every panel's Web Inspector in its own window (#28).
+///
+/// A *docked* inspector does not fit a child webview. Measured on macOS 27
+/// with the real `browser_tab_open` → `browser_tab_toggle_devtools` path
+/// (`examples/devtools_reload_probe.rs`): WebKit inserts the inspector into
+/// the panel's superview — the main window's content view — across the
+/// whole window width, shrinks the panel to a full-width strip above it,
+/// and puts that frame back whenever Astral moves or resizes the panel; hiding
+/// the panel (moved off-screen) stretched it to 100 200 pt. Astral positions
+/// panels itself, so the two layouts fight on every bounds change. A detached
+/// inspector leaves the panel's frame alone and was measured to stay open
+/// across `browser_tab_navigate` (same URL), `browser_tab_hard_reload`,
+/// `set_bounds` and hide/show. Setting the key right before `show` was
+/// measured to take effect; calling `detach` right after `show` was not
+/// (the attach happens later).
+#[cfg(target_os = "macos")]
+fn inspector_opens_detached() {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    // `NSUserDefaults` is thread-safe; this writes one boolean in Astral's own
+    // defaults domain.
+    NSUserDefaults::standardUserDefaults().setBool_forKey(false, &NSString::from_str(INSPECTOR_STARTS_ATTACHED));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn inspector_opens_detached() {}
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
