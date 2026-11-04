@@ -21,6 +21,9 @@ export default defineConfig({
       // node_modules. The run then reports failed FILES while every real test
       // passes, which reads like a regression and is not one.
       '.claude/worktrees/**',
+      // Plugin mock + conformance tests use Node's own runner (`node --test`),
+      // run by their own CI step.
+      'tools/mock-plugins/**',
     ],
   },
 });
