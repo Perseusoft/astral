@@ -15,7 +15,11 @@ const { render } = await import('solid-js/web');
  * is one row; filters; the detail tabs; cURL and "Ask AI"; the console's
  * grouped counts, stack and per-error "Ask AI"; tab error badges and keyboard
  * tab navigation; "preserve on reload" off; 1000 requests render a window,
- * not 1000 rows.
+ * not 1000 rows. And the UX pass: Problems first (Error Inbox cards, from
+ * Rust's inbox or the drawer's own capture) that jump to their row; the
+ * network summary bar, status pills, inline actions and duration tones;
+ * folded empty navigations and empty states; richer console rows; the AI
+ * strip (share switch, ask / copy a summary of the whole tab).
  *
  * Runs only under `apps/desktop/vitest.solid.config.ts`.
  */
@@ -33,11 +37,12 @@ vi.mock('@tauri-apps/api/event', () => ({
 const { BrowserPanelBody } = await import('../browser/BrowserPanelBody');
 const { isDevtoolsShortcut } = await import('./DevtoolsDrawer');
 const activity = await import('../../store/devtools-activity');
+const errorsStore = await import('../../store/devtools-errors');
 const dev = await import('../../store/devmcp');
 const { setLanguage } = await import('../../store/language');
 const { t } = await import('../../i18n');
 const fx = await import('../../lib/devtools.fixtures');
-import type { DevMcpStatus, NetRequest } from '../../lib/commands';
+import type { ConsoleEntry, DevMcpStatus, ErrorGroup, NetRequest } from '../../lib/commands';
 
 const TAB = fx.DT_TAB;
 const RECT = { x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 };
@@ -57,6 +62,8 @@ const status = (enabled = true): DevMcpStatus => ({
 });
 
 let requests: NetRequest[];
+let entries: ConsoleEntry[];
+let inboxGroups: ErrorGroup[] | null;
 let dispose: (() => void) | undefined;
 let stopBridge: (() => void) | undefined;
 let host: HTMLDivElement;
@@ -81,17 +88,26 @@ async function openDrawer(): Promise<void> {
   await settle();
 }
 
+async function openTab(key: 'issues' | 'network' | 'console'): Promise<void> {
+  q<HTMLButtonElement>(`[data-devtools-tab="${key}"]`)!.click();
+  await settle();
+}
+
 beforeEach(() => {
   setLanguage('es');
   handlers.clear();
   requests = fx.ALL_REQUESTS;
+  entries = fx.ALL_ENTRIES;
+  inboxGroups = null;
   invoke.mockReset();
   invoke.mockImplementation((cmd: string) => {
     switch (cmd) {
       case 'devtools_network_list':
         return Promise.resolve({ requests, lastSeq: 41 });
       case 'devtools_console_list':
-        return Promise.resolve({ entries: fx.ALL_ENTRIES, lastSeq: 26 });
+        return Promise.resolve({ entries, lastSeq: 26 });
+      case 'devtools_errors_list':
+        return Promise.resolve(inboxGroups ? { tabId: TAB, groups: inboxGroups, nextSeq: 31 } : null);
       case 'devtools_navigations_list':
         return Promise.resolve(fx.ALL_NAVS);
       default:
@@ -104,6 +120,7 @@ beforeEach(() => {
   dev.resetDevMcpForTests();
   dev.applyDevMcpStatus(status(true));
   activity.resetDevtoolsActivityForTests();
+  errorsStore.resetDevtoolsErrorsForTests();
   Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
     return { ...RECT, toJSON: () => RECT } as unknown as DOMRect;
   };
@@ -186,6 +203,7 @@ describe('network', () => {
   it('shows history across reloads with a separator per navigation', async () => {
     mount();
     await openDrawer();
+    await openTab('network');
     const seps = qa('[data-devtools-nav]');
     expect(seps.map((s) => s.dataset.navKind)).toEqual(['load', 'reload', 'spa']);
     expect(seps[1].textContent).toMatch(/^Página recargada · \d\d:\d\d:\d\d · \/orders\/42$/);
@@ -201,6 +219,7 @@ describe('network', () => {
     stopBridge = activity.installDevtoolsActivityBridge();
     mount();
     await openDrawer();
+    await openTab('network');
     emit({ tabId: TAB, requests: [fx.ORDER_2_PENDING] });
     await settle();
     expect(q('[data-devtools-req="r-order-2"]')!.dataset.pending).toBe('true');
@@ -215,6 +234,7 @@ describe('network', () => {
   it('filters by errors, slowness, type and text', async () => {
     mount();
     await openDrawer();
+    await openTab('network');
     q<HTMLButtonElement>('[data-devtools-net-errors]')!.click();
     expect(reqIds()).toEqual(['r-pay-1', 'r-cors-2', 'r-receipt-3']);
     q<HTMLButtonElement>('[data-devtools-net-errors]')!.click();
@@ -229,13 +249,24 @@ describe('network', () => {
     input.dispatchEvent(new InputEvent('input', { bubbles: true }));
     expect(reqIds()).toEqual(['r-receipt-3']);
     expect(q('[data-devtools-net-count]')!.textContent).toBe('1 de 11 peticiones');
-    // Separators stay so the user still sees where reloads happened.
-    expect(qa('[data-devtools-nav]')).toHaveLength(3);
+    // The two navigations with nothing under the filter fold into one line;
+    // the one that has a match keeps its separator.
+    expect(qa('[data-devtools-nav]').map((x) => x.dataset.navKind)).toEqual(['spa']);
+    const gap = q('[data-devtools-nav-gap]')!;
+    expect(gap.dataset.devtoolsNavGap).toBe('2');
+    expect(gap.textContent).toMatch(/^2 navegaciones sin peticiones · última \d\d:\d\d:\d\d$/);
+    // Nothing matches: an empty state with a way out, no bare separators.
+    input.value = 'nothing-matches-this';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    expect(qa('[data-devtools-nav], [data-devtools-nav-gap]')).toHaveLength(0);
+    q<HTMLButtonElement>('[data-devtools-net-empty-filter] [data-devtools-empty-action]')!.click();
+    expect(reqIds()).toHaveLength(11);
   });
 
   it('with "preserve on reload" off, shows only the latest navigation', async () => {
     mount();
     await openDrawer();
+    await openTab('network');
     const box = q<HTMLInputElement>('[data-devtools-preserve]')!;
     expect(box.checked).toBe(true);
     box.click();
@@ -248,6 +279,7 @@ describe('network', () => {
   it('opens a detail pane with headers, response, timing and initiator', async () => {
     mount();
     await openDrawer();
+    await openTab('network');
     q('[data-devtools-req="r-pay-1"]')!.click();
     const detail = q('[data-devtools-detail="r-pay-1"]')!;
     expect(detail).not.toBeNull();
@@ -300,6 +332,7 @@ describe('network', () => {
   it('moves the selection with the arrow keys and closes it with Escape', async () => {
     mount();
     await openDrawer();
+    await openTab('network');
     const list = q('[data-devtools-net-list]')!;
     list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     expect(q('[data-devtools-detail]')!.dataset.devtoolsDetail).toBe('r-doc-1');
@@ -314,10 +347,12 @@ describe('network', () => {
     requests = fx.manyRequests(1000);
     mount();
     await openDrawer();
+    await openTab('network');
     const list = q('[data-devtools-net-list]')!;
-    expect(list.dataset.rowCount).toBe(String(1000 + 3));
+    // 1000 rows, the first navigation's separator, and the two empty ones folded into one line.
+    expect(list.dataset.rowCount).toBe(String(1000 + 2));
     expect(qa('[data-devtools-req]').length).toBeLessThan(80);
-    expect(q('[data-devtools-net-count]')!.textContent).toBe('1000 de 1000 peticiones');
+    expect(q('[data-devtools-net-count]')!.textContent).toBe('1000 peticiones');
   });
 });
 
@@ -325,6 +360,7 @@ describe('console', () => {
   async function openConsole() {
     mount();
     await openDrawer();
+    await openTab('network');
     const tab = q<HTMLButtonElement>('[data-devtools-tab="network"]')!;
     tab.focus();
     tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -369,5 +405,223 @@ describe('console', () => {
     await settle();
     expect(calls('devtools_activity_clear')).toEqual([['devtools_activity_clear', { tabId: TAB, what: 'console' }]]);
     expect(q('[data-devtools-console-empty]')).not.toBeNull();
+  });
+});
+
+const submitted = () => {
+  const asked: string[] = [];
+  const on = (e: Event) => asked.push((e as CustomEvent<{ text: string }>).detail.text);
+  window.addEventListener('astral:submit-query', on);
+  return { asked, stop: () => window.removeEventListener('astral:submit-query', on) };
+};
+
+describe('problems', () => {
+  it('opens on Problems, built from the drawer capture when the inbox is off', async () => {
+    dev.applyDevMcpStatus(status(false));
+    mount();
+    await openDrawer();
+    expect(q('[data-devtools-tab="issues"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-devtools-tab-badge="issues"]')!.textContent).toBe('5');
+    expect(q('[data-devtools-issues]')!.dataset.devtoolsIssues).toBe('local');
+    expect(q('[data-devtools-issues-local]')).not.toBeNull();
+    expect(q('[data-devtools-issues-count]')!.textContent).toBe('5 problemas');
+    expect(qa('[data-error-group]')).toHaveLength(5);
+    // The newest card starts open.
+    expect(qa('[data-error-details]')).toHaveLength(1);
+
+    const pay = q('[data-error-group="local:req:r-pay-1"]')!;
+    expect(pay.querySelector('[data-error-title]')!.textContent).toBe('POST /api/orders/42/pay → 500');
+    expect(pay.querySelector('[data-error-subtitle]')!.textContent).toBe('Internal Server Error');
+    expect(pay.querySelector('[data-error-action]')!.textContent).toContain('tras click en «Pagar»');
+    expect(pay.querySelector('[data-error-facts-duration]')!.textContent).toBe('812 ms');
+
+    pay.querySelector<HTMLButtonElement>('[data-error-toggle]')!.click();
+    expect(pay.querySelector('[data-error-reveal]')!.textContent).toBe('Ver en Red');
+    pay.querySelector<HTMLButtonElement>('[data-error-reveal]')!.click();
+    await settle();
+    expect(q('[data-devtools-tab="network"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-devtools-detail]')!.dataset.devtoolsDetail).toBe('r-pay-1');
+  });
+
+  it('jumps from a console card to its row, flashed', async () => {
+    dev.applyDevMcpStatus(status(false));
+    mount();
+    await openDrawer();
+    const card = q('[data-error-group="local:con:26"]')!;
+    card.querySelector<HTMLButtonElement>('[data-error-toggle]')!.click();
+    card.querySelector<HTMLButtonElement>('[data-error-reveal]')!.click();
+    await settle();
+    expect(q('[data-devtools-tab="console"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-devtools-entry="26"]')!.dataset.flash).toBe('true');
+  });
+
+  it("uses Rust's Error Inbox while Developer mode is on, and marks it seen", async () => {
+    inboxGroups = fx.INBOX_GROUPS;
+    dev.applyDevMcpStatus({ ...status(true), sharedTabs: [TAB] });
+    mount();
+    await openDrawer();
+    expect(q('[data-devtools-issues]')!.dataset.devtoolsIssues).toBe('inbox');
+    expect(q('[data-devtools-tab-badge="issues"]')!.textContent).toBe('2');
+    expect(calls('devtools_errors_mark_seen').length).toBeGreaterThan(0);
+    // Newest first, and open: the source-mapped location with its code.
+    const first = qa('[data-error-group]')[0];
+    expect(first.dataset.errorGroup).toBe(fx.INBOX_TYPE_ERROR.id);
+    expect(first.querySelector('[data-error-facts-source]')!.textContent).toBe('OrderPage.tsx:57');
+    expect(first.querySelector<HTMLElement>('[data-snippet-line="57"]')!.dataset.hit).toBe('true');
+    expect(first.querySelector('[data-error-reveal]')!.textContent).toBe('Ver en Consola');
+
+    const s = submitted();
+    first.querySelector<HTMLButtonElement>('[data-error-ask]')!.click();
+    q<HTMLButtonElement>('[data-devtools-issues-ask]')!.click();
+    s.stop();
+    expect(s.asked[0]).toContain("TypeError: Cannot read properties of null (reading 'id')");
+    expect(s.asked[0]).toContain('`error_detail({"tabId":"browser-1","id":"9c41d07e2ab35f18"})`');
+    expect(s.asked[1]).toContain('`error_detail({"tabId":"browser-1","id":"3fa2c19b0d4e5f60"})`');
+    expect(s.asked[1]).not.toMatch(/authorization|cookie/i);
+
+    q<HTMLButtonElement>('[data-devtools-issues-copy]')!.click();
+    await settle();
+    expect(writeText.mock.calls[0][0]).toContain('POST /api/orders/42/pay');
+    q<HTMLButtonElement>('[data-devtools-issues-clear]')!.click();
+    await settle();
+    expect(calls('devtools_errors_clear')).toEqual([['devtools_errors_clear', { tabId: TAB }]]);
+  });
+
+  it('says so, positively, when nothing is wrong', async () => {
+    requests = [fx.DOC_1, fx.JS_1];
+    entries = [fx.LOG_BOOT];
+    mount();
+    await openDrawer();
+    // No problems: Network is the default.
+    expect(q('[data-devtools-tab="network"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-devtools-tab-badge="issues"]')).toBeNull();
+    await openTab('issues');
+    const empty = q('[data-devtools-issues-empty]')!;
+    expect(empty.textContent).toContain('Sin problemas en esta pestaña');
+    expect(empty.querySelector('[data-devtools-empty-footnote]')!.textContent).toBe('Registrado: 2 peticiones · 1 mensaje de consola, sin ningún fallo.');
+    expect(q('[data-error-filter]')).toBeNull();
+  });
+});
+
+describe('readable network rows', () => {
+  it('summarises the log and shows status text, action and slowness on each row', async () => {
+    mount();
+    await openDrawer();
+    await openTab('network');
+    const bar = q('[data-devtools-net-summary]')!;
+    expect(q('[data-devtools-net-count]')!.textContent).toBe('11 peticiones');
+    expect(bar.querySelector('[data-devtools-net-sum-errors]')!.textContent).toBe('3 errores');
+    expect(bar.querySelector('[data-devtools-net-sum-slow]')!.textContent).toBe('1 lenta');
+    expect(bar.querySelector('[data-devtools-net-sum-bytes]')!.textContent).toMatch(/kB$/);
+    expect(bar.querySelector('[data-devtools-net-sum-span]')).not.toBeNull();
+
+    expect(q('[data-devtools-req="r-pay-1"] [data-devtools-req-status]')!.textContent).toBe('500 Internal Server Error');
+    expect(q('[data-devtools-req="r-receipt-3"] [data-devtools-req-status]')!.textContent).toBe('404 Not Found');
+    expect(q('[data-devtools-req="r-doc-1"] [data-devtools-req-status]')!.textContent).toBe('200 OK');
+    expect(q('[data-devtools-req="r-pay-1"] [data-devtools-req-action]')!.textContent).toBe('← Pagar');
+    expect(q('[data-devtools-req="r-order-2"]')!.dataset.durationTone).toBe('very-slow');
+    expect(q('[data-devtools-req="r-order-1"]')!.dataset.durationTone).toBe('normal');
+
+    // The summary's counts are shortcuts to their filters.
+    bar.querySelector<HTMLButtonElement>('[data-devtools-net-sum-errors]')!.click();
+    expect(reqIds()).toEqual(['r-pay-1', 'r-cors-2', 'r-receipt-3']);
+    expect(q('[data-devtools-net-errors]')!.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('tells the user what to do when nothing was recorded', async () => {
+    requests = [];
+    mount();
+    await openDrawer();
+    await openTab('network');
+    const empty = q('[data-devtools-net-empty]')!;
+    expect(empty.textContent).toContain('Interactúa con la página o recárgala');
+    expect(empty.querySelector('[data-devtools-empty-footnote]')!.textContent).toMatch(/^3 navegaciones sin peticiones · última \d\d:\d\d:\d\d$/);
+    expect(qa('[data-devtools-nav]')).toHaveLength(0);
+  });
+});
+
+describe('readable console rows', () => {
+  it('shows the action before an error, and Ask AI on warnings and errors only', async () => {
+    mount();
+    await openDrawer();
+    await openTab('console');
+    expect(q('[data-devtools-entry="11"] [data-devtools-entry-action]')!.textContent).toContain('tras click en «Pagar»');
+    expect(q('[data-devtools-entry="10"] [data-devtools-ask-entry]')).not.toBeNull();
+    expect(q('[data-devtools-entry="8"] [data-devtools-ask-entry]')).toBeNull();
+    expect(q('[data-devtools-entry="8"] [data-devtools-entry-action]')).toBeNull();
+  });
+
+  it('replaces bare separators with an empty state', async () => {
+    entries = [];
+    mount();
+    await openDrawer();
+    await openTab('console');
+    const empty = q('[data-devtools-console-empty]')!;
+    expect(empty.textContent).toContain('Todavía no hay mensajes de consola');
+    expect(empty.querySelector('[data-devtools-empty-footnote]')!.textContent).toMatch(/^3 navegaciones sin mensajes · última /);
+    expect(qa('[data-devtools-console-list] [data-devtools-nav]')).toHaveLength(0);
+  });
+});
+
+describe('AI strip', () => {
+  it('with Developer mode off, says agents cannot read the tab and opens the settings', async () => {
+    dev.applyDevMcpStatus(status(false));
+    mount();
+    await openDrawer();
+    const chip = q<HTMLButtonElement>('[data-devtools-ai-access]')!;
+    expect(chip.dataset.devtoolsAiAccess).toBe('devmode-off');
+    expect(chip.textContent).toBe('Agentes de IA: apagado');
+    const opened: unknown[] = [];
+    const on = (e: Event) => opened.push((e as CustomEvent).detail);
+    window.addEventListener('astral:open-settings', on);
+    chip.click();
+    window.removeEventListener('astral:open-settings', on);
+    expect(opened).toEqual([{ tab: 'developer' }]);
+  });
+
+  it('shares the tab with the same action as the header switch, and the summary follows', async () => {
+    mount();
+    await openDrawer();
+    const chip = () => q<HTMLButtonElement>('[data-devtools-ai-access]')!;
+    expect(chip().getAttribute('aria-pressed')).toBe('false');
+    expect(chip().textContent).toBe('La IA no puede leer esta pestaña');
+    expect(q('[data-devtools-ai-tab]')).toBeNull();
+
+    const s = submitted();
+    q<HTMLButtonElement>('[data-devtools-ai-ask]')!.click();
+    chip().click();
+    await settle();
+    expect(calls('devmcp_set_tab_shared')).toEqual([['devmcp_set_tab_shared', { tabId: TAB, shared: true }]]);
+    expect(chip().getAttribute('aria-pressed')).toBe('true');
+    expect(chip().textContent).toBe('La IA puede leer esta pestaña');
+    expect(q('[data-devtools-ai-tab]')!.textContent).toBe(`tabId: ${TAB}`);
+    // The same state the header's "Share with AI" switch reads.
+    expect(dev.isTabShared(TAB)).toBe(true);
+    q<HTMLButtonElement>('[data-devtools-ai-ask]')!.click();
+    s.stop();
+
+    expect(s.asked[0]).toMatch(/^Revisa la actividad de esta pestaña del navegador/);
+    expect(s.asked[0]).toContain('seq 9 · id r-pay-1');
+    expect(s.asked[0]).not.toContain('MCP');
+    expect(s.asked[1]).toContain('`errors({"tabId":"browser-1"})`');
+    expect(s.asked[1]).toContain('`network_requests({"tabId":"browser-1","status":"error"})`');
+    expect(s.asked[1]).not.toMatch(/authorization|cookie/i);
+
+    q<HTMLButtonElement>('[data-devtools-ai-copy]')!.click();
+    await settle();
+    expect(writeText.mock.calls.at(-1)![0]).toBe(s.asked[1]);
+    expect(q('[data-devtools-note]')!.textContent).toBe('Resumen copiado. Pégalo en tu IA.');
+
+    chip().click();
+    await settle();
+    expect(calls('devmcp_set_tab_shared').at(-1)).toEqual(['devmcp_set_tab_shared', { tabId: TAB, shared: false }]);
+  });
+
+  it('shows the tab as readable when the scope covers every browser tab', async () => {
+    dev.applyDevMcpStatus({ ...status(true), settings: { ...status(true).settings, scope: 'browser' } });
+    mount();
+    await openDrawer();
+    expect(q('[data-devtools-ai-access]')!.dataset.devtoolsAiAccess).toBe('widened');
+    expect(q('[data-devtools-ai-access]')!.getAttribute('aria-pressed')).toBe('true');
   });
 });

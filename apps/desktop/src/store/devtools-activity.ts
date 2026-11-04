@@ -46,8 +46,9 @@ import { devmcpEnabled, isTabReachable } from './devmcp';
 /** How many items the first list asks for, per kind. */
 export const INITIAL_LIMIT = 2_000;
 
-export const DRAWER_MIN_HEIGHT = 140;
-export const DRAWER_DEFAULT_HEIGHT = 280;
+/** Tabs, the AI strip, a toolbar and a few rows. */
+export const DRAWER_MIN_HEIGHT = 180;
+export const DRAWER_DEFAULT_HEIGHT = 340;
 const HEIGHT_KEY = 'astral.devtools.drawerHeight';
 const PRESERVE_KEY = 'astral.devtools.preserveLog';
 

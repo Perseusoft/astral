@@ -9,7 +9,7 @@
  * Then an SPA navigation to the receipt.
  */
 
-import type { ConsoleEntry, NavMark, NetRequest } from './commands';
+import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest } from './commands';
 
 export const DT_TAB = 'browser-1';
 export const DT_T0 = Date.UTC(2026, 10, 4, 9, 42, 0);
@@ -165,3 +165,57 @@ export function manyRequests(n: number, navId = 1, start = DT_T0): NetRequest[] 
     req({ seq: 1_000 + i, id: `r-many-${i}`, navId, url: `${ORIGIN}/api/items/${i}`, kind: i % 5 === 0 ? 'image' : 'fetch', startTs: start + i * 10, durationMs: 20 + (i % 40), status: i % 97 === 0 ? 500 : 200 }),
   );
 }
+
+/**
+ * What Rust's Error Inbox holds for the same story, with the ids the requests
+ * and entries above carry in `errorGroupId`: the 500 after «Pagar», and the
+ * TypeError it leads to, source-mapped with a snippet.
+ */
+export const INBOX_PAY: ErrorGroup = {
+  id: '3fa2c19b0d4e5f60',
+  seq: 30,
+  kind: 'http',
+  message: 'POST /api/orders/42/pay → 500 Internal Server Error',
+  count: 1,
+  firstTs: PAY_500.startTs + 812,
+  lastTs: PAY_500.startTs + 812,
+  pageUrl: `${ORIGIN}/orders/42`,
+  request: {
+    method: 'POST',
+    url: PAY_500.url,
+    status: 500,
+    durationMs: 812,
+    requestHeaders: PAY_500.requestHeaders,
+    responseHeaders: PAY_500.responseHeaders,
+    responseBodyPreview: PAY_500.responseBodyPreview,
+    serverTiming: PAY_500.serverTiming,
+  },
+  action: PAY_500.action,
+};
+
+export const INBOX_TYPE_ERROR: ErrorGroup = {
+  id: '9c41d07e2ab35f18',
+  seq: 31,
+  kind: 'exception',
+  message: TYPE_ERROR_1.text,
+  count: 2,
+  firstTs: TYPE_ERROR_1.ts,
+  lastTs: TYPE_ERROR_2.ts,
+  pageUrl: `${ORIGIN}/orders/42`,
+  source: {
+    url: `${ORIGIN}/assets/index-4f2a9c.js`,
+    line: 1,
+    col: 88_530,
+    resolved: {
+      file: 'src/pages/OrderPage.tsx',
+      line: 57,
+      col: 31,
+      snippetStart: 55,
+      snippet: ['  const res = await pay(order.id, card);', '  const receipt = await res.json().receipt;', '  showReceipt(receipt.id);', '}'],
+    },
+  },
+  stack: TYPE_ERROR_1.stack,
+  action: PAY_500.action,
+};
+
+export const INBOX_GROUPS: ErrorGroup[] = [INBOX_TYPE_ERROR, INBOX_PAY];

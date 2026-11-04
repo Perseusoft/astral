@@ -16,8 +16,8 @@
  */
 
 import { t } from '../i18n';
-import type { ConsoleEntry, ConsoleLevel, HeaderPair, NavMark, NetKind, NetRequest } from './commands';
-import { formatDuration, isSensitiveHeader, prettyBody, requestPath } from './error-inbox';
+import type { ConsoleEntry, ConsoleLevel, ErrorAction, ErrorGroup, ErrorKind, HeaderPair, NavMark, NetKind, NetRequest } from './commands';
+import { errorTitle, formatDuration, isSensitiveHeader, prettyBody, requestPath } from './error-inbox';
 import { formatNumber } from './format-locale';
 
 export { formatDuration, requestPath };
@@ -617,5 +617,454 @@ export function buildConsolePrompt(e: ConsoleEntry, opts: { nav?: NavMark | null
     out.push(`**Stack**\n${fence(lines.slice(0, STACK_LINES).join('\n') + more)}`);
   }
   if (opts.mcpTabId) out.push(consoleMcpHint(e, opts.mcpTabId));
+  return out.join('\n\n');
+}
+
+
+/* ── Readability helpers (drawer UX pass) ────────────────────────────────── */
+
+/** The standard reason phrase, for a status Rust sent without `statusText`. */
+const HTTP_REASONS: Record<number, string> = {
+  200: 'OK',
+  201: 'Created',
+  202: 'Accepted',
+  204: 'No Content',
+  301: 'Moved Permanently',
+  302: 'Found',
+  303: 'See Other',
+  304: 'Not Modified',
+  307: 'Temporary Redirect',
+  308: 'Permanent Redirect',
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  405: 'Method Not Allowed',
+  408: 'Request Timeout',
+  409: 'Conflict',
+  410: 'Gone',
+  413: 'Payload Too Large',
+  415: 'Unsupported Media Type',
+  422: 'Unprocessable Content',
+  429: 'Too Many Requests',
+  500: 'Internal Server Error',
+  501: 'Not Implemented',
+  502: 'Bad Gateway',
+  503: 'Service Unavailable',
+  504: 'Gateway Timeout',
+};
+
+/** `t(\`${key}_one\`)` for 1, `t(\`${key}_other\`)` otherwise, with `{n}`. */
+export function countLabel(key: string, n: number): string {
+  return t(`${key}_${n === 1 ? 'one' : 'other'}`, { n: formatNumber(n) });
+}
+
+export function httpReason(status: number): string {
+  return HTTP_REASONS[status] ?? '';
+}
+
+/**
+ * The status pill's text: `500 Internal Server Error`, `404 Not Found`,
+ * `(falló)`, `(pendiente)`. The server's own reason phrase wins.
+ */
+export function statusPillText(r: NetRequest): string {
+  if (r.failed || r.status == null) return statusLabel(r);
+  const reason = (r.statusText ?? '').trim() || httpReason(r.status);
+  return reason ? `${r.status} ${reason}` : String(r.status);
+}
+
+export type DurationTone = 'normal' | 'slow' | 'very-slow';
+
+/** Slow from the user's `slowApiMs`; very slow from twice that. */
+export function durationTone(ms: number | null | undefined, slowMs: number): DurationTone {
+  if (ms == null || !Number.isFinite(ms)) return 'normal';
+  if (ms >= slowMs * 2) return 'very-slow';
+  if (ms >= slowMs) return 'slow';
+  return 'normal';
+}
+
+export function durationColor(tone: DurationTone): string {
+  return tone === 'very-slow' ? 'var(--red)' : tone === 'slow' ? 'var(--amber)' : 'var(--text-secondary)';
+}
+
+export interface NetSummary {
+  count: number;
+  errors: number;
+  slow: number;
+  pending: number;
+  bytes: number;
+  /** First start to last end, ms; 0 with no requests. */
+  spanMs: number;
+}
+
+/** What the summary bar above the request table says about `requests`. */
+export function netSummary(requests: readonly NetRequest[], slowMs: number): NetSummary {
+  let errors = 0;
+  let slow = 0;
+  let pending = 0;
+  let bytes = 0;
+  let start = Number.POSITIVE_INFINITY;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const r of requests) {
+    if (isErrorRequest(r)) errors++;
+    else if (isSlowRequest(r, slowMs)) slow++;
+    if (r.pending) pending++;
+    if (r.sizeBytes != null && Number.isFinite(r.sizeBytes) && r.sizeBytes > 0) bytes += r.sizeBytes;
+    start = Math.min(start, r.startTs);
+    end = Math.max(end, requestEnd(r));
+  }
+  return { count: requests.length, errors, slow, pending, bytes, spanMs: requests.length ? Math.max(0, end - start) : 0 };
+}
+
+/* ── Navigation separators with nothing under them ───────────────────────── */
+
+export type SectionRun<T> = { kind: 'section'; section: Section<T> } | { kind: 'gap'; navs: NavMark[]; key: string };
+
+/**
+ * Sections, with every run of two or more consecutive *empty* ones folded
+ * into one `gap` ("3 recargas sin mensajes · última 20:06:27"). A lone empty
+ * section stays a section, so the current page keeps its own separator.
+ * Sections whose navigation Rust has not listed are never empty (they only
+ * exist because of an item).
+ */
+export function collapseEmptySections<T>(sections: readonly Section<T>[]): SectionRun<T>[] {
+  const out: SectionRun<T>[] = [];
+  let run: Section<T>[] = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      const navs = run.map((s) => s.nav).filter((n): n is NavMark => !!n);
+      out.push({ kind: 'gap', navs, key: `gap:${run[0].navId}-${run[run.length - 1].navId}` });
+    } else {
+      for (const s of run) out.push({ kind: 'section', section: s });
+    }
+    run = [];
+  };
+  for (const s of sections) {
+    if (s.items.length === 0 && s.nav) {
+      run.push(s);
+      continue;
+    }
+    flush();
+    out.push({ kind: 'section', section: s });
+  }
+  flush();
+  return out;
+}
+
+/**
+ * "3 recargas sin peticiones · última 20:06:27". Reloads when every one of
+ * them was a reload, navigations otherwise. `what` names what is missing.
+ * A single navigation reads as its own separator ("Página cargada · … · sin
+ * peticiones").
+ */
+export function gapLabel(navs: readonly NavMark[], what: 'network' | 'console'): string {
+  const n = navs.length;
+  if (n === 1) return emptySectionLabel(navs[0], what);
+  const allReloads = n > 0 && navs.every((x) => x.kind === 'reload');
+  const last = navs[navs.length - 1];
+  const head = t(`devtools.gap.${allReloads ? 'reloads' : 'navs'}_${what}`, { n: String(n) });
+  return last ? `${head} · ${t('devtools.gap.last', { time: formatClock(last.ts) })}` : head;
+}
+
+/** A separator for one section with nothing under it: its label, then "sin peticiones". */
+export function emptySectionLabel(nav: NavMark, what: 'network' | 'console'): string {
+  return `${navLabel(nav)} · ${t(`devtools.gap.none_${what}`)}`;
+}
+
+/* ── What preceded a console entry ───────────────────────────────────────── */
+
+/** How far back a user action may be to count as what led to an entry (Rust's rule for errors). */
+export const ACTION_WINDOW_MS = 5_000;
+
+/**
+ * The user action that came right before a console entry: the action of its
+ * Error Inbox group when it has one, otherwise the newest request action on
+ * the same navigation no more than {@link ACTION_WINDOW_MS} before it.
+ */
+export function precedingAction(
+  e: ConsoleEntry,
+  requests: readonly NetRequest[],
+  groups: readonly ErrorGroup[] = [],
+): ErrorAction | null {
+  if (e.errorGroupId) {
+    const g = groups.find((x) => x.id === e.errorGroupId);
+    if (g?.action) return g.action;
+  }
+  let best: ErrorAction | null = null;
+  for (const r of requests) {
+    const a = r.action;
+    if (!a || r.navId !== e.navId) continue;
+    if (a.ts > e.ts || e.ts - a.ts > ACTION_WINDOW_MS) continue;
+    if (!best || a.ts > best.ts) best = a;
+  }
+  return best;
+}
+
+/* ── Problems from the drawer's own capture ──────────────────────────────── */
+
+/** Prefix of the ids of groups built here rather than by Rust's Error Inbox. */
+export const LOCAL_ISSUE_PREFIX = 'local:';
+
+const API_KINDS: readonly NetKind[] = ['fetch', 'xhr'];
+
+function pathOnly(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname}`;
+  } catch {
+    return url.split('?')[0];
+  }
+}
+
+function requestIssueKind(r: NetRequest, slowMs: number): ErrorKind | null {
+  const api = API_KINDS.includes(r.kind);
+  if (r.failed) return api ? 'network' : 'resource';
+  if (r.status != null && r.status >= 400) return api ? 'http' : 'resource';
+  if (api && isSlowRequest(r, slowMs)) return 'slow';
+  return null;
+}
+
+/** The message Rust would have written (`errors.rs` `request_message`), so titles and subtitles read the same. */
+function requestIssueMessage(r: NetRequest, kind: ErrorKind): string {
+  const base = `${r.method} ${requestPath(r.url)}`;
+  if (kind === 'slow') return `${base} took ${Math.round(r.durationMs ?? 0)} ms`;
+  if (r.failed) return `${base} failed: ${r.failed}`;
+  const reason = (r.statusText ?? '').trim() || httpReason(r.status ?? 0);
+  return `${base} → ${r.status ?? 0}${reason ? ` ${reason}` : ''}`;
+}
+
+/**
+ * The tab's problems as Error Inbox groups, built from the drawer's own
+ * capture: for when Rust's inbox is not running (Developer mode off) or has
+ * not answered yet. Failed and slow requests grouped by kind, method, host +
+ * path and status; console errors by text and source. Newest first.
+ *
+ * Ids are `local:req:<request id>` / `local:con:<seq>` of the newest
+ * occurrence, so a card can point at its row.
+ */
+export function localIssues(state: Pick<ActivityState, 'requests' | 'entries' | 'navs'>, slowMs: number): ErrorGroup[] {
+  const navUrl = new Map(state.navs.map((n) => [n.navId, n.url]));
+  const groups = new Map<string, ErrorGroup>();
+  for (const r of state.requests) {
+    if (r.pending && !r.failed) continue;
+    const kind = requestIssueKind(r, slowMs);
+    if (!kind) continue;
+    const key = `r|${kind}|${r.method.toUpperCase()}|${pathOnly(r.url)}|${r.status ?? ''}`;
+    const end = requestEnd(r);
+    const old = groups.get(key);
+    const group: ErrorGroup = {
+      id: `${LOCAL_ISSUE_PREFIX}req:${r.id}`,
+      seq: r.seq,
+      kind,
+      message: requestIssueMessage(r, kind),
+      count: (old?.count ?? 0) + 1,
+      firstTs: Math.min(old?.firstTs ?? end, r.startTs),
+      lastTs: Math.max(old?.lastTs ?? 0, end),
+      pageUrl: navUrl.get(r.navId) ?? '',
+      request: {
+        method: r.method,
+        url: r.url,
+        status: r.status,
+        durationMs: r.durationMs,
+        requestHeaders: headerPairs(r.requestHeaders),
+        responseHeaders: headerPairs(r.responseHeaders),
+        responseBodyPreview: r.responseBodyPreview,
+        serverTiming: r.serverTiming,
+      },
+      action: r.action,
+    };
+    // Keep the newest occurrence's details, the oldest's first time.
+    groups.set(key, !old || old.seq <= r.seq ? group : { ...old, count: group.count, firstTs: group.firstTs, lastTs: group.lastTs });
+  }
+  for (const e of state.entries) {
+    if (e.level !== 'error') continue;
+    const key = `c|${e.text}|${e.source?.url ?? ''}|${e.source?.line ?? 0}`;
+    const n = Math.max(1, Number(e.count) || 1);
+    const old = groups.get(key);
+    const group: ErrorGroup = {
+      id: `${LOCAL_ISSUE_PREFIX}con:${e.seq}`,
+      seq: e.seq,
+      kind: 'console',
+      message: e.text,
+      count: (old?.count ?? 0) + n,
+      firstTs: Math.min(old?.firstTs ?? e.ts, e.ts),
+      lastTs: Math.max(old?.lastTs ?? 0, e.ts),
+      pageUrl: e.pageUrl || navUrl.get(e.navId) || '',
+      source: e.source ? { url: e.source.url, line: e.source.line, col: e.source.col } : undefined,
+      stack: e.stack,
+      action: precedingAction(e, state.requests) ?? undefined,
+    };
+    groups.set(key, !old || old.seq <= e.seq ? group : { ...old, count: group.count, firstTs: group.firstTs, lastTs: group.lastTs });
+  }
+  return [...groups.values()].sort((a, b) => b.lastTs - a.lastTs || b.seq - a.seq);
+}
+
+export type IssueTarget = { tab: 'network'; id: string } | { tab: 'console'; seq: number };
+
+/**
+ * The drawer row an issue card can jump to: the request or console entry it
+ * was built from (local groups), or the newest one Rust linked to the group
+ * (`errorGroupId`).
+ */
+export function issueTarget(group: Pick<ErrorGroup, 'id'>, state: Pick<ActivityState, 'requests' | 'entries'>): IssueTarget | null {
+  const id = group.id;
+  if (id.startsWith(`${LOCAL_ISSUE_PREFIX}req:`)) {
+    const rid = id.slice(`${LOCAL_ISSUE_PREFIX}req:`.length);
+    return state.requests.some((r) => r.id === rid) ? { tab: 'network', id: rid } : null;
+  }
+  if (id.startsWith(`${LOCAL_ISSUE_PREFIX}con:`)) {
+    const seq = Number(id.slice(`${LOCAL_ISSUE_PREFIX}con:`.length));
+    return state.entries.some((e) => e.seq === seq) ? { tab: 'console', seq } : null;
+  }
+  let req: NetRequest | null = null;
+  for (const r of state.requests) if (r.errorGroupId === id && (!req || r.seq > req.seq)) req = r;
+  if (req) return { tab: 'network', id: req.id };
+  let entry: ConsoleEntry | null = null;
+  for (const e of state.entries) if (e.errorGroupId === id && (!entry || e.seq > entry.seq)) entry = e;
+  return entry ? { tab: 'console', seq: entry.seq } : null;
+}
+
+/**
+ * The MCP block for Problems cards: `error_detail` for each of Rust's groups
+ * (local ones have no id an agent knows), then `errors` for the whole inbox.
+ */
+export function issuesMcpHint(groups: readonly Pick<ErrorGroup, 'id'>[], tabId: string): string {
+  const lines = [`**${t('devtools.mcp.heading')}**: ${t('devtools.mcp.tab', { tab: tabId })}`];
+  for (const g of groups.filter((x) => !x.id.startsWith(LOCAL_ISSUE_PREFIX)).slice(0, 5)) lines.push(call('error_detail', { tabId, id: g.id }));
+  lines.push(call('errors', { tabId }));
+  return lines.join('\n');
+}
+
+/* ── The whole tab, for a model ──────────────────────────────────────────── */
+
+const SUMMARY_ISSUES = 8;
+const SUMMARY_FAILED = 10;
+const SUMMARY_SLOW = 5;
+const SUMMARY_CONSOLE = 10;
+const SUMMARY_NAVS = 6;
+
+function oneLine(text: string, max = 200): string {
+  const line = (text ?? '').split('\n', 1)[0].trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function requestRef(r: NetRequest): string {
+  return `seq ${r.seq} · id ${r.id}`;
+}
+
+function requestSummaryLine(r: NetRequest): string {
+  const status = r.failed ? `${t('devtools.net.failed')} ${oneLine(r.failed, 120)}` : r.status != null ? statusPillText(r) : t('devtools.net.pending');
+  const parts = [`${r.method.toUpperCase()} ${requestPath(r.url)} → ${status}`];
+  if (r.durationMs != null) parts.push(formatDuration(r.durationMs));
+  if (r.action) parts.push(actionText(r.action));
+  parts.push(requestRef(r));
+  return `- ${parts.join(' · ')}`;
+}
+
+export interface TabSummaryInput {
+  state: Pick<ActivityState, 'requests' | 'entries' | 'navs'>;
+  /** The Problems tab's cards. */
+  issues: readonly ErrorGroup[];
+  slowMs: number;
+  /** The tab id when an agent can read it (MCP hints are added), `null` otherwise. */
+  mcpTabId?: string | null;
+}
+
+/**
+ * Everything the drawer knows about the tab, compact enough for one chat
+ * turn: problems, failing and slow requests (with the `seq` / `id` an agent
+ * uses to fetch them), recent console errors and warnings, and the
+ * navigations. Never carries headers or bodies (those are one "Ask AI" on
+ * the row away).
+ */
+export function buildTabSummary(input: TabSummaryInput): string {
+  const { state, issues, slowMs } = input;
+  const out: string[] = [t('devtools.summary.question')];
+
+  const lastNav = state.navs[state.navs.length - 1];
+  const page = lastNav?.url ?? state.entries[state.entries.length - 1]?.pageUrl ?? '';
+  const facts: string[] = [];
+  if (page) facts.push(`- ${t('devtools.report.page')}: ${page}`);
+  const net = netSummary(state.requests, slowMs);
+  const consoleErrors = consoleErrorCount(state.entries);
+  let consoleWarns = 0;
+  for (const e of state.entries) if (e.level === 'warn') consoleWarns += Math.max(1, Number(e.count) || 1);
+  const totals = [
+    countLabel('devtools.net.sum.requests', net.count),
+    countLabel('devtools.net.sum.errors', net.errors),
+    countLabel('devtools.net.sum.slow', net.slow),
+    countLabel('devtools.summary.console_errors', consoleErrors),
+    countLabel('devtools.summary.warnings', consoleWarns),
+    countLabel('devtools.summary.navs', state.navs.length),
+  ];
+  facts.push(`- ${totals.join(' · ')}`);
+  facts.push(`- ${t('devtools.summary.slow_threshold', { ms: formatDuration(slowMs) })}`);
+  out.push(facts.join('\n'));
+
+  if (issues.length) {
+    const lines = issues.slice(0, SUMMARY_ISSUES).map((g) => {
+      const parts = [`[${t(`errors.kind.${g.kind}`)}] ${errorTitle(g)}`];
+      if (g.count > 1) parts.push(`×${g.count}`);
+      if (g.action) parts.push(actionText(g.action));
+      const src = g.source?.resolved ? `${g.source.resolved.file}:${g.source.resolved.line}` : g.source ? sourceLabel(g.source) : null;
+      if (src) parts.push(src);
+      if (!g.id.startsWith(LOCAL_ISSUE_PREFIX)) parts.push(`id ${g.id}`);
+      return `- ${parts.join(' · ')}`;
+    });
+    if (issues.length > SUMMARY_ISSUES) lines.push(`- … ${t('devtools.summary.more', { n: String(issues.length - SUMMARY_ISSUES) })}`);
+    out.push(`**${t('devtools.summary.issues', { n: String(issues.length) })}**\n${lines.join('\n')}`);
+  } else {
+    out.push(`**${t('devtools.summary.no_issues')}**`);
+  }
+
+  const failed = state.requests.filter(isErrorRequest);
+  if (failed.length) {
+    const shown = failed.slice(-SUMMARY_FAILED);
+    const lines = shown.map(requestSummaryLine);
+    if (failed.length > shown.length) lines.unshift(`- … ${t('devtools.summary.more_earlier', { n: String(failed.length - shown.length) })}`);
+    out.push(`**${t('devtools.summary.failed', { n: String(failed.length) })}**\n${lines.join('\n')}`);
+  }
+
+  const slow = state.requests.filter((r) => !isErrorRequest(r) && isSlowRequest(r, slowMs)).sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0));
+  if (slow.length) {
+    const lines = slow.slice(0, SUMMARY_SLOW).map(requestSummaryLine);
+    if (slow.length > SUMMARY_SLOW) lines.push(`- … ${t('devtools.summary.more', { n: String(slow.length - SUMMARY_SLOW) })}`);
+    out.push(`**${t('devtools.summary.slow', { n: String(slow.length) })}**\n${lines.join('\n')}`);
+  }
+
+  const noisy = groupConsole(state.entries.filter((e) => e.level === 'error' || e.level === 'warn'));
+  if (noisy.length) {
+    const shown = noisy.slice(-SUMMARY_CONSOLE);
+    const lines = shown.map(({ entry: e, count }) => {
+      const parts = [`${e.level}: ${oneLine(e.text)}`];
+      const src = sourceLabel(e.source);
+      if (src) parts.push(src);
+      if (count > 1) parts.push(`×${count}`);
+      parts.push(`seq ${e.seq}`);
+      return `- ${parts.join(' · ')}`;
+    });
+    if (noisy.length > shown.length) lines.unshift(`- … ${t('devtools.summary.more_earlier', { n: String(noisy.length - shown.length) })}`);
+    out.push(`**${t('devtools.summary.console')}**\n${lines.join('\n')}`);
+  }
+
+  if (state.navs.length) {
+    const shown = state.navs.slice(-SUMMARY_NAVS);
+    const lines = shown.map((n) => `- ${formatClock(n.ts)} ${t(`devtools.nav.${n.kind}`)} ${requestPath(n.url)}`);
+    if (state.navs.length > shown.length) lines.unshift(`- … ${t('devtools.summary.more_earlier', { n: String(state.navs.length - shown.length) })}`);
+    out.push(`**${t('devtools.summary.navs')}**\n${lines.join('\n')}`);
+  }
+
+  const tabId = input.mcpTabId;
+  if (tabId) {
+    const lines = [`**${t('devtools.mcp.heading')}**: ${t('devtools.mcp.tab', { tab: tabId })}`];
+    lines.push(call('errors', { tabId }));
+    const firstInbox = issues.find((g) => !g.id.startsWith(LOCAL_ISSUE_PREFIX));
+    if (firstInbox) lines.push(call('error_detail', { tabId, id: firstInbox.id }));
+    if (failed.length) lines.push(call('network_requests', { tabId, status: 'error' }));
+    if (slow.length) lines.push(call('network_requests', { tabId, kind: 'api', minDurationMs: slowMs }));
+    if (noisy.length) lines.push(call('console_messages', { tabId, level: ['error', 'warn'] }));
+    lines.push(t('devtools.summary.mcp_seq'));
+    out.push(lines.join('\n'));
+  }
   return out.join('\n\n');
 }

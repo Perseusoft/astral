@@ -323,3 +323,174 @@ describe('prompts for the model', () => {
   });
 });
 
+
+/* ── Drawer UX pass: readability, folding, problems, the tab summary ──────── */
+
+import {
+  ACTION_WINDOW_MS,
+  buildTabSummary,
+  collapseEmptySections,
+  countLabel,
+  durationTone,
+  gapLabel,
+  issueTarget,
+  issuesMcpHint,
+  localIssues,
+  netSummary,
+  precedingAction,
+  statusPillText,
+} from './devtools';
+
+const ACTIVITY = { requests: fx.ALL_REQUESTS, entries: fx.ALL_ENTRIES, navs: fx.ALL_NAVS };
+
+describe('status pill and duration tone', () => {
+  it('reads like the status line: code and reason phrase', () => {
+    expect(statusPillText(fx.PAY_500)).toBe('500 Internal Server Error');
+    expect(statusPillText({ ...fx.RECEIPT_3, statusText: '' })).toBe('404 Not Found');
+    expect(statusPillText({ ...fx.DOC_1, status: 299, statusText: undefined })).toBe('299');
+    expect(statusPillText(fx.CORS_2)).toBe('(falló)');
+    expect(statusPillText(fx.ORDER_2_PENDING)).toBe('(pendiente)');
+  });
+
+  it('is slow from slowApiMs and very slow from twice that', () => {
+    expect(durationTone(999, 1000)).toBe('normal');
+    expect(durationTone(1000, 1000)).toBe('slow');
+    expect(durationTone(2000, 1000)).toBe('very-slow');
+    expect(durationTone(undefined, 1000)).toBe('normal');
+  });
+
+  it('pluralises counts', () => {
+    expect(countLabel('devtools.net.sum.requests', 1)).toBe('1 petición');
+    expect(countLabel('devtools.net.sum.slow', 2)).toBe('2 lentas');
+  });
+});
+
+describe('netSummary', () => {
+  it('counts errors, slow (not failing), bytes and the span', () => {
+    const s = netSummary(fx.ALL_REQUESTS, 1000);
+    expect(s.count).toBe(11);
+    expect(s.errors).toBe(3);
+    expect(s.slow).toBe(1);
+    expect(s.bytes).toBe(fx.ALL_REQUESTS.reduce((n, r) => n + (r.sizeBytes ?? 0), 0));
+    expect(s.spanMs).toBe(fx.RECEIPT_3.startTs + 55 - fx.DOC_1.startTs);
+    expect(netSummary([], 1000)).toEqual({ count: 0, errors: 0, slow: 0, pending: 0, bytes: 0, spanMs: 0 });
+  });
+});
+
+describe('collapseEmptySections', () => {
+  const sections = (items: NetRequest[]) => sectionsByNav(items, fx.ALL_NAVS, (r) => r.startTs);
+
+  it('folds a run of two or more empty navigations into one gap', () => {
+    const runs = collapseEmptySections(sections([fx.RECEIPT_3]));
+    expect(runs.map((r) => r.kind)).toEqual(['gap', 'section']);
+    const gap = runs[0] as Extract<(typeof runs)[number], { kind: 'gap' }>;
+    expect(gap.navs.map((n) => n.navId)).toEqual([1, 2]);
+  });
+
+  it('leaves a lone empty navigation as its own separator', () => {
+    const runs = collapseEmptySections(sections([fx.DOC_1, fx.RECEIPT_3]));
+    expect(runs.map((r) => r.kind)).toEqual(['section', 'section', 'section']);
+  });
+
+  it('labels the gap by what the navigations were and when the last was', () => {
+    const reloads = [fx.NAV_RELOAD, { ...fx.NAV_RELOAD, navId: 9, seq: 90, ts: fx.NAV_RELOAD.ts + 5_000 }];
+    expect(gapLabel(reloads, 'console')).toBe(`2 recargas sin mensajes · última ${formatClock(fx.NAV_RELOAD.ts + 5_000)}`);
+    expect(gapLabel([fx.NAV_LOAD, fx.NAV_RELOAD, fx.NAV_SPA], 'network')).toMatch(/^3 navegaciones sin peticiones · última \d\d:\d\d:\d\d$/);
+    expect(gapLabel([fx.NAV_LOAD], 'network')).toBe(`${navLabel(fx.NAV_LOAD)} · sin peticiones`);
+  });
+});
+
+describe('precedingAction', () => {
+  it('takes the action of the entry’s inbox group first', () => {
+    const group = { ...fx.INBOX_TYPE_ERROR, action: { kind: 'submit' as const, label: 'Checkout', ts: 1 } };
+    expect(precedingAction(fx.TYPE_ERROR_1, [], [group])?.label).toBe('Checkout');
+  });
+
+  it('otherwise the newest request action on the same navigation within the window', () => {
+    expect(precedingAction(fx.TYPE_ERROR_1, fx.ALL_REQUESTS)?.label).toBe('Pagar');
+    const late = { ...fx.TYPE_ERROR_1, ts: fx.PAY_500.action!.ts + ACTION_WINDOW_MS + 1 };
+    expect(precedingAction(late, fx.ALL_REQUESTS)).toBeNull();
+    expect(precedingAction(fx.TYPE_ERROR_2, fx.ALL_REQUESTS)).toBeNull();
+  });
+});
+
+describe('localIssues', () => {
+  it('groups failing and slow requests and console errors, newest first', () => {
+    const issues = localIssues(ACTIVITY, 1000);
+    expect(issues.map((g) => `${g.kind}:${g.id}`)).toEqual([
+      'http:local:req:r-receipt-3',
+      'console:local:con:26',
+      'slow:local:req:r-order-2',
+      'network:local:req:r-cors-2',
+      'http:local:req:r-pay-1',
+    ]);
+    const pay = issues.find((g) => g.id === 'local:req:r-pay-1')!;
+    expect(pay.message).toBe('POST /api/orders/42/pay → 500 Internal Server Error');
+    expect(pay.action?.label).toBe('Pagar');
+    expect(pay.request?.durationMs).toBe(812);
+    const err = issues.find((g) => g.kind === 'console')!;
+    expect(err.count).toBe(2);
+    expect(err.firstTs).toBe(fx.TYPE_ERROR_1.ts);
+    expect(err.source?.line).toBe(1);
+  });
+
+  it('folds repeats of one request and skips pending ones', () => {
+    const again = { ...fx.PAY_500, id: 'r-pay-2', seq: 50, startTs: fx.PAY_500.startTs + 9_000 };
+    const issues = localIssues({ ...ACTIVITY, requests: [fx.PAY_500, again, fx.ORDER_2_PENDING] }, 1000);
+    const http = issues.filter((g) => g.kind === 'http');
+    expect(http).toHaveLength(1);
+    expect(http[0]).toMatchObject({ id: 'local:req:r-pay-2', count: 2, firstTs: fx.PAY_500.startTs });
+    expect(issues.some((g) => g.id.includes('r-order-2'))).toBe(false);
+  });
+
+  it('points each card at its row', () => {
+    expect(issueTarget({ id: 'local:req:r-pay-1' }, ACTIVITY)).toEqual({ tab: 'network', id: 'r-pay-1' });
+    expect(issueTarget({ id: 'local:con:26' }, ACTIVITY)).toEqual({ tab: 'console', seq: 26 });
+    expect(issueTarget({ id: fx.INBOX_PAY.id }, ACTIVITY)).toEqual({ tab: 'network', id: 'r-pay-1' });
+    expect(issueTarget({ id: fx.INBOX_TYPE_ERROR.id }, ACTIVITY)).toEqual({ tab: 'console', seq: 26 });
+    expect(issueTarget({ id: 'local:req:gone' }, ACTIVITY)).toBeNull();
+  });
+
+  it('MCP hints name error_detail only for Rust’s groups', () => {
+    const hint = issuesMcpHint([fx.INBOX_PAY, { id: 'local:req:r-cors-2' }], 'browser-1');
+    expect(hint).toContain('pestaña "browser-1"');
+    expect(hint).toContain('`error_detail({"tabId":"browser-1","id":"3fa2c19b0d4e5f60"})`');
+    expect(hint).not.toContain('local:');
+    expect(hint).toContain('`errors({"tabId":"browser-1"})`');
+  });
+});
+
+describe('buildTabSummary', () => {
+  it('summarises the tab with the numbers an agent needs, and no secrets', () => {
+    const text = buildTabSummary({ state: ACTIVITY, issues: fx.INBOX_GROUPS, slowMs: 1000 });
+    expect(text).toMatch(/^Revisa la actividad de esta pestaña del navegador/);
+    expect(text).toContain('Página: https://shop.example.com/orders/42/receipt');
+    expect(text).toContain('11 peticiones · 3 errores · 1 lenta · 2 errores de consola · 1 aviso · 3 navegaciones');
+    expect(text).toContain('**Problemas (2)**');
+    expect(text).toContain('[Respuesta de API fallida] POST /api/orders/42/pay → 500 · tras click en «Pagar» · id 3fa2c19b0d4e5f60');
+    expect(text).toContain('OrderPage.tsx:57');
+    expect(text).toContain('- POST /api/orders/42/pay → 500 Internal Server Error · 812 ms · tras click en «Pagar» · seq 9 · id r-pay-1');
+    expect(text).toContain('**Peticiones lentas (1)**');
+    expect(text).toContain('seq 25 · id r-order-2');
+    expect(text).toContain("error: TypeError: Cannot read properties of null (reading 'id') · index-4f2a9c.js:1 · seq 26");
+    expect(text).toContain('**Navegaciones**');
+    expect(text).not.toMatch(/authorization|cookie|4242|PaymentError/i);
+    expect(text).not.toContain('MCP');
+  });
+
+  it('adds MCP calls only for a reachable tab', () => {
+    const text = buildTabSummary({ state: ACTIVITY, issues: fx.INBOX_GROUPS, slowMs: 1000, mcpTabId: 'browser-1' });
+    expect(text).toContain('**Para las herramientas MCP de Astral**: pestaña "browser-1"');
+    expect(text).toContain('`errors({"tabId":"browser-1"})`');
+    expect(text).toContain('`error_detail({"tabId":"browser-1","id":"9c41d07e2ab35f18"})`');
+    expect(text).toContain('`network_requests({"tabId":"browser-1","status":"error"})`');
+    expect(text).toContain('`network_requests({"tabId":"browser-1","kind":"api","minDurationMs":1000})`');
+    expect(text).toContain('`console_messages({"tabId":"browser-1","level":["error","warn"]})`');
+  });
+
+  it('says so when there is nothing wrong', () => {
+    const text = buildTabSummary({ state: { requests: [fx.DOC_1], entries: [], navs: [fx.NAV_LOAD] }, issues: [], slowMs: 1000 });
+    expect(text).toContain('No se han detectado problemas en esta pestaña.');
+    expect(text).not.toContain('Peticiones con error');
+  });
+});

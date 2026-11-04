@@ -21,7 +21,7 @@
  * authorization headers whatever Rust already did to them.
  */
 
-import { type Component, For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
+import { type Accessor, type Component, type JSX, For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 
 import { t } from '../../i18n';
@@ -301,18 +301,38 @@ const SourceBlock: Component<{ group: ErrorGroup }> = (p) => {
 
 /* ── One group ────────────────────────────────────────────────────────────── */
 
-const GroupRow: Component<{
+function sourceTitle(group: ErrorGroup): string {
+  const s = group.source!;
+  return s.resolved ? `${s.resolved.file}:${s.resolved.line}:${s.resolved.col}` : `${s.url}:${s.line}:${s.col}`;
+}
+
+/** `index.tsx:42`: the source-mapped file's last segment when there is one. */
+function shortSource(group: ErrorGroup): string | null {
+  const s = group.source;
+  if (!s) return null;
+  const file = s.resolved ? s.resolved.file : s.url;
+  const line = s.resolved ? s.resolved.line : s.line;
+  const name = file.split(/[\\/]/).filter(Boolean).pop() ?? file;
+  return `${name.split('?')[0]}:${line}`;
+}
+
+export const GroupRow: Component<{
   group: ErrorGroup;
   expanded: boolean;
   now: number;
   onToggle: () => void;
   onCopy: (g: ErrorGroup) => void;
   onAsk: (g: ErrorGroup) => void;
+  /** "Show in Network / Console": jump to the row this card came from. */
+  onReveal?: (g: ErrorGroup) => void;
+  revealLabel?: string | null;
 }> = (p) => {
   const g = () => p.group;
   const color = () => kindColor(g());
   const isRequest = () => !!g().request && ['http', 'slow', 'network'].includes(g().kind);
   const detailsId = () => `error-details-${g().id}`;
+  const src = () => shortSource(g());
+  const duration = () => (g().request?.durationMs != null ? formatDuration(g().request!.durationMs!) : null);
   return (
     <li data-error-group={g().id} data-kind={g().kind} style={{ 'border-top': '1px solid var(--border-subtle)', 'list-style': 'none' }}>
       <button
@@ -369,6 +389,20 @@ const GroupRow: Component<{
                 {actionLine(a())}
               </span>
             )}
+          </Show>
+          <Show when={duration() || src()}>
+            <span data-error-facts style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap', 'font-size': '10px', color: 'var(--text-muted)' }}>
+              <Show when={duration()}>
+                <span class="mono" data-error-facts-duration style={{ color: g().kind === 'slow' ? 'var(--amber)' : 'var(--text-secondary)' }}>
+                  {duration()}
+                </span>
+              </Show>
+              <Show when={src()}>
+                <span class="mono" data-error-facts-source title={sourceTitle(g())} style={{ color: 'var(--text-secondary)', 'text-decoration': 'underline dotted', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap', 'max-width': '240px' }}>
+                  {src()}
+                </span>
+              </Show>
+            </span>
           </Show>
         </span>
         <span style={{ display: 'flex', 'flex-direction': 'column', 'align-items': 'flex-end', gap: '2px', 'flex-shrink': '0' }}>
@@ -432,10 +466,141 @@ const GroupRow: Component<{
               </svg>
               {t('errors.ask')}
             </button>
+            <Show when={p.onReveal && p.revealLabel}>
+              <button type="button" data-error-reveal style={SMALL_BTN} onClick={() => p.onReveal?.(g())}>
+                {p.revealLabel}
+              </button>
+            </Show>
           </div>
         </div>
       </Show>
     </li>
+  );
+};
+
+/* ── Filter chips + cards (the popover and the DevTools drawer) ─────────── */
+
+/**
+ * The inbox's body: filter chips, then one card per group, newest first.
+ * Shared by the header popover and the drawer's "Problems" tab, which owns
+ * the filter (so its "copy all" sees what is shown) and passes the empty state.
+ */
+export const ErrorGroupList: Component<{
+  groups: Accessor<readonly ErrorGroup[]>;
+  filter: Accessor<ErrorFilter>;
+  setFilter: (f: ErrorFilter) => void;
+  loading?: boolean;
+  /** Shown when there are no groups at all. */
+  empty: JSX.Element;
+  onCopy: (list: readonly ErrorGroup[]) => void;
+  onAsk: (list: readonly ErrorGroup[]) => void;
+  onReveal?: (g: ErrorGroup) => void;
+  revealLabel?: (g: ErrorGroup) => string | null;
+  /** Open the newest card on first show. */
+  expandFirst?: boolean;
+  /** No filter chips while there is nothing to filter. */
+  hideFiltersWhenEmpty?: boolean;
+}> = (props) => {
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
+  const [now, setNow] = createSignal(Date.now());
+  const clock = setInterval(() => setNow(Date.now()), 15_000);
+  onCleanup(() => clearInterval(clock));
+
+  const counts = createMemo(() => filterCounts(props.groups()));
+  const visible = createMemo(() => props.groups().filter((g) => matchesFilter(g, props.filter())));
+
+  // With `expandFirst`, the newest card is open until the user opens or
+  // closes one: the list may still be swapping its source (the drawer's own
+  // capture, then Rust's inbox) when it first shows.
+  const [touched, setTouched] = createSignal(false);
+  const open = (): ReadonlySet<string> => {
+    if (touched() || !props.expandFirst) return expanded();
+    const first = visible()[0];
+    return first ? new Set([first.id]) : expanded();
+  };
+
+  function toggle(id: string) {
+    const next = new Set(open());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setTouched(true);
+    setExpanded(next);
+  }
+
+  return (
+    <>
+      <Show when={!props.hideFiltersWhenEmpty || props.groups().length > 0}>
+      <div role="group" aria-label={t('errors.filter_label')} style={{ display: 'flex', gap: '4px', padding: '0 10px 8px 12px', 'flex-wrap': 'wrap', 'flex-shrink': '0' }}>
+        <For each={ERROR_FILTERS}>
+          {(f) => {
+            const active = () => props.filter() === f;
+            return (
+              <button
+                type="button"
+                data-error-filter={f}
+                aria-pressed={active() ? 'true' : 'false'}
+                onClick={() => props.setFilter(f)}
+                style={{
+                  display: 'inline-flex',
+                  gap: '5px',
+                  'align-items': 'center',
+                  padding: '2px 8px',
+                  'border-radius': '999px',
+                  border: `1px solid ${active() ? 'var(--accent)' : 'var(--border-default)'}`,
+                  background: active() ? 'var(--accent-bg)' : 'transparent',
+                  color: active() ? 'var(--accent-text)' : 'var(--text-secondary)',
+                  'font-size': '10.5px',
+                  'font-weight': '600',
+                  'font-family': 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                {t(`errors.filter.${f}`)}
+                <span data-error-filter-count class="mono" style={{ 'font-size': '9.5px', opacity: '0.8' }}>{counts()[f]}</span>
+              </button>
+            );
+          }}
+        </For>
+      </div>
+      </Show>
+
+      <div data-error-list-scroll style={{ flex: '1', 'min-height': '0', 'overflow-y': 'auto' }}>
+        <Show
+          when={!props.loading || props.groups().length > 0}
+          fallback={<div style={{ padding: '16px 12px', 'font-size': '11px', color: 'var(--text-muted)' }}>{t('common.loading')}</div>}
+        >
+          <Show
+            when={visible().length > 0}
+            fallback={
+              props.groups().length === 0 ? (
+                props.empty
+              ) : (
+                <div data-error-empty style={{ padding: '18px 12px', 'font-size': '11px', color: 'var(--text-muted)', 'text-align': 'center' }}>
+                  {t('errors.empty_filter')}
+                </div>
+              )
+            }
+          >
+            <ul data-error-list style={{ margin: '0', padding: '0' }}>
+              <For each={visible()}>
+                {(g) => (
+                  <GroupRow
+                    group={g}
+                    now={now()}
+                    expanded={open().has(g.id)}
+                    onToggle={() => toggle(g.id)}
+                    onCopy={(x) => props.onCopy([x])}
+                    onAsk={(x) => props.onAsk([x])}
+                    onReveal={props.onReveal}
+                    revealLabel={props.revealLabel?.(g) ?? null}
+                  />
+                )}
+              </For>
+            </ul>
+          </Show>
+        </Show>
+      </div>
+    </>
   );
 };
 
@@ -447,24 +612,19 @@ export const ErrorInboxPopover: Component<{
   onClose: (returnFocus: boolean) => void;
 }> = (props) => {
   const [filter, setFilter] = createSignal<ErrorFilter>('all');
-  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const [note, setNote] = createSignal<{ text: string; tone: 'ok' | 'error' } | null>(null);
   const [placed, setPlaced] = createSignal<{ left: number; top: number } | null>(null);
-  const [now, setNow] = createSignal(Date.now());
   let boxRef: HTMLDivElement | undefined;
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
 
   const closeInbox = openErrorInbox(props.tabId);
   onCleanup(closeInbox);
-  const clock = setInterval(() => setNow(Date.now()), 15_000);
   onCleanup(() => {
-    clearInterval(clock);
     if (noteTimer) clearTimeout(noteTimer);
   });
 
   const height = () => Math.min(MAX_HEIGHT, Math.max(240, Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.7)));
   const groups = () => errorList(props.tabId)?.groups ?? [];
-  const counts = createMemo(() => filterCounts(groups()));
   const visible = createMemo(() => groups().filter((g) => matchesFilter(g, filter())));
 
   function place() {
@@ -507,13 +667,6 @@ export const ErrorInboxPopover: Component<{
     if (list.length === 0) return;
     askAstral(buildAskPrompt(list));
     props.onClose(false);
-  }
-
-  function toggle(id: string) {
-    const next = new Set(expanded());
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setExpanded(next);
   }
 
   const onDocPointerDown = (e: PointerEvent) => {
@@ -612,71 +765,19 @@ export const ErrorInboxPopover: Component<{
           </button>
         </div>
 
-        {/* Filters */}
-        <div role="group" aria-label={t('errors.filter_label')} style={{ display: 'flex', gap: '4px', padding: '0 10px 8px 12px', 'flex-wrap': 'wrap' }}>
-          <For each={ERROR_FILTERS}>
-            {(f) => {
-              const active = () => filter() === f;
-              return (
-                <button
-                  type="button"
-                  data-error-filter={f}
-                  aria-pressed={active() ? 'true' : 'false'}
-                  onClick={() => setFilter(f)}
-                  style={{
-                    display: 'inline-flex',
-                    gap: '5px',
-                    'align-items': 'center',
-                    padding: '2px 8px',
-                    'border-radius': '999px',
-                    border: `1px solid ${active() ? 'var(--accent)' : 'var(--border-default)'}`,
-                    background: active() ? 'var(--accent-bg)' : 'transparent',
-                    color: active() ? 'var(--accent-text)' : 'var(--text-secondary)',
-                    'font-size': '10.5px',
-                    'font-weight': '600',
-                    'font-family': 'inherit',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {t(`errors.filter.${f}`)}
-                  <span data-error-filter-count class="mono" style={{ 'font-size': '9.5px', opacity: '0.8' }}>{counts()[f]}</span>
-                </button>
-              );
-            }}
-          </For>
-        </div>
-
-        {/* List */}
-        <div data-error-list-scroll style={{ flex: '1', 'min-height': '0', 'overflow-y': 'auto' }}>
-          <Show
-            when={!errorsLoading(props.tabId) || groups().length > 0}
-            fallback={<div style={{ padding: '16px 12px', 'font-size': '11px', color: 'var(--text-muted)' }}>{t('common.loading')}</div>}
-          >
-            <Show
-              when={visible().length > 0}
-              fallback={
-                <div data-error-empty style={{ padding: '18px 12px', 'font-size': '11px', color: 'var(--text-muted)', 'text-align': 'center' }}>
-                  {groups().length === 0 ? t('errors.empty') : t('errors.empty_filter')}
-                </div>
-              }
-            >
-              <ul data-error-list style={{ margin: '0', padding: '0' }}>
-                <For each={visible()}>
-                  {(g) => (
-                    <GroupRow
-                      group={g}
-                      now={now()}
-                      expanded={expanded().has(g.id)}
-                      onToggle={() => toggle(g.id)}
-                      onCopy={(x) => void copy([x])}
-                      onAsk={(x) => ask([x])}
-                    />
-                  )}
-                </For>
-              </ul>
-            </Show>
-          </Show>
-        </div>
+        <ErrorGroupList
+          groups={groups}
+          filter={filter}
+          setFilter={setFilter}
+          loading={errorsLoading(props.tabId)}
+          empty={
+            <div data-error-empty style={{ padding: '18px 12px', 'font-size': '11px', color: 'var(--text-muted)', 'text-align': 'center' }}>
+              {t('errors.empty')}
+            </div>
+          }
+          onCopy={(list) => void copy(list)}
+          onAsk={ask}
+        />
 
         <div
           role="status"

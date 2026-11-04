@@ -15,22 +15,50 @@
  * registered as a popup with `store/native-occlusion.ts`, so the webview steps
  * aside (its "paused" card shows) and comes back on release.
  *
+ * ## Tabs
+ *
+ * **Problems** (the default when the tab has any) embeds the Error Inbox's
+ * cards (`ErrorGroupList`): Rust's groups while Developer mode is on, groups
+ * built from the drawer's own capture otherwise. Each card can jump to its
+ * row in **Network** or **Console**.
+ *
+ * ## AI
+ *
+ * Under the tabs, `AiBar`: whether AI agents can read this tab (the same
+ * state and action as the header's "Share with AI"), "Ask AI about this tab"
+ * and "Copy summary for AI" (`buildTabSummary`, with MCP hints only when an
+ * agent can reach the tab).
+ *
  * ## Data
  *
- * `store/devtools-activity.ts` (watch / list / live events / clear) and the
- * pure rules in `lib/devtools.ts`. "Ask AI" goes through the same
- * `astral:submit-query` event as the Error Inbox.
+ * `store/devtools-activity.ts` (watch / list / live events / clear),
+ * `store/devtools-errors.ts` (the inbox) and the pure rules in
+ * `lib/devtools.ts`. "Ask AI" goes through the same `astral:submit-query`
+ * event as the Error Inbox.
  */
 
-import { type Component, Match, Show, Switch, createMemo, createSignal, onCleanup } from 'solid-js';
+import { type Component, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 
 import { t } from '../../i18n';
-import type { ConsoleEntry, NavMark, NetRequest } from '../../lib/commands';
+import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest } from '../../lib/commands';
 import { DEFAULT_SLOW_API_MS } from '../../lib/commands';
-import { DEFAULT_NET_FILTER, buildConsolePrompt, buildCurl, buildRequestPrompt, consoleErrorCount, isErrorRequest, type NetFilter } from '../../lib/devtools';
+import {
+  DEFAULT_NET_FILTER,
+  buildConsolePrompt,
+  buildCurl,
+  buildRequestPrompt,
+  buildTabSummary,
+  consoleErrorCount,
+  isErrorRequest,
+  issueTarget,
+  issuesMcpHint,
+  localIssues,
+  type NetFilter,
+} from '../../lib/devtools';
+import { buildAskPrompt, buildReportForAll } from '../../lib/error-inbox';
 import { isMac } from '../../lib/platform';
 import { browserStore } from '../../store/browser';
-import { devmcpEnabled, devmcpSettings } from '../../store/devmcp';
+import { devmcpSettings } from '../../store/devmcp';
 import {
   DRAWER_MIN_HEIGHT,
   activityLoading,
@@ -47,8 +75,11 @@ import {
   toggleDrawer,
   watchError,
 } from '../../store/devtools-activity';
+import { clearErrors, errorList, errorsActive, errorsLoading, loadErrors, openErrorInbox } from '../../store/devtools-errors';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { AiBar } from './devtools/AiBar';
 import { ConsoleView, type ConsoleFilter } from './devtools/ConsoleView';
+import { IssuesView } from './devtools/IssuesView';
 import { NetworkView } from './devtools/NetworkView';
 import { SMALL_BTN, TabStrip, copyText } from './devtools/shared';
 import { askAstral } from './ErrorInbox';
@@ -56,7 +87,7 @@ import { askAstral } from './ErrorInbox';
 /** Room always left for the page above the drawer. */
 const MIN_PAGE_HEIGHT = 120;
 
-type DrawerTab = 'network' | 'console';
+type DrawerTab = 'issues' | 'network' | 'console';
 
 /** `⌥⌘I` on a Mac, `Ctrl+Alt+I` elsewhere. */
 export const devtoolsShortcutLabel = (): string => (isMac() ? '⌥⌘I' : 'Ctrl+Alt+I');
@@ -130,7 +161,9 @@ export const DevtoolsButton: Component<{ tabId: string; disabled?: boolean }> = 
 
 export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   let rootRef: HTMLElement | undefined;
-  const [tab, setTab] = createSignal<DrawerTab>('network');
+  /** The tab the user picked; `null` until then (or until the first load decides). */
+  const [chosen, setChosen] = createSignal<DrawerTab | null>(null);
+  const [focusSeq, setFocusSeq] = createSignal<number | null>(null, { equals: false });
   const [netFilter, setNetFilter] = createSignal<NetFilter>({ ...DEFAULT_NET_FILTER });
   const [consoleFilter, setConsoleFilter] = createSignal<ConsoleFilter>({ level: 'all', text: '' });
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
@@ -144,6 +177,32 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   const filter = () => ({ ...netFilter(), slowMs: slowMs() });
   const netErrors = createMemo(() => state().requests.filter(isErrorRequest).length);
   const consoleErrors = createMemo(() => consoleErrorCount(state().entries));
+
+  /* Problems: Rust's inbox while it runs and has answered, the drawer's own capture otherwise. */
+  const inboxList = () => (errorsActive() ? errorList(props.tabId) : null);
+  const issues = createMemo<readonly ErrorGroup[]>(() => inboxList()?.groups ?? localIssues(state(), slowMs()));
+  const issuesSource = () => (inboxList() ? 'inbox' : 'local') as 'inbox' | 'local';
+  createEffect(() => {
+    if (errorsActive()) void loadErrors(props.tabId);
+  });
+
+  /** Problems first when there are any, once; after that the user's choice holds. */
+  const tab = (): DrawerTab => chosen() ?? (issues().length > 0 ? 'issues' : 'network');
+  createEffect(() => {
+    if (chosen() !== null) return;
+    if (issues().length > 0) setChosen('issues');
+    else if (state().loaded && !(errorsActive() && errorsLoading(props.tabId))) setChosen('network');
+  });
+  const setTab = (next: DrawerTab) => setChosen(next);
+
+  // Looking at Problems marks the inbox seen, like opening the header popover.
+  createEffect(() => {
+    if (tab() !== 'issues' || !errorsActive()) return;
+    onCleanup(openErrorInbox(props.tabId));
+  });
+
+  const hasData = () => issues().length > 0 || state().requests.length > 0 || state().entries.length > 0 || state().navs.length > 0;
+  const summary = () => buildTabSummary({ state: state(), issues: issues(), slowMs: slowMs(), mcpTabId: mcpTab() });
   const idBase = () => `devtools-${props.tabId}`;
   /**
    * The tab id for MCP tool hints in prompts: only when an agent can actually
@@ -173,6 +232,50 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
 
   function askEntry(e: ConsoleEntry, nav: NavMark | null, count: number) {
     askAstral(buildConsolePrompt(e, { nav, count, mcpTabId: mcpTab() }));
+  }
+
+  function askIssues(list: readonly ErrorGroup[]) {
+    if (list.length === 0) return;
+    const tabId = mcpTab();
+    askAstral(tabId ? `${buildAskPrompt(list)}\n\n${issuesMcpHint(list, tabId)}` : buildAskPrompt(list));
+  }
+
+  async function copyIssues(list: readonly ErrorGroup[]) {
+    if (list.length === 0) return;
+    try {
+      await copyText(buildReportForAll(list));
+      flash(t(list.length === 1 ? 'errors.copied' : 'errors.copied_many', { n: String(list.length) }), 'ok');
+    } catch (error) {
+      flash(t('devtools.copy_failed', { error: String(error) }), 'error');
+    }
+  }
+
+  function revealIssue(g: ErrorGroup) {
+    const target = issueTarget(g, state());
+    if (!target) return;
+    if (target.tab === 'network') {
+      setNetFilter({ ...DEFAULT_NET_FILTER });
+      setSelectedId(target.id);
+      setTab('network');
+    } else {
+      setConsoleFilter({ level: 'all', text: '' });
+      setTab('console');
+      setFocusSeq(target.seq);
+    }
+  }
+
+  function revealLabel(g: ErrorGroup): string | null {
+    const target = issueTarget(g, state());
+    return target ? t(target.tab === 'network' ? 'devtools.issues.reveal_network' : 'devtools.issues.reveal_console') : null;
+  }
+
+  async function copySummary() {
+    try {
+      await copyText(summary());
+      flash(t('devtools.ai.copied_summary'), 'ok');
+    } catch (error) {
+      flash(t('devtools.copy_failed', { error: String(error) }), 'error');
+    }
   }
 
   /* Height: the stored value, never leaving the page less than MIN_PAGE_HEIGHT. */
@@ -280,6 +383,7 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
           active={tab()}
           onSelect={setTab}
           tabs={[
+            { key: 'issues', label: t('devtools.tab.issues'), badge: issues().length, badgeLabel: t('devtools.tab_issues', { n: String(issues().length) }) },
             { key: 'network', label: t('devtools.tab.network'), badge: netErrors(), badgeLabel: t('devtools.tab_errors', { n: String(netErrors()) }) },
             { key: 'console', label: t('devtools.tab.console'), badge: consoleErrors(), badgeLabel: t('devtools.tab_errors', { n: String(consoleErrors()) }) },
           ]}
@@ -318,11 +422,7 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
         </button>
       </div>
 
-      <Show when={!activityUnavailable() && !devmcpEnabled()}>
-        <div data-devtools-devmode-off role="note" style={{ padding: '3px 10px', 'font-size': '10px', color: 'var(--text-muted)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
-          {t('devtools.devmode_off')}
-        </div>
-      </Show>
+      <AiBar tabId={props.tabId} hasData={hasData()} onAsk={() => askAstral(summary())} onCopy={() => void copySummary()} />
       <Show when={!activityUnavailable() && watchError(props.tabId)}>
         {(err) => (
           <div data-devtools-watch-error role="alert" style={{ padding: '6px 10px', 'font-size': '10.5px', color: 'var(--red)', background: 'var(--surface-1)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
@@ -338,6 +438,19 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
 
       <div role="tabpanel" id={`${idBase()}-panel-${tab()}`} aria-labelledby={`${idBase()}-tab-${tab()}`} style={{ flex: '1', 'min-height': '0' }}>
         <Switch>
+          <Match when={tab() === 'issues'}>
+            <IssuesView
+              groups={issues}
+              source={issuesSource}
+              loading={errorsActive() && errorsLoading(props.tabId) && issues().length === 0}
+              recorded={() => ({ requests: state().requests.length, messages: state().entries.length })}
+              onCopy={(list) => void copyIssues(list)}
+              onAsk={askIssues}
+              onReveal={revealIssue}
+              revealLabel={revealLabel}
+              onClear={issuesSource() === 'inbox' ? () => void clearErrors(props.tabId) : undefined}
+            />
+          </Match>
           <Match when={tab() === 'network'}>
             <NetworkView
               tabId={props.tabId}
@@ -360,6 +473,8 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
             <ConsoleView
               tabId={props.tabId}
               state={state}
+              groups={issues}
+              focusSeq={focusSeq}
               filter={consoleFilter}
               setFilter={setConsoleFilter}
               preserve={preserveLog}

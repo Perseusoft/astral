@@ -1,11 +1,13 @@
 /**
  * Pieces every part of the DevTools drawer uses: button styles, a keyboard-
- * navigable tab strip, header tables, and the clipboard.
+ * navigable tab strip, header tables, navigation separators, empty states,
+ * and the clipboard.
  */
 
 import { type Component, type JSX, For, Show } from 'solid-js';
 
 import { t } from '../../../i18n';
+import type { NavMark } from '../../../lib/commands';
 import { formatDuration, isSensitiveHeader } from '../../../lib/error-inbox';
 
 export const SMALL_BTN = {
@@ -241,3 +243,163 @@ export const BarList: Component<{ items: { label: string; ms: number; title?: st
   );
 };
 
+
+/* ── Navigation separators ───────────────────────────────────────────────── */
+
+const NavIcon: Component = () => (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ 'flex-shrink': '0', color: 'var(--horizon)' }}>
+    <polyline points="23 4 23 10 17 10" />
+    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+  </svg>
+);
+
+const RULE = { flex: '1', height: '1px', 'min-width': '12px', background: 'var(--border-subtle)' } as const;
+
+/**
+ * One navigation: a quiet rule with its label, so it marks where a reload
+ * happened without competing with the rows. Fills its parent's height.
+ */
+export const NavLine: Component<{ navId: number; nav: NavMark | null; label: string }> = (p) => (
+  <div
+    role="separator"
+    aria-label={p.label}
+    data-devtools-nav={p.navId}
+    data-nav-kind={p.nav?.kind ?? 'unknown'}
+    title={p.nav?.url}
+    style={{
+      display: 'flex',
+      'align-items': 'center',
+      gap: '6px',
+      height: '100%',
+      'min-height': '22px',
+      padding: '0 10px',
+      'box-sizing': 'border-box',
+      'font-size': '10px',
+      'font-weight': '600',
+      color: 'var(--text-muted)',
+      'white-space': 'nowrap',
+      overflow: 'hidden',
+    }}
+  >
+    <NavIcon />
+    <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'flex-shrink': '1' }}>{p.label}</span>
+    <span aria-hidden="true" style={RULE} />
+  </div>
+);
+
+/** Several navigations in a row with nothing under the filter, as one line. */
+export const NavGap: Component<{ navs: readonly NavMark[]; label: string }> = (p) => (
+  <div
+    role="separator"
+    aria-label={p.label}
+    data-devtools-nav-gap={p.navs.length}
+    title={p.navs.map((n) => n.url).filter((u, i, a) => a.indexOf(u) === i).join('\n')}
+    style={{
+      display: 'flex',
+      'align-items': 'center',
+      gap: '6px',
+      height: '100%',
+      'min-height': '22px',
+      padding: '0 10px',
+      'box-sizing': 'border-box',
+      'font-size': '10px',
+      'font-style': 'italic',
+      color: 'var(--text-ghost)',
+      'white-space': 'nowrap',
+      overflow: 'hidden',
+    }}
+  >
+    <NavIcon />
+    <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'flex-shrink': '1' }}>{p.label}</span>
+    <span aria-hidden="true" style={{ ...RULE, background: 'transparent', 'border-top': '1px dashed var(--border-subtle)' }} />
+  </div>
+);
+
+/* ── Empty states ────────────────────────────────────────────────────────── */
+
+export type EmptyIcon = 'network' | 'console' | 'filter' | 'ok';
+
+const EMPTY_ICON_COLOR: Record<EmptyIcon, string> = {
+  network: 'var(--horizon)',
+  console: 'var(--horizon)',
+  filter: 'var(--text-muted)',
+  ok: 'var(--green)',
+};
+
+/**
+ * What to show instead of a list: an icon, what is going on, what to do, and
+ * optionally a button and a footnote. Centred in whatever room the list had,
+ * so an empty tab reads as a message, not as a broken table.
+ */
+export const EmptyState: Component<{
+  attr: string;
+  icon: EmptyIcon;
+  title: string;
+  hint?: string;
+  footnote?: string;
+  action?: { label: string; onClick: () => void };
+}> = (p) => (
+  <div
+    {...{ [p.attr]: '' }}
+    role="status"
+    style={{
+      display: 'flex',
+      'flex-direction': 'column',
+      'align-items': 'center',
+      'justify-content': 'center',
+      gap: '6px',
+      'min-height': '100%',
+      padding: '18px 24px',
+      'box-sizing': 'border-box',
+      'text-align': 'center',
+    }}
+  >
+    <span
+      aria-hidden="true"
+      style={{
+        display: 'flex',
+        'align-items': 'center',
+        'justify-content': 'center',
+        width: '30px',
+        height: '30px',
+        'border-radius': '50%',
+        background: `color-mix(in srgb, ${EMPTY_ICON_COLOR[p.icon]} 14%, transparent)`,
+        color: EMPTY_ICON_COLOR[p.icon],
+      }}
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        {p.icon === 'ok' ? (
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        ) : p.icon === 'filter' ? (
+          <path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" />
+        ) : p.icon === 'console' ? (
+          <>
+            <path d="M5 8l4 4-4 4" />
+            <path d="M12 16h7" />
+          </>
+        ) : (
+          <>
+            <path d="M7 4v16M7 20l-3-3M7 20l3-3" />
+            <path d="M17 20V4M17 4l-3 3M17 4l3 3" />
+          </>
+        )}
+      </svg>
+    </span>
+    <div style={{ 'font-size': '12px', 'font-weight': '700', color: 'var(--text-primary)' }}>{p.title}</div>
+    <Show when={p.hint}>
+      <div style={{ 'font-size': '11px', color: 'var(--text-secondary)', 'max-width': '440px', 'line-height': '1.5' }}>{p.hint}</div>
+    </Show>
+    <Show when={p.action}>
+      {(a) => (
+        <button type="button" data-devtools-empty-action onClick={() => a().onClick()} style={{ ...SMALL_BTN, 'margin-top': '2px' }}>
+          {a().label}
+        </button>
+      )}
+    </Show>
+    <Show when={p.footnote}>
+      <div data-devtools-empty-footnote style={{ 'font-size': '10px', color: 'var(--text-muted)', 'margin-top': '2px' }}>
+        {p.footnote}
+      </div>
+    </Show>
+  </div>
+);

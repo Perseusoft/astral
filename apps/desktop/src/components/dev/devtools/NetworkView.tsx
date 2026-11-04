@@ -7,39 +7,56 @@
  * is a row: only the rows in view (plus an overscan) are in the DOM, and
  * `<Index>` reuses their nodes while scrolling. The list sticks to the bottom
  * while the user is at the bottom, like a live log.
+ *
+ * Readability: a summary bar on top ("12 peticiones · 2 errores · 1 lenta ·
+ * 1,6 MB · 3,2 s"; errors and slow are shortcuts to their filters), a status
+ * pill with the reason phrase, the duration coloured against the user's
+ * `slowApiMs`, and the action that started a request inline ("← Pagar").
+ * Runs of navigations with no request under the filter fold into one line.
  */
 
-import { type Accessor, type Component, For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { type Accessor, type Component, type JSX, For, Index, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 
 import { t } from '../../../i18n';
 import type { NavMark, NetRequest } from '../../../lib/commands';
 import {
+  DEFAULT_NET_FILTER,
   NET_TYPE_FILTERS,
   type NetFilter,
   type Section,
+  actionText,
+  collapseEmptySections,
+  countLabel,
+  durationColor,
+  durationTone,
+  emptySectionLabel,
   formatBytes,
   formatClockMs,
   formatDuration,
   formatSinceNav,
+  gapLabel,
   matchesNetFilter,
   navLabel,
+  netSummary,
   requestPath,
   sectionSpan,
   sectionsByNav,
   statusLabel,
+  statusPillText,
   statusTone,
   toneColor,
   waterfallBar,
 } from '../../../lib/devtools';
 import type { ActivityState } from '../../../lib/devtools';
 import { RequestDetail } from './RequestDetail';
-import { MUTED_NOTE, SMALL_BTN, TEXT_INPUT, chipStyle } from './shared';
+import { EmptyState, NavGap, NavLine, SMALL_BTN, TEXT_INPUT, chipStyle } from './shared';
 
-export const ROW_HEIGHT = 24;
+export const ROW_HEIGHT = 28;
 const OVERSCAN = 10;
 
 type Row =
   | { kind: 'nav'; key: string; section: Section<NetRequest> }
+  | { kind: 'gap'; key: string; navs: NavMark[] }
   | { kind: 'req'; key: string; req: NetRequest; nav: NavMark | null; start: number; end: number };
 
 const TYPE_LABEL: Record<string, string> = {
@@ -81,18 +98,31 @@ export const NetworkView: Component<{
     return sectionsByNav(items, s.navs, (r) => r.startTs, props.preserve());
   });
 
+  const shownRequests = createMemo(() => sections().flatMap((s) => s.items));
+  const shownCount = () => shownRequests().length;
+  const totalCount = () => props.state().requests.length;
+  const summary = createMemo(() => netSummary(shownRequests(), f().slowMs));
+  const filtered = () => {
+    const x = f();
+    return x.text.trim() !== '' || x.type !== 'all' || x.errorsOnly || x.slowOnly;
+  };
+
+  /** Nothing to list under the filter: the empty state replaces the separators. */
   const rows = createMemo<Row[]>(() => {
+    if (shownCount() === 0) return [];
     const out: Row[] = [];
-    for (const s of sections()) {
+    for (const run of collapseEmptySections(sections())) {
+      if (run.kind === 'gap') {
+        out.push({ kind: 'gap', key: run.key, navs: run.navs });
+        continue;
+      }
+      const s = run.section;
       out.push({ kind: 'nav', key: `nav:${s.navId}`, section: s });
       const span = sectionSpan(s);
       for (const r of s.items) out.push({ kind: 'req', key: r.id, req: r, nav: s.nav, start: span.start, end: span.end });
     }
     return out;
   });
-
-  const shownCount = createMemo(() => rows().reduce((n, r) => n + (r.kind === 'req' ? 1 : 0), 0));
-  const totalCount = () => props.state().requests.length;
 
   const range = createMemo(() => {
     const first = Math.max(0, Math.floor(scrollTop() / ROW_HEIGHT) - OVERSCAN);
@@ -123,6 +153,15 @@ export const NetworkView: Component<{
     }
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   });
+
+  // A selection made elsewhere (a Problems card's "Show in Network") scrolls to it.
+  createEffect(
+    on(props.selectedId, (id) => {
+      if (!id) return;
+      const i = rows().findIndex((r) => r.kind === 'req' && r.req.id === id);
+      if (i >= 0) requestAnimationFrame(() => reveal(i));
+    }),
+  );
 
   // Live log: new rows keep the view at the bottom while it was there.
   createEffect(
@@ -179,7 +218,8 @@ export const NetworkView: Component<{
   }
 
   const compact = () => !!selected();
-  const columns = () => (compact() ? '50px minmax(0,1fr) 62px' : '50px minmax(0,1fr) 62px 44px 64px minmax(90px,150px)');
+  const columns = () =>
+    compact() ? '46px minmax(0,1fr) minmax(0,104px)' : '46px minmax(0,1fr) minmax(0,168px) 40px 60px 58px minmax(40px,130px)';
   const optionId = (id: string) => `devtools-${props.tabId}-req-${id}`;
 
   return (
@@ -227,6 +267,68 @@ export const NetworkView: Component<{
         </button>
       </div>
 
+      {/* Summary */}
+      <div
+        data-devtools-net-summary
+        style={{
+          display: 'flex',
+          'align-items': 'center',
+          gap: '10px',
+          padding: '4px 10px',
+          'font-size': '11px',
+          color: 'var(--text-secondary)',
+          background: 'var(--surface-1)',
+          'border-bottom': '1px solid var(--border-subtle)',
+          'flex-shrink': '0',
+          'white-space': 'nowrap',
+          overflow: 'hidden',
+        }}
+      >
+        <span data-devtools-net-count style={{ 'font-weight': '700', color: 'var(--text-primary)' }}>
+          {filtered()
+            ? t('devtools.net.count', { shown: String(shownCount()), total: String(totalCount()) })
+            : countLabel('devtools.net.sum.requests', shownCount())}
+        </span>
+        <Show when={summary().errors > 0}>
+          <SumDot />
+          <button
+            type="button"
+            data-devtools-net-sum-errors
+            aria-pressed={f().errorsOnly ? 'true' : 'false'}
+            title={t('devtools.net.sum.errors_tip')}
+            onClick={() => patch({ errorsOnly: !f().errorsOnly })}
+            style={sumButton('var(--red)', f().errorsOnly)}
+          >
+            {countLabel('devtools.net.sum.errors', summary().errors)}
+          </button>
+        </Show>
+        <Show when={summary().slow > 0}>
+          <SumDot />
+          <button
+            type="button"
+            data-devtools-net-sum-slow
+            aria-pressed={f().slowOnly ? 'true' : 'false'}
+            title={t('devtools.net.sum.slow_tip', { ms: formatDuration(f().slowMs) })}
+            onClick={() => patch({ slowOnly: !f().slowOnly })}
+            style={sumButton('var(--amber)', f().slowOnly)}
+          >
+            {countLabel('devtools.net.sum.slow', summary().slow)}
+          </button>
+        </Show>
+        <Show when={summary().pending > 0}>
+          <SumDot />
+          <span data-devtools-net-sum-pending style={{ color: 'var(--text-muted)' }}>{countLabel('devtools.net.sum.pending', summary().pending)}</span>
+        </Show>
+        <Show when={summary().bytes > 0}>
+          <SumDot />
+          <span class="mono" data-devtools-net-sum-bytes title={t('devtools.net.sum.bytes_tip')}>{formatBytes(summary().bytes)}</span>
+        </Show>
+        <Show when={summary().spanMs > 0}>
+          <SumDot />
+          <span class="mono" data-devtools-net-sum-span title={t('devtools.net.sum.span_tip')}>{formatDuration(summary().spanMs)}</span>
+        </Show>
+      </div>
+
       <div style={{ flex: '1', 'min-height': '0', display: 'grid', 'grid-template-columns': selected() ? 'minmax(220px, 2fr) minmax(260px, 3fr)' : '1fr' }}>
         {/* Table */}
         <div style={{ display: 'flex', 'flex-direction': 'column', 'min-width': '0', 'min-height': '0' }}>
@@ -236,7 +338,7 @@ export const NetworkView: Component<{
               display: 'grid',
               'grid-template-columns': columns(),
               gap: '8px',
-              padding: '0 8px',
+              padding: '0 10px',
               height: '20px',
               'align-items': 'center',
               'font-size': '9.5px',
@@ -254,7 +356,8 @@ export const NetworkView: Component<{
             <Show when={!compact()}>
               <span>{t('devtools.net.col.type')}</span>
               <span style={{ 'text-align': 'right' }}>{t('devtools.net.col.size')}</span>
-              <span>{t('devtools.net.col.time')}</span>
+              <span style={{ 'text-align': 'right' }}>{t('devtools.net.col.time')}</span>
+              <span />
             </Show>
           </div>
           <div
@@ -269,40 +372,58 @@ export const NetworkView: Component<{
             onKeyDown={onListKeyDown}
             style={{ flex: '1', 'min-height': '0', 'overflow-y': 'auto', position: 'relative', outline: 'none' }}
           >
-            <Show when={totalCount() === 0 && props.state().navs.length === 0}>
-              <div data-devtools-net-empty style={{ ...MUTED_NOTE, padding: '14px 10px', 'text-align': 'center' }}>{t('devtools.net.empty')}</div>
+            <Show when={shownCount() === 0 && totalCount() === 0}>
+              <EmptyState
+                attr="data-devtools-net-empty"
+                icon="network"
+                title={t('devtools.net.empty_title')}
+                hint={t('devtools.net.empty_hint')}
+                footnote={props.state().navs.length > 0 ? gapLabel(props.state().navs, 'network') : undefined}
+              />
+            </Show>
+            <Show when={shownCount() === 0 && totalCount() > 0}>
+              <EmptyState
+                attr="data-devtools-net-empty-filter"
+                icon="filter"
+                title={t('devtools.net.empty_filter')}
+                action={{ label: t('devtools.net.clear_filters'), onClick: () => props.setFilter({ ...DEFAULT_NET_FILTER, slowMs: f().slowMs }) }}
+              />
             </Show>
             <div style={{ height: `${rows().length * ROW_HEIGHT}px`, position: 'relative' }}>
               <Index each={visible()}>
                 {(row, i) => {
                   const top = () => (range().first + i) * ROW_HEIGHT;
                   return (
-                    <Show
-                      when={row().kind === 'req' ? (row() as Extract<Row, { kind: 'req' }>) : null}
-                      fallback={<NavSeparator section={(row() as Extract<Row, { kind: 'nav' }>).section} top={top()} />}
-                    >
-                      {(rq) => (
-                        <ReqRow
-                          row={rq()}
-                          top={top()}
-                          columns={columns()}
-                          compact={compact()}
-                          selected={props.selectedId() === rq().req.id}
-                          id={optionId(rq().req.id)}
-                          onSelect={() => props.setSelectedId(props.selectedId() === rq().req.id ? null : rq().req.id)}
-                        />
-                      )}
-                    </Show>
+                    <Switch>
+                      <Match when={row().kind === 'req' ? (row() as Extract<Row, { kind: 'req' }>) : null}>
+                        {(rq) => (
+                          <ReqRow
+                            row={rq()}
+                            top={top()}
+                            columns={columns()}
+                            compact={compact()}
+                            slowMs={f().slowMs}
+                            selected={props.selectedId() === rq().req.id}
+                            id={optionId(rq().req.id)}
+                            onSelect={() => props.setSelectedId(props.selectedId() === rq().req.id ? null : rq().req.id)}
+                          />
+                        )}
+                      </Match>
+                      <Match when={row().kind === 'gap' ? (row() as Extract<Row, { kind: 'gap' }>) : null}>
+                        {(g) => (
+                          <div style={{ position: 'absolute', top: `${top()}px`, left: '0', right: '0', height: `${ROW_HEIGHT}px` }}>
+                            <NavGap navs={g().navs} label={gapLabel(g().navs, 'network')} />
+                          </div>
+                        )}
+                      </Match>
+                      <Match when={row().kind === 'nav' ? (row() as Extract<Row, { kind: 'nav' }>) : null}>
+                        {(n) => <NavSeparator section={n().section} top={top()} />}
+                      </Match>
+                    </Switch>
                   );
                 }}
               </Index>
             </div>
-            <Show when={totalCount() > 0 && shownCount() === 0}>
-              <div data-devtools-net-empty-filter style={{ ...MUTED_NOTE, padding: '10px', 'text-align': 'center' }}>{t('devtools.net.empty_filter')}</div>
-            </Show>
-          </div>
-          <div data-devtools-net-count style={{ ...MUTED_NOTE, padding: '2px 8px', 'border-top': '1px solid var(--border-subtle)', 'flex-shrink': '0', 'font-size': '10px' }}>
-            {t('devtools.net.count', { shown: String(shownCount()), total: String(totalCount()) })}
           </div>
         </div>
 
@@ -327,38 +448,31 @@ export const NetworkView: Component<{
   );
 };
 
+const SumDot: Component = () => <span aria-hidden="true" style={{ color: 'var(--text-ghost)' }}>·</span>;
+
+function sumButton(color: string, active: boolean): JSX.CSSProperties {
+  return {
+    padding: '0 6px',
+    height: '18px',
+    'border-radius': '999px',
+    border: `1px solid ${active ? color : 'transparent'}`,
+    background: active ? `color-mix(in srgb, ${color} 16%, transparent)` : 'transparent',
+    color,
+    'font-size': '11px',
+    'font-weight': '700',
+    'font-family': 'inherit',
+    cursor: 'pointer',
+    'margin-inline': '-6px',
+  };
+}
+
 const NavSeparator: Component<{ section: Section<NetRequest>; top: number }> = (p) => (
-  <div
-    role="separator"
-    aria-label={p.section.nav ? navLabel(p.section.nav) : t('devtools.nav.unknown')}
-    data-devtools-nav={p.section.navId}
-    data-nav-kind={p.section.nav?.kind ?? 'unknown'}
-    title={p.section.nav?.url}
-    style={{
-      position: 'absolute',
-      top: `${p.top}px`,
-      left: '0',
-      right: '0',
-      height: `${ROW_HEIGHT}px`,
-      display: 'flex',
-      'align-items': 'center',
-      gap: '8px',
-      padding: '0 8px',
-      'box-sizing': 'border-box',
-      'font-size': '10px',
-      'font-weight': '600',
-      color: 'var(--horizon)',
-      background: 'color-mix(in srgb, var(--horizon) 7%, transparent)',
-      'border-top': '1px solid color-mix(in srgb, var(--horizon) 35%, transparent)',
-      'white-space': 'nowrap',
-      overflow: 'hidden',
-    }}
-  >
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ 'flex-shrink': '0' }}>
-      <polyline points="23 4 23 10 17 10" />
-      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-    </svg>
-    <span style={{ overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{p.section.nav ? navLabel(p.section.nav) : t('devtools.nav.unknown')}</span>
+  <div style={{ position: 'absolute', top: `${p.top}px`, left: '0', right: '0', height: `${ROW_HEIGHT}px` }}>
+    <NavLine
+      navId={p.section.navId}
+      nav={p.section.nav}
+      label={p.section.nav ? (p.section.items.length === 0 ? emptySectionLabel(p.section.nav, 'network') : navLabel(p.section.nav)) : t('devtools.nav.unknown')}
+    />
   </div>
 );
 
@@ -367,6 +481,7 @@ const ReqRow: Component<{
   top: number;
   columns: string;
   compact: boolean;
+  slowMs: number;
   selected: boolean;
   id: string;
   onSelect: () => void;
@@ -376,9 +491,12 @@ const ReqRow: Component<{
   const color = () => toneColor(tone());
   const bad = () => tone() === 'error' || tone() === 'failed' || tone() === 'warn';
   const bar = () => waterfallBar(r(), p.row.start, p.row.end);
+  const dTone = () => durationTone(r().durationMs, p.slowMs);
+  const dColor = () => durationColor(dTone());
   const timeTip = () => t('devtools.since_nav', { rel: formatSinceNav(r().startTs, p.row.start), abs: formatClockMs(r().startTs) });
+  const pill = () => statusPillText(r());
   const label = () =>
-    `${r().method.toUpperCase()} ${requestPath(r().url)}, ${statusLabel(r())}, ${r().kind}${r().sizeBytes != null ? `, ${formatBytes(r().sizeBytes)}` : ''}${r().durationMs != null ? `, ${formatDuration(r().durationMs!)}` : ''}`;
+    `${r().method.toUpperCase()} ${requestPath(r().url)}, ${pill()}, ${r().kind}${r().sizeBytes != null ? `, ${formatBytes(r().sizeBytes)}` : ''}${r().durationMs != null ? `, ${formatDuration(r().durationMs!)}` : ''}${r().action ? `, ${actionText(r().action!)}` : ''}`;
   return (
     <div
       role="option"
@@ -387,6 +505,7 @@ const ReqRow: Component<{
       aria-label={label()}
       data-devtools-req={r().id}
       data-tone={tone()}
+      data-duration-tone={dTone()}
       data-pending={r().pending ? 'true' : undefined}
       onClick={() => p.onSelect()}
       style={{
@@ -398,42 +517,82 @@ const ReqRow: Component<{
         display: 'grid',
         'grid-template-columns': p.columns,
         gap: '8px',
-        padding: '0 8px',
+        padding: '0 10px 0 8px',
         'box-sizing': 'border-box',
         'align-items': 'center',
-        'font-size': '11px',
+        'font-size': '11.5px',
         cursor: 'pointer',
         'border-top': '1px solid var(--border-subtle)',
-        background: p.selected ? 'var(--accent-bg)' : bad() ? `color-mix(in srgb, ${color()} 7%, transparent)` : 'transparent',
-        color: bad() ? color() : 'var(--text-primary)',
+        'border-left': `2px solid ${p.selected ? 'var(--accent)' : bad() ? color() : 'transparent'}`,
+        background: p.selected ? 'var(--accent-bg)' : bad() ? `color-mix(in srgb, ${color()} 6%, transparent)` : 'transparent',
+        color: 'var(--text-primary)',
       }}
     >
-      <span class="mono" style={{ 'font-weight': '700', 'font-size': '10.5px', overflow: 'hidden' }}>{r().method.toUpperCase()}</span>
-      <span class="mono" title={r().url} style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{requestPath(r().url)}</span>
-      <span class="mono" data-devtools-req-status style={{ color: color(), 'font-weight': '700', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>{statusLabel(r())}</span>
+      <span class="mono" style={{ 'font-weight': '700', 'font-size': '10.5px', color: bad() ? color() : 'var(--text-secondary)', overflow: 'hidden' }}>{r().method.toUpperCase()}</span>
+      <span style={{ display: 'flex', 'align-items': 'baseline', gap: '8px', 'min-width': '0', overflow: 'hidden' }}>
+        <span class="mono" title={r().url} style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap', 'min-width': '0', 'flex-shrink': '1' }}>
+          {requestPath(r().url)}
+        </span>
+        <Show when={r().action}>
+          {(a) => (
+            <span
+              data-devtools-req-action
+              title={t('devtools.net.action_tip', { action: actionText(a()) })}
+              style={{ 'flex-shrink': '0', 'font-size': '10.5px', color: 'var(--text-muted)', 'white-space': 'nowrap', 'max-width': '160px', overflow: 'hidden', 'text-overflow': 'ellipsis' }}
+            >
+              ← {a().label}
+            </span>
+          )}
+        </Show>
+      </span>
+      <span style={{ 'min-width': '0', display: 'flex' }}>
+        <span
+          class="mono"
+          data-devtools-req-status
+          data-devtools-req-status-text={pill()}
+          title={r().failed ? r().failed : pill()}
+          style={{
+            'max-width': '100%',
+            padding: '1px 7px',
+            'border-radius': '999px',
+            'font-size': '10.5px',
+            'font-weight': '700',
+            color: color(),
+            background: `color-mix(in srgb, ${color()} ${tone() === 'ok' ? '10' : '16'}%, transparent)`,
+            overflow: 'hidden',
+            'text-overflow': 'ellipsis',
+            'white-space': 'nowrap',
+          }}
+        >
+          {r().failed || r().status == null ? statusLabel(r()) : pill()}
+        </span>
+      </span>
       <Show when={!p.compact}>
         <span class="mono" style={{ color: 'var(--text-muted)', 'font-size': '10.5px' }}>{TYPE_LABEL[r().kind] ?? r().kind}</span>
         <span class="mono" style={{ color: 'var(--text-secondary)', 'text-align': 'right', 'font-size': '10.5px' }}>{formatBytes(r().sizeBytes)}</span>
-        <span title={timeTip()} style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'min-width': '0' }}>
-          <span class="mono" data-devtools-req-time style={{ width: '46px', 'flex-shrink': '0', 'font-size': '10.5px', color: 'var(--text-secondary)', 'text-align': 'right' }}>
-            {r().durationMs != null ? formatDuration(r().durationMs!) : '…'}
-          </span>
-          <span aria-hidden="true" style={{ position: 'relative', flex: '1', height: '6px', 'min-width': '30px', background: 'var(--surface-2)', 'border-radius': '3px', overflow: 'hidden' }}>
-            <span
-              data-devtools-waterfall
-              style={{
-                position: 'absolute',
-                top: '0',
-                bottom: '0',
-                left: `${bar().left}%`,
-                width: `${bar().width}%`,
-                'min-width': '2px',
-                background: r().pending ? 'var(--text-muted)' : bad() ? color() : 'var(--horizon)',
-                opacity: r().pending ? '0.6' : '1',
-                'border-radius': '3px',
-              }}
-            />
-          </span>
+        <span
+          class="mono"
+          data-devtools-req-time
+          title={timeTip()}
+          style={{ 'font-size': '10.5px', color: dColor(), 'font-weight': dTone() === 'normal' ? '400' : '700', 'text-align': 'right', 'white-space': 'nowrap' }}
+        >
+          {r().durationMs != null ? formatDuration(r().durationMs!) : '…'}
+        </span>
+        <span aria-hidden="true" title={timeTip()} style={{ position: 'relative', height: '6px', 'min-width': '30px', background: 'var(--surface-2)', 'border-radius': '3px', overflow: 'hidden' }}>
+          <span
+            data-devtools-waterfall
+            style={{
+              position: 'absolute',
+              top: '0',
+              bottom: '0',
+              left: `${bar().left}%`,
+              width: `${bar().width}%`,
+              'min-width': '2px',
+              background: r().pending ? 'var(--text-muted)' : bad() ? color() : dTone() !== 'normal' ? dColor() : 'var(--horizon)',
+              opacity: r().pending ? '0.6' : '1',
+              'border-radius': '3px',
+            }}
+          />
         </span>
       </Show>
     </div>
