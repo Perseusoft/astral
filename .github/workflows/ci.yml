@@ -103,6 +103,10 @@ jobs:
       - run: pnpm install
       - run: pnpm type-check
       - run: pnpm test
+      # Local plugins (#30): the music mock must keep passing the conformance
+      # suite, and the suite must keep catching broken plugins. Plain Node, no deps.
+      - name: Plugin mock conformance
+        run: node --test tools/mock-plugins/test/*.test.mjs
 
   # `pnpm test` (vitest) deliberately EXCLUDES packages/astral-gateway and
   # packages/astral-sentinel: they import `bun:test`, which vitest cannot run.
