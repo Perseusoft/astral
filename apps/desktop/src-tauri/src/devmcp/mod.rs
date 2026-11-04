@@ -19,11 +19,13 @@
 //!   scope: Scope;                // default 'shared'
 //!   groups: { read, navigate, interact, network, console, screenshot: boolean;  // default true
 //!             evaluate, passwordFields: boolean;                                // default false
-//!             script: boolean };   // default false: the `run_script` tool (agent JS in Astral's sandbox)
+//!             script: boolean;     // default false: the `run_script` tool (agent JS in Astral's sandbox)
+//!             tests: boolean };    // default true, effective only with script: astral.test + test_runs_* tools
 //!   slowApiMs: number;           // default 1500 (clamped to 100..=120000): Error Inbox `slow` threshold
 //!   compactTools: boolean;       // default false. Code mode: with groups.script on, tools/list shows only
 //!                                // run_script, list_tabs, open_tab, snapshot, screenshot, errors (each still
-//!                                // subject to its own group); the rest is reached through run_script.
+//!                                // subject to its own group) and test_run_get; the rest is reached through run_script.
+//!   testRunsKeep: number;        // default 50 (clamped to 1..=1000): test-run folders kept
 //! }
 //! // Missing keys in a saved file or in devmcp_set_settings take their defaults, so older
 //! // frontends keep working. Changing groups/compactTools sends notifications/tools/list_changed
@@ -50,6 +52,23 @@
 //! listen<{ requestId, tabId, url }>('devmcp:open-tab-request', …);
 //!   // Create a browser panel whose id is exactly `tabId` and mount it (browser_tab_open(tabId, url, …)).
 //!   // Rust resolves the request when that webview is created; it times out after 15 s.
+//! ```
+//!
+//! ## Test runs (`testrun.rs` / `testexec.rs` in `astral-mcp`, #31), main window only
+//!
+//! An agent's `run_script` can record a test run (`astral.test`); each run is
+//! a folder `<data_dir>/astral/test-runs/<id>/` with `report.html`,
+//! `report.json` and the PNGs (plus `recording.png`/`recording.mp4` and
+//! `frames/` with `record: 'video'`; the mp4 is encoded by `video.rs` with
+//! AVFoundation on macOS). The newest `testRunsKeep` folders are kept.
+//!
+//! ```ts
+//! // TestRunBrief: see crates/astral-mcp/src/testrun.rs `RunBrief` (camelCase):
+//! // { id, name, status: 'running'|'passed'|'failed', startedAt, durationMs,
+//! //   totals: { steps, passed, failed, assertions, assertionsFailed, screenshots },
+//! //   summary /* markdown */, error?, dir, reportHtml, reportJson }
+//! await invoke<TestRunBrief[]>('devtools_test_runs_list', { limit });   // newest first, default 50
+//! await invoke('devtools_test_run_open', { id, reveal });               // report.html in the browser, or reveal the folder
 //! ```
 //!
 //! ## Error Inbox (`errors.rs` in `astral-mcp`), main window only
@@ -155,6 +174,7 @@
 #![allow(clippy::doc_markdown)]
 
 pub mod clients;
+pub mod video;
 pub mod webkit;
 
 use std::collections::{HashMap, HashSet};
@@ -803,6 +823,14 @@ impl Host for DevMcp {
         fetch_local(url, max_bytes).await
     }
 
+    fn test_runs_dir(&self) -> Option<PathBuf> {
+        test_runs_dir()
+    }
+
+    async fn encode_video(&self, frames: Vec<(PathBuf, u64)>, out: PathBuf) -> Result<(), String> {
+        tokio::task::spawn_blocking(move || video::encode_mp4(&frames, &out)).await.map_err(|e| e.to_string())?
+    }
+
     fn on_errors(&self, tab_id: &str, changed: &[ErrorGroup]) {
         let Some(latest) = changed.last().cloned() else { return };
         // Agents: only reachable tabs, only kinds their groups allow (checked
@@ -1243,6 +1271,60 @@ pub fn devtools_activity_clear(webview: tauri::Webview, tab_id: String, what: St
     let what = astral_mcp::feed::ClearWhat::parse(&what).ok_or_else(|| format!("what must be 'network', 'console' or 'all', not {what:?}"))?;
     state()?.hub.feed.clear(&tab_id, what);
     Ok(())
+}
+
+// ── Test runs (main window only) ─────────────────────────────────────────────
+
+/// `<data_dir>/astral/test-runs`: where `astral.test` writes its reports.
+#[must_use]
+pub fn test_runs_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("astral").join("test-runs"))
+}
+
+/// The recorded test runs, newest first (`limit`, default 50).
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn devtools_test_runs_list(webview: tauri::Webview, limit: Option<usize>) -> Result<Vec<astral_mcp::testrun::RunBrief>, String> {
+    main_only(&webview)?;
+    let Some(root) = test_runs_dir() else { return Ok(Vec::new()) };
+    let limit = limit.unwrap_or(50).clamp(1, 1000);
+    tokio::task::spawn_blocking(move || astral_mcp::testrun::list_runs(&root, limit)).await.map_err(|e| e.to_string())
+}
+
+/// Open a run's `report.html` in the default browser, or (`reveal: true`)
+/// show its folder in Finder / the file manager.
+///
+/// # Errors
+///
+/// When called from anything but the main window, for an unknown id, or when
+/// the system cannot open it.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_test_run_open(webview: tauri::Webview, id: String, reveal: Option<bool>) -> Result<(), String> {
+    main_only(&webview)?;
+    let report = test_run_report_path(&id)?;
+    if reveal.unwrap_or(false) {
+        tauri_plugin_opener::reveal_item_in_dir(&report).map_err(|e| format!("could not show the report: {e}"))
+    } else {
+        tauri_plugin_opener::open_path(&report, None::<&str>).map_err(|e| format!("could not open the report: {e}"))
+    }
+}
+
+/// The `report.html` of a run, if the id is one of ours and it exists.
+fn test_run_report_path(id: &str) -> Result<PathBuf, String> {
+    if !astral_mcp::testrun::valid_run_id(id) {
+        return Err("not a test run id".into());
+    }
+    let path = test_runs_dir().ok_or("no data directory")?.join(id).join("report.html");
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!("no report for test run {id}"))
+    }
 }
 
 /// A tab's feed, from Rust (used by the e2e example).

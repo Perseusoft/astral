@@ -473,6 +473,13 @@ export interface DevMcpGroups {
    * send it; read it through `?? false`.
    */
   script?: boolean;
+  /**
+   * Test runs (issue #31): `astral.test`/`astral.step`/`astral.expect` in
+   * scripts and the `test_runs_list`/`test_run_get` tools. On by default but
+   * only effective while `script` is on. Optional for the same reason as
+   * `script`; read it through `?? true`.
+   */
+  tests?: boolean;
 }
 
 /** `policy.rs` `Settings`. */
@@ -494,6 +501,8 @@ export interface DevMcpSettings {
    * the same reason as `groups.script`; read it through `?? false`.
    */
   compactTools?: boolean;
+  /** Test-run folders kept (oldest deleted first). Rust default 50, range 1–1000. */
+  testRunsKeep?: number;
 }
 
 /** `slowApiMs` when Rust did not say. */
@@ -962,3 +971,43 @@ export const devtoolsNavigationsList = (tabId: string, sinceSeq?: number): Promi
 /** `'all'` also drops the navigation marks; `'network'` / `'console'` keep them. */
 export const devtoolsActivityClear = (tabId: string, what: DevtoolsClearWhat): Promise<void> =>
   invoke('devtools_activity_clear', { tabId, what });
+
+// ── Test runs (`devmcp/mod.rs`, issue #31) ──────────────────────────────────
+
+/** `testrun.rs` `Status`. */
+export type TestRunStatus = 'running' | 'passed' | 'failed';
+
+/** `testrun.rs` `Summary`. */
+export interface TestRunTotals {
+  steps: number;
+  passed: number;
+  failed: number;
+  assertions: number;
+  assertionsFailed: number;
+  screenshots: number;
+}
+
+/** `testrun.rs` `RunBrief`: one run under `<data_dir>/astral/test-runs/<id>/`. */
+export interface TestRunBrief {
+  id: string;
+  name: string;
+  status: TestRunStatus;
+  /** Epoch ms. */
+  startedAt: number;
+  durationMs: number;
+  totals: TestRunTotals;
+  /** Markdown, ready to paste into an issue comment. */
+  summary: string;
+  error?: string;
+  dir: string;
+  reportHtml: string;
+  reportJson: string;
+}
+
+/** The recorded test runs, newest first. Main window only. */
+export const devtoolsTestRunsList = (limit?: number): Promise<TestRunBrief[]> =>
+  invoke<TestRunBrief[]>('devtools_test_runs_list', limit == null ? {} : { limit });
+
+/** Open a run's report.html in the system browser, or (`reveal`) show its folder. */
+export const devtoolsTestRunOpen = (id: string, reveal = false): Promise<void> =>
+  invoke('devtools_test_run_open', { id, reveal });

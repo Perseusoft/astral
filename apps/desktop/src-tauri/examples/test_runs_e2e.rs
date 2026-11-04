@@ -1,0 +1,305 @@
+//! End-to-end check of test runs (#31) against a real WKWebView panel and
+//! DevLab: `run_script` + `astral.test` drives a login, a password reset
+//! through DevLab's mailbox and a failing checkout, and each run leaves a
+//! report folder with screenshots, evidence, an action timeline and (for one
+//! run) a recording.
+//!
+//! Not a `cargo test`: it needs a window server and DevLab with the account
+//! pages (`tools/devlab`, `/login`, `/forgot-password`, `/__devlab/mailbox`).
+//! Run by hand (macOS):
+//!
+//! ```text
+//! node tools/devlab/server.mjs --port 4557 &
+//! cargo build -p astral-mcp
+//! HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d)/dev \
+//!   TEST_RUNS_E2E_URL=http://127.0.0.1:4557 TEST_RUNS_E2E_BRIDGE=target/debug/astral-mcp \
+//!   cargo run -p astral-desktop --example test_runs_e2e
+//! ```
+//!
+//! `HOME` is overridden so settings, the audit log and the test runs go to a
+//! scratch directory (`$HOME/Library/Application Support/astral/test-runs`).
+//! The example resets DevLab first (`POST /__devlab/reset`). It opens
+//! nothing on its own: it prints the report paths. One line per check;
+//! exits 1 on the first failure.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+const TAB: &str = "panel-tests";
+const SECRETS: &[&str] = &["Demo1234!", "Nueva5678", "mala-clave"];
+
+struct Mcp {
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    id: u64,
+}
+
+impl Mcp {
+    /// A request; notifications seen meanwhile are printed (progress) and returned.
+    async fn request(&mut self, method: &str, params: Value) -> (Value, Vec<Value>) {
+        self.id += 1;
+        let msg = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+        self.stdin.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+        let mut notes = Vec::new();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(150), self.lines.next_line()).await.expect("timeout").unwrap().expect("bridge closed");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"] == json!(self.id) {
+                return (v, notes);
+            }
+            if v["method"] == "notifications/progress" {
+                println!("      · {}", v["params"]["message"].as_str().unwrap_or_default());
+            }
+            notes.push(v);
+        }
+    }
+    async fn notify(&mut self, method: &str) {
+        let msg = json!({"jsonrpc": "2.0", "method": method});
+        self.stdin.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+    }
+    async fn call(&mut self, tool: &str, args: Value) -> Value {
+        self.request("tools/call", json!({"name": tool, "arguments": args})).await.0["result"].clone()
+    }
+    async fn script(&mut self, code: &str, timeout_ms: u64) -> (Value, Vec<Value>) {
+        let (r, notes) = self.request("tools/call", json!({"name": "run_script", "arguments": {"code": code, "tabId": TAB, "timeoutMs": timeout_ms}, "_meta": {"progressToken": format!("e2e-{}", self.id)}})).await;
+        (r["result"].clone(), notes)
+    }
+}
+
+fn text(r: &Value) -> String {
+    r["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+fn body(r: &Value) -> Value {
+    let t = text(r);
+    let start = t.find(">>>\n").map_or(0, |i| i + 4);
+    let end = t.rfind("\n<<<END").unwrap_or(t.len());
+    serde_json::from_str(&t[start..end]).unwrap_or_else(|e| json!({"unparsed": t, "error": e.to_string()}))
+}
+
+fn check(name: &str, ok: bool, detail: &str) {
+    println!("{} {name}{}", if ok { "PASS" } else { "FAIL" }, if ok { String::new() } else { format!(": {detail}") });
+    if !ok {
+        std::process::exit(1);
+    }
+}
+
+fn all_bytes(dir: &Path) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(all_bytes(&p));
+        } else if let Ok(b) = std::fs::read(&p) {
+            out.extend(b);
+        }
+    }
+    out
+}
+
+/// `POST <base><path>` with a JSON body, the minimal way.
+async fn post(base: &str, path: &str, body: &str) {
+    let hostport = base.trim_start_matches("http://").trim_end_matches('/');
+    let Ok(mut s) = tokio::net::TcpStream::connect(hostport).await else { return };
+    let req = format!("POST {path} HTTP/1.1\r\nHost: {hostport}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let _ = s.write_all(req.as_bytes()).await;
+    let mut buf = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(3), s.read_to_end(&mut buf)).await;
+}
+
+/// Check one finished run: its folder, report and that no secret leaked.
+fn check_run(label: &str, run: &Value, want: &str) -> (PathBuf, Value) {
+    check(&format!("{label}: the run is {want}"), run["status"] == want, &run.to_string());
+    let dir = PathBuf::from(run["dir"].as_str().unwrap_or_default());
+    let report: Value = serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap_or_default()).unwrap_or(Value::Null);
+    let html = std::fs::read_to_string(dir.join("report.html")).unwrap_or_default();
+    check(&format!("{label}: report.json and report.html written"), report["id"] == run["id"] && html.contains("<html lang=\"es\""), &dir.display().to_string());
+    let bytes = all_bytes(&dir);
+    for s in SECRETS {
+        check(&format!("{label}: «{s}» appears nowhere in the run folder"), !bytes.windows(s.len()).any(|w| w == s.as_bytes()), "");
+    }
+    check(&format!("{label}: a markdown summary"), report["summary"].as_str().is_some_and(|m| m.contains("report.html")), &report["summary"].to_string());
+    (dir, report)
+}
+
+async fn scenario(app: tauri::AppHandle) {
+    let base = std::env::var("TEST_RUNS_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:4557".into());
+    let bridge = std::env::var("TEST_RUNS_E2E_BRIDGE").expect("TEST_RUNS_E2E_BRIDGE");
+    post(&base, "/__devlab/reset", "{}").await;
+
+    astral_desktop::commands::browser::browser_tab_open(app.clone(), TAB.into(), Some(format!("{base}/")), 0.0, 40.0, 1000.0, 760.0, None)
+        .await
+        .expect("browser_tab_open");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let mut child = tokio::process::Command::new(&bridge).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bridge");
+    let mut mcp = Mcp { stdin: child.stdin.take().unwrap(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), id: 0 };
+    let (init, _) = mcp.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test-runs-e2e", "version": "1"}})).await;
+    check("initialize", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
+    mcp.notify("notifications/initialized").await;
+    let (list, _) = mcp.request("tools/list", json!({})).await;
+    check("tools/list has the test-run tools", list.to_string().contains("\"test_runs_list\"") && list.to_string().contains("\"test_run_get\""), &list.to_string());
+
+    // ── (a) Login: wrong password, then the right one. record: actions ──
+    let login = format!(
+        r#"
+return await astral.test('Login con cuenta', async () => {{
+  await astral.step('Abrir /account sin sesión', async () => {{
+    await astral.navigate({{url: '{base}/account'}});
+    await astral.expect.url('/login?next=');
+    await astral.expect.visible({{role: 'heading', name: 'Iniciar sesión'}});
+  }});
+  await astral.step('Contraseña incorrecta', async () => {{
+    await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'mala-clave'}});
+    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
+    await astral.expect.text('Correo o contraseña incorrectos');
+    await astral.expect.request({{urlContains: '/api/auth/login', method: 'POST', status: 401}});
+    await astral.expect.noErrors({{ignoreStatus: [401]}});
+  }});
+  await astral.step('Contraseña correcta', async () => {{
+    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'Demo1234!'}});
+    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
+    await astral.expect.url(/\/account$/, {{timeoutMs: 8000}});
+    await astral.expect.text('Hola, Usuaria Demo');
+    await astral.expect.noErrors();
+  }});
+}}, {{record: 'actions'}});
+"#
+    );
+    let (r, notes) = mcp.script(&login, 90_000).await;
+    let v = body(&r);
+    check("login: run_script answered with testRuns", v["testRuns"].is_array(), &v.to_string());
+    let run = v["result"].clone();
+    check("login: progress notifications arrived live", notes.iter().any(|n| n["params"]["message"].as_str().is_some_and(|m| m.contains("step 2 «Contraseña incorrecta»"))), &format!("{notes:?}"));
+    let (dir, report) = check_run("login", &run, "passed");
+    let steps = report["steps"].as_array().cloned().unwrap_or_default();
+    let typed: Vec<Value> = steps.iter().flat_map(|s| s["actions"].as_array().cloned().unwrap_or_default()).filter(|a| a["tool"] == "type").collect();
+    check("login: the e-mail is shown, passwords are masked", typed.iter().any(|a| a["detail"] == "demo@devlab.test") && typed.iter().filter(|a| a["detail"] == "••••••").count() == 2, &format!("{typed:?}"));
+    let clicks: Vec<Value> = steps.iter().flat_map(|s| s["actions"].as_array().cloned().unwrap_or_default()).filter(|a| a["tool"] == "click").collect();
+    check(
+        "login: each click has a marker point, a caption and a screenshot",
+        !clicks.is_empty() && clicks.iter().all(|a| a["caption"] == "clic «Iniciar sesión»" && a["shot"].as_str().is_some_and(|f| dir.join(f).exists())) && clicks.iter().any(|a| a["point"]["x"].is_number()),
+        &format!("{clicks:?}"),
+    );
+    println!("      report: {}", dir.join("report.html").display());
+
+    // ── (b) Forgot password through the mailbox. record: video ──
+    let forgot = format!(
+        r#"
+return await astral.test('Recuperar contraseña', async () => {{
+  await astral.step('Pedir el enlace', async () => {{
+    await astral.navigate({{url: '{base}/forgot-password'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
+    await astral.click({{locator: {{role: 'button', name: 'Enviar enlace'}}}});
+    await astral.expect.text('Si el correo existe');
+    await astral.expect.request({{urlContains: '/api/auth/forgot', method: 'POST', status: '2xx'}});
+  }});
+  await astral.step('Abrir el correo', async () => {{
+    await astral.navigate({{url: '{base}/__devlab/mailbox'}});
+    await astral.click({{locator: {{role: 'link', name: 'Restablecer contraseña', nth: 0}}}});
+    await astral.expect.url('/reset-password?token=', {{timeoutMs: 8000}});
+  }});
+  await astral.step('Nueva contraseña', async () => {{
+    await astral.type({{locator: {{role: 'textbox', name: 'Nueva contraseña'}}, text: 'Nueva5678'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Confirmar contraseña'}}, text: 'Nueva5678'}});
+    await astral.click({{locator: {{role: 'button', name: 'Guardar contraseña'}}}});
+    await astral.expect.text('Contraseña actualizada');
+    await astral.screenshot({{name: 'contraseña guardada'}});
+  }});
+  await astral.step('Entrar con la nueva', async () => {{
+    await astral.navigate({{url: '{base}/login'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'Nueva5678'}});
+    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
+    await astral.expect.url(/\/account$/, {{timeoutMs: 8000}});
+  }});
+}}, {{record: 'video'}});
+"#
+    );
+    let (r, _) = mcp.script(&forgot, 120_000).await;
+    let v = body(&r);
+    let run = v["result"].clone();
+    let (dir, report) = check_run("forgot password", &run, "passed");
+    let video = &report["video"];
+    check("forgot password: frames recorded", video["frames"].as_array().is_some_and(|f| f.len() >= 8), &video.to_string());
+    check("forgot password: animated PNG written", video["file"] == "recording.png" && dir.join("recording.png").exists(), &video.to_string());
+    check("forgot password: H.264 mp4 written by AVFoundation", video["mp4"] == "recording.mp4" && std::fs::metadata(dir.join("recording.mp4")).is_ok_and(|m| m.len() > 1000), &video.to_string());
+    println!("      report: {}", dir.join("report.html").display());
+
+    // ── (c) Checkout fails: evidence of the failure. record: steps ──
+    let checkout = format!(
+        r#"
+return await astral.test('Pagar en la tienda', async () => {{
+  await astral.step('Iniciar sesión en la tienda', async () => {{
+    await astral.navigate({{url: '{base}/'}});
+    // The previous run left a session: log out first.
+    if ((await astral.find({{role: 'button', name: 'Cerrar sesión'}})).count) await astral.click({{locator: {{role: 'button', name: 'Cerrar sesión'}}}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Usuario'}}, text: 'demo'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'demo'}});
+    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
+    await astral.expect.visible({{role: 'button', name: 'Cerrar sesión'}});
+  }});
+  await astral.step('Pagar', async () => {{
+    await astral.click({{locator: {{role: 'button', name: 'Pagar'}}}});
+    await astral.expect.request({{urlContains: '/api/checkout', method: 'POST', status: '2xx'}});
+  }});
+  await astral.step('Sin errores tras pagar', async () => {{
+    await astral.expect.noErrors({{waitMs: 800}});
+  }});
+}}, {{continueOnFailure: true}});
+"#
+    );
+    let (r, _) = mcp.script(&checkout, 90_000).await;
+    let v = body(&r);
+    let run = v["result"].clone();
+    let (dir, report) = check_run("checkout", &run, "failed");
+    let pay = &report["steps"][1];
+    check("checkout: the Pagar step failed on expect.request with the 500", pay["status"] == "failed" && pay["failedAssertion"]["kind"] == "request" && pay["failedAssertion"]["actual"].as_str().is_some_and(|a| a.contains("500")), &pay.to_string());
+    check("checkout: the failing request in detail", pay["evidence"]["network"]["failing"].as_array().is_some_and(|f| f.iter().any(|x| x["url"].as_str().is_some_and(|u| u.contains("/api/checkout")))), &pay["evidence"]["network"].to_string());
+    check("checkout: Error Inbox groups with error_detail and MCP hints", pay["evidence"]["errorDetails"].as_array().is_some_and(|d| !d.is_empty()) && pay["evidence"]["debug"]["tabId"] == TAB, &pay["evidence"].to_string());
+    check("checkout: a screenshot of the failure", pay["evidence"]["screenshots"].as_array().is_some_and(|s| s.iter().any(|x| x["file"].as_str().is_some_and(|f| dir.join(f).exists()))), "");
+    check("checkout: continueOnFailure ran the third step", report["steps"].as_array().is_some_and(|s| s.len() == 3), "");
+    println!("      report: {}", dir.join("report.html").display());
+    println!("      summary:\n{}", report["summary"].as_str().unwrap_or_default());
+
+    // ── the tools ──
+    let l = mcp.call("test_runs_list", json!({})).await;
+    check("test_runs_list lists the three runs", text(&l).matches("\n").count() >= 2 && text(&l).contains("recuperar-contrasena"), &text(&l));
+    let g = mcp.call("test_run_get", json!({"id": run["id"], "includeScreenshot": true})).await;
+    let content = g["content"].as_array().cloned().unwrap_or_default();
+    check("test_run_get returns the failed step's screenshot as an image", content.len() == 2 && content[1]["type"] == "image", &g.to_string());
+
+    let _ = child.kill().await;
+    std::process::exit(0);
+}
+
+fn main() {
+    let dir = std::env::var("HOME").expect("HOME");
+    let settings_dir = std::path::Path::new(&dir).join("Library/Application Support/astral");
+    std::fs::create_dir_all(&settings_dir).unwrap();
+    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"script":true,"passwordFields":true}}"#).unwrap();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            astral_desktop::devmcp::init(app.handle());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                scenario(handle).await;
+            });
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                println!("FAIL timeout");
+                astral_desktop::devmcp::shutdown();
+                std::process::exit(1);
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error running the e2e app");
+}
