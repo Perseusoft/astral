@@ -77,6 +77,7 @@ import {
 } from '../../store/devtools-activity';
 import { clearErrors, errorList, errorsActive, errorsLoading, loadErrors, openErrorInbox } from '../../store/devtools-errors';
 import { nativeOcclusion } from '../../store/native-occlusion';
+import { openTestsPanel } from '../../store/saved-tests';
 import { AiBar } from './devtools/AiBar';
 import { ConsoleView, type ConsoleFilter } from './devtools/ConsoleView';
 import { IssuesView } from './devtools/IssuesView';
@@ -395,6 +396,18 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
         <Show when={activityLoading(props.tabId)}>
           <span style={{ 'font-size': '10.5px', color: 'var(--text-muted)' }}>{t('common.loading')}</span>
         </Show>
+        <button
+          type="button"
+          data-devtools-tests
+          title={t('tests.open_panel')}
+          onClick={() => openTestsPanel()}
+          style={{ ...SMALL_BTN, border: '1px solid transparent', color: 'var(--text-muted)' }}
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 3h6M10 3v6L4.5 18.5A2 2 0 006.2 21.5h11.6a2 2 0 001.7-3L14 9V3" />
+          </svg>
+          {t('tests.title')}
+        </button>
         <button
           type="button"
           data-devtools-native

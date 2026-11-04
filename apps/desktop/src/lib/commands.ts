@@ -1227,3 +1227,193 @@ export const devtoolsTestRunsList = (limit?: number): Promise<TestRunBrief[]> =>
 /** Open a run's report.html in the system browser, or (`reveal`) show its folder. */
 export const devtoolsTestRunOpen = (id: string, reveal = false): Promise<void> =>
   invoke('devtools_test_run_open', { id, reveal });
+
+// ── Saved tests and project config (issue #32) ──────────────────────────────
+
+/**
+ * How much evidence a run keeps. `off` = report only; `steps` = a screenshot
+ * per step; `actions` = one per action; `video` = an mp4 of the tab.
+ */
+export type TestRecordMode = 'off' | 'steps' | 'actions' | 'video';
+
+/** Final state of a saved-test run (`tests:finished`, `SavedTest.lastRun`). */
+export type SavedTestRunStatus = 'passed' | 'failed' | 'running' | 'stopped';
+
+export interface SavedTestLastRun {
+  runId: string;
+  status: SavedTestRunStatus;
+  /** Epoch ms (an ISO string is tolerated, see `lib/saved-tests.ts` `toMs`). */
+  at: number | string;
+  durationMs: number;
+}
+
+/** A test under `.astral/tests/<slug>.astral.js` or a temporary one under `<data_dir>`. */
+export interface SavedTest {
+  id: string;
+  slug: string;
+  name: string;
+  /** `owner/repo#n`, a GitHub issue URL, or `#n`. */
+  ticket?: string;
+  projectRoot?: string;
+  temporary: boolean;
+  /** Epoch ms (or ISO) after which a temporary test is deleted. */
+  expiresAt?: number | string;
+  /** The env this test runs against by default. */
+  env?: string;
+  /** Default record mode. */
+  record: TestRecordMode;
+  /** Credential names the script uses (`devlab.demo`). Never values. */
+  credentials: string[];
+  author: 'agent' | 'human';
+  /** Epoch ms (or ISO). */
+  createdAt: number | string;
+  lastRun?: SavedTestLastRun;
+}
+
+export interface SavedTestDetail {
+  test: SavedTest;
+  source: string;
+  /** Best-effort step names parsed from the script. */
+  steps: string[];
+  runs: TestRunBrief[];
+}
+
+export interface TestsRunArgs {
+  id: string;
+  env?: string;
+  record?: TestRecordMode;
+  slowMoMs?: number;
+  stepMode?: boolean;
+}
+
+export interface TestsRunStarted {
+  runId: string;
+  /** The browser tab (panel id) the run drives. */
+  tabId: string;
+}
+
+export type TestStepStatus = 'running' | 'passed' | 'failed' | 'paused';
+
+/** `tests:progress`. */
+export interface TestsProgressEvent {
+  runId: string;
+  testId: string;
+  stepIndex: number;
+  stepName: string;
+  status: TestStepStatus;
+  action?: { kind: string; label: string };
+  error?: string;
+}
+
+/** `tests:finished`. */
+export interface TestsFinishedEvent {
+  runId: string;
+  testId: string;
+  status: Exclude<SavedTestRunStatus, 'running'>;
+  reportHtml: string;
+  /** Markdown, ready to paste into an issue comment. */
+  summary: string;
+  /** ASSUMPTION: path of the mp4 when the run recorded video. */
+  video?: string;
+  error?: string;
+}
+
+/** `tests:open`: show the Tests panel with this test loaded. Never runs it. */
+export interface TestsOpenEvent {
+  testId: string;
+  env?: string;
+}
+
+export const TESTS_PROGRESS_EVENT = 'tests:progress';
+export const TESTS_FINISHED_EVENT = 'tests:finished';
+export const TESTS_OPEN_EVENT = 'tests:open';
+
+export interface AstralProject {
+  root: string;
+  name: string;
+  /** `.astral/config.json` exists. */
+  hasConfig: boolean;
+}
+
+export type CredentialSource = 'keychain' | 'env' | 'local';
+
+export interface AstralCredentialField {
+  field: string;
+  source: CredentialSource;
+  /** Whether a value exists. The value itself never crosses IPC. */
+  set: boolean;
+}
+
+export interface AstralCredential {
+  name: string;
+  username?: string;
+  fields: AstralCredentialField[];
+}
+
+export interface AstralProjectConfig {
+  envs: { name: string; baseUrl: string }[];
+  defaultEnv: string;
+  credentials: AstralCredential[];
+  warnings: string[];
+}
+
+/**
+ * Where saved-test and project commands go: Tauri normally, the in-memory
+ * fixtures (`lib/tests-fixtures.ts`) in a dev build started with
+ * `VITE_ASTRAL_TESTS_FIXTURES=1`, and in tests. Same shape as `PluginBackend`.
+ */
+export type TestsBackend = PluginBackend;
+
+const tauriTestsBackend: TestsBackend = {
+  invoke: <T,>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args),
+};
+
+let testsBackend: TestsBackend = tauriTestsBackend;
+
+/** Swap the tests backend. `null` restores Tauri. */
+export function setTestsBackend(next: TestsBackend | null): void {
+  testsBackend = next ?? tauriTestsBackend;
+}
+
+export function currentTestsBackend(): TestsBackend {
+  return testsBackend;
+}
+
+/** Drop `undefined` so Rust's `Option`s see a missing key, not `null`. */
+function defined(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+}
+
+export const testsList = (filter: { projectRoot?: string; ticket?: string } = {}): Promise<SavedTest[]> =>
+  testsBackend.invoke<SavedTest[]>('tests_list', defined(filter));
+
+export const testsGet = (id: string): Promise<SavedTestDetail> => testsBackend.invoke<SavedTestDetail>('tests_get', { id });
+
+export const testsRun = (args: TestsRunArgs): Promise<TestsRunStarted> =>
+  testsBackend.invoke<TestsRunStarted>('tests_run', defined({ ...args }));
+
+export const testsPause = (runId: string): Promise<void> => testsBackend.invoke('tests_pause', { runId });
+export const testsResume = (runId: string): Promise<void> => testsBackend.invoke('tests_resume', { runId });
+export const testsStep = (runId: string): Promise<void> => testsBackend.invoke('tests_step', { runId });
+export const testsStop = (runId: string): Promise<void> => testsBackend.invoke('tests_stop', { runId });
+
+/**
+ * Open a run's report in the system browser, its folder (`folder`), or its
+ * video (`video` — ASSUMPTION: an extra `video: true` flag on the contract's
+ * `{runId, reveal?}`).
+ */
+export const testsOpenReport = (runId: string, what: 'report' | 'folder' | 'video' = 'report'): Promise<void> =>
+  testsBackend.invoke('tests_open_report', defined({ runId, reveal: what === 'folder' ? true : undefined, video: what === 'video' ? true : undefined }));
+
+export const astralProjectsList = (): Promise<AstralProject[]> => testsBackend.invoke<AstralProject[]>('astral_projects_list');
+export const astralProjectsAdd = (root: string): Promise<void> => testsBackend.invoke('astral_projects_add', { root });
+export const astralProjectsRemove = (root: string): Promise<void> => testsBackend.invoke('astral_projects_remove', { root });
+export const astralConfigGet = (projectRoot: string): Promise<AstralProjectConfig> =>
+  testsBackend.invoke<AstralProjectConfig>('astral_config_get', { projectRoot });
+
+/** Write-only: store a credential field's value in the OS keychain. Nothing is returned. */
+export const astralSecretSet = (projectRoot: string, credential: string, field: string, value: string): Promise<void> =>
+  testsBackend.invoke('astral_secret_set', { projectRoot, credential, field, value });
+
+export const astralSecretClear = (projectRoot: string, credential: string, field: string): Promise<void> =>
+  testsBackend.invoke('astral_secret_clear', { projectRoot, credential, field });
