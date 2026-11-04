@@ -101,7 +101,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
             "astral.* — every function is async and takes the same argument object as the MCP tool it mirrors (tabId may be left out when run_script got one; a bare string is taken as tabId). Results are parsed objects. A refused or failed call throws an Error.\n",
         );
         for (name, tool) in &fns {
-            if ALIASES.iter().any(|(a, _)| a == name) {
+            if ALIASES.iter().any(|(a, _)| a == name) || SAVED_TOOLS.contains(&tool.as_str()) {
                 continue;
             }
             if let Some(spec) = policy::spec(tool) {
@@ -111,13 +111,16 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
         s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
         let _ = write!(
             s,
-            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').",
+            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo mirror their tools (test_run is a tool only). astral.help('tests').",
             off(ToolGroup::Tests)
         );
         return s;
     };
-    if matches!(topic, "test" | "tests" | "step" | "expect") {
+    if matches!(topic, "test" | "step" | "expect") {
         return format!("{}{TEST_HELP}", off(ToolGroup::Tests).trim_start());
+    }
+    if matches!(topic, "tests" | "saved" | "credentials" | "credential" | "env" | "fill") {
+        return format!("{}{SAVED_HELP}\n\n{TEST_HELP}", off(ToolGroup::Tests).trim_start());
     }
     if topic == "limits" {
         return format!(
@@ -151,6 +154,25 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
     let _ = write!(s, "\nReturns: {}", returns(spec.name));
     s
 }
+
+/// Saved-test tools: one line in the overview instead of one each.
+const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info"];
+
+/// `astral.help('tests')`: saved tests, projects and credentials (#32).
+pub const SAVED_HELP: &str = r#"Saved tests (tool group "tests"). A flow you tested can be kept as a reproducible test linked to its ticket, replayed by any agent (test_run) and watched by the user: test_open_in_astral({id}) opens Astral's Tests panel with the test loaded and paused, and the user presses ▶ Play (slow motion, pause, step by step). Offer both to the user whenever you test a ticket's flow.
+- test_save({name, script, ticket: 'owner/repo#123', temporary, ttlDays, record, env, replace}) saves the script to <project>/.astral/tests/<id>.astral.js (versioned) or, with temporary: true, to Astral's data folder for ttlDays (default 7). The script must parse and use only credentials the project declares. test_list({ticket}), test_get({id}) (source, metadata, last runs), test_run({id, env, record, tabId}), test_delete({id, confirm}), astral_project_info().
+- The project is your client's root that holds .astral/ or a git repo (MCP roots), or a folder the user added in Astral. Its .astral/config.json: {project, envs: {local: {baseUrl}}, defaultEnv, credentials: {"<name>": {username, password: SecretRef, otpSecret: SecretRef, fields: {"<field>": "text" | SecretRef}}}} with SecretRef = {keychain: "<id>"} (the user sets it in Astral) | {env: "ASTRAL_TEST_<NAME>"} | {local: "<key>"} (.astral/secrets.local.json, gitignored). Plain-text secrets are rejected. Never write a secret in a script, a test, a config or a message.
+- In a script: astral.env() → {name, baseUrl}; astral.url('/login') → baseUrl + path (navigate there instead of hard-coding hosts); astral.credential('devlab.demo') → {name, username, fields} (never a secret); astral.fill({locator: {role: 'textbox', name: 'Contraseña'}, credential: 'devlab.demo', field: 'password'}) (also astral.type; field defaults to 'password'; 'username', 'otp' for the current one-time code, or a fields key). Astral resolves the value itself and types it with real key strokes; you get {typed: true, masked: true}, never the value, and reports show ••••••. A secret is typed only into a sensitive field (password, one-time-code, cc-*) on the env's own origin, so it cannot be read back or sent to another site. run_script takes project and env for this outside a saved test.
+Example:
+await test_save({name: 'Login demo', ticket: 'Perseusoft/astral#31', script: `return await astral.test('Login demo', async () => {
+  await astral.step('Abrir', () => astral.navigate({url: astral.url('/login')}));
+  await astral.step('Entrar', async () => {
+    await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
+    await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo', field: 'password'});
+    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.expect.url('/account');
+  });
+}, {record: 'actions'});`}) — then test_open_in_astral({id: 'login-demo'})."#;
 
 /// `astral.help('test')`.
 pub const TEST_HELP: &str = r#"Test runs (tool group "tests": on by default whenever scripts are on). Evidence takes time (a screenshot and a capture per step, more with record 'actions'/'video'): give run_script a timeoutMs of 60000–120000 for a test. A run records steps with timings, pass/fail and evidence and writes <data_dir>/astral/test-runs/<id>/ : report.html (for the user: summary, one card per step with screenshots, the failed assertion, failing requests, console errors, Error Inbox groups, an actions timeline), report.json (same data, plus a markdown summary for an issue comment) and the PNGs. The newest 50 runs are kept (testRunsKeep). test_runs_list / test_run_get read them back.
@@ -186,6 +208,8 @@ struct Call {
 struct ChannelHost {
     tx: tokio::sync::mpsc::UnboundedSender<Call>,
     settings: Settings,
+    /// `astral.env()` / `astral.credential()` data (no secret values).
+    context: Value,
 }
 
 impl ScriptHost for ChannelHost {
@@ -201,6 +225,23 @@ impl ScriptHost for ChannelHost {
     fn test(&mut self, op: &str, args: Value, deadline: Instant) -> Result<Value, String> {
         self.call(&format!("{TEST_PREFIX}{op}"), args, deadline)
     }
+    fn context(&self) -> Value {
+        self.context.clone()
+    }
+}
+
+/// One script to run: a `run_script` call, or a saved test's replay.
+pub(crate) struct ScriptJob {
+    /// The code as the sandbox runs it (already wrapped in a test if asked).
+    pub(crate) code: String,
+    pub(crate) timeout: Duration,
+    pub(crate) default_tab: Option<String>,
+    pub(crate) project: Option<Arc<crate::savedexec::ProjectCtx>>,
+    pub(crate) saved: Option<crate::savedexec::SavedCtx>,
+    /// Stops the script from outside (a replay's Stop).
+    pub(crate) cancel: Arc<AtomicBool>,
+    /// The run id: audit `via: run_script:<run>`.
+    pub(crate) run: String,
 }
 
 /// Test-run operations travel on the tool-call channel under this prefix.
@@ -273,15 +314,23 @@ impl<H: Host> Handler<H> {
             ),
             Some(_) => return Err("test must be an object with a name, e.g. {name: \"Login\", continueOnFailure: true, record: \"actions\"}".into()),
         };
-        let run = run_id();
+        let project = self.script_project(args).await?;
+        self.run_job(ScriptJob { code, timeout, default_tab, project, saved: None, cancel: Arc::new(AtomicBool::new(false)), run: run_id() }).await
+    }
+
+    /// Run a script to its end: serve its tool calls and test operations,
+    /// close a test it left open, and build the result.
+    #[allow(clippy::too_many_lines)] // one run: thread, call loop, closing, result
+    pub(crate) async fn run_job(&self, job: ScriptJob) -> ToolOut {
+        let ScriptJob { code, timeout, default_tab, project, saved, cancel, run } = job;
         let limits = Limits { timeout, ..Limits::default() };
         let deadline = Instant::now() + timeout;
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Call>();
         let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
         let _guard = CancelOnDrop(Arc::clone(&cancel));
-        let host = ChannelHost { tx, settings: self.shared.host.settings() };
+        let context = project.as_ref().map_or(Value::Null, |p| p.context_json());
+        let host = ChannelHost { tx, settings: self.shared.host.settings(), context };
         let thread_cancel = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name("astral-run-script".into())
@@ -295,7 +344,7 @@ impl<H: Host> Handler<H> {
         // Serve the script's calls until it settles. The sandbox enforces the
         // deadline itself; this guard only covers a thread that never answers.
         let hard_stop = tokio::time::Instant::from_std(deadline + Duration::from_secs(5));
-        let mut tests = TestSession::default();
+        let mut tests = TestSession::new(project, saved);
         let outcome = loop {
             tokio::select! {
                 Some(call) = rx.recv() => {
@@ -328,6 +377,12 @@ impl<H: Host> Handler<H> {
             };
             let _ = tokio::time::timeout(Duration::from_secs(20), self.finish_run(&mut tests, Some(reason), None, &run)).await;
         }
+        // A replay that never got to record a run still tells the app it ended.
+        let failed = match &outcome {
+            Err(e) => Some(e.clone()),
+            Ok(o) => o.value.as_ref().err().map(|(_, m)| m.chars().take(500).collect()),
+        };
+        self.finish_unstarted(&tests, failed);
         let outcome = outcome?;
 
         let mut out = Map::new();
@@ -374,6 +429,8 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
+        } else if tool == "test_run" {
+            Err("test_run cannot run inside a script: call the test_run tool directly".to_owned())
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())
         } else {
@@ -424,6 +481,8 @@ mod tests {
         assert!(all.contains("evaluate() → evaluate") && all.contains("[off: the user turned off the evaluate group]"));
         assert!(all.len() < 7000, "the overview stays short: {}", all.len());
         assert!(all.contains("Test runs") && all.contains("fill = type"), "{all}");
+        let saved = help(Some("tests"), &s);
+        assert!(saved.contains("test_open_in_astral") && saved.contains("credential") && saved.contains("expect.noErrors"), "{saved}");
         let t = help(Some("test"), &s);
         assert!(t.contains("[off: the user turned off the tests group]") && t.contains("expect.noErrors") && t.contains("record:"), "{t}");
         let on = Settings { groups: crate::policy::Groups { script: true, ..crate::policy::Groups::default() }, ..s };

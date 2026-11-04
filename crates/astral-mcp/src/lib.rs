@@ -19,6 +19,10 @@
 //! | [`input`] | native (trusted) input: key strokes, text, clicks |
 //! | [`nav`] | did an action navigate? the settle state machine |
 //! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
+//! | [`project`] | saved tests' projects: roots, `.astral/config.json`, secret references, gitignore check, TOTP |
+//! | [`saved`] | saved tests on disk: `.astral/tests/<id>.astral.js` and temporary ones, metadata, expiry |
+//! | [`savedexec`] | the `test_*` tools, replaying a saved test, slow motion / pause / step / stop, live events |
+//! | [`prompts`] | MCP prompts (`create-test-for-ticket`) |
 //! | [`testrun`] | test runs: the report model, redaction of typed secrets, folders, listing, retention |
 //! | [`testexec`] | test runs inside `run_script`: steps, evidence, expect, action markers, recording, `test_runs_*` tools |
 //! | [`report_html`] | a test run's `report.html` |
@@ -42,8 +46,12 @@ pub mod input;
 pub mod listing;
 pub mod nav;
 pub mod policy;
+pub mod project;
+pub mod prompts;
 pub mod redact;
 pub mod report_html;
+pub mod saved;
+pub mod savedexec;
 pub mod sandbox;
 pub mod script;
 pub mod scripts;

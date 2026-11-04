@@ -1,0 +1,1074 @@
+//! Projects for saved tests (#32): which folders Astral may read, their
+//! `.astral/config.json`, and how a credential's secrets are found.
+//!
+//! A *project* is a folder the user trusts for this purpose: one the user
+//! added in Astral (persisted in `<data_dir>/astral/projects.json`), or an
+//! MCP root the connected client advertised (`roots/list`) that contains a
+//! `.astral/` folder or a git repository. Nothing outside a project's
+//! `.astral/` folder (and its `.gitignore` files, for the check below) is
+//! ever read, and `.astral` must be a real folder, never a symlink.
+//!
+//! ## `.astral/config.json`
+//!
+//! ```json
+//! { "project": "devlab",
+//!   "envs": { "local": { "baseUrl": "http://127.0.0.1:4555" } },
+//!   "defaultEnv": "local",
+//!   "credentials": {
+//!     "devlab.demo": { "username": "demo@devlab.test",
+//!                      "password": { "local": "devlab.demo.password" },
+//!                      "otpSecret": { "keychain": "devlab.demo.otp" },
+//!                      "fields": { "company": "ACME", "pin": { "env": "ASTRAL_TEST_DEVLAB_PIN" } } } } }
+//! ```
+//!
+//! A secret is a [`SecretRef`], never a string: a plain-text password,
+//! `otpSecret` or secret-named field is rejected with an error that says
+//! where to put it instead. Where each kind of reference is read:
+//!
+//! * `{ "keychain": "<id>" }` — the OS keychain, scope [`KEYCHAIN_SCOPE`],
+//!   key [`keychain_key`] (the id, namespaced by the project folder). Only
+//!   the Astral UI writes it, together with the origins of the project's
+//!   envs at that moment ([`KeychainEntry`]): the value is never typed on any
+//!   other origin, even if `config.json` is edited later.
+//! * `{ "env": "ASTRAL_TEST_…" }` — an environment variable of the Astral
+//!   process. Only names starting with [`ENV_PREFIX`]: a config cannot point
+//!   at the user's cloud keys.
+//! * `{ "local": "<key>" }` — `.astral/secrets.local.json` (`{"<key>": "<value>"}`),
+//!   for development only. Astral refuses to create it unless git ignores it
+//!   ([`secrets_local_ignored`]) and warns when an existing one is not.
+//!
+//! Secret values are resolved here, in Rust, typed natively into the page
+//! (`testexec.rs`) and never handed to the script, the agent, the audit log,
+//! progress messages or reports.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use url::Url;
+
+/// The folder inside a project that holds everything Astral reads there.
+pub const ASTRAL_DIR: &str = ".astral";
+pub const CONFIG_FILE: &str = "config.json";
+pub const SECRETS_LOCAL_FILE: &str = "secrets.local.json";
+/// `.astral/secrets.local.json`, relative to the project root.
+pub const SECRETS_LOCAL_REL: &str = ".astral/secrets.local.json";
+/// The `identity-broker::SecretStore` scope of keychain secrets.
+pub const KEYCHAIN_SCOPE: &str = "astral-test";
+/// Environment variables a `{ "env": … }` reference may name start with this.
+pub const ENV_PREFIX: &str = "ASTRAL_TEST_";
+/// Largest `config.json` / `secrets.local.json` read.
+const MAX_FILE_BYTES: u64 = 256 * 1024;
+
+const PLAIN_TEXT_HELP: &str = "secrets never go in config.json as text. Use {\"keychain\": \"<id>\"} (set the value in Astral → Tests → Credentials), {\"env\": \"ASTRAL_TEST_<NAME>\"} or {\"local\": \"<key>\"} (.astral/secrets.local.json, which must be gitignored)";
+
+// ── Secret references ───────────────────────────────────────────────────────
+
+/// Where a secret lives. On the wire exactly one of
+/// `{"keychain": id}` | `{"env": "ASTRAL_TEST_…"}` | `{"local": key}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretRef {
+    Keychain(String),
+    Env(String),
+    Local(String),
+}
+
+impl SecretRef {
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Keychain(_) => "keychain",
+            Self::Env(_) => "env",
+            Self::Local(_) => "local",
+        }
+    }
+
+    #[must_use]
+    pub fn reference(&self) -> &str {
+        match self {
+            Self::Keychain(s) | Self::Env(s) | Self::Local(s) => s,
+        }
+    }
+
+    fn parse(v: &Value, at: &str) -> Result<Self, String> {
+        let Value::Object(o) = v else {
+            return Err(format!("{at} must be {{\"keychain\": …}}, {{\"env\": …}} or {{\"local\": …}}"));
+        };
+        if o.len() != 1 {
+            return Err(format!("{at} must have exactly one of keychain, env, local"));
+        }
+        let (k, val) = o.iter().next().ok_or_else(|| format!("{at} is empty"))?;
+        if !matches!(k.as_str(), "keychain" | "env" | "local") {
+            return Err(format!("{at}: unknown secret source {k:?} (use keychain, env or local)"));
+        }
+        let s = val.as_str().ok_or_else(|| format!("{at}.{k} must be a string"))?;
+        if !valid_ref(s) {
+            return Err(format!("{at}.{k} must be 1-128 characters of letters, digits, . _ : -"));
+        }
+        match k.as_str() {
+            "keychain" => Ok(Self::Keychain(s.to_owned())),
+            "env" => {
+                if !s.starts_with(ENV_PREFIX) || s.len() == ENV_PREFIX.len() || !s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+                    return Err(format!("{at}.env must be an upper-case variable name starting with {ENV_PREFIX} (e.g. {ENV_PREFIX}DEVLAB_PASSWORD), so a config cannot read other variables"));
+                }
+                Ok(Self::Env(s.to_owned()))
+            }
+            "local" => Ok(Self::Local(s.to_owned())),
+            other => Err(format!("{at}: unknown secret source {other:?} (use keychain, env or local)")),
+        }
+    }
+}
+
+fn valid_ref(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+/// A credential name or env name: 1-64 of letters, digits, `.`, `_`, `-`.
+#[must_use]
+pub fn valid_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+// ── config.json ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvConfig {
+    pub name: String,
+    pub base_url: Url,
+}
+
+impl EnvConfig {
+    /// `scheme://host[:port]` of the base URL.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        origin_of(&self.base_url)
+    }
+
+    /// `baseUrl` + `path` (one slash between them). An absolute http(s) URL
+    /// is returned as is.
+    #[must_use]
+    pub fn url(&self, path: &str) -> String {
+        if path.starts_with("http://") || path.starts_with("https://") {
+            return path.to_owned();
+        }
+        let base = self.base_url.as_str().trim_end_matches('/');
+        if path.is_empty() {
+            return format!("{base}/");
+        }
+        format!("{base}/{}", path.trim_start_matches('/'))
+    }
+}
+
+/// A `fields` value: plain text, or a secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldValue {
+    Plain(String),
+    Secret(SecretRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Credential {
+    pub name: String,
+    pub username: Option<String>,
+    pub password: Option<SecretRef>,
+    pub otp_secret: Option<SecretRef>,
+    pub fields: BTreeMap<String, FieldValue>,
+}
+
+/// What `astral.fill({credential, field})` types for a field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldSource<'a> {
+    /// Not a secret (`username`, a plain field): typed and shown as is.
+    Plain(&'a str),
+    /// A secret: resolved natively, masked everywhere.
+    Secret(&'a SecretRef),
+    /// `field: "otp"`: the current TOTP code computed from `otpSecret`.
+    Otp(&'a SecretRef),
+}
+
+impl FieldSource<'_> {
+    #[must_use]
+    pub fn is_secret(&self) -> bool {
+        !matches!(self, Self::Plain(_))
+    }
+}
+
+impl Credential {
+    /// The source of `field` (`username`, `password`, `otp`, or a `fields` key).
+    ///
+    /// # Errors
+    ///
+    /// A message naming the fields this credential has.
+    pub fn field(&self, field: &str) -> Result<FieldSource<'_>, String> {
+        let missing = || format!("credential «{}» has no {field}: it has {}", self.name, self.field_names().join(", "));
+        match field {
+            "username" => self.username.as_deref().map(FieldSource::Plain).ok_or_else(missing),
+            "password" => self.password.as_ref().map(FieldSource::Secret).ok_or_else(missing),
+            "otp" => self.otp_secret.as_ref().map(FieldSource::Otp).ok_or_else(missing),
+            "otpSecret" => Err("the OTP seed is never typed: use field: 'otp' for the current one-time code".into()),
+            other => match self.fields.get(other) {
+                Some(FieldValue::Plain(s)) => Ok(FieldSource::Plain(s)),
+                Some(FieldValue::Secret(r)) => Ok(FieldSource::Secret(r)),
+                None => Err(missing()),
+            },
+        }
+    }
+
+    /// Every field `astral.fill` accepts for this credential.
+    #[must_use]
+    pub fn field_names(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if self.username.is_some() {
+            v.push("username".to_owned());
+        }
+        if self.password.is_some() {
+            v.push("password".to_owned());
+        }
+        if self.otp_secret.is_some() {
+            v.push("otp".to_owned());
+        }
+        v.extend(self.fields.keys().cloned());
+        v
+    }
+
+    /// The fields that hold a secret reference, as `(field, ref)`; the OTP
+    /// seed is `otpSecret` here (what the UI sets).
+    #[must_use]
+    pub fn secret_fields(&self) -> Vec<(String, &SecretRef)> {
+        let mut v = Vec::new();
+        if let Some(r) = &self.password {
+            v.push(("password".to_owned(), r));
+        }
+        if let Some(r) = &self.otp_secret {
+            v.push(("otpSecret".to_owned(), r));
+        }
+        for (k, f) in &self.fields {
+            if let FieldValue::Secret(r) = f {
+                v.push((k.clone(), r));
+            }
+        }
+        v
+    }
+
+    /// The secret reference of a settable field (`password`, `otpSecret`, a
+    /// secret `fields` key).
+    ///
+    /// # Errors
+    ///
+    /// When the field is not a secret of this credential.
+    pub fn secret_ref(&self, field: &str) -> Result<&SecretRef, String> {
+        self.secret_fields()
+            .into_iter()
+            .find(|(f, _)| f == field)
+            .map(|(_, r)| r)
+            .ok_or_else(|| format!("credential «{}» has no secret field {field:?}", self.name))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProjectConfig {
+    pub project: Option<String>,
+    pub envs: BTreeMap<String, EnvConfig>,
+    pub default_env: Option<String>,
+    pub credentials: BTreeMap<String, Credential>,
+    /// Things worth telling the user that do not stop the config from loading.
+    pub warnings: Vec<String>,
+}
+
+impl ProjectConfig {
+    /// `name`, else `defaultEnv`, else the only (or alphabetically first) env.
+    ///
+    /// # Errors
+    ///
+    /// An unknown env name, listing the known ones.
+    pub fn env(&self, name: Option<&str>) -> Result<Option<&EnvConfig>, String> {
+        match name.or(self.default_env.as_deref()) {
+            Some(n) => self.envs.get(n).map(Some).ok_or_else(|| format!("no env {n:?} in .astral/config.json (envs: {})", self.envs.keys().cloned().collect::<Vec<_>>().join(", "))),
+            None => Ok(self.envs.values().next()),
+        }
+    }
+}
+
+fn is_secret_name(k: &str) -> bool {
+    crate::testrun::names_a_secret(k) || k.to_lowercase().contains("key")
+}
+
+/// Parse `.astral/config.json`.
+///
+/// # Errors
+///
+/// A message naming the offending path, e.g. `credentials."devlab.demo".password
+/// is plain text: …`. Plain-text secrets are always an error.
+#[allow(clippy::too_many_lines)] // one validation pass, one message per mistake
+pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
+    let v: Value = serde_json::from_str(raw).map_err(|e| format!("not valid JSON: {e}"))?;
+    let Value::Object(top) = v else { return Err("must be a JSON object".into()) };
+    let mut cfg = ProjectConfig::default();
+    for k in top.keys() {
+        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "$schema") {
+            cfg.warnings.push(format!("unknown key {k:?} ignored"));
+        }
+    }
+    if let Some(p) = top.get("project") {
+        let s = p.as_str().ok_or("project must be a string")?;
+        cfg.project = Some(s.chars().take(80).collect());
+    }
+    if let Some(envs) = top.get("envs") {
+        let Value::Object(envs) = envs else { return Err("envs must be an object of {\"<name>\": {\"baseUrl\": …}}".into()) };
+        for (name, e) in envs {
+            if !valid_name(name) {
+                return Err(format!("envs.{name:?}: env names are 1-64 letters, digits, . _ -"));
+            }
+            let base = e.get("baseUrl").and_then(Value::as_str).ok_or_else(|| format!("envs.{name}.baseUrl must be a string URL"))?;
+            let url = Url::parse(base).map_err(|err| format!("envs.{name}.baseUrl is not a URL: {err}"))?;
+            if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                return Err(format!("envs.{name}.baseUrl must be an http(s) URL"));
+            }
+            if !url.username().is_empty() || url.password().is_some() {
+                return Err(format!("envs.{name}.baseUrl must not carry a user or password: {PLAIN_TEXT_HELP}"));
+            }
+            if let Value::Object(o) = e {
+                for k in o.keys().filter(|k| k.as_str() != "baseUrl") {
+                    cfg.warnings.push(format!("envs.{name}: unknown key {k:?} ignored"));
+                }
+            }
+            cfg.envs.insert(name.clone(), EnvConfig { name: name.clone(), base_url: url });
+        }
+    }
+    if let Some(d) = top.get("defaultEnv") {
+        let d = d.as_str().ok_or("defaultEnv must be a string")?;
+        if !cfg.envs.contains_key(d) {
+            return Err(format!("defaultEnv {d:?} is not one of envs ({})", cfg.envs.keys().cloned().collect::<Vec<_>>().join(", ")));
+        }
+        cfg.default_env = Some(d.to_owned());
+    }
+    if let Some(creds) = top.get("credentials") {
+        let Value::Object(creds) = creds else { return Err("credentials must be an object of {\"<name>\": {username, password, otpSecret, fields}}".into()) };
+        for (name, c) in creds {
+            let at = format!("credentials.{}", serde_json::to_string(name).unwrap_or_default());
+            if !valid_name(name) {
+                return Err(format!("{at}: credential names are 1-64 letters, digits, . _ -"));
+            }
+            let Value::Object(c) = c else { return Err(format!("{at} must be an object")) };
+            let mut cred = Credential { name: name.clone(), ..Credential::default() };
+            for (k, val) in c {
+                let at_k = format!("{at}.{k}");
+                match k.as_str() {
+                    "username" => {
+                        cred.username = Some(val.as_str().ok_or_else(|| format!("{at_k} must be a string"))?.to_owned());
+                    }
+                    "password" | "otpSecret" => {
+                        if val.is_string() {
+                            return Err(format!("{at_k} is plain text: {PLAIN_TEXT_HELP}"));
+                        }
+                        let r = SecretRef::parse(val, &at_k)?;
+                        if k == "password" {
+                            cred.password = Some(r);
+                        } else {
+                            cred.otp_secret = Some(r);
+                        }
+                    }
+                    "fields" => {
+                        let Value::Object(fields) = val else { return Err(format!("{at_k} must be an object")) };
+                        for (fk, fv) in fields {
+                            let at_f = format!("{at_k}.{fk}");
+                            if !valid_name(fk) || matches!(fk.as_str(), "username" | "password" | "otp" | "otpSecret") {
+                                return Err(format!("{at_f}: field names are 1-64 letters, digits, . _ - (and not username/password/otp/otpSecret)"));
+                            }
+                            let f = match fv {
+                                Value::String(_) if is_secret_name(fk) => return Err(format!("{at_f} looks like a secret and is plain text: {PLAIN_TEXT_HELP}")),
+                                Value::String(s) => FieldValue::Plain(s.clone()),
+                                other => FieldValue::Secret(SecretRef::parse(other, &at_f)?),
+                            };
+                            cred.fields.insert(fk.clone(), f);
+                        }
+                    }
+                    other => {
+                        // An unknown key could be a misspelt secret ("pass": "…").
+                        return Err(format!("{at}: unknown key {other:?} (a credential has username, password, otpSecret and fields)"));
+                    }
+                }
+            }
+            cfg.credentials.insert(name.clone(), cred);
+        }
+    }
+    Ok(cfg)
+}
+
+// ── Files inside a project ──────────────────────────────────────────────────
+
+/// `<root>/.astral`, if it is a real folder (not a symlink).
+///
+/// # Errors
+///
+/// When `.astral` is a symlink or not a folder.
+pub fn astral_dir(root: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = root.join(ASTRAL_DIR);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.file_type().is_symlink() => Err(format!("{} is a symlink: Astral only reads a real .astral folder", dir.display())),
+        Ok(m) if m.is_dir() => Ok(Some(dir)),
+        Ok(_) => Err(format!("{} is not a folder", dir.display())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Read a regular file (no symlink), at most [`MAX_FILE_BYTES`].
+fn read_small(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => Err(format!("{} is a symlink: not read", path.display())),
+        Ok(m) if !m.is_file() => Err(format!("{} is not a file", path.display())),
+        Ok(m) if m.len() > MAX_FILE_BYTES => Err(format!("{} is larger than {MAX_FILE_BYTES} bytes", path.display())),
+        Ok(_) => std::fs::read_to_string(path).map(Some).map_err(|e| format!("could not read {}: {e}", path.display())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The project's config, `None` when it has none.
+///
+/// # Errors
+///
+/// An unreadable or invalid config (the message starts with
+/// `.astral/config.json:`).
+pub fn load_config(root: &Path) -> Result<Option<ProjectConfig>, String> {
+    let Some(dir) = astral_dir(root)? else { return Ok(None) };
+    let Some(raw) = read_small(&dir.join(CONFIG_FILE))? else { return Ok(None) };
+    parse_config(&raw).map(Some).map_err(|e| format!(".astral/{CONFIG_FILE}: {e}"))
+}
+
+/// Is `.astral/secrets.local.json` ignored by git?
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ignored {
+    Yes,
+    No,
+}
+
+/// Ask git (`check-ignore --no-index`, which honours every ignore source,
+/// global excludes included); when git cannot answer (not installed, not a
+/// repository), read the project's own `.gitignore`, `.astral/.gitignore`
+/// and `.git/info/exclude`.
+#[must_use]
+pub fn secrets_local_ignored(root: &Path) -> Ignored {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["check-ignore", "-q", "--no-index", "--", SECRETS_LOCAL_REL])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match out.ok().and_then(|s| s.code()) {
+        Some(0) => Ignored::Yes,
+        Some(1) => Ignored::No,
+        _ => {
+            if gitignore_covers(root, SECRETS_LOCAL_REL) {
+                Ignored::Yes
+            } else {
+                Ignored::No
+            }
+        }
+    }
+}
+
+/// Does a project's own ignore files cover `rel` (a path relative to the
+/// root, `/`-separated)? A small reading of gitignore rules: `#` comments,
+/// `!` negation (last match wins), trailing `/` for folders, a pattern with
+/// a `/` anchored to its file's folder, `*`, `?` and `**`.
+#[must_use]
+pub fn gitignore_covers(root: &Path, rel: &str) -> bool {
+    let sources: [(PathBuf, &str); 3] = [(root.join(".gitignore"), ""), (root.join(".git").join("info").join("exclude"), ""), (root.join(ASTRAL_DIR).join(".gitignore"), ".astral/")];
+    let mut ignored = false;
+    for (file, base) in sources {
+        let Ok(Some(text)) = read_small(&file) else { continue };
+        let Some(sub) = rel.strip_prefix(base) else { continue };
+        for line in text.lines() {
+            if let Some(neg) = gitignore_line_matches(line, sub) {
+                ignored = !neg;
+            }
+        }
+    }
+    ignored
+}
+
+/// `Some(negated)` when the line's pattern matches `path`.
+fn gitignore_line_matches(line: &str, path: &str) -> Option<bool> {
+    let line = line.trim_end();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let (neg, pat) = line.strip_prefix('!').map_or((false, line), |p| (true, p));
+    let pat = pat.strip_prefix('\\').unwrap_or(pat);
+    let (dir_only, pat) = pat.strip_suffix('/').map_or((false, pat), |p| (true, p));
+    if pat.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let anchored = pat.contains('/');
+    let pat = pat.strip_prefix('/').unwrap_or(pat);
+    let hit = if anchored {
+        // The path itself, or one of its parent folders.
+        (1..=parts.len()).any(|n| {
+            let is_dir = n < parts.len();
+            (!dir_only || is_dir) && (glob(pat, &parts[..n].join("/")) || pat.strip_prefix("**/").is_some_and(|p| (0..n).any(|i| glob(p, &parts[i..n].join("/")))))
+        })
+    } else {
+        parts.iter().enumerate().any(|(i, c)| (!dir_only || i + 1 < parts.len()) && glob(pat, c))
+    };
+    hit.then_some(neg)
+}
+
+/// `*` and `?` within a path segment, `**` across segments.
+fn glob(pat: &str, s: &str) -> bool {
+    fn go(p: &[u8], s: &[u8]) -> bool {
+        match p.first() {
+            None => s.is_empty(),
+            Some(b'*') if p.get(1) == Some(&b'*') => {
+                let rest = &p[2..];
+                let rest = rest.strip_prefix(b"/").unwrap_or(rest);
+                (0..=s.len()).any(|i| go(rest, &s[i..]))
+            }
+            Some(b'*') => (0..=s.len()).take_while(|&i| i == 0 || s[i - 1] != b'/').any(|i| go(&p[1..], &s[i..])),
+            Some(b'?') => s.first().is_some_and(|&c| c != b'/') && go(&p[1..], &s[1..]),
+            Some(c) => s.first() == Some(c) && go(&p[1..], &s[1..]),
+        }
+    }
+    go(pat.as_bytes(), s.as_bytes())
+}
+
+/// The values of `.astral/secrets.local.json` (`{"<key>": "<value>"}`).
+///
+/// # Errors
+///
+/// An unreadable or malformed file.
+pub fn read_local_secrets(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let Some(dir) = astral_dir(root)? else { return Ok(BTreeMap::new()) };
+    let Some(raw) = read_small(&dir.join(SECRETS_LOCAL_FILE))? else { return Ok(BTreeMap::new()) };
+    let v: Map<String, Value> = serde_json::from_str(&raw).map_err(|_| format!(".astral/{SECRETS_LOCAL_FILE} must be a JSON object of {{\"<key>\": \"<value>\"}}"))?;
+    Ok(v.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_owned()))).collect())
+}
+
+/// Does `.astral/secrets.local.json` exist?
+#[must_use]
+pub fn secrets_local_exists(root: &Path) -> bool {
+    root.join(SECRETS_LOCAL_REL).is_file()
+}
+
+/// Set (or with `None` remove) one key of `.astral/secrets.local.json`,
+/// written 0600. Refused unless git ignores the file.
+///
+/// # Errors
+///
+/// Not ignored by git, a symlinked `.astral`, I/O.
+pub fn write_local_secret(root: &Path, key: &str, value: Option<&str>) -> Result<(), String> {
+    if secrets_local_ignored(root) != Ignored::Yes {
+        return Err(format!(
+            "{SECRETS_LOCAL_REL} is not ignored by git: add `{SECRETS_LOCAL_REL}` to the project's .gitignore first (Astral never creates a secrets file that could be committed)"
+        ));
+    }
+    if !valid_ref(key) {
+        return Err("a local secret key is 1-128 letters, digits, . _ : -".into());
+    }
+    let dir = if let Some(d) = astral_dir(root)? {
+        d
+    } else {
+        std::fs::create_dir_all(root.join(ASTRAL_DIR)).map_err(|e| format!("could not create .astral: {e}"))?;
+        root.join(ASTRAL_DIR)
+    };
+    let mut all = read_local_secrets(root)?;
+    match value {
+        Some(v) => {
+            all.insert(key.to_owned(), v.to_owned());
+        }
+        None => {
+            all.remove(key);
+        }
+    }
+    let json = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
+    crate::testrun::write_private(&dir.join(SECRETS_LOCAL_FILE), &json).map_err(|e| format!("could not write {SECRETS_LOCAL_REL}: {e}"))
+}
+
+// ── Keychain entries ────────────────────────────────────────────────────────
+
+/// What Astral stores in the keychain for a `{ "keychain": id }` secret:
+/// the value and the origins it may be typed on (the project's env origins
+/// when the user saved it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeychainEntry {
+    pub v: String,
+    pub origins: Vec<String>,
+}
+
+/// A short, stable id of a project folder (16 hex chars of SHA-256 of its
+/// canonical path).
+#[must_use]
+pub fn root_id(root: &Path) -> String {
+    let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let d = ring::digest::digest(&ring::digest::SHA256, canon.to_string_lossy().as_bytes());
+    crate::transport::hex(&d.as_ref()[..8])
+}
+
+/// The keychain key of a project's `{ "keychain": id }` secret.
+#[must_use]
+pub fn keychain_key(root: &Path, id: &str) -> String {
+    format!("{}:{id}", root_id(root))
+}
+
+/// The origins of every env of a config, sorted.
+#[must_use]
+pub fn env_origins(cfg: &ProjectConfig) -> Vec<String> {
+    let mut v: Vec<String> = cfg.envs.values().map(EnvConfig::origin).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// `scheme://host[:port]`.
+#[must_use]
+pub fn origin_of(url: &Url) -> String {
+    url.origin().ascii_serialization()
+}
+
+/// The value of a secret, to be typed on `origin`.
+///
+/// # Errors
+///
+/// Not set, an env variable that is not defined, a keychain secret saved for
+/// other origins, an unreadable `secrets.local.json`. Messages never carry a
+/// value.
+pub fn resolve_secret(root: &Path, r: &SecretRef, origin: &str, keychain: &dyn Fn(&str) -> Result<Option<String>, String>) -> Result<String, String> {
+    match r {
+        SecretRef::Keychain(id) => {
+            let raw = keychain(&keychain_key(root, id))?.ok_or_else(|| format!("the keychain secret {id:?} is not set: set it in Astral → Tests → Credentials"))?;
+            let e: KeychainEntry = serde_json::from_str(&raw).map_err(|_| format!("the keychain secret {id:?} is not one Astral saved: set it again in Astral"))?;
+            if !e.origins.iter().any(|o| o == origin) {
+                return Err(format!(
+                    "the keychain secret {id:?} was saved for {} and is never typed on {origin}: save it again in Astral to allow this origin",
+                    if e.origins.is_empty() { "no origin".to_owned() } else { e.origins.join(", ") }
+                ));
+            }
+            Ok(e.v)
+        }
+        SecretRef::Env(name) => std::env::var(name).ok().filter(|v| !v.is_empty()).ok_or_else(|| format!("the environment variable {name} is not set in Astral's process")),
+        SecretRef::Local(key) => read_local_secrets(root)?.remove(key).ok_or_else(|| format!("{SECRETS_LOCAL_REL} has no key {key:?}")),
+    }
+}
+
+/// Whether a secret has a value (never the value), and for keychain
+/// secrets the origins it was saved for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretStatus {
+    pub set: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origins: Option<Vec<String>>,
+}
+
+#[must_use]
+pub fn secret_status(root: &Path, r: &SecretRef, keychain: &dyn Fn(&str) -> Result<Option<String>, String>) -> SecretStatus {
+    match r {
+        SecretRef::Keychain(id) => match keychain(&keychain_key(root, id)) {
+            Ok(Some(raw)) => match serde_json::from_str::<KeychainEntry>(&raw) {
+                Ok(e) => SecretStatus { set: true, origins: Some(e.origins) },
+                Err(_) => SecretStatus { set: false, origins: None },
+            },
+            _ => SecretStatus { set: false, origins: None },
+        },
+        SecretRef::Env(name) => SecretStatus { set: std::env::var(name).is_ok_and(|v| !v.is_empty()), origins: None },
+        SecretRef::Local(key) => SecretStatus { set: read_local_secrets(root).is_ok_and(|m| m.contains_key(key)), origins: None },
+    }
+}
+
+// ── TOTP ────────────────────────────────────────────────────────────────────
+
+fn base32_decode(s: &str) -> Option<Vec<u8>> {
+    let mut bits: u64 = 0;
+    let mut n = 0u32;
+    let mut out = Vec::new();
+    for c in s.chars().filter(|c| !c.is_whitespace() && *c != '=' && *c != '-') {
+        let v = match c.to_ascii_uppercase() {
+            c @ 'A'..='Z' => c as u64 - 'A' as u64,
+            c @ '2'..='7' => c as u64 - '2' as u64 + 26,
+            _ => return None,
+        };
+        bits = (bits << 5) | v;
+        n += 5;
+        if n >= 8 {
+            n -= 8;
+            out.push(u8::try_from((bits >> n) & 0xff).ok()?);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The RFC 6238 code (SHA-1, 30 s, 6 digits) of a base32 seed at `unix_secs`.
+///
+/// # Errors
+///
+/// A seed that is not base32.
+pub fn totp(seed_b32: &str, unix_secs: u64) -> Result<String, String> {
+    let key = base32_decode(seed_b32).ok_or("the OTP seed is not base32")?;
+    Ok(hotp(&key, unix_secs / 30, 6))
+}
+
+fn hotp(key: &[u8], counter: u64, digits: u32) -> String {
+    let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key);
+    let tag = ring::hmac::sign(&k, &counter.to_be_bytes());
+    let h = tag.as_ref();
+    let off = usize::from(h[h.len() - 1] & 0x0f);
+    let bin = (u32::from(h[off]) & 0x7f) << 24 | u32::from(h[off + 1]) << 16 | u32::from(h[off + 2]) << 8 | u32::from(h[off + 3]);
+    let code = bin % 10u32.pow(digits);
+    format!("{code:0width$}", width = digits as usize)
+}
+
+// ── Roots and the user's project list ───────────────────────────────────────
+
+/// The folder of a `file://` root URI.
+#[must_use]
+pub fn root_of_uri(uri: &str) -> Option<PathBuf> {
+    let u = Url::parse(uri).ok()?;
+    if u.scheme() != "file" {
+        return None;
+    }
+    u.to_file_path().ok().filter(|p| p.is_absolute())
+}
+
+/// May this folder be a project? It holds a `.astral/` folder or is a git
+/// repository (`.git` folder, or file in a worktree).
+#[must_use]
+pub fn qualifies(root: &Path) -> bool {
+    root.is_dir() && (matches!(astral_dir(root), Ok(Some(_))) || root.join(".git").exists())
+}
+
+/// A folder the user added in Astral.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEntry {
+    pub root: String,
+    pub added_at: i64,
+}
+
+/// `<data_dir>/astral/projects.json`, newest last. Missing or bad → empty.
+#[must_use]
+pub fn load_projects(path: &Path) -> Vec<ProjectEntry> {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// # Errors
+///
+/// I/O.
+pub fn save_projects(path: &Path, list: &[ProjectEntry]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?;
+    crate::testrun::write_private(path, &json).map_err(|e| format!("could not save the project list: {e}"))
+}
+
+/// The same folder, comparing canonical paths.
+#[must_use]
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    let c = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    c(a) == c(b)
+}
+
+// ── What the UI and astral_project_info show ────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvInfo {
+    pub name: String,
+    pub base_url: String,
+    pub origin: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldInfo {
+    /// `username`, `password`, `otpSecret` or a `fields` key.
+    pub field: String,
+    /// `plain` | `keychain` | `env` | `local`.
+    pub source: String,
+    /// The keychain id, variable name or local key (never a value).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// For secrets: whether a value is available right now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set: Option<bool>,
+    /// For keychain secrets that are set: the origins they may be typed on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origins: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialInfo {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    pub fields: Vec<FieldInfo>,
+    /// Every secret of this credential has a value.
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretsLocalInfo {
+    pub exists: bool,
+    pub ignored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInfo {
+    pub root: String,
+    /// `project` from the config, else the folder name.
+    pub name: String,
+    /// Where Astral knows it from: `user` (added in Astral) or `mcp` (a client root).
+    pub origin: String,
+    pub has_config: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub envs: Vec<EnvInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_env: Option<String>,
+    pub credentials: Vec<CredentialInfo>,
+    pub secrets_local: SecretsLocalInfo,
+    pub warnings: Vec<String>,
+}
+
+/// Everything about a project but secret values.
+#[must_use]
+pub fn project_info(root: &Path, origin: &str, keychain: &dyn Fn(&str) -> Result<Option<String>, String>) -> ProjectInfo {
+    let folder = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (cfg, error) = match load_config(root) {
+        Ok(c) => (c, None),
+        Err(e) => (None, Some(e)),
+    };
+    let exists = secrets_local_exists(root);
+    let ignored = exists && secrets_local_ignored(root) == Ignored::Yes;
+    let mut warnings = cfg.as_ref().map(|c| c.warnings.clone()).unwrap_or_default();
+    if exists && !ignored {
+        warnings.push(format!("{SECRETS_LOCAL_REL} exists but git does not ignore it: add it to .gitignore before you commit"));
+    }
+    let credentials = cfg
+        .as_ref()
+        .map(|c| {
+            c.credentials
+                .values()
+                .map(|cr| {
+                    let mut fields = Vec::new();
+                    if let Some(u) = &cr.username {
+                        fields.push(FieldInfo { field: "username".into(), source: "plain".into(), reference: None, set: Some(!u.is_empty()), origins: None });
+                    }
+                    for (f, r) in cr.secret_fields() {
+                        let st = secret_status(root, r, keychain);
+                        fields.push(FieldInfo { field: f, source: r.kind().into(), reference: Some(r.reference().to_owned()), set: Some(st.set), origins: st.origins });
+                    }
+                    for (k, f) in &cr.fields {
+                        if let FieldValue::Plain(_) = f {
+                            fields.push(FieldInfo { field: k.clone(), source: "plain".into(), reference: None, set: Some(true), origins: None });
+                        }
+                    }
+                    let ready = fields.iter().all(|f| f.set != Some(false));
+                    CredentialInfo { name: cr.name.clone(), username: cr.username.clone(), fields, ready }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ProjectInfo {
+        root: root.display().to_string(),
+        name: cfg.as_ref().and_then(|c| c.project.clone()).unwrap_or(folder),
+        origin: origin.to_owned(),
+        has_config: cfg.is_some(),
+        error,
+        envs: cfg.as_ref().map(|c| c.envs.values().map(|e| EnvInfo { name: e.name.clone(), base_url: e.base_url.to_string(), origin: e.origin() }).collect()).unwrap_or_default(),
+        default_env: cfg.as_ref().and_then(|c| c.default_env.clone()),
+        credentials,
+        secrets_local: SecretsLocalInfo { exists, ignored },
+        warnings,
+    }
+}
+
+/// The project info as the agent reads it: a few lines.
+#[must_use]
+pub fn info_text(p: &ProjectInfo) -> String {
+    let mut s = format!("project {} at {} (from {})", p.name, p.root, p.origin);
+    if let Some(e) = &p.error {
+        let _ = write!(s, "\nconfig error: {e}");
+    } else if !p.has_config {
+        s.push_str("\nno .astral/config.json yet");
+    }
+    for e in &p.envs {
+        let _ = write!(s, "\nenv {}{}: {}", e.name, if p.default_env.as_deref() == Some(e.name.as_str()) { " (default)" } else { "" }, e.base_url);
+    }
+    for c in &p.credentials {
+        let fields: Vec<String> = c.fields.iter().map(|f| format!("{}{}", f.field, match f.set { Some(false) => " (not set)", _ => "" })).collect();
+        let _ = write!(s, "\ncredential {}: {}{}", c.name, fields.join(", "), if c.ready { "" } else { " — ask the user to set the missing secrets in Astral" });
+    }
+    for w in &p.warnings {
+        let _ = write!(s, "\nwarning: {w}");
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"{
+      "project": "devlab",
+      "envs": { "local": { "baseUrl": "http://127.0.0.1:4555" }, "staging": { "baseUrl": "https://staging.devlab.test/app/" } },
+      "defaultEnv": "local",
+      "credentials": {
+        "devlab.demo": { "username": "demo@devlab.test", "password": { "local": "devlab.demo.password" },
+                         "otpSecret": { "keychain": "devlab.demo.otp" },
+                         "fields": { "company": "ACME", "pin": { "env": "ASTRAL_TEST_DEVLAB_PIN" } } }
+      }
+    }"#;
+
+    #[test]
+    fn a_good_config_parses() {
+        let c = parse_config(GOOD).unwrap();
+        assert_eq!(c.project.as_deref(), Some("devlab"));
+        assert_eq!(c.env(None).unwrap().unwrap().name, "local");
+        assert_eq!(c.env(Some("staging")).unwrap().unwrap().url("/login"), "https://staging.devlab.test/app/login");
+        assert_eq!(c.env(Some("local")).unwrap().unwrap().url("login"), "http://127.0.0.1:4555/login");
+        assert!(c.env(Some("prod")).unwrap_err().contains("local, staging"));
+        let d = &c.credentials["devlab.demo"];
+        assert_eq!(d.field("username").unwrap(), FieldSource::Plain("demo@devlab.test"));
+        assert!(d.field("password").unwrap().is_secret());
+        assert!(matches!(d.field("otp").unwrap(), FieldSource::Otp(_)));
+        assert!(d.field("otpSecret").unwrap_err().contains("never typed"));
+        assert_eq!(d.field("company").unwrap(), FieldSource::Plain("ACME"));
+        assert!(matches!(d.field("pin").unwrap(), FieldSource::Secret(SecretRef::Env(_))));
+        assert!(d.field("nope").unwrap_err().contains("username, password, otp, company, pin"));
+        assert_eq!(d.secret_ref("otpSecret").unwrap(), &SecretRef::Keychain("devlab.demo.otp".into()));
+        assert_eq!(env_origins(&c), ["http://127.0.0.1:4555", "https://staging.devlab.test"]);
+    }
+
+    #[test]
+    fn plain_text_secrets_are_rejected_with_a_way_out() {
+        for bad in [
+            r#"{"credentials": {"a": {"password": "hunter2"}}}"#,
+            r#"{"credentials": {"a": {"otpSecret": "JBSWY3DPEHPK3PXP"}}}"#,
+            r#"{"credentials": {"a": {"fields": {"apiKey": "sk-123"}}}}"#,
+            r#"{"credentials": {"a": {"fields": {"pinCode": "1234"}}}}"#,
+        ] {
+            let e = parse_config(bad).unwrap_err();
+            assert!(e.contains("plain text") && e.contains("keychain") && e.contains("secrets.local.json"), "{e}");
+            assert!(!e.contains("hunter2") && !e.contains("sk-123"), "the message never repeats the value: {e}");
+        }
+        let e = parse_config(r#"{"credentials": {"a": {"pass": "hunter2"}}}"#).unwrap_err();
+        assert!(e.contains("unknown key \"pass\"") && !e.contains("hunter2"), "{e}");
+        let e = parse_config(r#"{"envs": {"x": {"baseUrl": "https://u:p@host.test"}}}"#).unwrap_err();
+        assert!(e.contains("must not carry a user or password"), "{e}");
+    }
+
+    #[test]
+    fn secret_refs_are_strict() {
+        assert!(parse_config(r#"{"credentials": {"a": {"password": {"env": "HOME"}}}}"#).unwrap_err().contains("ASTRAL_TEST_"));
+        assert!(parse_config(r#"{"credentials": {"a": {"password": {"env": "AWS_SECRET_ACCESS_KEY"}}}}"#).is_err());
+        assert!(parse_config(r#"{"credentials": {"a": {"password": {"keychain": "x", "env": "ASTRAL_TEST_X"}}}}"#).unwrap_err().contains("exactly one"));
+        assert!(parse_config(r#"{"credentials": {"a": {"password": {"file": "/etc/passwd"}}}}"#).unwrap_err().contains("unknown secret source"));
+        assert!(parse_config(r#"{"credentials": {"a": {"password": {"local": "../x"}}}}"#).is_err());
+        assert!(parse_config(r#"{"envs": {"a": {"baseUrl": "file:///etc"}}}"#).is_err());
+        assert!(parse_config(r#"{"defaultEnv": "x"}"#).is_err());
+        let c = parse_config(r#"{"credentials": {"a": {"password": {"env": "ASTRAL_TEST_A_PW"}}}, "extra": 1}"#).unwrap();
+        assert_eq!(c.warnings.len(), 1);
+    }
+
+    #[test]
+    fn gitignore_rules() {
+        let m = |line: &str| gitignore_line_matches(line, SECRETS_LOCAL_REL);
+        for yes in [".astral/secrets.local.json", "/.astral/secrets.local.json", "secrets.local.json", "*.local.json", ".astral/", ".astral", "**/secrets.local.json", ".astral/*.json", "*.local.*"] {
+            assert_eq!(m(yes), Some(false), "{yes}");
+        }
+        for no in ["# .astral/secrets.local.json", "", "secrets.json", "/secrets.local.json", "secrets.local.json/", "src/.astral/"] {
+            assert_eq!(m(no), None, "{no}");
+        }
+        assert_eq!(m("!.astral/secrets.local.json"), Some(true));
+    }
+
+    #[test]
+    fn the_secrets_file_is_only_created_when_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Not a git repository (git cannot answer): the project's own files decide.
+        std::fs::create_dir_all(root.join(".astral")).unwrap();
+        assert!(!gitignore_covers(root, SECRETS_LOCAL_REL));
+        let e = write_local_secret(root, "k", Some("v4lue")).unwrap_err();
+        assert!(e.contains("not ignored by git"), "{e}");
+        assert!(!secrets_local_exists(root), "refused: nothing written");
+        std::fs::write(root.join(".gitignore"), "node_modules\n.astral/secrets.local.json\n").unwrap();
+        assert!(gitignore_covers(root, SECRETS_LOCAL_REL));
+        write_local_secret(root, "k", Some("v4lue")).unwrap();
+        assert_eq!(read_local_secrets(root).unwrap()["k"], "v4lue");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(root.join(SECRETS_LOCAL_REL)).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // A negation later in the file un-ignores it.
+        std::fs::write(root.join(".astral/.gitignore"), "!secrets.local.json\n").unwrap();
+        assert!(!gitignore_covers(root, SECRETS_LOCAL_REL));
+        let info = project_info(root, "user", &|_| Ok(None));
+        assert!(info.warnings.iter().any(|w| w.contains("does not ignore")), "{info:?}");
+    }
+
+    #[test]
+    fn secrets_resolve_by_source_and_keychain_secrets_stay_on_their_origins() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".astral")).unwrap();
+        std::fs::write(root.join(".gitignore"), ".astral/secrets.local.json\n").unwrap();
+        write_local_secret(root, "pw", Some("Demo1234!")).unwrap();
+        let none = |_: &str| Ok(None);
+        assert_eq!(resolve_secret(root, &SecretRef::Local("pw".into()), "http://a.test", &none).unwrap(), "Demo1234!");
+        assert!(resolve_secret(root, &SecretRef::Local("nope".into()), "http://a.test", &none).is_err());
+        let key = keychain_key(root, "kc");
+        let stored = serde_json::to_string(&KeychainEntry { v: "s3cret!".into(), origins: vec!["http://127.0.0.1:4555".into()] }).unwrap();
+        let kc = move |k: &str| Ok((k == key).then(|| stored.clone()));
+        assert_eq!(resolve_secret(root, &SecretRef::Keychain("kc".into()), "http://127.0.0.1:4555", &kc).unwrap(), "s3cret!");
+        let e = resolve_secret(root, &SecretRef::Keychain("kc".into()), "https://evil.test", &kc).unwrap_err();
+        assert!(e.contains("never typed on https://evil.test") && !e.contains("s3cret!"), "{e}");
+        assert!(resolve_secret(root, &SecretRef::Keychain("other".into()), "http://127.0.0.1:4555", &kc).unwrap_err().contains("not set"));
+        assert!(resolve_secret(root, &SecretRef::Env("ASTRAL_TEST_SURELY_UNSET_123".into()), "x", &none).unwrap_err().contains("not set"));
+        assert!(secret_status(root, &SecretRef::Keychain("kc".into()), &kc).set);
+        // Another folder never shares the key.
+        let other = tempfile::tempdir().unwrap();
+        assert_ne!(keychain_key(other.path(), "kc"), keychain_key(root, "kc"));
+    }
+
+    #[test]
+    fn totp_matches_rfc_6238() {
+        // RFC 6238 SHA-1 seed "12345678901234567890" in base32.
+        let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        assert_eq!(totp(seed, 59).unwrap(), "287082");
+        assert_eq!(totp(seed, 1_111_111_109).unwrap(), "081804");
+        assert_eq!(totp(&seed.to_lowercase(), 1_234_567_890).unwrap(), "005924");
+        assert!(totp("not base32!", 0).is_err());
+    }
+
+    #[test]
+    fn roots_and_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!qualifies(dir.path()));
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        assert!(qualifies(dir.path()));
+        let uri = Url::from_file_path(dir.path()).unwrap().to_string();
+        assert_eq!(root_of_uri(&uri).unwrap(), dir.path());
+        assert!(root_of_uri("https://x.test/").is_none());
+        let p = dir.path().join("projects.json");
+        save_projects(&p, &[ProjectEntry { root: "/a".into(), added_at: 1 }]).unwrap();
+        assert_eq!(load_projects(&p)[0].root, "/a");
+        #[cfg(unix)]
+        {
+            let link = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(dir.path(), link.path().join(".astral")).unwrap();
+            assert!(load_config(link.path()).unwrap_err().contains("symlink"));
+        }
+    }
+}

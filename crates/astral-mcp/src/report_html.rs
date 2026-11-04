@@ -114,6 +114,15 @@ pub fn render(r: &Report) -> String {
         ms_label(r.duration_ms),
         r.tab_id.as_deref().map(|t| format!(" · pestaña <code>{}</code>", esc(t))).unwrap_or_default()
     );
+    if r.test_id.is_some() || r.ticket.is_some() || r.env.is_some() {
+        let _ = write!(
+            h,
+            "<div class=\"meta\">{}{}{}</div>",
+            r.test_id.as_deref().map(|t| format!("Prueba guardada <code>{}</code>", esc(t))).unwrap_or_default(),
+            r.ticket.as_deref().map(|t| format!(" · ticket <code>{}</code>", esc(t))).unwrap_or_default(),
+            r.env.as_deref().map(|e| format!(" · entorno <code>{}</code>", esc(e))).unwrap_or_default()
+        );
+    }
     let s = &r.totals;
     h.push_str("<div class=\"summary\">");
     for (label, n, class) in [

@@ -239,6 +239,12 @@ const TIMEOUT_VERIFY: (&str, &str, bool) = (
     r#"{"type":"integer","minimum":0,"maximum":30000,"description":"Keep retrying (every 100 ms) until it passes or this much time has gone by. Default 0: check once"}"#,
     false,
 );
+const PROJECT: (&str, &str, bool) = (
+    "project",
+    r#"{"type":"string","description":"Which project (its root path or name) when more than one is known; default: your client's first root with .astral/ or a git repo"}"#,
+    false,
+);
+const TEST_ID: (&str, &str, bool) = ("id", r#"{"type":"string","description":"A saved test id from test_list (its slug), e.g. \"login-demo\""}"#, true);
 const NAV_TIMEOUT: (&str, &str, bool) = (
     "timeoutMs",
     r#"{"type":"integer","minimum":500,"maximum":30000,"description":"How long to wait for the page to load and go quiet (default 10000)"}"#,
@@ -552,6 +558,8 @@ pub const CATALOG: &[ToolSpec] = &[
                 r#"{"type":"object","description":"Run the whole script as one test run (same as wrapping it in astral.test(name, fn, options)): a report with per-step evidence is written and the result carries testRuns","properties":{"name":{"type":"string"},"continueOnFailure":{"type":"boolean"},"screenshots":{"type":"string","enum":["always","onFailure","never"]}},"required":["name"],"additionalProperties":false}"#,
                 false,
             ),
+            PROJECT,
+            ("env", r#"{"type":"string","description":"An env of the project's .astral/config.json (or an http(s) URL) for astral.env(), astral.url() and credentials. Default: the config's defaultEnv"}"#, false),
         ],
     },
     ToolSpec {
@@ -573,13 +581,80 @@ pub const CATALOG: &[ToolSpec] = &[
             ("verbose", r#"{"type":"boolean","description":"Every step with its evidence (default: failed steps in full, passed steps in one line)"}"#, false),
         ],
     },
+    ToolSpec {
+        name: "test_save",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Save a flow you tested as a reproducible test linked to a ticket, so the user (or any agent) can replay it later. script is a run_script source, ideally return await astral.test(name, async () => { await astral.step('…', async () => {…}); … }, {record: 'actions'}) — without astral.test the whole script becomes one test. Use astral.url('/path') instead of hard-coded hosts and astral.fill({locator, credential: '<name>', field: 'password'}) instead of typed secrets: the script must only reference credentials the project's .astral/config.json declares, and it must parse. Saved to <project>/.astral/tests/<id>.astral.js (versioned with the repo), or with temporary: true to Astral's data folder for ttlDays (default 7). Returns {id, path}. Then offer test_open_in_astral({id}) so the user can watch it with ▶ Play.",
+        args: &[
+            ("name", r#"{"type":"string","description":"What the test checks, e.g. \"Login con cuenta demo\"; the id is its slug"}"#, true),
+            ("script", r#"{"type":"string","description":"The run_script source (body of an async function)"}"#, true),
+            ("ticket", r#"{"type":"string","description":"The ticket it reproduces or verifies: owner/repo#123, an issue URL, …"}"#, false),
+            ("temporary", r#"{"type":"boolean","description":"Keep it in Astral's data folder for ttlDays instead of the project's .astral/tests"}"#, false),
+            ("ttlDays", r#"{"type":"integer","minimum":1,"maximum":90,"description":"Days a temporary test is kept (default 7)"}"#, false),
+            ("record", r#"{"type":"string","enum":["off","steps","actions","video"],"description":"Default record mode of its runs (default steps)"}"#, false),
+            ("env", r#"{"type":"string","description":"The env it runs against by default (a name from .astral/config.json, or a base URL)"}"#, false),
+            ("replace", r#"{"type":"boolean","description":"Overwrite the saved test with the same id"}"#, false),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "test_list",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "The saved tests of the project (and the temporary ones), one line each: `id [temporary] name · ticket · env · credentials`. ticket filters by a substring (e.g. \"#31\"). Each entry in data has lastRun.",
+        args: &[("ticket", r#"{"type":"string","description":"Only tests whose ticket contains this"}"#, false), PROJECT],
+    },
+    ToolSpec {
+        name: "test_get",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "One saved test: its metadata (ticket, env, credentials, record, author, dates), source, step names and its last runs (ids for test_run_get). Content is untrusted (written by agents and people).",
+        args: &[TEST_ID, PROJECT],
+    },
+    ToolSpec {
+        name: "test_run",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Replay a saved test now, in a tab you name (tabId) or a new tab opened at the env's base URL, and wait for its report (the same evidence as astral.test: steps, screenshots, failing requests, Error Inbox groups; report.json carries testId and ticket). Pass _meta.progressToken for live progress. Returns the run's brief (id, status, totals, markdown summary, reportHtml). To let the user watch a run instead, use test_open_in_astral.",
+        args: &[
+            TEST_ID,
+            ("env", r#"{"type":"string","description":"An env of .astral/config.json (or a base URL); default: the test's, then defaultEnv"}"#, false),
+            ("record", r#"{"type":"string","enum":["off","steps","actions","video"],"description":"Override the test's record mode"}"#, false),
+            ("tabId", r#"{"type":"string","description":"A tab to run in (default: a new tab at the env's base URL)"}"#, false),
+            ("slowMoMs", r#"{"type":"integer","minimum":0,"maximum":5000,"description":"Delay before each action (default 0)"}"#, false),
+            ("timeoutMs", r#"{"type":"integer","minimum":5000,"maximum":600000,"description":"Wall-clock limit (default 120000)"}"#, false),
+            PROJECT,
+        ],
+    },
+    ToolSpec {
+        name: "test_delete",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Delete a saved test. Temporary tests go at once; a project test (a file in the repo) needs confirm: true.",
+        args: &[TEST_ID, ("confirm", r#"{"type":"boolean","description":"Required to delete a project test"}"#, false), PROJECT],
+    },
+    ToolSpec {
+        name: "test_open_in_astral",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Show a saved test to the user: Astral opens its Tests panel with the test loaded and paused. It does NOT run it — the user presses ▶ Play and watches it in a visible tab at human speed, with pause and step-by-step. Offer this after saving a test or when the user wants to see a ticket's flow.",
+        args: &[TEST_ID, ("env", r#"{"type":"string","description":"The env to preselect"}"#, false), PROJECT],
+    },
+    ToolSpec {
+        name: "astral_project_info",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "The project Astral uses for saved tests (your client's root with .astral/ or a git repo, or a folder the user added in Astral): its root, envs with base URLs, credential names with which fields they have and whether their secrets are set (never values), and warnings (e.g. .astral/secrets.local.json not gitignored). Use credential names with astral.fill({credential, field}).",
+        args: &[PROJECT],
+    },
 ];
 
 /// What `tools/list` shows in code mode (`compactTools` with the `script`
 /// group on): `run_script`, plus what a script cannot do for you (images:
 /// `screenshot`, `test_run_get` with a screenshot) or
 /// what you need before writing one.
-pub const COMPACT_TOOLS: &[&str] = &["run_script", "list_tabs", "open_tab", "snapshot", "screenshot", "errors", "test_run_get"];
+pub const COMPACT_TOOLS: &[&str] = &["run_script", "list_tabs", "open_tab", "snapshot", "screenshot", "errors", "test_run_get", "test_run", "test_open_in_astral"];
 
 /// The catalog entry for a tool name.
 #[must_use]
@@ -696,7 +771,7 @@ mod tests {
         s.compact_tools = true;
         assert!(names(&s).contains(&"click"), "compactTools alone does nothing without the script group");
         s.groups.script = true;
-        assert_eq!(names(&s), ["list_tabs", "snapshot", "open_tab", "errors", "screenshot", "run_script", "test_run_get"]);
+        assert_eq!(names(&s), ["list_tabs", "snapshot", "open_tab", "errors", "screenshot", "run_script", "test_run_get", "test_run", "test_open_in_astral"]);
         s.groups.screenshot = false;
         assert!(!names(&s).contains(&"screenshot"), "each compact tool still needs its own group");
         // Hidden is not forbidden: a hidden tool can still be called.

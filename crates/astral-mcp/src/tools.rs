@@ -36,6 +36,7 @@ use crate::server::{
 };
 use crate::snapdiff;
 use crate::urls::agent_url;
+use url::Url;
 
 /// Tools a `batch` may run. Everything that reads or acts on the batch's one
 /// tab; nothing that opens tabs, evaluates code, reads network/console or
@@ -45,6 +46,14 @@ pub const BATCH_TOOLS: &[&str] = &[
     "snapshot", "snapshot_diff", "verify_text_visible", "verify_element", "verify_value", "verify_url",
 ];
 pub const MAX_BATCH_STEPS: usize = 30;
+
+/// Extra checks of a `type` made for a credential (see `type_text_with`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TypeOpts<'a> {
+    pub(crate) require_sensitive: bool,
+    pub(crate) origin: Option<&'a str>,
+    pub(crate) hide_count: bool,
+}
 
 /// How the agent asked for input to be delivered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,6 +355,13 @@ impl<H: Host> Handler<H> {
                 "run_script" => self.run_script(args).await,
                 "test_runs_list" => self.test_runs_list(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
+                "test_save" => self.test_save(args).await,
+                "test_list" => self.test_list(args).await,
+                "test_get" => self.test_get(args).await,
+                "test_run" => self.test_run_tool(args).await,
+                "test_delete" => self.test_delete(args).await,
+                "test_open_in_astral" => self.test_open_in_astral(args).await,
+                "astral_project_info" => self.astral_project_info(args).await,
                 "network_requests" => {
                     refresh_capture(host, id).await;
                     let (q, detail, include_bodies) = listing::network_query(args)?;
@@ -772,8 +788,16 @@ impl<H: Host> Handler<H> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // one flow: focus, type natively or not, verify, submit, settle
     async fn type_text(&self, id: &str, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
+        self.type_text_with(id, args, settings, TypeOpts::default()).await
+    }
+
+    /// `type`, with the checks a credential fill adds (`testexec.rs`): the
+    /// focused field must be sensitive, the tab must still be on `origin`
+    /// right before the keys go out, and the result does not say how many
+    /// characters were typed.
+    #[allow(clippy::too_many_lines)] // one flow: focus, type natively or not, verify, submit, settle
+    pub(crate) async fn type_text_with(&self, id: &str, args: &Map<String, Value>, settings: &Settings, opts: TypeOpts<'_>) -> ToolOut {
         let mut a = target(args, true)?;
         let text = require(args, "text")?;
         let chars = text.chars().count();
@@ -789,6 +813,16 @@ impl<H: Host> Handler<H> {
         a.insert("append".into(), json!(append));
         a.insert("allowPassword".into(), json!(allow_password));
         let f = self.page(id, "focusField", Value::Object(a), PAGE_CALL_TIMEOUT).await?;
+        if opts.require_sensitive && f.get("sensitive").and_then(Value::as_bool) != Some(true) {
+            return Err("refused: a secret is only typed into a password, one-time-code or other sensitive field (one the page can never read back to you); this field is not one".into());
+        }
+        if let Some(want) = opts.origin {
+            // WebKit's URL, not the page's claim, right before the keys go out.
+            let now = self.shared.host.page_state(id).await.ok().and_then(|p| Url::parse(&p.url).ok()).map(|u| crate::project::origin_of(&u));
+            if now.as_deref() != Some(want) {
+                return Err(format!("refused: the tab left {want} before the credential was typed"));
+            }
+        }
         let r = str_of(&f, "ref").to_owned();
         let before = before_of(&f);
         self.remember(id, &before);
@@ -845,7 +879,7 @@ impl<H: Host> Handler<H> {
                 submitted = v.get("effect").cloned().unwrap_or(json!("enter"));
             }
         }
-        out.insert("typed".into(), json!(chars));
+        out.insert("typed".into(), if opts.hide_count { json!(true) } else { json!(chars) });
         if f.get("sensitive").and_then(Value::as_bool) == Some(true) {
             // A password/one-time-code/card field: test reports mask what was typed.
             out.insert("sensitive".into(), json!(true));
