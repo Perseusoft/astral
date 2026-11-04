@@ -1,0 +1,492 @@
+//! `report.html`: a test run as one self-contained page for a person.
+//!
+//! No scripts, no external styles, fonts or images: the only links are the
+//! run's own PNGs next to the file (thumbnails that open the full image).
+//! Every value is HTML-escaped; the report it renders is already sealed
+//! (`testrun::Report::sealed`). The UI text is Spanish, like Astral's.
+
+use std::fmt::Write as _;
+
+use crate::testrun::{Assertion, Evidence, Report, Status, Step};
+
+/// Escape text for HTML element content and quoted attributes.
+#[must_use]
+pub fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A run file name as a relative link: only names this crate generates
+/// (`NN-slug.png`) are linked; anything else renders as text.
+fn file_href(name: &str) -> Option<String> {
+    let ok = !name.is_empty()
+        && name.len() <= 120
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        && !name.contains("..")
+        && std::path::Path::new(name).extension().is_some_and(|e| e == "png");
+    ok.then(|| name.to_owned())
+}
+
+fn status_label(s: Status) -> &'static str {
+    match s {
+        Status::Passed => "Superado",
+        Status::Failed => "Fallido",
+        Status::Running => "En curso",
+    }
+}
+
+fn ms_label(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        #[allow(clippy::cast_precision_loss)]
+        let s = ms as f64 / 1000.0;
+        format!("{s:.1} s")
+    }
+}
+
+const STYLE: &str = r"
+:root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--text:#e7e9ee;--muted:#9aa3b2;--ok:#2fb67c;--bad:#e5484d;--run:#d4a72c;--code:#11141a}
+@media (prefers-color-scheme: light){:root{--bg:#f6f7f9;--card:#fff;--line:#e2e5ea;--text:#16181d;--muted:#5d6675;--code:#f1f3f6}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0}h3{font-size:13px;margin:14px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.meta{color:var(--muted);font-size:13px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-weight:600;font-size:12px;color:#fff;vertical-align:middle}
+.passed{background:var(--ok)}.failed{background:var(--bad)}.running{background:var(--run)}
+.summary{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0 24px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-width:120px}
+.stat b{display:block;font-size:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 16px}
+.card.failed{border-left:4px solid var(--bad)}.card.passed{border-left:4px solid var(--ok)}.card.running{border-left:4px solid var(--run)}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.err{background:rgba(229,72,77,.12);border:1px solid rgba(229,72,77,.4);border-radius:8px;padding:10px 12px;margin:10px 0;white-space:pre-wrap;word-break:break-word}
+.shots{display:flex;gap:10px;flex-wrap:wrap}
+.shots a{display:block;border:1px solid var(--line);border-radius:8px;overflow:hidden;width:260px;text-decoration:none;color:var(--muted);font-size:12px}
+.shots img{display:block;width:100%;height:160px;object-fit:cover;object-position:top}
+.shots span{display:block;padding:4px 8px}
+ul{margin:4px 0;padding-left:20px}li{margin:2px 0}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:6px 0}
+table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+.ok{color:var(--ok)}.ko{color:var(--bad)}.muted{color:var(--muted)}
+details summary{cursor:pointer;color:var(--muted);margin:6px 0}
+footer{color:var(--muted);font-size:12px;margin-top:24px}
+.tl{display:flex;flex-direction:column;gap:10px}.act{display:flex;gap:12px;align-items:flex-start}
+.thumb{position:relative;display:block;flex:0 0 260px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.thumb img{display:block;width:100%;height:auto}
+.mk{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:#ff3b6b;box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(255,59,107,.45)}
+.bx{position:absolute;border:2px solid #ff3b6b;border-radius:4px}
+.player .row{display:flex;gap:8px;align-items:center;margin-top:6px}
+button{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:2px 10px;cursor:pointer}
+";
+
+/// Render a sealed report.
+#[must_use]
+pub fn render(r: &Report) -> String {
+    let st = r.status.as_str();
+    let mut h = String::with_capacity(16 * 1024);
+    let _ = write!(
+        h,
+        "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; style-src 'unsafe-inline'{}\">\
+<title>{} — {} · Astral</title><style>{STYLE}</style></head><body><main>",
+        if has_player(r) { "; script-src 'unsafe-inline'" } else { "" },
+        esc(&r.name),
+        status_label(r.status)
+    );
+    let _ = write!(h, "<h1>{} <span class=\"badge {st}\">{}</span></h1>", esc(&r.name), status_label(r.status));
+    let _ = write!(
+        h,
+        "<div class=\"meta\">Prueba <code>{}</code> · iniciada {} · duración {}{}</div>",
+        esc(&r.id),
+        esc(&crate::testrun::utc_string(r.started_at)),
+        ms_label(r.duration_ms),
+        r.tab_id.as_deref().map(|t| format!(" · pestaña <code>{}</code>", esc(t))).unwrap_or_default()
+    );
+    let s = &r.totals;
+    h.push_str("<div class=\"summary\">");
+    for (label, n, class) in [
+        ("Pasos", s.steps, ""),
+        ("Superados", s.passed, "ok"),
+        ("Fallidos", s.failed, if s.failed > 0 { "ko" } else { "" }),
+        ("Comprobaciones", s.assertions, ""),
+        ("Comprobaciones fallidas", s.assertions_failed, if s.assertions_failed > 0 { "ko" } else { "" }),
+        ("Capturas", s.screenshots, ""),
+    ] {
+        let _ = write!(h, "<div class=\"stat\"><b class=\"{class}\">{n}</b>{label}</div>");
+    }
+    h.push_str("</div>");
+    if r.continue_on_failure {
+        h.push_str("<p class=\"meta\">Modo: continuar tras un fallo (continueOnFailure).</p>");
+    }
+    if !r.summary.is_empty() {
+        let _ = write!(h, "<details><summary>Resumen en markdown (para pegar en un issue)</summary><pre>{}</pre></details>", esc(&r.summary));
+    }
+    video(&mut h, r);
+
+    if r.error.is_some() || r.failed_assertion.is_some() || !r.assertions.is_empty() {
+        let class = if r.error.is_some() || r.failed_assertion.is_some() { "failed" } else { "passed" };
+        let _ = write!(h, "<section class=\"card {class}\"><div class=\"head\"><h2>Fuera de los pasos</h2></div>");
+        if let Some(e) = &r.error {
+            let _ = write!(h, "<div class=\"err\"><b>Error:</b> {}</div>", esc(e));
+        }
+        if let Some(a) = &r.failed_assertion {
+            failed_assertion(&mut h, a);
+        }
+        assertions(&mut h, &r.assertions);
+        if let Some(ev) = &r.evidence {
+            evidence(&mut h, ev);
+        }
+        h.push_str("</section>");
+    }
+
+    if r.steps.is_empty() {
+        h.push_str("<p class=\"muted\">Esta prueba no registró pasos (usa astral.step(nombre, async () =&gt; {…})).</p>");
+    }
+    for step in &r.steps {
+        step_card(&mut h, step);
+    }
+    let _ = write!(
+        h,
+        "<footer>Generado por Astral (modo desarrollador) · run_script <code>{}</code>{} · Los datos de la página se muestran tal como se capturaron, con credenciales y contraseñas ocultas.</footer></main></body></html>",
+        esc(&r.script_run_id),
+        r.client.as_deref().map(|c| format!(" · cliente {}", esc(c))).unwrap_or_default()
+    );
+    h
+}
+
+fn step_card(h: &mut String, s: &Step) {
+    let st = s.status.as_str();
+    let _ = write!(
+        h,
+        "<section class=\"card {st}\" id=\"paso-{}\"><div class=\"head\"><h2>Paso {} · {}</h2><span><span class=\"muted\">{}</span> <span class=\"badge {st}\">{}</span></span></div>",
+        s.index,
+        s.index,
+        esc(&s.name),
+        ms_label(s.duration_ms),
+        status_label(s.status)
+    );
+    if let Some(e) = &s.error {
+        let _ = write!(h, "<div class=\"err\"><b>Error:</b> {}</div>", esc(e));
+    }
+    if let Some(a) = &s.failed_assertion {
+        failed_assertion(h, a);
+    }
+    assertions(h, &s.assertions);
+    if !s.actions.is_empty() {
+        h.push_str("<h3>Acciones</h3><div class=\"tl\">");
+        for a in &s.actions {
+            h.push_str("<div class=\"act\">");
+            if let Some(f) = a.shot.as_deref().and_then(file_href) {
+                let _ = write!(h, "<a class=\"thumb\" href=\"{f}\" target=\"_blank\"><img src=\"{f}\" alt=\"\" loading=\"lazy\">");
+                // The marker again, from the recorded coordinates, in case the
+                // page's own marker did not make it into the frame.
+                if let (Some(p), false) = (a.point, a.navigated) {
+                    if p.vw > 0.0 && p.vh > 0.0 {
+                        if let (Some(bx), Some(by), Some(bw), Some(bh)) = (p.bx, p.by, p.bw, p.bh) {
+                            let _ = write!(
+                                h,
+                                "<span class=\"bx\" style=\"left:{:.2}%;top:{:.2}%;width:{:.2}%;height:{:.2}%\"></span>",
+                                bx / p.vw * 100.0,
+                                by / p.vh * 100.0,
+                                bw / p.vw * 100.0,
+                                bh / p.vh * 100.0
+                            );
+                        }
+                        let _ = write!(h, "<span class=\"mk\" style=\"left:{:.2}%;top:{:.2}%\"></span>", p.x / p.vw * 100.0, p.y / p.vh * 100.0);
+                    }
+                }
+                h.push_str("</a>");
+            }
+            let _ = write!(
+                h,
+                "<div><span class=\"{}\">{}</span> {}{} <span class=\"muted\">{}{}</span>{}{}</div></div>",
+                if a.ok { "ok" } else { "ko" },
+                if a.ok { "✓" } else { "✗" },
+                a.caption.as_deref().map_or_else(|| format!("<code>{}</code>", esc(&a.tool)), |c| format!("<b>{}</b>", esc(c))),
+                a.target.as_deref().map(|t| format!(" <code>{}</code>", esc(t))).unwrap_or_default(),
+                ms_label(a.ms),
+                a.point.map(|p| format!(" · ({:.0}, {:.0})", p.x, p.y)).unwrap_or_default(),
+                if a.navigated { " <span class=\"muted\">· navegó</span>" } else { "" },
+                a.error.as_deref().map(|e| format!("<div class=\"ko\">{}</div>", esc(e))).unwrap_or_default()
+            );
+        }
+        h.push_str("</div>");
+    }
+    evidence(h, &s.evidence);
+    h.push_str("</section>");
+}
+
+fn failed_assertion(h: &mut String, a: &Assertion) {
+    let _ = write!(h, "<div class=\"err\"><b>Comprobación fallida</b> (<code>expect.{}</code>): {}", esc(&a.kind), esc(&a.description));
+    if let Some(e) = &a.expected {
+        let _ = write!(h, "<br>Esperado: <code>{}</code>", esc(e));
+    }
+    if let Some(x) = &a.actual {
+        let _ = write!(h, "<br>Obtenido: <code>{}</code>", esc(x));
+    }
+    if let Some(m) = &a.message {
+        let _ = write!(h, "<br>{}", esc(m));
+    }
+    h.push_str("</div>");
+}
+
+fn assertions(h: &mut String, list: &[Assertion]) {
+    if list.is_empty() {
+        return;
+    }
+    h.push_str("<h3>Comprobaciones</h3><ul>");
+    for a in list {
+        let _ = write!(
+            h,
+            "<li><span class=\"{}\">{}</span> <code>expect.{}</code> {}{}</li>",
+            if a.pass { "ok" } else { "ko" },
+            if a.pass { "✓" } else { "✗" },
+            esc(&a.kind),
+            esc(&a.description),
+            a.message.as_deref().filter(|_| a.pass).map(|m| format!(" <span class=\"muted\">— {}</span>", esc(m))).unwrap_or_default()
+        );
+    }
+    h.push_str("</ul>");
+}
+
+fn has_player(r: &Report) -> bool {
+    r.video.as_ref().is_some_and(|v| v.frames.len() > 1)
+}
+
+/// The recording: the native video, the animated PNG, and a frame player.
+fn video(h: &mut String, r: &Report) {
+    let Some(v) = &r.video else { return };
+    h.push_str("<section class=\"card\"><div class=\"head\"><h2>Grabación</h2>");
+    let _ = write!(h, "<span class=\"muted\">{} fotogramas · {} fps · {}{}</span></div>", v.frames.len(), v.fps, ms_label(v.duration_ms), if v.truncated { " · recortada" } else { "" });
+    if let Some(f) = v.mp4.as_deref().filter(|f| *f == "recording.mp4") {
+        let _ = write!(h, "<video controls preload=\"metadata\" src=\"{f}\" style=\"width:100%;border-radius:8px\"></video>");
+    } else if let Some(f) = v.file.as_deref().filter(|f| *f == "recording.png") {
+        let _ = write!(h, "<a href=\"{f}\" target=\"_blank\"><img src=\"{f}\" alt=\"Grabación animada\" style=\"width:100%;border-radius:8px;border:1px solid var(--line)\"></a>");
+    }
+    if has_player(r) {
+        let frames: Vec<String> = v
+            .frames
+            .iter()
+            .filter(|f| f.file.starts_with("frames/") && f.file[7..].bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b'p' || b == b'n' || b == b'g'))
+            .map(|f| format!("[\"{}\",{}]", f.file, f.ts - r.started_at))
+            .collect();
+        let _ = write!(
+            h,
+            "<details><summary>Reproductor fotograma a fotograma</summary><div class=\"player\"><img id=\"pf\" alt=\"\" style=\"width:100%\"><div class=\"row\"><button id=\"pp\" type=\"button\">▶</button><input id=\"pr\" type=\"range\" min=\"0\" value=\"0\" style=\"flex:1\"><span id=\"pt\" class=\"muted\"></span></div></div></details>\
+<script>(function(){{var F=[{}];var i=0,t=null,img=document.getElementById('pf'),r=document.getElementById('pr'),b=document.getElementById('pp'),l=document.getElementById('pt');r.max=F.length-1;\
+function show(n){{i=Math.max(0,Math.min(F.length-1,n));img.src=F[i][0];r.value=i;l.textContent=(F[i][1]/1000).toFixed(1)+' s · '+(i+1)+'/'+F.length;}}\
+function play(){{if(t){{clearTimeout(t);t=null;b.textContent='▶';return;}}b.textContent='❚❚';(function step(){{if(i>=F.length-1){{t=null;b.textContent='▶';return;}}var d=F[i+1][1]-F[i][1];show(i+1);t=setTimeout(step,Math.max(30,Math.min(2000,d)));}})();}}\
+r.oninput=function(){{show(+r.value);}};b.onclick=play;show(0);}})();</script>",
+            frames.join(",")
+        );
+    }
+    if !v.notes.is_empty() {
+        h.push_str("<ul>");
+        for n in &v.notes {
+            let _ = write!(h, "<li class=\"muted\">{}</li>", esc(n));
+        }
+        h.push_str("</ul>");
+    }
+    h.push_str("</section>");
+}
+
+#[allow(clippy::too_many_lines)] // one section per kind of evidence, in page order
+fn evidence(h: &mut String, e: &Evidence) {
+    if e.url.is_some() || e.title.is_some() {
+        let _ = write!(
+            h,
+            "<h3>Página</h3><div>{}{}</div>",
+            e.title.as_deref().map(|t| format!("<b>{}</b><br>", esc(t))).unwrap_or_default(),
+            e.url.as_deref().map(|u| format!("<code>{}</code>", esc(u))).unwrap_or_default()
+        );
+    }
+    if !e.screenshots.is_empty() {
+        h.push_str("<h3>Capturas</h3><div class=\"shots\">");
+        for s in &e.screenshots {
+            let label = if s.auto { format!("{} (automática)", s.name) } else { s.name.clone() };
+            match file_href(&s.file) {
+                Some(f) => {
+                    let _ = write!(h, "<a href=\"{f}\" target=\"_blank\"><img src=\"{f}\" alt=\"{}\" loading=\"lazy\"><span>{}</span></a>", esc(&label), esc(&label));
+                }
+                None => {
+                    let _ = write!(h, "<span>{}</span>", esc(&label));
+                }
+            }
+        }
+        h.push_str("</div>");
+    }
+    if let Some(n) = &e.network {
+        let _ = write!(
+            h,
+            "<h3>Red</h3><div>{} peticiones durante el paso · <span class=\"{}\">{} con error</span></div>",
+            n.total,
+            if n.failed > 0 { "ko" } else { "ok" },
+            n.failed
+        );
+        if !n.failing.is_empty() {
+            h.push_str("<table><tr><th>Método</th><th>URL</th><th>Estado</th><th>Duración</th><th>Detalle</th></tr>");
+            for f in &n.failing {
+                let g = |k: &str| f.get(k).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned)).unwrap_or_default();
+                let mut detail = String::new();
+                if let Some(e) = f.get("error").and_then(|v| v.as_str()) {
+                    let _ = write!(detail, "<div class=\"ko\">{}</div>", esc(e));
+                }
+                for (k, label) in [("responseBody", "Respuesta"), ("requestBody", "Petición"), ("responseHeaders", "Cabeceras de respuesta"), ("requestHeaders", "Cabeceras de petición")] {
+                    if let Some(v) = f.get(k).filter(|v| !v.is_null()) {
+                        let text = v.as_str().map_or_else(|| serde_json::to_string_pretty(v).unwrap_or_default(), str::to_owned);
+                        let _ = write!(detail, "<details><summary>{label}</summary><pre>{}</pre></details>", esc(&text));
+                    }
+                }
+                let _ = write!(
+                    h,
+                    "<tr><td>{}</td><td><code>{}</code></td><td class=\"ko\">{}</td><td>{} ms</td><td>{detail}</td></tr>",
+                    esc(&g("method")),
+                    esc(&g("url")),
+                    esc(&g("status")),
+                    esc(&g("durationMs"))
+                );
+            }
+            h.push_str("</table>");
+        }
+        if !n.lines.is_empty() {
+            let _ = write!(
+                h,
+                "<details><summary>Todas las peticiones ({}{})</summary><pre>{}</pre></details>",
+                n.lines.len(),
+                if n.truncated { ", recortadas" } else { "" },
+                esc(&n.lines.join("\n"))
+            );
+        }
+    }
+    if !e.console.is_empty() {
+        h.push_str("<h3>Consola (errores y avisos)</h3><ul>");
+        for c in &e.console {
+            let _ = write!(
+                h,
+                "<li><span class=\"{}\">{}{}</span> {}{}</li>",
+                if c.level == "error" { "ko" } else { "muted" },
+                esc(&c.level),
+                c.kind.as_deref().map(|k| format!("/{}", esc(k))).unwrap_or_default(),
+                esc(&c.text),
+                c.source.as_deref().map(|s| format!(" <span class=\"muted\">@{}</span>", esc(s))).unwrap_or_default()
+            );
+        }
+        h.push_str("</ul>");
+    }
+    if !e.errors.is_empty() {
+        h.push_str("<h3>Bandeja de errores</h3><ul>");
+        for g in &e.errors {
+            let _ = write!(
+                h,
+                "<li><code>{}</code> <b>{}</b> ×{} {}{}{}</li>",
+                esc(&g.id),
+                esc(&g.kind),
+                g.count,
+                esc(&g.message),
+                g.action.as_deref().map(|a| format!(" <span class=\"muted\">| tras {}</span>", esc(a))).unwrap_or_default(),
+                g.at.as_deref().map(|a| format!(" <span class=\"muted\">| en {}</span>", esc(a))).unwrap_or_default()
+            );
+        }
+        h.push_str("</ul>");
+    }
+    if !e.error_details.is_empty() {
+        let _ = write!(
+            h,
+            "<details><summary>Detalle de errores ({}) — pila, petición y respuesta redactada</summary><pre>{}</pre></details>",
+            e.error_details.len(),
+            esc(&serde_json::to_string_pretty(&e.error_details).unwrap_or_default())
+        );
+    }
+    if let Some(d) = &e.debug {
+        let _ = write!(h, "<details><summary>Para depurar con un agente (MCP)</summary><pre>{}</pre></details>", esc(&serde_json::to_string_pretty(d).unwrap_or_default()));
+    }
+    if !e.notes.is_empty() {
+        h.push_str("<h3>Notas</h3><ul>");
+        for n in &e.notes {
+            let _ = write!(h, "<li class=\"muted\">{}</li>", esc(n));
+        }
+        h.push_str("</ul>");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testrun::{Action, NetEvidence, Shot};
+    use serde_json::json;
+
+    #[test]
+    fn renders_escaped_spanish_and_links_only_our_files() {
+        let mut r = Report::new("20261104-153012-login".into(), "Login <script>alert(1)</script>".into(), 1_793_806_212_000, "abcd".into());
+        r.steps.push(Step {
+            index: 1,
+            name: "Pagar".into(),
+            status: Status::Failed,
+            started_at: 0,
+            ended_at: 0,
+            duration_ms: 1500,
+            error: Some("expect.request: no POST /api/pay 2xx".into()),
+            failed_assertion: Some(Assertion { kind: "request".into(), description: "POST /api/pay 2xx".into(), pass: false, expected: Some("2xx".into()), actual: Some("500".into()), message: None, ts: 0 }),
+            assertions: vec![],
+            actions: vec![Action {
+                tool: "click".into(),
+                target: Some("button \"Pagar\"".into()),
+                detail: None,
+                ok: true,
+                error: None,
+                ms: 120,
+                ts: 0,
+                caption: Some("clic «Pagar»".into()),
+                point: Some(crate::testrun::Point { x: 450.0, y: 350.0, vw: 900.0, vh: 700.0, bx: Some(400.0), by: Some(330.0), bw: Some(100.0), bh: Some(40.0) }),
+                shot: Some("02-pagar-a1.png".into()),
+                navigated: false,
+            }],
+            evidence: Evidence {
+                url: Some("http://127.0.0.1:4555/".into()),
+                title: Some("DevLab".into()),
+                screenshots: vec![
+                    Shot { file: "01-pagar.png".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 },
+                    Shot { file: "../../evil.png".into(), name: "x".into(), auto: false, bytes: 1, ts: 0 },
+                ],
+                network: Some(NetEvidence { total: 3, failed: 1, lines: vec!["4 POST /api/pay 500 90ms".into()], failing: vec![json!({"method": "POST", "url": "/api/pay", "status": 500, "durationMs": 90, "responseBody": "{\"error\":\"card declined\"}"})], truncated: false }),
+                ..Evidence::default()
+            },
+        });
+        r.finish(1_793_806_214_000);
+        let html = render(&r);
+        assert!(html.starts_with("<!doctype html>") && html.contains("lang=\"es\""));
+        assert!(!html.contains("<script>alert(1)</script>") && html.contains("&lt;script&gt;"));
+        assert!(html.contains("Fallido") && html.contains("Paso 1 · Pagar") && html.contains("Comprobación fallida") && html.contains("Obtenido: <code>500</code>"));
+        assert!(html.contains("<img src=\"01-pagar.png\"") && !html.contains("evil.png\""), "only our own file names become links");
+        assert!(html.contains("card declined") && html.contains("1 con error"));
+        assert!(html.contains("2026-11-04 15:30:12 UTC"));
+        assert!(!html.contains("<script"), "no scripts without a recording");
+        assert!(html.contains("class=\"mk\" style=\"left:50.00%;top:50.00%\""), "the click marker is drawn from the recorded point");
+        assert!(html.contains("clic «Pagar»") && html.contains("02-pagar-a1.png"));
+        let mut v = r.clone();
+        v.video = Some(crate::testrun::Video {
+            file: Some("recording.png".into()),
+            mp4: None,
+            frames: vec![crate::testrun::Frame { file: "frames/000001.png".into(), ts: r.started_at }, crate::testrun::Frame { file: "frames/000002.png".into(), ts: r.started_at + 250 }],
+            fps: 4,
+            duration_ms: 500,
+            bytes: 10,
+            truncated: false,
+            notes: vec![],
+        });
+        let html = render(&v);
+        assert!(html.contains("<img src=\"recording.png\"") && html.contains("[\"frames/000002.png\",250]") && html.contains("script-src 'unsafe-inline'"));
+    }
+}

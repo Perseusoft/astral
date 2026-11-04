@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 use crate::policy::{self, Settings, ToolGroup, CATALOG};
 use crate::sandbox::{self, Limits, ScriptHost};
 use crate::server::{arg_str, arg_u64, require, Handler, Host, Out, ToolOut};
+use crate::testexec::TestSession;
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_TIMEOUT_MS: u64 = 120_000;
@@ -28,7 +29,7 @@ pub const MAX_CODE_CHARS: usize = 100_000;
 pub const MAX_RESULT_CHARS: usize = 20_000;
 
 /// Short names a script may use besides the camelCase tool names.
-const ALIASES: &[(&str, &str)] = &[("network", "network_requests"), ("console", "console_messages"), ("verifyText", "verify_text_visible")];
+const ALIASES: &[(&str, &str)] = &[("network", "network_requests"), ("console", "console_messages"), ("verifyText", "verify_text_visible"), ("fill", "type")];
 
 fn camel(snake: &str) -> String {
     let mut out = String::with_capacity(snake.len());
@@ -66,6 +67,7 @@ fn group_name(g: ToolGroup) -> &'static str {
         ToolGroup::Evaluate => "evaluate",
         ToolGroup::Errors => "console or network",
         ToolGroup::Script => "script",
+        ToolGroup::Tests => "tests",
     }
 }
 
@@ -78,6 +80,8 @@ fn returns(tool: &str) -> &'static str {
         "snapshot" | "snapshot_diff" => "{text, note}: the tree as text, refs inline ([ref=e12])",
         "screenshot" => "{taken, bytes}: images cannot pass through a script; call the screenshot tool to see one",
         "list_tabs" => "{tabs:[{id, title, url, kind, shared, active, profile}]}",
+        "test_runs_list" => "{runs:[{id, name, status, startedAt, durationMs, totals:{steps,passed,failed,assertions,assertionsFailed,screenshots}, summary (markdown), error?, dir, reportHtml, reportJson}], dir}",
+        "test_run_get" => "the run: {id, name, status, totals, summary, reportHtml, reportJson, dir, record, steps:[…], video?}; a screenshot cannot pass through a script (call test_run_get directly with includeScreenshot)",
         _ => "the same object the tool returns",
     }
 }
@@ -104,9 +108,17 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
                 let _ = writeln!(s, "- {name}() → {tool}: {}{}", first_sentence(spec.description), off(spec.group));
             }
         }
-        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').");
+        s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
+        let _ = write!(
+            s,
+            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').",
+            off(ToolGroup::Tests)
+        );
         return s;
     };
+    if matches!(topic, "test" | "tests" | "step" | "expect") {
+        return format!("{}{TEST_HELP}", off(ToolGroup::Tests).trim_start());
+    }
     if topic == "limits" {
         return format!(
             "Limits per run: timeoutMs (default {DEFAULT_TIMEOUT_MS}, max {MAX_TIMEOUT_MS}; the script is stopped, not asked), 200 tool calls, 64 MB of memory, 1 MB of stack, {MAX_RESULT_CHARS} characters of result (longer results are cut and marked), 100 console lines. No network, no files, no timers (astral.sleep is the only wait), nothing kept between runs."
@@ -140,6 +152,29 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
     s
 }
 
+/// `astral.help('test')`.
+pub const TEST_HELP: &str = r#"Test runs (tool group "tests": on by default whenever scripts are on). Evidence takes time (a screenshot and a capture per step, more with record 'actions'/'video'): give run_script a timeoutMs of 60000–120000 for a test. A run records steps with timings, pass/fail and evidence and writes <data_dir>/astral/test-runs/<id>/ : report.html (for the user: summary, one card per step with screenshots, the failed assertion, failing requests, console errors, Error Inbox groups, an actions timeline), report.json (same data, plus a markdown summary for an issue comment) and the PNGs. The newest 50 runs are kept (testRunsKeep). test_runs_list / test_run_get read them back.
+- await astral.test(name, async () => {...}, {tabId, continueOnFailure: false, record: 'steps'}) → {id, status: 'passed'|'failed', totals:{steps,passed,failed,...}, summary (markdown for an issue comment), reportHtml, reportJson, dir, firstFailure?}. It does not throw when a step fails: check .status. run_script's test: {name, continueOnFailure, record} option wraps the whole script the same way, and its result carries testRuns.
+- record: 'off' (screenshots only of failures), 'steps' (default: one screenshot at the end of every step), 'actions' (also one after every click/type/select/key/navigation, taken while a marker shows the target: a box, a ripple at the click point and a caption such as «clic «Iniciar sesión»»; password values show as ••••••), 'video' (also frames of the tab at 4 fps, max 5 min / 200 MB, saved as an animated recording.png — and recording.mp4 where Astral can encode one — with a frame player in the report). Markers are drawn in every mode but 'off' and disappear after 2.5 s and at the end of the run; they never catch clicks and are invisible to snapshot/find/verify.
+- await astral.step(name, async () => {...}) → the function's value. At its end (and always on failure) Astral saves a screenshot, the URL and title, the requests made during the step (failing ones with redacted headers and bodies), console errors/warnings and new Error Inbox groups (ids you can pass to errorDetail). A step fails when its function throws or an expect in it fails; without continueOnFailure the test stops at the first failed step.
+- astral.expect.visible(locator, {timeoutMs: 5000}); expect.hidden(locator); expect.text(locator, 'contains') or expect.text('text anywhere'); expect.url('/dashboard') or expect.url(/regex/); expect.request({urlContains: '/api/login', method: 'POST', status: 200 | '2xx' | 'error'}) — a request made since the step started (waits up to timeoutMs); expect.noErrors({kinds, waitMs: 300, ignoreStatus: [401, 409], ignore: ['substring']}) — no new Error Inbox group since the step started. Locators: {role, name, text, nth, exact}, a ref "e12", or a text. A failed expect throws AssertionError (message with expected/got) and the report shows it.
+- astral.screenshot({name, fullPage}) inside a test adds a named PNG to the current step (outside a test it is the plain screenshot tool).
+- What is typed into a password, one-time-code or card field (or a field whose name says password/PIN/token, or a call with secret: true, or a type call that failed) is never written: actions and captions show •••••• and the value is masked wherever else it appears in the report.
+Example:
+return await astral.test('Login demo', async () => {
+  await astral.step('Abrir la tienda', () => astral.navigate({url: 'http://127.0.0.1:4555/'}));
+  await astral.step('Iniciar sesión', async () => {
+    await astral.type({locator: {role: 'textbox', name: 'Usuario'}, text: 'demo'});
+    await astral.type({locator: {role: 'textbox', name: 'Contraseña'}, text: 'demo', submit: true});
+    await astral.expect.visible({role: 'button', name: 'Cerrar sesión'});
+    await astral.expect.noErrors();
+  });
+  await astral.step('Pagar', async () => {
+    await astral.click({locator: {role: 'button', name: 'Pagar'}});
+    await astral.expect.request({urlContains: '/api/', method: 'POST', status: '2xx'});
+  });
+}, {continueOnFailure: true, record: 'actions'});"#;
+
 /// One `astral.*` call on its way to the async side.
 struct Call {
     tool: String,
@@ -163,7 +198,13 @@ impl ScriptHost for ChannelHost {
     fn help(&self, topic: Option<&str>) -> String {
         help(topic, &self.settings)
     }
+    fn test(&mut self, op: &str, args: Value, deadline: Instant) -> Result<Value, String> {
+        self.call(&format!("{TEST_PREFIX}{op}"), args, deadline)
+    }
 }
+
+/// Test-run operations travel on the tool-call channel under this prefix.
+const TEST_PREFIX: &str = "__test:";
 
 /// Sets `cancel` when dropped, so an abandoned call (the client cancelled,
 /// the session ended) stops its script.
@@ -186,7 +227,7 @@ impl Out {
     /// As a value inside a script: parsed, never wrapped.
     pub(crate) fn into_script_value(self) -> Value {
         match self {
-            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } => v,
+            Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 if let Ok(mut v) = serde_json::from_str::<Value>(&body) {
                     if let (Some(o), false) = (v.as_object_mut(), trailer.is_empty()) {
@@ -224,6 +265,14 @@ impl<H: Host> Handler<H> {
         }
         let timeout = Duration::from_millis(arg_u64(args, "timeoutMs").unwrap_or(DEFAULT_TIMEOUT_MS).clamp(1000, MAX_TIMEOUT_MS));
         let default_tab = arg_str(args, "tabId").map(|t| t.chars().take(200).collect::<String>());
+        // `test: {name, …}`: the whole script is one test run.
+        let code = match args.get("test") {
+            None | Some(Value::Null) => code.to_owned(),
+            Some(t @ Value::Object(o)) if o.get("name").and_then(Value::as_str).is_some() => format!(
+                "const __astralTestOptions = {t}; let __astralValue; await astral.test(__astralTestOptions.name, async () => {{ __astralValue = await (async () => {{{code}\n}})(); }}, __astralTestOptions); return __astralValue;"
+            ),
+            Some(_) => return Err("test must be an object with a name, e.g. {name: \"Login\", continueOnFailure: true, record: \"actions\"}".into()),
+        };
         let run = run_id();
         let limits = Limits { timeout, ..Limits::default() };
         let deadline = Instant::now() + timeout;
@@ -233,7 +282,6 @@ impl<H: Host> Handler<H> {
         let cancel = Arc::new(AtomicBool::new(false));
         let _guard = CancelOnDrop(Arc::clone(&cancel));
         let host = ChannelHost { tx, settings: self.shared.host.settings() };
-        let code = code.to_owned();
         let thread_cancel = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name("astral-run-script".into())
@@ -247,21 +295,40 @@ impl<H: Host> Handler<H> {
         // Serve the script's calls until it settles. The sandbox enforces the
         // deadline itself; this guard only covers a thread that never answers.
         let hard_stop = tokio::time::Instant::from_std(deadline + Duration::from_secs(5));
+        let mut tests = TestSession::default();
         let outcome = loop {
             tokio::select! {
                 Some(call) = rx.recv() => {
-                    let r = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), self.script_call(&call.tool, call.args, default_tab.as_deref(), &run))
-                        .await
-                        .unwrap_or_else(|_| Err(format!("{} did not finish before the script's time ran out", call.tool)));
+                    let until = tokio::time::Instant::from_std(deadline);
+                    let r = if let Some(op) = call.tool.strip_prefix(TEST_PREFIX) {
+                        tokio::time::timeout_at(until, self.test_op(&mut tests, op, call.args, default_tab.as_deref(), &run)).await
+                    } else {
+                        tokio::time::timeout_at(until, self.script_call_in_test(&mut tests, &call.tool, call.args, default_tab.as_deref(), &run)).await
+                    };
+                    let r = r.unwrap_or_else(|_| Err(format!("{} did not finish before the script's time ran out", call.tool.trim_start_matches(TEST_PREFIX))));
                     let _ = call.reply.send(r);
                 }
-                out = &mut done_rx => break out.map_err(|_| "the script stopped unexpectedly".to_owned())?,
+                out = &mut done_rx => break out.map_err(|_| "the script stopped unexpectedly".to_owned()),
                 () = tokio::time::sleep_until(hard_stop) => {
                     cancel.store(true, Ordering::Relaxed);
-                    return Err(format!("the script did not stop after {} ms", timeout.as_millis()));
+                    break Err(format!("the script did not stop after {} ms", timeout.as_millis()));
                 }
             }
         };
+        // A test the script never finished (time limit, an exception thrown
+        // past astral.test, a script that did not await it) is closed here,
+        // with what it captured so far.
+        if tests.is_active() {
+            let reason = match &outcome {
+                Ok(o) => match &o.value {
+                    Err((_, m)) => m.chars().take(500).collect::<String>(),
+                    Ok(_) => "the script ended before astral.test finished (await it)".to_owned(),
+                },
+                Err(e) => e.clone(),
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(20), self.finish_run(&mut tests, Some(reason), None, &run)).await;
+        }
+        let outcome = outcome?;
 
         let mut out = Map::new();
         out.insert("ok".into(), json!(outcome.value.is_ok()));
@@ -290,6 +357,9 @@ impl<H: Host> Handler<H> {
         out.insert("calls".into(), json!(outcome.calls));
         out.insert("ms".into(), json!(u64::try_from(outcome.elapsed.as_millis()).unwrap_or(u64::MAX)));
         out.insert("runId".into(), json!(run));
+        if !tests.finished.is_empty() {
+            out.insert("testRuns".into(), json!(tests.finished));
+        }
         let what = format!("the result of run_script {run} (built from tool results, so it carries page content)");
         Ok(match failure {
             None => Out::Page(what, Value::Object(out)),
@@ -298,7 +368,7 @@ impl<H: Host> Handler<H> {
     }
 
     /// One `astral.*` call: authorized, run and recorded like a `tools/call`.
-    async fn script_call(&self, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+    pub(crate) async fn script_call(&self, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
         let Value::Object(mut args) = args else { return Err("arguments must be an object".into()) };
         let host = &*self.shared.host;
         let settings = host.settings();
@@ -352,7 +422,12 @@ mod tests {
         let all = help(None, &s);
         assert!(all.contains("- click() → click:") && !all.contains("- network_requests") && all.contains("networkRequests() → network_requests"), "{all}");
         assert!(all.contains("evaluate() → evaluate") && all.contains("[off: the user turned off the evaluate group]"));
-        assert!(all.len() < 6000, "the overview stays short: {}", all.len());
+        assert!(all.len() < 7000, "the overview stays short: {}", all.len());
+        assert!(all.contains("Test runs") && all.contains("fill = type"), "{all}");
+        let t = help(Some("test"), &s);
+        assert!(t.contains("[off: the user turned off the tests group]") && t.contains("expect.noErrors") && t.contains("record:"), "{t}");
+        let on = Settings { groups: crate::policy::Groups { script: true, ..crate::policy::Groups::default() }, ..s };
+        assert!(!help(Some("test"), &on).contains("[off"));
         let net = help(Some("network"), &s);
         assert!(net.contains("minDurationMs: number") && net.contains("Returns: {entries:"), "{net}");
         let click = help(Some("click"), &s);
