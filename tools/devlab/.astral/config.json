@@ -1,0 +1,13 @@
+{
+  "project": "DevLab",
+  "envs": {
+    "local": { "baseUrl": "http://127.0.0.1:4555" }
+  },
+  "defaultEnv": "local",
+  "credentials": {
+    "devlab.demo": {
+      "username": "demo@devlab.test",
+      "password": { "keychain": "devlab.demo.password" }
+    }
+  }
+}

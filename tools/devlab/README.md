@@ -212,3 +212,15 @@ Empieza siempre con `POST /__devlab/reset`.
 4. Iniciar sesión con `ana@devlab.test` / `Valida123` → «Hola, Ana Pruebas».
 5. Prueba de detección: `/account?fault=console-error-on-account` deja un
    `console.error` («No se pudieron mostrar las preferencias…»).
+
+## Proyecto Astral de ejemplo
+
+`tools/devlab` es también un proyecto Astral (ver `docs/Astral_Tests.md`): su carpeta
+`.astral/` define el entorno `local` (`http://127.0.0.1:4555`), la credencial
+`devlab.demo` (usuario `demo@devlab.test`; la contraseña es una referencia al llavero
+`devlab.demo.password`, sin secretos en el repo) y la prueba guardada
+`.astral/tests/login-demo.astral.js` (login con la credencial, comprobación de
+«Hola, Usuaria Demo» y cierre de sesión). Para usarla: añade `tools/devlab` en Ajustes →
+Desarrollador → Proyectos, guarda la contraseña `Demo1234!` de `devlab.demo` desde la UI
+de Astral (nunca en `config.json`), arranca DevLab y pulsa ▶ Play en el panel de Pruebas
+(o `test_run` desde un agente). `.astral/.gitignore` excluye `secrets.local.json`.
