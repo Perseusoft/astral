@@ -19,7 +19,7 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 
-const { default: DeveloperSettings, parseSlowApiMs, SLOW_API_MAX_MS, SLOW_API_MIN_MS } = await import('./DeveloperSettings');
+const { default: DeveloperSettings, parseSlowApiMs, parseTestRunsKeep, SLOW_API_MAX_MS, SLOW_API_MIN_MS } = await import('./DeveloperSettings');
 const dev = await import('../../store/devmcp');
 const { setLanguage } = await import('../../store/language');
 import type { DevMcpSettings, DevMcpStatus } from '../../lib/commands';
@@ -436,5 +436,84 @@ describe('code mode: scripts and compact tools', () => {
     expect(q('[data-devmcp-group="script"]')!.textContent).toContain('Scripts (modo código)');
     expect(q('[data-devmcp-script-hint]')!.textContent).toBe('Recomendado para ahorrar tokens');
     expect(q('[data-devmcp-compact]')!.textContent).toContain('Modo compacto');
+  });
+});
+
+describe('test runs: the tests group and retention', () => {
+  const sw = (key: string) => q<HTMLButtonElement>(`[data-devmcp-switch="${key}"]`)!;
+  const keep = () => q<HTMLInputElement>('[data-devmcp-test-runs-keep]')!;
+  const withTests = (script: boolean, tests?: boolean, testRunsKeep?: number): DevMcpSettings => {
+    const s = settings();
+    const groups = tests === undefined ? { ...s.groups, script } : { ...s.groups, script, tests };
+    return testRunsKeep === undefined ? { ...s, groups } : { ...s, groups, testRunsKeep };
+  };
+  const type = async (value: string) => {
+    keep().value = value;
+    keep().dispatchEvent(new Event('input', { bubbles: true }));
+    keep().dispatchEvent(new FocusEvent('blur'));
+    await settle();
+  };
+
+  it('takes the range Rust clamps to, 1..=1000', () => {
+    expect(parseTestRunsKeep('1')).toBe(1);
+    expect(parseTestRunsKeep('1000')).toBe(1000);
+    expect(parseTestRunsKeep('0')).toBeNull();
+    expect(parseTestRunsKeep('1001')).toBeNull();
+    expect(parseTestRunsKeep('5.5')).toBeNull();
+  });
+
+  it('is locked and reads off while scripts are off, and reads on by default with scripts on', () => {
+    mount(status());
+    expect(sw('tests').getAttribute('aria-checked')).toBe('false');
+    expect(sw('tests').disabled).toBe(true);
+    expect(q('[data-devmcp-tests-needs-script]')).not.toBeNull();
+    expect(keep().disabled).toBe(true);
+    dispose?.();
+    mount(status({ settings: withTests(true) }));
+    expect(sw('tests').getAttribute('aria-checked')).toBe('true');
+    expect(sw('tests').disabled).toBe(false);
+    expect(keep().value).toBe('50');
+    expect(keep().disabled).toBe(false);
+  });
+
+  it('the switch sends the whole settings with tests flipped', async () => {
+    mount(status({ settings: withTests(true, true, 20) }));
+    sw('tests').click();
+    await settle();
+    expect(sent()).toEqual([withTests(true, false, 20)]);
+    expect(sw('tests').getAttribute('aria-checked')).toBe('false');
+    expect(keep().disabled).toBe(true);
+  });
+
+  it('a valid retention sends the whole settings with testRunsKeep; an invalid one sends nothing', async () => {
+    mount(status({ settings: { ...withTests(true, true), compactTools: true, slowApiMs: 3000 } }));
+    await type('2000');
+    expect(sent()).toEqual([]);
+    expect(q('[data-devmcp-test-runs-keep-invalid]')).not.toBeNull();
+    await type('120');
+    expect(sent()).toEqual([{ ...withTests(true, true, 120), compactTools: true, slowApiMs: 3000 }]);
+    expect(q('[data-devmcp-test-runs-keep-invalid]')).toBeNull();
+  });
+
+  it('every other control keeps tests and testRunsKeep in its write', async () => {
+    mount(status({ settings: withTests(true, false, 7) }));
+    q('[data-devmcp-scope="browser"]')!.click();
+    await settle();
+    sw('compactTools').click();
+    await settle();
+    sw('script').click();
+    await settle();
+    const writes = sent();
+    expect(writes).toHaveLength(3);
+    for (const w of writes) {
+      expect(w.groups.tests).toBe(false);
+      expect(w.testRunsKeep).toBe(7);
+    }
+  });
+
+  it('speaks Spanish', () => {
+    setLanguage('es');
+    mount(status());
+    expect(q('[data-devmcp-tests]')!.textContent).toContain('Ejecuciones de pruebas');
   });
 });

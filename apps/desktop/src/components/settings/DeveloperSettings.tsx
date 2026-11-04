@@ -40,6 +40,20 @@ export function parseSlowApiMs(raw: string): number | null {
   return n >= SLOW_API_MIN_MS && n <= SLOW_API_MAX_MS ? n : null;
 }
 
+/** Bounds of the test-run retention (`policy.rs` `TEST_RUNS_KEEP_RANGE`). */
+export const TEST_RUNS_KEEP_MIN = 1;
+export const TEST_RUNS_KEEP_MAX = 1000;
+/** `testRunsKeep` when Rust did not say (`DEFAULT_TEST_RUNS_KEEP`). */
+export const DEFAULT_TEST_RUNS_KEEP = 50;
+
+/** A typed retention as a value Rust can take, or `null` when it is not one. */
+export function parseTestRunsKeep(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return n >= TEST_RUNS_KEEP_MIN && n <= TEST_RUNS_KEEP_MAX ? n : null;
+}
+
 const SCOPES: readonly DevMcpScope[] = ['shared', 'browser', 'browser_and_streaming'];
 
 /** In the order the pane lists them. The last two are off by default and marked risky. */
@@ -258,6 +272,28 @@ const DeveloperSettings: Component = () => {
       compactTools: value ? (s.compactTools ?? false) : false,
     }));
   const setCompact = (value: boolean) => save((s) => ({ ...s, compactTools: value }));
+
+  // Test runs (#31): on by default (`?? true`) but only effective with
+  // scripts on, so the switch reads off and is locked while scripts are off.
+  // Unlike compact mode the stored value is left alone when scripts go off:
+  // Rust ignores it then, and the user's choice comes back with scripts.
+  const testsOn = () => scriptOn() && (settings()?.groups.tests ?? true);
+  const setTests = (value: boolean) => save((s) => ({ ...s, groups: { ...s.groups, tests: value } }));
+
+  const testRunsKeep = () => settings()?.testRunsKeep ?? DEFAULT_TEST_RUNS_KEEP;
+  const [keepDraft, setKeepDraft] = createSignal<string | null>(null);
+  const keepInvalid = () => {
+    const d = keepDraft();
+    return d !== null && parseTestRunsKeep(d) === null;
+  };
+  function commitKeep() {
+    const d = keepDraft();
+    if (d === null) return;
+    const n = parseTestRunsKeep(d);
+    if (n === null) return;
+    setKeepDraft(null);
+    if (n !== testRunsKeep()) void save((s) => ({ ...s, testRunsKeep: n }));
+  }
 
   const slowApiMs = () => settings()?.slowApiMs ?? DEFAULT_SLOW_API_MS;
   const [slowDraft, setSlowDraft] = createSignal<string | null>(null);
@@ -573,6 +609,97 @@ const DeveloperSettings: Component = () => {
                     disabled={!enabled() || !scriptOn()}
                     onToggle={() => void setCompact(!compactOn())}
                   />
+                </div>
+
+                {/* Test runs: nested under Scripts like compact mode — they
+                    are `astral.test` inside run_script. */}
+                <div
+                  data-devmcp-tests
+                  data-available={scriptOn() ? 'true' : 'false'}
+                  style={{
+                    display: 'flex',
+                    'flex-direction': 'column',
+                    gap: '8px',
+                    'margin-left': '14px',
+                    'padding-left': '12px',
+                    'border-left': '2px solid var(--border-subtle)',
+                    opacity: scriptOn() ? '1' : '0.55',
+                    transition: 'opacity 200ms ease',
+                  }}
+                >
+                  <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+                    <div style={{ flex: '1', 'min-width': '0' }}>
+                      <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}>
+                        {t('devmcp.tests.title')}
+                      </div>
+                      <div id="devmcp-tests-desc" style={HINT}>{t('devmcp.tests.desc')}</div>
+                      <Show when={!scriptOn()}>
+                        <div id="devmcp-tests-needs" data-devmcp-tests-needs-script style={{ ...HINT, color: 'var(--text-secondary)' }}>
+                          {t('devmcp.tests.needs_script')}
+                        </div>
+                      </Show>
+                    </div>
+                    <ToggleSwitch
+                      testId="tests"
+                      checked={testsOn()}
+                      label={t('devmcp.tests.title')}
+                      describedBy={scriptOn() ? 'devmcp-tests-desc' : 'devmcp-tests-desc devmcp-tests-needs'}
+                      disabled={!enabled() || !scriptOn()}
+                      onToggle={() => void setTests(!testsOn())}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', 'align-items': 'center', gap: '12px', 'flex-wrap': 'wrap' }}>
+                    <div style={{ flex: '1', 'min-width': '180px' }}>
+                      <label
+                        for="devmcp-test-runs-keep"
+                        style={{ display: 'block', 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-medium)', color: 'var(--text-primary)' }}
+                      >
+                        {t('devmcp.tests.keep_title')}
+                      </label>
+                      <div id="devmcp-test-runs-keep-desc" style={HINT}>{t('devmcp.tests.keep_desc')}</div>
+                      <Show when={keepInvalid()}>
+                        <div role="alert" data-devmcp-test-runs-keep-invalid style={{ ...HINT, color: RISK }}>
+                          {t('devmcp.tests.keep_invalid', { min: String(TEST_RUNS_KEEP_MIN), max: String(TEST_RUNS_KEEP_MAX) })}
+                        </div>
+                      </Show>
+                    </div>
+                    <input
+                      id="devmcp-test-runs-keep"
+                      data-devmcp-test-runs-keep
+                      type="number"
+                      inputmode="numeric"
+                      min={TEST_RUNS_KEEP_MIN}
+                      max={TEST_RUNS_KEEP_MAX}
+                      step={1}
+                      disabled={!enabled() || !testsOn()}
+                      aria-describedby="devmcp-test-runs-keep-desc"
+                      aria-invalid={keepInvalid() ? 'true' : undefined}
+                      value={keepDraft() ?? String(testRunsKeep())}
+                      onInput={(e) => setKeepDraft(e.currentTarget.value)}
+                      onBlur={commitKeep}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitKeep();
+                        } else if (e.key === 'Escape' && keepDraft() !== null) {
+                          e.preventDefault();
+                          setKeepDraft(null);
+                        }
+                      }}
+                      style={{
+                        width: '90px',
+                        padding: '6px 10px',
+                        'border-radius': '8px',
+                        border: `1px solid ${keepInvalid() ? RISK : 'var(--border-default)'}`,
+                        background: 'var(--surface-2)',
+                        color: 'var(--text-primary)',
+                        'font-size': 'var(--font-small)',
+                        'font-family': 'inherit',
+                        'text-align': 'right',
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
