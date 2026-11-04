@@ -27,6 +27,8 @@ import { FlowStepComponent } from './components/FlowStep';
 import { FeatureComponent } from './components/Feature';
 import { ContentSectionComponent } from './components/ContentSection';
 import { DownloadComponent } from './components/Download';
+// Local app plugins (Astral_Plugins.md §7.2)
+import { MusicPlayerComponent } from './components/MusicPlayer';
 
 // ---------------------------------------------------------------------------
 // Component Props — shared interface for all UADP components
@@ -82,6 +84,9 @@ const REGISTRY: Record<string, Component<AstralComponentProps>> = {
   'uadp:calendar_event': CalendarEventComponent,
   // Streaming / music
   'uadp:playlist': PlaylistComponent,
+  // A local music plugin's now playing: the `music_player` layout. A new type,
+  // so registering it changes nothing any existing panel draws.
+  'uadp:playback_state': MusicPlayerComponent,
   // Maps / travel
   'uadp:place': PlaceComponent,
   'uadp:route': RouteComponent,
@@ -161,6 +166,30 @@ export { FlowStepComponent } from './components/FlowStep';
 export { FeatureComponent } from './components/Feature';
 export { ContentSectionComponent } from './components/ContentSection';
 export { DownloadComponent } from './components/Download';
+export { MusicPlayerComponent } from './components/MusicPlayer';
+export type { MusicPlayerProps } from './components/MusicPlayer';
+export {
+  MUSIC_PLAYER_ACTION_EVENT,
+  MUSIC_TEXT_MAX,
+  controlRequest,
+  formatClock,
+  nextRepeat,
+  plainText,
+  progressPercent,
+  readMusicPlayer,
+  safeArtwork,
+  seekTarget,
+  stateAllows,
+} from './lib/music-player';
+export type {
+  MusicControl,
+  MusicItemView,
+  MusicPlayerAction,
+  MusicPlayerActionDetail,
+  MusicPlayerView,
+  PlaybackCapabilities,
+  RepeatMode,
+} from './lib/music-player';
 export { AstralSectionsView } from './components/AstralSectionsView';
 export { astralIcon } from './components/AstralIcons';
 export { EmailCompose } from './components/EmailCompose';

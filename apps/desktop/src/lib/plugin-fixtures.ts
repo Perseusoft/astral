@@ -1,0 +1,326 @@
+/**
+ * Plugin fixtures and an in-memory backend that speaks §10.5.
+ *
+ * Two uses:
+ *  - tests (stores, the pill, the pairing dialog) run against these shapes;
+ *  - a dev build started with `VITE_ASTRAL_PLUGIN_FIXTURES=1` swaps it in for
+ *    Tauri (`setPluginBackend`), so the whole UI can be driven before the Rust
+ *    broker exists. Never in a production build: `App` only installs it under
+ *    `import.meta.env.DEV`.
+ *
+ * Shapes follow `docs/Astral_Plugins_SDK.md` §4 and §6.3 (HomeFi's manifest
+ * and state) and `lib/commands.ts`. The pairing code is always `123456`, the
+ * mock plugin's `--code` convention (§10.4).
+ */
+
+import type {
+  PluginAuditLine,
+  PluginBackend,
+  PluginPairingStarted,
+  PluginStatus,
+  PluginSummary,
+} from './commands';
+
+export const FIXTURE_CODE = '123456';
+
+const COVER = (hue: number) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="hsl(${hue},60%,45%)"/></svg>`,
+  )}`;
+
+export interface FixtureTrack {
+  uadp_type: 'uadp:media_item';
+  uadp_version: '1.0';
+  id: string;
+  ts: number;
+  label: string;
+  type: 'track';
+  title: string;
+  creator: { name: string };
+  duration_s: number;
+  thumbnail_url: string;
+  ext: Record<string, unknown>;
+}
+
+const TRACKS: Array<[string, string, number]> = [
+  ['Flowers', 'Miley Cyrus', 200],
+  ['Get Lucky', 'Daft Punk', 369],
+  ['Midnight City', 'M83', 243],
+  ['Bad Guy', 'Billie Eilish', 194],
+  ['Clocks', 'Coldplay', 307],
+  ['Instant Crush', 'Daft Punk', 337],
+  ['Redbone', 'Childish Gambino', 327],
+  ['Heat Waves', 'Glass Animals', 238],
+];
+
+export function fixtureTrack(i: number): FixtureTrack {
+  const [title, artist, duration] = TRACKS[i % TRACKS.length];
+  return {
+    uadp_type: 'uadp:media_item',
+    uadp_version: '1.0',
+    id: `trk_${1000 + i}`,
+    ts: 1762250000,
+    label: `${title} — ${artist}`,
+    type: 'track',
+    title,
+    creator: { name: artist },
+    duration_s: duration,
+    thumbnail_url: COVER((i * 47) % 360),
+    ext: { homefi: { album: `${artist} — Album`, quality: 'FLAC · 16-bit / 44.1 kHz' } },
+  };
+}
+
+export function fixturePlaybackState(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const item = fixtureTrack(0);
+  return {
+    uadp_type: 'uadp:playback_state',
+    uadp_version: '1.0',
+    id: 'homefi:playback',
+    ts: 1762250123,
+    label: item.label,
+    item_id: item.id,
+    position_s: 42.3,
+    playing: true,
+    device: 'MacBook Pro speakers',
+    item,
+    capabilities: { seek: true, volume: true, shuffle: true, repeat: true, previous: true },
+    volume: 0.8,
+    shuffle: false,
+    repeat: 'off',
+    ext: { homefi: { eq_active: true, queue_length: 12 } },
+    ...over,
+  };
+}
+
+export function fixtureMusicSummary(over: Partial<PluginSummary> = {}): PluginSummary {
+  return {
+    id: 'homefi',
+    name: 'HomeFi',
+    type: 'music',
+    version: '1.6.0',
+    status: 'connected',
+    scopes: ['player:read', 'player:control', 'queue:write', 'library:read'],
+    actions: [
+      'playback.state',
+      'playback.control',
+      'queue.list',
+      'queue.add',
+      'queue.play',
+      'library.list',
+      'playlist.list',
+      'search.catalog',
+      'open',
+    ],
+    gaps: [],
+    pairedAt: 1762250000000,
+    offeredScopes: ['player:read', 'player:control', 'queue:write', 'library:read', 'library:write'],
+    endpoints: null,
+    canLaunch: true,
+    options: { pauseAstralVideo: false },
+    accent: '#0891B2',
+    message: null,
+    ...over,
+  };
+}
+
+export function fixtureGenericSummary(over: Partial<PluginSummary> = {}): PluginSummary {
+  return {
+    id: 'exporter',
+    name: 'Exporter',
+    type: 'generic',
+    version: '0.3.0',
+    status: 'connected',
+    scopes: ['export:write', 'export:read'],
+    actions: ['export.run', 'export.list'],
+    gaps: [],
+    pairedAt: 1762250000000,
+    offeredScopes: ['export:read', 'export:write'],
+    endpoints: [
+      {
+        action: 'export.run',
+        path: '/uadp/v1/export',
+        method: 'POST',
+        scope: 'export:write',
+        description: 'Export the current project to PDF',
+        bodyParams: { format: 'pdf|html', path: 'string', pages: 'number?', open_after: 'boolean?' },
+      },
+      { action: 'export.list', path: '/uadp/v1/exports', method: 'GET', scope: 'export:read', bodyParams: { limit: 'number?' } },
+    ],
+    canLaunch: true,
+    options: {},
+    accent: null,
+    message: null,
+    ...over,
+  };
+}
+
+function page(items: unknown[], cursorIn: unknown, size = 5) {
+  const start = typeof cursorIn === 'string' ? Number(cursorIn) || 0 : 0;
+  const slice = items.slice(start, start + size);
+  const next = start + size < items.length ? String(start + size) : null;
+  return { items: slice, cursor: next, total: items.length };
+}
+
+/**
+ * An in-memory broker. One music plugin (HomeFi, discovered and not paired
+ * unless `paired`), one generic plugin, and an absent one.
+ */
+export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number } = {}): PluginBackend & {
+  emit(event: string, payload: unknown): void;
+  dispose(): void;
+} {
+  const handlers = new Set<(event: string, payload: unknown) => void>();
+  const emit = (event: string, payload: unknown) => handlers.forEach((h) => h(event, payload));
+  const paired = opts.paired ?? false;
+
+  const plugins = new Map<string, PluginSummary>([
+    ['homefi', fixtureMusicSummary(paired ? {} : { status: 'discovered', scopes: [], pairedAt: null })],
+    ['exporter', fixtureGenericSummary()],
+    [
+      'tasker',
+      {
+        id: 'tasker', name: 'Tasker', type: 'tasks', version: '2.0.0', status: 'absent', scopes: ['tasks:read'],
+        actions: ['tasks.list'], gaps: [], pairedAt: 1762000000000, canLaunch: true,
+      },
+    ],
+  ]);
+  const queue = [1, 2, 3, 4].map(fixtureTrack);
+  const library = Array.from({ length: 23 }, (_, i) => fixtureTrack(i));
+  const playlists = ['Focus', 'Road trip', 'Sunday'].map((name, i) => ({
+    uadp_type: 'uadp:playlist', uadp_version: '1.0', id: `pl_${i}`, ts: 1762250000, label: name, name,
+    owner: { name: 'José' }, items: library.slice(i * 3, i * 3 + 6),
+  }));
+  let state = fixturePlaybackState();
+  let pairing: { id: string; scopes: string[] } | null = null;
+  const audit: PluginAuditLine[] = [];
+
+  const setStatus = (id: string, status: PluginStatus) => {
+    const p = plugins.get(id);
+    if (!p) return;
+    plugins.set(id, { ...p, status });
+    emit('plugin:presence', { pluginId: id, type: p.type, status });
+  };
+  const publish = () => emit('plugin:state', { pluginId: 'homefi', type: 'music', state });
+  const setTrack = (i: number) => {
+    const item = library[((i % library.length) + library.length) % library.length];
+    state = { ...state, item, item_id: item.id, label: item.label, position_s: 0, playing: true };
+  };
+  let cursor = 0;
+
+  const timer = opts.tickMs
+    ? setInterval(() => {
+        if (plugins.get('homefi')?.status !== 'connected' || !state.playing) return;
+        const pos = (state.position_s as number) + opts.tickMs! / 1000;
+        state = { ...state, position_s: pos, ts: Math.floor(Date.now() / 1000) };
+        publish();
+      }, opts.tickMs)
+    : null;
+
+  const fail = (code: string, message: string) => Promise.reject(JSON.stringify({ error: code, message }));
+
+  const backend = {
+    async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+      const id = String(args.pluginId ?? '');
+      const p = plugins.get(id);
+      switch (command) {
+        case 'plugins_list':
+          return [...plugins.values()] as T;
+        case 'plugin_pair_begin':
+          if (!p || p.status === 'absent') return fail('unreachable', `${p?.name ?? id} is not open`);
+          pairing = { id: `p_${Date.now().toString(16)}`, scopes: (args.scopes as string[]) ?? [] };
+          setStatus(id, 'pairing');
+          return { pairingId: pairing.id, expiresIn: 120 } satisfies PluginPairingStarted as T;
+        case 'plugin_pair_complete': {
+          if (!p || !pairing || pairing.id !== args.pairingId) return fail('pairing_expired', 'The code expired');
+          if (args.code !== FIXTURE_CODE) return fail('code_invalid', 'Wrong code');
+          const granted = ((args.scopes as string[]) ?? pairing.scopes).filter((s) => (p.offeredScopes ?? []).includes(s));
+          const next: PluginSummary = { ...p, status: 'connected', scopes: granted, pairedAt: Date.now() };
+          plugins.set(id, next);
+          pairing = null;
+          emit('plugin:presence', { pluginId: id, type: p.type, status: 'connected' });
+          if (p.type === 'music') publish();
+          return next as T;
+        }
+        case 'plugin_revoke':
+          if (p) plugins.set(id, { ...p, status: 'discovered', scopes: [], pairedAt: null });
+          emit('plugin:presence', { pluginId: id, type: p?.type ?? 'generic', status: 'discovered' });
+          if (p?.type === 'music') emit('plugin:state', { pluginId: id, type: p.type, state: null });
+          return undefined as T;
+        case 'plugin_state':
+          return (p?.type === 'music' && p.status === 'connected' ? state : null) as T;
+        case 'plugin_launch':
+          if (p) setStatus(id, p.pairedAt ? 'connected' : 'discovered');
+          return undefined as T;
+        case 'plugin_audit':
+          return audit.slice(-Number(args.limit ?? 50)) as T;
+        case 'plugin_set_option':
+          if (p) plugins.set(id, { ...p, options: { ...(p.options ?? {}), [String(args.key)]: args.value } });
+          return undefined as T;
+        case 'plugin_action': {
+          if (!p || p.status !== 'connected') return fail('unreachable', 'Not connected');
+          const action = String(args.action);
+          const params = (args.params ?? {}) as Record<string, unknown>;
+          audit.push({ ts: Date.now(), tool: `plugin:${id}:${action}`, via: 'ui', ok: true });
+          if (id === 'exporter') {
+            return { uadp_type: 'uadp:download', uadp_version: '1.0', id: 'exp_1', ts: 1762250000, label: `Export (${String(params.format ?? 'pdf')})`, ext: {} } as T;
+          }
+          switch (action) {
+            case 'playback.control': {
+              const a = params.action;
+              if (a === 'toggle') state = { ...state, playing: !state.playing };
+              else if (a === 'play') state = { ...state, playing: true };
+              else if (a === 'pause') state = { ...state, playing: false };
+              else if (a === 'next') setTrack(++cursor);
+              else if (a === 'previous') setTrack(--cursor);
+              else if (a === 'seek') state = { ...state, position_s: Number(params.position_s) || 0 };
+              else if (a === 'volume') state = { ...state, volume: Number(params.value) };
+              else if (a === 'shuffle') state = { ...state, shuffle: params.on === true };
+              else if (a === 'repeat') state = { ...state, repeat: params.mode };
+              else return fail('unknown_action', 'Unknown action');
+              publish();
+              return state as T;
+            }
+            case 'queue.list':
+              return page(queue, params.cursor, 50) as T;
+            case 'queue.add': {
+              const t = library.find((x) => x.id === params.item_id);
+              if (t) queue.splice(params.next ? 0 : queue.length, 0, t);
+              return { accepted: true } as T;
+            }
+            case 'queue.play': {
+              const i = library.findIndex((x) => x.id === params.item_id);
+              if (i >= 0) {
+                cursor = i;
+                setTrack(i);
+                publish();
+              }
+              return state as T;
+            }
+            case 'library.list':
+              return page(library, params.cursor) as T;
+            case 'playlist.list':
+              return { items: playlists, cursor: null } as T;
+            case 'search.catalog': {
+              const q = String(params.q ?? '').toLowerCase();
+              return { items: library.filter((t) => t.label.toLowerCase().includes(q)), cursor: null } as T;
+            }
+            default:
+              return fail('unknown_action', 'Unknown action');
+          }
+        }
+        default:
+          return Promise.reject(`command ${command} not found`);
+      }
+    },
+    listen(handler: (event: string, payload: unknown) => void) {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+    emit,
+    dispose() {
+      if (timer) clearInterval(timer);
+      handlers.clear();
+    },
+  };
+  return backend;
+}
