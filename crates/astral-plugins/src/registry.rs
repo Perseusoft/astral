@@ -1,0 +1,280 @@
+//! The plugin registry directory (SDK §3, `Astral_Plugins.md` §3.2).
+//!
+//! `<data_dir>/astral/plugins/registry/<id>.json`, one file per running
+//! plugin. **A file authorizes nothing**: it says "something claiming to be
+//! `<id>` listens on this port". The broker still checks the manifest, and
+//! trust only comes from pairing.
+//!
+//! What is refused here, and why:
+//!
+//! - anything that is not a regular file (a symlink could point the scan at a
+//!   file elsewhere), larger than 16 KB, or (Unix) owned by another user;
+//! - a file whose name is not `<valid id>.json` or whose `id` differs from it;
+//! - `astral_plugin` other than `1`, port 0, pid 0;
+//! - a pid that is not alive — and that file is deleted (§3.2.2).
+
+use crate::{valid_plugin_id, PluginError};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Largest registry file read.
+const MAX_FILE: u64 = 16 * 1024;
+
+/// One registry file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistryEntry {
+    /// Must be `1`.
+    pub astral_plugin: u32,
+    /// The plugin id; also the file stem and the manifest's `service_id`.
+    pub id: String,
+    /// Display name (the manifest's `service_name` is preferred).
+    #[serde(default)]
+    pub name: String,
+    /// Declared type.
+    #[serde(rename = "type")]
+    pub plugin_type: String,
+    /// Informative.
+    #[serde(default)]
+    pub version: String,
+    /// The plugin's pid.
+    pub pid: u32,
+    /// Loopback port.
+    pub port: u16,
+    /// Epoch seconds.
+    #[serde(default)]
+    pub started_at: i64,
+    /// `current_exe()` of the plugin. Only used to launch it after a pairing
+    /// stored it (§3.2.4).
+    #[serde(default)]
+    pub exe: Option<String>,
+    /// Informative; the manifest is always fetched from
+    /// `/.well-known/uadp.json`.
+    #[serde(default)]
+    pub manifest: Option<String>,
+}
+
+/// The outcome of one directory scan.
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// Valid entries with a live pid.
+    pub entries: Vec<RegistryEntry>,
+    /// Ids whose file was removed because their pid was dead.
+    pub removed: Vec<String>,
+    /// Files ignored, with the reason (for the debug log).
+    pub ignored: Vec<(PathBuf, String)>,
+}
+
+/// The default registry directory.
+#[must_use]
+pub fn default_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("astral").join("plugins").join("registry"))
+}
+
+/// Read and validate one registry file.
+///
+/// # Errors
+///
+/// [`PluginError::Contract`] naming the rule broken.
+pub fn read_entry(path: &Path) -> Result<RegistryEntry, PluginError> {
+    let bad = |why: &str| Err(PluginError::Contract(format!("registry file {}: {why}", path.display())));
+    let Some(stem) = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".json"))
+    else {
+        return bad("not a .json file");
+    };
+    if !valid_plugin_id(stem) {
+        return bad("file name is not a plugin id");
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|e| PluginError::Storage(e.to_string()))?;
+    if !meta.file_type().is_file() {
+        return bad("not a regular file");
+    }
+    if meta.len() > MAX_FILE {
+        return bad("too large");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        if meta.uid() != me {
+            return bad("owned by another user");
+        }
+    }
+    let bytes = std::fs::read(path).map_err(|e| PluginError::Storage(e.to_string()))?;
+    let entry: RegistryEntry =
+        serde_json::from_slice(&bytes).map_err(|e| PluginError::Contract(format!("registry file {stem}: {e}")))?;
+    if entry.astral_plugin != 1 {
+        return bad("astral_plugin is not 1");
+    }
+    if entry.id != stem {
+        return bad("id differs from the file name");
+    }
+    if entry.port == 0 || entry.pid == 0 {
+        return bad("port or pid is 0");
+    }
+    if entry.plugin_type.is_empty() || entry.plugin_type.len() > 32 || entry.name.len() > 128 || entry.version.len() > 64 {
+        return bad("type, name or version out of bounds");
+    }
+    if entry.exe.as_deref().is_some_and(|e| e.len() > 4096 || !Path::new(e).is_absolute()) {
+        return bad("exe is not an absolute path");
+    }
+    Ok(entry)
+}
+
+/// Scan `dir`. Entries with a dead pid are deleted; a missing directory is an
+/// empty scan.
+#[must_use]
+pub fn scan(dir: &Path) -> Scan {
+    scan_with(dir, pid_alive)
+}
+
+/// [`scan`] with an injectable liveness check (tests).
+pub fn scan_with(dir: &Path, alive: impl Fn(u32) -> bool) -> Scan {
+    let mut out = Scan::default();
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    let mut paths: Vec<PathBuf> = rd
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        match read_entry(&path) {
+            Ok(entry) if alive(entry.pid) => out.entries.push(entry),
+            Ok(entry) => {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    tracing::debug!(error = %e, id = %entry.id, "plugins: could not remove a stale registry file");
+                }
+                out.removed.push(entry.id);
+            }
+            Err(e) => out.ignored.push((path, e.to_string())),
+        }
+    }
+    out
+}
+
+/// Whether a process with this pid exists.
+#[cfg(unix)]
+#[must_use]
+pub fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 performs only the existence and permission checks; it
+    // delivers nothing. `pid` is positive, so this never targets a group.
+    let rc = unsafe { libc::kill(pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// Whether a process with this pid exists.
+#[cfg(windows)]
+#[must_use]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    const STILL_ACTIVE: u32 = 259;
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: plain Win32 calls. The handle is checked for null before use and
+    // closed exactly once; `code` outlives the call that writes it.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        ok && code == STILL_ACTIVE
+    }
+}
+
+/// Whether a process with this pid exists (unsupported platform: assume so;
+/// the manifest check still has to pass).
+#[cfg(not(any(unix, windows)))]
+#[must_use]
+pub fn pid_alive(_pid: u32) -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &Path, name: &str, v: &serde_json::Value) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, v.to_string()).unwrap();
+        p
+    }
+
+    fn entry(id: &str, pid: u32) -> serde_json::Value {
+        serde_json::json!({ "astral_plugin": 1, "id": id, "name": "HomeFi", "type": "music", "version": "1.6.0",
+          "pid": pid, "port": 49731, "started_at": 1, "exe": "/Applications/HomeFi.app/Contents/MacOS/HomeFi",
+          "manifest": "/.well-known/uadp.json" })
+    }
+
+    #[test]
+    fn our_own_pid_is_alive_and_an_absurd_one_is_not() {
+        assert!(pid_alive(std::process::id()));
+        assert!(!pid_alive(0));
+        assert!(!pid_alive(u32::MAX));
+    }
+
+    #[test]
+    fn a_dead_pid_is_ignored_and_its_file_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = write(dir.path(), "homefi.json", &entry("homefi", 10));
+        let dead = write(dir.path(), "other.json", &entry("other", 20));
+        let scan = scan_with(dir.path(), |pid| pid == 10);
+        assert_eq!(scan.entries.len(), 1);
+        assert_eq!(scan.entries[0].id, "homefi");
+        assert_eq!(scan.removed, vec!["other".to_owned()]);
+        assert!(live.exists());
+        assert!(!dead.exists());
+    }
+
+    #[test]
+    fn malformed_files_are_ignored_not_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.json", &entry("b", 1)); // id mismatch
+        let mut v = entry("c", 1);
+        v["astral_plugin"] = 2.into();
+        write(dir.path(), "c.json", &v);
+        let mut v = entry("d", 1);
+        v["port"] = 0.into();
+        write(dir.path(), "d.json", &v);
+        let mut v = entry("e", 1);
+        v["exe"] = "relative/bin".into();
+        write(dir.path(), "e.json", &v);
+        write(dir.path(), "Bad.json", &entry("Bad", 1));
+        std::fs::write(dir.path().join("f.json"), "{ not json").unwrap();
+        std::fs::write(dir.path().join("g.json"), " ".repeat(20_000)).unwrap();
+        let scan = scan_with(dir.path(), |_| true);
+        assert!(scan.entries.is_empty(), "{:?}", scan.entries);
+        assert_eq!(scan.ignored.len(), 7);
+        assert!(scan.removed.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = write(elsewhere.path(), "homefi.json", &entry("homefi", 1));
+        std::os::unix::fs::symlink(&target, dir.path().join("homefi.json")).unwrap();
+        let scan = scan_with(dir.path(), |_| true);
+        assert!(scan.entries.is_empty());
+        assert_eq!(scan.ignored.len(), 1);
+    }
+
+    #[test]
+    fn a_missing_directory_is_an_empty_scan() {
+        let scan = scan(Path::new("/nonexistent/astral/plugins/registry"));
+        assert!(scan.entries.is_empty() && scan.ignored.is_empty());
+    }
+}
