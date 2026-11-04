@@ -99,7 +99,9 @@ mod tests {
         for ok in ["byok", "uadp", "session"] {
             assert!(check_scope(ok).is_ok());
         }
-        for bad in ["", "BYOK", "byok ", "other", "../byok"] {
+        // `plugin` is the pairing-token scope of `commands/plugins.rs`: the
+        // webview may neither replace nor delete a plugin token.
+        for bad in ["", "BYOK", "byok ", "other", "../byok", "plugin"] {
             assert!(check_scope(bad).is_err(), "accepted scope {bad:?}");
         }
     }

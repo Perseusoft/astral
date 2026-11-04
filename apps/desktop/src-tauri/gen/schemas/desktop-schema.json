@@ -609,6 +609,60 @@
           "markdownDescription": "Enables the playback_yielded command without any pre-configured scope."
         },
         {
+          "description": "Enables the plugin_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-action",
+          "markdownDescription": "Enables the plugin_action command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_audit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-audit",
+          "markdownDescription": "Enables the plugin_audit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_launch command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-launch",
+          "markdownDescription": "Enables the plugin_launch command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_pair_begin command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-pair-begin",
+          "markdownDescription": "Enables the plugin_pair_begin command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_pair_complete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-pair-complete",
+          "markdownDescription": "Enables the plugin_pair_complete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_revoke command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-revoke",
+          "markdownDescription": "Enables the plugin_revoke command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_set_option command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-set-option",
+          "markdownDescription": "Enables the plugin_set_option command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugin_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugin-state",
+          "markdownDescription": "Enables the plugin_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the plugins_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-plugins-list",
+          "markdownDescription": "Enables the plugins_list command without any pre-configured scope."
+        },
+        {
           "description": "Enables the prism_refract command without any pre-configured scope.",
           "type": "string",
           "const": "allow-prism-refract",
@@ -1039,6 +1093,60 @@
           "type": "string",
           "const": "deny-playback-yielded",
           "markdownDescription": "Denies the playback_yielded command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_action command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-action",
+          "markdownDescription": "Denies the plugin_action command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_audit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-audit",
+          "markdownDescription": "Denies the plugin_audit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_launch command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-launch",
+          "markdownDescription": "Denies the plugin_launch command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_pair_begin command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-pair-begin",
+          "markdownDescription": "Denies the plugin_pair_begin command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_pair_complete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-pair-complete",
+          "markdownDescription": "Denies the plugin_pair_complete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_revoke command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-revoke",
+          "markdownDescription": "Denies the plugin_revoke command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_set_option command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-set-option",
+          "markdownDescription": "Denies the plugin_set_option command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugin_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugin-state",
+          "markdownDescription": "Denies the plugin_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the plugins_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-plugins-list",
+          "markdownDescription": "Denies the plugins_list command without any pre-configured scope."
         },
         {
           "description": "Denies the prism_refract command without any pre-configured scope.",

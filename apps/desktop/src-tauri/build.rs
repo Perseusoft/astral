@@ -139,6 +139,18 @@ fn main() {
                 "resources_snapshot",
                 "resources_watch",
                 "resources_unwatch",
+                // `commands/plugins.rs`: local app plugins (issue #30). Main
+                // window only (default.json; each command also re-checks the
+                // caller's label). No command here returns a pairing token.
+                "plugins_list",
+                "plugin_pair_begin",
+                "plugin_pair_complete",
+                "plugin_revoke",
+                "plugin_state",
+                "plugin_action",
+                "plugin_launch",
+                "plugin_audit",
+                "plugin_set_option",
             ]),
         ),
     )

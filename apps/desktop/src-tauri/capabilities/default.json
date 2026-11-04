@@ -86,6 +86,15 @@
     "allow-devtools-errors-mark-seen",
     "allow-resources-snapshot",
     "allow-resources-watch",
-    "allow-resources-unwatch"
+    "allow-resources-unwatch",
+    "allow-plugins-list",
+    "allow-plugin-pair-begin",
+    "allow-plugin-pair-complete",
+    "allow-plugin-revoke",
+    "allow-plugin-state",
+    "allow-plugin-action",
+    "allow-plugin-launch",
+    "allow-plugin-audit",
+    "allow-plugin-set-option"
   ]
 }
