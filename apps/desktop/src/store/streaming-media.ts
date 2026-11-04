@@ -29,6 +29,7 @@ import {
   MEDIA_SOURCE_STARTED_EVENT,
   STREAMING_NOW_PLAYING_EVENT,
   mediaLocalState,
+  streamingMediaControl,
   streamingMediaCurrent,
   type LocalMediaState,
   type MediaKeyEvent,
@@ -41,6 +42,15 @@ import { isTauri } from '../lib/platform';
 let seq = 0;
 /** Strictly increasing. Only the order matters, and two starts in one ms must not tie. */
 const stamp = (): number => ++seq;
+
+/**
+ * A stamp on the same counter, for a source this module does not own — a
+ * local app plugin (`store/plugins.ts`). One counter is what makes "started
+ * later" comparable across all three candidates of `pickNowPlayingSource`.
+ */
+export function nextMediaStamp(): number {
+  return stamp();
+}
 
 /* ── Streaming ────────────────────────────────────────────────────────────── */
 
@@ -73,6 +83,31 @@ export function applySourceStarted(): void {
         console.warn('[media] could not pause a local player:', error);
       }
     }
+  }
+}
+
+/**
+ * Pause whatever plays **inside** Astral: every local player (music panel,
+ * Mini TV) and an audible streaming surface. The opt-in "pause Astral's video
+ * when <plugin> starts playing" (docs/Astral_Plugins.md §7.1) calls this; off
+ * by default, so a plugin starting never touches Astral's playback otherwise.
+ * Pausing is idempotent, so Rust doing the same on its side costs nothing.
+ */
+export function pauseAstralPlayback(): void {
+  for (const entry of players.values()) {
+    if (entry.state?.playing) {
+      try {
+        entry.handle.pause();
+      } catch (error) {
+        console.warn('[media] could not pause a local player:', error);
+      }
+    }
+  }
+  const sn = streaming();
+  if (sn && sn.playing && isTauri()) {
+    streamingMediaControl(sn.serviceId, 'pause').catch((error) =>
+      console.warn(`[media] could not pause ${sn.serviceId}:`, error),
+    );
   }
 }
 

@@ -11,7 +11,7 @@
  * is paused, say).
  */
 
-export type NowPlayingSource = 'streaming' | 'local';
+export type NowPlayingSource = 'streaming' | 'local' | 'plugin';
 
 export interface SourceCandidate {
   /** Is there anything to show at all? */
@@ -20,19 +20,40 @@ export interface SourceCandidate {
   startedAt: number;
 }
 
+const ABSENT: SourceCandidate = { present: false, playing: false, startedAt: 0 };
+
+/**
+ * The third candidate is a local app **plugin** (docs/Astral_Plugins.md §7.1):
+ * HomeFi playing in its own window. Its audio is not Astral's and Rust does not
+ * referee it, so here it only decides **what the pill shows**, by the same rule
+ * — its stamp comes from the same counter (`store/streaming-media.ts`
+ * `nextMediaStamp`) as the other two, so "later" means the same thing for all
+ * three. Ties (no start seen) go to a playing source, then to the in-app
+ * player, then streaming, then the plugin: the order the pill had before each
+ * newer source existed.
+ */
 export function pickNowPlayingSource(
   streaming: SourceCandidate,
   local: SourceCandidate,
+  plugin: SourceCandidate = ABSENT,
 ): NowPlayingSource | null {
-  if (!streaming.present && !local.present) return null;
-  if (!streaming.present) return 'local';
-  if (!local.present) return 'streaming';
-  if (streaming.startedAt !== local.startedAt) {
-    return streaming.startedAt > local.startedAt ? 'streaming' : 'local';
+  const ranked = (
+    [
+      ['local', local],
+      ['streaming', streaming],
+      ['plugin', plugin],
+    ] as const
+  ).filter(([, c]) => c.present);
+  if (ranked.length === 0) return null;
+  let best = ranked[0];
+  for (const entry of ranked.slice(1)) {
+    const [, c] = entry;
+    const [, b] = best;
+    if (c.startedAt !== b.startedAt) {
+      if (c.startedAt > b.startedAt) best = entry;
+      continue;
+    }
+    if (c.playing && !b.playing) best = entry;
   }
-  // Neither has a start we saw (both 0). A playing one beats a paused one;
-  // otherwise the in-app player keeps the pill, which is what it did before
-  // streaming had a now-playing at all.
-  if (streaming.playing !== local.playing) return streaming.playing ? 'streaming' : 'local';
-  return 'local';
+  return best[0];
 }

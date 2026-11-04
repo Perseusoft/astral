@@ -25,12 +25,15 @@ import {
 import ByokSettings from '../settings/ByokSettings';
 import GeneralSettings from '../settings/GeneralSettings';
 import ServicesSettings from '../settings/ServicesSettings';
+import PluginsSettings from '../settings/PluginsSettings';
 import DeveloperSettings from '../settings/DeveloperSettings';
 import { DevMcpTopbarIndicator } from './DevMcpTopbarIndicator';
 import ConnectorsMenu from './ConnectorsMenu';
 import { StreamingNowPlayingPill } from './StreamingNowPlaying';
 import { localStartedAt, streamingNowPlaying, streamingStartedAt } from '../../store/streaming-media';
 import { pickNowPlayingSource } from '../../lib/now-playing-source';
+import { PluginNowPlayingPill } from '../plugins/PluginNowPlayingPill';
+import { pluginNowPlaying, pluginSourceCandidate } from '../../store/plugins';
 import {
   SETTINGS_TABS,
   isSettingsTab,
@@ -106,9 +109,9 @@ const Topbar: Component<Props> = (props) => {
   const updateNp = () => setNp((window as any).__astral_now_playing || null);
 
   /**
-   * Which pill: the in-app music player's or a streaming service's. The one
-   * that last started playing with sound, which is Rust's rule for the media
-   * keys too (`lib/now-playing-source.ts`).
+   * Which pill: the in-app music player's, a streaming service's or a local
+   * app plugin's. The one that last started playing with sound, which is
+   * Rust's rule for the media keys too (`lib/now-playing-source.ts`).
    */
   const pillSource = () => {
     const sn = streamingNowPlaying();
@@ -116,6 +119,9 @@ const Topbar: Component<Props> = (props) => {
     return pickNowPlayingSource(
       { present: !!sn, playing: !!sn?.playing && !sn.muted, startedAt: streamingStartedAt() },
       { present: !!music, playing: !!music?.playing, startedAt: localStartedAt('music:') },
+      // A local app plugin (HomeFi in its own window): decides what the pill
+      // shows, never what plays (docs/Astral_Plugins.md §7.1).
+      pluginSourceCandidate(),
     );
   };
 
@@ -277,6 +283,11 @@ const Topbar: Component<Props> = (props) => {
       {/* Center: what a streaming service is playing, when it played last */}
       <Show when={pillSource() === 'streaming' ? streamingNowPlaying() : null}>
         {(sn) => <StreamingNowPlayingPill np={sn()} />}
+      </Show>
+
+      {/* Center: what a local app plugin is playing, in its own window */}
+      <Show when={pillSource() === 'plugin' ? pluginNowPlaying() : null}>
+        {(pn) => <PluginNowPlayingPill np={pn()} />}
       </Show>
 
       {/* Center: Mini music player (when a track is loaded) */}
@@ -731,6 +742,7 @@ const Topbar: Component<Props> = (props) => {
         <div style={{ flex: '1', overflow: 'auto' }}>
           <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
           <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
+          <Show when={settingsTab() === 'plugins'}><PluginsSettings /></Show>
           <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
           <Show when={settingsTab() === 'developer'}><DeveloperSettings /></Show>
         </div>

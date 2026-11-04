@@ -508,6 +508,32 @@ export const downloadDefault: ComponentConfig = {
 };
 
 // ---------------------------------------------------------------------------
+// Default ComponentConfig for uadp:playback_state — the `music_player` layout
+// of a local music plugin (Astral_Plugins.md §7.2). `fields` is empty on
+// purpose: the component reads the canonical state itself, bounded, because
+// every value in it comes from another process.
+// ---------------------------------------------------------------------------
+
+export const musicPlayerDefault: ComponentConfig = {
+  uadp_type: 'uadp:playback_state',
+  config_version: '2.0',
+  layout: 'expanded',
+  columns: 1,
+  density: 'comfortable',
+  fields: [],
+  theme: {
+    accent: '#0891B2',
+    surface: 'elevated',
+    border_radius: 'medium',
+    font_size: 'normal',
+    dark_mode: 'auto',
+  },
+  on_tap: 'nothing',
+  show_actions: true,
+  media_autoplay: false,
+};
+
+// ---------------------------------------------------------------------------
 // Lookup map for all defaults
 // ---------------------------------------------------------------------------
 
@@ -539,6 +565,7 @@ export const defaultConfigs: Record<string, ComponentConfig> = {
   'uadp:email': emailDefault,
   'uadp:calendar_event': calendarEventDefault,
   'uadp:playlist': playlistDefault,
+  'uadp:playback_state': musicPlayerDefault,
   'uadp:conversation': conversationDefault,
   'uadp:message': conversationDefault,
   'uadp:inbox_summary': conversationDefault,
