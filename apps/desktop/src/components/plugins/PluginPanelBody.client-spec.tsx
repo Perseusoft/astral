@@ -172,6 +172,20 @@ describe('generic floor', () => {
     expect(q('[data-generic-confirm]', form)).toBeNull();
     expect(actionCalls()).toEqual([{ action: 'export.list', params: {} }]);
   });
+
+  it('a form Rust says is not granted is disabled and names the scope', async () => {
+    const ex = fixtures.fixtureGenericSummary();
+    store.upsertPluginSummary(fixtures.withGrants(ex, ['export:read']));
+    dispose = render(() => <PluginPanelBody pluginId="exporter" />, host);
+    await settle();
+    const form = q('[data-generic-form="export.run"]', host)!;
+    expect(q<HTMLButtonElement>('[data-generic-run]', form)!.disabled).toBe(true);
+    expect(q('[data-generic-not-granted]', form)?.textContent).toContain('export:write');
+    q<HTMLButtonElement>('[data-generic-run]', form)!.click();
+    await settle();
+    expect(actionCalls()).toEqual([]);
+    expect(q<HTMLButtonElement>('[data-generic-run]', q('[data-generic-form="export.list"]', host)!)!.disabled).toBe(false);
+  });
 });
 
 describe('Settings → Plugins', () => {

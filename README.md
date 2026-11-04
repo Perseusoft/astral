@@ -36,6 +36,8 @@ See `docs/` for full documentation.
 | [UADP Schema Registry](docs/UADP_Schema_Registry.md) | 52 canonical schema types, service categories, common actions |
 | [UADP Flexibility](docs/UADP_Flexibility.md) | Extension namespace, AI hints, graceful degradation |
 | [Render Layer](docs/Astral_RenderLayer.md) | ComponentConfig, Solid.js engine, UserProfile sync |
+| [Local Plugins](docs/Astral_Plugins.md) | Local app plugins: discovery, pairing, plugin types, broker and UI |
+| [Plugins SDK](docs/Astral_Plugins_SDK.md) | Plugin author guide: the `astral-plugin/1` HTTP + SSE contract, profiles, conformance suite |
 | [Tasks](docs/TASKS.md) | Milestone task board (M1-M11) |
 | [Ubuntu Setup](docs/SETUP_UBUNTU.md) | Ubuntu development environment setup |
 

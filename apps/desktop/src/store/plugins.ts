@@ -304,8 +304,19 @@ export async function revokePlugin(id: string): Promise<PluginError | null> {
   try {
     await pluginRevoke(id);
     const p = pluginsStore.get(id);
-    if (p) replaceSummary({ ...p, status: p.status === 'absent' ? 'absent' : 'discovered', scopes: [], pairedAt: null });
+    if (p) {
+      replaceSummary({
+        ...p,
+        status: p.status === 'absent' ? 'absent' : 'discovered',
+        paired: false,
+        scopes: [],
+        pairedAt: null,
+        endpoints: p.endpoints.map((e) => ({ ...e, granted: e.scopes.length === 0 })),
+      });
+    }
     dropState(id);
+    // Rust's row is the truth (`canLaunch`, `endpoints[].granted`); read it again.
+    void refreshPlugins();
     return null;
   } catch (error) {
     return readPluginError(error);

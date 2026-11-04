@@ -144,16 +144,22 @@ export interface ScopeChoice {
 }
 
 /**
- * The pairing dialog's checkboxes: what the plugin offers (or, when Rust did
- * not forward `auth.scopes`, the type's profile), ticked per §6.1 — the
- * profile's defaults ticked, its optional scopes and any write unticked.
- * A scope the profile does not know is ticked only when it reads.
+ * The pairing dialog's checkboxes: what the plugin offers (`offeredScopes`),
+ * ticked as Rust says (`defaultScopes`, §6.1 ∩ offered; in `generic`, all).
+ * Rust's lists win; the type's profile is only the fallback when a summary
+ * carries none (an older build), and then a scope the profile does not know
+ * is ticked only when it reads. Optional scopes and writes are flagged.
  */
-export function scopeChoices(summary: Pick<PluginSummary, 'type' | 'offeredScopes'>): ScopeChoice[] {
+export function scopeChoices(
+  summary: Pick<PluginSummary, 'type' | 'offeredScopes'> & Partial<Pick<PluginSummary, 'defaultScopes'>>,
+): ScopeChoice[] {
   const profile = profileOf(summary.type);
   const offered = Array.isArray(summary.offeredScopes) && summary.offeredScopes.length > 0
     ? summary.offeredScopes.filter(isScope)
     : [...profile.defaultScopes, ...profile.optionalScopes];
+  const fromRust = Array.isArray(summary.defaultScopes) && summary.defaultScopes.length > 0
+    ? new Set(summary.defaultScopes)
+    : null;
   const seen = new Set<string>();
   const out: ScopeChoice[] = [];
   for (const scope of offered) {
@@ -161,7 +167,9 @@ export function scopeChoices(summary: Pick<PluginSummary, 'type' | 'offeredScope
     seen.add(scope);
     const optional = profile.optionalScopes.includes(scope);
     const write = isWriteScope(scope);
-    const checked = profile.defaultScopes.includes(scope) ? true : !optional && !write;
+    const checked = fromRust
+      ? fromRust.has(scope)
+      : profile.defaultScopes.includes(scope) ? true : !optional && !write;
     out.push({ scope, checked, sensitive: optional || write });
   }
   return out;
@@ -185,38 +193,45 @@ const str = (v: unknown, max = 200): string | null => {
 };
 
 function readGap(raw: unknown): PluginGap | null {
-  if (typeof raw === 'string') return raw ? { action: raw } : null;
-  if (raw && typeof raw === 'object') {
-    const g = raw as Record<string, unknown>;
-    const action = str(g.action) ?? str(g.name);
-    if (!action) return null;
-    return { action, required: g.required === true, message: str(g.message, 400) };
-  }
-  return null;
+  if (!raw || typeof raw !== 'object') return null;
+  const g = raw as Record<string, unknown>;
+  const kind = str(g.kind, 60);
+  const action = str(g.action, 100);
+  if (!kind && !action) return null;
+  return { kind: kind ?? 'missing_optional', action, required: g.required === true, message: str(g.message, 400) };
 }
 
-function readEndpoint(raw: unknown): PluginEndpoint | null {
+function readEndpoint(raw: unknown, scopes: readonly string[]): PluginEndpoint | null {
   if (!raw || typeof raw !== 'object') return null;
   const e = raw as Record<string, unknown>;
+  // Rust does not list deprecated endpoints; a row that says so is not callable.
+  if (e.deprecated === true) return null;
   const path = str(e.path, 300);
-  if (!path) return null;
-  const method = (str(e.method, 10) ?? 'GET').toUpperCase();
-  const params = (e.bodyParams ?? e.body_params) as unknown;
-  let bodyParams: Record<string, string> | null = null;
+  const action = str(e.action, 100);
+  if (!path || !action) return null;
+  const method = (str(e.method, 10) ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
+  const params = e.bodyParams as unknown;
+  let bodyParams: Record<string, unknown> | null = null;
   if (params && typeof params === 'object' && !Array.isArray(params)) {
     bodyParams = {};
     for (const [k, v] of Object.entries(params as Record<string, unknown>)) {
-      if (typeof v === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) bodyParams[k] = v.slice(0, 200);
+      if (/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) bodyParams[k] = typeof v === 'string' ? v.slice(0, 200) : v;
     }
   }
+  const scope = str(e.scope, 64);
+  const required = Array.isArray(e.scopes) ? strings(e.scopes, 64) : scope ? [scope] : [];
   return {
-    action: str(e.action, 100),
+    action,
     path,
     method,
-    scope: str(e.scope, 64),
+    scope,
+    scopes: required,
+    // Rust computes it; only an older summary without it falls back to the held scopes.
+    granted: typeof e.granted === 'boolean' ? e.granted : required.every((sc) => scopes.includes(sc)),
+    // Same: Rust says which writes persist; without it, every POST confirms.
+    confirm: typeof e.confirm === 'boolean' ? e.confirm : method === 'POST',
     description: str(e.description, 400),
     bodyParams,
-    deprecated: e.deprecated === true,
   };
 }
 
@@ -227,41 +242,50 @@ export function normalizeSummary(raw: unknown): PluginSummary | null {
   const id = str(r.id, 100);
   if (!id) return null;
   const accent = typeof r.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.accent) ? r.accent : null;
+  const status = isPluginStatus(r.status) ? r.status : 'discovered';
+  const scopes = strings(r.scopes, 64);
+  const pairedAt = typeof r.pairedAt === 'number' && Number.isFinite(r.pairedAt) ? r.pairedAt : null;
+  const type = typeof r.type === 'string' ? r.type : 'generic';
+  const paired = typeof r.paired === 'boolean'
+    ? r.paired
+    : pairedAt !== null || status === 'connected' || status === 'unauthorized';
   return {
     id,
     name: str(r.name, 80) ?? id,
-    type: typeof r.type === 'string' ? r.type : 'generic',
+    type,
+    declaredType: typeof r.declaredType === 'string' ? r.declaredType : type,
     version: str(r.version, 40),
-    status: isPluginStatus(r.status) ? r.status : 'discovered',
-    scopes: strings(r.scopes, 64),
+    status,
+    paired,
+    scopes,
+    offeredScopes: strings(r.offeredScopes, 64),
+    defaultScopes: strings(r.defaultScopes, 64),
     actions: strings(r.actions, 100),
+    endpoints: (Array.isArray(r.endpoints) ? r.endpoints : [])
+      .map((e) => readEndpoint(e, scopes))
+      .filter((e): e is PluginEndpoint => e !== null),
     gaps: (Array.isArray(r.gaps) ? r.gaps : []).map(readGap).filter((g): g is PluginGap => g !== null),
-    pairedAt: typeof r.pairedAt === 'number' && Number.isFinite(r.pairedAt) ? r.pairedAt : null,
-    offeredScopes: Array.isArray(r.offeredScopes) ? strings(r.offeredScopes, 64) : null,
-    endpoints: Array.isArray(r.endpoints)
-      ? r.endpoints.map(readEndpoint).filter((e): e is PluginEndpoint => e !== null)
-      : null,
-    canLaunch: typeof r.canLaunch === 'boolean' ? r.canLaunch : null,
-    options: r.options && typeof r.options === 'object' && !Array.isArray(r.options) ? (r.options as Record<string, unknown>) : null,
+    pairedAt,
+    canLaunch: r.canLaunch === true,
+    options: r.options && typeof r.options === 'object' && !Array.isArray(r.options) ? (r.options as Record<string, unknown>) : {},
     accent,
     message: str(r.message, 400),
   };
 }
 
-/** Gaps as `{ action, … }`. */
-export function gapsOf(summary: PluginSummary): PluginGap[] {
-  return summary.gaps.map(readGap).filter((g): g is PluginGap => g !== null);
+/** The gaps a user can read as "not supported": the ones that name an action. */
+export function gapsOf(summary: PluginSummary): Array<PluginGap & { action: string }> {
+  return summary.gaps.filter((g): g is PluginGap & { action: string } => typeof g.action === 'string' && g.action.length > 0);
 }
 
 /** Whether this plugin has been paired (a token exists, valid or not). */
 export function isPaired(summary: PluginSummary): boolean {
-  return summary.pairedAt !== null || summary.status === 'connected' || summary.status === 'unauthorized';
+  return summary.paired;
 }
 
-/** "Open <app>" is offered when absent and Rust says it may launch it (or, not saying, when it was paired). */
+/** "Open <app>" is offered when absent and Rust knows a verified executable. */
 export function canLaunch(summary: PluginSummary): boolean {
-  if (summary.status !== 'absent') return false;
-  return summary.canLaunch ?? isPaired(summary);
+  return summary.status === 'absent' && summary.canLaunch;
 }
 
 /** The status the user reads. `unauthorized`/`unreachable` are the "error" tone. */
@@ -293,32 +317,45 @@ export function playbackView(state: unknown): MusicPlayerView | null {
   return readMusicPlayer(state);
 }
 
+/** The endpoint Rust lists for a callable action, if any. */
+export function endpointFor(summary: PluginSummary, action: string): PluginEndpoint | null {
+  return summary.endpoints.find((e) => e.action === action) ?? null;
+}
+
 /**
  * Can this control be pressed for this plugin? Joins three facts:
- *  - the manifest declares `playback.control` (and `next`/`previous` are part of
- *    the required set, the rest optional per `capabilities`);
- *  - the granted scopes include `player:control`;
+ *  - `playback.control` is callable (`canRun`: listed, and Rust says its
+ *    scopes are `granted`);
+ *  - the type has the control (video has no shuffle/repeat);
  *  - the state says the app can do it now (`capabilities`, something loaded).
  * The state part is the renderer's `stateAllows`; this is the host part.
  */
 export function hostSupports(summary: PluginSummary, control: MusicControl): boolean {
-  if (summary.status !== 'connected') return false;
-  if (!summary.actions.includes('playback.control')) return false;
-  if (!summary.scopes.includes('player:control')) return false;
+  if (!canRun(summary, 'playback.control', 'player:control')) return false;
   if (pluginTypeOf(summary.type) === 'video' && (control === 'shuffle' || control === 'repeat')) return false;
   return true;
 }
 
-/** Whether a manifest action is usable: declared, and its scope granted when we know it. */
+/**
+ * Whether a callable action can run now: connected, listed in `actions`, and
+ * its endpoint's scopes `granted` (Rust's answer, which includes the profile's
+ * scopes). `scope` is only the fallback when Rust listed no endpoint for it.
+ */
 export function canRun(summary: PluginSummary, action: string, scope?: string): boolean {
   if (summary.status !== 'connected') return false;
   if (!summary.actions.includes(action)) return false;
+  const ep = endpointFor(summary, action);
+  if (ep) return ep.granted;
   return scope ? summary.scopes.includes(scope) : true;
 }
 
 /* ── Errors ─────────────────────────────────────────────────────────────── */
 
-/** SDK §7.1 codes the UI words itself; the rest show the plugin's `message`. */
+/**
+ * Error codes a rejection can carry: the plugin's own (SDK §7.1) and Astral's
+ * (`commands/plugins.rs`). The UI words a few itself; the rest show `message`,
+ * which Rust writes for the user.
+ */
 export const KNOWN_ERROR_CODES = [
   'code_invalid',
   'pairing_expired',
@@ -332,6 +369,17 @@ export const KNOWN_ERROR_CODES = [
   'rate_limited',
   'busy',
   'not_found',
+  // Astral's own.
+  'unknown_plugin',
+  'not_running',
+  'not_paired',
+  'contract',
+  'unsupported_protocol',
+  'pairing',
+  'unreachable',
+  'storage',
+  'launch',
+  'forbidden',
 ] as const;
 
 export type KnownErrorCode = (typeof KNOWN_ERROR_CODES)[number];
@@ -344,19 +392,23 @@ export interface PluginError {
   attemptsLeft: number | null;
   /** `429 rate_limited` (SDK C2): how long to wait before asking again. */
   retryAfterMs: number | null;
+  /** `scope_missing`: the scope the action needed. */
+  needed?: string | null;
 }
 
 /**
- * Read a rejected `invoke`. Rust's commands reject with a `String`; for errors
- * that came from the plugin we assume (contract to reconcile) it is either the
- * plugin's JSON body (`{"error":"code_invalid","message":"…","attempts_left":2}`)
- * or a sentence that names the code. Both are read; anything else is shown as is.
+ * Read a rejected `invoke`. Rust's plugin commands reject with a string that
+ * is a JSON object in the SDK §7.1 shape
+ * (`{"error":"code_invalid","message":"…","attempts_left":2}`, plus `needed`
+ * and `retry_after_ms`). A plain sentence (another command, a Tauri ACL
+ * refusal) is read for a code it names and otherwise shown as is.
  */
 export function readPluginError(e: unknown): PluginError {
   let text = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
   let code: KnownErrorCode | null = null;
   let attemptsLeft: number | null = null;
   let retryAfterMs: number | null = null;
+  let needed: string | null = null;
   if (!text && e && typeof e === 'object') text = JSON.stringify(e);
   let body: Record<string, unknown> | null = null;
   if (e && typeof e === 'object' && !(e instanceof Error)) body = e as Record<string, unknown>;
@@ -379,9 +431,10 @@ export function readPluginError(e: unknown): PluginError {
     if (typeof left === 'number' && Number.isFinite(left)) attemptsLeft = left;
     const retry = body.retry_after_ms ?? body.retryAfterMs;
     if (typeof retry === 'number' && Number.isFinite(retry) && retry > 0) retryAfterMs = Math.min(retry, 10 * 60_000);
+    if (typeof body.needed === 'string' && isScope(body.needed)) needed = body.needed;
     if (typeof body.message === 'string' && body.message.trim()) text = body.message;
   }
   if (!code) code = KNOWN_ERROR_CODES.find((c) => text.includes(c)) ?? null;
   const message = text.trim().slice(0, 400);
-  return { code, message, attemptsLeft, retryAfterMs };
+  return { code, message, attemptsLeft, retryAfterMs, needed };
 }

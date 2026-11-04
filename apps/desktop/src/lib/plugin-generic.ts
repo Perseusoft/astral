@@ -1,6 +1,8 @@
 /**
- * The `generic` plugin floor (docs/Astral_Plugins.md §6.7): every manifest
- * endpoint with `body_params` becomes a form.
+ * The `generic` plugin floor (docs/Astral_Plugins.md §6.7): every callable
+ * endpoint Rust lists becomes a form (no fields when it declares no
+ * `body_params`). Rust says whether it may run (`granted`) and whether it is a
+ * persistent write to confirm first (`confirm`); nothing here guesses either.
  *
  * `body_params` is the manifest's terse type language (SDK §4):
  *
@@ -33,7 +35,11 @@ export interface GenericForm {
   /** Plugin text, drawn as text. */
   description: string | null;
   scope: string | null;
-  /** Mutations confirm before they run (§6.7: "las escrituras confirman siempre"). */
+  /** Every scope it needs (shown when not granted). */
+  scopes: string[];
+  /** Rust's `endpoints[].granted`: all of `scopes` are held. */
+  granted: boolean;
+  /** Rust's `endpoints[].confirm`: a persistent write, confirmed before it runs (§6.7). */
   confirm: boolean;
   fields: GenericField[];
 }
@@ -58,26 +64,27 @@ export function parseParamType(name: string, spec: string): GenericField {
   return { name, kind: 'text', required, options: [] };
 }
 
-/** The forms for a plugin: each non-deprecated endpoint with `body_params`. */
+/** The forms for a plugin: each endpoint Rust lists whose action is callable (in `actions`). */
 export function genericForms(summary: Pick<PluginSummary, 'endpoints' | 'actions'>): GenericForm[] {
-  const out: GenericForm[] = [];
-  for (const ep of summary.endpoints ?? []) {
-    const params = ep.bodyParams ?? ep.body_params;
-    if (!params || ep.deprecated) continue;
-    out.push(formOf(ep, params));
-  }
-  return out;
+  const callable = new Set(summary.actions);
+  return summary.endpoints.filter((ep) => callable.has(ep.action)).map(formOf);
 }
 
-function formOf(ep: PluginEndpoint, params: Record<string, string>): GenericForm {
-  const method = (ep.method || 'GET').toUpperCase();
+function formOf(ep: PluginEndpoint): GenericForm {
+  const fields: GenericField[] = [];
+  for (const [name, spec] of Object.entries(ep.bodyParams ?? {})) {
+    // The terse type language is a string; anything else is free text the plugin validates.
+    fields.push(parseParamType(name, typeof spec === 'string' ? spec : 'string?'));
+  }
   return {
-    action: ep.action || ep.path,
-    method,
-    description: ep.description ?? null,
-    scope: ep.scope ?? null,
-    confirm: method !== 'GET' && method !== 'HEAD',
-    fields: Object.entries(params).map(([name, spec]) => parseParamType(name, spec)),
+    action: ep.action,
+    method: ep.method,
+    description: ep.description,
+    scope: ep.scope,
+    scopes: ep.scopes,
+    granted: ep.granted,
+    confirm: ep.confirm,
+    fields,
   };
 }
 

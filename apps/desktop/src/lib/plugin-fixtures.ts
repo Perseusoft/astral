@@ -16,6 +16,7 @@
 import type {
   PluginAuditLine,
   PluginBackend,
+  PluginEndpoint,
   PluginPairingStarted,
   PluginStatus,
   PluginSummary,
@@ -92,66 +93,118 @@ export function fixturePlaybackState(over: Record<string, unknown> = {}): Record
   };
 }
 
-export function fixtureMusicSummary(over: Partial<PluginSummary> = {}): PluginSummary {
+/** The music profile's routes (`crates/astral-plugins/src/types/music.rs`): action → [method, path, scope, confirm]. */
+const MUSIC_ROUTES: Record<string, ['GET' | 'POST', string, string, boolean]> = {
+  'playback.state': ['GET', '/uadp/v1/playback', 'player:read', false],
+  'playback.control': ['POST', '/uadp/v1/playback/control', 'player:control', false],
+  'queue.list': ['GET', '/uadp/v1/queue', 'player:read', false],
+  'queue.add': ['POST', '/uadp/v1/queue', 'queue:write', false],
+  'queue.play': ['POST', '/uadp/v1/queue/play', 'player:control', false],
+  'library.list': ['GET', '/uadp/v1/library/tracks', 'library:read', false],
+  'playlist.list': ['GET', '/uadp/v1/playlists', 'library:read', false],
+  'search.catalog': ['GET', '/uadp/v1/search', 'library:read', false],
+  'playlist.create': ['POST', '/uadp/v1/playlists', 'library:write', true],
+  open: ['GET', '/uadp/v1/open', 'player:read', false],
+};
+
+function musicEndpoint(action: string): PluginEndpoint {
+  const [method, path, scope, confirm] = MUSIC_ROUTES[action];
+  return { action, path, method, scope, scopes: [scope], granted: false, confirm, description: null, bodyParams: null };
+}
+
+/** What Rust recomputes on every row: `granted` from the held scopes, `paired`. */
+export function withGrants(p: PluginSummary, scopes: string[], paired = scopes.length > 0): PluginSummary {
   return {
+    ...p,
+    scopes,
+    paired,
+    endpoints: p.endpoints.map((e) => ({ ...e, granted: e.scopes.every((sc) => scopes.includes(sc)) })),
+  };
+}
+
+export function fixtureMusicSummary(over: Partial<PluginSummary> = {}): PluginSummary {
+  const actions = [
+    'playback.state',
+    'playback.control',
+    'queue.list',
+    'queue.add',
+    'queue.play',
+    'library.list',
+    'playlist.list',
+    'search.catalog',
+    'open',
+  ];
+  const base: PluginSummary = {
     id: 'homefi',
     name: 'HomeFi',
     type: 'music',
+    declaredType: 'music',
     version: '1.6.0',
     status: 'connected',
+    paired: true,
     scopes: ['player:read', 'player:control', 'queue:write', 'library:read'],
-    actions: [
-      'playback.state',
-      'playback.control',
-      'queue.list',
-      'queue.add',
-      'queue.play',
-      'library.list',
-      'playlist.list',
-      'search.catalog',
-      'open',
-    ],
+    offeredScopes: ['player:read', 'player:control', 'queue:write', 'library:read', 'library:write'],
+    defaultScopes: ['player:read', 'player:control', 'queue:write', 'library:read'],
+    actions,
+    endpoints: actions.map(musicEndpoint),
     gaps: [],
     pairedAt: 1762250000000,
-    offeredScopes: ['player:read', 'player:control', 'queue:write', 'library:read', 'library:write'],
-    endpoints: null,
     canLaunch: true,
     options: { pauseAstralVideo: false },
     accent: '#0891B2',
     message: null,
-    ...over,
   };
+  const merged = { ...base, ...over };
+  // `over.endpoints` is taken as given; otherwise `granted` follows the scopes.
+  return over.endpoints ? merged : withGrants(merged, merged.scopes, merged.paired);
 }
 
 export function fixtureGenericSummary(over: Partial<PluginSummary> = {}): PluginSummary {
-  return {
+  const base: PluginSummary = {
     id: 'exporter',
     name: 'Exporter',
     type: 'generic',
+    declaredType: 'generic',
     version: '0.3.0',
     status: 'connected',
+    paired: true,
     scopes: ['export:write', 'export:read'],
-    actions: ['export.run', 'export.list'],
-    gaps: [],
-    pairedAt: 1762250000000,
     offeredScopes: ['export:read', 'export:write'],
+    defaultScopes: ['export:read', 'export:write'],
+    actions: ['export.run', 'export.list'],
     endpoints: [
       {
         action: 'export.run',
         path: '/uadp/v1/export',
         method: 'POST',
         scope: 'export:write',
+        scopes: ['export:write'],
+        granted: true,
+        confirm: true,
         description: 'Export the current project to PDF',
         bodyParams: { format: 'pdf|html', path: 'string', pages: 'number?', open_after: 'boolean?' },
       },
-      { action: 'export.list', path: '/uadp/v1/exports', method: 'GET', scope: 'export:read', bodyParams: { limit: 'number?' } },
+      {
+        action: 'export.list',
+        path: '/uadp/v1/exports',
+        method: 'GET',
+        scope: 'export:read',
+        scopes: ['export:read'],
+        granted: true,
+        confirm: false,
+        description: null,
+        bodyParams: { limit: 'number?' },
+      },
     ],
+    gaps: [],
+    pairedAt: 1762250000000,
     canLaunch: true,
     options: {},
     accent: null,
     message: null,
-    ...over,
   };
+  const merged = { ...base, ...over };
+  return over.endpoints ? merged : withGrants(merged, merged.scopes, merged.paired);
 }
 
 function page(items: unknown[], cursorIn: unknown, size = 5) {
@@ -174,13 +227,19 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
   const paired = opts.paired ?? false;
 
   const plugins = new Map<string, PluginSummary>([
-    ['homefi', fixtureMusicSummary(paired ? {} : { status: 'discovered', scopes: [], pairedAt: null })],
+    ['homefi', fixtureMusicSummary(paired ? {} : { status: 'discovered', paired: false, scopes: [], pairedAt: null })],
     ['exporter', fixtureGenericSummary()],
     [
       'tasker',
       {
-        id: 'tasker', name: 'Tasker', type: 'tasks', version: '2.0.0', status: 'absent', scopes: ['tasks:read'],
-        actions: ['tasks.list'], gaps: [], pairedAt: 1762000000000, canLaunch: true,
+        id: 'tasker', name: 'Tasker', type: 'tasks', declaredType: 'tasks', version: '2.0.0', status: 'absent', paired: true,
+        scopes: ['tasks:read'], offeredScopes: ['tasks:read', 'tasks:write'], defaultScopes: ['tasks:read'],
+        actions: ['tasks.list'],
+        endpoints: [{
+          action: 'tasks.list', path: '/uadp/v1/tasks', method: 'GET', scope: 'tasks:read', scopes: ['tasks:read'],
+          granted: true, confirm: false, description: null, bodyParams: null,
+        }],
+        gaps: [], pairedAt: 1762000000000, canLaunch: true, options: {}, accent: null, message: null,
       },
     ],
   ]);
@@ -240,8 +299,8 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
             if (left <= 0) pairing = null;
             return Promise.reject(JSON.stringify({ error: 'code_invalid', message: 'Wrong code', attempts_left: Math.max(0, left) }));
           }
-          const granted = ((args.scopes as string[]) ?? pairing.scopes).filter((s) => (p.offeredScopes ?? []).includes(s));
-          const next: PluginSummary = { ...p, status: 'connected', scopes: granted, pairedAt: Date.now() };
+          const granted = ((args.scopes as string[]) ?? pairing.scopes).filter((s) => p.offeredScopes.includes(s));
+          const next: PluginSummary = { ...withGrants(p, granted, true), status: 'connected', pairedAt: Date.now() };
           plugins.set(id, next);
           pairing = null;
           emit('plugin:presence', { pluginId: id, type: p.type, status: 'connected' });
@@ -249,25 +308,26 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
           return next as T;
         }
         case 'plugin_revoke':
-          if (p) plugins.set(id, { ...p, status: 'discovered', scopes: [], pairedAt: null });
+          if (p) plugins.set(id, { ...withGrants(p, [], false), status: 'discovered', pairedAt: null });
           emit('plugin:presence', { pluginId: id, type: p?.type ?? 'generic', status: 'discovered' });
           if (p?.type === 'music') emit('plugin:state', { pluginId: id, type: p.type, state: null });
           return undefined as T;
         case 'plugin_state':
           return (p?.type === 'music' && p.status === 'connected' ? state : null) as T;
         case 'plugin_launch':
-          if (p) setStatus(id, p.pairedAt ? 'connected' : 'discovered');
+          if (p) setStatus(id, p.paired ? 'connected' : 'discovered');
           return undefined as T;
         case 'plugin_audit':
-          return audit.slice(-Number(args.limit ?? 50)) as T;
+          // Newest first, like Rust.
+          return audit.slice(-Number(args.limit ?? 50)).reverse() as T;
         case 'plugin_set_option':
-          if (p) plugins.set(id, { ...p, options: { ...(p.options ?? {}), [String(args.key)]: args.value } });
+          if (p) plugins.set(id, { ...p, options: { ...p.options, [String(args.key)]: args.value } });
           return undefined as T;
         case 'plugin_action': {
           if (!p || p.status !== 'connected') return fail('unreachable', 'Not connected');
           const action = String(args.action);
           const params = (args.params ?? {}) as Record<string, unknown>;
-          audit.push({ ts: Date.now(), tool: `plugin:${id}:${action}`, via: 'ui', ok: true });
+          audit.push({ ts: Date.now(), plugin: id, tool: `plugin:${id}:${action}`, via: 'ui', ok: true });
           if (id === 'exporter') {
             return { uadp_type: 'uadp:download', uadp_version: '1.0', id: 'exp_1', ts: 1762250000, label: `Export (${String(params.format ?? 'pdf')})`, ext: {} } as T;
           }

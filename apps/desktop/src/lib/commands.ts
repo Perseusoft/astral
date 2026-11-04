@@ -965,16 +965,19 @@ export const devtoolsActivityClear = (tabId: string, what: DevtoolsClearWhat): P
 
 /* ── Local app plugins (issue #30) ───────────────────────────────────────────
  *
- * The contract is `docs/Astral_Plugins.md` §10.5: `commands/plugins.rs`, every
- * command `Result<T, String>`, every struct serde camelCase. Rust owns the
- * plugin's token (keychain, `SecretStore("plugin", id)`); **no command returns
- * it and nothing here could send it** — the frontend names a plugin by id.
+ * The contract is the module doc of `src-tauri/src/commands/plugins.rs`
+ * (`docs/Astral_Plugins.md` §10.5): every command `Result<T, String>`, every
+ * struct serde camelCase. Rust owns the plugin's token (keychain,
+ * `SecretStore("plugin", id)`); **no command returns it and nothing here could
+ * send it** — the frontend names a plugin by id.
  *
  * Every value that came from the plugin process (`name`, `state`, the result of
  * `plugin_action`) is untrusted text: it is drawn as text nodes, never as HTML.
+ * Every `thumbnail_url` in a state, queue or action result is already a
+ * `data:image/…` URL or `null` (Rust fetched and inlined the covers).
  *
- * Fields marked *assumed* are not in §10.5's one-line summaries; the UI reads
- * them when present and degrades when absent (see `lib/plugin-types.ts`).
+ * `normalizeSummary` (`lib/plugin-types.ts`) reads what arrives into these
+ * shapes and fills a field an older build may lack, so the UI never guesses.
  */
 
 /** `plugin.type`. Anything else this build does not know is treated as `generic`. */
@@ -983,56 +986,80 @@ export type PluginTypeId = 'music' | 'video' | 'tasks' | 'notes' | 'messaging' |
 /** `PluginBroker` status (§5.4), lowercase on the wire. */
 export type PluginStatus = 'absent' | 'discovered' | 'pairing' | 'connected' | 'unauthorized' | 'unreachable';
 
-/** A conformance gap (§5.4 `conformance()`): what the plugin lacks against its type's profile. */
+export type PluginGapKind =
+  | 'missing_required'
+  | 'missing_optional'
+  | 'missing_required_verb'
+  | 'missing_optional_verb'
+  | 'action_without_endpoint'
+  | 'no_stream'
+  | 'missing_state_event'
+  | 'unknown_type'
+  | 'category_mismatch';
+
+/** A conformance gap: what the plugin lacks against its type's profile. */
 export interface PluginGap {
-  action: string;
-  /** A required action missing demotes the plugin to `generic`. */
-  required?: boolean;
-  message?: string | null;
+  kind: PluginGapKind | string;
+  /** The action, verb or event concerned; absent for whole-plugin gaps (`no_stream`). */
+  action?: string | null;
+  /** It downgrades the plugin to `generic`. */
+  required: boolean;
+  /** English, for the developer view. */
+  message: string | null;
 }
 
-/** One manifest `endpoints[]` entry, as Rust forwards it. *Assumed* field set. */
+/** One callable action and its route (`PluginSummary.endpoints`). Deprecated endpoints are not listed. */
 export interface PluginEndpoint {
-  /** The manifest action this endpoint serves (`export.run`). Falls back to `path`. */
-  action?: string | null;
+  /** What `plugin_action` takes. */
+  action: string;
   path: string;
-  method: string;
-  scope?: string | null;
-  description?: string | null;
-  /** `{ "format": "pdf|html", "path": "string" }` — accepted as `bodyParams` or `body_params`. */
-  bodyParams?: Record<string, string> | null;
-  body_params?: Record<string, string> | null;
-  deprecated?: boolean;
+  method: 'GET' | 'POST';
+  /** The endpoint's declared scope. */
+  scope: string | null;
+  /** Every scope Astral requires for it (the profile's + the endpoint's). */
+  scopes: string[];
+  /** All of `scopes` are held: the control can be pressed. */
+  granted: boolean;
+  /** A persistent write: the UI confirms before it runs. */
+  confirm: boolean;
+  description: string | null;
+  /** As declared, e.g. `{ format: 'pdf|html', pages: 'number?' }`. */
+  bodyParams: Record<string, unknown> | null;
 }
 
 /** `plugins_list()` row. */
 export interface PluginSummary {
   id: string;
   name: string;
-  /** Raw `plugin.type`; read through `pluginTypeOf`. */
+  /** Effective type: declared, or `generic` after a downgrade. Read through `pluginTypeOf`. */
   type: string;
+  /** `plugin.type` verbatim. */
+  declaredType: string;
   version: string | null;
   status: PluginStatus;
-  /** Granted scopes (empty until paired). */
+  /** A token is stored (valid or not). */
+  paired: boolean;
+  /** Held by Astral (granted ∩ approved); empty until paired. */
   scopes: string[];
-  /** Manifest `actions[]`. */
+  /** What the pairing dialog offers… */
+  offeredScopes: string[];
+  /** …and ticks. */
+  defaultScopes: string[];
+  /** Callable action names. */
   actions: string[];
-  /** Conformance gaps; a bare string is read as `{ action }`. */
-  gaps: Array<PluginGap | string>;
+  /** The same actions, detailed. */
+  endpoints: PluginEndpoint[];
+  gaps: PluginGap[];
   /** ms epoch, `null` when never paired. */
   pairedAt: number | null;
-  /** *Assumed*: manifest `auth.scopes`, what the pairing dialog offers. Absent → the type's profile. */
-  offeredScopes?: string[] | null;
-  /** *Assumed*: manifest `endpoints[]`, for the `generic` forms. */
-  endpoints?: PluginEndpoint[] | null;
-  /** *Assumed*: Rust knows an `exe` it may launch (paired at least once). Absent → offered when paired. */
-  canLaunch?: boolean | null;
-  /** *Assumed*: current `plugin_set_option` values, e.g. `{ pauseAstralVideo: false }`. */
-  options?: Record<string, unknown> | null;
-  /** *Assumed*: manifest `ai_hints.rendering.accent`, `#rrggbb`. */
-  accent?: string | null;
-  /** *Assumed*: a human sentence for the status (protocol too new, demoted to generic, …). */
-  message?: string | null;
+  /** A verified executable is known: "Open <app>" can be offered. */
+  canLaunch: boolean;
+  /** Stored options, e.g. `{ pauseAstralVideo: false }`; the frontend does the pausing. */
+  options: Record<string, unknown>;
+  /** `ai_hints.rendering.accent`, `#rrggbb`. */
+  accent: string | null;
+  /** Why it cannot be used now, or "shown as a generic plugin". */
+  message: string | null;
 }
 
 /** `plugin_pair_begin` answer. */
@@ -1042,10 +1069,12 @@ export interface PluginPairingStarted {
   expiresIn: number;
 }
 
-/** `plugin_audit` line. Never arguments nor content (§4.2). */
+/** `plugin_audit` line, newest first. Never arguments nor content (§4.2). */
 export interface PluginAuditLine {
   /** ms epoch. */
   ts: number;
+  /** The plugin id. */
+  plugin?: string;
   /** `plugin:<id>:<action>`. */
   tool: string;
   /** `chat` | `mcp:<client>` | `ui`. */
@@ -1068,13 +1097,16 @@ export interface PluginStateEvent {
   state: unknown | null;
 }
 
+/** `plugin:queue` — the plugin's SSE `queue` event (SDK C6). */
+export interface PluginQueueEvent {
+  pluginId: string;
+  type: string;
+  queue: { items: unknown[]; cursor: string | null; total?: number };
+}
+
 export const PLUGIN_PRESENCE_EVENT = 'plugin:presence';
 export const PLUGIN_STATE_EVENT = 'plugin:state';
-/**
- * *Assumed*, not in §10.5: the plugin's SSE `queue` event (SDK C6) forwarded as
- * `{ pluginId, type, queue }`. Only used to know the queue changed; the list is
- * re-read with `queue.list`. Harmless if Rust never emits it.
- */
+/** Only used to know the queue changed; the list is re-read with `queue.list`. */
 export const PLUGIN_QUEUE_EVENT = 'plugin:queue';
 
 /**
@@ -1106,10 +1138,9 @@ export function currentPluginBackend(): PluginBackend {
 export const pluginsList = (): Promise<PluginSummary[]> => pluginBackend.invoke<PluginSummary[]>('plugins_list');
 
 /**
- * Ask the plugin to show a pairing code. `scopes` is sent too, although §10.5
- * lists it only on `complete`: SDK §5.1 puts the requested scopes on the
- * `POST /pair` this triggers, so the plugin's own dialog can name them. Tauri
- * ignores an argument the command does not declare.
+ * Ask the plugin to show a pairing code. `scopes` are the ones the user ticked
+ * (Rust defaults to `defaultScopes`); they go on the `POST /pair` this
+ * triggers (SDK §5.1), so the plugin's own dialog can name them.
  */
 export const pluginPairBegin = (pluginId: string, scopes: string[]): Promise<PluginPairingStarted> =>
   pluginBackend.invoke<PluginPairingStarted>('plugin_pair_begin', { pluginId, scopes });
@@ -1129,13 +1160,18 @@ export const pluginRevoke = (pluginId: string): Promise<void> => pluginBackend.i
 export const pluginState = (pluginId: string): Promise<unknown | null> =>
   pluginBackend.invoke<unknown | null>('plugin_state', { pluginId });
 
-/** Run a manifest action (`playback.control`, `queue.list`, …). Returns a UadpResponse or the action's object. */
+/**
+ * Run a callable action (`playback.control`, `queue.list`, …), or an endpoint
+ * path naming exactly one action. Audited as `via: 'ui'`. Returns a
+ * UadpResponse or the action's object.
+ */
 export const pluginAction = (pluginId: string, action: string, params: Record<string, unknown> = {}): Promise<unknown> =>
   pluginBackend.invoke<unknown>('plugin_action', { pluginId, action, params });
 
 /** Open the plugin's app (only one Astral has paired with). */
 export const pluginLaunch = (pluginId: string): Promise<void> => pluginBackend.invoke('plugin_launch', { pluginId });
 
+/** Newest first; `limit` 1..500. */
 export const pluginAudit = (pluginId: string, limit = 50): Promise<PluginAuditLine[]> =>
   pluginBackend.invoke<PluginAuditLine[]>('plugin_audit', { pluginId, limit });
 

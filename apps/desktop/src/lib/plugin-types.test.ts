@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PLUGIN_TYPES,
   canLaunch,
+  gapsOf,
   hostSupports,
   isWriteScope,
   normalizeSummary,
@@ -11,7 +12,7 @@ import {
   scopeLabelKey,
   statusTone,
 } from './plugin-types';
-import { fixtureMusicSummary } from './plugin-fixtures';
+import { fixtureMusicSummary, withGrants } from './plugin-fixtures';
 import en from '../i18n/en';
 import es from '../i18n/es';
 
@@ -56,8 +57,20 @@ describe('scopeChoices — the pairing dialog defaults', () => {
     expect(choices.find((c) => c.scope === 'library:write')).toEqual({ scope: 'library:write', checked: false, sensitive: true });
   });
 
+  it('ticks what Rust says (defaultScopes) over the profile', () => {
+    const choices = scopeChoices({
+      type: 'generic',
+      offeredScopes: ['export:read', 'export:write'],
+      defaultScopes: ['export:read', 'export:write'],
+    });
+    expect(choices.map((c) => [c.scope, c.checked, c.sensitive])).toEqual([
+      ['export:read', true, false],
+      ['export:write', true, true],
+    ]);
+  });
+
   it('falls back to the profile when the plugin did not say what it offers', () => {
-    const choices = scopeChoices({ type: 'tasks', offeredScopes: null });
+    const choices = scopeChoices({ type: 'tasks', offeredScopes: [] });
     expect(choices).toEqual([
       { scope: 'tasks:read', checked: true, sensitive: false },
       { scope: 'tasks:write', checked: false, sensitive: true },
@@ -85,16 +98,50 @@ describe('scopeChoices — the pairing dialog defaults', () => {
 });
 
 describe('normalizeSummary', () => {
-  it('reads the §10.5 row and the assumed extras', () => {
+  it('reads the Rust row (commands/plugins.rs) and drops what is unusable', () => {
     const s = normalizeSummary({
       ...fixtureMusicSummary(),
-      gaps: ['seek', { action: 'queue.list', required: false, message: 'no queue' }, 7],
-      endpoints: [{ path: '/uadp/v1/export', method: 'post', body_params: { format: 'pdf|html', 'bad key': 'x' } }],
+      gaps: [
+        'seek',
+        { kind: 'missing_optional', action: 'queue.list', required: false, message: 'no queue' },
+        { kind: 'no_stream', required: false, message: 'no SSE' },
+        7,
+      ],
+      endpoints: [
+        {
+          action: 'export.run', path: '/uadp/v1/export', method: 'POST', scope: 'x:write', scopes: ['x:write'],
+          granted: false, confirm: true, deprecated: false, description: null,
+          bodyParams: { format: 'pdf|html', 'bad key': 'x' },
+        },
+        { path: '/uadp/v1/no-action', method: 'GET' },
+      ],
       accent: 'red; background:url(x)',
     })!;
-    expect(s.gaps).toEqual([{ action: 'seek' }, { action: 'queue.list', required: false, message: 'no queue' }]);
-    expect(s.endpoints![0]).toMatchObject({ method: 'POST', bodyParams: { format: 'pdf|html' } });
+    expect(s.gaps).toEqual([
+      { kind: 'missing_optional', action: 'queue.list', required: false, message: 'no queue' },
+      { kind: 'no_stream', action: null, required: false, message: 'no SSE' },
+    ]);
+    expect(gapsOf(s).map((g) => g.action)).toEqual(['queue.list']);
+    expect(s.endpoints).toHaveLength(1);
+    expect(s.endpoints[0]).toMatchObject({ method: 'POST', granted: false, confirm: true, bodyParams: { format: 'pdf|html' } });
     expect(s.accent).toBeNull();
+  });
+
+  it('fills what an older row lacks without guessing permissions', () => {
+    const s = normalizeSummary({
+      id: 'old', name: 'Old', type: 'generic', status: 'connected', scopes: ['a:read'], pairedAt: 1,
+      endpoints: [
+        { action: 'a.list', path: '/uadp/v1/a', method: 'GET', scope: 'a:read' },
+        { action: 'a.add', path: '/uadp/v1/a', method: 'POST', scope: 'a:write' },
+      ],
+    })!;
+    expect(s.paired).toBe(true);
+    expect(s.declaredType).toBe('generic');
+    expect(s.canLaunch).toBe(false);
+    expect(s.endpoints.map((e) => [e.action, e.granted, e.confirm])).toEqual([
+      ['a.list', true, false],
+      ['a.add', false, true],
+    ]);
   });
 
   it('caps the plugin-controlled name', () => {
@@ -107,7 +154,9 @@ describe('what the UI offers', () => {
   it('controls need the action, the scope and a connection', () => {
     const s = fixtureMusicSummary();
     expect(hostSupports(s, 'toggle')).toBe(true);
-    expect(hostSupports({ ...s, scopes: ['player:read'] }, 'toggle')).toBe(false);
+    expect(hostSupports(withGrants(s, ['player:read']), 'toggle')).toBe(false);
+    // Rust's `granted` is the answer, whatever `scopes` says.
+    expect(hostSupports({ ...s, endpoints: s.endpoints.map((e) => ({ ...e, granted: false })) }, 'toggle')).toBe(false);
     expect(hostSupports({ ...s, actions: ['playback.state'] }, 'toggle')).toBe(false);
     expect(hostSupports({ ...s, status: 'unreachable' }, 'toggle')).toBe(false);
   });
@@ -117,7 +166,6 @@ describe('what the UI offers', () => {
     expect(canLaunch(s)).toBe(false);
     expect(canLaunch({ ...s, status: 'absent' })).toBe(true);
     expect(canLaunch({ ...s, status: 'absent', canLaunch: false })).toBe(false);
-    expect(canLaunch({ ...s, status: 'absent', canLaunch: null, pairedAt: null })).toBe(false);
   });
 
   it('unauthorized and unreachable read as errors; absent is just muted', () => {
@@ -135,13 +183,20 @@ describe('readPluginError', () => {
       message: 'Wrong code',
       attemptsLeft: 2,
       retryAfterMs: null,
+      needed: null,
     });
     expect(readPluginError('{"error":"rate_limited","message":"Wait","retry_after_ms":42000}')).toMatchObject({
       code: 'rate_limited',
       retryAfterMs: 42000,
     });
     expect(readPluginError('plugin answered 410 pairing_expired').code).toBe('pairing_expired');
-    expect(readPluginError(new Error('boom'))).toEqual({ code: null, message: 'boom', attemptsLeft: null, retryAfterMs: null });
+    expect(readPluginError(new Error('boom'))).toEqual({ code: null, message: 'boom', attemptsLeft: null, retryAfterMs: null, needed: null });
     expect(readPluginError({ error: 'busy', message: 'Reindexing' })).toMatchObject({ code: 'busy', message: 'Reindexing' });
+    // Astral's own codes and `needed` (commands/plugins.rs).
+    expect(readPluginError('{"error":"scope_missing","message":"Not allowed","needed":"library:write"}')).toMatchObject({
+      code: 'scope_missing',
+      needed: 'library:write',
+    });
+    expect(readPluginError('{"error":"not_running","message":"HomeFi is not open"}').code).toBe('not_running');
   });
 });

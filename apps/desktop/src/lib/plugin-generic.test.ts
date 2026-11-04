@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildParams, genericForms, parseParamType, resultObjects } from './plugin-generic';
 import { fixtureGenericSummary } from './plugin-fixtures';
+import type { PluginEndpoint } from './commands';
 
 describe('body_params → fields (Astral_Plugins.md §6.7)', () => {
   it('reads the manifest type language', () => {
@@ -20,16 +21,28 @@ describe('body_params → fields (Astral_Plugins.md §6.7)', () => {
     expect(forms[0].description).toBe('Export the current project to PDF');
   });
 
-  it('skips deprecated endpoints and those without body_params', () => {
+  it('one form per callable endpoint; granted and confirm come from Rust', () => {
+    const ep = (action: string, method: 'GET' | 'POST', over: Partial<PluginEndpoint> = {}): PluginEndpoint => ({
+      action, path: `/uadp/v1/${action}`, method, scope: null, scopes: [], granted: true, confirm: false,
+      description: null, bodyParams: null, ...over,
+    });
     const forms = genericForms({
-      actions: [],
+      actions: ['a.get', 'b.post', 'c.write'],
       endpoints: [
-        { path: '/a', method: 'POST', bodyParams: { x: 'string' }, deprecated: true },
-        { path: '/b', method: 'GET' },
-        { path: '/c', method: 'POST', body_params: { y: 'string' } },
+        ep('a.get', 'GET'),
+        // A POST Rust does not mark as a persistent write runs without a prompt.
+        ep('b.post', 'POST', { bodyParams: { y: 'string', n: 3 } }),
+        ep('c.write', 'POST', { confirm: true, granted: false, scopes: ['x:write'] }),
+        // Listed but not callable: not offered.
+        ep('d.gone', 'GET'),
       ],
     });
-    expect(forms.map((f) => f.action)).toEqual(['/c']);
+    expect(forms.map((f) => [f.action, f.fields.length, f.confirm, f.granted])).toEqual([
+      ['a.get', 0, false, true],
+      ['b.post', 2, false, true],
+      ['c.write', 0, true, false],
+    ]);
+    expect(forms[2].scopes).toEqual(['x:write']);
   });
 });
 

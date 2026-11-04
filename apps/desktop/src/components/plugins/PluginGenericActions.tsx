@@ -1,8 +1,9 @@
 /**
- * The `generic` floor (docs/Astral_Plugins.md §6.7): the plugin's manifest
- * actions as forms. Each endpoint with `body_params` is a form
- * (`lib/plugin-generic.ts`); a `POST` asks for confirmation, in Astral's
- * words, before it runs. Results draw through the renderer by `uadp_type`,
+ * The `generic` floor (docs/Astral_Plugins.md §6.7): the plugin's callable
+ * actions as forms (`lib/plugin-generic.ts`). A form whose scopes Rust says
+ * are not `granted` is shown disabled with the scopes it needs; one Rust marks
+ * `confirm` (a persistent write) asks for confirmation, in Astral's words,
+ * before it runs. Results draw through the renderer by `uadp_type`,
  * or with `Unknown`.
  *
  * Field names, descriptions and results are plugin text: text nodes only.
@@ -16,6 +17,7 @@ import type { UadpObject } from '@astral/uadp-core';
 import { t } from '../../i18n';
 import type { PluginSummary } from '../../lib/commands';
 import { buildParams, genericForms, resultObjects, type FormValues, type GenericForm } from '../../lib/plugin-generic';
+import { scopeLabelKey } from '../../lib/plugin-types';
 import { resultConfig } from '../../lib/plugin-views';
 import { pluginsStore, runPluginAction } from '../../store/plugins';
 
@@ -49,8 +51,10 @@ const FormCard: Component<{ summary: PluginSummary; form: GenericForm }> = (prop
   const [failed, setFailed] = createSignal<string | null>(null);
 
   const set = (name: string, v: string | boolean) => setValues({ ...values(), [name]: v });
+  const usable = () => props.form.granted && props.summary.status === 'connected';
 
   function submit() {
+    if (!usable()) return;
     setProblem(null);
     const built = buildParams(props.form, values());
     if (!built.ok) {
@@ -123,6 +127,15 @@ const FormCard: Component<{ summary: PluginSummary; form: GenericForm }> = (prop
         )}
       </For>
 
+      <Show when={!props.form.granted}>
+        <div data-generic-not-granted style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
+          {t('plugins.generic.not_granted', {
+            app: props.summary.name,
+            scopes: props.form.scopes.map((sc) => (scopeLabelKey(sc) ? t(scopeLabelKey(sc)!) : sc)).join(' · '),
+          })}
+        </div>
+      </Show>
+
       <Show when={problem()}>
         <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: '#FF8A8A' }}>{problem()}</div>
       </Show>
@@ -131,7 +144,12 @@ const FormCard: Component<{ summary: PluginSummary; form: GenericForm }> = (prop
         when={confirming()}
         fallback={
           <div>
-            <button data-generic-run style={{ ...btn(true), opacity: busy() ? '0.6' : '1' }} disabled={busy()} onClick={submit}>
+            <button
+              data-generic-run
+              style={{ ...btn(true), opacity: busy() || !usable() ? '0.6' : '1', cursor: usable() ? 'pointer' : 'not-allowed' }}
+              disabled={busy() || !usable()}
+              onClick={submit}
+            >
               {busy() ? t('common.loading') : t('plugins.generic.run')}
             </button>
           </div>
@@ -175,7 +193,7 @@ const FormCard: Component<{ summary: PluginSummary; form: GenericForm }> = (prop
 };
 
 export const PluginGenericActions: Component<{ summary: PluginSummary }> = (props) => {
-  const forms = () => genericForms(props.summary).filter((f) => props.summary.actions.includes(f.action) || f.action.startsWith('/'));
+  const forms = () => genericForms(props.summary);
   return (
     <div data-plugin-generic style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
       <Show
