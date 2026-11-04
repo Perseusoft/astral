@@ -4,6 +4,7 @@ import { setRendererTranslator, setReleaseManifestFetcher } from '@astral/uadp-r
 import App from './App';
 import { t } from './i18n';
 import { isTauri } from './lib/platform';
+import { installContextMenuGuard } from './lib/context-menu';
 import './index.css';
 import './store/theme'; // Initialize theme on startup
 // Injects the reduced-motion / chrome-token stylesheet and starts tracking
@@ -28,6 +29,10 @@ if (isTauri()) {
     return JSON.parse(await fetchUrlInUserLanguage(url)) as unknown;
   });
 }
+
+// Hide the webview's native "Reload / Inspect Element" menu on Astral's own
+// UI (#29). Browser panels are separate child webviews and are unaffected.
+installContextMenuGuard();
 
 const root = document.getElementById('root');
 

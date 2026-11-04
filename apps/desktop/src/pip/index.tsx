@@ -10,7 +10,11 @@
  */
 import { render } from 'solid-js/web';
 import PipApp from './PipApp';
+import { installContextMenuGuard } from '../lib/context-menu';
 import './pip.css';
+
+// Same native-menu guard as the main window (#29).
+installContextMenuGuard();
 
 const root = document.getElementById('pip-root');
 if (root === null) {
