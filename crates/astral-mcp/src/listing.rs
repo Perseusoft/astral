@@ -86,6 +86,8 @@ pub fn network_query(args: &Map<String, Value>) -> Result<(NetworkQuery, Detail,
         status,
         min_duration_ms,
         method,
+        seq: arg_u64(args, "seq"),
+        id: arg_str(args, "id").map(|i| i.chars().take(64).collect()),
     };
     Ok((q, detail, include_bodies))
 }
@@ -104,7 +106,12 @@ pub fn console_query(args: &Map<String, Value>) -> Result<(ConsoleQuery, bool), 
         Some(_) => return Err(bad()),
     };
     #[allow(clippy::cast_possible_truncation)]
-    let q = ConsoleQuery { since: arg_u64(args, "since").unwrap_or(0), levels, limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize };
+    let q = ConsoleQuery {
+        since: arg_u64(args, "since").unwrap_or(0),
+        levels,
+        limit: arg_u64(args, "limit").unwrap_or(100).clamp(1, 500) as usize,
+        seq: arg_u64(args, "seq"),
+    };
     Ok((q, arg_bool(args, "verbose")))
 }
 
@@ -287,6 +294,7 @@ mod tests {
             body_truncated: false,
             error: None,
             timing: Some(Timing { initiator_type: "fetch".into(), transfer_size: 1234.0, ..Timing::default() }),
+            extra: crate::capture::NetExtra::default(),
         }
     }
 
@@ -354,6 +362,7 @@ mod tests {
             column: Some(48),
             stack: Some("long".into()),
             ts: 1,
+            caller: None,
         };
         assert_eq!(console_line(&c), "7 error/uncaught TypeError: x… @http://localhost:4555/app.js:220:48");
         assert!(console_object(&c, false).get("stack").is_none());

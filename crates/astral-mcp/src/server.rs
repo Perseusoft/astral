@@ -204,6 +204,17 @@ pub trait Host: Send + Sync + 'static {
     fn on_errors(&self, tab_id: &str, changed: &[ErrorGroup]) {
         let _ = (tab_id, changed);
     }
+    /// Whether the page runs the full capture, for the user's devtools feed
+    /// ([`crate::feed`]). Can be true where [`Host::capture_full`] is false:
+    /// the drawer watching a tab no agent can reach. Defaults to
+    /// [`Host::capture_full`].
+    fn feed_full(&self, tab_id: &str) -> bool {
+        self.capture_full(tab_id)
+    }
+    /// What a drain added to a tab's devtools feed (never empty).
+    fn on_feed(&self, tab_id: &str, activity: crate::feed::Activity) {
+        let _ = (tab_id, activity);
+    }
 }
 
 #[must_use]
@@ -224,10 +235,22 @@ const MAX_RESOLUTIONS_PER_DRAIN: usize = 3;
 pub async fn refresh_capture<H: Host>(host: &H, tab_id: &str) {
     let now = now_ms();
     let full = host.capture_full(tab_id);
+    let feed_full = host.feed_full(tab_id);
     let mut changed = Vec::new();
+    let mut activity = crate::feed::Activity::default();
     match host.drain_page(tab_id).await {
         Ok(Some(raw)) => match parse_page_drain(&raw, now) {
             Ok(mut d) => {
+                // One `seq` per entry for both stores (the agent's log and
+                // the user's feed number it identically).
+                if full || feed_full {
+                    host.hub().stamp_page(&mut d);
+                }
+                // The user's feed first (navigation marks always; requests
+                // and console when the page ran the full capture)…
+                let mut links = crate::feed::ErrorLinks::of(&d.errors);
+                activity = host.hub().feed.ingest_page(tab_id, &d, feed_full, &mut links);
+                // …then the agent's log, only where an agent may look.
                 if !full {
                     // An errors-only tab: whatever else the page put in the
                     // drain is not kept.
@@ -241,12 +264,22 @@ pub async fn refresh_capture<H: Host>(host: &H, tab_id: &str) {
         Ok(None) => {}
         Err(e) => tracing::debug!(tab_id, error = %e, "devmcp: page drain failed"),
     }
-    if full {
+    if full || feed_full {
         if let Ok(raw) = host.call_isolated(tab_id, "drainResources", "{}".into(), Duration::from_secs(3)).await {
             if let Ok(v) = parse_op_result(&raw) {
-                host.hub().ingest_resources(tab_id, parse_resource_drain(&v, now), now);
+                let mut res = parse_resource_drain(&v, now);
+                host.hub().stamp_resources(&mut res);
+                if feed_full {
+                    activity.merge(host.hub().feed.ingest_resources(tab_id, &res));
+                }
+                if full {
+                    host.hub().ingest_resources(tab_id, res, now);
+                }
             }
         }
+    }
+    if !activity.is_empty() {
+        host.on_feed(tab_id, activity);
     }
     if !changed.is_empty() {
         resolve_sources(host, tab_id, &mut changed).await;

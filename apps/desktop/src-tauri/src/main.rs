@@ -264,6 +264,11 @@ fn main() {
             devmcp::devtools_errors_clear,
             devmcp::devtools_errors_summary,
             devmcp::devtools_errors_mark_seen,
+            devmcp::devtools_watch,
+            devmcp::devtools_network_list,
+            devmcp::devtools_console_list,
+            devmcp::devtools_navigations_list,
+            devmcp::devtools_activity_clear,
             // Resource usage per web view and process (`commands/resources.rs`).
             // Main window only, like Developer mode.
             commands::resources::resources_snapshot,

@@ -1,7 +1,8 @@
 //! Runs the Node unit tests of `js/agent.js`'s pure half (snapshot shaping,
 //! compact/interactive modes, truncation and lazy refs, fingerprint helpers)
 //! — `tests/js/agent_transforms.test.mjs` — and of `js/capture.js`'s Error
-//! Inbox capture — `tests/js/capture_errors.test.mjs`. Skipped, loudly, when `node` is not
+//! Inbox capture — `tests/js/capture_errors.test.mjs` — and DevTools feed —
+//! `tests/js/capture_feed.test.mjs`. Skipped, loudly, when `node` is not
 //! on PATH; CI images and dev machines for this repo have it (pnpm).
 
 use std::process::Command;
@@ -16,6 +17,13 @@ fn agent_js_transforms_under_node() {
 #[test]
 fn capture_js_errors_under_node() {
     run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/capture_errors.test.mjs"));
+}
+
+/// `js/capture.js`'s DevTools-feed half: request ids, pending reports,
+/// actions, initiators, console call sites, navigation marks.
+#[test]
+fn capture_js_feed_under_node() {
+    run_node_test(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/js/capture_feed.test.mjs"));
 }
 
 fn run_node_test(script: &str) {

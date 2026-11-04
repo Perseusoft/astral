@@ -120,7 +120,7 @@ if (!globalThis.__astralDev) {
     const resources = [];
     let droppedResources = 0;
     let lastResourceAt = Date.now();
-    function pushResource(e) {
+    function pushResource(e, docDuration) {
       lastResourceAt = Date.now();
       if (resources.length >= MAX_RESOURCES) { resources.shift(); droppedResources++; }
       const timed = e.requestStart > 0 || e.responseStart > e.startTime;
@@ -129,7 +129,7 @@ if (!globalThis.__astralDev) {
         url: String(e.name),
         initiatorType: String(e.initiatorType || ''),
         startTime: e.startTime,
-        duration: e.duration,
+        duration: docDuration === undefined ? e.duration : docDuration,
         dns: ph(e.domainLookupStart, e.domainLookupEnd),
         connect: ph(e.connectStart, e.connectEnd),
         tls: (timed && e.secureConnectionStart > 0) ? Math.max(0, e.connectEnd - e.secureConnectionStart) : 0,
@@ -154,6 +154,25 @@ if (!globalThis.__astralDev) {
       const po = new PerformanceObserver((list) => { for (const e of list.getEntries()) pushResource(e); });
       po.observe({ type: 'resource' });
     } catch (_) { /* no observer: only the backlog above */ }
+    // The document request itself (initiatorType `navigation`), once its
+    // response is complete. Its duration is the request's (startTime to
+    // responseEnd), not the page load's. Rust keeps it out of the agent's
+    // `network_requests` and shows it in the user's DevTools drawer.
+    let documentPushed = false;
+    function pushDocument() {
+      if (documentPushed) return;
+      try {
+        const n = performance.getEntriesByType('navigation')[0];
+        if (!n || !(n.responseEnd > 0)) return;
+        documentPushed = true;
+        pushResource(n, Math.max(0, n.responseEnd - n.startTime));
+      } catch (_) {}
+    }
+    try {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', pushDocument, { once: true });
+      else pushDocument();
+      window.addEventListener('load', () => setTimeout(pushDocument, 0), { once: true });
+    } catch (_) {}
 
     // ── Input probe ─────────────────────────────────────────────────────────
     // Rust delivers native (trusted) input from outside the page; this records

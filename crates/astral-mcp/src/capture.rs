@@ -32,6 +32,8 @@ pub const MAX_HEADER_VALUE_CHARS: usize = 1024;
 pub const MAX_HEADERS: usize = 64;
 /// Entries accepted from one drain, per kind.
 pub const MAX_ENTRIES_PER_DRAIN: usize = 1000;
+/// Navigation marks accepted from one drain (the script keeps 50).
+pub const MAX_NAVS_PER_DRAIN: usize = 64;
 /// Longest duration believed, in ms (one hour).
 pub const MAX_DURATION_MS: f64 = 3_600_000.0;
 /// Largest byte count believed (1 TB).
@@ -106,6 +108,42 @@ pub struct NetworkEntry {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<Timing>,
+    /// What only the user's devtools drawer shows (`feed.rs`). Never
+    /// serialised, so the agent's `network_requests` output is unchanged.
+    #[serde(skip)]
+    pub extra: NetExtra,
+}
+
+/// Fields of a fetch/XHR entry the devtools feed uses and agents do not see.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NetExtra {
+    /// The script's per-document request id (`rid`), validated.
+    pub rid: Option<String>,
+    pub status_text: Option<String>,
+    /// The user action shortly before the request started.
+    pub action: Option<crate::errors::ErrorAction>,
+    /// `url:line:col` of the page frame that started the request (redacted).
+    pub initiator: Option<String>,
+}
+
+/// What kind of navigation a mark records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavKind {
+    Load,
+    Reload,
+    Spa,
+}
+
+/// A navigation as the page's capture script reported it (`navs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavEvent {
+    /// Assigned by the hub (`DevHub::stamp_page`); 0 until then.
+    pub seq: u64,
+    pub kind: NavKind,
+    /// Redacted.
+    pub url: String,
+    pub ts: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +188,10 @@ pub struct ConsoleEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
     pub ts: i64,
+    /// The page frame `console.*` was called from (devtools feed only;
+    /// never serialised).
+    #[serde(skip)]
+    pub caller: Option<crate::errors::SourceLoc>,
 }
 
 /// One validated drain of the page-world capture.
@@ -164,6 +206,11 @@ pub struct PageDrain {
     /// Error Inbox events (`errs`), validated by `errors.rs`.
     pub errors: Vec<crate::errors::ErrorEvent>,
     pub dropped_errors: u64,
+    /// Fetch/XHR that started and had not ended at drain time (`pend`), for
+    /// the devtools feed. Same shape as `network`, without a response.
+    pub pending: Vec<NetworkEntry>,
+    /// Navigation marks of this document (`navs`).
+    pub navs: Vec<NavEvent>,
 }
 
 /// One validated drain of the isolated-world resource observer.
@@ -363,13 +410,20 @@ fn parse_net(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
     };
     let request_body = body("requestBody");
     let response_body = body("responseBody");
+    let ts = plausible_ts(v, "ts", now_ms);
+    let extra = NetExtra {
+        rid: string(v, "rid", 64, false).filter(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')),
+        status_text: string(v, "statusText", 120, false).filter(|t| !t.is_empty()),
+        action: crate::errors::parse_action(v, ts, now_ms),
+        initiator: caller_of(v).map(|s| format!("{}:{}:{}", s.url, s.line, s.col)),
+    };
     Some(NetworkEntry {
         seq: 0,
         kind,
         method: method.or(Some("GET".into())),
         url,
         status,
-        ts: plausible_ts(v, "ts", now_ms),
+        ts,
         duration_ms: clamp(num(v, "duration"), MAX_DURATION_MS),
         request_headers: headers(v, "requestHeaders"),
         response_headers: headers(v, "responseHeaders"),
@@ -379,7 +433,25 @@ fn parse_net(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
         body_truncated,
         error: string(v, "error", 300, false),
         timing: None,
+        extra,
     })
+}
+
+/// The page frame in `at` (`fn@https://…/app.js:12:5`), validated and redacted.
+fn caller_of(v: &Value) -> Option<crate::errors::SourceLoc> {
+    let at = v.get("at")?.as_str()?;
+    let (url, line, col) = crate::errors::top_frame(&clean_text(at, 2048, false))?;
+    Some(crate::errors::SourceLoc { url: redact_url(&url), line, col, resolved: None })
+}
+
+fn parse_nav(v: &Value, now_ms: i64) -> Option<NavEvent> {
+    let kind = match v.get("kind")?.as_str()? {
+        "load" => NavKind::Load,
+        "reload" => NavKind::Reload,
+        "spa" => NavKind::Spa,
+        _ => return None,
+    };
+    Some(NavEvent { seq: 0, kind, url: redact_url(v.get("url")?.as_str()?), ts: plausible_ts(v, "ts", now_ms) })
 }
 
 fn parse_console(v: &Value, now_ms: i64) -> Option<ConsoleEntry> {
@@ -397,6 +469,7 @@ fn parse_console(v: &Value, now_ms: i64) -> Option<ConsoleEntry> {
         column: pos("column"),
         stack: string(v, "stack", MAX_TEXT_CHARS, true).filter(|s| !s.is_empty()),
         ts: plausible_ts(v, "ts", now_ms),
+        caller: caller_of(v),
     })
 }
 
@@ -422,6 +495,7 @@ fn parse_resource(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
         body_note: None,
         body_truncated: false,
         error: None,
+        extra: NetExtra::default(),
         timing: Some(Timing {
             initiator_type: initiator,
             dns: phase("dns"),
@@ -465,6 +539,8 @@ pub fn parse_page_drain(raw: &str, now_ms: i64) -> Result<PageDrain, CaptureErro
         last_activity_ms_ago: count(&v, "lastActivityMsAgo", 1e12) as u64,
         errors: crate::errors::parse_error_events(&v, now_ms),
         dropped_errors: count(&v, "droppedErr", 1e9) as u64,
+        pending: list("pend").iter().take(MAX_ENTRIES_PER_DRAIN).filter_map(|e| parse_net(e, now_ms)).collect(),
+        navs: list("navs").iter().take(MAX_NAVS_PER_DRAIN).filter_map(|e| parse_nav(e, now_ms)).collect(),
     })
 }
 

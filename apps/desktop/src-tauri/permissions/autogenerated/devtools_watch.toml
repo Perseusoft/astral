@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-watch"
+description = "Enables the devtools_watch command without any pre-configured scope."
+commands.allow = ["devtools_watch"]
+
+[[permission]]
+identifier = "deny-devtools-watch"
+description = "Denies the devtools_watch command without any pre-configured scope."
+commands.deny = ["devtools_watch"]

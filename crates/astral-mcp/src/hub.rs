@@ -7,9 +7,16 @@
 //! Per tab, bounded ([`MAX_ENTRIES_PER_TAB`] of each kind, oldest dropped and
 //! counted), cleared when the tab closes. Entries get a monotonically
 //! increasing `seq` on ingest, which is what `since` filters on.
+//!
+//! The user's devtools drawer reads [`DevHub::feed`], which draws its `seq`
+//! from the same counter: a request or console entry the agent's log also
+//! holds has the same `seq` in both ([`DevHub::stamp_page`] numbers a drain
+//! once, before either store takes it), so "request seq 9 in panel-1" means
+//! the same thing to the user and to an agent.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
@@ -45,6 +52,10 @@ pub struct NetworkQuery {
     /// Upper-case HTTP method. Resource entries (no captured method) count
     /// as `GET`.
     pub method: Option<String>,
+    /// Exactly this entry (the `seq` the user's devtools drawer shows).
+    pub seq: Option<u64>,
+    /// Exactly this fetch/XHR, by the request id the drawer shows.
+    pub id: Option<String>,
 }
 
 /// The `status` filter of `network_requests`.
@@ -104,6 +115,8 @@ pub struct ConsoleQuery {
     /// `None` = every level.
     pub levels: Option<Vec<ConsoleLevel>>,
     pub limit: usize,
+    /// Exactly this entry (the `seq` the user's devtools drawer shows).
+    pub seq: Option<u64>,
 }
 
 /// Latency of one endpoint.
@@ -129,13 +142,18 @@ pub struct NetworkStats {
     pub endpoints: Vec<EndpointStats>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DevHub {
-    inner: Mutex<(u64, HashMap<String, TabLog>)>,
+    inner: Mutex<HashMap<String, TabLog>>,
+    /// The one `seq` counter, shared with [`Self::feed`].
+    seq: Arc<AtomicU64>,
     /// The Error Inbox, fed by the same drains.
     pub errors: ErrorStore,
     /// Parsed source maps of local dev servers, for the inbox.
     pub sourcemaps: SourceMapCache,
+    /// The user's devtools drawer history. Separate from the agent's log
+    /// above; never read by an MCP tool.
+    pub feed: crate::feed::DevFeed,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -154,16 +172,63 @@ fn initiator_is_api(e: &NetworkEntry) -> bool {
     e.timing.as_ref().is_some_and(|t| t.initiator_type == "fetch" || t.initiator_type == "xmlhttprequest")
 }
 
+impl Default for DevHub {
+    fn default() -> Self {
+        let seq = Arc::new(AtomicU64::new(0));
+        Self {
+            inner: Mutex::new(HashMap::new()),
+            feed: crate::feed::DevFeed::with_counter(Arc::clone(&seq)),
+            seq,
+            errors: ErrorStore::default(),
+            sourcemaps: SourceMapCache::default(),
+        }
+    }
+}
+
 impl DevHub {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    fn with<R>(&self, f: impl FnOnce(&mut u64, &mut HashMap<String, TabLog>) -> R) -> R {
+    fn next_seq(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn last_seq(&self) -> u64 {
+        self.seq.load(Ordering::Relaxed)
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut HashMap<String, TabLog>) -> R) -> R {
         let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (seq, tabs) = &mut *g;
-        f(seq, tabs)
+        f(&mut g)
+    }
+
+    /// Number a page drain's requests and console entries once, so the
+    /// agent's log and the user's feed give each the same `seq`.
+    /// Navigation marks and request starts are numbered first, so a
+    /// document's mark sorts before what happened in it.
+    pub fn stamp_page(&self, drain: &mut PageDrain) {
+        drain.navs.sort_by_key(|n| n.ts);
+        for n in &mut drain.navs {
+            n.seq = self.next_seq();
+        }
+        for p in &mut drain.pending {
+            p.seq = self.next_seq();
+        }
+        for e in &mut drain.network {
+            e.seq = self.next_seq();
+        }
+        for c in &mut drain.console {
+            c.seq = self.next_seq();
+        }
+    }
+
+    /// Number a resource drain's entries once (see [`Self::stamp_page`]).
+    pub fn stamp_resources(&self, drain: &mut ResourceDrain) {
+        for r in &mut drain.resources {
+            r.seq = self.next_seq();
+        }
     }
 
     /// Ingest a page-world drain (fetch/XHR/console).
@@ -179,7 +244,7 @@ impl DevHub {
         if drain.dropped_errors > 0 {
             tracing::debug!(tab, dropped = drain.dropped_errors, "devmcp: the page dropped error events between drains");
         }
-        self.with(|seq, tabs| {
+        self.with(|tabs| {
             let log = tabs.entry(tab.to_owned()).or_default();
             log.dropped_network += drain.dropped_network;
             log.dropped_console += drain.dropped_console;
@@ -193,13 +258,15 @@ impl DevHub {
                         e.timing = r.timing;
                     }
                 }
-                *seq += 1;
-                e.seq = *seq;
+                if e.seq == 0 {
+                    e.seq = self.next_seq();
+                }
                 push_bounded(&mut log.network, e, &mut log.dropped_network);
             }
             for mut c in drain.console {
-                *seq += 1;
-                c.seq = *seq;
+                if c.seq == 0 {
+                    c.seq = self.next_seq();
+                }
                 push_bounded(&mut log.console, c, &mut log.dropped_console);
             }
         });
@@ -208,21 +275,27 @@ impl DevHub {
 
     /// Ingest an isolated-world resource drain.
     pub fn ingest_resources(&self, tab: &str, drain: ResourceDrain, now_ms: i64) {
-        self.with(|seq, tabs| {
+        self.with(|tabs| {
             let log = tabs.entry(tab.to_owned()).or_default();
             log.dropped_network += drain.dropped;
             #[allow(clippy::cast_possible_wrap)]
             let at = now_ms - drain.last_resource_ms_ago.min(86_400_000) as i64;
             log.last_activity_ms = log.last_activity_ms.max(at);
             for mut r in drain.resources {
+                // The document request is for the user's drawer (`feed.rs`);
+                // the agent's log keeps showing sub-resources only.
+                if r.timing.as_ref().is_some_and(|t| t.initiator_type == "navigation") {
+                    continue;
+                }
                 if initiator_is_api(&r) {
                     if let Some(api) = log.network.iter_mut().rev().find(|e| is_api(e.kind) && e.url == r.url && e.timing.is_none()) {
                         api.timing = r.timing;
                         continue;
                     }
                 }
-                *seq += 1;
-                r.seq = *seq;
+                if r.seq == 0 {
+                    r.seq = self.next_seq();
+                }
                 push_bounded(&mut log.network, r, &mut log.dropped_network);
             }
         });
@@ -230,8 +303,9 @@ impl DevHub {
 
     #[must_use]
     pub fn network(&self, tab: &str, q: &NetworkQuery) -> (Vec<NetworkEntry>, u64) {
-        self.with(|seq, tabs| {
-            let Some(log) = tabs.get(tab) else { return (Vec::new(), *seq) };
+        let last = self.last_seq();
+        self.with(|tabs| {
+            let Some(log) = tabs.get(tab) else { return (Vec::new(), last) };
             let limit = if q.limit == 0 { 100 } else { q.limit };
             let filter = q.filter.as_deref().map(str::to_ascii_lowercase);
             let mut out: Vec<NetworkEntry> = log
@@ -243,44 +317,48 @@ impl DevHub {
                 .filter(|e| q.status.is_none_or(|s| s.matches(e)))
                 .filter(|e| q.min_duration_ms.is_none_or(|m| e.duration_ms >= m))
                 .filter(|e| q.method.as_deref().is_none_or(|m| e.method.as_deref().unwrap_or("GET") == m))
+                .filter(|e| q.seq.is_none_or(|s| e.seq == s))
+                .filter(|e| q.id.as_deref().is_none_or(|id| e.extra.rid.as_deref() == Some(id)))
                 .cloned()
                 .collect();
             if out.len() > limit {
                 out.drain(..out.len() - limit);
             }
-            (out, *seq)
+            (out, last)
         })
     }
 
     #[must_use]
     pub fn console(&self, tab: &str, q: &ConsoleQuery) -> (Vec<ConsoleEntry>, u64) {
-        self.with(|seq, tabs| {
-            let Some(log) = tabs.get(tab) else { return (Vec::new(), *seq) };
+        let last = self.last_seq();
+        self.with(|tabs| {
+            let Some(log) = tabs.get(tab) else { return (Vec::new(), last) };
             let limit = if q.limit == 0 { 100 } else { q.limit };
             let mut out: Vec<ConsoleEntry> = log
                 .console
                 .iter()
                 .filter(|e| e.seq > q.since && q.levels.as_ref().is_none_or(|l| l.contains(&e.level)))
+                .filter(|e| q.seq.is_none_or(|s| e.seq == s))
                 .cloned()
                 .collect();
             if out.len() > limit {
                 out.drain(..out.len() - limit);
             }
-            (out, *seq)
+            (out, last)
         })
     }
 
     /// `(fetch/XHR in flight, ms since the last activity)` for `wait_for`.
     #[must_use]
     pub fn idle_state(&self, tab: &str, now_ms: i64) -> (u32, i64) {
-        self.with(|_, tabs| {
+        self.with(|tabs| {
             tabs.get(tab).map_or((0, i64::MAX), |l| (l.inflight, now_ms - l.last_activity_ms))
         })
     }
 
     #[must_use]
     pub fn stats(&self, tab: &str) -> NetworkStats {
-        self.with(|_, tabs| {
+        self.with(|tabs| {
             let Some(log) = tabs.get(tab) else { return NetworkStats::default() };
             let mut groups: HashMap<String, Vec<&NetworkEntry>> = HashMap::new();
             for e in &log.network {
@@ -312,20 +390,31 @@ impl DevHub {
     pub fn forget(&self, tab: &str) {
         self.forget_log(tab);
         self.errors.forget(tab);
+        self.feed.forget(tab);
     }
 
     /// Forget a tab's network and console log but keep its Error Inbox (the
     /// tab is no longer reachable by agents, but still captured for errors).
     pub fn forget_log(&self, tab: &str) {
-        self.with(|_, tabs| {
+        self.with(|tabs| {
             tabs.remove(tab);
         });
     }
 
+    /// Forget everything but the devtools feed of the tabs `keep_feed` says
+    /// yes to (Developer mode turned off while the drawer is open).
+    pub fn clear_keeping_feed(&self, keep_feed: impl Fn(&str) -> bool) {
+        self.with(HashMap::clear);
+        self.errors.clear_all();
+        self.sourcemaps.clear();
+        self.feed.retain(keep_feed);
+    }
+
     /// Forget everything (Developer mode turned off).
     pub fn clear(&self) {
-        self.with(|_, tabs| tabs.clear());
+        self.with(HashMap::clear);
         self.errors.clear_all();
+        self.feed.clear_all();
         self.sourcemaps.clear();
     }
 }
@@ -398,6 +487,7 @@ mod tests {
             } else {
                 None
             },
+            extra: crate::capture::NetExtra::default(),
         }
     }
 

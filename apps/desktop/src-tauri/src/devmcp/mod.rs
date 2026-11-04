@@ -72,6 +72,73 @@
 //! `total` counts groups; `unseen` counts groups new or recurred since the
 //! last `devtools_errors_mark_seen` (or clear).
 //!
+//! ## DevTools feed (`feed.rs` in `astral-mcp`), main window only
+//!
+//! The user's DevTools drawer (#16): the full network and console history of
+//! a tab, across reloads and navigations. While Developer mode is on and the
+//! drawer watches a browser panel, that panel runs the full capture even when
+//! it is not shared with AI — and what is captured that way never reaches an
+//! agent (the agent's log is a separate store). Shared tabs feed it whether
+//! or not the drawer watches them. A watched tab is drained every 250 ms, and
+//! every panel once more when a navigation starts, so what the old document
+//! did just before it went is not lost. History is per tab, bounded (1000
+//! requests, 2000 console entries, 200 navigation marks; oldest dropped) and
+//! cleared when the tab closes or Developer mode is turned off.
+//!
+//! ```ts
+//! type NavKind = 'load' | 'reload' | 'spa';
+//! interface NavMark { seq: number; navId: number; url: string; ts: number; kind: NavKind }
+//! interface NetRequest {
+//!   seq: number; id: string; navId: number; method: string; url: string;
+//!   status?: number; statusText?: string;
+//!   kind: 'fetch'|'xhr'|'document'|'script'|'stylesheet'|'image'|'font'|'other';
+//!   startTs: number; durationMs?: number; sizeBytes?: number; pending: boolean; failed?: string;
+//!   requestHeaders: [string, string][]; responseHeaders: [string, string][];
+//!   requestBodyPreview?: string; responseBodyPreview?: string;   // ≤ 8 KB, redacted
+//!   serverTiming?: { name: string; dur?: number; desc?: string }[];
+//!   timing?: { dnsMs?: number; connectMs?: number; tlsMs?: number; ttfbMs?: number; downloadMs?: number };
+//!   action?: { kind: 'click'|'submit'|'key'|'navigate'; label: string; role?: string; ts: number };
+//!   initiator?: string;   // fetch/xhr: `url:line:col` of the calling page frame; resources: initiatorType
+//!   errorGroupId?: string;
+//! }
+//! interface ConsoleEntry {
+//!   seq: number; navId: number; level: 'log'|'info'|'warn'|'error'|'debug'; text: string; ts: number;
+//!   source?: { url: string; line: number; col: number }; stack?: string; pageUrl: string;
+//!   count: number;        // consecutive identical messages of one drain, folded (keeps the first's seq; never re-sent)
+//!   errorGroupId?: string;
+//! }
+//! await invoke('devtools_watch', { tabId, on });       // the drawer opened/closed for that tab
+//! await invoke<{ requests: NetRequest[]; lastSeq: number }>('devtools_network_list', { tabId, sinceSeq?, limit? });
+//! await invoke<{ entries: ConsoleEntry[]; lastSeq: number }>('devtools_console_list', { tabId, sinceSeq?, limit? });
+//! await invoke<NavMark[]>('devtools_navigations_list', { tabId, sinceSeq? });
+//! await invoke('devtools_activity_clear', { tabId, what: 'network' | 'console' | 'all' });
+//! listen<{ tabId: string; requests?: NetRequest[]; entries?: ConsoleEntry[]; navigations?: NavMark[] }>('devtools:activity', …);
+//! ```
+//!
+//! `seq` is the agent's `seq`: one counter for every tab, so a request or
+//! console entry the agent's log also holds (a tab an agent can reach) has
+//! the same number in `network_requests` / `console_messages`, which take
+//! `seq` (and `id` for requests) to fetch exactly one. Pending rows, document
+//! rows and entries captured only for the drawer have numbers no agent sees.
+//! `errorGroupId` (on both kinds) is the Error Inbox group the item fed
+//! (`error_detail`). Headers are `[name, value]` pairs in order (the Error
+//! Inbox's shape). `devtools_navigations_list` takes an optional `sinceSeq`.
+//! `devtools_activity_clear('all')` also drops the navigation marks;
+//! 'network' / 'console' keep them.
+//!
+//! The drawer also works with Developer mode **off**: a watched panel then
+//! runs a local-only capture (the MCP socket is closed and no agent log is
+//! kept), and turning Developer mode off keeps the history of watched tabs.
+//! `seq` is monotonic across navigations and never reused, even after a
+//! clear. Lists return entries with `seq > sinceSeq`, oldest first; past
+//! `limit`, the newest `limit`. `lastSeq` is the tab's newest seq of any kind.
+//! A request is sent when it starts (`pending: true`) and again, same `id`,
+//! new `seq`, when it ends; resource timing arriving later re-sends it with
+//! the same `seq` (event only). Keep the newest row per id.
+//! A load or reload ends whatever the old document left pending with
+//! `failed: "canceled: the page navigated away"`. `devtools:activity` is sent
+//! for watched tabs only, at most once per drain (≈ 4/s).
+//!
 //! One-click client setup (`devmcp_client_targets`, `devmcp_client_install`,
 //! `devmcp_client_uninstall`) is documented in `clients.rs`.
 //!
@@ -111,8 +178,12 @@ use crate::commands::browser::{label_for, MAIN_WINDOW};
 use crate::commands::streaming_app::{MOUNT_TAB_PREFIX, WINDOW_PREFIX};
 
 const TAB_PREFIX: &str = "astral-tab-";
-/// How often captured network/console activity is pulled out of the pages.
-const DRAIN_EVERY: Duration = Duration::from_secs(2);
+/// How often captured activity is pulled out of a tab the DevTools drawer
+/// watches.
+const DRAIN_WATCHED_EVERY: Duration = Duration::from_millis(250);
+/// …and out of every other captured tab, in ticks of [`DRAIN_WATCHED_EVERY`]
+/// (2 s).
+const DRAIN_OTHERS_EVERY_TICKS: u32 = 8;
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub const EVENT_CLIENT: &str = "devmcp:client";
@@ -121,6 +192,7 @@ pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
 pub const EVENT_STATUS: &str = "devmcp:status";
 pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
 pub const EVENT_ERRORS: &str = "devtools:errors";
+pub const EVENT_DEVTOOLS_ACTIVITY: &str = "devtools:activity";
 /// `devtools:errors` is sent at most this often per tab (trailing edge kept).
 const ERRORS_EVENT_EVERY: Duration = Duration::from_millis(250);
 
@@ -129,6 +201,8 @@ pub struct DevMcp {
     app: AppHandle,
     settings: RwLock<Settings>,
     shared_tabs: Mutex<HashSet<String>>,
+    /// Tabs the user's DevTools drawer is open on (`devtools_watch`).
+    watched: Mutex<HashSet<String>>,
     hub: DevHub,
     /// Random per launch: the page-world property name of the capture API.
     capture_key: String,
@@ -223,6 +297,19 @@ impl DevMcp {
         lock(&self.shared_tabs).contains(tab_id)
     }
 
+    fn is_watched(&self, tab_id: &str) -> bool {
+        lock(&self.watched).contains(tab_id)
+    }
+
+    /// Can an agent reach this tab under the current settings?
+    fn agent_reachable(&self, tab_id: &str) -> bool {
+        let settings = *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        label_of_tab(tab_id)
+            .as_deref()
+            .and_then(tab_of_label)
+            .is_some_and(|(_, kind)| tab_reachable(&settings, kind, self.is_shared(tab_id)))
+    }
+
     /// Every tab webview that exists, with its kind.
     fn tab_webviews(&self) -> Vec<(String, TabKind, tauri::Webview)> {
         self.app
@@ -291,7 +378,10 @@ impl DevMcp {
                 }
                 *lock(&self.listening) = false;
                 lock(&self.clients_cache).clear();
-                self.hub.clear();
+                // Everything goes but the history of tabs the drawer is
+                // open on (it keeps working with Developer mode off).
+                let watched = lock(&self.watched).clone();
+                self.hub.clear_keeping_feed(|t| watched.contains(t));
             }
             (true, true) => {
                 if let Some(s) = guard.as_ref() {
@@ -302,13 +392,21 @@ impl DevMcp {
         }
     }
 
-    /// What capture a tab should run: full on a tab an agent can reach,
-    /// errors-only on every other browser panel, none otherwise (Developer
-    /// mode off, or a streaming surface out of scope).
+    /// What capture a tab should run: full on a tab an agent can reach or
+    /// the DevTools drawer watches, errors-only on every other browser
+    /// panel, none otherwise (Developer mode off, or a streaming surface out
+    /// of scope). The drawer gets body previews whatever the agent's
+    /// `network` group says; the agent still sees bodies only through that
+    /// group.
     fn wanted_capture(&self, settings: &Settings, kind: TabKind, id: &str) -> Option<CaptureConfig> {
         let slow_api_ms = settings.slow_api_ms();
+        // The drawer works with Developer mode off too: a local-only capture
+        // (the MCP socket is closed then, and no agent log is kept).
+        let watched = kind == TabKind::Browser && self.is_watched(id);
         if tab_reachable(settings, kind, self.is_shared(id)) {
-            Some(CaptureConfig { bodies: settings.groups.network, full: true, slow_api_ms })
+            Some(CaptureConfig { bodies: settings.groups.network || watched, full: true, slow_api_ms })
+        } else if watched {
+            Some(CaptureConfig { bodies: true, full: true, slow_api_ms })
         } else if settings.enabled && kind == TabKind::Browser {
             Some(CaptureConfig { bodies: false, full: false, slow_api_ms })
         } else {
@@ -333,8 +431,9 @@ impl DevMcp {
                     match webkit::install(&wv, &capture, scripts::AGENT_JS) {
                         Ok(()) => {
                             lock(&self.installed).insert(id.clone(), w);
-                            if current.is_some_and(|c| c.full && !w.full) {
-                                // No longer reachable: its log goes, its inbox stays.
+                            if current.is_some() && !self.agent_reachable(&id) {
+                                // No longer reachable: its agent log goes; its
+                                // inbox and the user's feed stay.
                                 self.hub.forget_log(&id);
                             }
                             // The current document gets the capture now; the
@@ -396,6 +495,31 @@ pub struct ErrorsEvent {
     pub total: usize,
     pub unseen: usize,
     pub latest: ErrorGroup,
+}
+
+/// `devtools:activity` payload.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityEvent {
+    pub tab_id: String,
+    #[serde(flatten)]
+    pub activity: astral_mcp::feed::Activity,
+}
+
+/// `devtools_network_list` result.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkList {
+    pub requests: Vec<astral_mcp::feed::NetRequest>,
+    pub last_seq: u64,
+}
+
+/// `devtools_console_list` result.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleList {
+    pub entries: Vec<astral_mcp::feed::FeedConsoleEntry>,
+    pub last_seq: u64,
 }
 
 /// `devtools_errors_summary` result.
@@ -659,8 +783,20 @@ impl Host for DevMcp {
         self.emit(EVENT_ACTIVITY, event);
     }
 
+    /// The agent's log is kept only for tabs an agent can reach — not for a
+    /// tab running the full capture only because the drawer watches it.
     fn capture_full(&self, tab_id: &str) -> bool {
-        lock(&self.installed).get(tab_id).is_none_or(|c| c.full)
+        lock(&self.installed).get(tab_id).is_none_or(|c| c.full) && self.agent_reachable(tab_id)
+    }
+
+    fn feed_full(&self, tab_id: &str) -> bool {
+        lock(&self.installed).get(tab_id).is_some_and(|c| c.full)
+    }
+
+    fn on_feed(&self, tab_id: &str, activity: astral_mcp::feed::Activity) {
+        if self.is_watched(tab_id) {
+            self.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent { tab_id: tab_id.to_owned(), activity });
+        }
     }
 
     async fn fetch_dev_resource(&self, url: Url, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -753,6 +889,7 @@ pub fn init(app: &AppHandle) {
         app: app.clone(),
         settings: RwLock::new(settings),
         shared_tabs: Mutex::new(HashSet::new()),
+        watched: Mutex::new(HashSet::new()),
         hub: DevHub::new(),
         capture_key,
         installed: Mutex::new(HashMap::new()),
@@ -774,14 +911,20 @@ pub fn init(app: &AppHandle) {
         tauri::async_runtime::spawn(async move { s.apply_server().await });
     }
     // The ticker: keeps page buffers small and lets captured activity survive
-    // navigations. Idle (one settings read) while Developer mode is off.
+    // navigations — every 250 ms for tabs the DevTools drawer watches, every
+    // 2 s for the rest. Idle (one settings read) while Developer mode is off.
     tauri::async_runtime::spawn(async move {
+        let mut tick: u32 = 0;
         loop {
-            tokio::time::sleep(DRAIN_EVERY).await;
-            if !Host::settings(&*st).enabled {
+            tokio::time::sleep(DRAIN_WATCHED_EVERY).await;
+            // Developer mode off: only tabs the drawer watches are captured.
+            let enabled = Host::settings(&*st).enabled;
+            if !enabled && lock(&st.watched).is_empty() {
                 continue;
             }
-            let ids: Vec<String> = lock(&st.installed).keys().cloned().collect();
+            tick = tick.wrapping_add(1);
+            let everyone = enabled && tick.is_multiple_of(DRAIN_OTHERS_EVERY_TICKS);
+            let ids: Vec<String> = lock(&st.installed).keys().filter(|id| everyone || st.is_watched(id)).cloned().collect();
             for id in ids {
                 server::refresh_capture(&*st, &id).await;
             }
@@ -806,14 +949,28 @@ pub fn tab_created(tab_id: &str) {
     if let Some(tx) = lock(&st.pending_opens).remove(tab_id) {
         let _ = tx.send(());
     }
-    if st.settings.read().is_ok_and(|s| s.enabled) {
+    if st.settings.read().is_ok_and(|s| s.enabled) || !lock(&st.watched).is_empty() {
         st.sync_capture();
     }
+}
+
+/// A navigation started in a tab (`PageLoadEvent::Started`): drain it now,
+/// while the old document — and what it captured since the last drain — is
+/// still there.
+pub fn page_load_started(tab_id: &str) {
+    let Ok(st) = state() else { return };
+    if !lock(&st.installed).contains_key(tab_id) {
+        return;
+    }
+    let st = Arc::clone(st);
+    let tab = tab_id.to_owned();
+    tauri::async_runtime::spawn(async move { server::refresh_capture(&*st, &tab).await });
 }
 
 /// A tab is gone: drop its buffers, its share flag and its install record.
 pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };
+    lock(&st.watched).remove(tab_id);
     st.hub.forget(tab_id);
     lock(&st.installed).remove(tab_id);
     lock(&st.errors_throttle).remove(tab_id);
@@ -997,6 +1154,148 @@ pub fn devtools_errors_mark_seen(webview: tauri::Webview, tab_id: String) -> Res
     Ok(())
 }
 
+// ── DevTools feed commands (main window only) ────────────────────────────────
+
+/// The DevTools drawer opened (`on: true`) or closed on a tab. While open,
+/// the tab runs the full capture even if no agent can reach it. Closing it
+/// keeps the history (until the tab closes).
+///
+/// # Errors
+///
+/// When called from anything but the main window, or `on: true` for an id
+/// that is not a tab.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_watch(webview: tauri::Webview, tab_id: String, on: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    let st = Arc::clone(state()?);
+    if on {
+        let label = label_of_tab(&tab_id).ok_or_else(|| format!("{tab_id} is not a tab"))?;
+        lock(&st.watched).insert(tab_id.clone());
+        // The document already showing never reported its navigation to the
+        // feed (an errors-only tab's marks are kept, so usually it did).
+        if let Some(url) = st.app.get_webview(&label).and_then(|wv| wv.url().ok()) {
+            if let Some(mark) = st.hub.feed.ensure_nav(&tab_id, url.as_str(), server::now_ms()) {
+                st.emit(EVENT_DEVTOOLS_ACTIVITY, ActivityEvent {
+                    tab_id: tab_id.clone(),
+                    activity: astral_mcp::feed::Activity { navigations: vec![mark], ..Default::default() },
+                });
+            }
+        }
+    } else {
+        lock(&st.watched).remove(&tab_id);
+    }
+    st.sync_capture();
+    if on {
+        tauri::async_runtime::spawn(async move { server::refresh_capture(&*st, &tab_id).await });
+    }
+    Ok(())
+}
+
+/// A tab's requests after `sinceSeq`, oldest first (the newest `limit` past it).
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_network_list(webview: tauri::Webview, tab_id: String, since_seq: Option<u64>, limit: Option<usize>) -> Result<NetworkList, String> {
+    main_only(&webview)?;
+    let (requests, last_seq) = state()?.hub.feed.network(&tab_id, since_seq.unwrap_or(0), limit);
+    Ok(NetworkList { requests, last_seq })
+}
+
+/// A tab's console entries after `sinceSeq`, oldest first (the newest `limit` past it).
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_console_list(webview: tauri::Webview, tab_id: String, since_seq: Option<u64>, limit: Option<usize>) -> Result<ConsoleList, String> {
+    main_only(&webview)?;
+    let (entries, last_seq) = state()?.hub.feed.console(&tab_id, since_seq.unwrap_or(0), limit);
+    Ok(ConsoleList { entries, last_seq })
+}
+
+/// A tab's navigation marks after `sinceSeq`, oldest first.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_navigations_list(webview: tauri::Webview, tab_id: String, since_seq: Option<u64>) -> Result<Vec<astral_mcp::feed::NavMark>, String> {
+    main_only(&webview)?;
+    Ok(state()?.hub.feed.navigations(&tab_id, since_seq.unwrap_or(0)))
+}
+
+/// Empty a tab's network list, console list, or both (`all`, which also
+/// drops every navigation mark but the current one). `seq` keeps counting.
+///
+/// # Errors
+///
+/// When called from anything but the main window, or for an unknown `what`.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_activity_clear(webview: tauri::Webview, tab_id: String, what: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let what = astral_mcp::feed::ClearWhat::parse(&what).ok_or_else(|| format!("what must be 'network', 'console' or 'all', not {what:?}"))?;
+    state()?.hub.feed.clear(&tab_id, what);
+    Ok(())
+}
+
+/// A tab's feed, from Rust (used by the e2e example).
+#[must_use]
+#[allow(dead_code)] // the binary does not call it; the library's example does
+pub fn feed_of(tab_id: &str) -> Option<(Vec<astral_mcp::feed::NetRequest>, Vec<astral_mcp::feed::FeedConsoleEntry>, Vec<astral_mcp::feed::NavMark>)> {
+    let st = state().ok()?;
+    Some((st.hub.feed.network(tab_id, 0, None).0, st.hub.feed.console(tab_id, 0, None).0, st.hub.feed.navigations(tab_id, 0)))
+}
+
+/// Share a tab with agents without the caller check (used by the e2e example).
+///
+/// # Errors
+///
+/// When Developer mode is not initialised or the id is not a tab.
+#[allow(dead_code)] // the binary does not call it; the library's example does
+pub fn set_shared_for_test(tab_id: &str, shared: bool) -> Result<(), String> {
+    let st = state()?;
+    label_of_tab(tab_id).ok_or_else(|| format!("{tab_id} is not a tab"))?;
+    if shared {
+        lock(&st.shared_tabs).insert(tab_id.to_owned());
+    } else {
+        lock(&st.shared_tabs).remove(tab_id);
+    }
+    st.sync_capture();
+    Ok(())
+}
+
+/// The agent's network log of a tab, from Rust (used by the e2e example).
+#[must_use]
+#[allow(dead_code)] // the binary does not call it; the library's example does
+pub fn agent_network_of(tab_id: &str) -> Vec<astral_mcp::capture::NetworkEntry> {
+    state().map(|st| st.hub.network(tab_id, &astral_mcp::hub::NetworkQuery { limit: 1000, ..Default::default() }).0).unwrap_or_default()
+}
+
+/// `devtools_watch` without the caller check (used by the e2e example).
+///
+/// # Errors
+///
+/// When Developer mode is not initialised or the id is not a tab.
+#[allow(dead_code)] // the binary does not call it; the library's example does
+pub fn watch(tab_id: &str, on: bool) -> Result<(), String> {
+    let st = Arc::clone(state()?);
+    if on {
+        label_of_tab(tab_id).ok_or_else(|| format!("{tab_id} is not a tab"))?;
+        lock(&st.watched).insert(tab_id.to_owned());
+    } else {
+        lock(&st.watched).remove(tab_id);
+    }
+    st.sync_capture();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1053,6 +1352,19 @@ mod tests {
         assert_eq!(sum, serde_json::json!({"tabs": [{"tabId": "p", "total": 1, "unseen": 0}]}));
         let list = serde_json::to_value(ErrorList { tab_id: "p".into(), groups: vec![], next_seq: 3 }).unwrap();
         assert_eq!(list, serde_json::json!({"tabId": "p", "groups": [], "nextSeq": 3}));
+        let net = serde_json::to_value(NetworkList { requests: vec![], last_seq: 9 }).unwrap();
+        assert_eq!(net, serde_json::json!({"requests": [], "lastSeq": 9}));
+        let con = serde_json::to_value(ConsoleList { entries: vec![], last_seq: 9 }).unwrap();
+        assert_eq!(con, serde_json::json!({"entries": [], "lastSeq": 9}));
+        // devtools:activity: tabId plus only the lists that have something.
+        let feed = astral_mcp::feed::DevFeed::new();
+        let mark = feed.ensure_nav("panel-1", "http://localhost:4555/", 5).unwrap();
+        let ev = serde_json::to_value(ActivityEvent {
+            tab_id: "panel-1".into(),
+            activity: astral_mcp::feed::Activity { navigations: vec![mark], ..Default::default() },
+        })
+        .unwrap();
+        assert_eq!(ev, serde_json::json!({"tabId": "panel-1", "navigations": [{"seq": 1, "navId": 1, "url": "http://localhost:4555/", "ts": 5, "kind": "load"}]}));
     }
 
     #[test]
