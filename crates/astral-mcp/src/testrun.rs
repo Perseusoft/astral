@@ -372,6 +372,18 @@ pub struct Report {
     pub script_run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
+    /// The saved test this run replayed (`saved.rs`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_id: Option<String>,
+    /// The saved test's ticket (`owner/repo#123`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    /// The env of `.astral/config.json` it ran against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// The user stopped it (Astral's Tests panel).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
 }
 
 impl Report {
@@ -398,6 +410,10 @@ impl Report {
             video: None,
             script_run_id,
             client: None,
+            test_id: None,
+            ticket: None,
+            env: None,
+            stopped: false,
         }
     }
 
@@ -509,6 +525,15 @@ impl Report {
                 let _ = writeln!(m, "- Grabación: `{}`", dir.join(f).display());
             }
         }
+        if let Some(t) = &self.test_id {
+            let _ = writeln!(m, "- Prueba guardada: `{t}`{}", self.env.as_deref().map(|e| format!(" (entorno `{e}`)")).unwrap_or_default());
+        }
+        if let Some(t) = &self.ticket {
+            let _ = writeln!(m, "- Ticket: {}", cell(t));
+        }
+        if self.stopped {
+            m.push_str("- Detenida por el usuario\n");
+        }
         let _ = writeln!(m, "- Id: `{}` (test_run_get)", self.id);
         m
     }
@@ -525,6 +550,10 @@ impl Report {
             totals: self.totals,
             summary: self.summary.clone(),
             error: self.error.clone(),
+            test_id: self.test_id.clone(),
+            ticket: self.ticket.clone(),
+            env: self.env.clone(),
+            stopped: self.stopped,
             dir: dir.display().to_string(),
             report_html: dir.join("report.html").display().to_string(),
             report_json: dir.join("report.json").display().to_string(),
@@ -548,6 +577,14 @@ pub struct RunBrief {
     pub summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
     pub dir: String,
     pub report_html: String,
     pub report_json: String,
@@ -841,6 +878,18 @@ pub fn list_runs(root: &Path, limit: usize) -> Vec<RunBrief> {
     run_dirs(root)
         .into_iter()
         .filter_map(|id| read_report(root, &id).ok())
+        .take(limit)
+        .map(|(r, dir)| r.brief(&dir))
+        .collect()
+}
+
+/// The newest `limit` runs of a saved test.
+#[must_use]
+pub fn list_runs_of_test(root: &Path, test_id: &str, limit: usize) -> Vec<RunBrief> {
+    run_dirs(root)
+        .into_iter()
+        .filter_map(|id| read_report(root, &id).ok())
+        .filter(|(r, _)| r.test_id.as_deref() == Some(test_id))
         .take(limit)
         .map(|(r, dir)| r.brief(&dir))
         .collect()

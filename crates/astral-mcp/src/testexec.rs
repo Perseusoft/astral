@@ -23,6 +23,8 @@ use crate::capture::{clean_text, redact_url, ConsoleLevel};
 use crate::hub::{is_failed, ConsoleQuery, NetworkQuery};
 use crate::listing;
 use crate::policy::{self, Settings, ToolGroup};
+use crate::project::FieldSource;
+use crate::savedexec::{ProgressAction, ProjectCtx, SavedCtx, TestFinished};
 use crate::server::{arg_bool, arg_u64, now_ms, refresh_capture, Handler, Host, Out, TabInfo, ToolOut};
 use crate::testrun::{
     self, Action, Assertion, ConsoleLine, ErrorLine, Evidence, Frame, NetEvidence, Point, RecordMode, Report, Shot, Status, Step, Video,
@@ -93,9 +95,16 @@ pub(crate) struct TestSession {
     active: Option<ActiveRun>,
     /// Briefs of the runs finished in this call, for the script's result.
     pub(crate) finished: Vec<Value>,
+    /// The project and env of this script (credentials, `astral.env()`).
+    pub(crate) project: Option<Arc<ProjectCtx>>,
+    /// Set when this script replays a saved test (`savedexec.rs`).
+    pub(crate) saved: Option<SavedCtx>,
 }
 
 impl TestSession {
+    pub(crate) fn new(project: Option<Arc<ProjectCtx>>, saved: Option<SavedCtx>) -> Self {
+        Self { active: None, finished: Vec::new(), project, saved }
+    }
     /// The tab a test named, which tool calls in it default to.
     pub(crate) fn default_tab(&self) -> Option<&str> {
         self.active.as_ref().and_then(|a| a.tab.as_deref())
@@ -328,6 +337,8 @@ impl<H: Host> Handler<H> {
             None => RecordMode::Steps,
             Some(m) => RecordMode::parse(m).ok_or("record must be 'off', 'steps', 'actions' or 'video'")?,
         };
+        // A replay's record mode, when the user or agent picked one, wins.
+        let record = s.saved.as_ref().and_then(|sv| sv.record).unwrap_or(record);
         let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
         if let Some(t) = &tab {
             self.allowed("list_tabs", t).await.ok();
@@ -347,6 +358,12 @@ impl<H: Host> Handler<H> {
         report.continue_on_failure = args.get("continueOnFailure").and_then(Value::as_bool).unwrap_or(false);
         report.record = record;
         report.client = self.shared.client_name(self.session);
+        if let Some(sv) = &s.saved {
+            report.test_id = Some(sv.test_id.clone());
+            report.ticket.clone_from(&sv.ticket);
+            report.env.clone_from(&sv.env_name);
+            crate::savedexec::remember_report(&sv.control.run_id, &id);
+        }
         let cursors = self.cursors(tab.as_deref()).await;
         let mut active = ActiveRun {
             report,
@@ -368,6 +385,9 @@ impl<H: Host> Handler<H> {
         self.live(&active, &format!("test «{}» started: run {id} (resource {})", active.report.name, crate::server::test_run_resource_uri(&id)));
         self.record_via("run_script:test", active.tab.clone(), None, Some(&format!("run_script:{run}")));
         s.active = Some(active);
+        if let Some(sv) = &s.saved {
+            self.emit_progress(sv, 0, "", "running", None, None, Some(&id));
+        }
         Ok(json!({ "id": id, "dir": dir.display().to_string() }))
     }
 
@@ -380,6 +400,12 @@ impl<H: Host> Handler<H> {
             return Err(format!("a test run records at most {} steps", testrun::MAX_STEPS));
         }
         let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("paso {}", r.report.steps.len() + 1));
+        if let Some(sv) = s.saved.clone() {
+            // Step mode (and a pause) stops here, before the step starts.
+            let (next, report_id) = (r.report.steps.len() + 1, r.report.id.clone());
+            sv.control.step_gate(|| self.emit_progress(&sv, next, &name, "paused", None, None, Some(&report_id))).await?;
+        }
+        let Some(r) = s.active.as_mut() else { return Err("no test is running".into()) };
         let tab = r.tab.clone();
         let cursors = self.cursors(tab.as_deref()).await;
         let index = r.report.steps.len() + 1;
@@ -403,6 +429,9 @@ impl<H: Host> Handler<H> {
         if let Some(r) = s.active.as_ref() {
             let name = r.step.as_ref().map(|o| o.step.name.clone()).unwrap_or_default();
             self.live(r, &format!("step {index} «{name}» started"));
+            if let Some(sv) = &s.saved {
+                self.emit_progress(sv, index, &name, "running", None, None, Some(&r.report.id));
+            }
         }
         Ok(json!({ "index": index }))
     }
@@ -450,6 +479,10 @@ impl<H: Host> Handler<H> {
                 _ => format!("step {index} «{}» passed in {} ms", st.name, st.duration_ms),
             };
             self.live(r, &msg);
+            if let Some(sv) = &s.saved {
+                let err = failed.then(|| testrun::scrub(&st.failed_assertion.as_ref().map(|a| format!("expect.{} {}{}", a.kind, a.description, a.actual.as_deref().map(|x| format!(" — got {x}")).unwrap_or_default())).or_else(|| st.error.clone()).unwrap_or_default(), &r.secrets));
+                self.emit_progress(sv, index, &st.name, if failed { "failed" } else { "passed" }, None, err, Some(&r.report.id));
+            }
         }
         Ok(json!({ "index": index, "status": if failed { "failed" } else { "passed" }, "stop": stop }))
     }
@@ -487,7 +520,9 @@ impl<H: Host> Handler<H> {
             }
             r.report.evidence = Some(ev);
         }
-        r.report.error = error;
+        let stopped = s.saved.as_ref().is_some_and(|sv| sv.control.stopped());
+        r.report.stopped = stopped;
+        r.report.error = if stopped { Some("detenida por el usuario".into()) } else { error };
         r.report.failed_assertion = assertion.filter(|a| !a.pass);
         if let Some(rec) = r.recorder.take() {
             r.report.video = Some(self.stop_recorder(rec, &r.dir).await);
@@ -527,8 +562,42 @@ impl<H: Host> Handler<H> {
             r.dir.join("report.html").display()
         ));
         self.shared.notify_subscribed(&crate::server::test_run_resource_uri(&sealed.id));
+        if let Some(sv) = &s.saved {
+            self.shared.host.on_test_finished(TestFinished {
+                run_id: sv.control.run_id.clone(),
+                test_id: sv.test_id.clone(),
+                status: if sealed.stopped { "stopped" } else { sealed.status.as_str() },
+                report_html: r.dir.join("report.html").display().to_string(),
+                summary: sealed.summary.clone(),
+                video: sealed.video.as_ref().and_then(|v| v.mp4.as_ref().or(v.file.as_ref())).map(|f| r.dir.join(f).display().to_string()),
+                error: sealed.error.clone(),
+                report_id: Some(sealed.id.clone()),
+                ts: now_ms(),
+            });
+        }
         s.finished.push(brief.clone());
         brief
+    }
+
+    /// A replay that ended without recording a run (the script did not
+    /// parse, a tab could not be reached…): tell the app it is over.
+    pub(crate) fn finish_unstarted(&self, s: &TestSession, error: Option<String>) {
+        let Some(sv) = &s.saved else { return };
+        if !s.finished.is_empty() {
+            return;
+        }
+        let stopped = sv.control.stopped();
+        self.shared.host.on_test_finished(TestFinished {
+            run_id: sv.control.run_id.clone(),
+            test_id: sv.test_id.clone(),
+            status: if stopped { "stopped" } else { "failed" },
+            report_html: String::new(),
+            summary: String::new(),
+            video: None,
+            error: Some(error.unwrap_or_else(|| "the test recorded no run".into())),
+            report_id: None,
+            ts: now_ms(),
+        });
     }
 
     /// Screenshot, URL/title, requests, console errors and Error Inbox groups
@@ -691,8 +760,25 @@ impl<H: Host> Handler<H> {
     /// `actions`/`video`) photographed while the marker is on screen.
     #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
     pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
-        let Some(r) = s.active.as_mut() else { return self.script_call(tool, args, default_tab, run).await };
         let tool_name = if tool == "fill" { "type" } else { tool };
+        let cred = tool_name == "type" && args.get("credential").is_some();
+        if let Some(sv) = s.saved.clone() {
+            if ACTING.contains(&tool_name) {
+                let (index, name, rid) = s.active.as_ref().map_or((0, String::new(), None), |r| {
+                    r.step.as_ref().map_or((r.report.steps.len(), String::new(), Some(r.report.id.clone())), |o| (o.step.index, o.step.name.clone(), Some(r.report.id.clone())))
+                });
+                sv.control.action_gate(|| self.emit_progress(&sv, index, &name, "paused", None, None, rid.as_deref())).await?;
+            }
+        }
+        let Some(r) = s.active.as_mut() else {
+            if cred {
+                return self.credential_type(s.project.clone(), args, default_tab, run).await.result;
+            }
+            return self.script_call(tool, args, default_tab, run).await;
+        };
+        // What a credential fill shows: the username or a plain field as is,
+        // a secret as a mask (decided from the config, before typing).
+        let cred_shown = cred.then(|| credential_shown(s.project.as_deref(), &args));
         let call_tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| r.tab.clone()).or_else(|| default_tab.map(str::to_owned));
         let default = r.tab.clone().or_else(|| default_tab.map(str::to_owned));
         if !ACTING.contains(&tool_name) {
@@ -708,7 +794,12 @@ impl<H: Host> Handler<H> {
                     let mut m = crate::tools::target(args.as_object().unwrap_or(&Map::new()), false).unwrap_or_default();
                     m.insert("caption".into(), json!(caption));
                     if tool_name == "type" {
-                        m.insert("typed".into(), args.get("text").cloned().unwrap_or(Value::Null));
+                        let typed = match &cred_shown {
+                            Some((true, _)) => json!(MASK),
+                            Some((false, shown)) => json!(shown),
+                            None => args.get("text").cloned().unwrap_or(Value::Null),
+                        };
+                        m.insert("typed".into(), typed);
                     }
                     if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(3), self.page(tab, "markAction", Value::Object(m), Duration::from_secs(3))).await {
                         sensitive = v.get("sensitive").and_then(Value::as_bool) == Some(true);
@@ -726,11 +817,25 @@ impl<H: Host> Handler<H> {
         }
         let t0 = Instant::now();
         let ts = now_ms();
-        let result = self.script_call(tool, args.clone(), default.as_deref(), run).await;
+        let (result, cred_value) = if cred {
+            let c = self.credential_type(s.project.clone(), args.clone(), default.as_deref(), run).await;
+            (c.result, c.secret_value)
+        } else {
+            (self.script_call(tool, args.clone(), default.as_deref(), run).await, None)
+        };
         let Some(r) = s.active.as_mut() else { return result };
         let mut detail = None;
         let mut secret = false;
-        if tool_name == "type" {
+        if let Some((is_secret, shown)) = &cred_shown {
+            secret = *is_secret || cred_value.is_some();
+            if let Some(v) = cred_value {
+                // Whatever reached the page is masked wherever it turns up.
+                if !v.is_empty() && !r.secrets.contains(&v) {
+                    r.secrets.push(v);
+                }
+            }
+            detail = Some(if secret { MASK.to_owned() } else { clean_text(shown, 200, false) });
+        } else if tool_name == "type" {
             let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
             secret = typed_secret(&args, &result, sensitive);
             if secret {
@@ -796,6 +901,14 @@ impl<H: Host> Handler<H> {
         }
         write_report_now(&r.dir, live, &r.secrets).await;
         self.live(r, &msg);
+        if let Some(sv) = &s.saved {
+            if let Some(r) = s.active.as_ref() {
+                let (index, name) = r.step.as_ref().map_or((0, String::new()), |o| (o.step.index, o.step.name.clone()));
+                let label = testrun::scrub(caption_for(tool_name, &args).replace("{text}", &typed).trim(), &r.secrets);
+                let ok = r.step.as_ref().and_then(|o| o.step.actions.last()).is_none_or(|a| a.ok);
+                self.emit_progress(sv, index, &name, "running", Some(ProgressAction { kind: tool_name.to_owned(), label, ok }), None, Some(&r.report.id));
+            }
+        }
         result
     }
 
@@ -1106,6 +1219,145 @@ impl<H: Host> Handler<H> {
     }
 }
 
+
+/// What typing a credential field shows: `(secret, shown)` — the username
+/// or a plain field as is, anything else (or anything unknown) as a mask.
+fn credential_shown(p: Option<&ProjectCtx>, args: &Value) -> (bool, String) {
+    let name = args.get("credential").and_then(Value::as_str).unwrap_or_default();
+    let field = args.get("field").and_then(Value::as_str).unwrap_or("password");
+    match p.and_then(|p| p.config.credentials.get(name)).map(|c| c.field(field)) {
+        Some(Ok(FieldSource::Plain(v))) => (false, v.to_owned()),
+        _ => (true, MASK.to_owned()),
+    }
+}
+
+/// Replace every occurrence of `secret` in the strings of `v`.
+fn mask_value(v: &mut Value, secret: &str) {
+    match v {
+        Value::String(s) if s.contains(secret) => *s = s.replace(secret, MASK),
+        Value::Array(a) => a.iter_mut().for_each(|x| mask_value(x, secret)),
+        Value::Object(m) => m.values_mut().for_each(|x| mask_value(x, secret)),
+        _ => {}
+    }
+}
+
+/// The outcome of typing a credential.
+pub(crate) struct CredOut {
+    pub(crate) result: Result<Value, String>,
+    /// The secret that was typed (to mask it in the report), if the field is one.
+    pub(crate) secret_value: Option<String>,
+}
+
+impl<H: Host> Handler<H> {
+    /// `astral.fill/type({credential, field})`: resolve the value here, type
+    /// it natively, and give back only that it was typed. Refused unless the
+    /// tab is on the env's origin (checked again right before typing) and,
+    /// for a secret, the field is a sensitive one. The value is masked in
+    /// the result and the error, and never reaches the script, the audit log
+    /// or a progress message.
+    pub(crate) async fn credential_type(&self, project: Option<Arc<ProjectCtx>>, args: Value, default_tab: Option<&str>, run: &str) -> CredOut {
+        let Value::Object(mut a) = args else { return CredOut { result: Err("arguments must be an object".into()), secret_value: None } };
+        if !a.contains_key("tabId") {
+            if let Some(t) = default_tab {
+                a.insert("tabId".into(), json!(t));
+            }
+        }
+        let tab = a.get("tabId").and_then(Value::as_str).map(str::to_owned);
+        let mut typed: Option<(String, bool)> = None;
+        let result = self.credential_type_inner(project, &mut a, tab.as_deref(), &mut typed).await;
+        drop(a);
+        let result = match (&typed, result) {
+            (Some((v, _)), Err(e)) if !v.is_empty() => Err(e.replace(v.as_str(), MASK)),
+            (Some((v, _)), Ok(mut val)) if !v.is_empty() => {
+                mask_value(&mut val, v);
+                Ok(val)
+            }
+            (_, r) => r,
+        };
+        self.record_via("run_script:type", tab, result.as_ref().err().map(String::as_str), Some(&format!("run_script:{run}")));
+        CredOut { result, secret_value: typed.filter(|(_, secret)| *secret).map(|(v, _)| v) }
+    }
+
+    async fn credential_type_inner(&self, project: Option<Arc<ProjectCtx>>, a: &mut Map<String, Value>, tab: Option<&str>, typed: &mut Option<(String, bool)>) -> Result<Value, String> {
+        let name = a.remove("credential").and_then(|v| v.as_str().map(str::to_owned)).ok_or("credential must be a credential name (a string)")?;
+        let field = match a.remove("field") {
+            None => "password".to_owned(),
+            Some(Value::String(f)) => f,
+            Some(_) => return Err("field must be a string: username, password, otp or a field of the credential".into()),
+        };
+        if a.contains_key("text") {
+            return Err("pass either text or credential, not both".into());
+        }
+        let host = &*self.shared.host;
+        let settings = host.settings();
+        if !settings.enabled || !settings.groups.script {
+            return Err("run_script was turned off by the user (Astral → Settings → Developer)".into());
+        }
+        let p = project.ok_or("no project: credentials are declared in <project>/.astral/config.json. Replay a saved test (test_run) or pass project (and env) to run_script; astral_project_info() shows what is configured")?;
+        let cred = p.config.credentials.get(&name).ok_or_else(|| {
+            format!(
+                "no credential {name:?} in .astral/config.json (declared: {})",
+                if p.config.credentials.is_empty() { "none".to_owned() } else { p.config.credentials.keys().cloned().collect::<Vec<_>>().join(", ") }
+            )
+        })?;
+        let env = p.env.as_ref().ok_or("no env: add envs to .astral/config.json, or pass env to run_script / test_run")?;
+        let src = cred.field(&field)?;
+        let tab = tab.ok_or("no tab: pass tabId to run_script or to the call")?;
+        let tabs = host.list_tabs().await;
+        let info = tabs.iter().find(|t| t.id == tab);
+        let facts = info.map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        policy::authorize(&settings, "type", Some(tab), facts).map_err(|e| e.to_string())?;
+        // Where the tab is, as WebKit says — never what the page claims.
+        let want = env.origin();
+        let origin_of = |u: &str| url::Url::parse(u).ok().map(|u| crate::project::origin_of(&u));
+        let now = match host.page_state(tab).await {
+            Ok(ps) => origin_of(&ps.url),
+            Err(_) => info.and_then(|t| origin_of(&t.url)),
+        };
+        if now.as_deref() != Some(want.as_str()) {
+            return Err(format!(
+                "refused: credential «{name}» is only typed on {want} (env {}), and tab {tab} is on {}",
+                env.name,
+                now.as_deref().unwrap_or("an unknown page")
+            ));
+        }
+        let secret = src.is_secret();
+        if secret && p.config.envs.get(&env.name).is_none_or(|e| e.base_url != env.base_url) {
+            return Err(format!("refused: secrets are only typed on the envs of .astral/config.json, and {want} is not one of them"));
+        }
+        let keychain = |k: &str| host.secret_get(k);
+        let root = p.root.as_deref();
+        let value = match src {
+            FieldSource::Plain(v) => v.to_owned(),
+            FieldSource::Secret(r) => crate::project::resolve_secret(root.ok_or("this test has no project folder for its secrets")?, r, &want, &keychain)?,
+            FieldSource::Otp(r) => {
+                let seed = crate::project::resolve_secret(root.ok_or("this test has no project folder for its secrets")?, r, &want, &keychain)?;
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                crate::project::totp(&seed, secs)?
+            }
+        };
+        *typed = Some((value.clone(), secret));
+        a.insert("text".into(), json!(value));
+        let mut s2 = settings;
+        if secret {
+            // The user configured this secret for this origin: the password
+            // switch (which stops agents typing their own text into password
+            // fields) does not apply. The field must be a sensitive one.
+            s2.groups.password_fields = true;
+        }
+        let opts = crate::tools::TypeOpts { require_sensitive: secret, origin: Some(&want), hide_count: secret };
+        let out = self.type_text_with(tab, a, &s2, opts).await?;
+        let mut v = out.into_script_value();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("credential".into(), json!(name));
+            o.insert("field".into(), json!(field));
+            if secret {
+                o.insert("masked".into(), json!(true));
+            }
+        }
+        Ok(v)
+    }
+}
 
 fn push_assertion(r: &mut ActiveRun, a: Assertion) {
     let list = match r.step.as_mut() {

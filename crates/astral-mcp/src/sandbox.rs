@@ -131,6 +131,12 @@ pub trait ScriptHost {
         let _ = (op, args, deadline);
         Err("test runs are not available here".into())
     }
+    /// What `astral.env()`, `astral.url()` and `astral.credential()` read:
+    /// `{env: {name, baseUrl} | null, credentials: {"<name>": {name, username?}}}`.
+    /// Never a secret value. Hosts without a project keep the default.
+    fn context(&self) -> Value {
+        Value::Null
+    }
 }
 
 /// The global API, installed before the script runs. `__astral_*` are the
@@ -138,8 +144,9 @@ pub trait ScriptHost {
 /// global object, so a script sees only `astral` and `console`.
 const PRELUDE: &str = r#"(function (g, fns) {
   'use strict';
-  const call = g.__astral_call, help = g.__astral_help, sleep = g.__astral_sleep, log = g.__astral_log, testop = g.__astral_test;
-  delete g.__astral_call; delete g.__astral_help; delete g.__astral_sleep; delete g.__astral_log; delete g.__astral_test;
+  const call = g.__astral_call, help = g.__astral_help, sleep = g.__astral_sleep, log = g.__astral_log, testop = g.__astral_test, ctxRaw = g.__astral_ctx;
+  delete g.__astral_call; delete g.__astral_help; delete g.__astral_sleep; delete g.__astral_log; delete g.__astral_test; delete g.__astral_ctx;
+  const CTX = (function () { try { return (ctxRaw ? JSON.parse(ctxRaw) : null) || {}; } catch (_) { return {}; } })();
   function invoke(tool, args) {
     if (typeof args === 'string') args = { tabId: args };
     if (args === undefined || args === null) args = {};
@@ -155,6 +162,28 @@ const PRELUDE: &str = r#"(function (g, fns) {
   astral.call = async function (tool, args) { return invoke(String(tool), args); };
   astral.help = function (topic) { return help(topic === undefined || topic === null ? '' : String(topic)); };
   astral.sleep = async function (ms) { sleep(Number(ms) || 0); };
+
+  // ── Project context (saved tests, #32): never a secret value ──
+  function noEnv() { return new Error("no env: this run has no project env. Run a saved test (test_run), or pass env (and project) to run_script. astral.help('tests')"); }
+  astral.env = function () {
+    if (!CTX.env) throw noEnv();
+    return Object.freeze({ name: String(CTX.env.name), baseUrl: String(CTX.env.baseUrl) });
+  };
+  astral.url = function (path) {
+    if (!CTX.env) throw noEnv();
+    const p = path === undefined || path === null ? '' : String(path);
+    if (/^https?:\/\//i.test(p)) return p;
+    return String(CTX.env.baseUrl).replace(/\/+$/, '') + '/' + p.replace(/^\/+/, '');
+  };
+  astral.credential = function (name) {
+    const all = CTX.credentials || {};
+    const n = String(name);
+    if (!Object.prototype.hasOwnProperty.call(all, n)) {
+      const known = Object.keys(all);
+      throw new Error('no credential ' + JSON.stringify(n) + (known.length ? ' (declared: ' + known.join(', ') + ')' : ' (this project declares none in .astral/config.json)'));
+    }
+    return Object.freeze(Object.assign({}, all[n]));
+  };
 
   // ── Test runs (testexec.rs does the recording) ──
   function T(op, args) {
@@ -393,6 +422,10 @@ pub fn run_blocking<H: ScriptHost + 'static>(code: &str, fns: &[(String, String)
                     }
                 })?,
             )?;
+            let ctx_json = host.borrow().context();
+            if !ctx_json.is_null() {
+                globals.set("__astral_ctx", ctx_json.to_string())?;
+            }
             let h = Rc::clone(&host);
             globals.set(
                 "__astral_help",
@@ -482,6 +515,35 @@ pub fn run_blocking<H: ScriptHost + 'static>(code: &str, fns: &[(String, String)
     drop(ctx);
     drop(rt);
     finish(result, &shared)
+}
+
+/// Does `code` (the body of an async function, as `run_script` takes it)
+/// parse? Nothing is run: the source is compiled into a function that is
+/// never called, in a fresh runtime with a small memory limit and a short
+/// time limit.
+///
+/// # Errors
+///
+/// The `SyntaxError` (with its line), or an engine failure.
+pub fn check_syntax(code: &str) -> Result<(), String> {
+    let rt = Runtime::new().map_err(|e| format!("the script engine could not start: {e}"))?;
+    rt.set_memory_limit(32 * 1024 * 1024);
+    rt.set_max_stack_size(1024 * 1024);
+    let until = Instant::now() + Duration::from_secs(2);
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= until)));
+    let ctx = Context::full(&rt).map_err(|e| format!("the script engine could not start: {e}"))?;
+    ctx.with(|ctx| {
+        // The same wrapping as a run, so line numbers match.
+        match ctx.eval::<Function, _>(format!("(async () => {{{code}\n}})")).catch(&ctx) {
+            Ok(_) => Ok(()),
+            Err(CaughtError::Exception(ex)) => {
+                let name: String = ex.get::<_, String>("name").unwrap_or_else(|_| "Error".into());
+                let line: Option<i32> = ex.get::<_, i32>("lineNumber").ok();
+                Err(format!("{name}: {}{}", ex.message().unwrap_or_default(), line.map(|l| format!(" (line {l})")).unwrap_or_default()))
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    })
 }
 
 fn memory_message(limits: &Limits) -> String {
@@ -667,6 +729,44 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let o = run_blocking("for (;;) {}", &fns(), &Limits::default(), &cancel, Echo { seen: Rc::default() });
         assert_eq!(o.value.unwrap_err().0, Failure::Cancelled);
+    }
+
+    struct WithCtx;
+    impl ScriptHost for WithCtx {
+        fn call(&mut self, tool: &str, args: Value, _deadline: Instant) -> Result<Value, String> {
+            Ok(json!({ "tool": tool, "args": args }))
+        }
+        fn help(&self, _topic: Option<&str>) -> String {
+            String::new()
+        }
+        fn context(&self) -> Value {
+            json!({ "env": { "name": "local", "baseUrl": "http://127.0.0.1:4555/" }, "credentials": { "devlab.demo": { "name": "devlab.demo", "username": "demo@devlab.test" } } })
+        }
+    }
+
+    #[test]
+    fn the_project_context_is_readable_and_holds_no_secret() {
+        let fill = vec![("fill".to_owned(), "type".to_owned())];
+        let run = |code: &str| run_blocking(code, &fill, &Limits::default(), &Arc::new(AtomicBool::new(false)), WithCtx).value;
+        let v = run("return [astral.env(), astral.url('/login'), astral.url('a/b'), astral.url(), astral.credential('devlab.demo'), typeof __astral_ctx, Object.keys(astral.credential('devlab.demo'))];").unwrap();
+        assert_eq!(v, json!([{ "name": "local", "baseUrl": "http://127.0.0.1:4555/" }, "http://127.0.0.1:4555/login", "http://127.0.0.1:4555/a/b", "http://127.0.0.1:4555/", { "name": "devlab.demo", "username": "demo@devlab.test" }, "undefined", ["name", "username"]]));
+        let e = run("try { astral.credential('admin'); } catch (e) { return e.message; }").unwrap();
+        assert!(e.as_str().unwrap().contains("declared: devlab.demo"), "{e}");
+        // The credential travels to Rust by name; the script never has a value.
+        let v = run("return await astral.fill({ref: 'e2', credential: 'devlab.demo', field: 'password'});").unwrap();
+        assert_eq!(v["tool"], "type");
+        assert_eq!(v["args"]["credential"], "devlab.demo");
+        // Without a context: a clear error.
+        let e = run_blocking("try { astral.env(); } catch (e) { return e.message; }", &fns(), &Limits::default(), &Arc::new(AtomicBool::new(false)), Echo { seen: Rc::default() }).value.unwrap();
+        assert!(e.as_str().unwrap().contains("no env"), "{e}");
+    }
+
+    #[test]
+    fn syntax_is_checked_without_running_anything() {
+        assert!(check_syntax("await astral.click({}); for (;;) {}").is_ok(), "an endless loop parses and is never run");
+        let e = check_syntax("await astral.test('x', async () => {\n  await astral.click({);\n});").unwrap_err();
+        assert!(e.contains("SyntaxError"), "{e}");
+        assert!(check_syntax("return 1").is_ok());
     }
 
     #[test]

@@ -158,6 +158,12 @@
 //! `failed: "canceled: the page navigated away"`. `devtools:activity` is sent
 //! for watched tabs only, at most once per drain (≈ 4/s).
 //!
+//! ## Saved tests (#32), main window only
+//!
+//! The Tests panel (▶ Play, pause, step, stop), the project list and
+//! project credentials: commands, events and their TypeScript contract are
+//! in `saved_tests.rs`. Docs: `docs/Astral_Tests.md`.
+//!
 //! One-click client setup (`devmcp_client_targets`, `devmcp_client_install`,
 //! `devmcp_client_uninstall`) is documented in `clients.rs`.
 //!
@@ -174,6 +180,7 @@
 #![allow(clippy::doc_markdown)]
 
 pub mod clients;
+pub mod saved_tests;
 pub mod video;
 pub mod webkit;
 
@@ -827,6 +834,30 @@ impl Host for DevMcp {
         test_runs_dir()
     }
 
+    fn tests_dir(&self) -> Option<PathBuf> {
+        saved_tests::tests_dir()
+    }
+
+    fn user_projects(&self) -> Vec<PathBuf> {
+        saved_tests::user_projects()
+    }
+
+    fn secret_get(&self, key: &str) -> Result<Option<String>, String> {
+        saved_tests::host_secret_get(key)
+    }
+
+    fn on_test_progress(&self, event: astral_mcp::savedexec::TestProgress) {
+        self.emit(saved_tests::EVENT_PROGRESS, event);
+    }
+
+    fn on_test_finished(&self, event: astral_mcp::savedexec::TestFinished) {
+        self.emit(saved_tests::EVENT_FINISHED, event);
+    }
+
+    fn on_test_open(&self, event: astral_mcp::savedexec::TestOpen) {
+        self.emit(saved_tests::EVENT_OPEN, event);
+    }
+
     async fn encode_video(&self, frames: Vec<(PathBuf, u64)>, out: PathBuf) -> Result<(), String> {
         tokio::task::spawn_blocking(move || video::encode_mp4(&frames, &out)).await.map_err(|e| e.to_string())?
     }
@@ -934,6 +965,7 @@ pub fn init(app: &AppHandle) {
     if STATE.set(Arc::clone(&st)).is_err() {
         return;
     }
+    saved_tests::prune_on_startup();
     if settings.enabled {
         let s = Arc::clone(&st);
         tauri::async_runtime::spawn(async move { s.apply_server().await });

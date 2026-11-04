@@ -274,6 +274,22 @@ fn main() {
             // Test runs (#31): list them and open a report. Main window only.
             devmcp::devtools_test_runs_list,
             devmcp::devtools_test_run_open,
+            // Saved tests (#32): the Tests panel, projects and credentials
+            // (`devmcp/saved_tests.rs`). Main window only.
+            devmcp::saved_tests::tests_list,
+            devmcp::saved_tests::tests_get,
+            devmcp::saved_tests::tests_run,
+            devmcp::saved_tests::tests_pause,
+            devmcp::saved_tests::tests_resume,
+            devmcp::saved_tests::tests_step,
+            devmcp::saved_tests::tests_stop,
+            devmcp::saved_tests::tests_open_report,
+            devmcp::saved_tests::astral_projects_list,
+            devmcp::saved_tests::astral_projects_add,
+            devmcp::saved_tests::astral_projects_remove,
+            devmcp::saved_tests::astral_config_get,
+            devmcp::saved_tests::astral_secret_set,
+            devmcp::saved_tests::astral_secret_clear,
             // Resource usage per web view and process (`commands/resources.rs`).
             // Main window only, like Developer mode.
             commands::resources::resources_snapshot,

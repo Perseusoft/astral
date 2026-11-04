@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-open-report"
+description = "Enables the tests_open_report command without any pre-configured scope."
+commands.allow = ["tests_open_report"]
+
+[[permission]]
+identifier = "deny-tests-open-report"
+description = "Denies the tests_open_report command without any pre-configured scope."
+commands.deny = ["tests_open_report"]

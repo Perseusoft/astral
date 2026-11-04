@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-resume"
+description = "Enables the tests_resume command without any pre-configured scope."
+commands.allow = ["tests_resume"]
+
+[[permission]]
+identifier = "deny-tests-resume"
+description = "Denies the tests_resume command without any pre-configured scope."
+commands.deny = ["tests_resume"]

@@ -1,0 +1,480 @@
+//! Saved tests (#32) through the real bridge, socket and rmcp server against
+//! a scripted page: projects from MCP roots and from the user's list,
+//! `.astral/config.json`, credentials typed natively and never seen (not in
+//! tool results, reports, the audit log, progress or app events), the origin
+//! and sensitive-field rules, `test_*` tools, the prompt, and ▶ Play with
+//! pause / step / stop.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use astral_mcp::audit::AuditLog;
+use astral_mcp::bridge;
+use astral_mcp::hub::DevHub;
+use astral_mcp::policy::{Groups, Settings, TabKind};
+use astral_mcp::project::{keychain_key, KeychainEntry};
+use astral_mcp::savedexec::{PlayRequest, TestFinished, TestOpen, TestProgress};
+use astral_mcp::server::{Activity, ClientEvent, Host, McpServer, NavAction, PageState, TabInfo, TabProfile};
+use astral_mcp::transport::DevPaths;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
+use url::Url;
+
+const PASSWORD: &str = "Demo1234!-local";
+const KC_SECRET: &str = "kc-Secret-987";
+const ORIGIN: &str = "http://127.0.0.1:4555";
+
+#[derive(Default)]
+struct Page {
+    url: String,
+    logged_in: bool,
+    /// Every text that reached the page through `type` (what the user's page got).
+    typed: Vec<String>,
+    /// Every `markAction` argument.
+    marks: Vec<Value>,
+}
+
+#[derive(Default)]
+struct Events {
+    progress: Vec<TestProgress>,
+    finished: Vec<TestFinished>,
+    open: Vec<TestOpen>,
+}
+
+struct Fake {
+    hub: DevHub,
+    settings: Mutex<Settings>,
+    page: Mutex<Page>,
+    runs: PathBuf,
+    tmp: PathBuf,
+    projects: Mutex<Vec<PathBuf>>,
+    keychain: Mutex<Vec<(String, String)>>,
+    events: Mutex<Events>,
+}
+
+fn ref_of(args: &Value) -> String {
+    if let Some(r) = args["ref"].as_str() {
+        return r.to_owned();
+    }
+    match args["locator"]["name"].as_str().or_else(|| args["name"].as_str()).unwrap_or_default() {
+        "Correo electrónico" => "e1",
+        "Contraseña" => "e2",
+        "Iniciar sesión" => "e3",
+        "Cerrar sesión" => "e5",
+        _ => "e9",
+    }
+    .to_owned()
+}
+
+impl Host for Fake {
+    fn settings(&self) -> Settings {
+        *self.settings.lock().unwrap()
+    }
+    fn hub(&self) -> &DevHub {
+        &self.hub
+    }
+    async fn list_tabs(&self) -> Vec<TabInfo> {
+        let url = self.page.lock().unwrap().url.clone();
+        vec![TabInfo { id: "p1".into(), title: "DevLab".into(), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
+    }
+    async fn call_isolated(&self, _tab: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
+        let args: Value = serde_json::from_str(&args_json).unwrap();
+        let mut p = self.page.lock().unwrap();
+        let ok = |v: Value| Ok(json!({"ok": true, "value": v}).to_string());
+        let r = ref_of(&args);
+        let url = p.url.clone();
+        match op {
+            "info" => ok(json!({"doc": "d1", "url": url, "readyState": "complete", "lastResourceMsAgo": 10_000})),
+            "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": url, "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
+            "click" => {
+                if r == "e3" {
+                    p.logged_in = true;
+                }
+                ok(json!({"clicked": true}))
+            }
+            "focusField" => ok(json!({"ref": r, "doc": "d1", "url": url, "multiline": false, "sensitive": r == "e2",
+                "fingerprint": {"role": "textbox", "name": if r == "e2" { "Contraseña" } else { "Correo electrónico" }}})),
+            "type" => {
+                p.typed.push(args["text"].as_str().unwrap_or_default().to_owned());
+                ok(json!({"typed": true}))
+            }
+            "verifyElement" => {
+                let pass = args["name"] == "Cerrar sesión" && p.logged_in;
+                ok(json!({"pass": pass, "evidence": if pass { "visible" } else { "no element matches" }}))
+            }
+            "find" => ok(json!({"count": 0, "matches": []})),
+            "markAction" => {
+                p.marks.push(args.clone());
+                ok(json!({"found": true, "sensitive": r == "e2", "x": 100, "y": 50, "vw": 800, "vh": 600}))
+            }
+            "clearMarks" => ok(json!({"cleared": true})),
+            "drainResources" => ok(json!({"resources": [], "lastResourceMsAgo": 10_000})),
+            _ => Ok(json!({"ok": false, "error": format!("op {op} not scripted")}).to_string()),
+        }
+    }
+    async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    async fn navigate(&self, _tab_id: &str, _action: NavAction) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_tab(&self, url: Url) -> Result<String, String> {
+        self.page.lock().unwrap().url = url.to_string();
+        Ok("p1".into())
+    }
+    async fn screenshot(&self, _tab_id: &str, _full: bool) -> Result<Vec<u8>, String> {
+        Err("no screenshots here".into())
+    }
+    async fn page_state(&self, _tab_id: &str) -> Result<PageState, String> {
+        Ok(PageState { url: self.page.lock().unwrap().url.clone(), loading: false })
+    }
+    fn on_client(&self, _event: ClientEvent) {}
+    fn on_activity(&self, _event: Activity) {}
+    fn test_runs_dir(&self) -> Option<PathBuf> {
+        Some(self.runs.clone())
+    }
+    fn tests_dir(&self) -> Option<PathBuf> {
+        Some(self.tmp.clone())
+    }
+    fn user_projects(&self) -> Vec<PathBuf> {
+        self.projects.lock().unwrap().clone()
+    }
+    fn secret_get(&self, key: &str) -> Result<Option<String>, String> {
+        Ok(self.keychain.lock().unwrap().iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
+    }
+    fn on_test_progress(&self, event: TestProgress) {
+        self.events.lock().unwrap().progress.push(event);
+    }
+    fn on_test_finished(&self, event: TestFinished) {
+        self.events.lock().unwrap().finished.push(event);
+    }
+    fn on_test_open(&self, event: TestOpen) {
+        self.events.lock().unwrap().open.push(event);
+    }
+}
+
+struct Client {
+    to_bridge: DuplexStream,
+    from_bridge: Lines<BufReader<DuplexStream>>,
+    next_id: u64,
+    /// What this client answers to `roots/list`.
+    roots: Vec<String>,
+    /// Every line received, for the leak check.
+    seen: String,
+}
+
+impl Client {
+    async fn send(&mut self, v: &Value) {
+        let mut s = v.to_string();
+        s.push('\n');
+        self.to_bridge.write_all(s.as_bytes()).await.unwrap();
+    }
+    async fn request(&mut self, method: &str, params: Value) -> (Value, Vec<Value>) {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).await;
+        let mut notes = Vec::new();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(30), self.from_bridge.next_line()).await.expect("timed out").unwrap().expect("closed");
+            self.seen.push_str(&line);
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["method"] == "roots/list" {
+                let roots: Vec<Value> = self.roots.iter().map(|u| json!({"uri": u, "name": "repo"})).collect();
+                self.send(&json!({"jsonrpc": "2.0", "id": v["id"], "result": {"roots": roots}})).await;
+                continue;
+            }
+            if v.get("id") == Some(&json!(id)) && v.get("method").is_none() {
+                return (v, notes);
+            }
+            notes.push(v);
+        }
+    }
+    async fn call(&mut self, tool: &str, args: Value) -> Value {
+        self.request("tools/call", json!({"name": tool, "arguments": args})).await.0["result"].clone()
+    }
+}
+
+fn text(result: &Value) -> String {
+    result["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+fn body(result: &Value) -> Value {
+    let t = text(result);
+    let start = t.find(">>>\n").map_or(0, |i| i + 4);
+    let end = t.rfind("\n<<<END").unwrap_or(t.len());
+    serde_json::from_str(&t[start..end]).unwrap_or_else(|e| panic!("{e}: {t}"))
+}
+
+fn all_text(dir: &Path) -> String {
+    let mut out = String::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.push_str(&all_text(&p));
+        } else {
+            out.push_str(&String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_default()));
+        }
+    }
+    out
+}
+
+const CONFIG: &str = r#"{
+  "project": "devlab",
+  "envs": { "local": { "baseUrl": "http://127.0.0.1:4555" }, "staging": { "baseUrl": "https://staging.devlab.test" } },
+  "defaultEnv": "local",
+  "credentials": {
+    "devlab.demo": { "username": "demo@devlab.test", "password": { "local": "devlab.demo.password" } },
+    "devlab.admin": { "username": "admin@devlab.test", "password": { "keychain": "devlab.admin.password" } },
+    "devlab.ci": { "password": { "env": "ASTRAL_TEST_DEVLAB_CI_UNSET" } }
+  }
+}"#;
+
+/// A project folder: a git repo with `.astral/config.json`, a gitignored
+/// `secrets.local.json`, and the keychain entry the UI would have saved.
+fn project(dir: &Path) -> PathBuf {
+    let root = dir.join("repo");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join(".astral")).unwrap();
+    std::fs::write(root.join(".gitignore"), ".astral/secrets.local.json\n").unwrap();
+    std::fs::write(root.join(".astral/config.json"), CONFIG).unwrap();
+    std::fs::write(root.join(".astral/secrets.local.json"), format!("{{\"devlab.demo.password\": \"{PASSWORD}\"}}")).unwrap();
+    root
+}
+
+fn settings() -> Settings {
+    Settings { enabled: true, groups: Groups { script: true, ..Groups::default() }, ..Settings::default() }
+}
+
+struct Rig {
+    host: Arc<Fake>,
+    server: McpServer<Fake>,
+    client: Client,
+    root: PathBuf,
+    dir: tempfile::TempDir,
+}
+
+async fn connect(user_project: bool, client_roots: bool) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake {
+        hub: DevHub::new(),
+        settings: Mutex::new(settings()),
+        page: Mutex::new(Page { url: format!("{ORIGIN}/login"), ..Page::default() }),
+        runs: dir.path().join("test-runs"),
+        tmp: dir.path().join("tests"),
+        projects: Mutex::new(if user_project { vec![root.clone()] } else { vec![] }),
+        keychain: Mutex::new(vec![(
+            keychain_key(&root, "devlab.admin.password"),
+            serde_json::to_string(&KeychainEntry { v: KC_SECRET.into(), origins: vec![ORIGIN.into()] }).unwrap(),
+        )]),
+        events: Mutex::default(),
+    });
+    let audit = AuditLog::new(dir.path().join("audit.log"));
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
+    let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
+    let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
+    tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
+    let roots = if client_roots { vec![Url::from_file_path(&root).unwrap().to_string(), "file:///definitely/not/here".into()] } else { vec![] };
+    let mut c = Client { to_bridge, from_bridge: BufReader::new(from_bridge).lines(), next_id: 0, roots, seen: String::new() };
+    let caps = if client_roots { json!({"roots": {"listChanged": true}}) } else { json!({}) };
+    c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": caps, "clientInfo": {"name": "t", "version": "1"}})).await;
+    c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    Rig { host, server, client: c, root, dir }
+}
+
+const SCRIPT: &str = r"return await astral.test('Login demo', async () => {
+  await astral.step('Entrar', async () => {
+    console.log('base', astral.url('/login'), astral.env().name, astral.credential('devlab.demo').username);
+    await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
+    const r = await astral.fill({locator: {role: 'textbox', name: 'Contraseña'}, credential: 'devlab.demo', field: 'password'});
+    if (JSON.stringify(r).includes('Demo')) throw new Error('the script saw the secret');
+    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.expect.visible({role: 'button', name: 'Cerrar sesión'});
+  });
+}, {record: 'actions'});";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_test_types_its_credential_natively_and_the_secret_is_nowhere() {
+    let Rig { host, server: _server, client: mut c, root, dir } = connect(true, false).await;
+
+    // The project, as the agent sees it: names, never values.
+    let info = c.call("astral_project_info", json!({})).await;
+    let t = text(&info);
+    assert!(t.contains("credential devlab.demo: username, password") && t.contains("env local (default): http://127.0.0.1:4555/"), "{t}");
+    assert!(t.contains("password (not set)"), "the env secret is reported missing: {t}");
+
+    // Saving validates the script and its credentials.
+    let bad = c.call("test_save", json!({"name": "x", "script": "await astral.click({);"})).await;
+    assert_eq!(bad["isError"], true);
+    assert!(text(&bad).contains("does not parse"), "{bad}");
+    let bad = c.call("test_save", json!({"name": "x", "script": "await astral.fill({ref: 'e2', credential: 'nobody'});"})).await;
+    assert!(text(&bad).contains("does not declare") && text(&bad).contains("devlab.demo"), "{bad}");
+    let saved = c.call("test_save", json!({"name": "Login demo", "script": SCRIPT, "ticket": "Perseusoft/astral#31", "record": "actions"})).await;
+    assert_ne!(saved["isError"], true, "{saved}");
+    let s: Value = serde_json::from_str(&text(&saved)).unwrap();
+    assert_eq!(s["id"], "login-demo");
+    let file = root.join(".astral/tests/login-demo.astral.js");
+    assert!(file.exists());
+    let again = c.call("test_save", json!({"name": "Login demo", "script": SCRIPT})).await;
+    assert_eq!(serde_json::from_str::<Value>(&text(&again)).unwrap()["id"], "login-demo-2", "no silent overwrite");
+    let tmp = c.call("test_save", json!({"name": "Scratch", "script": "return 1", "temporary": true, "ttlDays": 2})).await;
+    let tmp: Value = serde_json::from_str(&text(&tmp)).unwrap();
+    assert!(tmp["expiresAt"].as_i64().unwrap() > 0 && dir.path().join("tests/scratch.astral.js").exists());
+
+    let list = c.call("test_list", json!({"ticket": "#31"})).await;
+    assert!(text(&list).contains("login-demo") && !text(&list).contains("scratch"), "{list}");
+
+    // ── test_run: the secret reaches the page and nothing else ──
+    let (resp, notes) = c.request("tools/call", json!({"name": "test_run", "arguments": {"id": "login-demo"}, "_meta": {"progressToken": "p"}})).await;
+    let r = &resp["result"];
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(r);
+    let run = &v["testRuns"][0];
+    assert_eq!(run["status"], "passed", "{v}");
+    assert_eq!(run["testId"], "login-demo");
+    assert_eq!(run["ticket"], "Perseusoft/astral#31");
+    assert!(v["logs"][0].as_str().unwrap().contains("base http://127.0.0.1:4555/login local demo@devlab.test"), "{v}");
+    assert!(notes.iter().any(|n| n["method"] == "notifications/progress"));
+    {
+        let p = host.page.lock().unwrap();
+        assert_eq!(p.typed, ["demo@devlab.test", PASSWORD], "the page got both values");
+        assert!(p.marks.iter().all(|m| !m.to_string().contains(PASSWORD)), "markers show a mask");
+    }
+    let folder = PathBuf::from(run["dir"].as_str().unwrap());
+    let report: Value = serde_json::from_slice(&std::fs::read(folder.join("report.json")).unwrap()).unwrap();
+    assert_eq!(report["testId"], "login-demo");
+    assert_eq!(report["env"], "local");
+    let actions = report["steps"][0]["actions"].as_array().unwrap();
+    assert_eq!(actions[0]["detail"], "demo@devlab.test");
+    assert_eq!(actions[1]["detail"], "••••••");
+    assert!(!all_text(&folder).contains(PASSWORD), "not in the run folder");
+    assert!(!c.seen.contains(PASSWORD), "not in anything the agent received");
+    assert!(!std::fs::read_to_string(dir.path().join("audit.log")).unwrap().contains(PASSWORD), "not in the audit log");
+    {
+        let ev = host.events.lock().unwrap();
+        let all = serde_json::to_string(&(&ev.progress, &ev.finished)).unwrap();
+        assert!(!all.contains(PASSWORD), "not in app events");
+        assert!(ev.progress.iter().any(|p| p.status == "passed" && p.step_name == "Entrar"));
+        assert!(ev.progress.iter().any(|p| p.action.as_ref().is_some_and(|a| a.label == "escribir «••••••» en «Contraseña»")), "{:?}", ev.progress);
+        let f = ev.finished.last().unwrap();
+        assert_eq!((f.status, f.test_id.as_str()), ("passed", "login-demo"));
+        assert!(f.summary.contains("Perseusoft/astral#31"));
+    }
+    let got = c.call("test_get", json!({"id": "login-demo"})).await;
+    let g = body(&got);
+    assert_eq!(g["runs"][0]["testId"], "login-demo");
+    assert_eq!(g["test"]["lastRun"]["status"], "passed");
+    assert_eq!(g["steps"], json!(["Entrar"]));
+
+    // A keychain secret, bound to its origin.
+    let code = "await astral.fill({ref: 'e2', credential: 'devlab.admin'}); return 'ok';";
+    let r = c.call("run_script", json!({"code": code, "tabId": "p1"})).await;
+    assert_eq!(body(&r)["result"], "ok", "{r}");
+    assert_eq!(host.page.lock().unwrap().typed.last().unwrap(), KC_SECRET);
+    assert!(!c.seen.contains(KC_SECRET));
+
+    // ── refusals ──
+    // Not a sensitive field: a secret could be read back from it.
+    let r = c.call("run_script", json!({"code": "await astral.fill({ref: 'e1', credential: 'devlab.demo', field: 'password'});", "tabId": "p1"})).await;
+    assert!(text(&r).contains("only typed into a password"), "{r}");
+    // Another origin: never typed there.
+    host.page.lock().unwrap().url = "https://evil.test/login".into();
+    let before = host.page.lock().unwrap().typed.len();
+    let r = c.call("run_script", json!({"code": "await astral.fill({ref: 'e2', credential: 'devlab.demo'});", "tabId": "p1"})).await;
+    assert!(text(&r).contains("refused") && text(&r).contains("http://127.0.0.1:4555"), "{r}");
+    let r = c.call("run_script", json!({"code": "await astral.fill({ref: 'e2', credential: 'devlab.admin'});", "tabId": "p1"})).await;
+    assert!(text(&r).contains("refused"), "{r}");
+    // Even when an agent points the env at that origin, a keychain secret
+    // keeps to the origins the user saved it for.
+    for cred in ["devlab.admin", "devlab.demo"] {
+        let r = c.call("run_script", json!({"code": format!("await astral.fill({{ref: 'e2', credential: '{cred}'}});"), "tabId": "p1", "env": "https://evil.test"})).await;
+        assert!(text(&r).contains("only typed on the envs of .astral/config.json"), "{r}");
+    }
+    assert_eq!(host.page.lock().unwrap().typed.len(), before, "nothing reached the other site");
+    host.page.lock().unwrap().url = format!("{ORIGIN}/login");
+    let r = c.call("run_script", json!({"code": "await astral.fill({ref: 'e2', credential: 'devlab.ci'});", "tabId": "p1"})).await;
+    assert!(text(&r).contains("ASTRAL_TEST_DEVLAB_CI_UNSET is not set"), "{r}");
+    let r = c.call("run_script", json!({"code": "await astral.fill({ref: 'e2', credential: 'devlab.demo', text: 'x'});", "tabId": "p1"})).await;
+    assert!(text(&r).contains("either text or credential"), "{r}");
+    assert!(!c.seen.contains(PASSWORD) && !c.seen.contains(KC_SECRET));
+
+    // ── open in Astral, delete ──
+    let o = c.call("test_open_in_astral", json!({"id": "login-demo", "env": "staging"})).await;
+    assert!(text(&o).contains("presses ▶ Play"), "{o}");
+    {
+        let ev = host.events.lock().unwrap();
+        assert_eq!(ev.open[0].test_id, "login-demo");
+        assert_eq!(ev.open[0].env.as_deref(), Some("staging"));
+    }
+    let d = c.call("test_delete", json!({"id": "login-demo-2"})).await;
+    assert!(text(&d).contains("confirm: true"), "{d}");
+    let d = c.call("test_delete", json!({"id": "login-demo-2", "confirm": true})).await;
+    assert_ne!(d["isError"], true);
+    let d = c.call("test_delete", json!({"id": "scratch"})).await;
+    assert_ne!(d["isError"], true, "temporary tests go without confirm");
+    let r = c.call("test_run", json!({"id": "test_run-in-script"})).await;
+    assert_eq!(r["isError"], true);
+    let r = c.call("run_script", json!({"code": "await astral.testRun({id: 'login-demo'});"})).await;
+    assert!(text(&r).contains("cannot run inside a script"), "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_roots_are_projects_and_play_pauses_steps_and_stops() {
+    // No user projects: the client's roots are the only way in.
+    let Rig { host, server, client: mut c, root, dir: _dir } = connect(false, true).await;
+    let info = c.call("astral_project_info", json!({})).await;
+    assert!(text(&info).contains("from mcp") && text(&info).contains(&root.display().to_string()), "{info}");
+    let script = "await astral.step('Uno', async () => { await astral.click({ref: 'e9'}); }); await astral.step('Dos', async () => { await astral.click({ref: 'e9'}); });";
+    let saved = c.call("test_save", json!({"name": "Dos pasos", "script": script})).await;
+    assert_ne!(saved["isError"], true, "{saved}");
+    let (prompts, _) = c.request("prompts/list", json!({})).await;
+    assert_eq!(prompts["result"]["prompts"][0]["name"], "create-test-for-ticket");
+    let (p, _) = c.request("prompts/get", json!({"name": "create-test-for-ticket", "arguments": {"ticket": "Perseusoft/astral#32"}})).await;
+    assert!(p.to_string().contains("test_open_in_astral"), "{p}");
+
+    // ▶ Play from the app, in step mode: it waits before each step.
+    let (run_id, tab) = server.play(PlayRequest { id: "dos-pasos".into(), step_mode: true, slow_mo_ms: Some(0), ..PlayRequest::default() }).await.unwrap();
+    assert_eq!(tab, "p1", "a tab opened at the env's base URL");
+    let paused_at = |host: &Fake, step: usize| host.events.lock().unwrap().progress.iter().filter(|p| p.status == "paused" && p.step_index == step).count();
+    wait_until(|| paused_at(&host, 1) == 1).await;
+    assert!(!host.events.lock().unwrap().progress.iter().any(|p| p.status == "running" && p.step_index == 1), "nothing ran yet");
+    server.control(&run_id, "step").unwrap();
+    wait_until(|| paused_at(&host, 2) == 1).await;
+    assert!(host.events.lock().unwrap().progress.iter().any(|p| p.status == "passed" && p.step_index == 1), "exactly one step ran");
+    assert!(!host.events.lock().unwrap().progress.iter().any(|p| p.step_index == 2 && p.status == "running"));
+    server.control(&run_id, "stop").unwrap();
+    wait_until(|| !host.events.lock().unwrap().finished.is_empty()).await;
+    let f = host.events.lock().unwrap().finished[0].clone();
+    assert_eq!(f.status, "stopped", "{f:?}");
+    assert!(f.report_html.ends_with("report.html"));
+    assert!(server.control(&run_id, "resume").is_err(), "a finished run has no controls");
+
+    // Resume leaves step mode and runs to the end.
+    let (run_id, _) = server.play(PlayRequest { id: "dos-pasos".into(), step_mode: true, slow_mo_ms: Some(0), ..PlayRequest::default() }).await.unwrap();
+    wait_until(|| host.events.lock().unwrap().progress.iter().any(|p| p.run_id == run_id && p.status == "paused")).await;
+    server.control(&run_id, "resume").unwrap();
+    wait_until(|| host.events.lock().unwrap().finished.iter().any(|f| f.run_id == run_id)).await;
+    let f = host.events.lock().unwrap().finished.iter().find(|f| f.run_id == run_id).cloned().unwrap();
+    assert_eq!(f.status, "passed", "{f:?}");
+    let report: Value = serde_json::from_slice(&std::fs::read(Path::new(&f.report_html).with_file_name("report.json")).unwrap()).unwrap();
+    assert_eq!(report["client"], "Astral");
+    assert_eq!(astral_mcp::savedexec::report_of_run(&run_id), f.report_id);
+
+    // Tests off: Play is refused with what to turn on.
+    host.settings.lock().unwrap().groups.tests = false;
+    let e = server.play(PlayRequest { id: "dos-pasos".into(), ..PlayRequest::default() }).await.unwrap_err();
+    assert!(e.contains("Developer"), "{e}");
+}
+
+async fn wait_until(mut f: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("timed out waiting");
+}
