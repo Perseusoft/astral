@@ -824,8 +824,17 @@ export const devtoolsErrorsMarkSeen = (tabId: string): Promise<void> => invoke('
  *
  * A browser tab's network requests, console entries and navigations, kept by
  * Rust across reloads so the drawer can show history with a separator per
- * navigation. Camel-case Rust structs. Every list carries a per-tab `seq`;
- * pass the last `lastSeq` back as `sinceSeq` for only what came after it.
+ * navigation (`astral_mcp::feed`, contract in `src-tauri/src/devmcp/mod.rs`).
+ * Camel-case Rust structs.
+ *
+ * `seq` is one counter for every tab (so still monotonic per tab, never
+ * reused, not even after a clear) and is the agent's `seq`: a row the agent's
+ * log also holds has the same number in `network_requests` /
+ * `console_messages`. Lists return `seq > sinceSeq`, oldest first; `lastSeq`
+ * is the tab's newest seq of any kind.
+ *
+ * Works with Developer mode off too: a watched tab then runs a local-only
+ * capture no agent can read.
  *
  * Rust redacts cookie / authorization values before anything reaches this
  * side; `lib/devtools.ts` drops those headers again before a prompt is built.
@@ -836,7 +845,7 @@ export type NavKind = 'load' | 'reload' | 'spa';
 /** One navigation of a tab: a separator in the drawer. `ts` is ms epoch. */
 export interface NavMark {
   seq: number;
-  navId: string;
+  navId: number;
   url: string;
   ts: number;
   kind: NavKind;
@@ -852,17 +861,18 @@ export interface NetTiming {
   downloadMs?: number;
 }
 
-/** Where a request came from in the page's code, when Rust knows. */
-export type NetInitiator = string | { url: string; line?: number; col?: number; stack?: string };
+/** A header as `[name, value]`: names lower-case, in order, duplicates allowed. */
+export type HeaderPair = [string, string];
 
 /**
- * One request. A pending request is re-emitted when it completes with the
- * same `id` (and a newer `seq`): the latest copy wins.
+ * One request. It is sent when it starts (`pending: true`) and again, same
+ * `id`, new `seq`, when it ends: keep the newest row per `id`. Resource
+ * timing arriving later re-sends the row with the same `seq` (event only).
  */
 export interface NetRequest {
   seq: number;
   id: string;
-  navId: string;
+  navId: number;
   method: string;
   url: string;
   status?: number;
@@ -872,21 +882,22 @@ export interface NetRequest {
   durationMs?: number;
   sizeBytes?: number;
   pending: boolean;
-  /** Network-level failure (CORS, DNS, aborted…). A string is the reason. */
-  failed?: boolean | string;
-  requestHeaders: Record<string, string>;
-  responseHeaders: Record<string, string>;
+  /**
+   * Why the request got no response (CORS, DNS, aborted, or
+   * `canceled: the page navigated away`). Absent when it did not fail.
+   */
+  failed?: string;
+  requestHeaders: HeaderPair[];
+  responseHeaders: HeaderPair[];
   requestBodyPreview?: string;
   responseBodyPreview?: string;
   serverTiming?: ServerTimingEntry[];
   timing?: NetTiming;
   /** The user action that came right before the request, when there was one. */
-  action?: { kind: string; label: string; role?: string; ts: number };
-  initiator?: NetInitiator;
-  /**
-   * Proposed: the Error Inbox group this request fed (`errors` /
-   * `error_detail`), when it was an error. Used for the MCP hint in prompts.
-   */
+  action?: ErrorAction;
+  /** fetch/xhr: `url:line:col` of the calling page frame; resources: the `initiatorType`. */
+  initiator?: string;
+  /** The Error Inbox group this request fed (for `error_detail`), when it fed one. */
   errorGroupId?: string;
 }
 
@@ -894,16 +905,16 @@ export type ConsoleLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
 
 export interface ConsoleEntry {
   seq: number;
-  navId: string;
+  navId: number;
   level: ConsoleLevel;
   text: string;
   ts: number;
   source?: { url: string; line: number; col: number };
   stack?: string;
   pageUrl: string;
-  /** Repeats Rust folded into this entry. */
+  /** Consecutive identical messages of one drain, folded (keeps the first's seq; never re-sent). */
   count: number;
-  /** Proposed: the Error Inbox group this entry fed, for `error_detail`. */
+  /** The Error Inbox group this entry fed, for `error_detail`. */
   errorGroupId?: string;
 }
 
@@ -945,8 +956,9 @@ export const devtoolsNetworkList = (tabId: string, sinceSeq?: number, limit?: nu
 export const devtoolsConsoleList = (tabId: string, sinceSeq?: number, limit?: number): Promise<ConsolePage> =>
   invoke<ConsolePage>('devtools_console_list', pageArgs(tabId, sinceSeq, limit));
 
-export const devtoolsNavigationsList = (tabId: string): Promise<NavMark[]> =>
-  invoke<NavMark[]>('devtools_navigations_list', { tabId });
+export const devtoolsNavigationsList = (tabId: string, sinceSeq?: number): Promise<NavMark[]> =>
+  invoke<NavMark[]>('devtools_navigations_list', pageArgs(tabId, sinceSeq));
 
+/** `'all'` also drops the navigation marks; `'network'` / `'console'` keep them. */
 export const devtoolsActivityClear = (tabId: string, what: DevtoolsClearWhat): Promise<void> =>
   invoke('devtools_activity_clear', { tabId, what });

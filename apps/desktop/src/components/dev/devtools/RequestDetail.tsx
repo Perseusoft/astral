@@ -44,12 +44,8 @@ export const RequestDetail: Component<{
       .filter((e) => typeof e.dur === 'number' && e.dur >= 0)
       .map((e) => ({ label: e.name, ms: e.dur as number, title: e.desc ?? e.name })),
   );
-  const initiator = () => {
-    const i = r().initiator;
-    if (!i) return null;
-    if (typeof i === 'string') return { where: i, stack: undefined as string | undefined };
-    return { where: `${i.url}${i.line != null ? `:${i.line}` : ''}${i.col != null ? `:${i.col}` : ''}`, stack: i.stack };
-  };
+  /** fetch/xhr: `url:line:col` of the calling frame; resources: their `initiatorType`. */
+  const initiator = () => r().initiator || null;
 
   return (
     <section
@@ -122,7 +118,7 @@ export const RequestDetail: Component<{
                 [t('devtools.detail.url'), r().url],
                 [t('devtools.detail.method'), r().method.toUpperCase()],
                 [t('devtools.detail.status'), `${statusLabel(r())}${r().statusText ? ` ${r().statusText}` : ''}`],
-                ...(typeof r().failed === 'string' ? [[t('devtools.detail.failure'), r().failed as string] as [string, string]] : []),
+                ...(r().failed ? [[t('devtools.detail.failure'), r().failed!] as [string, string]] : []),
               ]}
             />
             <HeaderTable which="request" title={t('devtools.detail.request_headers')} headers={headerPairs(r().requestHeaders)} />
@@ -191,10 +187,7 @@ export const RequestDetail: Component<{
               {(i) => (
                 <div data-devtools-origin-initiator>
                   <div style={SECTION_LABEL}>{t('devtools.detail.initiator')}</div>
-                  <div class="mono" style={{ 'font-size': '10.5px', color: 'var(--text-secondary)', 'overflow-wrap': 'anywhere' }}>{i().where}</div>
-                  <Show when={i().stack}>
-                    <pre class="mono" style={{ ...MONO_BOX, 'margin-top': '4px', 'max-height': '160px', overflow: 'auto' }}>{i().stack}</pre>
-                  </Show>
+                  <div class="mono" style={{ 'font-size': '10.5px', color: 'var(--text-secondary)', 'overflow-wrap': 'anywhere' }}>{i()}</div>
                 </div>
               )}
             </Show>

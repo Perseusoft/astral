@@ -30,13 +30,13 @@ import { DEFAULT_SLOW_API_MS } from '../../lib/commands';
 import { DEFAULT_NET_FILTER, buildConsolePrompt, buildCurl, buildRequestPrompt, consoleErrorCount, isErrorRequest, type NetFilter } from '../../lib/devtools';
 import { isMac } from '../../lib/platform';
 import { browserStore } from '../../store/browser';
-import { devmcpSettings } from '../../store/devmcp';
+import { devmcpEnabled, devmcpSettings } from '../../store/devmcp';
 import {
   DRAWER_MIN_HEIGHT,
   activityLoading,
   activityOf,
   activityUnavailable,
-  captureOn,
+  agentCanReach,
   clearActivity,
   closeDrawer,
   drawerHeight,
@@ -145,8 +145,12 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   const netErrors = createMemo(() => state().requests.filter(isErrorRequest).length);
   const consoleErrors = createMemo(() => consoleErrorCount(state().entries));
   const idBase = () => `devtools-${props.tabId}`;
-  /** The tab id for MCP tool hints, while Rust is capturing (Developer mode). */
-  const mcpTab = () => (captureOn() ? props.tabId : null);
+  /**
+   * The tab id for MCP tool hints in prompts: only when an agent can actually
+   * read this tab (Developer mode on and the tab in scope). With Developer
+   * mode off the drawer still records, locally, and prompts carry no hints.
+   */
+  const mcpTab = () => (agentCanReach(props.tabId) ? props.tabId : null);
 
   function flash(text: string, tone: 'ok' | 'error') {
     setNote({ text, tone });
@@ -314,8 +318,8 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
         </button>
       </div>
 
-      <Show when={!activityUnavailable() && !captureOn()}>
-        <div data-devtools-devmode-off role="note" style={{ padding: '6px 10px', 'font-size': '10.5px', color: 'var(--text-secondary)', background: 'var(--surface-1)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
+      <Show when={!activityUnavailable() && !devmcpEnabled()}>
+        <div data-devtools-devmode-off role="note" style={{ padding: '3px 10px', 'font-size': '10px', color: 'var(--text-muted)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
           {t('devtools.devmode_off')}
         </div>
       </Show>

@@ -68,16 +68,20 @@ describe('mergeRequests', () => {
 });
 
 describe('mergeEntries / mergeNavs / applyActivity', () => {
-  it('replaces an entry re-sent with the same seq (its count grew)', () => {
+  it('a re-delivered entry (list overlapping an event) stays one row', () => {
     const a = mergeEntries([], [fx.POLL_2]);
-    const b = mergeEntries(a, [{ ...fx.POLL_2, count: 5 }]);
-    expect(b).toHaveLength(1);
-    expect(b[0].count).toBe(5);
+    const b = mergeEntries(a, [fx.POLL_2, fx.POLL_1]);
+    expect(b.map((e) => e.seq)).toEqual([12, 13]);
+    expect(b[1].count).toBe(2);
   });
 
   it('keeps one mark per navId, ordered by seq', () => {
     const navs = mergeNavs([], [fx.NAV_SPA, fx.NAV_LOAD, fx.NAV_RELOAD, fx.NAV_LOAD]);
-    expect(navs.map((n) => n.navId)).toEqual(['nav-1', 'nav-2', 'nav-3']);
+    expect(navs.map((n) => n.navId)).toEqual([1, 2, 3]);
+  });
+
+  it('rejects a nav mark whose navId is not a number (Rust sends u64)', () => {
+    expect(mergeNavs([], [{ ...fx.NAV_LOAD, navId: 'nav-1' }])).toEqual([]);
   });
 
   it('tracks the highest seq per list and never goes back', () => {
@@ -89,6 +93,8 @@ describe('mergeEntries / mergeNavs / applyActivity', () => {
     expect(s.netSeq).toBe(21);
     s = applyActivity(s, { netSeq: 5 });
     expect(s.netSeq).toBe(21);
+    s = applyActivity(s, { navigations: [fx.NAV_LOAD, fx.NAV_RELOAD] });
+    expect(s.navSeq).toBe(20);
   });
 });
 
@@ -97,18 +103,18 @@ describe('sectionsByNav', () => {
 
   it('cuts one section per navigation, in order, including empty ones', () => {
     const sections = sectionsByNav([fx.DOC_1, fx.PAY_500, fx.DOC_2], fx.ALL_NAVS, start);
-    expect(sections.map((s) => s.navId)).toEqual(['nav-1', 'nav-2', 'nav-3']);
+    expect(sections.map((s) => s.navId)).toEqual([1, 2, 3]);
     expect(sections.map((s) => s.items.length)).toEqual([2, 1, 0]);
     expect(sections[1].start).toBe(fx.NAV_RELOAD.ts);
   });
 
   it('puts activity of an unknown navigation in its own section by seq', () => {
-    const orphan = { ...fx.DOC_2, navId: 'nav-x', seq: 30 };
+    const orphan = { ...fx.DOC_2, navId: 99, seq: 30 };
     const sections = sectionsByNav([fx.DOC_1, orphan], [fx.NAV_LOAD, fx.NAV_SPA], start);
     expect(sections.map((s) => [s.navId, s.nav ? 'known' : 'unknown'])).toEqual([
-      ['nav-1', 'known'],
-      ['nav-x', 'unknown'],
-      ['nav-3', 'known'],
+      [1, 'known'],
+      [99, 'unknown'],
+      [3, 'known'],
     ]);
     expect(sections[1].start).toBe(orphan.startTs);
   });
@@ -116,7 +122,7 @@ describe('sectionsByNav', () => {
   it('with preserve off keeps only the latest navigation', () => {
     const sections = sectionsByNav(fx.ALL_REQUESTS, fx.ALL_NAVS, start, false);
     expect(sections).toHaveLength(1);
-    expect(sections[0].navId).toBe('nav-3');
+    expect(sections[0].navId).toBe(3);
     expect(sections[0].items.map((r) => r.id)).toEqual(['r-receipt-3']);
   });
 
@@ -184,12 +190,20 @@ describe('buildCurl', () => {
       "-H 'authorization: [redacted]'",
       "-H 'cookie: [redacted]'",
       "-H 'x-request-id: req_9f2c'\\''x'",
+      "-H 'accept: application/json'",
+      "-H 'accept: text/plain'",
       `--data-raw '{"method":"card","last4":"4242"}'`,
     ]);
   });
 
   it('omits -X for GET and skips HTTP/2 pseudo-headers', () => {
-    const curl = buildCurl({ ...fx.DOC_1, requestHeaders: { ':authority': 'shop.example.com', accept: 'text/html' } });
+    const curl = buildCurl({
+      ...fx.DOC_1,
+      requestHeaders: [
+        [':authority', 'shop.example.com'],
+        ['accept', 'text/html'],
+      ],
+    });
     expect(curl).toBe("curl 'https://shop.example.com/orders/42' \\\n  -H 'accept: text/html'");
   });
 
@@ -234,8 +248,27 @@ describe('prompts for the model', () => {
     expect(p).toContain('Server-Timing: db 640 ms (orders update), app 120 ms');
     expect(p).toContain('"error": "PaymentError"');
     expect(p).toContain('x-request-id');
+    expect(p).toContain('- accept: application/json\n- accept: text/plain');
+    expect(p).toContain('index-4f2a9c.js:1:88412');
     expect(p.toLowerCase()).not.toContain('authorization');
     expect(p.toLowerCase()).not.toContain('cookie');
+  });
+
+  it('drops credential headers by name whatever their case, and set-cookie in responses', () => {
+    const p = buildRequestPrompt({
+      ...fx.ORDER_1,
+      requestHeaders: [
+        ['Authorization', 'Bearer abc'],
+        ['COOKIE', 'sid=1'],
+        ['x-trace', 't1'],
+      ],
+    });
+    expect(p).toContain('x-trace: t1');
+    expect(p).not.toMatch(/authorization|cookie|Bearer abc|sid=1/i);
+  });
+
+  it('gives the failure reason as Rust wrote it', () => {
+    expect(buildRequestPrompt(fx.CORS_2)).toContain('CORS: No "Access-Control-Allow-Origin" header');
   });
 
   it('asks why a slow request is slow', () => {
@@ -256,18 +289,32 @@ describe('prompts for the model', () => {
     expect(p).toContain('at showReceipt');
   });
 
-  it('names the tab, seq and id, and the MCP calls that fetch more, when asked to', () => {
+  it('names the tab, seq and id, and the exact MCP calls that fetch more, when asked to', () => {
     const p = buildRequestPrompt(fx.PAY_500, { mcpTabId: 'browser-1' });
     expect(p).toContain('**Para las herramientas MCP de Astral**: pestaña "browser-1", petición seq 9 (id r-pay-1)');
-    expect(p).toContain('`network_requests({"tabId":"browser-1","urlContains":"/api/orders/42/pay","method":"POST","verbose":true,"includeBodies":true})`');
-    expect(p).toContain('`errors({"tabId":"browser-1","kinds":["http","network","slow"]})`');
-    expect(buildRequestPrompt({ ...fx.PAY_500, errorGroupId: 'g1' }, { mcpTabId: 'browser-1' })).toContain('`error_detail({"tabId":"browser-1","id":"g1"})`');
-    expect(buildRequestPrompt(fx.DOC_1, { mcpTabId: 'browser-1' })).not.toContain('errors(');
+    // An Error Inbox link points at error_detail, not at the errors list.
+    expect(p).toContain('`error_detail({"tabId":"browser-1","id":"3fa2c19b0d4e5f60"})`');
+    expect(p).not.toContain('`errors(');
+    // A fetch/XHR is found by id (it holds while pending too).
+    expect(p).toContain('`network_requests({"tabId":"browser-1","id":"r-pay-1","verbose":true,"includeBodies":true})`');
+    // Without a group, an error falls back to the errors list.
+    const noGroup = buildRequestPrompt({ ...fx.PAY_500, errorGroupId: undefined }, { mcpTabId: 'browser-1' });
+    expect(noGroup).toContain('`errors({"tabId":"browser-1","kinds":["http","network","slow"]})`');
+    expect(noGroup).not.toContain('error_detail');
+    // A finished sub-resource by seq; a document (no agent seq) by URL + method.
+    expect(buildRequestPrompt(fx.JS_1, { mcpTabId: 'browser-1' })).toContain('`network_requests({"tabId":"browser-1","seq":3,"verbose":true,"includeBodies":true})`');
+    const doc = buildRequestPrompt(fx.DOC_1, { mcpTabId: 'browser-1' });
+    expect(doc).toContain('`network_requests({"tabId":"browser-1","urlContains":"/orders/42","method":"GET","verbose":true,"includeBodies":true})`');
+    expect(doc).not.toContain('errors(');
     expect(buildRequestPrompt(fx.PAY_500)).not.toContain('MCP');
+
     const c = buildConsolePrompt(fx.TYPE_ERROR_2, { mcpTabId: 'browser-1' });
     expect(c).toContain('pestaña "browser-1", mensaje de consola seq 26');
-    expect(c).toContain('`console_messages({"tabId":"browser-1","level":"error","since":25,"verbose":true})`');
-    expect(c).toContain('`errors({"tabId":"browser-1","kinds":["console","exception","rejection"]})`');
+    expect(c).toContain('`console_messages({"tabId":"browser-1","seq":26,"verbose":true})`');
+    expect(c).toContain('`error_detail({"tabId":"browser-1","id":"9c41d07e2ab35f18"})`');
+    expect(c).not.toContain('`errors(');
+    const plain = buildConsolePrompt({ ...fx.TYPE_ERROR_2, errorGroupId: undefined }, { mcpTabId: 'browser-1' });
+    expect(plain).toContain('`errors({"tabId":"browser-1","kinds":["console","exception","rejection"]})`');
   });
 
   it('follows the UI language', () => {

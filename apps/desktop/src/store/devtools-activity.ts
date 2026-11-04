@@ -1,8 +1,9 @@
 /**
  * DevTools drawer (GitHub #16) — the main window's mirror of what Rust keeps
- * per tab: network requests, console entries and navigations. It is the same
- * capture the MCP tools read (`network_requests`, `console_messages`,
- * `errors`), so a `seq` here is the `seq` an agent sees.
+ * per tab: network requests, console entries and navigations (`astral_mcp::
+ * feed`). It is fed by the same drains as the MCP tools' log but kept apart
+ * from it, and its `seq` is the agent's `seq`: a row the agent's log also
+ * holds has the same number in `network_requests` / `console_messages`.
  *
  * Rust owns the history and keeps it across reloads; this module keeps what
  * an open drawer needs to draw:
@@ -12,17 +13,18 @@
  *    `devtools_watch({ on: false })`. Reopening lists only what came after the
  *    last `lastSeq`.
  *  • **Live.** `devtools:activity` batches are merged as they come. A request
- *    is re-sent when it completes, with the same `id`: the latest copy wins.
+ *    is re-sent when it completes, same `id`, new `seq`: the newest copy
+ *    wins; late resource timing re-sends it with the same `seq`: it replaces.
  *  • **Preserve on reload.** A view setting, on by default. Off, the drawer
  *    only shows the latest navigation; nothing is thrown away, so turning it
  *    back on brings the history back.
  *
- * The drawer is the browser panel's `<>` button, so it opens whether or not
- * Developer mode is on; Rust decides whether there is anything to record (the
- * capture is shared with Developer mode) and the drawer says so when it is
- * off. Outside Tauri, or against a backend without these commands (the first
- * "command not found" turns the live half off until the next start), there is
- * nothing to show.
+ * The drawer is the browser panel's `<>` button and works whether or not
+ * Developer mode is on: with it off, a watched tab runs a local-only capture
+ * (no agent can read it), so recording starts when the drawer opens. Outside
+ * Tauri, or against a backend without these commands (the first "command not
+ * found" turns the live half off until the next start), there is nothing to
+ * show.
  */
 
 import { createEffect, createRoot, createSignal, on } from 'solid-js';
@@ -39,7 +41,7 @@ import {
 } from '../lib/commands';
 import { EMPTY_ACTIVITY, applyActivity, type ActivityState } from '../lib/devtools';
 import { isTauri } from '../lib/platform';
-import { devmcpEnabled } from './devmcp';
+import { devmcpEnabled, isTabReachable } from './devmcp';
 
 /** How many items the first list asks for, per kind. */
 export const INITIAL_LIMIT = 2_000;
@@ -103,8 +105,14 @@ export function watchError(tabId: string): string | null {
   return watchErrors().get(tabId) ?? null;
 }
 
-/** Developer mode is on, so Rust is capturing. Reactive. */
-export const captureOn = (): boolean => devmcpEnabled();
+/**
+ * An MCP agent can read this tab's activity: Developer mode is on and the tab
+ * is in scope (shared with AI, or the scope covers every browser tab). Only
+ * then do prompts carry MCP tool hints. Reactive.
+ */
+export function agentCanReach(tabId: string): boolean {
+  return devmcpEnabled() && isTabReachable(tabId);
+}
 
 export function activityLoading(tabId: string): boolean {
   return loading().has(tabId);
@@ -176,7 +184,7 @@ async function fetchOnce(tabId: string): Promise<void> {
   const [net, cons, navs] = await Promise.all([
     devtoolsNetworkList(tabId, incremental ? prev!.netSeq : undefined, incremental ? undefined : INITIAL_LIMIT),
     devtoolsConsoleList(tabId, incremental ? prev!.consoleSeq : undefined, incremental ? undefined : INITIAL_LIMIT),
-    devtoolsNavigationsList(tabId),
+    devtoolsNavigationsList(tabId, incremental ? prev!.navSeq : undefined),
   ]);
   update(tabId, (p) =>
     applyActivity(p, {

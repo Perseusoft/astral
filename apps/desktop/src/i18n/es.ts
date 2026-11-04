@@ -1801,7 +1801,7 @@ export default {
   'devtools.report.request_body': 'Cuerpo de la petición (vista previa)',
   'devtools.report.level': 'Nivel',
   'devtools.native_safari': 'Abrir Web Inspector de Safari',
-  'devtools.devmode_off': 'La captura de red y consola se comparte con el modo desarrollador (los mismos datos que ve un agente MCP). Actívalo en Ajustes › Desarrollador para registrar esta pestaña.',
+  'devtools.devmode_off': 'Registrando esta pestaña mientras el panel está abierto, solo para ti: ningún agente de IA puede leerlo. El modo desarrollador (Ajustes › Desarrollador) permite que un agente también lo vea.',
   'devtools.watch_failed': 'No se pudo empezar a registrar esta pestaña: {error}',
   'devtools.mcp.heading': 'Para las herramientas MCP de Astral',
   'devtools.mcp.request': 'pestaña "{tab}", petición seq {seq} (id {id})',

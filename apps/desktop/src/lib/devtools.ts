@@ -16,7 +16,7 @@
  */
 
 import { t } from '../i18n';
-import type { ConsoleEntry, ConsoleLevel, NavMark, NetKind, NetRequest } from './commands';
+import type { ConsoleEntry, ConsoleLevel, HeaderPair, NavMark, NetKind, NetRequest } from './commands';
 import { formatDuration, isSensitiveHeader, prettyBody, requestPath } from './error-inbox';
 import { formatNumber } from './format-locale';
 
@@ -36,6 +36,8 @@ export interface ActivityState {
   netSeq: number;
   /** Highest console `seq` seen: the next `sinceSeq`. */
   consoleSeq: number;
+  /** Highest navigation `seq` seen: the next `sinceSeq`. */
+  navSeq: number;
   /** A full list has come back at least once. */
   loaded: boolean;
 }
@@ -46,6 +48,7 @@ export const EMPTY_ACTIVITY: ActivityState = Object.freeze({
   navs: [],
   netSeq: 0,
   consoleSeq: 0,
+  navSeq: 0,
   loaded: false,
 }) as ActivityState;
 
@@ -73,7 +76,7 @@ export function isConsoleEntry(v: unknown): v is ConsoleEntry {
 
 export function isNavMark(v: unknown): v is NavMark {
   const n = v as NavMark | null;
-  return !!n && typeof n === 'object' && typeof n.seq === 'number' && typeof n.navId === 'string' && typeof n.ts === 'number';
+  return !!n && typeof n === 'object' && typeof n.seq === 'number' && typeof n.navId === 'number' && typeof n.ts === 'number';
 }
 
 function byStart(a: NetRequest, b: NetRequest): number {
@@ -81,10 +84,11 @@ function byStart(a: NetRequest, b: NetRequest): number {
 }
 
 /**
- * Requests merged by `id`. A request completing is re-sent with the same id
- * and a newer `seq`: the copy with the highest `seq` wins (an equal `seq`
- * replaces, so a re-delivery is harmless). Over `cap`, the oldest by `seq`
- * are dropped.
+ * Requests merged by `id`. A pending request is re-sent when it ends with the
+ * same id and a newer `seq`: the copy with the highest `seq` wins. Resource
+ * timing arriving later re-sends a row with the *same* `seq`, which replaces
+ * it (so does a plain re-delivery). Over `cap`, the oldest by `seq` are
+ * dropped.
  */
 export function mergeRequests(prev: readonly NetRequest[], incoming: readonly unknown[], cap = MAX_REQUESTS): NetRequest[] {
   if (incoming.length === 0) return prev as NetRequest[];
@@ -104,7 +108,11 @@ export function mergeRequests(prev: readonly NetRequest[], incoming: readonly un
   return list.sort(byStart);
 }
 
-/** Console entries merged by `seq` (a re-sent `seq` replaces: its `count` may have grown). */
+/**
+ * Console entries merged by `seq`. Rust never re-sends an entry (a folded one
+ * keeps its first `seq`); a re-delivery, e.g. a list overlapping an event,
+ * just replaces the copy.
+ */
 export function mergeEntries(prev: readonly ConsoleEntry[], incoming: readonly unknown[], cap = MAX_ENTRIES): ConsoleEntry[] {
   if (incoming.length === 0) return prev as ConsoleEntry[];
   const bySeq = new Map(prev.map((e) => [e.seq, e]));
@@ -145,7 +153,15 @@ function maxSeq(items: readonly unknown[], floor: number): number {
 /** Apply one batch (an event or a list response) to a tab's state. */
 export function applyActivity(
   prev: ActivityState,
-  batch: { requests?: readonly unknown[]; entries?: readonly unknown[]; navigations?: readonly unknown[]; netSeq?: number; consoleSeq?: number; loaded?: boolean },
+  batch: {
+    requests?: readonly unknown[];
+    entries?: readonly unknown[];
+    navigations?: readonly unknown[];
+    netSeq?: number;
+    consoleSeq?: number;
+    navSeq?: number;
+    loaded?: boolean;
+  },
 ): ActivityState {
   const requests = Array.isArray(batch.requests) ? batch.requests : [];
   const entries = Array.isArray(batch.entries) ? batch.entries : [];
@@ -156,6 +172,7 @@ export function applyActivity(
     navs: mergeNavs(prev.navs, navs),
     netSeq: Math.max(maxSeq(requests, prev.netSeq), Number(batch.netSeq) || 0),
     consoleSeq: Math.max(maxSeq(entries, prev.consoleSeq), Number(batch.consoleSeq) || 0),
+    navSeq: Math.max(maxSeq(navs, prev.navSeq), Number(batch.navSeq) || 0),
     loaded: prev.loaded || !!batch.loaded,
   };
 }
@@ -163,7 +180,7 @@ export function applyActivity(
 /* ── Sections (one per navigation) ───────────────────────────────────────── */
 
 export interface Section<T> {
-  navId: string;
+  navId: number;
   /** `null` for activity whose navigation Rust has not listed (yet). */
   nav: NavMark | null;
   /** ms epoch the section's relative times count from. */
@@ -177,13 +194,13 @@ export interface Section<T> {
  * separator before the first request arrives. With `preserve` off only the
  * latest section is kept: the view starts over on every navigation.
  */
-export function sectionsByNav<T extends { navId: string; seq: number }>(
+export function sectionsByNav<T extends { navId: number; seq: number }>(
   items: readonly T[],
   navs: readonly NavMark[],
   startOf: (item: T) => number,
   preserve = true,
 ): Section<T>[] {
-  const sections = new Map<string, Section<T> & { key: number }>();
+  const sections = new Map<number, Section<T> & { key: number }>();
   for (const nav of navs) sections.set(nav.navId, { navId: nav.navId, nav, start: nav.ts, items: [], key: nav.seq });
   for (const item of items) {
     let s = sections.get(item.navId);
@@ -347,10 +364,17 @@ export function sectionSpan(section: Section<NetRequest>): { start: number; end:
   return { start: section.start, end };
 }
 
-/** Headers as `[name, value]`, in the order they came. */
-export function headerPairs(h: Record<string, string> | null | undefined): [string, string][] {
-  if (!h || typeof h !== 'object') return [];
-  return Object.entries(h).map(([k, v]) => [k, String(v)]);
+/**
+ * Headers as `[name, value]`, in the order they came, duplicates kept (two
+ * `set-cookie`s are two rows). Malformed pairs are skipped.
+ */
+export function headerPairs(h: readonly HeaderPair[] | null | undefined): HeaderPair[] {
+  if (!Array.isArray(h)) return [];
+  const out: HeaderPair[] = [];
+  for (const p of h) {
+    if (Array.isArray(p) && typeof p[0] === 'string') out.push([p[0], String(p[1] ?? '')]);
+  }
+  return out;
 }
 
 /** Navigation-relative phases with a duration, for the "Tiempos" tab. */
@@ -466,7 +490,8 @@ function clip(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}\n… (${t('errors.report.truncated')})` : text;
 }
 
-function safePairs(h: Record<string, string>): [string, string][] {
+/** Headers for a model: no cookie / authorization (by name, any case), no pseudo-headers. */
+function safePairs(h: readonly HeaderPair[] | undefined): HeaderPair[] {
   return headerPairs(h)
     .filter(([k]) => !isSensitiveHeader(k) && !k.startsWith(':'))
     .slice(0, HEADER_LIMIT);
@@ -485,29 +510,44 @@ export function requestHeadline(r: NetRequest): string {
   return `${r.method.toUpperCase()} ${requestPath(r.url)}${status}${dur}`;
 }
 
-/* MCP hints: the same capture backs Astral's MCP tools (`crates/astral-mcp`
- * `policy.rs`), so a prompt can name the calls that fetch more. Tool names
- * and argument names are code and stay untranslated. */
+/* MCP hints: the drawer's `seq` is the agent's `seq` (`astral_mcp::feed`),
+ * so a prompt can name the exact call that fetches the row in full
+ * (`network_requests({seq | id})`, `console_messages({seq})`, `error_detail
+ * ({id})`; see `crates/astral-mcp/src/policy.rs`). Only added when an agent
+ * can reach the tab — the caller decides. Tool and argument names are code
+ * and stay untranslated. */
 
 function call(tool: string, args: Record<string, unknown>): string {
   return `- \`${tool}(${JSON.stringify(args)})\``;
 }
 
+/**
+ * How an agent finds this request in its own log. A fetch/XHR by `id` (that
+ * holds while it is pending, whose `seq` the agent never sees); a finished
+ * sub-resource by `seq`. A document row has no number an agent sees, so it
+ * falls back to a URL + method filter.
+ */
+function requestLocator(r: NetRequest): Record<string, unknown> {
+  if (r.kind === 'fetch' || r.kind === 'xhr') return { id: r.id };
+  if (r.kind !== 'document' && !r.pending) return { seq: r.seq };
+  return { urlContains: requestPath(r.url).slice(0, 200), method: r.method.toUpperCase() };
+}
+
 /** The MCP block for a request: where it is, and how to read it in full. */
 export function requestMcpHint(r: NetRequest, tabId: string): string {
   const lines = [`**${t('devtools.mcp.heading')}**: ${t('devtools.mcp.request', { tab: tabId, seq: String(r.seq), id: r.id })}`];
-  lines.push(call('network_requests', { tabId, urlContains: requestPath(r.url).slice(0, 200), method: r.method.toUpperCase(), verbose: true, includeBodies: true }));
   if (r.errorGroupId) lines.push(call('error_detail', { tabId, id: r.errorGroupId }));
-  else if (isErrorRequest(r)) lines.push(call('errors', { tabId, kinds: ['http', 'network', 'slow'] }));
+  lines.push(call('network_requests', { tabId, ...requestLocator(r), verbose: true, includeBodies: true }));
+  if (!r.errorGroupId && isErrorRequest(r)) lines.push(call('errors', { tabId, kinds: ['http', 'network', 'slow'] }));
   return lines.join('\n');
 }
 
 /** The MCP block for a console entry. */
 export function consoleMcpHint(e: ConsoleEntry, tabId: string): string {
   const lines = [`**${t('devtools.mcp.heading')}**: ${t('devtools.mcp.entry', { tab: tabId, seq: String(e.seq) })}`];
-  lines.push(call('console_messages', { tabId, level: e.level, since: Math.max(0, e.seq - 1), verbose: true }));
   if (e.errorGroupId) lines.push(call('error_detail', { tabId, id: e.errorGroupId }));
-  else if (e.level === 'error') lines.push(call('errors', { tabId, kinds: ['console', 'exception', 'rejection'] }));
+  lines.push(call('console_messages', { tabId, seq: e.seq, verbose: true }));
+  if (!e.errorGroupId && e.level === 'error') lines.push(call('errors', { tabId, kinds: ['console', 'exception', 'rejection'] }));
   return lines.join('\n');
 }
 
@@ -530,10 +570,11 @@ export function buildRequestPrompt(r: NetRequest, opts: { nav?: NavMark | null; 
   const size = r.sizeBytes != null ? ` · ${formatBytes(r.sizeBytes)}` : '';
   facts.push(`- ${r.method.toUpperCase()} ${r.url}${status}${dur}${size}`);
   facts.push(`- ${t('devtools.report.kind')}: ${r.kind}`);
-  if (r.failed) facts.push(`- ${t('devtools.report.failed')}: ${typeof r.failed === 'string' ? r.failed : t('devtools.net.failed')}`);
+  if (r.failed) facts.push(`- ${t('devtools.report.failed')}: ${r.failed}`);
   if (r.pending) facts.push(`- ${t('devtools.report.pending')}`);
   if (opts.nav) facts.push(`- ${t('devtools.report.page')}: ${opts.nav.url} (${t(`devtools.nav.${opts.nav.kind}`)} ${formatClock(opts.nav.ts)})`);
   if (r.action) facts.push(`- ${t('errors.report.action')}: ${actionText(r.action)}${r.action.role ? ` (${r.action.role})` : ''}`);
+  if (r.initiator) facts.push(`- ${t('devtools.detail.initiator')}: ${r.initiator}`);
   const st = (r.serverTiming ?? [])
     .map((e) => `${e.name}${e.dur != null ? ` ${formatDuration(e.dur)}` : ''}${e.desc ? ` (${e.desc})` : ''}`)
     .join(', ');

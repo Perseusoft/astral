@@ -117,6 +117,7 @@ describe('opening and closing', () => {
     await settle();
     expect(calls('devtools_network_list').at(-1)![1]).toEqual({ tabId: TAB, sinceSeq: 9 });
     expect(calls('devtools_console_list').at(-1)![1]).toEqual({ tabId: TAB, sinceSeq: 11 });
+    expect(calls('devtools_navigations_list').at(-1)![1]).toEqual({ tabId: TAB, sinceSeq: 1 });
     const s = store.activityOf(TAB);
     expect(s.requests.map((r) => r.id)).toEqual(['r-doc-1', 'r-order-1', 'r-pay-1', 'r-doc-2']);
     const sections = sectionsByNav(s.requests, s.navs, (r) => r.startTs);
@@ -130,7 +131,7 @@ describe('opening and closing', () => {
     dev.applyDevMcpStatus(status(false));
     store.toggleDrawer(TAB);
     expect(store.isDrawerOpen(TAB)).toBe(true);
-    expect(store.captureOn()).toBe(false);
+    expect(store.agentCanReach(TAB)).toBe(false);
     await settle();
     expect(calls('devtools_watch')[0]).toEqual(['devtools_watch', { tabId: TAB, on: true }]);
   });
@@ -147,6 +148,20 @@ describe('opening and closing', () => {
     store.openDrawer(TAB);
     await settle();
     expect(store.watchError(TAB)).toBeNull();
+  });
+});
+
+describe('who an MCP hint is for', () => {
+  it('only when Developer mode is on and the tab is in the agent scope', () => {
+    dev.applyDevMcpStatus(status(false));
+    expect(store.agentCanReach(TAB)).toBe(false);
+    dev.applyDevMcpStatus(status(true));
+    // scope 'shared', tab not shared yet.
+    expect(store.agentCanReach(TAB)).toBe(false);
+    dev.applyDevMcpStatus({ ...status(true), sharedTabs: [TAB] });
+    expect(store.agentCanReach(TAB)).toBe(true);
+    dev.applyDevMcpStatus({ ...status(true), settings: { ...status(true).settings, scope: 'browser' } });
+    expect(store.agentCanReach(TAB)).toBe(true);
   });
 });
 
@@ -173,6 +188,23 @@ describe('live events', () => {
     stop();
   });
 
+  it('late resource timing re-sends a row with the same seq: it replaces the row', () => {
+    store.applyActivityEvent({ tabId: TAB, requests: [fx.JS_1] });
+    store.applyActivityEvent({ tabId: TAB, requests: [{ ...fx.JS_1, timing: { ttfbMs: 33 } }] });
+    const s = store.activityOf(TAB);
+    expect(s.requests).toHaveLength(1);
+    expect(s.requests[0].timing?.ttfbMs).toBe(33);
+  });
+
+  it('a stale pending copy arriving after the completed one does not win', () => {
+    store.applyActivityEvent({ tabId: TAB, requests: [fx.ORDER_2_DONE] });
+    store.applyActivityEvent({ tabId: TAB, requests: [fx.ORDER_2_PENDING] });
+    const s = store.activityOf(TAB);
+    expect(s.requests).toHaveLength(1);
+    expect(s.requests[0].pending).toBe(false);
+    expect(s.requests[0].seq).toBe(25);
+  });
+
   it('a list answer and an event carrying the same request make one row', async () => {
     store.applyActivityEvent({ tabId: TAB, requests: [fx.PAY_500] });
     store.openDrawer(TAB);
@@ -187,7 +219,7 @@ describe('preserve on reload (a view setting)', () => {
     expect(store.preserveLog()).toBe(true);
     store.setPreserveLog(false);
     const s = store.activityOf(TAB);
-    expect(sectionsByNav(s.requests, s.navs, (r) => r.startTs, store.preserveLog()).map((x) => x.navId)).toEqual(['nav-3']);
+    expect(sectionsByNav(s.requests, s.navs, (r) => r.startTs, store.preserveLog()).map((x) => x.navId)).toEqual([3]);
     expect(s.requests).toHaveLength(fx.ALL_REQUESTS.length);
     expect(localStorage.getItem('astral.devtools.preserveLog')).toBe('false');
   });

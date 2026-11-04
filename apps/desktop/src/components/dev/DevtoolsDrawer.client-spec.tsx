@@ -7,8 +7,10 @@ const { render } = await import('solid-js/web');
  * against a mocked backend and the fixtures in `lib/devtools.fixtures.ts`.
  *
  * Pins: the toolbar's `<>` button opens Astral's drawer, Developer mode or
- * not (the system inspector only from inside the drawer); the drawer is a flex sibling
- * after the webview placeholder's wrapper, never an overlay; history across a
+ * not (local-only capture when off; the system inspector only from inside
+ * the drawer); MCP hints in "Ask AI" only for a tab an agent can reach; the
+ * drawer is a flex sibling after the webview placeholder's wrapper, never an
+ * overlay; history across a
  * reload shows one separator per navigation; a pending request completed later
  * is one row; filters; the detail tabs; cURL and "Ask AI"; the console's
  * grouped counts, stack and per-error "Ask AI"; tab error badges and keyboard
@@ -275,13 +277,21 @@ describe('network', () => {
     const asked: string[] = [];
     const onAsk = (e: Event) => asked.push((e as CustomEvent<{ text: string }>).detail.text);
     window.addEventListener('astral:submit-query', onAsk);
+    // Developer mode on but the tab not shared (scope 'shared'): no agent can
+    // read it, so the prompt names no MCP calls.
+    q<HTMLButtonElement>('[data-devtools-ask-request]')!.click();
+    // Shared with AI: now it does.
+    dev.applyDevMcpStatus({ ...status(true), sharedTabs: [TAB] });
     q<HTMLButtonElement>('[data-devtools-ask-request]')!.click();
     window.removeEventListener('astral:submit-query', onAsk);
-    expect(asked).toHaveLength(1);
+    expect(asked).toHaveLength(2);
     expect(asked[0]).toMatch(/^¿Por qué falla POST \/api\/orders\/42\/pay en esta página\?/);
     expect(asked[0]).not.toMatch(/authorization|cookie/i);
-    expect(asked[0]).toContain(`pestaña "${TAB}", petición seq 9 (id r-pay-1)`);
-    expect(asked[0]).toContain('network_requests(');
+    expect(asked[0]).not.toContain('MCP');
+    expect(asked[1]).not.toMatch(/authorization|cookie/i);
+    expect(asked[1]).toContain(`pestaña "${TAB}", petición seq 9 (id r-pay-1)`);
+    expect(asked[1]).toContain('`error_detail({"tabId":"browser-1","id":"3fa2c19b0d4e5f60"})`');
+    expect(asked[1]).toContain('`network_requests({"tabId":"browser-1","id":"r-pay-1",');
 
     q<HTMLButtonElement>('[data-devtools-detail-close]')!.click();
     expect(q('[data-devtools-detail]')).toBeNull();
@@ -336,6 +346,8 @@ describe('console', () => {
   });
 
   it('filters by level and asks the AI about one error', async () => {
+    // Scope 'browser': every browser tab is reachable, no share needed.
+    dev.applyDevMcpStatus({ ...status(true), settings: { ...status(true).settings, scope: 'browser' } });
     await openConsole();
     q<HTMLButtonElement>('[data-devtools-console-level="error"]')!.click();
     expect(qa('[data-devtools-entry]').map((e) => e.dataset.level)).toEqual(['error', 'error']);
@@ -347,7 +359,8 @@ describe('console', () => {
     expect(asked[0]).toMatch(/^¿Por qué aparece este error en la consola de la página\?/);
     expect(asked[0]).toContain('Página recargada');
     expect(asked[0]).toContain('at showReceipt');
-    expect(asked[0]).toContain('console_messages(');
+    expect(asked[0]).toContain('`console_messages({"tabId":"browser-1","seq":26,"verbose":true})`');
+    expect(asked[0]).toContain('`error_detail({"tabId":"browser-1","id":"9c41d07e2ab35f18"})`');
   });
 
   it('clears the console through Rust', async () => {

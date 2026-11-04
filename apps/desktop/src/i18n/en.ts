@@ -1853,7 +1853,7 @@ export default {
   'devtools.report.request_body': 'Request body (preview)',
   'devtools.report.level': 'Level',
   'devtools.native_safari': 'Open Safari Web Inspector',
-  'devtools.devmode_off': 'Network and console capture is shared with Developer mode (the same data an MCP agent sees). Turn it on in Settings › Developer to record this tab.',
+  'devtools.devmode_off': 'Recording this tab while the drawer is open, for you only: no AI agent can read it. Developer mode (Settings › Developer) lets an agent see it too.',
   'devtools.watch_failed': 'Could not start recording this tab: {error}',
   'devtools.mcp.heading': 'For Astral MCP tools',
   'devtools.mcp.request': 'tab "{tab}", request seq {seq} (id {id})',

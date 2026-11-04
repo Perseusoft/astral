@@ -35,7 +35,7 @@ export interface ConsoleFilter {
 }
 
 type Item =
-  | { kind: 'nav'; key: string; nav: NavMark | null; navId: string }
+  | { kind: 'nav'; key: string; nav: NavMark | null; navId: number }
   | { kind: 'row'; key: string; row: ConsoleRow; nav: NavMark | null; start: number };
 
 const LEVEL_COLOR: Record<ConsoleLevel, string> = {
