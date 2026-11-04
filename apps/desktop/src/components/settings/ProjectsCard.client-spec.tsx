@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const { render } = await import('solid-js/web');
+
+/**
+ * Settings → Developer → Projects (issue #32), against the in-memory backend.
+ *
+ * What it pins: projects list/add/remove; a project's envs, credentials and
+ * field status (configured / missing) and its warnings; and above all that a
+ * keychain value is **write-only** — it goes to `astral_secret_set` once, the
+ * input is emptied right after, and the value never appears anywhere in the
+ * DOM or in any answer the UI receives.
+ *
+ * Runs only under `apps/desktop/vitest.solid.config.ts`.
+ */
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.reject('no tauri in this test')) }));
+
+const { ProjectsCard, CONFIG_EXAMPLE } = await import('./ProjectsCard');
+const commands = await import('../../lib/commands');
+const fixtures = await import('../../lib/tests-fixtures');
+const { setLanguage } = await import('../../store/language');
+import type { TestsBackend } from '../../lib/commands';
+
+const SECRET = 'hunter2-Sup3r$ecret';
+
+let dispose: (() => void) | undefined;
+let host: HTMLDivElement;
+let backend: ReturnType<typeof fixtures.createTestsFixtureBackend>;
+let spy: ReturnType<typeof vi.fn>;
+let answers: unknown[];
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
+const calls = (cmd: string) => spy.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, unknown>);
+const type = (el: HTMLInputElement, value: string) => {
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+beforeEach(async () => {
+  setLanguage('en');
+  backend = fixtures.createTestsFixtureBackend();
+  answers = [];
+  spy = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+    const out = await backend.invoke(cmd, args);
+    answers.push(out);
+    return out;
+  });
+  commands.setTestsBackend({ invoke: spy as unknown as TestsBackend['invoke'] });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  dispose = render(() => <ProjectsCard />, host);
+  await settle();
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  host.remove();
+  backend.dispose();
+  commands.setTestsBackend(null);
+});
+
+async function expandProject() {
+  q<HTMLButtonElement>('[data-project-toggle]')!.click();
+  await settle();
+  expect(q('[data-project-config]')).not.toBeNull();
+}
+
+describe('projects', () => {
+  it('lists, adds and removes folders', async () => {
+    expect(q(`[data-project-row="${fixtures.FIXTURE_PROJECT}"]`)).not.toBeNull();
+    const input = q<HTMLInputElement>('#projects-add-input')!;
+    type(input, '/Users/dev/code/shop');
+    await settle();
+    q<HTMLFormElement>('[data-projects-add]')!.requestSubmit();
+    await settle();
+    expect(calls('astral_projects_add')).toEqual([{ root: '/Users/dev/code/shop' }]);
+    expect(q('[data-project-row="/Users/dev/code/shop"] [data-project-no-config]')).not.toBeNull();
+    expect(input.value).toBe('');
+
+    type(input, 'relative/path');
+    await settle();
+    q<HTMLFormElement>('[data-projects-add]')!.requestSubmit();
+    await settle();
+    expect(q('[data-projects-error]')?.textContent).toContain('absolute path');
+
+    q<HTMLButtonElement>('[data-project-row="/Users/dev/code/shop"] [data-project-remove]')!.click();
+    await settle();
+    expect(calls('astral_projects_remove')).toEqual([{ root: '/Users/dev/code/shop' }]);
+    expect(q('[data-project-row="/Users/dev/code/shop"]')).toBeNull();
+  });
+
+  it('shows envs, credentials with their status, and warnings', async () => {
+    await expandProject();
+    expect(q('[data-project-env="local"]')?.textContent).toContain('http://localhost:3000');
+    expect(q('[data-project-env="staging"]')).not.toBeNull();
+    expect(q('[data-credential-field="devlab.demo.password"] [data-field-status]')?.getAttribute('data-field-status')).toBe('missing');
+    expect(q('[data-credential-field="devlab.demo.otpSecret"] [data-field-status]')?.getAttribute('data-field-status')).toBe('set');
+    // Only keychain fields take a value here.
+    expect(q('[data-credential-field="devlab.demo.password"] [data-secret-input]')).not.toBeNull();
+    expect(q('[data-credential-field="devlab.demo.otpSecret"] [data-secret-input]')).toBeNull();
+    expect(q('[data-project-warnings]')?.textContent).toContain('secrets.local.json');
+  });
+
+  it('the help example carries no secret values, only references', () => {
+    const cfg = JSON.parse(CONFIG_EXAMPLE) as { credentials: Record<string, Record<string, unknown>> };
+    for (const cred of Object.values(cfg.credentials)) {
+      for (const [field, value] of Object.entries(cred)) {
+        if (field === 'username') continue;
+        expect(typeof value, field).toBe('object');
+      }
+    }
+  });
+});
+
+describe('a keychain field is write-only', () => {
+  it('saves once, empties the input, and never shows the value', async () => {
+    await expandProject();
+    const input = q<HTMLInputElement>('[data-secret-input]')!;
+    expect(input.type).toBe('password');
+    expect(input.value).toBe('');
+    expect(input.getAttribute('autocomplete')).toBe('new-password');
+    expect(q<HTMLButtonElement>('[data-secret-save]')?.disabled).toBe(true);
+
+    type(input, SECRET);
+    await settle();
+    expect(q<HTMLButtonElement>('[data-secret-save]')?.disabled).toBe(false);
+    q<HTMLFormElement>('[data-secret-field="devlab.demo.password"]')!.requestSubmit();
+    await settle();
+
+    expect(calls('astral_secret_set')).toEqual([
+      { projectRoot: fixtures.FIXTURE_PROJECT, credential: 'devlab.demo', field: 'password', value: SECRET },
+    ]);
+    expect(backend.secretWrites).toHaveLength(1);
+
+    const after = q<HTMLInputElement>('[data-credential-field="devlab.demo.password"] [data-secret-input]')!;
+    expect(after.value).toBe('');
+    expect(q('[data-credential-field="devlab.demo.password"] [data-field-status]')?.getAttribute('data-field-status')).toBe('set');
+    expect(q('[data-secret-note]')?.textContent).toBe('Saved to the keychain.');
+
+    // Nowhere: not in the markup, not in any attribute, not in any answer.
+    expect(host.innerHTML).not.toContain(SECRET);
+    expect(document.body.innerHTML).not.toContain(SECRET);
+    for (const el of host.querySelectorAll('input')) expect((el as HTMLInputElement).value).not.toContain(SECRET);
+    expect(JSON.stringify(answers)).not.toContain(SECRET);
+    // Exactly one command carried it.
+    const carriers = spy.mock.calls.filter((c) => JSON.stringify(c[1] ?? {}).includes(SECRET));
+    expect(carriers.map((c) => c[0])).toEqual(['astral_secret_set']);
+  });
+
+  it('a failed save says so and does not leak the value into the message', async () => {
+    await expandProject();
+    spy.mockImplementationOnce(() => Promise.reject(new Error('keychain locked')));
+    const input = q<HTMLInputElement>('[data-secret-input]')!;
+    type(input, SECRET);
+    await settle();
+    q<HTMLFormElement>('[data-secret-field="devlab.demo.password"]')!.requestSubmit();
+    await settle();
+    expect(q('[data-secret-note="error"]')?.textContent).toContain('keychain locked');
+    expect(host.innerHTML).not.toContain(SECRET);
+    expect(q('[data-credential-field="devlab.demo.password"] [data-field-status]')?.getAttribute('data-field-status')).toBe('missing');
+  });
+
+  it('a set field can be removed from the keychain', async () => {
+    await expandProject();
+    type(q<HTMLInputElement>('[data-secret-input]')!, SECRET);
+    await settle();
+    q<HTMLFormElement>('[data-secret-field="devlab.demo.password"]')!.requestSubmit();
+    await settle();
+    q<HTMLButtonElement>('[data-secret-clear]')!.click();
+    await settle();
+    expect(calls('astral_secret_clear')).toEqual([{ projectRoot: fixtures.FIXTURE_PROJECT, credential: 'devlab.demo', field: 'password' }]);
+    expect(q('[data-credential-field="devlab.demo.password"] [data-field-status]')?.getAttribute('data-field-status')).toBe('missing');
+  });
+});
