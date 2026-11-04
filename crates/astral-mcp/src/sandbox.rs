@@ -120,6 +120,17 @@ pub trait ScriptHost {
     fn call(&mut self, tool: &str, args: Value, deadline: Instant) -> Result<Value, String>;
     /// `astral.help(topic)`.
     fn help(&self, topic: Option<&str>) -> String;
+    /// A test-run operation (`astral.test`, `astral.step`, `astral.expect.*`
+    /// bookkeeping, see `testexec.rs`). Not a tool call: not counted against
+    /// `max_calls`. Hosts without test runs keep the default.
+    ///
+    /// # Errors
+    ///
+    /// What the host refused, as text.
+    fn test(&mut self, op: &str, args: Value, deadline: Instant) -> Result<Value, String> {
+        let _ = (op, args, deadline);
+        Err("test runs are not available here".into())
+    }
 }
 
 /// The global API, installed before the script runs. `__astral_*` are the
@@ -127,8 +138,8 @@ pub trait ScriptHost {
 /// global object, so a script sees only `astral` and `console`.
 const PRELUDE: &str = r#"(function (g, fns) {
   'use strict';
-  const call = g.__astral_call, help = g.__astral_help, sleep = g.__astral_sleep, log = g.__astral_log;
-  delete g.__astral_call; delete g.__astral_help; delete g.__astral_sleep; delete g.__astral_log;
+  const call = g.__astral_call, help = g.__astral_help, sleep = g.__astral_sleep, log = g.__astral_log, testop = g.__astral_test;
+  delete g.__astral_call; delete g.__astral_help; delete g.__astral_sleep; delete g.__astral_log; delete g.__astral_test;
   function invoke(tool, args) {
     if (typeof args === 'string') args = { tabId: args };
     if (args === undefined || args === null) args = {};
@@ -144,6 +155,142 @@ const PRELUDE: &str = r#"(function (g, fns) {
   astral.call = async function (tool, args) { return invoke(String(tool), args); };
   astral.help = function (topic) { return help(topic === undefined || topic === null ? '' : String(topic)); };
   astral.sleep = async function (ms) { sleep(Number(ms) || 0); };
+
+  // ── Test runs (testexec.rs does the recording) ──
+  function T(op, args) {
+    const r = JSON.parse(testop(op, JSON.stringify(args === undefined ? {} : args)));
+    if (!r.ok) { const e = new Error(r.error); e.testOp = op; throw e; }
+    return r.value;
+  }
+  let inTest = false, inStep = false;
+  class AssertionError extends Error {
+    constructor(message, assertion) { super(message); this.name = 'AssertionError'; this.assertion = assertion; }
+  }
+  function describeError(e) {
+    if (e instanceof Error) return (e.name === 'Error' || e.name === 'AssertionError') ? e.message : e.name + ': ' + e.message;
+    try { return typeof e === 'string' ? e : JSON.stringify(e); } catch (_) { return String(e); }
+  }
+  function failure(e) {
+    return { error: describeError(e), assertion: e && e.assertion ? e.assertion : null, stepFailed: !!(e && e.astralStepFailed) };
+  }
+  astral.test = async function (name, fn, opts) {
+    if (typeof name === 'function') { opts = fn; fn = name; name = 'test'; }
+    if (typeof fn !== 'function') throw new TypeError('astral.test(name, async () => {...}, {tabId, continueOnFailure, record})');
+    if (inTest) throw new Error('astral.test cannot be nested');
+    opts = opts || {};
+    T('begin', { name: String(name), tabId: opts.tabId, continueOnFailure: !!opts.continueOnFailure, record: opts.record });
+    inTest = true;
+    let fail = null;
+    try { await fn(); } catch (e) { fail = failure(e); }
+    inTest = false; inStep = false;
+    return T('end', fail || {});
+  };
+  astral.step = async function (name, fn) {
+    if (typeof name === 'function') { fn = name; name = ''; }
+    if (typeof fn !== 'function') throw new TypeError('astral.step(name, async () => {...})');
+    if (!inTest) throw new Error('astral.step runs inside astral.test(name, async () => {...}) or a run_script call with test: {name}');
+    if (inStep) throw new Error('astral.step cannot be nested');
+    T('stepStart', { name: String(name) });
+    inStep = true;
+    let fail = null, value;
+    try { value = await fn(); } catch (e) { fail = failure(e); }
+    inStep = false;
+    const r = T('stepEnd', fail || {});
+    if (r.status === 'failed' && r.stop) {
+      const e = new Error('step "' + name + '" failed' + (fail ? ': ' + fail.error : ': an expectation failed'));
+      e.astralStepFailed = true;
+      throw e;
+    }
+    return value;
+  };
+  function check(a) {
+    a.pass = !!a.pass;
+    if (inTest) T('assert', a);
+    if (!a.pass) {
+      throw new AssertionError('expect.' + a.kind + ' failed: ' + a.description +
+        (a.expected !== undefined ? ' — expected ' + a.expected : '') + (a.actual !== undefined ? ', got ' + a.actual : '') +
+        (a.message ? ' (' + a.message + ')' : ''), a);
+    }
+    return a;
+  }
+  function locArgs(loc) {
+    if (typeof loc === 'string') return /^e\d+$/.test(loc) ? { ref: loc } : { text: loc };
+    if (loc && typeof loc === 'object' && !Array.isArray(loc)) {
+      const a = {};
+      for (const k of ['ref', 'role', 'name', 'text', 'nth', 'exact']) if (loc[k] !== undefined) a[k] = loc[k];
+      return a;
+    }
+    throw new TypeError('a locator is {role, name, text, nth, exact}, a ref like "e12", or a text');
+  }
+  function locText(loc) {
+    const a = locArgs(loc);
+    if (a.ref) return 'ref ' + a.ref;
+    return [a.role, a.name !== undefined ? JSON.stringify(String(a.name)) : null, a.text !== undefined ? 'text ' + JSON.stringify(String(a.text)) : null, a.nth !== undefined ? 'nth ' + a.nth : null].filter(Boolean).join(' ');
+  }
+  const timeoutOf = (o) => Math.min(30000, Math.max(0, Number(o && o.timeoutMs !== undefined ? o.timeoutMs : 5000) || 0));
+  const expect = {
+    visible: async function (loc, o) {
+      const r = invoke('verify_element', Object.assign(locArgs(loc), { state: 'visible', timeoutMs: timeoutOf(o) }));
+      return check({ kind: 'visible', description: locText(loc) + ' is visible', pass: r.pass, message: r.evidence });
+    },
+    hidden: async function (loc, o) {
+      const r = invoke('verify_element', Object.assign(locArgs(loc), { state: 'hidden', timeoutMs: timeoutOf(o) }));
+      return check({ kind: 'hidden', description: locText(loc) + ' is hidden', pass: r.pass, message: r.evidence });
+    },
+    text: async function (loc, contains, o) {
+      if (contains === undefined || (contains !== null && typeof contains === 'object')) {
+        o = contains;
+        const text = String(loc);
+        const r = invoke('verify_text_visible', { text, timeoutMs: timeoutOf(o) });
+        return check({ kind: 'text', description: 'text ' + JSON.stringify(text) + ' is visible', pass: r.pass, expected: text, message: r.evidence });
+      }
+      const want = String(contains);
+      const r = invoke('verify_element', Object.assign(locArgs(loc), { text: want, state: 'visible', timeoutMs: timeoutOf(o) }));
+      let actual;
+      if (!r.pass) {
+        try {
+          const f = invoke('find', Object.assign(locArgs(loc), { limit: 3 }));
+          actual = f.matches && f.matches.length ? f.matches.map((m) => JSON.stringify(String(m.text || m.name || m.value || '').slice(0, 120))).join(', ') : 'no element matches ' + locText(loc);
+        } catch (e) { actual = e.message; }
+      }
+      return check({ kind: 'text', description: locText(loc) + ' contains ' + JSON.stringify(want), pass: r.pass, expected: want, actual, message: r.evidence });
+    },
+    url: async function (want, o) {
+      const t = timeoutOf(o);
+      if (want instanceof RegExp) {
+        const until = Date.now() + t;
+        let url = '';
+        for (;;) {
+          url = String(T('page', {}).url || '');
+          want.lastIndex = 0;
+          if (want.test(url) || Date.now() >= until) break;
+          sleep(200);
+        }
+        want.lastIndex = 0;
+        return check({ kind: 'url', description: 'URL matches ' + String(want), pass: want.test(url), expected: String(want), actual: url });
+      }
+      const r = invoke('verify_url', { pattern: String(want), timeoutMs: t });
+      return check({ kind: 'url', description: 'URL contains ' + JSON.stringify(String(want)), pass: r.pass, expected: String(want), message: r.evidence });
+    },
+    request: async function (m, o) {
+      m = m || {};
+      const r = T('expectRequest', { urlContains: m.urlContains, method: m.method, status: m.status, timeoutMs: timeoutOf(o || m) });
+      if (!r.pass) throw new AssertionError(r.text, r.assertion);
+      return r.assertion;
+    },
+    noErrors: async function (o) {
+      o = o || {};
+      const r = T('expectNoErrors', { kinds: o.kinds, waitMs: o.waitMs, ignoreStatus: o.ignoreStatus, ignore: o.ignore });
+      if (!r.pass) throw new AssertionError(r.text, r.assertion);
+      return r.assertion;
+    },
+  };
+  astral.expect = Object.freeze(expect);
+  astral.screenshot = async function (args) {
+    if (!inTest) return invoke('screenshot', args);
+    if (typeof args === 'string') args = { name: args };
+    return T('screenshot', args || {});
+  };
   g.astral = Object.freeze(astral);
   function fmt(x) {
     if (typeof x === 'string') return x;
@@ -234,6 +381,20 @@ pub fn run_blocking<H: ScriptHost + 'static>(code: &str, fns: &[(String, String)
             )?;
             let h = Rc::clone(&host);
             globals.set(
+                "__astral_test",
+                Function::new(ctx.clone(), move |op: String, args: String| -> String {
+                    let r = match serde_json::from_str::<Value>(&args) {
+                        Ok(a) => h.borrow_mut().test(&op, a, deadline),
+                        Err(e) => Err(format!("bad arguments: {e}")),
+                    };
+                    match r {
+                        Ok(v) => json!({ "ok": true, "value": v }).to_string(),
+                        Err(e) => json!({ "ok": false, "error": e }).to_string(),
+                    }
+                })?,
+            )?;
+            let h = Rc::clone(&host);
+            globals.set(
                 "__astral_help",
                 Function::new(ctx.clone(), move |topic: String| -> String { h.borrow().help(Some(topic.as_str()).filter(|t| !t.is_empty())) })?,
             )?;
@@ -289,6 +450,11 @@ pub fn run_blocking<H: ScriptHost + 'static>(code: &str, fns: &[(String, String)
                     let msg = v.get("error").and_then(Value::as_str).unwrap_or("the script failed").to_owned();
                     if msg.contains("out of memory") {
                         Err((Failure::Memory, memory_message(limits)))
+                    } else if msg == "null" {
+                        // QuickJS rejects with null when it cannot even
+                        // allocate its "out of memory" error. A script that
+                        // literally throws null lands here too.
+                        Err((Failure::Memory, format!("{} (or the script threw null)", memory_message(limits))))
                     } else {
                         Err((Failure::Exception, msg))
                     }

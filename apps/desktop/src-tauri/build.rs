@@ -139,6 +139,11 @@ fn main() {
                 "devtools_console_list",
                 "devtools_navigations_list",
                 "devtools_activity_clear",
+                // Test runs (`src/devmcp/mod.rs`, #31): the list of runs
+                // `astral.test` recorded, and opening a run's report.html in
+                // the system browser (or revealing its folder). Main window only.
+                "devtools_test_runs_list",
+                "devtools_test_run_open",
                 // `commands/resources.rs`: memory/CPU per web view and
                 // process. Main window only (default.json; each command also
                 // re-checks the caller's label).

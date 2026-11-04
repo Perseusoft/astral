@@ -89,6 +89,8 @@
     "allow-devtools-console-list",
     "allow-devtools-navigations-list",
     "allow-devtools-activity-clear",
+    "allow-devtools-test-runs-list",
+    "allow-devtools-test-run-open",
     "allow-resources-snapshot",
     "allow-resources-watch",
     "allow-resources-unwatch",

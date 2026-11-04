@@ -416,7 +416,7 @@ async fn run_script_end_to_end() {
     assert!(notes.iter().any(|n| n["method"] == "notifications/tools/list_changed"), "{notes:?}");
     let mut compact = names(&list);
     compact.sort();
-    assert_eq!(compact, ["errors", "list_tabs", "open_tab", "run_script", "screenshot", "snapshot"]);
+    assert_eq!(compact, ["errors", "list_tabs", "open_tab", "run_script", "screenshot", "snapshot", "test_run_get"]);
     // Everything else is still reachable through a script.
     let r = c.call("run_script", json!({"code": "return (await astral.find({role: 'button'})) !== undefined", "tabId": "panel-1"})).await;
     assert!(text(&r).contains("Error") || text(&r).contains("\"result\":true"), "{r}");

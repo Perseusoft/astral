@@ -111,7 +111,7 @@ pub(crate) fn sanitize_locator(v: &Value) -> Result<Value, String> {
 }
 
 /// `{ref}` or `{locator}` for an op, from the tool's `ref`/`locator` arguments.
-fn target(args: &Map<String, Value>, required: bool) -> Result<Map<String, Value>, String> {
+pub(crate) fn target(args: &Map<String, Value>, required: bool) -> Result<Map<String, Value>, String> {
     let mut m = Map::new();
     if let Some(r) = arg_str(args, "ref") {
         m.insert("ref".into(), json!(valid_ref(r)?));
@@ -344,6 +344,8 @@ impl<H: Host> Handler<H> {
                 "verify_url" => self.verify_url(id, tab, args).await,
                 "batch" => self.batch(id, tab, tabs, settings, args).await,
                 "run_script" => self.run_script(args).await,
+                "test_runs_list" => self.test_runs_list(args).await,
+                "test_run_get" => self.test_run_get(args, settings).await,
                 "network_requests" => {
                     refresh_capture(host, id).await;
                     let (q, detail, include_bodies) = listing::network_query(args)?;
@@ -844,6 +846,10 @@ impl<H: Host> Handler<H> {
             }
         }
         out.insert("typed".into(), json!(chars));
+        if f.get("sensitive").and_then(Value::as_bool) == Some(true) {
+            // A password/one-time-code/card field: test reports mask what was typed.
+            out.insert("sensitive".into(), json!(true));
+        }
         out.insert("ref".into(), json!(r));
         out.insert("target".into(), f.get("fingerprint").cloned().unwrap_or(Value::Null));
         put_native(&mut out, used, note);

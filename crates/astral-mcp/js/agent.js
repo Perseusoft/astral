@@ -1173,7 +1173,9 @@ if (!globalThis.__astralDev) {
       pendingField = { el, before, expected: args.append ? before + typed : typed };
       armProbe(el);
       const active = el.ownerDocument.activeElement === el;
-      return { ref: refFor(el), doc: DOC_ID, url: location.href, multiline, focused: active, fingerprint: fingerprint(el) };
+      // sensitive: a password (or one-time-code/card) field, so the caller can
+      // keep what was typed out of reports and logs.
+      return { ref: refFor(el), doc: DOC_ID, url: location.href, multiline, focused: active, sensitive: isSensitive(el), fingerprint: fingerprint(el) };
     }
     function checkField() {
       if (!pendingField) return { doc: DOC_ID, known: false };
@@ -1509,9 +1511,97 @@ if (!globalThis.__astralDev) {
       return { result: JSON.parse(json) };
     }
 
+    // ── Test-run action markers ─────────────────────────────────────────────
+    // During an agent's test run (run_script + astral.test) each action is
+    // shown on the page: a box around the target, a ripple at the click point
+    // and a caption. For the person watching the tab and for the run's
+    // screenshots. It lives in a CLOSED shadow root under an aria-hidden,
+    // pointer-events:none host, and the caption is CSS generated content, so
+    // snapshots, find/verify* and hit-testing (elementFromPoint, the click
+    // occlusion check) never see it. It removes itself after holdMs and on
+    // clearMarks (end of the run); a navigation takes it away with the page.
+    let markHost = null;
+    let markRootEl = null;
+    let markTimer = 0;
+    const MARK_CSS = ':host{all:initial}' +
+      '.box{position:fixed;border:3px solid #ff3b6b;border-radius:6px;box-shadow:0 0 0 4px rgba(255,59,107,.25);transition:opacity .3s}' +
+      '.dot{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff3b6b;box-shadow:0 0 0 3px #fff}' +
+      '.ring{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:3px solid #ff3b6b;animation:astral-ripple 1s ease-out infinite}' +
+      '@keyframes astral-ripple{from{transform:scale(1);opacity:1}to{transform:scale(4);opacity:0}}' +
+      '.cap{position:fixed;max-width:60vw;padding:6px 10px;border-radius:8px;background:rgba(20,20,28,.92);color:#fff;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.35)}' +
+      '.cap::after{content:attr(data-caption)}';
+    function markRoot() {
+      if (markHost && markHost.isConnected && markRootEl) return markRootEl;
+      const host = document.createElement('astral-test-marker');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important;display:block!important;';
+      markRootEl = host.attachShadow({ mode: 'closed' });
+      (document.body || document.documentElement).appendChild(host);
+      markHost = host;
+      return markRootEl;
+    }
+    function clearMarks() {
+      clearTimeout(markTimer);
+      if (markHost) markHost.remove();
+      markHost = null;
+      markRootEl = null;
+      return { cleared: true };
+    }
+    function markAction(args) {
+      let rect = null;
+      let sensitive = false;
+      if (args.ref || args.locator) {
+        try {
+          const el = target(args);
+          sensitive = isSensitive(el);
+          if (el.ownerDocument === document) {
+            bringIntoView(el);
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 || r.height > 0) rect = r;
+          }
+        } catch (_) {}
+      }
+      const root = markRoot();
+      root.innerHTML = '';
+      const style = document.createElement('style');
+      style.textContent = MARK_CSS;
+      root.appendChild(style);
+      const add = (cls, css) => { const d = document.createElement('div'); d.className = cls; d.style.cssText = css; root.appendChild(d); return d; };
+      const vw = innerWidth;
+      const vh = innerHeight;
+      let x = null;
+      let y = null;
+      if (rect) {
+        x = Math.round(rect.left + rect.width / 2);
+        y = Math.round(rect.top + rect.height / 2);
+        add('box', `left:${rect.left - 4}px;top:${rect.top - 4}px;width:${rect.width + 8}px;height:${rect.height + 8}px`);
+        if (args.pointer !== false) {
+          add('ring', `left:${x}px;top:${y}px`);
+          add('dot', `left:${x}px;top:${y}px`);
+        }
+      }
+      // {text} is what is being typed: masked for a password or other
+      // sensitive field, which the caller learns from `sensitive`.
+      const typed = sensitive ? '••••••' : String(args.typed == null ? '' : args.typed).slice(0, 60);
+      const caption = String(args.caption || '').replace('{text}', typed).slice(0, 160);
+      if (caption) {
+        const top = rect ? (rect.bottom + 44 < vh ? rect.bottom + 12 : Math.max(8, rect.top - 40)) : 12;
+        const left = rect ? Math.max(8, Math.min(rect.left, vw - 320)) : 12;
+        add('cap', `left:${left}px;top:${top}px`).setAttribute('data-caption', caption);
+      }
+      clearTimeout(markTimer);
+      const hold = Math.min(Math.max(Number(args.holdMs) || 2500, 300), 15000);
+      markTimer = setTimeout(clearMarks, hold);
+      return {
+        found: !!rect, sensitive, x, y, vw, vh,
+        box: rect ? { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) } : null,
+      };
+    }
+
     const OPS = {
       snapshot, find, point, click, type, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
+      markAction, clearMarks,
     };
 
     async function call(op, argsJson) {

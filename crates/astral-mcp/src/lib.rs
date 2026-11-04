@@ -19,6 +19,10 @@
 //! | [`input`] | native (trusted) input: key strokes, text, clicks |
 //! | [`nav`] | did an action navigate? the settle state machine |
 //! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
+//! | [`testrun`] | test runs: the report model, redaction of typed secrets, folders, listing, retention |
+//! | [`testexec`] | test runs inside `run_script`: steps, evidence, expect, action markers, recording, `test_runs_*` tools |
+//! | [`report_html`] | a test run's `report.html` |
+//! | [`apng`] | frames → animated PNG, without decoding |
 //! | [`script`] | `run_script`: the bridge from the sandbox to permission-checked, audited tool calls; `astral.help` |
 //! | [`scripts`] | the isolated-world agent script and the page-world capture script |
 //! | [`untrusted`] | marking page text as untrusted for the agent |
@@ -27,6 +31,7 @@
 
 #![warn(clippy::pedantic)]
 
+pub mod apng;
 pub mod audit;
 pub mod bridge;
 pub mod capture;
@@ -38,12 +43,15 @@ pub mod listing;
 pub mod nav;
 pub mod policy;
 pub mod redact;
+pub mod report_html;
 pub mod sandbox;
 pub mod script;
 pub mod scripts;
 pub mod server;
 pub mod snapdiff;
 pub mod sourcemaps;
+pub mod testexec;
+pub mod testrun;
 pub mod tools;
 pub mod transport;
 pub mod untrusted;

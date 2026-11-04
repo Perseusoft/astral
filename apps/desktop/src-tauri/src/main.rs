@@ -271,6 +271,9 @@ fn main() {
             devmcp::devtools_console_list,
             devmcp::devtools_navigations_list,
             devmcp::devtools_activity_clear,
+            // Test runs (#31): list them and open a report. Main window only.
+            devmcp::devtools_test_runs_list,
+            devmcp::devtools_test_run_open,
             // Resource usage per web view and process (`commands/resources.rs`).
             // Main window only, like Developer mode.
             commands::resources::resources_snapshot,

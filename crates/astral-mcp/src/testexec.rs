@@ -1,0 +1,1178 @@
+//! Test runs, the async side: what `astral.test` / `astral.step` /
+//! `astral.expect.*` / `astral.screenshot` do inside `run_script`, the action
+//! markers and recordings, and the `test_runs_list` / `test_run_get` tools.
+//!
+//! The sandbox reaches these through `__test:<op>` calls on the same channel
+//! as tool calls (`script.rs`). One [`TestSession`] lives for one
+//! `run_script` call and holds at most one active run. Everything a run
+//! captures goes through the same checks as a tool call: the `tests` group
+//! for the run itself, and per piece of evidence the group it needs
+//! (screenshot, network, console/errors) and the tab's reachability, read
+//! fresh each time. Evidence captures are audited as `run_script:<what>` with
+//! `via: run_script:<runId>`.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::capture::{clean_text, redact_url, ConsoleLevel};
+use crate::hub::{is_failed, ConsoleQuery, NetworkQuery};
+use crate::listing;
+use crate::policy::{self, Settings, ToolGroup};
+use crate::server::{arg_bool, arg_u64, now_ms, refresh_capture, Handler, Host, Out, TabInfo, ToolOut};
+use crate::testrun::{
+    self, Action, Assertion, ConsoleLine, ErrorLine, Evidence, Frame, NetEvidence, Point, RecordMode, Report, Shot, Status, Step, Video,
+    MASK,
+};
+
+/// Tools whose calls a run records as actions (and marks on the page).
+const ACTING: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "open_tab", "click", "type", "select", "press_key", "scroll", "wait_for", "batch", "evaluate"];
+/// …and of those, the ones marked on the page and photographed in `actions` mode.
+const MARKED: &[&str] = &["navigate", "back", "forward", "reload", "hard_reload", "click", "type", "select", "press_key"];
+/// Runs per `run_script` call.
+const MAX_RUNS_PER_SCRIPT: usize = 10;
+/// How long a marker stays on screen before the action runs.
+const MARK_LEAD: Duration = Duration::from_millis(150);
+/// The name of a screenshot taken because a step failed (also what makes
+/// [`Handler::capture`] add `errorDetails` and `debug`).
+const FAILED_SHOT: &str = "fallo";
+const SHOT_TIMEOUT: Duration = Duration::from_secs(8);
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Cursors {
+    /// Network/console `seq` (one counter for both).
+    seq: u64,
+    /// The tab's Error Inbox `seq`.
+    errors: u64,
+}
+
+struct OpenStep {
+    step: Step,
+    cursors: Cursors,
+}
+
+struct Recorder {
+    stop: Arc<AtomicBool>,
+    handle: tokio::task::JoinHandle<Video>,
+}
+
+struct ActiveRun {
+    report: Report,
+    dir: PathBuf,
+    root: PathBuf,
+    /// Typed into sensitive fields during the run: masked wherever they appear.
+    secrets: Vec<String>,
+    tab: Option<String>,
+    /// Where the last step ended (or the run started): evidence of a failure
+    /// outside a step starts here.
+    cursors: Cursors,
+    step: Option<OpenStep>,
+    shots: usize,
+    /// Notes already given once (a group that is off).
+    noted: Vec<String>,
+    recorder: Option<Recorder>,
+    started: Instant,
+}
+
+impl ActiveRun {
+    fn note_once(&mut self, ev: &mut Evidence, note: String) {
+        if !self.noted.contains(&note) {
+            self.noted.push(note.clone());
+            ev.notes.push(note);
+        }
+    }
+}
+
+/// The test state of one `run_script` call.
+#[derive(Default)]
+pub(crate) struct TestSession {
+    active: Option<ActiveRun>,
+    /// Briefs of the runs finished in this call, for the script's result.
+    pub(crate) finished: Vec<Value>,
+}
+
+impl TestSession {
+    /// The tab a test named, which tool calls in it default to.
+    pub(crate) fn default_tab(&self) -> Option<&str> {
+        self.active.as_ref().and_then(|a| a.tab.as_deref())
+    }
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+}
+
+fn s_of(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn ms_since(t: Instant) -> u64 {
+    u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `role "name"`, `text "…"` or `ref e12`: how an action's target is shown.
+fn target_desc(args: &Value) -> Option<String> {
+    if let Some(r) = args.get("ref").and_then(Value::as_str) {
+        return Some(format!("ref {}", clean_text(r, 20, false)));
+    }
+    let loc = args.get("locator")?;
+    let mut parts = Vec::new();
+    if let Some(r) = loc.get("role").and_then(Value::as_str) {
+        parts.push(clean_text(r, 40, false));
+    }
+    if let Some(n) = loc.get("name").and_then(Value::as_str) {
+        parts.push(format!("\"{}\"", clean_text(n, 80, false)));
+    }
+    if let Some(t) = loc.get("text").and_then(Value::as_str) {
+        parts.push(format!("text \"{}\"", clean_text(t, 80, false)));
+    }
+    if let Some(n) = loc.get("nth").and_then(Value::as_u64) {
+        parts.push(format!("nth {n}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// The name a caption quotes: the locator's name/text, else the ref.
+fn caption_name(args: &Value, result: Option<&Value>) -> String {
+    let from_result = result.and_then(|r| r.pointer("/target/name")).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let loc = args.get("locator");
+    let n = loc
+        .and_then(|l| l.get("name").or_else(|| l.get("text")))
+        .and_then(Value::as_str)
+        .or(from_result)
+        .or_else(|| args.get("ref").and_then(Value::as_str))
+        .unwrap_or("");
+    clean_text(n, 60, false)
+}
+
+/// The caption shown on the page before an action. `{text}` is replaced
+/// page-side by what is typed, or a mask for a sensitive field.
+fn caption_for(tool: &str, args: &Value) -> String {
+    let name = caption_name(args, None);
+    match tool {
+        "click" => {
+            if args.get("doubleClick").and_then(Value::as_bool) == Some(true) {
+                format!("doble clic «{name}»")
+            } else {
+                format!("clic «{name}»")
+            }
+        }
+        "type" => format!("escribir «{{text}}» en «{name}»"),
+        "select" => {
+            let vals: Vec<String> = args.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|v| clean_text(v, 30, false)).collect()).unwrap_or_default();
+            format!("elegir «{}» en «{name}»", vals.join(", "))
+        }
+        "press_key" => {
+            let key = args.get("key").and_then(Value::as_str).map(|k| clean_text(k, 30, false)).unwrap_or_default();
+            if name.is_empty() { format!("tecla «{key}»") } else { format!("tecla «{key}» en «{name}»") }
+        }
+        "navigate" => format!("navegar a {}", args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default()),
+        "back" => "atrás".into(),
+        "forward" => "adelante".into(),
+        "reload" | "hard_reload" => "recargar".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// Does an `astral.type`/`fill` call type a secret? Conservative: the page
+/// said the field is sensitive, its name says so, the script said so, or the
+/// call failed (a refused password field included).
+fn typed_secret(args: &Value, result: &Result<Value, String>, marked_sensitive: bool) -> bool {
+    if marked_sensitive || args.get("secret").and_then(Value::as_bool) == Some(true) || result.is_err() {
+        return true;
+    }
+    if let Ok(v) = result {
+        if v.get("sensitive").and_then(Value::as_bool) == Some(true) {
+            return true;
+        }
+        let fp = v.get("target").map(Value::to_string).unwrap_or_default();
+        if testrun::names_a_secret(&fp) {
+            return true;
+        }
+    }
+    target_desc(args).is_some_and(|d| testrun::names_a_secret(&d))
+}
+
+/// An error as a person reads it in the report: the untrusted-content
+/// envelope around quoted page text (`untrusted::wrap`, meant for agents)
+/// replaced by the quoted text itself. The report labels page data as such.
+fn plain(s: &str) -> String {
+    const OPEN: &str = "<<<UNTRUSTED_PAGE_CONTENT ";
+    const CLOSE: &str = "<<<END_UNTRUSTED_PAGE_CONTENT ";
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(OPEN) {
+        let lead = rest[..i].rfind("The block below is").unwrap_or(i);
+        let Some(body_at) = rest[i..].find(">>>").map(|k| i + k + 3) else { break };
+        let Some(end) = rest[body_at..].find(CLOSE).map(|k| body_at + k) else { break };
+        let after = rest[end..].find(">>>").map_or(rest.len(), |k| end + k + 3);
+        out.push_str(&rest[..lead]);
+        out.push_str(rest[body_at..end].trim());
+        rest = &rest[after..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn assertion_from(v: &Value) -> Option<Assertion> {
+    let kind = s_of(v, "kind")?;
+    Some(Assertion {
+        kind: clean_text(&kind, 30, false),
+        description: clean_text(&s_of(v, "description").unwrap_or_default(), 300, false),
+        pass: v.get("pass").and_then(Value::as_bool).unwrap_or(false),
+        expected: s_of(v, "expected").map(|s| clean_text(&s, 300, false)),
+        actual: s_of(v, "actual").map(|s| clean_text(&s, 600, true)),
+        message: s_of(v, "message").map(|s| clean_text(&s, 600, true)),
+        ts: now_ms(),
+    })
+}
+
+/// The HTTP status a "Failed to load resource: … status of 401 (…)" style
+/// message names.
+fn status_in_message(msg: &str) -> Option<u16> {
+    let i = msg.find("status of ")? + "status of ".len();
+    msg[i..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// Should `expect.noErrors` ignore this Error Inbox group?
+fn ignored(group: &Value, statuses: &[u16], substrings: &[String]) -> bool {
+    let msg = group.get("message").and_then(Value::as_str).unwrap_or_default();
+    let status = group.pointer("/request/status").and_then(Value::as_u64).and_then(|s| u16::try_from(s).ok()).or_else(|| status_in_message(msg));
+    status.is_some_and(|s| statuses.contains(&s)) || substrings.iter().any(|x| !x.is_empty() && msg.to_lowercase().contains(&x.to_lowercase()))
+}
+
+impl<H: Host> Handler<H> {
+    fn tests_allowed(settings: &Settings) -> Result<(), String> {
+        if !settings.enabled || !settings.groups.allows(ToolGroup::Tests) {
+            return Err("test runs are turned off by the user (Astral → Settings → Developer: scripts and tests)".into());
+        }
+        Ok(())
+    }
+
+    /// The tab, if `tool` may be used on it right now.
+    async fn allowed(&self, tool: &str, tab: &str) -> Result<(Settings, TabInfo), String> {
+        let host = &*self.shared.host;
+        let settings = host.settings();
+        let tabs = host.list_tabs().await;
+        let t = tabs.into_iter().find(|t| t.id == tab);
+        let facts = t.as_ref().map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+        policy::authorize(&settings, tool, Some(tab), facts).map_err(|e| e.to_string())?;
+        t.map(|t| (settings, t)).ok_or_else(|| format!("tab {tab} does not exist or is not shared with AI"))
+    }
+
+    async fn cursors(&self, tab: Option<&str>) -> Cursors {
+        let Some(tab) = tab else { return Cursors::default() };
+        if self.allowed("errors", tab).await.is_err() && self.allowed("network_requests", tab).await.is_err() {
+            return Cursors::default();
+        }
+        let host = &*self.shared.host;
+        refresh_capture(host, tab).await;
+        let (_, seq) = host.hub().network(tab, &NetworkQuery { since: u64::MAX, limit: 1, ..NetworkQuery::default() });
+        Cursors { seq, errors: host.hub().errors.list(tab, u64::MAX).next_seq }
+    }
+
+    /// One `__test:<op>` from the sandbox.
+    pub(crate) async fn test_op(&self, s: &mut TestSession, op: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        let settings = self.shared.host.settings();
+        Self::tests_allowed(&settings)?;
+        let args = if args.is_object() { args } else { json!({}) };
+        match op {
+            "begin" => self.test_begin(s, &args, default_tab, run, &settings).await,
+            "end" => self.test_end(s, &args, run).await,
+            "stepStart" => self.step_start(s, &args).await,
+            "stepEnd" => self.step_end(s, &args, run).await,
+            "assert" => {
+                let a = assertion_from(&args).ok_or("an assertion needs a kind")?;
+                if let Some(r) = s.active.as_mut() {
+                    push_assertion(r, a);
+                }
+                Ok(Value::Null)
+            }
+            "screenshot" => {
+                let r = s.active.as_mut().ok_or("astral.screenshot({name}) saves to a test run: call it inside astral.test")?;
+                let name = s_of(&args, "name").map_or_else(|| "captura".into(), |n| clean_text(&n, 80, false));
+                let label = r.step.as_ref().map_or(0, |o| o.step.index);
+                let shot = self.save_shot(r, label, &name, false, arg_bool(args.as_object().unwrap_or(&Map::new()), "fullPage"), run).await?;
+                let out = json!({ "taken": true, "file": shot.file, "bytes": shot.bytes });
+                match r.step.as_mut() {
+                    Some(o) => o.step.evidence.screenshots.push(shot),
+                    None => r.report.evidence.get_or_insert_with(Evidence::default).screenshots.push(shot),
+                }
+                Ok(out)
+            }
+            "page" => {
+                let tab = s.default_tab().or(default_tab).ok_or("no tab: pass tabId to run_script or to astral.test")?.to_owned();
+                let (_, t) = self.allowed("verify_url", &tab).await?;
+                let url = self.shared.host.page_state(&tab).await.map(|p| p.url).unwrap_or(t.url);
+                Ok(json!({ "url": url, "title": t.title }))
+            }
+            "expectRequest" => self.expect_request(s, &args, default_tab).await,
+            "expectNoErrors" => self.expect_no_errors(s, &args, default_tab, &settings).await,
+            other => Err(format!("unknown test operation {}", clean_text(other, 30, false))),
+        }
+    }
+
+    async fn test_begin(&self, s: &mut TestSession, args: &Value, default_tab: Option<&str>, run: &str, settings: &Settings) -> Result<Value, String> {
+        if s.active.is_some() {
+            return Err("a test is already running: astral.test cannot be nested".into());
+        }
+        if s.finished.len() >= MAX_RUNS_PER_SCRIPT {
+            return Err(format!("at most {MAX_RUNS_PER_SCRIPT} test runs per run_script call"));
+        }
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no folder to save test runs in")?;
+        let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "test".into());
+        let record = match args.get("record").and_then(Value::as_str) {
+            None => RecordMode::Steps,
+            Some(m) => RecordMode::parse(m).ok_or("record must be 'off', 'steps', 'actions' or 'video'")?,
+        };
+        let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
+        if let Some(t) = &tab {
+            self.allowed("list_tabs", t).await.ok();
+            let tabs = self.shared.host.list_tabs().await;
+            if !tabs.iter().any(|x| &x.id == t && policy::tab_reachable(settings, x.kind, x.shared)) {
+                return Err(format!("tab {} does not exist or is not shared with AI", clean_text(t, 80, false)));
+            }
+        }
+        let started_at = now_ms();
+        let (root2, name2) = (root.clone(), name.clone());
+        let (id, dir) = tokio::task::spawn_blocking(move || testrun::create_run_dir(&root2, started_at, &name2))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("could not create the test run folder: {e}"))?;
+        let mut report = Report::new(id.clone(), name, started_at, run.to_owned());
+        report.tab_id.clone_from(&tab);
+        report.continue_on_failure = args.get("continueOnFailure").and_then(Value::as_bool).unwrap_or(false);
+        report.record = record;
+        report.client = self.shared.client_name(self.session);
+        let cursors = self.cursors(tab.as_deref()).await;
+        let mut active = ActiveRun {
+            report,
+            dir: dir.clone(),
+            root,
+            secrets: Vec::new(),
+            tab,
+            cursors,
+            step: None,
+            shots: 0,
+            noted: Vec::new(),
+            recorder: None,
+            started: Instant::now(),
+        };
+        if record == RecordMode::Video {
+            self.start_recorder(&mut active, run).await;
+        }
+        write_now(&active, false).await;
+        self.live(&active, &format!("test «{}» started: run {id} (resource {})", active.report.name, crate::server::test_run_resource_uri(&id)));
+        self.record_via("run_script:test", active.tab.clone(), None, Some(&format!("run_script:{run}")));
+        s.active = Some(active);
+        Ok(json!({ "id": id, "dir": dir.display().to_string() }))
+    }
+
+    async fn step_start(&self, s: &mut TestSession, args: &Value) -> Result<Value, String> {
+        let r = s.active.as_mut().ok_or("astral.step runs inside astral.test(name, async () => {...}) or a run_script call with test: {name}")?;
+        if r.step.is_some() {
+            return Err("astral.step cannot be nested".into());
+        }
+        if r.report.steps.len() >= testrun::MAX_STEPS {
+            return Err(format!("a test run records at most {} steps", testrun::MAX_STEPS));
+        }
+        let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("paso {}", r.report.steps.len() + 1));
+        let tab = r.tab.clone();
+        let cursors = self.cursors(tab.as_deref()).await;
+        let index = r.report.steps.len() + 1;
+        let now = now_ms();
+        r.step = Some(OpenStep {
+            step: Step {
+                index,
+                name,
+                status: Status::Running,
+                started_at: now,
+                ended_at: now,
+                duration_ms: 0,
+                error: None,
+                failed_assertion: None,
+                assertions: Vec::new(),
+                actions: Vec::new(),
+                evidence: Evidence::default(),
+            },
+            cursors,
+        });
+        if let Some(r) = s.active.as_ref() {
+            let name = r.step.as_ref().map(|o| o.step.name.clone()).unwrap_or_default();
+            self.live(r, &format!("step {index} «{name}» started"));
+        }
+        Ok(json!({ "index": index }))
+    }
+
+    async fn step_end(&self, s: &mut TestSession, args: &Value, run: &str) -> Result<Value, String> {
+        let r = s.active.as_mut().ok_or("no test is running")?;
+        let Some(OpenStep { mut step, cursors }) = r.step.take() else { return Err("no step is running".into()) };
+        let error = s_of(args, "error").map(|e| clean_text(&plain(&e), 2000, true));
+        let thrown = args.get("assertion").and_then(assertion_from);
+        let failed = error.is_some() || step.assertions.iter().any(|a| !a.pass);
+        step.status = if failed { Status::Failed } else { Status::Passed };
+        step.error = error;
+        step.failed_assertion = thrown.filter(|a| !a.pass).or_else(|| step.assertions.iter().rev().find(|a| !a.pass).cloned());
+        let shot = match r.report.record {
+            RecordMode::Off => failed,
+            _ => true,
+        };
+        let label = step.index;
+        let mut ev = self.capture(r, cursors, label, if failed { FAILED_SHOT } else { "final" }, shot, run).await;
+        // Explicit screenshots taken during the step come first.
+        let mut shots = std::mem::take(&mut step.evidence.screenshots);
+        shots.append(&mut ev.screenshots);
+        ev.screenshots = shots;
+        step.evidence = ev;
+        step.ended_at = now_ms();
+        step.duration_ms = u64::try_from(step.ended_at.saturating_sub(step.started_at)).unwrap_or(0);
+        let index = step.index;
+        r.report.steps.push(step);
+        r.report.recount();
+        r.cursors = self.cursors(r.tab.clone().as_deref()).await;
+        write_now(r, false).await;
+        let stop = failed && !r.report.continue_on_failure;
+        if let Some(st) = r.report.steps.last() {
+            // Progress messages reach the agent outside the untrusted
+            // envelope, so they carry only what the script itself wrote (step
+            // names, what an expect checked), never page text: the error and
+            // what the page actually showed are in the report.
+            let why = st
+                .failed_assertion
+                .as_ref()
+                .map(|a| format!("expect.{} {}", a.kind, a.description))
+                .or_else(|| st.error.as_ref().map(|_| format!("it threw (test_run_get {} for the error and evidence)", r.report.id)));
+            let msg = match why {
+                Some(w) if failed => format!("step {index} «{}» failed after {} ms: {w}{}", st.name, st.duration_ms, if stop { " — stopping" } else { "" }),
+                _ => format!("step {index} «{}» passed in {} ms", st.name, st.duration_ms),
+            };
+            self.live(r, &msg);
+        }
+        Ok(json!({ "index": index, "status": if failed { "failed" } else { "passed" }, "stop": stop }))
+    }
+
+    async fn test_end(&self, s: &mut TestSession, args: &Value, run: &str) -> Result<Value, String> {
+        let error = if args.get("stepFailed").and_then(Value::as_bool) == Some(true) { None } else { s_of(args, "error").map(|e| clean_text(&plain(&e), 2000, true)) };
+        let assertion = args.get("assertion").and_then(assertion_from);
+        Ok(self.finish_run(s, error, assertion, run).await)
+    }
+
+    /// Close the active run (normally, or because the script ended or was
+    /// stopped): close an open step, capture failure evidence, stop the
+    /// recording, write the report, prune old runs. Returns the brief.
+    pub(crate) async fn finish_run(&self, s: &mut TestSession, error: Option<String>, assertion: Option<Assertion>, run: &str) -> Value {
+        let Some(mut r) = s.active.take() else { return Value::Null };
+        if let Some(OpenStep { mut step, cursors }) = r.step.take() {
+            step.status = Status::Failed;
+            step.error = Some(error.clone().unwrap_or_else(|| "the test ended while this step was running".into()));
+            let label = step.index;
+            let mut ev = self.capture(&mut r, cursors, label, FAILED_SHOT, true, run).await;
+            let mut shots = std::mem::take(&mut step.evidence.screenshots);
+            shots.append(&mut ev.screenshots);
+            ev.screenshots = shots;
+            step.evidence = ev;
+            step.ended_at = now_ms();
+            step.duration_ms = u64::try_from(step.ended_at.saturating_sub(step.started_at)).unwrap_or(0);
+            r.report.steps.push(step);
+        } else if error.is_some() || assertion.as_ref().is_some_and(|a| !a.pass) {
+            let cursors = r.cursors;
+            let mut ev = self.capture(&mut r, cursors, 0, FAILED_SHOT, true, run).await;
+            if let Some(prev) = r.report.evidence.take() {
+                let mut shots = prev.screenshots;
+                shots.append(&mut ev.screenshots);
+                ev.screenshots = shots;
+            }
+            r.report.evidence = Some(ev);
+        }
+        r.report.error = error;
+        r.report.failed_assertion = assertion.filter(|a| !a.pass);
+        if let Some(rec) = r.recorder.take() {
+            r.report.video = Some(self.stop_recorder(rec, &r.dir).await);
+        }
+        if let Some(tab) = r.tab.clone() {
+            if r.report.record.marks() {
+                let _ = tokio::time::timeout(Duration::from_secs(2), self.page(&tab, "clearMarks", json!({}), Duration::from_secs(2))).await;
+            }
+        }
+        r.report.finish(now_ms());
+        let keep = self.shared.host.settings().test_runs_keep();
+        let (dir, root, id, secrets, report) = (r.dir.clone(), r.root.clone(), r.report.id.clone(), r.secrets.clone(), r.report.clone());
+        let sealed = tokio::task::spawn_blocking(move || {
+            let sealed = testrun::write_report(&dir, &report, &secrets, true);
+            testrun::prune(&root, keep, Some(&id));
+            sealed
+        })
+        .await;
+        let sealed = match sealed {
+            Ok(Ok(rep)) => rep,
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "devmcp: could not write a test report");
+                r.report.sealed(&r.secrets)
+            }
+            Err(_) => r.report.sealed(&r.secrets),
+        };
+        let mut brief = serde_json::to_value(sealed.brief(&r.dir)).unwrap_or(Value::Null);
+        if let (Some(o), Some(f)) = (brief.as_object_mut(), sealed.steps.iter().find(|st| st.status == Status::Failed)) {
+            o.insert("firstFailure".into(), json!({ "step": f.index, "name": f.name, "error": f.error, "failedAssertion": f.failed_assertion }));
+        }
+        crate::server::progress(&format!(
+            "test «{}» {}: {}/{} steps passed · {}",
+            sealed.name,
+            sealed.status.as_str(),
+            sealed.totals.passed,
+            sealed.totals.steps,
+            r.dir.join("report.html").display()
+        ));
+        self.shared.notify_subscribed(&crate::server::test_run_resource_uri(&sealed.id));
+        s.finished.push(brief.clone());
+        brief
+    }
+
+    /// Screenshot, URL/title, requests, console errors and Error Inbox groups
+    /// since `cursors`. Each piece only when its group allows it.
+    #[allow(clippy::too_many_lines)] // one section per kind of evidence, each gated by its group
+    async fn capture(&self, r: &mut ActiveRun, cursors: Cursors, label: usize, shot_name: &str, shot: bool, run: &str) -> Evidence {
+        let mut ev = Evidence::default();
+        let Some(tab) = r.tab.clone() else {
+            r.note_once(&mut ev, "sin pestaña: pasa tabId a run_script o a astral.test para capturar evidencias".into());
+            return ev;
+        };
+        let host = &*self.shared.host;
+        let Ok((settings, info)) = self.allowed("list_tabs", &tab).await.and_then(|x| if policy::tab_reachable(&x.0, x.1.kind, x.1.shared) { Ok(x) } else { Err(String::new()) }) else {
+            r.note_once(&mut ev, format!("la pestaña {tab} ya no está compartida o no existe"));
+            return ev;
+        };
+        let url = host.page_state(&tab).await.map(|p| p.url).unwrap_or(info.url.clone());
+        ev.url = Some(clean_text(&redact_url(&url), 500, false));
+        ev.title = Some(clean_text(&info.title, 200, false));
+        if shot {
+            match self.save_shot(r, label, shot_name, true, false, run).await {
+                Ok(s) => ev.screenshots.push(s),
+                Err(e) => r.note_once(&mut ev, format!("captura no disponible: {e}")),
+            }
+        }
+        refresh_capture(host, &tab).await;
+        if settings.groups.allows(ToolGroup::Network) {
+            let (entries, _) = host.hub().network(&tab, &NetworkQuery { since: cursors.seq, limit: 500, ..NetworkQuery::default() });
+            let origin = listing::origin_of(&info.url);
+            let mut failing: Vec<_> = entries.iter().filter(|e| is_failed(e)).collect();
+            let ok: Vec<_> = entries.iter().filter(|e| !is_failed(e)).collect();
+            let mut lines: Vec<String> = failing.iter().chain(ok.iter()).take(40).map(|e| listing::net_line(e, origin.as_deref())).collect();
+            lines.truncate(40);
+            let n = NetEvidence {
+                total: entries.len(),
+                failed: failing.len(),
+                truncated: entries.len() > lines.len(),
+                lines,
+                failing: {
+                    failing.truncate(10);
+                    failing
+                        .iter()
+                        .map(|e| {
+                            json!({
+                                "seq": e.seq,
+                                "method": e.method.clone().unwrap_or_else(|| "GET".into()),
+                                "url": e.url,
+                                "status": e.status,
+                                "durationMs": (e.duration_ms * 10.0).round() / 10.0,
+                                "error": e.error,
+                                "requestHeaders": if e.request_headers.is_empty() { Value::Null } else { json!(e.request_headers) },
+                                "responseHeaders": if e.response_headers.is_empty() { Value::Null } else { json!(e.response_headers) },
+                                "requestBody": e.request_body.as_deref().map(|b| clean_text(b, 2000, true)),
+                                "responseBody": e.response_body.as_deref().map(|b| clean_text(b, 2000, true)),
+                            })
+                        })
+                        .collect()
+                },
+            };
+            ev.network = Some(n);
+        } else {
+            r.note_once(&mut ev, "red: el grupo network está desactivado".into());
+        }
+        if settings.groups.allows(ToolGroup::Console) {
+            let (entries, _) = host.hub().console(&tab, &ConsoleQuery { since: cursors.seq, levels: Some(vec![ConsoleLevel::Error, ConsoleLevel::Warn]), limit: 30, seq: None });
+            ev.console = entries
+                .iter()
+                .map(|c| ConsoleLine {
+                    level: serde_json::to_value(c.level).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
+                    kind: c.kind.clone(),
+                    text: clean_text(&c.text, 500, true),
+                    source: c.source.as_ref().map(|s| format!("{}:{}:{}", clean_text(&redact_url(s), 200, false), c.line.unwrap_or(0), c.column.unwrap_or(0))),
+                })
+                .collect();
+        } else {
+            r.note_once(&mut ev, "consola: el grupo console está desactivado".into());
+        }
+        if settings.groups.allows(ToolGroup::Errors) {
+            let data = crate::tools::errors_data(host.hub(), &tab, &settings, cursors.errors, None);
+            ev.errors = data["groups"]
+                .as_array()
+                .map(|gs| {
+                    gs.iter()
+                        .take(20)
+                        .map(|g| ErrorLine {
+                            id: s_of(g, "id").unwrap_or_default(),
+                            kind: s_of(g, "kind").unwrap_or_default(),
+                            count: g.get("count").and_then(Value::as_u64).unwrap_or(0),
+                            message: s_of(g, "message").unwrap_or_default(),
+                            at: s_of(g, "at"),
+                            action: g.get("action").map(|a| {
+                                format!("{} \"{}\"", a.get("kind").and_then(Value::as_str).unwrap_or(""), a.get("label").and_then(Value::as_str).unwrap_or(""))
+                            }),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        if shot_name == FAILED_SHOT {
+            // What an agent needs to dig into the failure without searching.
+            let mut ids: Vec<(u8, String)> = ev
+                .errors
+                .iter()
+                .map(|g| (match g.kind.as_str() { "exception" | "rejection" => 0, "http" | "network" => 1, _ => 2 }, g.id.clone()))
+                .collect();
+            ids.sort();
+            for (_, id) in ids.iter().take(3) {
+                if let Some((group, samples)) = host.hub().errors.detail(&tab, id) {
+                    if group.kind.allowed(&settings.groups) {
+                        ev.error_details.push(json!({ "group": group, "samples": samples.into_iter().rev().take(2).collect::<Vec<_>>() }));
+                    }
+                }
+            }
+            let failing: Vec<Value> = ev
+                .network
+                .as_ref()
+                .map(|n| n.failing.iter().map(|f| json!({ "seq": f["seq"], "method": f["method"], "url": f["url"], "status": f["status"] })).collect())
+                .unwrap_or_default();
+            ev.debug = Some(json!({
+                "tabId": tab,
+                "errorIds": ev.errors.iter().map(|g| g.id.clone()).collect::<Vec<_>>(),
+                "failingRequests": failing,
+                "sinceSeq": cursors.seq,
+                "errorsSinceSeq": cursors.errors,
+                "next": [
+                    format!("error_detail({{tabId: \"{tab}\", id: <errorId>}})"),
+                    format!("network_requests({{tabId: \"{tab}\", seq: <seq>, verbose: true}})"),
+                    format!("console_messages({{tabId: \"{tab}\", since: {}}})", cursors.seq),
+                    format!("errors({{tabId: \"{tab}\", sinceSeq: {}}})", cursors.errors),
+                ],
+            }));
+        }
+        self.record_via("run_script:evidence", Some(tab), None, Some(&format!("run_script:{run}")));
+        ev
+    }
+
+    /// Take a screenshot of the run's tab and save it in the run folder.
+    async fn save_shot(&self, r: &mut ActiveRun, label: usize, name: &str, auto: bool, full_page: bool, run: &str) -> Result<Shot, String> {
+        let tab = r.tab.clone().ok_or("no tab: pass tabId to run_script or to astral.test")?;
+        if r.shots >= testrun::MAX_SCREENSHOTS {
+            return Err(format!("a test run saves at most {} screenshots", testrun::MAX_SCREENSHOTS));
+        }
+        self.allowed("screenshot", &tab).await?;
+        let png = tokio::time::timeout(SHOT_TIMEOUT, self.shared.host.screenshot(&tab, full_page)).await.map_err(|_| "the screenshot timed out".to_owned())??;
+        r.shots += 1;
+        // File names never carry page or typed text: the step number and a
+        // slug of the shot's name (masked first).
+        let file = testrun::shot_file(r.shots, label, Some(&testrun::scrub(name, &r.secrets)));
+        let path = r.dir.join(&file);
+        let bytes = png.len();
+        tokio::task::spawn_blocking(move || testrun::write_private(&path, &png)).await.map_err(|e| e.to_string())?.map_err(|e| format!("could not save the screenshot: {e}"))?;
+        self.record_via("run_script:screenshot", Some(tab), None, Some(&format!("run_script:{run}")));
+        Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms() })
+    }
+
+    // ── Tool calls inside a run ──────────────────────────────────────────────
+
+    /// A tool call from a script. In a test run, acting calls are marked on
+    /// the page first, recorded as actions of the open step, and (record
+    /// `actions`/`video`) photographed while the marker is on screen.
+    #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // mark, act, record, photograph: one sequence
+    pub(crate) async fn script_call_in_test(&self, s: &mut TestSession, tool: &str, args: Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        let Some(r) = s.active.as_mut() else { return self.script_call(tool, args, default_tab, run).await };
+        let tool_name = if tool == "fill" { "type" } else { tool };
+        let call_tab = args.get("tabId").and_then(Value::as_str).map(str::to_owned).or_else(|| r.tab.clone()).or_else(|| default_tab.map(str::to_owned));
+        let default = r.tab.clone().or_else(|| default_tab.map(str::to_owned));
+        if !ACTING.contains(&tool_name) {
+            return self.script_call(tool, args, default.as_deref(), run).await;
+        }
+        let marked = MARKED.contains(&tool_name) && r.report.record.marks();
+        let caption = caption_for(tool_name, &args);
+        let mut point = None;
+        let mut sensitive = false;
+        if marked {
+            if let Some(tab) = call_tab.as_deref() {
+                if self.allowed(tool_name, tab).await.is_ok() {
+                    let mut m = crate::tools::target(args.as_object().unwrap_or(&Map::new()), false).unwrap_or_default();
+                    m.insert("caption".into(), json!(caption));
+                    if tool_name == "type" {
+                        m.insert("typed".into(), args.get("text").cloned().unwrap_or(Value::Null));
+                    }
+                    if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(3), self.page(tab, "markAction", Value::Object(m), Duration::from_secs(3))).await {
+                        sensitive = v.get("sensitive").and_then(Value::as_bool) == Some(true);
+                        if v.get("found").and_then(Value::as_bool) == Some(true) {
+                            let f = |k: &str| v.get(k).and_then(Value::as_f64);
+                            let b = |k: &str| v.pointer(&format!("/box/{k}")).and_then(Value::as_f64);
+                            if let (Some(x), Some(y), Some(vw), Some(vh)) = (f("x"), f("y"), f("vw"), f("vh")) {
+                                point = Some(Point { x, y, vw, vh, bx: b("x"), by: b("y"), bw: b("w"), bh: b("h") });
+                            }
+                        }
+                        tokio::time::sleep(MARK_LEAD).await;
+                    }
+                }
+            }
+        }
+        let t0 = Instant::now();
+        let ts = now_ms();
+        let result = self.script_call(tool, args.clone(), default.as_deref(), run).await;
+        let Some(r) = s.active.as_mut() else { return result };
+        let mut detail = None;
+        let mut secret = false;
+        if tool_name == "type" {
+            let text = args.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+            secret = typed_secret(&args, &result, sensitive);
+            if secret {
+                // Only text that reached the page can turn up elsewhere in the
+                // report; a failed call is masked in its action but not hunted.
+                if result.is_ok() && !text.is_empty() && !r.secrets.contains(&text) {
+                    r.secrets.push(text);
+                }
+                detail = Some(MASK.to_owned());
+            } else {
+                detail = Some(clean_text(&text, 200, false));
+            }
+        }
+        if r.step.is_none() {
+            return result;
+        }
+        let navigated = result.as_ref().ok().and_then(|v| v.get("navigated")).and_then(Value::as_bool) == Some(true);
+        let mut shot = None;
+        if marked && r.report.record.action_shots() && result.is_ok() {
+            let label = r.step.as_ref().map_or(0, |o| o.step.index);
+            if let Ok(sh) = self.save_shot(r, label, tool_name, true, false, run).await {
+                shot = Some(sh.file);
+            }
+        }
+        let shown_caption = if tool_name == "type" {
+            let n = caption_name(&args, result.as_ref().ok());
+            Some(if secret { format!("escribir «{MASK}» en «{n}»") } else { format!("escribir «{}» en «{n}»", detail.clone().unwrap_or_default()) })
+        } else if marked {
+            Some(caption)
+        } else {
+            None
+        };
+        let target = target_desc(&args).or_else(|| match tool_name {
+            "navigate" | "open_tab" => args.get("url").and_then(Value::as_str).map(|u| clean_text(&redact_url(u), 200, false)),
+            "press_key" => args.get("key").and_then(Value::as_str).map(|k| format!("key {}", clean_text(k, 30, false))),
+            _ => None,
+        });
+        let action = Action {
+            tool: tool_name.to_owned(),
+            target,
+            detail,
+            ok: result.is_ok() && !result.as_ref().is_ok_and(crate::tools::step_failed),
+            error: result.as_ref().err().map(|e| clean_text(&plain(e), 500, true)),
+            ms: ms_since(t0),
+            ts,
+            caption: shown_caption,
+            point,
+            shot,
+            navigated,
+        };
+        // From the script's own arguments only (see `step_end`).
+        let typed = if secret { MASK.to_owned() } else { action.detail.clone().unwrap_or_default() };
+        let msg = format!("  {} {}", caption_for(tool_name, &args).replace("{text}", &typed), if action.ok { "ok" } else { "FAILED" });
+        if let Some(o) = r.step.as_mut() {
+            if o.step.actions.len() < testrun::MAX_ACTIONS_PER_STEP {
+                o.step.actions.push(action);
+            }
+        }
+        // The live report shows the step in progress with its actions.
+        let mut live = r.report.clone();
+        if let Some(o) = r.step.as_ref() {
+            live.steps.push(o.step.clone());
+        }
+        write_report_now(&r.dir, live, &r.secrets).await;
+        self.live(r, &msg);
+        result
+    }
+
+    /// Tell whoever watches the run: `notifications/progress` on the
+    /// `run_script` call (when the client asked), and
+    /// `notifications/resources/updated` for `astral://test-runs/<id>`.
+    fn live(&self, r: &ActiveRun, message: &str) {
+        crate::server::progress(&testrun::scrub(message, &r.secrets));
+        self.shared.notify_subscribed(&crate::server::test_run_resource_uri(&r.report.id));
+    }
+
+    // ── expect.* evaluated here ──────────────────────────────────────────────
+
+    fn since_of(s: &TestSession) -> (Cursors, bool) {
+        match s.active.as_ref() {
+            Some(r) => (r.step.as_ref().map_or(r.cursors, |o| o.cursors), true),
+            None => (Cursors::default(), false),
+        }
+    }
+
+    async fn expect_request(&self, s: &mut TestSession, args: &Value, default_tab: Option<&str>) -> Result<Value, String> {
+        let tab = s.default_tab().or(default_tab).ok_or("no tab: pass tabId to run_script or to astral.test")?.to_owned();
+        self.allowed("network_requests", &tab).await?;
+        let (cursors, _) = Self::since_of(s);
+        let mut q = Map::new();
+        for k in ["urlContains", "method", "status"] {
+            if let Some(v) = args.get(k).filter(|v| !v.is_null()) {
+                q.insert(k.into(), v.clone());
+            }
+        }
+        let desc = format!(
+            "request {} {} {}",
+            q.get("method").and_then(Value::as_str).unwrap_or("*"),
+            q.get("urlContains").and_then(Value::as_str).map_or_else(|| "*".to_owned(), |u| format!("«{}»", clean_text(u, 100, false))),
+            q.get("status").map_or_else(|| "any status".to_owned(), |v| format!("status {}", v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
+        );
+        q.insert("since".into(), json!(cursors.seq));
+        q.insert("limit".into(), json!(500));
+        let (query, _, _) = listing::network_query(&q)?;
+        let timeout = Duration::from_millis(arg_u64(args.as_object().unwrap_or(&Map::new()), "timeoutMs").unwrap_or(5000).min(30_000));
+        let until = Instant::now() + timeout;
+        let host = &*self.shared.host;
+        let origin = host.list_tabs().await.into_iter().find(|t| t.id == tab).and_then(|t| listing::origin_of(&t.url));
+        loop {
+            refresh_capture(host, &tab).await;
+            let (found, _) = host.hub().network(&tab, &query);
+            if let Some(e) = found.last() {
+                let a = Assertion { kind: "request".into(), description: desc, pass: true, expected: None, actual: Some(listing::net_line(e, origin.as_deref())), message: None, ts: now_ms() };
+                return Ok(Self::assert_result(s, a));
+            }
+            if Instant::now() >= until {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // What did happen, to say why it failed.
+        let mut near = Map::new();
+        if let Some(u) = q.get("urlContains") {
+            near.insert("urlContains".into(), u.clone());
+        }
+        near.insert("since".into(), json!(cursors.seq));
+        near.insert("limit".into(), json!(5));
+        let seen = listing::network_query(&near).map(|(nq, _, _)| host.hub().network(&tab, &nq).0).unwrap_or_default();
+        let actual = if seen.is_empty() { "no matching request was made".to_owned() } else { seen.iter().map(|e| listing::net_line(e, origin.as_deref())).collect::<Vec<_>>().join("; ") };
+        let a = Assertion { kind: "request".into(), description: desc, pass: false, expected: None, actual: Some(actual), message: Some(format!("waited {} ms", timeout.as_millis())), ts: now_ms() };
+        Ok(Self::assert_result(s, a))
+    }
+
+    async fn expect_no_errors(&self, s: &mut TestSession, args: &Value, default_tab: Option<&str>, settings: &Settings) -> Result<Value, String> {
+        let tab = s.default_tab().or(default_tab).ok_or("no tab: pass tabId to run_script or to astral.test")?.to_owned();
+        self.allowed("errors", &tab).await?;
+        let wait = Duration::from_millis(arg_u64(args.as_object().unwrap_or(&Map::new()), "waitMs").unwrap_or(300).min(5000));
+        tokio::time::sleep(wait).await;
+        let host = &*self.shared.host;
+        refresh_capture(host, &tab).await;
+        let (cursors, _) = Self::since_of(s);
+        let kinds = match args.get("kinds") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                v.as_array()
+                    .ok_or("kinds must be an array of kind names")?
+                    .iter()
+                    .map(|k| crate::errors::ErrorKind::parse(k.as_str().unwrap_or_default()).ok_or("unknown kind: use console, exception, rejection, http, network, slow, resource"))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        };
+        let statuses: Vec<u16> = args.get("ignoreStatus").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).filter_map(|n| u16::try_from(n).ok()).collect()).unwrap_or_default();
+        let substrings: Vec<String> = args.get("ignore").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).take(20).collect()).unwrap_or_default();
+        let data = crate::tools::errors_data(host.hub(), &tab, settings, cursors.errors, kinds.as_deref());
+        let groups: Vec<&Value> = data["groups"].as_array().map(|g| g.iter().filter(|g| !ignored(g, &statuses, &substrings)).collect()).unwrap_or_default();
+        let mut desc = "no new errors".to_owned();
+        if !statuses.is_empty() {
+            let _ = write!(desc, " (ignoring status {})", statuses.iter().map(u16::to_string).collect::<Vec<_>>().join(", "));
+        }
+        let pass = groups.is_empty();
+        let actual = (!pass).then(|| {
+            groups
+                .iter()
+                .take(5)
+                .map(|g| format!("{} ×{} {}", g["kind"].as_str().unwrap_or(""), g["count"], g["message"].as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join("; ")
+        });
+        let a = Assertion { kind: "noErrors".into(), description: desc, pass, expected: None, actual, message: None, ts: now_ms() };
+        Ok(Self::assert_result(s, a))
+    }
+
+    fn assert_result(s: &mut TestSession, a: Assertion) -> Value {
+        let text = if a.pass {
+            String::new()
+        } else {
+            format!("expect.{} failed: {}{}", a.kind, a.description, a.actual.as_deref().map(|x| format!(" — got {x}")).unwrap_or_default())
+        };
+        let v = json!({ "pass": a.pass, "text": text, "assertion": a });
+        if let Some(r) = s.active.as_mut() {
+            push_assertion(r, a);
+        }
+        v
+    }
+
+    // ── Recording ────────────────────────────────────────────────────────────
+
+    async fn start_recorder(&self, r: &mut ActiveRun, run: &str) {
+        let Some(tab) = r.tab.clone() else {
+            r.noted.push("video: no tab".into());
+            return;
+        };
+        if let Err(e) = self.allowed("screenshot", &tab).await {
+            r.report.video = Some(Video { fps: testrun::VIDEO_FPS, notes: vec![format!("sin vídeo: {e}")], ..Video::default() });
+            return;
+        }
+        let frames_dir = r.dir.join("frames");
+        if testrun::create_private_dir(&frames_dir).is_err() {
+            return;
+        }
+        self.record_via("run_script:record_video", Some(tab.clone()), None, Some(&format!("run_script:{run}")));
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared = Arc::clone(&self.shared);
+        let stop2 = Arc::clone(&stop);
+        let handle = tokio::spawn(async move {
+            let mut v = Video { fps: testrun::VIDEO_FPS, ..Video::default() };
+            let t0 = Instant::now();
+            let every = Duration::from_millis(1000 / testrun::VIDEO_FPS);
+            let mut next = tokio::time::Instant::now();
+            while !stop2.load(Ordering::Relaxed) {
+                if ms_since(t0) > testrun::VIDEO_MAX_MS || v.bytes > testrun::VIDEO_MAX_BYTES {
+                    v.truncated = true;
+                    break;
+                }
+                // Permissions are read fresh for every frame.
+                let settings = shared.host.settings();
+                let tabs = shared.host.list_tabs().await;
+                let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
+                if policy::authorize(&settings, "screenshot", Some(&tab), facts).is_err() || !settings.groups.allows(ToolGroup::Tests) {
+                    v.notes.push("la grabación se detuvo: la pestaña o el grupo screenshot dejaron de estar disponibles".into());
+                    break;
+                }
+                if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), shared.host.screenshot(&tab, false)).await {
+                    let file = format!("frames/{:06}.png", v.frames.len() + 1);
+                    let path = frames_dir.join(format!("{:06}.png", v.frames.len() + 1));
+                    v.bytes += png.len() as u64;
+                    if tokio::task::spawn_blocking(move || testrun::write_private(&path, &png)).await.is_ok_and(|r| r.is_ok()) {
+                        v.frames.push(Frame { file, ts: now_ms() });
+                    }
+                }
+                next += every;
+                let now = tokio::time::Instant::now();
+                if next < now {
+                    next = now;
+                }
+                tokio::time::sleep_until(next).await;
+            }
+            v.duration_ms = ms_since(t0);
+            v
+        });
+        r.recorder = Some(Recorder { stop, handle });
+    }
+
+    async fn stop_recorder(&self, rec: Recorder, dir: &std::path::Path) -> Video {
+        rec.stop.store(true, Ordering::Relaxed);
+        let mut v = match tokio::time::timeout(Duration::from_secs(10), rec.handle).await {
+            Ok(Ok(v)) => v,
+            _ => Video { fps: testrun::VIDEO_FPS, notes: vec!["la grabación no terminó a tiempo".into()], ..Video::default() },
+        };
+        if v.frames.is_empty() {
+            v.notes.push("no se grabó ningún fotograma".into());
+            return v;
+        }
+        let list: Vec<(PathBuf, u64)> = v
+            .frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let next = v.frames.get(i + 1).map_or(f.ts + 1000 / i64::try_from(testrun::VIDEO_FPS).unwrap_or(4), |n| n.ts);
+                (dir.join(&f.file), u64::try_from(next - f.ts).unwrap_or(250))
+            })
+            .collect();
+        let out = dir.join("recording.png");
+        match tokio::task::spawn_blocking(move || crate::apng::assemble(&list, &out)).await {
+            Ok(Ok(a)) => {
+                v.file = Some("recording.png".into());
+                if a.skipped > 0 {
+                    v.notes.push(format!("{} fotogramas omitidos (tamaño distinto)", a.skipped));
+                }
+            }
+            Ok(Err(e)) => v.notes.push(format!("no se pudo crear la animación: {e}")),
+            Err(e) => v.notes.push(format!("no se pudo crear la animación: {e}")),
+        }
+        let t0 = v.frames.first().map_or(0, |f| f.ts);
+        let frames: Vec<(PathBuf, u64)> = v.frames.iter().map(|f| (dir.join(&f.file), u64::try_from(f.ts - t0).unwrap_or(0))).collect();
+        match self.shared.host.encode_video(frames, dir.join("recording.mp4")).await {
+            Ok(()) => v.mp4 = Some("recording.mp4".into()),
+            Err(e) => tracing::debug!(error = %e, "devmcp: no native video for a test run"),
+        }
+        v
+    }
+
+    // ── MCP tools ───────────────────────────────────────────────────────────
+
+    pub(crate) async fn test_runs_list(&self, args: &Map<String, Value>) -> ToolOut {
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
+        #[allow(clippy::cast_possible_truncation)]
+        let limit = arg_u64(args, "limit").unwrap_or(20).clamp(1, 100) as usize;
+        let root2 = root.clone();
+        let runs = tokio::task::spawn_blocking(move || testrun::list_runs(&root2, limit)).await.map_err(|e| e.to_string())?;
+        let body = if runs.is_empty() { "(no test runs yet: run_script with astral.test(...) or test: {name})".to_owned() } else { runs.iter().map(testrun::RunBrief::line).collect::<Vec<_>>().join("\n") };
+        let trailer = format!("{} shown · folder {} · test_run_get(id) for steps and evidence; report.html in each run folder is the report for the user.", runs.len(), root.display());
+        Ok(Out::Lines { what: "the recorded test runs (names and errors come from scripts and pages)".into(), body, trailer, data: json!({ "runs": runs, "dir": root.display().to_string() }) })
+    }
+
+    pub(crate) async fn test_run_get(&self, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
+        let id = crate::server::require(args, "id")?.to_owned();
+        let verbose = arg_bool(args, "verbose");
+        let want_shot = arg_bool(args, "includeScreenshot");
+        if want_shot && !settings.groups.screenshot {
+            return Err("includeScreenshot needs the screenshot group, which the user turned off".into());
+        }
+        let step_pick = arg_u64(args, "step");
+        let root2 = root.clone();
+        let (report, dir) = tokio::task::spawn_blocking(move || testrun::read_report(&root2, &id)).await.map_err(|e| e.to_string())??;
+        let mut v = serde_json::to_value(report.brief(&dir)).unwrap_or(Value::Null);
+        let steps: Vec<Value> = report
+            .steps
+            .iter()
+            .map(|st| {
+                if verbose || st.status == Status::Failed {
+                    let mut o = serde_json::to_value(st).unwrap_or(Value::Null);
+                    if !verbose {
+                        if let Some(n) = o.pointer_mut("/evidence/network") {
+                            if let Some(n) = n.as_object_mut() {
+                                n.remove("lines");
+                            }
+                        }
+                    }
+                    o
+                } else {
+                    json!({
+                        "index": st.index,
+                        "name": st.name,
+                        "status": st.status,
+                        "durationMs": st.duration_ms,
+                        "url": st.evidence.url,
+                        "actions": st.actions.len(),
+                        "screenshots": st.evidence.screenshots.iter().map(|s| s.file.clone()).chain(st.actions.iter().filter_map(|a| a.shot.clone())).collect::<Vec<_>>(),
+                        "requests": st.evidence.network.as_ref().map(|n| json!({"total": n.total, "failed": n.failed})),
+                    })
+                }
+            })
+            .collect();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("record".into(), json!(report.record));
+            o.insert("steps".into(), json!(steps));
+            if let Some(a) = &report.failed_assertion {
+                o.insert("failedAssertion".into(), json!(a));
+            }
+            if let Some(e) = &report.evidence {
+                o.insert("evidence".into(), json!(e));
+            }
+            if let Some(vid) = &report.video {
+                o.insert("video".into(), json!({ "file": vid.file.as_ref().map(|f| dir.join(f).display().to_string()), "mp4": vid.mp4.as_ref().map(|f| dir.join(f).display().to_string()), "frames": vid.frames.len(), "durationMs": vid.duration_ms, "truncated": vid.truncated, "notes": vid.notes }));
+            }
+        }
+        let what = format!("test run {} (step names, errors and evidence come from scripts and pages)", report.id);
+        if !want_shot {
+            return Ok(Out::Page(what, v));
+        }
+        let pick = |st: &Step| st.evidence.screenshots.last().map(|s| s.file.clone()).or_else(|| st.actions.iter().rev().find_map(|a| a.shot.clone()));
+        let file = match step_pick {
+            Some(n) => report.steps.iter().find(|st| st.index as u64 == n).and_then(pick),
+            None => report
+                .steps
+                .iter()
+                .find(|st| st.status == Status::Failed)
+                .and_then(pick)
+                .or_else(|| report.evidence.as_ref().and_then(|e| e.screenshots.last().map(|s| s.file.clone())))
+                .or_else(|| report.steps.iter().rev().find_map(pick)),
+        };
+        let Some(file) = file.filter(|f| !f.contains('/') && !f.contains("..") && std::path::Path::new(f).extension().is_some_and(|e| e == "png")) else {
+            return Ok(Out::Page(what, v));
+        };
+        let path = dir.join(&file);
+        let png = tokio::task::spawn_blocking(move || std::fs::read(path)).await.map_err(|e| e.to_string())?.map_err(|e| format!("could not read {file}: {e}"))?;
+        if let Some(o) = v.as_object_mut() {
+            o.insert("screenshot".into(), json!(file));
+        }
+        Ok(Out::PageImage { what, value: v, png })
+    }
+}
+
+
+fn push_assertion(r: &mut ActiveRun, a: Assertion) {
+    let list = match r.step.as_mut() {
+        Some(o) => &mut o.step.assertions,
+        None => &mut r.report.assertions,
+    };
+    if list.len() < testrun::MAX_ASSERTIONS_PER_STEP {
+        list.push(a);
+    }
+}
+
+/// Rewrite `report.json` from a snapshot of the report, best effort.
+async fn write_report_now(dir: &std::path::Path, report: Report, secrets: &[String]) {
+    let (dir, secrets) = (dir.to_path_buf(), secrets.to_vec());
+    let _ = tokio::task::spawn_blocking(move || testrun::write_report(&dir, &report, &secrets, false)).await;
+}
+
+/// Rewrite `report.json` (and the HTML when `html`) now, best effort.
+async fn write_now(r: &ActiveRun, html: bool) {
+    let (dir, mut report, secrets) = (r.dir.clone(), r.report.clone(), r.secrets.clone());
+    report.duration_ms = ms_since(r.started);
+    let _ = tokio::task::spawn_blocking(move || testrun::write_report(&dir, &report, &secrets, html)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn captions_and_targets() {
+        assert_eq!(caption_for("click", &json!({"locator": {"role": "button", "name": "Iniciar sesión"}})), "clic «Iniciar sesión»");
+        assert_eq!(caption_for("type", &json!({"locator": {"role": "textbox", "name": "Correo"}, "text": "a@b.c"})), "escribir «{text}» en «Correo»");
+        assert_eq!(caption_for("press_key", &json!({"key": "Enter"})), "tecla «Enter»");
+        assert!(caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).starts_with("navegar a https://x.test/"));
+        assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).contains("SECRETSECRET123"));
+        assert_eq!(target_desc(&json!({"ref": "e12"})).as_deref(), Some("ref e12"));
+        assert_eq!(target_desc(&json!({"locator": {"role": "button", "name": "Pagar", "nth": 1}})).as_deref(), Some("button \"Pagar\" nth 1"));
+    }
+
+    #[test]
+    fn what_counts_as_a_typed_secret() {
+        let ok = Ok(json!({"typed": 4, "target": {"role": "textbox", "name": "Usuario"}}));
+        assert!(!typed_secret(&json!({"locator": {"name": "Usuario"}, "text": "demo"}), &ok, false));
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &ok, true), "the page said sensitive");
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &Ok(json!({"sensitive": true})), false));
+        assert!(typed_secret(&json!({"locator": {"name": "Contraseña"}, "text": "x"}), &ok, false));
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x", "secret": true}), &ok, false));
+        assert!(typed_secret(&json!({"ref": "e3", "text": "x"}), &Err("typing into a password field is off".into()), false), "a failed type is masked");
+    }
+
+    #[test]
+    fn report_errors_drop_the_agent_envelope() {
+        let wrapped = crate::untrusted::wrap("an error from Astral's page library that quotes page content", "no visible element matches role=textbox name~\"Usuario\"");
+        assert_eq!(plain(&format!("Error: {wrapped}")), "Error: no visible element matches role=textbox name~\"Usuario\"");
+        assert_eq!(plain("plain text"), "plain text");
+    }
+
+    #[test]
+    fn no_errors_can_ignore_expected_statuses() {
+        assert_eq!(status_in_message("Failed to load resource: the server responded with a status of 401 (Unauthorized)"), Some(401));
+        let console = json!({"kind": "console", "message": "Failed to load resource: the server responded with a status of 409 (Conflict)"});
+        let http = json!({"kind": "http", "message": "POST /api/login → 401", "request": {"status": 401}});
+        let boom = json!({"kind": "exception", "message": "TypeError: x is undefined"});
+        assert!(ignored(&console, &[401, 409], &[]));
+        assert!(ignored(&http, &[401], &[]));
+        assert!(!ignored(&http, &[409], &[]));
+        assert!(!ignored(&boom, &[401], &[]));
+        assert!(ignored(&boom, &[], &["x is UNDEFINED".into()]));
+    }
+}

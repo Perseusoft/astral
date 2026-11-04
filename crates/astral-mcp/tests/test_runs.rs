@@ -1,0 +1,389 @@
+//! Test runs (`astral.test` / `astral.step` / `astral.expect`) through the
+//! real bridge, socket and rmcp server, against a scripted page: the report
+//! folder, evidence per step, masking of typed passwords, action markers and
+//! screenshots, live progress, the `test_runs_*` tools, retention and the
+//! `tests` switch.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use astral_mcp::bridge;
+use astral_mcp::hub::DevHub;
+use astral_mcp::policy::{Groups, Settings, TabKind};
+use astral_mcp::server::{now_ms, Activity, ClientEvent, Host, McpServer, NavAction, PageState, TabInfo, TabProfile};
+use astral_mcp::transport::DevPaths;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
+use url::Url;
+
+const PASSWORD: &str = "hunter2-Secret";
+
+#[derive(Default)]
+struct Page {
+    logged_in: bool,
+    /// The next page drain (what the page did since the last one).
+    pending: Option<Value>,
+    marks: Vec<Value>,
+    cleared: usize,
+    shots: usize,
+}
+
+struct Fake {
+    hub: DevHub,
+    settings: Mutex<Settings>,
+    page: Mutex<Page>,
+    runs: PathBuf,
+}
+
+/// A tiny but well-formed PNG (the APNG assembler copies its chunks).
+fn png(n: u8) -> Vec<u8> {
+    fn chunk(v: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
+        v.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        v.extend_from_slice(ty);
+        v.extend_from_slice(data);
+        v.extend_from_slice(&astral_mcp::apng::crc32(&[ty, data]).to_be_bytes());
+    }
+    let mut v = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    chunk(&mut v, b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+    chunk(&mut v, b"IDAT", &[n; 8]);
+    chunk(&mut v, b"IEND", &[]);
+    v
+}
+
+fn ref_of(args: &Value) -> String {
+    if let Some(r) = args["ref"].as_str() {
+        return r.to_owned();
+    }
+    match args["locator"]["name"].as_str().or_else(|| args["name"].as_str()).unwrap_or_default() {
+        "Usuario" => "e1",
+        "Contraseña" => "e2",
+        "Iniciar sesión" => "e3",
+        "Pagar" => "e4",
+        "Cerrar sesión" => "e5",
+        _ => "e9",
+    }
+    .to_owned()
+}
+
+impl Host for Fake {
+    fn settings(&self) -> Settings {
+        *self.settings.lock().unwrap()
+    }
+    fn hub(&self) -> &DevHub {
+        &self.hub
+    }
+    async fn list_tabs(&self) -> Vec<TabInfo> {
+        vec![TabInfo { id: "p1".into(), title: "DevLab".into(), url: "https://shop.test/".into(), kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Default }]
+    }
+    async fn call_isolated(&self, _tab: &str, op: &str, args_json: String, _timeout: Duration) -> Result<String, String> {
+        let args: Value = serde_json::from_str(&args_json).unwrap();
+        let mut p = self.page.lock().unwrap();
+        let ok = |v: Value| Ok(json!({"ok": true, "value": v}).to_string());
+        let r = ref_of(&args);
+        match op {
+            "info" => ok(json!({"doc": "d1", "url": "https://shop.test/", "readyState": "complete", "lastResourceMsAgo": 10_000})),
+            "point" => ok(json!({"x": 100, "y": 50, "ref": r, "doc": "d1", "url": "https://shop.test/", "obscuredBy": null, "fingerprint": {"role": "button", "name": "x"}})),
+            "click" => {
+                if r == "e3" {
+                    p.logged_in = true;
+                }
+                if r == "e4" {
+                    let now = now_ms();
+                    p.pending = Some(json!({
+                        "net": [{"kind": "fetch", "method": "POST", "url": "https://shop.test/api/pay", "status": 500, "duration": 40, "responseBody": "{\"error\":\"card declined\"}"}],
+                        "con": [{"level": "error", "text": "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"}],
+                        "errs": [{"kind": "http", "pageUrl": "https://shop.test/", "ts": now,
+                                  "request": {"method": "POST", "url": "https://shop.test/api/pay", "status": 500, "startTs": now - 40, "durationMs": 40,
+                                              "bodyPreview": "{\"error\":\"card declined\"}"}}]
+                    }));
+                }
+                ok(json!({"clicked": true}))
+            }
+            "focusField" => ok(json!({"ref": r, "doc": "d1", "url": "https://shop.test/", "multiline": false, "sensitive": r == "e2",
+                "fingerprint": {"role": "textbox", "name": if r == "e2" { "Contraseña" } else { "Usuario" }}})),
+            "type" => ok(json!({"typed": true})),
+            "verifyElement" => {
+                let pass = args["name"] == "Cerrar sesión" && p.logged_in;
+                ok(json!({"pass": pass, "evidence": if pass { "visible" } else { "no element matches" }}))
+            }
+            "find" => ok(json!({"count": 0, "matches": []})),
+            "markAction" => {
+                p.marks.push(args.clone());
+                ok(json!({"found": true, "sensitive": r == "e2", "x": 100, "y": 50, "vw": 800, "vh": 600, "box": {"x": 80, "y": 40, "w": 40, "h": 20}}))
+            }
+            "clearMarks" => {
+                p.cleared += 1;
+                ok(json!({"cleared": true}))
+            }
+            "drainResources" => ok(json!({"resources": [], "lastResourceMsAgo": 10_000})),
+            _ => Ok(json!({"ok": false, "error": format!("op {op} not scripted")}).to_string()),
+        }
+    }
+    async fn drain_page(&self, _tab_id: &str) -> Result<Option<String>, String> {
+        Ok(self.page.lock().unwrap().pending.take().map(|v| v.to_string()))
+    }
+    async fn navigate(&self, _tab_id: &str, _action: NavAction) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_tab(&self, _url: Url) -> Result<String, String> {
+        Err("no".into())
+    }
+    async fn screenshot(&self, _tab_id: &str, _full: bool) -> Result<Vec<u8>, String> {
+        let mut p = self.page.lock().unwrap();
+        p.shots += 1;
+        Ok(png(u8::try_from(p.shots % 200).unwrap()))
+    }
+    async fn page_state(&self, _tab_id: &str) -> Result<PageState, String> {
+        Ok(PageState { url: "https://shop.test/".into(), loading: false })
+    }
+    fn on_client(&self, _event: ClientEvent) {}
+    fn on_activity(&self, _event: Activity) {}
+    fn test_runs_dir(&self) -> Option<PathBuf> {
+        Some(self.runs.clone())
+    }
+}
+
+struct Client {
+    to_bridge: DuplexStream,
+    from_bridge: Lines<BufReader<DuplexStream>>,
+    next_id: u64,
+}
+
+impl Client {
+    async fn request(&mut self, method: &str, params: Value) -> (Value, Vec<Value>) {
+        self.next_id += 1;
+        let id = self.next_id;
+        let mut s = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
+        s.push('\n');
+        self.to_bridge.write_all(s.as_bytes()).await.unwrap();
+        let mut notes = Vec::new();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(30), self.from_bridge.next_line()).await.expect("timed out").unwrap().expect("closed");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v.get("id") == Some(&json!(id)) {
+                return (v, notes);
+            }
+            notes.push(v);
+        }
+    }
+    async fn call(&mut self, tool: &str, args: Value) -> Value {
+        self.request("tools/call", json!({"name": tool, "arguments": args})).await.0["result"].clone()
+    }
+}
+
+fn text(result: &Value) -> String {
+    result["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+fn body(result: &Value) -> Value {
+    let t = text(result);
+    let start = t.find(">>>\n").map(|i| i + 4).unwrap_or(0);
+    let end = t.rfind("\n<<<END").unwrap_or(t.len());
+    serde_json::from_str(&t[start..end]).unwrap_or_else(|e| panic!("{e}: {t}"))
+}
+
+fn settings() -> Settings {
+    Settings { enabled: true, groups: Groups { script: true, password_fields: true, ..Groups::default() }, ..Settings::default() }
+}
+
+async fn connect() -> (Arc<Fake>, McpServer<Fake>, Client, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = DevPaths::in_dir(dir.path().join("dev"));
+    let host = Arc::new(Fake { hub: DevHub::new(), settings: Mutex::new(settings()), page: Mutex::default(), runs: dir.path().join("test-runs") });
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
+    let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
+    tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
+    let mut c = Client { to_bridge, from_bridge: BufReader::new(from_bridge).lines(), next_id: 0 };
+    c.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})).await;
+    let mut s = json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
+    s.push('\n');
+    c.to_bridge.write_all(s.as_bytes()).await.unwrap();
+    (host, server, c, dir)
+}
+
+/// Every file under `dir`, as lossy text.
+fn all_text(dir: &Path) -> String {
+    let mut out = String::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.push_str(&all_text(&p));
+        } else {
+            out.push_str(&String::from_utf8_lossy(&std::fs::read(&p).unwrap()));
+        }
+    }
+    out
+}
+
+const FLOW: &str = r"
+  await astral.step('Iniciar sesión', async () => {
+    await astral.type({locator: {role: 'textbox', name: 'Usuario'}, text: 'demo-user'});
+    await astral.type({ref: 'e2', text: 'hunter2-Secret'});
+    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.expect.visible({role: 'button', name: 'Cerrar sesión'});
+    await astral.expect.noErrors({waitMs: 0});
+  });
+  await astral.step('Pagar', async () => {
+    await astral.click({locator: {role: 'button', name: 'Pagar'}});
+    await astral.expect.request({urlContains: '/api/pay', method: 'POST', status: '2xx', timeoutMs: 300});
+  });
+  await astral.step('Después', async () => {
+    await astral.screenshot({name: 'al final'});
+    await astral.expect.noErrors({waitMs: 0});
+  });
+";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_writes_a_report_with_evidence_and_never_the_password() {
+    let (host, _server, mut c, dir) = connect().await;
+    let code = format!("return await astral.test('Login y pago', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, record: 'actions'}});");
+    let (resp, notes) = c.request("tools/call", json!({"name": "run_script", "arguments": {"code": code, "timeoutMs": 30000}, "_meta": {"progressToken": "tok-1"}})).await;
+    let r = resp["result"].clone();
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    let run = &v["result"];
+    assert_eq!(run["status"], "failed", "{v}");
+    assert_eq!(run["totals"]["steps"], 3);
+    assert_eq!(run["totals"]["passed"], 2);
+    assert_eq!(run["totals"]["failed"], 1);
+    assert_eq!(run["firstFailure"]["step"], 2, "{run}");
+    assert_eq!(v["testRuns"][0]["id"], run["id"], "run_script's result names the run");
+    let summary = run["summary"].as_str().unwrap();
+    assert!(summary.contains("FALLÓ") && summary.contains("| 2 | Pagar | **falló**") && summary.contains("report.html"), "{summary}");
+
+    // Live progress on the run_script call.
+    let progress: Vec<String> = notes.iter().filter(|n| n["method"] == "notifications/progress").filter_map(|n| n["params"]["message"].as_str().map(str::to_owned)).collect();
+    assert!(progress.iter().any(|m| m.starts_with("test «Login y pago» started")), "{progress:?}");
+    assert!(progress.iter().any(|m| m.contains("step 2 «Pagar» failed") && m.contains("expect.request")), "{progress:?}");
+    assert!(progress.iter().any(|m| m.contains("clic «Pagar»")), "{progress:?}");
+    assert!(progress.iter().all(|m| !m.contains(PASSWORD)), "{progress:?}");
+    assert!(notes.iter().filter(|n| n["method"] == "notifications/progress").all(|n| n["params"]["progressToken"] == "tok-1"));
+
+    // The folder.
+    let id = run["id"].as_str().unwrap().to_owned();
+    let folder = dir.path().join("test-runs").join(&id);
+    assert!(id.ends_with("-login-y-pago"), "{id}");
+    let report: Value = serde_json::from_slice(&std::fs::read(folder.join("report.json")).unwrap()).unwrap();
+    let html = std::fs::read_to_string(folder.join("report.html")).unwrap();
+    assert!(html.contains("Paso 2 · Pagar") && html.contains("Fallido") && html.contains("Comprobación fallida"));
+    assert!(!all_text(&folder).contains(PASSWORD), "the typed password is nowhere in the run folder");
+    let steps = report["steps"].as_array().unwrap();
+    let login = &steps[0];
+    let typed: Vec<&Value> = login["actions"].as_array().unwrap().iter().filter(|a| a["tool"] == "type").collect();
+    assert_eq!(typed[0]["detail"], "demo-user");
+    assert_eq!(typed[1]["detail"], "••••••");
+    assert_eq!(typed[1]["caption"], "escribir «••••••» en «Contraseña»");
+    assert_eq!(login["assertions"].as_array().unwrap().len(), 2);
+    // record 'actions': a screenshot after every marked action, with its point.
+    let actions = login["actions"].as_array().unwrap();
+    assert!(actions.iter().all(|a| a["shot"].as_str().is_some_and(|f| folder.join(f).exists())), "{actions:?}");
+    assert_eq!(actions[2]["point"]["x"], 100.0);
+    assert_eq!(actions[2]["caption"], "clic «Iniciar sesión»");
+    // The step's own screenshot and URL.
+    assert!(login["evidence"]["screenshots"][0]["file"].as_str().is_some_and(|f| folder.join(f).exists()));
+    assert_eq!(login["evidence"]["url"], "https://shop.test/");
+
+    // The failed step: the assertion, the failing request in detail, the
+    // console error, the Error Inbox group with its detail and the MCP hints.
+    let pay = &steps[1];
+    assert_eq!(pay["status"], "failed");
+    assert_eq!(pay["failedAssertion"]["kind"], "request");
+    assert!(pay["failedAssertion"]["actual"].as_str().unwrap().contains("POST /api/pay 500"), "{pay}");
+    assert_eq!(pay["evidence"]["network"]["failed"], 1);
+    assert!(pay["evidence"]["network"]["failing"][0]["responseBody"].as_str().unwrap().contains("card declined"));
+    assert!(pay["evidence"]["console"][0]["text"].as_str().unwrap().contains("status of 500"));
+    assert_eq!(pay["evidence"]["errors"][0]["kind"], "http");
+    assert_eq!(pay["evidence"]["errorDetails"][0]["group"]["kind"], "http");
+    assert_eq!(pay["evidence"]["debug"]["tabId"], "p1");
+    assert_eq!(pay["evidence"]["debug"]["errorIds"][0], pay["evidence"]["errors"][0]["id"]);
+    // continueOnFailure: step 3 ran, with its explicit screenshot; the
+    // earlier 500 is not "new" there.
+    let after = &steps[2];
+    assert_eq!(after["status"], "passed", "{after}");
+    assert!(after["evidence"]["screenshots"].as_array().unwrap().iter().any(|s| s["name"] == "al final" && s["auto"] == false));
+
+    // Markers were drawn for actions and cleared at the end; the page got
+    // the typed text only to mask it itself.
+    {
+        let p = host.page.lock().unwrap();
+        assert!(p.marks.iter().any(|m| m["caption"] == "clic «Pagar»"));
+        assert!(p.cleared >= 1);
+    }
+
+    // ── the tools ──
+    let list = c.call("test_runs_list", json!({})).await;
+    assert!(text(&list).contains(&format!("{id} failed 2/3")), "{list}");
+    let got = c.call("test_run_get", json!({"id": id, "includeScreenshot": true})).await;
+    let content = got["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2, "text + the failed step's screenshot");
+    assert_eq!(content[1]["type"], "image");
+    let g = body(&json!({"content": [content[0].clone()]}));
+    assert_eq!(g["steps"][0]["status"], "passed");
+    assert!(g["steps"][0].get("actions").is_some_and(Value::is_number), "passed steps are one line: {g}");
+    assert_eq!(g["steps"][1]["failedAssertion"]["kind"], "request");
+    let bad = c.call("test_run_get", json!({"id": "../../etc"})).await;
+    assert_eq!(bad["isError"], true);
+
+    // ── the live resource ──
+    let (res, _) = c.request("resources/read", json!({"uri": format!("astral://test-runs/{id}")})).await;
+    assert!(res["result"]["contents"][0]["text"].as_str().unwrap().contains("\"status\": \"failed\""), "{res}");
+    let (lst, _) = c.request("resources/list", json!({})).await;
+    assert!(lst.to_string().contains(&format!("astral://test-runs/{id}")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_on_failure_test_option_video_retention_and_the_switch() {
+    let (host, _server, mut c, dir) = connect().await;
+
+    // run_script's test option, stopping at the first failure.
+    let r = c.call("run_script", json!({"code": FLOW, "tabId": "p1", "test": {"name": "Stop", "record": "steps"}})).await;
+    let v = body(&r);
+    let run = &v["testRuns"][0];
+    assert_eq!(run["status"], "failed", "{v}");
+    assert_eq!(run["totals"]["steps"], 2, "stopped after the failed step: {run}");
+
+    // expect.noErrors can ignore expected statuses (an expected 500 here).
+    let code = "return await astral.test('Ignora', async () => { await astral.step('Pagar', async () => { await astral.click({locator: {role: 'button', name: 'Pagar'}}); await astral.expect.noErrors({waitMs: 0, ignoreStatus: [500]}); }); }, {tabId: 'p1'});";
+    let v = body(&c.call("run_script", json!({"code": code})).await);
+    assert_eq!(v["result"]["status"], "passed", "{v}");
+
+    // A script that never finishes its test: closed with the timeout as the error.
+    let code = "await astral.test('Cuelga', async () => { await astral.step('Bucle', async () => { for (;;) {} }); }, {tabId: 'p1'});";
+    let r = c.call("run_script", json!({"code": code, "timeoutMs": 1000})).await;
+    assert_eq!(r["isError"], true);
+    let v = body(&r);
+    assert_eq!(v["testRuns"][0]["status"], "failed", "{v}");
+
+    // record 'video': frames, assembled into an animated PNG.
+    let code = "return await astral.test('Video', async () => { await astral.step('Esperar', () => astral.sleep(900)); }, {tabId: 'p1', record: 'video'});";
+    let v = body(&c.call("run_script", json!({"code": code})).await);
+    let id = v["result"]["id"].as_str().unwrap().to_owned();
+    let folder = dir.path().join("test-runs").join(&id);
+    let report: Value = serde_json::from_slice(&std::fs::read(folder.join("report.json")).unwrap()).unwrap();
+    let frames = report["video"]["frames"].as_array().unwrap().len();
+    assert!(frames >= 2, "{report}");
+    assert_eq!(report["video"]["file"], "recording.png");
+    let apng = std::fs::read(folder.join("recording.png")).unwrap();
+    assert!(apng.windows(4).any(|w| w == b"acTL") && apng.windows(4).any(|w| w == b"fdAT"));
+    assert!(std::fs::read_to_string(folder.join("report.html")).unwrap().contains("Reproductor fotograma a fotograma"));
+
+    // Retention: keep the newest N.
+    host.settings.lock().unwrap().test_runs_keep = 2;
+    let code = "return await astral.test('Corta', async () => { await astral.step('Nada', async () => {}); }, {tabId: 'p1', record: 'off'});";
+    let v = body(&c.call("run_script", json!({"code": code})).await);
+    assert_eq!(v["result"]["status"], "passed");
+    assert_eq!(v["result"]["totals"]["screenshots"], 0, "record off: no screenshot of a passing step");
+    let left = std::fs::read_dir(dir.path().join("test-runs")).unwrap().count();
+    assert_eq!(left, 2);
+
+    // The tests switch: refused inside scripts, hidden from the list.
+    host.settings.lock().unwrap().groups.tests = false;
+    let r = c.call("run_script", json!({"code": "return await astral.test('x', async () => {})"})).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("test runs are turned off"), "{r}");
+    let r = c.call("test_runs_list", json!({})).await;
+    assert_eq!(r["isError"], true);
+}

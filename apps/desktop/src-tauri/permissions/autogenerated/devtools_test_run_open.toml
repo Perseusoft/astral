@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-test-run-open"
+description = "Enables the devtools_test_run_open command without any pre-configured scope."
+commands.allow = ["devtools_test_run_open"]
+
+[[permission]]
+identifier = "deny-devtools-test-run-open"
+description = "Denies the devtools_test_run_open command without any pre-configured scope."
+commands.deny = ["devtools_test_run_open"]
