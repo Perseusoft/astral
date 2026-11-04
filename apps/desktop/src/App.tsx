@@ -339,7 +339,7 @@ const App: Component = () => {
     onCleanup(installDevtoolsActivityBridge());
 
     // Option+Cmd+I / Ctrl+Alt+I — toggle the DevTools drawer of the frontmost
-    // browser panel (Developer mode only). Like the hard-reload shortcut, only
+    // browser panel. Like the hard-reload shortcut, only
     // reaches here while Astral's own UI has keyboard focus.
     const onDevtoolsShortcut = (e: KeyboardEvent) => {
       if (!isDevtoolsShortcut(e)) return;

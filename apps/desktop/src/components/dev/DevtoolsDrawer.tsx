@@ -36,6 +36,7 @@ import {
   activityLoading,
   activityOf,
   activityUnavailable,
+  captureOn,
   clearActivity,
   closeDrawer,
   drawerHeight,
@@ -44,6 +45,7 @@ import {
   setDrawerHeight,
   setPreserveLog,
   toggleDrawer,
+  watchError,
 } from '../../store/devtools-activity';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import { ConsoleView, type ConsoleFilter } from './devtools/ConsoleView';
@@ -68,6 +70,11 @@ export function isDevtoolsShortcut(e: Pick<KeyboardEvent, 'code' | 'key' | 'altK
 
 /* ── The toolbar button ───────────────────────────────────────────────────── */
 
+/**
+ * The browser toolbar's `<>` button: same look as its Back / Reload
+ * neighbours, pressed while the drawer is open, with a red dot while the tab
+ * has errors the drawer is not showing.
+ */
 export const DevtoolsButton: Component<{ tabId: string; disabled?: boolean }> = (props) => {
   const open = () => isDrawerOpen(props.tabId);
   const errors = createMemo(() => {
@@ -75,6 +82,7 @@ export const DevtoolsButton: Component<{ tabId: string; disabled?: boolean }> = 
     return s.requests.filter(isErrorRequest).length + consoleErrorCount(s.entries);
   });
   const tip = () => t('devtools.button_tip', { shortcut: devtoolsShortcutLabel() });
+  const [hover, setHover] = createSignal(false);
   return (
     <button
       type="button"
@@ -84,29 +92,35 @@ export const DevtoolsButton: Component<{ tabId: string; disabled?: boolean }> = 
       title={tip()}
       disabled={props.disabled}
       onClick={() => toggleDrawer(props.tabId)}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       style={{
-        display: 'inline-flex',
+        position: 'relative',
+        display: 'flex',
         'align-items': 'center',
-        gap: '4px',
+        'justify-content': 'center',
+        width: '26px',
         height: '26px',
-        padding: '0 8px',
         'border-radius': '5px',
         border: `1px solid ${open() ? 'var(--accent)' : 'var(--border-subtle)'}`,
-        background: open() ? 'var(--accent-bg)' : 'transparent',
-        color: open() ? 'var(--accent-text)' : 'var(--text-secondary)',
-        'font-size': '11px',
-        'font-weight': '700',
-        'font-family': 'inherit',
+        background: open() ? 'var(--accent-bg)' : hover() && !props.disabled ? 'var(--surface-2)' : 'transparent',
+        color: open() ? 'var(--accent-text)' : props.disabled ? 'var(--text-ghost)' : hover() ? 'var(--text-primary)' : 'var(--text-secondary)',
         cursor: props.disabled ? 'not-allowed' : 'pointer',
         opacity: props.disabled ? '0.4' : '1',
         'flex-shrink': '0',
-        'white-space': 'nowrap',
+        transition: 'background 100ms, color 100ms',
       }}
     >
-      <span class="mono" aria-hidden="true" style={{ 'font-size': '10.5px' }}>{'</>'}</span>
-      {t('devtools.button')}
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
+      </svg>
       <Show when={!open() && errors() > 0}>
-        <span aria-hidden="true" data-devtools-button-dot style={{ width: '6px', height: '6px', 'border-radius': '50%', background: 'var(--red)' }} />
+        <span
+          aria-hidden="true"
+          data-devtools-button-dot
+          style={{ position: 'absolute', top: '3px', right: '3px', width: '6px', height: '6px', 'border-radius': '50%', background: 'var(--red)', 'box-shadow': '0 0 0 1.5px var(--surface-1)' }}
+        />
       </Show>
     </button>
   );
@@ -131,6 +145,8 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   const netErrors = createMemo(() => state().requests.filter(isErrorRequest).length);
   const consoleErrors = createMemo(() => consoleErrorCount(state().entries));
   const idBase = () => `devtools-${props.tabId}`;
+  /** The tab id for MCP tool hints, while Rust is capturing (Developer mode). */
+  const mcpTab = () => (captureOn() ? props.tabId : null);
 
   function flash(text: string, tone: 'ok' | 'error') {
     setNote({ text, tone });
@@ -148,11 +164,11 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   }
 
   function askRequest(r: NetRequest, nav: NavMark | null) {
-    askAstral(buildRequestPrompt(r, { nav, slowMs: slowMs() }));
+    askAstral(buildRequestPrompt(r, { nav, slowMs: slowMs(), mcpTabId: mcpTab() }));
   }
 
   function askEntry(e: ConsoleEntry, nav: NavMark | null, count: number) {
-    askAstral(buildConsolePrompt(e, { nav, count }));
+    askAstral(buildConsolePrompt(e, { nav, count, mcpTabId: mcpTab() }));
   }
 
   /* Height: the stored value, never leaving the page less than MIN_PAGE_HEIGHT. */
@@ -271,12 +287,18 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
         <Show when={activityLoading(props.tabId)}>
           <span style={{ 'font-size': '10.5px', color: 'var(--text-muted)' }}>{t('common.loading')}</span>
         </Show>
-        <button type="button" data-devtools-native title={t('devtools.native_tip')} onClick={() => void browserStore.toggleDevtools(props.tabId)} style={SMALL_BTN}>
+        <button
+          type="button"
+          data-devtools-native
+          title={t('devtools.native_tip')}
+          onClick={() => void browserStore.toggleDevtools(props.tabId)}
+          style={{ ...SMALL_BTN, border: '1px solid transparent', color: 'var(--text-muted)' }}
+        >
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7" />
             <path d="M21 21l-4.3-4.3" />
           </svg>
-          {t('devtools.native')}
+          {isMac() ? t('devtools.native_safari') : t('devtools.native')}
         </button>
         <button
           type="button"
@@ -292,6 +314,18 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
         </button>
       </div>
 
+      <Show when={!activityUnavailable() && !captureOn()}>
+        <div data-devtools-devmode-off role="note" style={{ padding: '6px 10px', 'font-size': '10.5px', color: 'var(--text-secondary)', background: 'var(--surface-1)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
+          {t('devtools.devmode_off')}
+        </div>
+      </Show>
+      <Show when={!activityUnavailable() && watchError(props.tabId)}>
+        {(err) => (
+          <div data-devtools-watch-error role="alert" style={{ padding: '6px 10px', 'font-size': '10.5px', color: 'var(--red)', background: 'var(--surface-1)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
+            {t('devtools.watch_failed', { error: err() })}
+          </div>
+        )}
+      </Show>
       <Show when={activityUnavailable()}>
         <div data-devtools-unavailable role="note" style={{ padding: '6px 10px', 'font-size': '10.5px', color: 'var(--text-secondary)', background: 'var(--surface-1)', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
           {t('devtools.unavailable')}

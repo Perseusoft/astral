@@ -7,7 +7,7 @@ import { nativeOcclusion } from '../../store/native-occlusion';
 import type { TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton, DevtoolsDrawer } from '../dev/DevtoolsDrawer';
-import { devtoolsAvailable, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
+import { forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 
 interface Props {
   panelId: string;
@@ -352,27 +352,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
           />
 
-          {/* Developer mode: the DevTools drawer (#16), which also reaches the
-              native inspector. Otherwise the native inspector, as before. */}
-          <Show
-            when={devtoolsAvailable()}
-            fallback={
-              <NavBtn
-                label={t('browser.devtools')}
-                tip={t('browser.devtools_tip')}
-                disabled={!panelState()}
-                onClick={() => browserStore.toggleDevtools(props.panelId)}
-                icon={
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="16 18 22 12 16 6" />
-                    <polyline points="8 6 2 12 8 18" />
-                  </svg>
-                }
-              />
-            }
-          >
-            <DevtoolsButton tabId={props.panelId} />
-          </Show>
+          {/* `<>`: Astral's DevTools drawer (#16), fed by the same capture the
+              MCP tools read. The system's own inspector is a secondary action
+              inside the drawer. */}
+          <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
         </div>
       </Show>
 
@@ -505,7 +488,7 @@ export const BrowserPanelBody: Component<Props> = (props) => {
 
       {/* DevTools drawer: a flex sibling of the page wrapper, so opening or
           resizing it shrinks the placeholder and the native webview with it. */}
-      <Show when={!props.minimized && devtoolsAvailable() && isDrawerOpen(props.panelId)}>
+      <Show when={!props.minimized && isDrawerOpen(props.panelId)}>
         <DevtoolsDrawer tabId={props.panelId} />
       </Show>
     </div>

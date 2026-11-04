@@ -6,8 +6,8 @@ const { render } = await import('solid-js/web');
  * DevTools drawer (#16), rendered for real inside a browser panel body
  * against a mocked backend and the fixtures in `lib/devtools.fixtures.ts`.
  *
- * Pins: the `</> Dev` button only in Developer mode (the native inspector
- * button otherwise, and from inside the drawer); the drawer is a flex sibling
+ * Pins: the toolbar's `<>` button opens Astral's drawer, Developer mode or
+ * not (the system inspector only from inside the drawer); the drawer is a flex sibling
  * after the webview placeholder's wrapper, never an overlay; history across a
  * reload shows one separator per navigation; a pending request completed later
  * is one row; filters; the detail tabs; cURL and "Ask AI"; the console's
@@ -130,11 +130,18 @@ afterEach(() => {
 });
 
 describe('entry points', () => {
-  it('shows the native inspector button, not Dev, while Developer mode is off', () => {
+  it('the <> toolbar button opens the Astral drawer even with Developer mode off', async () => {
     dev.applyDevMcpStatus(status(false));
     mount();
-    expect(q('[data-devtools-button]')).toBeNull();
-    expect(q('button[aria-label="DevTools"]')).not.toBeNull();
+    // One inspector button in the toolbar: ours. No separate native one.
+    expect(qa('[data-devtools-button]')).toHaveLength(1);
+    expect(q('button[aria-label="DevTools"]')).toBeNull();
+    const btn = q<HTMLButtonElement>(`[data-devtools-button="${TAB}"]`)!;
+    expect(btn.title).toMatch(/^Herramientas de desarrollo \((⌥⌘I|Ctrl\+Alt\+I)\)$/);
+    await openDrawer();
+    expect(q(`[data-devtools-drawer="${TAB}"]`)).not.toBeNull();
+    expect(q('[data-devtools-devmode-off]')).not.toBeNull();
+    expect(calls('browser_tab_toggle_devtools')).toHaveLength(0);
   });
 
   it('opens a drawer that sits under the page, in the flow, and watches the tab', async () => {
@@ -152,6 +159,8 @@ describe('entry points', () => {
     expect(q(`[data-devtools-button="${TAB}"]`)!.getAttribute('aria-pressed')).toBe('true');
     expect(calls('devtools_watch')[0]).toEqual(['devtools_watch', { tabId: TAB, on: true }]);
 
+    expect(q('[data-devtools-devmode-off]')).toBeNull();
+    expect(q('[data-devtools-native]')!.textContent).toMatch(/Abrir (Web Inspector de Safari|inspector nativo)/);
     q<HTMLButtonElement>('[data-devtools-native]')!.click();
     await settle();
     expect(calls('browser_tab_toggle_devtools')).toEqual([['browser_tab_toggle_devtools', { tabId: TAB }]]);
@@ -271,6 +280,8 @@ describe('network', () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatch(/^¿Por qué falla POST \/api\/orders\/42\/pay en esta página\?/);
     expect(asked[0]).not.toMatch(/authorization|cookie/i);
+    expect(asked[0]).toContain(`pestaña "${TAB}", petición seq 9 (id r-pay-1)`);
+    expect(asked[0]).toContain('network_requests(');
 
     q<HTMLButtonElement>('[data-devtools-detail-close]')!.click();
     expect(q('[data-devtools-detail]')).toBeNull();
@@ -336,6 +347,7 @@ describe('console', () => {
     expect(asked[0]).toMatch(/^¿Por qué aparece este error en la consola de la página\?/);
     expect(asked[0]).toContain('Página recargada');
     expect(asked[0]).toContain('at showReceipt');
+    expect(asked[0]).toContain('console_messages(');
   });
 
   it('clears the console through Rust', async () => {

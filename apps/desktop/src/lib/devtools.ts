@@ -485,12 +485,38 @@ export function requestHeadline(r: NetRequest): string {
   return `${r.method.toUpperCase()} ${requestPath(r.url)}${status}${dur}`;
 }
 
+/* MCP hints: the same capture backs Astral's MCP tools (`crates/astral-mcp`
+ * `policy.rs`), so a prompt can name the calls that fetch more. Tool names
+ * and argument names are code and stay untranslated. */
+
+function call(tool: string, args: Record<string, unknown>): string {
+  return `- \`${tool}(${JSON.stringify(args)})\``;
+}
+
+/** The MCP block for a request: where it is, and how to read it in full. */
+export function requestMcpHint(r: NetRequest, tabId: string): string {
+  const lines = [`**${t('devtools.mcp.heading')}**: ${t('devtools.mcp.request', { tab: tabId, seq: String(r.seq), id: r.id })}`];
+  lines.push(call('network_requests', { tabId, urlContains: requestPath(r.url).slice(0, 200), method: r.method.toUpperCase(), verbose: true, includeBodies: true }));
+  if (r.errorGroupId) lines.push(call('error_detail', { tabId, id: r.errorGroupId }));
+  else if (isErrorRequest(r)) lines.push(call('errors', { tabId, kinds: ['http', 'network', 'slow'] }));
+  return lines.join('\n');
+}
+
+/** The MCP block for a console entry. */
+export function consoleMcpHint(e: ConsoleEntry, tabId: string): string {
+  const lines = [`**${t('devtools.mcp.heading')}**: ${t('devtools.mcp.entry', { tab: tabId, seq: String(e.seq) })}`];
+  lines.push(call('console_messages', { tabId, level: e.level, since: Math.max(0, e.seq - 1), verbose: true }));
+  if (e.errorGroupId) lines.push(call('error_detail', { tabId, id: e.errorGroupId }));
+  else if (e.level === 'error') lines.push(call('errors', { tabId, kinds: ['console', 'exception', 'rejection'] }));
+  return lines.join('\n');
+}
+
 /**
  * What "Ask AI" sends for a request: a question that fits what happened
  * (failed, slow, or just "explain"), then the facts. Never carries cookie or
  * authorization headers.
  */
-export function buildRequestPrompt(r: NetRequest, opts: { nav?: NavMark | null; slowMs?: number } = {}): string {
+export function buildRequestPrompt(r: NetRequest, opts: { nav?: NavMark | null; slowMs?: number; mcpTabId?: string | null } = {}): string {
   const what = `${r.method.toUpperCase()} ${requestPath(r.url)}`;
   const question = isErrorRequest(r)
     ? t('devtools.ask.request_failed', { what })
@@ -530,11 +556,12 @@ export function buildRequestPrompt(r: NetRequest, opts: { nav?: NavMark | null; 
     const b = prettyBody(r.responseBodyPreview);
     out.push(`**${t('errors.report.response_body')}**\n${fence(clip(b.text, BODY_LIMIT), b.json ? 'json' : '')}`);
   }
+  if (opts.mcpTabId) out.push(requestMcpHint(r, opts.mcpTabId));
   return out.join('\n\n');
 }
 
 /** What "Ask AI" sends for a console entry. */
-export function buildConsolePrompt(e: ConsoleEntry, opts: { nav?: NavMark | null; count?: number } = {}): string {
+export function buildConsolePrompt(e: ConsoleEntry, opts: { nav?: NavMark | null; count?: number; mcpTabId?: string | null } = {}): string {
   const out = [t(e.level === 'error' ? 'devtools.ask.console_error' : 'devtools.ask.console'), fence(clip(e.text, BODY_LIMIT))];
   const facts: string[] = [];
   facts.push(`- ${t('devtools.report.level')}: ${e.level}`);
@@ -548,5 +575,6 @@ export function buildConsolePrompt(e: ConsoleEntry, opts: { nav?: NavMark | null
     const more = lines.length > STACK_LINES ? `\n… (${t('errors.report.more_lines', { n: String(lines.length - STACK_LINES) })})` : '';
     out.push(`**Stack**\n${fence(lines.slice(0, STACK_LINES).join('\n') + more)}`);
   }
+  if (opts.mcpTabId) out.push(consoleMcpHint(e, opts.mcpTabId));
   return out.join('\n\n');
 }

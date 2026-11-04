@@ -256,6 +256,20 @@ describe('prompts for the model', () => {
     expect(p).toContain('at showReceipt');
   });
 
+  it('names the tab, seq and id, and the MCP calls that fetch more, when asked to', () => {
+    const p = buildRequestPrompt(fx.PAY_500, { mcpTabId: 'browser-1' });
+    expect(p).toContain('**Para las herramientas MCP de Astral**: pestaña "browser-1", petición seq 9 (id r-pay-1)');
+    expect(p).toContain('`network_requests({"tabId":"browser-1","urlContains":"/api/orders/42/pay","method":"POST","verbose":true,"includeBodies":true})`');
+    expect(p).toContain('`errors({"tabId":"browser-1","kinds":["http","network","slow"]})`');
+    expect(buildRequestPrompt({ ...fx.PAY_500, errorGroupId: 'g1' }, { mcpTabId: 'browser-1' })).toContain('`error_detail({"tabId":"browser-1","id":"g1"})`');
+    expect(buildRequestPrompt(fx.DOC_1, { mcpTabId: 'browser-1' })).not.toContain('errors(');
+    expect(buildRequestPrompt(fx.PAY_500)).not.toContain('MCP');
+    const c = buildConsolePrompt(fx.TYPE_ERROR_2, { mcpTabId: 'browser-1' });
+    expect(c).toContain('pestaña "browser-1", mensaje de consola seq 26');
+    expect(c).toContain('`console_messages({"tabId":"browser-1","level":"error","since":25,"verbose":true})`');
+    expect(c).toContain('`errors({"tabId":"browser-1","kinds":["console","exception","rejection"]})`');
+  });
+
   it('follows the UI language', () => {
     setLanguage('en');
     expect(buildRequestPrompt(fx.PAY_500).startsWith('Why does POST /api/orders/42/pay fail')).toBe(true);

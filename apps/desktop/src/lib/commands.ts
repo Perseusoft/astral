@@ -883,6 +883,11 @@ export interface NetRequest {
   /** The user action that came right before the request, when there was one. */
   action?: { kind: string; label: string; role?: string; ts: number };
   initiator?: NetInitiator;
+  /**
+   * Proposed: the Error Inbox group this request fed (`errors` /
+   * `error_detail`), when it was an error. Used for the MCP hint in prompts.
+   */
+  errorGroupId?: string;
 }
 
 export type ConsoleLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
@@ -898,6 +903,8 @@ export interface ConsoleEntry {
   pageUrl: string;
   /** Repeats Rust folded into this entry. */
   count: number;
+  /** Proposed: the Error Inbox group this entry fed, for `error_detail`. */
+  errorGroupId?: string;
 }
 
 export interface NetworkPage {

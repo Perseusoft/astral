@@ -126,21 +126,27 @@ describe('opening and closing', () => {
     ]);
   });
 
-  it('is a no-op while Developer mode is off, and closes every drawer when it turns off', async () => {
-    const stop = store.installDevtoolsActivityBridge();
+  it('opens and watches with Developer mode off too (the <> button is the only inspector)', async () => {
     dev.applyDevMcpStatus(status(false));
-    store.toggleDrawer(TAB);
-    expect(store.isDrawerOpen(TAB)).toBe(false);
-    dev.applyDevMcpStatus(status(true));
     store.toggleDrawer(TAB);
     expect(store.isDrawerOpen(TAB)).toBe(true);
-    dev.applyDevMcpStatus(status(false));
+    expect(store.captureOn()).toBe(false);
     await settle();
-    // The effect that closes drawers needs Solid's client build to run; the
-    // shared config resolves the server build, where effects are inert. The
-    // drawer is still hidden by BrowserPanelBody's `devtoolsAvailable()` guard.
-    expect(store.devtoolsAvailable()).toBe(false);
-    stop();
+    expect(calls('devtools_watch')[0]).toEqual(['devtools_watch', { tabId: TAB, on: true }]);
+  });
+
+  it('keeps a refused watch to show, and clears it once a watch succeeds', async () => {
+    invoke.mockImplementation((cmd: string) => (cmd === 'devtools_watch' ? Promise.reject('developer mode is off') : Promise.resolve(null)));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store.openDrawer(TAB);
+    await settle();
+    expect(store.watchError(TAB)).toBe('developer mode is off');
+    expect(store.activityUnavailable()).toBe(false);
+    store.closeDrawer(TAB);
+    invoke.mockImplementation(() => Promise.resolve(null));
+    store.openDrawer(TAB);
+    await settle();
+    expect(store.watchError(TAB)).toBeNull();
   });
 });
 

@@ -1,6 +1,8 @@
 /**
  * DevTools drawer (GitHub #16) — the main window's mirror of what Rust keeps
- * per tab: network requests, console entries and navigations.
+ * per tab: network requests, console entries and navigations. It is the same
+ * capture the MCP tools read (`network_requests`, `console_messages`,
+ * `errors`), so a `seq` here is the `seq` an agent sees.
  *
  * Rust owns the history and keeps it across reloads; this module keeps what
  * an open drawer needs to draw:
@@ -15,10 +17,12 @@
  *    only shows the latest navigation; nothing is thrown away, so turning it
  *    back on brings the history back.
  *
- * Like the Error Inbox (`store/devtools-errors.ts`), everything degrades to
- * "nothing to show": outside Tauri, with Developer mode off, or against a
- * backend without these commands (the first "command not found" turns the
- * live half off until the next start; the drawer then says so).
+ * The drawer is the browser panel's `<>` button, so it opens whether or not
+ * Developer mode is on; Rust decides whether there is anything to record (the
+ * capture is shared with Developer mode) and the drawer says so when it is
+ * off. Outside Tauri, or against a backend without these commands (the first
+ * "command not found" turns the live half off until the next start), there is
+ * nothing to show.
  */
 
 import { createEffect, createRoot, createSignal, on } from 'solid-js';
@@ -49,6 +53,7 @@ const [tabs, setTabs] = createSignal<ReadonlyMap<string, ActivityState>>(new Map
 const [openTabs, setOpenTabs] = createSignal<ReadonlySet<string>>(new Set());
 const [loading, setLoading] = createSignal<ReadonlySet<string>>(new Set());
 const [unavailable, setUnavailable] = createSignal(false);
+const [watchErrors, setWatchErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
 const [preserve, setPreserve] = createSignal(readBool(PRESERVE_KEY, true));
 const [height, setHeight] = createSignal(readNumber(HEIGHT_KEY, DRAWER_DEFAULT_HEIGHT));
 
@@ -85,9 +90,6 @@ function readNumber(key: string, fallback: number): number {
 
 /* ── Reading ──────────────────────────────────────────────────────────────── */
 
-/** The drawer is offered: Developer mode is on. */
-export const devtoolsAvailable = (): boolean => devmcpEnabled();
-
 /** The backend does not have the activity commands. Reactive. */
 export const activityUnavailable = (): boolean => unavailable();
 
@@ -95,6 +97,14 @@ export const activityUnavailable = (): boolean => unavailable();
 export function activityOf(tabId: string): ActivityState {
   return tabs().get(tabId) ?? EMPTY_ACTIVITY;
 }
+
+/** Why `devtools_watch` refused this tab, if it did. Reactive. */
+export function watchError(tabId: string): string | null {
+  return watchErrors().get(tabId) ?? null;
+}
+
+/** Developer mode is on, so Rust is capturing. Reactive. */
+export const captureOn = (): boolean => devmcpEnabled();
 
 export function activityLoading(tabId: string): boolean {
   return loading().has(tabId);
@@ -157,7 +167,7 @@ export function applyActivityEvent(e: DevtoolsActivityEvent | null | undefined):
 /* ── Commands ─────────────────────────────────────────────────────────────── */
 
 function canCall(): boolean {
-  return typeof window !== 'undefined' && isTauri() && devmcpEnabled() && !unavailable();
+  return typeof window !== 'undefined' && isTauri() && !unavailable();
 }
 
 async function fetchOnce(tabId: string): Promise<void> {
@@ -227,12 +237,22 @@ export async function clearActivity(tabId: string, what: DevtoolsClearWhat): Pro
   }
 }
 
+function setWatchError(tabId: string, message: string | null): void {
+  if ((watchErrors().get(tabId) ?? null) === message) return;
+  const map = new Map(watchErrors());
+  if (message === null) map.delete(tabId);
+  else map.set(tabId, message);
+  setWatchErrors(map);
+}
+
 async function watch(tabId: string, value: boolean): Promise<void> {
   if (!canCall()) return;
   try {
     await devtoolsWatch(tabId, value);
+    if (value) setWatchError(tabId, null);
   } catch (error) {
     failed('devtools_watch', error);
+    if (value && !isMissingCommand(error)) setWatchError(tabId, String(error));
   }
 }
 
@@ -253,7 +273,7 @@ export function closeDrawer(tabId: string): void {
 }
 
 export function toggleDrawer(tabId: string | null | undefined): void {
-  if (!tabId || !devtoolsAvailable()) return;
+  if (!tabId) return;
   if (openTabs().has(tabId)) closeDrawer(tabId);
   else openDrawer(tabId);
 }
@@ -270,9 +290,9 @@ export function forgetTab(tabId: string): void {
 /* ── Wiring ───────────────────────────────────────────────────────────────── */
 
 /**
- * Listen to `devtools:activity`, and close every drawer when Developer mode
- * turns off. Call once from the app shell; returns the cleanup. The listener
- * is a no-op outside Tauri.
+ * Listen to `devtools:activity`, and re-watch open drawers when Developer
+ * mode turns on (Rust may only capture while it is on). Call once from the
+ * app shell; returns the cleanup. The listener is a no-op outside Tauri.
  */
 export function installDevtoolsActivityBridge(): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -281,9 +301,13 @@ export function installDevtoolsActivityBridge(): () => void {
 
   const disposeRoot = createRoot((dispose) => {
     createEffect(
-      on(devmcpEnabled, (enabled) => {
-        if (!enabled) for (const id of [...openTabs()]) closeDrawer(id);
-      }),
+      on(
+        devmcpEnabled,
+        (enabled) => {
+          if (enabled) for (const id of openTabs()) void watch(id, true).then(() => loadActivity(id));
+        },
+        { defer: true },
+      ),
     );
     return dispose;
   });
@@ -317,6 +341,7 @@ export function resetDevtoolsActivityForTests(): void {
   setOpenTabs(new Set<string>());
   setLoading(new Set<string>());
   setUnavailable(false);
+  setWatchErrors(new Map());
   setPreserve(true);
   setHeight(DRAWER_DEFAULT_HEIGHT);
 }
