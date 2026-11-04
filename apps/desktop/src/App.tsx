@@ -9,6 +9,8 @@ import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
 import { installDevMcpBridge } from './store/devmcp';
 import { installDevtoolsErrorsBridge } from './store/devtools-errors';
+import { installDevtoolsActivityBridge, toggleDrawer } from './store/devtools-activity';
+import { isDevtoolsShortcut } from './components/dev/DevtoolsDrawer';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -333,6 +335,21 @@ const App: Component = () => {
     // browser panels an agent asks to open (`store/devmcp.ts`).
     onCleanup(installDevMcpBridge());
     onCleanup(installDevtoolsErrorsBridge());
+    // DevTools drawer (#16): live network / console for watched tabs.
+    onCleanup(installDevtoolsActivityBridge());
+
+    // Option+Cmd+I / Ctrl+Alt+I — toggle the DevTools drawer of the frontmost
+    // browser panel (Developer mode only). Like the hard-reload shortcut, only
+    // reaches here while Astral's own UI has keyboard focus.
+    const onDevtoolsShortcut = (e: KeyboardEvent) => {
+      if (!isDevtoolsShortcut(e)) return;
+      const id = frontmostBrowserPanelId(dataStore.panels);
+      if (!id) return;
+      e.preventDefault();
+      toggleDrawer(id);
+    };
+    window.addEventListener('keydown', onDevtoolsShortcut);
+    onCleanup(() => window.removeEventListener('keydown', onDevtoolsShortcut));
 
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {
