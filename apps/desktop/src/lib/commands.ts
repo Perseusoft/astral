@@ -819,3 +819,127 @@ export const devtoolsErrorsClear = (tabId: string): Promise<void> => invoke('dev
 export const devtoolsErrorsSummary = (): Promise<ErrorSummary> => invoke<ErrorSummary>('devtools_errors_summary');
 
 export const devtoolsErrorsMarkSeen = (tabId: string): Promise<void> => invoke('devtools_errors_mark_seen', { tabId });
+
+/* ── DevTools drawer (GitHub #16) ───────────────────────────────────────────
+ *
+ * A browser tab's network requests, console entries and navigations, kept by
+ * Rust across reloads so the drawer can show history with a separator per
+ * navigation. Camel-case Rust structs. Every list carries a per-tab `seq`;
+ * pass the last `lastSeq` back as `sinceSeq` for only what came after it.
+ *
+ * Rust redacts cookie / authorization values before anything reaches this
+ * side; `lib/devtools.ts` drops those headers again before a prompt is built.
+ */
+
+export type NavKind = 'load' | 'reload' | 'spa';
+
+/** One navigation of a tab: a separator in the drawer. `ts` is ms epoch. */
+export interface NavMark {
+  seq: number;
+  navId: string;
+  url: string;
+  ts: number;
+  kind: NavKind;
+}
+
+export type NetKind = 'fetch' | 'xhr' | 'document' | 'script' | 'stylesheet' | 'image' | 'font' | 'other';
+
+export interface NetTiming {
+  dnsMs?: number;
+  connectMs?: number;
+  tlsMs?: number;
+  ttfbMs?: number;
+  downloadMs?: number;
+}
+
+/** Where a request came from in the page's code, when Rust knows. */
+export type NetInitiator = string | { url: string; line?: number; col?: number; stack?: string };
+
+/**
+ * One request. A pending request is re-emitted when it completes with the
+ * same `id` (and a newer `seq`): the latest copy wins.
+ */
+export interface NetRequest {
+  seq: number;
+  id: string;
+  navId: string;
+  method: string;
+  url: string;
+  status?: number;
+  statusText?: string;
+  kind: NetKind;
+  startTs: number;
+  durationMs?: number;
+  sizeBytes?: number;
+  pending: boolean;
+  /** Network-level failure (CORS, DNS, aborted…). A string is the reason. */
+  failed?: boolean | string;
+  requestHeaders: Record<string, string>;
+  responseHeaders: Record<string, string>;
+  requestBodyPreview?: string;
+  responseBodyPreview?: string;
+  serverTiming?: ServerTimingEntry[];
+  timing?: NetTiming;
+  /** The user action that came right before the request, when there was one. */
+  action?: { kind: string; label: string; role?: string; ts: number };
+  initiator?: NetInitiator;
+}
+
+export type ConsoleLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
+
+export interface ConsoleEntry {
+  seq: number;
+  navId: string;
+  level: ConsoleLevel;
+  text: string;
+  ts: number;
+  source?: { url: string; line: number; col: number };
+  stack?: string;
+  pageUrl: string;
+  /** Repeats Rust folded into this entry. */
+  count: number;
+}
+
+export interface NetworkPage {
+  requests: NetRequest[];
+  lastSeq: number;
+}
+
+export interface ConsolePage {
+  entries: ConsoleEntry[];
+  lastSeq: number;
+}
+
+/** `devtools:activity` — new or updated activity on a watched tab. */
+export interface DevtoolsActivityEvent {
+  tabId: string;
+  requests?: NetRequest[];
+  entries?: ConsoleEntry[];
+  navigations?: NavMark[];
+}
+
+export const DEVTOOLS_ACTIVITY_EVENT = 'devtools:activity';
+
+export type DevtoolsClearWhat = 'network' | 'console' | 'all';
+
+/** Start (`on: true`) or stop streaming `devtools:activity` for a tab. */
+export const devtoolsWatch = (tabId: string, on: boolean): Promise<void> => invoke('devtools_watch', { tabId, on });
+
+function pageArgs(tabId: string, sinceSeq?: number, limit?: number): Record<string, unknown> {
+  const args: Record<string, unknown> = { tabId };
+  if (sinceSeq != null) args.sinceSeq = sinceSeq;
+  if (limit != null) args.limit = limit;
+  return args;
+}
+
+export const devtoolsNetworkList = (tabId: string, sinceSeq?: number, limit?: number): Promise<NetworkPage> =>
+  invoke<NetworkPage>('devtools_network_list', pageArgs(tabId, sinceSeq, limit));
+
+export const devtoolsConsoleList = (tabId: string, sinceSeq?: number, limit?: number): Promise<ConsolePage> =>
+  invoke<ConsolePage>('devtools_console_list', pageArgs(tabId, sinceSeq, limit));
+
+export const devtoolsNavigationsList = (tabId: string): Promise<NavMark[]> =>
+  invoke<NavMark[]>('devtools_navigations_list', { tabId });
+
+export const devtoolsActivityClear = (tabId: string, what: DevtoolsClearWhat): Promise<void> =>
+  invoke('devtools_activity_clear', { tabId, what });
