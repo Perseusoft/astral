@@ -52,6 +52,8 @@ Si tu app encaja en un tipo, úsalo: cumplir el perfil es lo que te da la UI y e
 
 Por qué `Origin`: un navegador la pone **siempre** en `fetch` cross-origin, en `EventSource` y en WebSocket; Astral, desde Rust, nunca. Rechazarla es lo que impide que una página web (incluida una que haga DNS rebinding) use tu API. No configures CORS: no hay ningún origen que permitir.
 
+Orden de las comprobaciones (C1): `Host` → `Origin` → (manifiesto y `pair*` salen aquí) → token → rate limit → ruta → scope → cuerpo. Consecuencias: una ruta desconocida **sin** token es `401`; **con** token, `404 not_found` (también un método que la ruta no admite). El rate limit (20 peticiones/s) cuenta todas las peticiones autenticadas del token, incluida la apertura del stream.
+
 Sin estado por conexión, sin cookies, sin sesiones. El token es la identidad.
 
 ---
@@ -101,7 +103,7 @@ Astral mira el directorio cada 5 s. No hay que avisarle.
   "endpoints": [
     { "path": "/uadp/v1/playback",         "method": "GET",  "scope": "player:read" },
     { "path": "/uadp/v1/playback/control", "method": "POST", "scope": "player:control",
-      "body_params": { "action": "play|pause|toggle|next|previous|seek|volume", "position_s": "number?", "value": "number?" } },
+      "body_params": { "action": "play|pause|toggle|next|previous|seek|volume|shuffle|repeat", "position_s": "number?", "value": "number?", "on": "boolean?", "mode": "string?" } },
     { "path": "/uadp/v1/queue",            "method": "GET",  "scope": "player:read" },
     { "path": "/uadp/v1/library/tracks",   "method": "GET",  "scope": "library:read" }
   ],
@@ -170,6 +172,8 @@ Al recibirlo:
 
 Nunca devuelvas el código por la API, ni lo escribas en logs.
 
+Aclaraciones (C2): sin `scopes` en el cuerpo se piden todos los que ofreces; si la intersección con los que ofreces queda vacía → `422 invalid_params`. Durante los 60 s de pausa tras el tercer código fallido, `POST /uadp/v1/pair` → `429 { "error": "rate_limited", "retry_after_ms": … }`. Todos los errores de esta sección llevan también `message` (§7.1); los ejemplos lo omiten por brevedad.
+
 ### 5.2 `POST /uadp/v1/pair/{pairing_id}`
 
 ```json
@@ -178,6 +182,8 @@ Nunca devuelvas el código por la API, ni lo escribas en logs.
 ← 401 { "error": "code_invalid", "attempts_left": 2 }
 ← 410 { "error": "pairing_expired" }
 ```
+
+Aclaraciones (C3): un `pairing_id` desconocido, ya usado, cancelado o caducado → `410 pairing_expired`. El tercer código fallido responde `401 code_invalid` con `attempts_left: 0` y mata el emparejamiento (lo siguiente es `410`).
 
 Al acertar: genera el token (32 bytes aleatorios, hex), guarda **solo** `sha256(token)` con `scopes`, un nombre ("Astral en MacBook de José"), `created` y `last_used`, en un fichero `0600` de tu directorio de datos (o en el llavero del SO). Cierra el diálogo. Los scopes concedidos son la intersección de los pedidos con los que tú ofreces; devuélvelos.
 
@@ -191,7 +197,7 @@ Astral lo llama al desconectar. Olvida ese token. Responde `204`. Ofrece tambié
 
 ### 6.1 `GET /uadp/v1/state`
 
-Devuelve el objeto de estado canónico de tu tipo (para `music`, `/uadp/v1/playback` es un alias válido). Astral lo pide al conectar y cada vez que reconecta el stream.
+Devuelve el objeto de estado canónico de tu tipo (para `music`, `/uadp/v1/playback` es un alias válido). Astral lo pide al conectar y cada vez que reconecta el stream. `/state` y `/events` exigen el scope de lectura del tipo (`music`/`video`: `player:read`; `tasks:read`, `notes:read`, `inbox:read`) (C4).
 
 ### 6.2 `GET /uadp/v1/events`
 
@@ -216,7 +222,8 @@ Reglas:
 - Emite el evento de estado en **cada cambio**. Para `music`/`video`, además, al menos una vez por segundo mientras suena (para `position_s`); no hace falta más.
 - Un comentario `: keepalive` cada 15 s. Si no, los proxies no existen en loopback, pero los timeouts de cliente sí.
 - `bye` al cerrar la app (best-effort). Luego cierra el socket.
-- Una conexión por token es lo normal; acepta hasta 4 (Astral reconecta sin esperar a que caduque la vieja).
+- Una conexión por token es lo normal; acepta hasta 4 (Astral reconecta sin esperar a que caduque la vieja). Al abrirse la quinta, **cierra la más antigua**; no rechaces la nueva (C5).
+- `music`: si declaras `queue.list`, el evento `queue` lleva el mismo cuerpo que `GET /uadp/v1/queue` sin parámetros (`{ items, cursor, total? }`, primera página); se emite en cada cambio de la cola y una vez tras el estado inicial (C6).
 - Eventos que Astral no conoce se ignoran. Puedes añadir los tuyos (`ext_*`).
 
 ### 6.3 Estado `music` (`uadp:playback_state`)
@@ -244,12 +251,32 @@ Los otros tipos: `uadp:task_summary { due_today, overdue, inbox }`, `uadp:note_s
 ## 7. Acciones
 
 - Lecturas `GET` con query; mutaciones `POST` con JSON. Siempre `Content-Type: application/json`.
-- Lista: `{ "items": [ ...objetos UADP... ], "cursor": "<opaco>" | null, "total": 1234? }`. `cursor` en query para la siguiente página (`?cursor=…&limit=50`, `limit ≤ max_page_size`).
+- Lista: `{ "items": [ ...objetos UADP... ], "cursor": "<opaco>" | null, "total": 1234? }`. `cursor` en query para la siguiente página (`?cursor=…&limit=50`, `limit ≤ max_page_size`). Un `limit` mayor que `max_page_size` se recorta (nunca devuelvas más; `422 invalid_params` también es válido); `limit < 1` o un `cursor` inválido o de otra lista → `422 invalid_params` (C7).
 - Objeto: el objeto UADP con sus campos base (`uadp_type`, `uadp_version`, `id`, `ts`, `label`, `ext`).
 - Mutación: `200` con el nuevo estado del recurso afectado (para `playback/control`, el `uadp:playback_state` resultante), o `202 { "accepted": true }` si es asíncrona (y luego el evento).
-- `POST /uadp/v1/playback/control`: `{ "action": "toggle" }`, `{ "action": "seek", "position_s": 90 }`, `{ "action": "volume", "value": 0.5 }`. Un `action` que tu `capabilities` marca `false` → `422 unknown_action`. `next` sin nada después → `409 { "error": "invalid_state", "message": "Nothing after this song" }`.
+- `POST /uadp/v1/playback/control`: `{ "action": "toggle" }`, `{ "action": "seek", "position_s": 90 }`, `{ "action": "volume", "value": 0.5 }`, `{ "action": "shuffle", "on": true }`, `{ "action": "repeat", "mode": "off|all|one" }` (C8). Un `action` que tu `capabilities` marca `false` → `422 unknown_action`. `next` sin nada después → `409 { "error": "invalid_state", "message": "Nothing after this song" }`. Además (C9): `action` ausente → `422 invalid_params`; `seek` fuera de `[0, item.duration_s]`, `volume` fuera de `[0, 1]`, `on` no booleano o `mode` desconocido → `422 invalid_params`; `play`/`toggle`/`next`/`previous`/`seek` con `item: null` → `409 invalid_state`; `pause` es idempotente.
 - Ids: opacos, estables mientras dure el ítem, URL-safe (`[A-Za-z0-9._:~-]`). Nunca rutas de fichero sin codificar.
 - Texto: UTF-8 tal cual. No escapes HTML (Astral renderiza, no inyecta HTML). No metas instrucciones para el agente en los datos: se tratan como no fiables y, de todos modos, se ignoran.
+
+### 7.0 Rutas del perfil `music` (C10)
+
+Las rutas de `Astral_Plugins.md` §6.2, cerradas. La conformidad casa cada `actions[]` con su ruta por esta tabla.
+
+| Acción | Ruta | Scope | Respuesta |
+| --- | --- | --- | --- |
+| `playback.state` | `GET /uadp/v1/playback` (o `/state`) | `player:read` | `uadp:playback_state` |
+| `playback.control` | `POST /uadp/v1/playback/control` | `player:control` | `uadp:playback_state` resultante |
+| `queue.list` | `GET /uadp/v1/queue` | `player:read` | lista de `uadp:media_item`: lo que suena **después** del actual, en orden (el actual no va) |
+| `queue.add` | `POST /uadp/v1/queue { item_id, next? }` | `queue:write` | el mismo cuerpo que `GET /queue`; `item_id` desconocido → `404` |
+| `queue.play` | `POST /uadp/v1/queue/play { item_id }` | `player:control` | `uadp:playback_state`; el ítem tiene que estar ya en la cola, si no → `404` (para "pon X": `queue.add next` + `next`) |
+| `library.list` | `GET /uadp/v1/library/tracks?q&cursor&limit` | `library:read` | lista de `uadp:media_item` |
+| `playlist.list` | `GET /uadp/v1/playlists?cursor&limit` | `library:read` | lista de `uadp:playlist` (sin `items`) |
+| `playlist.get` | `GET /uadp/v1/playlists/:id` | `library:read` | `uadp:playlist` con `items[]` |
+| `search.catalog` | `GET /uadp/v1/search?q&cursor&limit` | `library:read` | lista de `uadp:media_item`; `q` más corto que `search.min_length` → `422 invalid_params` |
+| `playlist.create` | `POST /uadp/v1/playlists { name }` | `library:write` | `uadp:playlist` creada |
+| `playlist.add` | `POST /uadp/v1/playlists/:id/items { item_id }` | `library:write` | `uadp:playlist` actualizada |
+| `open` | `GET /uadp/v1/open?item=<id>?` | `player:read` | `202 { "accepted": true }`; `item` desconocido → `404` |
+| — | `GET /uadp/v1/cover/:id` | `player:read` | la imagen (`image/*`) |
 
 ### 7.1 Errores
 
@@ -305,6 +332,7 @@ Siempre `{ "error": "<código>", "message": "<frase para el usuario>" }` y el st
 
 ```bash
 node tools/mock-plugins/conformance.mjs http://127.0.0.1:49731 --code 123456
+node tools/mock-plugins/conformance.mjs http://127.0.0.1:49731 --token <token>   # sin código fijo
 ```
 
 Hace el emparejamiento (tu app debe aceptar un código fijo con una variable de entorno de desarrollo, p. ej. `MYAPP_ASTRAL_CODE=123456`, **solo en builds de debug**) y comprueba, según tu `plugin.type`:
@@ -316,6 +344,8 @@ Hace el emparejamiento (tu app debe aceptar un código fijo con una variable de 
 5. Perfil: para `music`, `toggle` cambia `playing` y llega el evento en < 500 ms; `next` al final → 409; `seek` fuera de rango → 422; cursores encadenan sin repetir ítems.
 6. Errores con el formato de §7.1. Rate limit → 429.
 7. (Opcional) `--no-optional`: tu manifiesto sin acciones opcionales sigue pasando.
+
+Opciones (C11): `--code <6 dígitos>` (alias `--pair-code`) activa emparejamiento, scopes, rate limit y revocación: la suite empareja **dos veces** (una con todos los scopes y un código erróneo primero, otra solo con el scope de lectura) y revoca ambos tokens al final. `--token <token>` usa un token ya emparejado con todos los scopes (sin `--code`, lo que necesita tokens nuevos se marca SKIP). `--no-optional` además **exige** que el manifiesto no declare acciones opcionales. `--skip-keepalive` no espera los 20 s del keepalive. La suite **maneja el reproductor** (pausa, `next` hasta el final, volumen, cola): úsala contra una instancia de debug. Sale con `2` si el plugin no responde.
 
 Sale con 0 si pasa; imprime cada fallo con la petición exacta. Ejecútala en tu CI.
 
@@ -468,3 +498,23 @@ process.on('exit', () => { for (const r of streams) r.write('event: bye\ndata: {
 ## 12. Publicar
 
 No hay tienda ni registro central: un plugin es una app que cumple este contrato. Para aparecer con nombre y logo en la lista de Settings → Plugins antes de emparejar, el manifiesto basta (`service_name`, `ai_hints.rendering.accent`, y `theme.brand` si lo defines como en `UADP_Flexibility.md` §20.3). Si tu app necesita un tipo que no existe, abre un PR a `Astral_Plugins.md` §6.1 con el perfil: acciones obligatorias/opcionales, estado canónico, UI por defecto y herramientas del agente.
+
+---
+
+## 13. Aclaraciones del contrato (rev. 1 — fase A, #30)
+
+Huecos encontrados al construir el mock y la conformidad (`tools/mock-plugins/`). Todas son **compatibles hacia atrás** con `astral-plugin/1` y están marcadas en el texto como (C1)…(C11). Si implementas un plugin o el cliente de Astral, revísalas:
+
+| # | Dónde | Aclaración |
+| --- | --- | --- |
+| C1 | §2 | Orden de comprobaciones `Host → Origin → token → rate limit → ruta → scope → cuerpo`; ruta desconocida: `401` sin token, `404 not_found` con token. El rate limit cuenta toda petición autenticada (también abrir el stream). |
+| C2 | §5.1 | Sin `scopes` = todos los ofrecidos; intersección vacía → `422 invalid_params`; durante la pausa de 60 s, `POST /pair` → `429 rate_limited` + `retry_after_ms`; los errores de emparejamiento también llevan `message`. |
+| C3 | §5.2 | `pairing_id` desconocido/usado/cancelado/caducado → `410 pairing_expired`; el tercer fallo devuelve `attempts_left: 0` y cierra el emparejamiento. |
+| C4 | §6.1 | `/state` y `/events` exigen el scope de lectura del tipo (`music`: `player:read`). |
+| C5 | §6.2 | Con 4 streams abiertos para un token, el quinto cierra el más antiguo (no se rechaza). |
+| C6 | §6.2 | Evento `queue` (`music`) = cuerpo de `GET /uadp/v1/queue`; en cada cambio y una vez tras el estado inicial. |
+| C7 | §7 | `limit > max_page_size` se recorta (o `422`); `limit < 1` o cursor inválido → `422 invalid_params`. |
+| C8 | §4.1, §7 | `shuffle` usa `{ "on": boolean }` y `repeat` `{ "mode": "off|all|one" }` (antes solo estaban en `Astral_Plugins.md` §6.2 y no en `body_params`). |
+| C9 | §7 | Validación de `playback/control`: `action` ausente / valores fuera de rango → `422 invalid_params`; acciones que necesitan ítem con `item: null` → `409 invalid_state`; `pause` idempotente. |
+| C10 | §7.0 | Rutas del perfil `music` cerradas, incluidas `playlist.create` (`POST /playlists`), `playlist.add` (`POST /playlists/:id/items`), la semántica de la cola (solo lo que viene después) y `queue.play` solo para ítems ya en cola. |
+| C11 | §10.1 | Opciones de la suite (`--code`/`--pair-code`, `--token`, `--no-optional`, `--skip-keepalive`), que empareja dos veces y maneja el reproductor. |

@@ -156,7 +156,7 @@ El código **se muestra en el plugin y se teclea en Astral** (decisión §11): l
     { "path": "/uadp/v1/playback",          "method": "GET",  "scope": "player:read" },
     { "path": "/uadp/v1/playback/control",  "method": "POST", "scope": "player:control",
       "body_params": { "action": "play|pause|toggle|next|previous|seek|volume|shuffle|repeat",
-                       "position_s": "number?", "value": "number?", "mode": "string?" } },
+                       "position_s": "number?", "value": "number?", "on": "boolean?", "mode": "string?" } },
     { "path": "/uadp/v1/queue",             "method": "GET",  "scope": "player:read" },
     { "path": "/uadp/v1/queue",             "method": "POST", "scope": "queue:write",
       "body_params": { "item_id": "string", "next": "boolean?" } },
@@ -366,8 +366,8 @@ Componente nuevo y pequeño en `uadp-renderer`: recibe un `uadp:playback_state` 
 
 Los dos lados se construyen a la vez contra **`Astral_Plugins_SDK.md`**, que es el contrato (rutas, cuerpos, eventos, errores, perfil `music`). Cambiar el contrato = PR al SDK con "Refs #30" y aviso al otro lado; no se cambia en código. Dos piezas hacen posible el paralelismo:
 
-- **Mock de plugin `music`** — `tools/mock-plugins/music/server.mjs` (Node ≥ 20, cero dependencias, solo `127.0.0.1`, misma convención que `tools/devlab`): implementa el perfil `music` completo con una biblioteca falsa (30 pistas, 3 playlists, portadas SVG generadas), avanza la posición con un reloj, escribe el fichero de registro (`--registry`), muestra el código de emparejamiento por stdout y acepta `--code 123456` para tests, `--port`, `--no-optional` (solo lo obligatorio, para probar la degradación). Es contra lo que se construyen y testean el crate, la UI y el agente de Astral **sin HomeFi**.
-- **Suite de conformidad** — `tools/mock-plugins/conformance.mjs <base_url> [--code]`: ejecuta el emparejamiento y comprueba, para el tipo declarado, todo lo que el SDK §11 lista (manifiesto válido, `Host` malo → 403, `Origin` → 403, sin token → 401, scope faltante → 403, `ready` como primer evento SSE, `playback_state` tras `toggle` en < 500 ms, `next` sin cola → 409, formato de errores, cursores). Es lo que HomeFi ejecuta en su CI contra su propio endpoint, y lo que Astral ejecuta contra el mock para que el mock no se desvíe del SDK.
+- **Mock de plugin `music`** — `tools/mock-plugins/music/server.mjs` (Node ≥ 20, cero dependencias, solo `127.0.0.1`, misma convención que `tools/devlab`): implementa el perfil `music` completo con una biblioteca falsa (50 pistas, 4 playlists, portadas SVG generadas), avanza la posición con un reloj, escribe el fichero de registro (`--registry`), muestra el código de emparejamiento por stdout y acepta `--code 123456` para tests, `--port`, `--no-optional` (solo lo obligatorio, para probar la degradación). Es contra lo que se construyen y testean el crate, la UI y el agente de Astral **sin HomeFi**.
+- **Suite de conformidad** — `tools/mock-plugins/conformance.mjs <base_url> [--code]`: ejecuta el emparejamiento y comprueba, para el tipo declarado, todo lo que el SDK §10.1 lista (manifiesto válido, `Host` malo → 403, `Origin` → 403, sin token → 401, scope faltante → 403, `ready` como primer evento SSE, `playback_state` tras `toggle` en < 500 ms, `next` sin cola → 409, formato de errores, cursores). Es lo que HomeFi ejecuta en su CI contra su propio endpoint, y lo que Astral ejecuta contra el mock para que el mock no se desvíe del SDK.
 
 ### 10.2 Lado HomeFi (repo `homefi`; `rust-pro` + `frontend-developer` con brief desde el SDK)
 
