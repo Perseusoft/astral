@@ -549,6 +549,18 @@
           "markdownDescription": "Enables the devtools_network_list command without any pre-configured scope."
         },
         {
+          "description": "Enables the devtools_test_run_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-test-run-open",
+          "markdownDescription": "Enables the devtools_test_run_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devtools_test_runs_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-test-runs-list",
+          "markdownDescription": "Enables the devtools_test_runs_list command without any pre-configured scope."
+        },
+        {
           "description": "Enables the devtools_watch command without any pre-configured scope.",
           "type": "string",
           "const": "allow-devtools-watch",
@@ -1063,6 +1075,18 @@
           "type": "string",
           "const": "deny-devtools-network-list",
           "markdownDescription": "Denies the devtools_network_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_test_run_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-test-run-open",
+          "markdownDescription": "Denies the devtools_test_run_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_test_runs_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-test-runs-list",
+          "markdownDescription": "Denies the devtools_test_runs_list command without any pre-configured scope."
         },
         {
           "description": "Denies the devtools_watch command without any pre-configured scope.",
