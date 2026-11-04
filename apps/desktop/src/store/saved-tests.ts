@@ -45,8 +45,11 @@ import {
   applyProgress,
   blankRun,
   clampSlowMo,
+  isDeveloperModeError,
   isRecordMode,
   isRunActive,
+  releasePause,
+  requestPause,
   startRun,
   type RunView,
 } from '../lib/saved-tests';
@@ -73,6 +76,8 @@ const [options, setOptionsSignal] = createSignal<RunOptions>({ ...DEFAULT_OPTION
 const [configs, setConfigs] = createSignal<ReadonlyMap<string, AstralProjectConfig>>(new Map());
 const [runs, setRuns] = createSignal<ReadonlyMap<string, RunView>>(new Map());
 const [actionError, setActionError] = createSignal<string | null>(null);
+/** The last `tests_run` was refused because Developer mode (scripts, tests) is off. */
+const [needsDeveloperMode, setNeedsDeveloperMode] = createSignal(false);
 const [busy, setBusy] = createSignal(false);
 
 /** Only the newest answer to `selectTest` may land. */
@@ -87,6 +92,7 @@ export const savedTests = {
   detailError,
   options,
   actionError,
+  needsDeveloperMode,
   busy,
   /** The selected test's project config, once read. */
   config: (): AstralProjectConfig | null => {
@@ -153,10 +159,11 @@ async function loadConfig(root: string): Promise<AstralProjectConfig | null> {
  * Load a test into the detail view and reset the run options from it. `env`
  * (from `tests:open`) wins over the test's and the project's default.
  */
-export async function selectTest(id: string | null, opts: { env?: string } = {}): Promise<void> {
+export async function selectTest(id: string | null, opts: { env?: string; projectRoot?: string } = {}): Promise<void> {
   const seq = ++selectSeq;
   setSelectedId(id);
   setActionError(null);
+  setNeedsDeveloperMode(false);
   if (id === null) {
     setDetail(null);
     setDetailError(null);
@@ -164,7 +171,7 @@ export async function selectTest(id: string | null, opts: { env?: string } = {})
   }
   if (detail()?.test.id !== id) setDetail(null);
   try {
-    const d = await testsGet(id);
+    const d = await testsGet(id, opts.projectRoot);
     if (seq !== selectSeq) return;
     setDetail(d);
     setDetailError(null);
@@ -186,7 +193,7 @@ async function reloadDetail(): Promise<void> {
   const id = selectedId();
   if (!id) return;
   try {
-    const d = await testsGet(id);
+    const d = await testsGet(id, detail()?.test.projectRoot);
     if (selectedId() === id) setDetail(d);
   } catch (error) {
     console.warn('[tests] tests_get failed:', error);
@@ -233,6 +240,7 @@ export async function playSelected(): Promise<RunView | null> {
   const o = options();
   setBusy(true);
   setActionError(null);
+  setNeedsDeveloperMode(false);
   try {
     const started = await testsRun({
       id: d.test.id,
@@ -240,20 +248,35 @@ export async function playSelected(): Promise<RunView | null> {
       record: o.record,
       slowMoMs: o.slowMoMs,
       stepMode: o.stepMode,
+      projectRoot: d.test.projectRoot,
     });
     // Events may have beaten the answer here; keep what they said.
     const early = runs().get(started.runId);
     let run = startRun(started, { testId: d.test.id, steps: d.steps, stepMode: o.stepMode, record: o.record, now: Date.now() });
-    if (early) run = { ...early, tabId: run.tabId, stepMode: run.stepMode, record: run.record, steps: early.steps.length ? early.steps : run.steps };
+    if (early) run = mergeEarly(early, run);
     putRun(run);
     if (run.tabId) void focusRunTab(run.tabId);
     return run;
   } catch (error) {
-    setActionError(t('tests.error.run', { error: message(error) }));
+    const msg = message(error);
+    setNeedsDeveloperMode(isDeveloperModeError(msg));
+    setActionError(t('tests.error.run', { error: msg }));
     return null;
   } finally {
     setBusy(false);
   }
+}
+
+/**
+ * Events can beat `tests_run`'s answer (the run starts before it returns).
+ * Keep what they said, laid over the parsed steps.
+ */
+function mergeEarly(early: RunView, fresh: RunView): RunView {
+  const steps = fresh.steps.slice();
+  early.steps.forEach((s, i) => {
+    steps[i] = { ...s, name: s.name || steps[i]?.name || '' };
+  });
+  return { ...early, tabId: fresh.tabId, stepMode: fresh.stepMode, record: fresh.record, steps, startedAt: fresh.startedAt };
 }
 
 async function control(runId: string, call: (id: string) => Promise<void>, after?: (r: RunView) => RunView): Promise<void> {
@@ -267,9 +290,10 @@ async function control(runId: string, call: (id: string) => Promise<void>, after
   }
 }
 
-export const pauseRun = (runId: string) => control(runId, testsPause, (r) => ({ ...r, phase: 'paused' }));
-export const resumeRun = (runId: string) => control(runId, testsResume, (r) => ({ ...r, phase: 'running', stepMode: false }));
-export const stepRun = (runId: string) => control(runId, testsStep, (r) => ({ ...r, phase: 'running', stepMode: true }));
+/** Rust holds before the run's next action; the `paused` event flips the phase. */
+export const pauseRun = (runId: string) => control(runId, testsPause, requestPause);
+export const resumeRun = (runId: string) => control(runId, testsResume, (r) => releasePause(r, false));
+export const stepRun = (runId: string) => control(runId, testsStep, (r) => releasePause(r, true));
 export const stopRun = (runId: string) => control(runId, testsStop);
 
 export async function openRunReport(runId: string, what: 'report' | 'folder' | 'video' = 'report'): Promise<void> {
@@ -311,7 +335,10 @@ export function applyTestsFinished(e: TestsFinishedEvent): void {
 export async function applyTestsOpen(e: TestsOpenEvent): Promise<void> {
   if (!e || typeof e.testId !== 'string' || !e.testId) return;
   openTestsPanel();
-  await Promise.all([refreshTests(), selectTest(e.testId, e.env ? { env: e.env } : {})]);
+  const opts: { env?: string; projectRoot?: string } = {};
+  if (typeof e.env === 'string' && e.env) opts.env = e.env;
+  if (typeof e.projectRoot === 'string' && e.projectRoot) opts.projectRoot = e.projectRoot;
+  await Promise.all([refreshTests(), selectTest(e.testId, opts)]);
 }
 
 /** Open (or bring forward) the Tests panel; loads the list the first time. */
@@ -375,5 +402,6 @@ export function resetSavedTestsForTests(): void {
   setConfigs(new Map());
   setRuns(new Map());
   setActionError(null);
+  setNeedsDeveloperMode(false);
   setBusy(false);
 }

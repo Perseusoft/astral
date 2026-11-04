@@ -5,20 +5,23 @@
  *
  * ## Secrets are write-only
  *
- * A keychain field gets a password input and "Save to keychain". The value
- * goes to Rust once (`astral_secret_set`), the input is emptied the moment
- * that succeeds, and nothing ever reads a value back — the config only says
- * `set: true/false`. There is no "show" toggle on purpose.
+ * A `{keychain}` field gets a password input and "Save to keychain"; a
+ * `{local}` one, "Save to secrets.local.json" (only while git ignores that
+ * file — Rust refuses otherwise). The value goes to Rust once
+ * (`astral_secret_set`), the input is emptied the moment that succeeds, and
+ * nothing ever reads a value back — the config only says `set: true/false`.
+ * There is no "show" toggle on purpose. An `{env}` field has no input at all:
+ * its value comes from an `ASTRAL_TEST_*` variable set before Astral starts.
  *
  * ## Picking a folder
  *
  * The desktop app has no dialog plugin yet (`tauri-plugin-dialog` is not a
  * dependency), so the folder is typed or pasted as an absolute path; Rust
- * validates it. Agents normally register the project themselves from the MCP
- * client's roots, so this is the fallback.
+ * validates it. Projects an MCP client exposes as roots (`origin: 'mcp'`) are
+ * listed too, but only folders added here can be removed here.
  */
 
-import { type Component, For, Index, Show, createSignal, onMount } from 'solid-js';
+import { type Component, For, Index, Match, Show, Switch, createSignal, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
 import {
@@ -31,6 +34,7 @@ import {
   type AstralCredentialField,
   type AstralProject,
   type AstralProjectConfig,
+  type CredentialSource,
 } from '../../lib/commands';
 
 const CARD = {
@@ -72,21 +76,36 @@ const INPUT = {
 const OK = 'var(--green)';
 const MISSING = 'var(--amber)';
 
-/** The help's example. No secret appears in it — only references. */
+/**
+ * The help's example: the one in `docs/Astral_Tests.md`. No secret appears in
+ * it — only SecretRefs (`keychain`, `env` with an `ASTRAL_TEST_*` name, `local`).
+ */
 export const CONFIG_EXAMPLE = `{
+  "project": "devlab",
   "envs": {
-    "local":   { "baseUrl": "http://localhost:3000" },
-    "staging": { "baseUrl": "https://staging.example.com" }
+    "local":   { "baseUrl": "http://127.0.0.1:4555" },
+    "staging": { "baseUrl": "https://staging.devlab.test" }
   },
   "defaultEnv": "local",
   "credentials": {
-    "demo": {
-      "username": "demo@example.com",
-      "password": { "keychain": "demo.password" },
-      "apiToken": { "env": "DEMO_API_TOKEN" }
+    "devlab.demo": {
+      "username": "demo@devlab.test",
+      "password": { "local": "devlab.demo.password" },
+      "otpSecret": { "keychain": "devlab.demo.otp" },
+      "fields": { "company": "ACME", "pin": { "env": "ASTRAL_TEST_DEVLAB_PIN" } }
     }
   }
 }`;
+
+/** How a script uses a credential, as in the docs. */
+export const SCRIPT_EXAMPLE = "await astral.fill({locator, credential: 'devlab.demo', field: 'password'});";
+
+/** Whether a field takes a value here: keychain always, local only while git ignores the file. */
+export function writableSource(source: CredentialSource, localIgnored: boolean): 'keychain' | 'local' | null {
+  if (source === 'keychain') return 'keychain';
+  if (source === 'local' && localIgnored) return 'local';
+  return null;
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -100,6 +119,8 @@ export const SecretField: Component<{
   projectRoot: string;
   credential: string;
   field: AstralCredentialField;
+  /** Where the value goes, for the labels. Rust decides from the config either way. */
+  target: 'keychain' | 'local';
   onChanged: () => void;
 }> = (props) => {
   const [value, setValue] = createSignal('');
@@ -122,10 +143,10 @@ export const SecretField: Component<{
     try {
       await astralSecretSet(props.projectRoot, props.credential, props.field.field, v);
       clearInput();
-      setNote({ text: t('projects.secret_saved'), tone: 'ok' });
+      setNote({ text: t(`projects.secret_saved.${props.target}`), tone: 'ok' });
       props.onChanged();
     } catch (error) {
-      setNote({ text: t('projects.secret_failed', { error: message(error) }), tone: 'error' });
+      setNote({ text: t(`projects.secret_failed.${props.target}`, { error: message(error) }), tone: 'error' });
     } finally {
       setSaving(false);
     }
@@ -135,10 +156,10 @@ export const SecretField: Component<{
     setNote(null);
     try {
       await astralSecretClear(props.projectRoot, props.credential, props.field.field);
-      setNote({ text: t('projects.secret_cleared'), tone: 'ok' });
+      setNote({ text: t(`projects.secret_cleared.${props.target}`), tone: 'ok' });
       props.onChanged();
     } catch (error) {
-      setNote({ text: t('projects.secret_failed', { error: message(error) }), tone: 'error' });
+      setNote({ text: t(`projects.secret_failed.${props.target}`, { error: message(error) }), tone: 'error' });
     }
   }
 
@@ -160,10 +181,10 @@ export const SecretField: Component<{
           style={INPUT}
         />
         <button type="submit" data-secret-save disabled={!value() || saving()} style={{ ...BTN, opacity: !value() || saving() ? '0.5' : '1', cursor: !value() || saving() ? 'not-allowed' : 'pointer' }}>
-          {t('projects.secret_save')}
+          {t(`projects.secret_save.${props.target}`)}
         </button>
         <Show when={props.field.set}>
-          <button type="button" data-secret-clear style={BTN} aria-label={t('projects.secret_clear_named', { field: `${props.credential}.${props.field.field}` })} onClick={() => void clear()}>
+          <button type="button" data-secret-clear style={BTN} aria-label={t(`projects.secret_clear_named.${props.target}`, { field: `${props.credential}.${props.field.field}` })} onClick={() => void clear()}>
             {t('projects.secret_clear')}
           </button>
         </Show>
@@ -177,11 +198,25 @@ export const SecretField: Component<{
 
 const FieldStatus: Component<{ field: AstralCredentialField }> = (props) => (
   <span
-    data-field-status={props.field.set ? 'set' : 'missing'}
-    style={{ 'font-size': '10px', 'font-weight': '700', color: props.field.set ? OK : MISSING, 'white-space': 'nowrap' }}
+    data-field-status={props.field.set === true ? 'set' : 'missing'}
+    style={{ 'font-size': '10px', 'font-weight': '700', color: props.field.set === true ? OK : MISSING, 'white-space': 'nowrap' }}
   >
-    {props.field.set ? t('projects.field_set') : t('projects.field_missing')}
+    {props.field.set === true ? t('projects.field_set') : t('projects.field_missing')}
   </span>
+);
+
+/** What to do with a field that takes no value here. */
+const FieldHint: Component<{ field: AstralCredentialField; localIgnored: boolean }> = (props) => (
+  <Switch>
+    <Match when={props.field.source === 'env'}>
+      <div data-field-env-hint style={HINT}>
+        {t('projects.env_hint', { name: props.field.reference ?? 'ASTRAL_TEST_*' })}
+      </div>
+    </Match>
+    <Match when={props.field.source === 'local' && !props.localIgnored}>
+      <div data-field-local-hint style={{ ...HINT, color: MISSING }}>{t('projects.local_not_ignored')}</div>
+    </Match>
+  </Switch>
 );
 
 const ProjectConfigView: Component<{ root: string; config: AstralProjectConfig; reload: () => void }> = (props) => (
@@ -226,6 +261,10 @@ const ProjectConfigView: Component<{ root: string; config: AstralProjectConfig; 
                 <Show when={cred().username}>
                   {(u) => <span style={HINT}>{t('projects.username', { user: u() })}</span>}
                 </Show>
+                <span style={{ flex: '1' }} />
+                <span data-credential-ready={cred().ready ? 'ready' : 'incomplete'} style={{ 'font-size': '10px', 'font-weight': '700', color: cred().ready ? OK : MISSING }}>
+                  {cred().ready ? t('projects.credential_ready') : t('projects.credential_incomplete')}
+                </span>
               </div>
               <ul style={{ 'list-style': 'none', margin: '0', padding: '0', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
                 <Index each={cred().fields}>
@@ -233,12 +272,18 @@ const ProjectConfigView: Component<{ root: string; config: AstralProjectConfig; 
                     <li data-credential-field={`${cred().name}.${f().field}`} style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
                       <div style={{ display: 'flex', gap: '8px', 'align-items': 'baseline' }}>
                         <span class="mono" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>{f().field}</span>
-                        <span style={{ 'font-size': '10px', color: 'var(--text-ghost)' }}>{t(`projects.source.${f().source}`)}</span>
+                        <span style={{ 'font-size': '10px', color: 'var(--text-ghost)' }}>
+                          {t(`projects.source.${f().source}`)}
+                          <Show when={f().reference}>{(ref) => <> · <span class="mono" data-field-reference>{ref()}</span></>}</Show>
+                        </span>
                         <span style={{ flex: '1' }} />
                         <FieldStatus field={f()} />
                       </div>
-                      <Show when={f().source === 'keychain'}>
-                        <SecretField projectRoot={props.root} credential={cred().name} field={f()} onChanged={props.reload} />
+                      <Show
+                        when={writableSource(f().source, props.config.secretsLocal.ignored)}
+                        fallback={<FieldHint field={f()} localIgnored={props.config.secretsLocal.ignored} />}
+                      >
+                        {(target) => <SecretField projectRoot={props.root} credential={cred().name} field={f()} target={target()} onChanged={props.reload} />}
                       </Show>
                     </li>
                   )}
@@ -297,13 +342,24 @@ const ProjectRow: Component<{ project: AstralProject; onRemoved: () => void }> =
             <span class="mono" style={{ display: 'block', 'font-size': '10.5px', color: 'var(--text-muted)', 'font-weight': '400', 'overflow-wrap': 'anywhere' }}>{props.project.root}</span>
           </span>
         </button>
+        <Show when={props.project.origin === 'mcp'}>
+          <span data-project-origin="mcp" title={t('projects.origin_mcp_hint')} style={{ 'font-size': '10px', color: 'var(--text-ghost)', 'white-space': 'nowrap' }}>{t('projects.origin_mcp')}</span>
+        </Show>
         <Show when={!props.project.hasConfig}>
           <span data-project-no-config style={{ 'font-size': '10px', color: MISSING }}>{t('projects.no_config')}</span>
         </Show>
-        <button type="button" data-project-remove style={BTN} aria-label={t('projects.remove_named', { name: props.project.name })} onClick={() => void remove()}>
-          {t('projects.remove')}
-        </button>
+        <Show when={props.project.hasConfig && props.project.warnings.length > 0}>
+          <span data-project-warning-count style={{ 'font-size': '10px', color: MISSING, 'white-space': 'nowrap' }}>{t('projects.warning_count', { n: String(props.project.warnings.length) })}</span>
+        </Show>
+        <Show when={props.project.origin !== 'mcp'}>
+          <button type="button" data-project-remove style={BTN} aria-label={t('projects.remove_named', { name: props.project.name })} onClick={() => void remove()}>
+            {t('projects.remove')}
+          </button>
+        </Show>
       </div>
+      <Show when={props.project.error}>
+        {(err) => <div role="alert" data-project-config-error style={{ 'font-size': 'var(--font-caption)', color: 'var(--red)', 'margin-top': '4px', 'overflow-wrap': 'anywhere' }}>{err()}</div>}
+      </Show>
       <Show when={error()}>
         {(err) => <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: 'var(--red)', 'margin-top': '4px' }}>{err()}</div>}
       </Show>
@@ -401,7 +457,16 @@ export const ProjectsCard: Component = () => {
             {CONFIG_EXAMPLE}
           </pre>
           <p style={{ ...HINT, margin: '0' }}>{t('projects.help_sources')}</p>
+          <ul data-projects-sources style={{ ...HINT, margin: '0', 'padding-left': '16px', display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+            <li><code class="mono">{'{ "keychain": "<id>" }'}</code> — {t('projects.help_source.keychain')}</li>
+            <li><code class="mono">{'{ "env": "ASTRAL_TEST_<NAME>" }'}</code> — {t('projects.help_source.env')}</li>
+            <li><code class="mono">{'{ "local": "<key>" }'}</code> — {t('projects.help_source.local')}</li>
+          </ul>
           <p style={{ ...HINT, margin: '0' }}>{t('projects.help_script')}</p>
+          <pre class="mono" data-projects-script-example style={{ margin: '0', padding: '8px 10px', background: 'var(--surface-2)', 'border-radius': '8px', 'font-size': '10.5px', color: 'var(--text-secondary)', overflow: 'auto' }}>
+            {SCRIPT_EXAMPLE}
+          </pre>
+          <p style={{ ...HINT, margin: '0' }}>{t('projects.help_script_fields')}</p>
         </div>
       </details>
     </section>

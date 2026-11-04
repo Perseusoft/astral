@@ -32,6 +32,16 @@ export function clampSlowMo(v: unknown): number {
   return Math.min(SLOW_MO_MAX_MS, Math.max(SLOW_MO_MIN_MS, Math.round(n)));
 }
 
+/**
+ * `tests_run` refuses while Developer mode (with scripts and tests) is off;
+ * its message points at Settings → Developer. True for that refusal, so the
+ * panel can offer a button that opens it.
+ */
+export function isDeveloperModeError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /Developer mode|Settings\s*[→›>]\s*Developer|tests are off/i.test(message);
+}
+
 /* ── Time ─────────────────────────────────────────────────────────────────── */
 
 /**
@@ -176,13 +186,23 @@ export interface RunView {
   tabId: string | null;
   phase: RunPhase;
   steps: StepView[];
-  /** The step being run (or paused before), `null` before the first event. */
+  /**
+   * 0-based index into `steps` of the step being run (or held in), `null`
+   * before the first step.
+   */
   current: number | null;
   /** What the run is doing right now, for the caption under the steps. */
-  action: { kind: string; label: string } | null;
+  action: { kind: string; label: string; ok?: boolean } | null;
   error?: string;
   stepMode: boolean;
+  /**
+   * Pause was asked for but the run has not held yet: Rust pauses before the
+   * next action (or step), and says so with a `paused` event.
+   */
+  pauseRequested: boolean;
   record: TestRecordMode;
+  /** The run folder id, once an event named it. */
+  reportId?: string;
   finished?: { reportHtml: string; summary: string; video?: string };
   startedAt: number;
 }
@@ -205,6 +225,7 @@ export function startRun(
     current: null,
     action: null,
     stepMode: opts.stepMode,
+    pauseRequested: false,
     record: opts.record,
     startedAt: opts.now,
   };
@@ -221,6 +242,7 @@ export function blankRun(runId: string, testId: string, now: number): RunView {
     current: null,
     action: null,
     stepMode: false,
+    pauseRequested: false,
     record: 'off',
     startedAt: now,
   };
@@ -230,36 +252,65 @@ export function blankRun(runId: string, testId: string, now: number): RunView {
  * Fold one `tests:progress` into the run. Returns the same object when the
  * event is not for this run, or arrives after it finished.
  *
+ * `stepIndex` is 1-based (Rust's report index): step N is `steps[N - 1]`, and
+ * `0` names no step (the run started, or an action outside any step).
+ *
  * The parsed step names are best-effort, so the event's index and name win:
  * a step beyond the parsed list is appended, a renamed one is renamed. Any
  * earlier step still marked running was evidently done (events can be
  * coalesced), so it becomes passed.
+ *
+ * A `paused` event only ever moves a step that has not ended to `paused`: a
+ * pause outside any step names the last finished one, which stays as it was.
  */
 export function applyProgress(run: RunView, e: TestsProgressEvent): RunView {
   if (e.runId !== run.runId) return run;
   if (!isRunActive(run)) return run;
-  const index = Number.isInteger(e.stepIndex) && e.stepIndex >= 0 ? e.stepIndex : null;
+  const index = Number.isInteger(e.stepIndex) && e.stepIndex >= 1 ? e.stepIndex - 1 : null;
   const steps = run.steps.slice();
   if (index != null) {
     while (steps.length <= index) steps.push({ name: '', status: 'pending' });
     for (let i = 0; i < index; i++) {
       if (steps[i].status === 'running' || steps[i].status === 'paused') steps[i] = { ...steps[i], status: 'passed' };
     }
-    steps[index] = {
-      name: e.stepName || steps[index].name,
-      status: e.status,
-      ...(e.error ? { error: e.error } : {}),
-    };
+    const prev = steps[index];
+    const ended = prev.status === 'passed' || prev.status === 'failed';
+    if (!(e.status === 'paused' && ended)) {
+      steps[index] = {
+        name: e.stepName || prev.name,
+        status: e.status,
+        ...(e.error ? { error: e.error } : {}),
+      };
+    }
   }
   const moved = index != null && index !== run.current;
+  const paused = e.status === 'paused';
   return {
     ...run,
     steps,
     current: index ?? run.current,
-    phase: e.status === 'paused' ? 'paused' : 'running',
+    phase: paused ? 'paused' : 'running',
+    pauseRequested: paused ? false : run.pauseRequested,
     action: e.action ?? (moved ? null : run.action),
+    ...(e.reportId ? { reportId: e.reportId } : {}),
     ...(e.error ? { error: e.error } : {}),
   };
+}
+
+/** The run after `tests_pause` was accepted: it holds at its next action. */
+export function requestPause(run: RunView): RunView {
+  if (!isRunActive(run) || run.phase === 'paused') return run;
+  return { ...run, pauseRequested: true };
+}
+
+/**
+ * The run after `tests_resume` (`stepMode: false`) or `tests_step` (`true`)
+ * was accepted: running again, and the step it held in (or before) runs.
+ */
+export function releasePause(run: RunView, stepMode: boolean): RunView {
+  if (!isRunActive(run)) return run;
+  const steps = run.steps.map((s): StepView => (s.status === 'paused' ? { ...s, status: 'running' } : s));
+  return { ...run, steps, phase: 'running', stepMode, pauseRequested: false };
 }
 
 /** Fold `tests:finished` into the run. Steps still in flight take the run's outcome. */
@@ -276,7 +327,9 @@ export function applyFinished(run: RunView, e: TestsFinishedEvent): RunView {
     phase: e.status,
     steps: run.steps.map(settle),
     action: null,
-    finished: { reportHtml: e.reportHtml, summary: e.summary, ...(e.video ? { video: e.video } : {}) },
+    pauseRequested: false,
+    ...(e.reportId ? { reportId: e.reportId } : {}),
+    finished: { reportHtml: e.reportHtml ?? '', summary: e.summary ?? '', ...(e.video ? { video: e.video } : {}) },
     ...(e.error ? { error: e.error } : {}),
   };
 }

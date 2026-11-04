@@ -10,8 +10,10 @@ const { render } = await import('solid-js/web');
  * and last result; a test opens with its options; ▶ sends the chosen options
  * and brings the run's browser panel forward; live progress highlights the
  * current step; Pause / Resume / Next step / Stop go to the right commands
- * and show the right buttons; a finished run offers its report, folder and
- * video; `tests:open` loads a test **without** running it.
+ * and show the right buttons (Pause holds at the next action, as Rust does);
+ * a finished run offers its report, folder and video by its run folder id;
+ * a run refused because Developer mode is off offers Settings › Developer;
+ * `tests:open` loads a test **without** running it.
  *
  * Runs only under `apps/desktop/vitest.solid.config.ts`.
  */
@@ -125,7 +127,9 @@ describe('a test', () => {
     expect(q('[data-tests-slow-mo-value]')?.textContent).toBe('1200 ms');
 
     await click('[data-tests-play]');
-    expect(calls('tests_run')).toEqual([{ id: 't-login', env: 'staging', record: 'video', slowMoMs: 1200, stepMode: false }]);
+    expect(calls('tests_run')).toEqual([
+      { id: 't-login', env: 'staging', record: 'video', slowMoMs: 1200, stepMode: false, projectRoot: fixtures.FIXTURE_PROJECT },
+    ]);
 
     const panel = dataStore.panels.find((p) => p.id === tab)!;
     expect(panel.hidden).toBeFalsy();
@@ -158,6 +162,12 @@ describe('a test', () => {
 
     await click('[data-tests-pause]');
     expect(calls('tests_pause')).toEqual([{ runId: 'run-1' }]);
+    // Rust holds before the next action: until its paused event, "Pausing…".
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('running');
+    expect(q<HTMLButtonElement>('[data-tests-pause]')?.disabled).toBe(true);
+    expect(q('[data-tests-pause]')?.textContent).toContain('Pausing');
+    backend.advance();
+    await settle();
     expect(q('[data-tests-resume]')).not.toBeNull();
     expect(q('[data-tests-pause]')).toBeNull();
     expect(q('[data-tests-run]')?.dataset.phase).toBe('paused');
@@ -182,13 +192,14 @@ describe('a test', () => {
     await click('[data-tests-report]');
     await click('[data-tests-folder]');
     await click('[data-tests-video]');
+    const folder = fixtures.reportIdOf('run-1');
     expect(calls('tests_open_report')).toEqual([
-      { runId: 'run-1' },
-      { runId: 'run-1', reveal: true },
-      { runId: 'run-1', video: true },
+      { runId: folder },
+      { runId: folder, reveal: true },
+      { runId: folder, video: true },
     ]);
     // The history was re-read and has the new run on top.
-    expect(qa('[data-tests-history-row]')[0]?.dataset.testsHistoryRow).toBe('run-1');
+    expect(qa('[data-tests-history-row]')[0]?.dataset.testsHistoryRow).toBe(folder);
   });
 
   it('step by step: each Next step runs exactly one step', async () => {
@@ -237,6 +248,40 @@ describe('a test', () => {
     expect(q('[data-tests-video]')).toBeNull();
   });
 
+  it('a stopped run without a report offers nothing to open', async () => {
+    await openTest('t-login');
+    await click('[data-tests-play]');
+    backend.advance();
+    await settle();
+    store.applyTestsFinished({ runId: 'run-1', testId: 't-login', status: 'stopped', reportHtml: '', summary: '' });
+    await settle();
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('stopped');
+    expect(q('[data-tests-report]')).toBeNull();
+    expect(q('[data-tests-no-report]')).not.toBeNull();
+  });
+
+  it('Developer mode off: the refusal offers Settings › Developer', async () => {
+    const { OPEN_SETTINGS_EVENT } = await import('../../lib/tour-steps');
+    const seen: unknown[] = [];
+    const onOpen = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
+    try {
+      backend.setDeveloperMode(false);
+      await openTest('t-login');
+      await click('[data-tests-play]');
+      expect(q('[data-tests-action-error]')?.textContent).toContain('Developer mode');
+      await click('[data-tests-open-developer]');
+      expect(seen).toEqual([{ tab: 'developer' }]);
+      // Any other failure has no such button.
+      backend.setDeveloperMode(true);
+      spy.mockImplementationOnce(() => Promise.reject(new Error('tab limit')));
+      await click('[data-tests-play]');
+      expect(q('[data-tests-open-developer]')).toBeNull();
+    } finally {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen);
+    }
+  });
+
   it('a run that fails to start says why and stays playable', async () => {
     await openTest('t-login');
     spy.mockImplementationOnce(() => Promise.reject(new Error('tab limit')));
@@ -260,6 +305,7 @@ describe('tests:open', () => {
     dispose = render(() => <TestsPanelBody />, host);
     await settle();
     expect(q('[data-tests-name]')?.textContent).toBe('Cart total adds up');
+    expect(calls('tests_get')[0]).toEqual({ id: 't-cart', projectRoot: fixtures.FIXTURE_PROJECT });
     expect(calls('tests_run')).toHaveLength(0);
     // A second open reuses the one panel.
     backend.openTest('t-login');

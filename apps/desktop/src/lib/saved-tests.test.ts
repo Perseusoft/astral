@@ -10,9 +10,12 @@ import {
   folderName,
   groupTests,
   hoursLeft,
+  isDeveloperModeError,
   isRunActive,
   lastRunGlyph,
   parseTicketRef,
+  releasePause,
+  requestPause,
   runProgress,
   startRun,
   toMs,
@@ -112,15 +115,23 @@ describe('small helpers', () => {
     expect(lastRunGlyph('failed')).toBe('❌');
     expect(lastRunGlyph(undefined)).toBeNull();
   });
+
+  it('isDeveloperModeError recognises the tests_run refusals', () => {
+    expect(isDeveloperModeError('tests are off: turn on Developer mode, scripts and tests in Astral → Settings → Developer')).toBe(true);
+    expect(isDeveloperModeError('tests run through Developer mode: turn it on (with scripts and tests) in Settings → Developer')).toBe(true);
+    expect(isDeveloperModeError('no test login')).toBe(false);
+    expect(isDeveloperModeError(null)).toBe(false);
+  });
 });
 
 describe('run reducer', () => {
   const started = () =>
     startRun({ runId: 'r1', tabId: 'tab-1' }, { testId: 't', steps: ['one', 'two', 'three'], stepMode: false, record: 'steps', now: 1 });
+  // stepIndex is 1-based, as Rust sends it; 0 = before the first step.
   const ev = (over: Partial<TestsProgressEvent>): TestsProgressEvent => ({
     runId: 'r1',
     testId: 't',
-    stepIndex: 0,
+    stepIndex: 1,
     stepName: 'one',
     status: 'running',
     ...over,
@@ -147,28 +158,63 @@ describe('run reducer', () => {
     expect(r.phase).toBe('running');
     expect(r.current).toBe(0);
     expect(r.action?.label).toBe('click Login');
-    r = applyProgress(r, ev({ stepIndex: 1, stepName: 'two' }));
+    r = applyProgress(r, ev({ stepIndex: 2, stepName: 'two' }));
     expect(r.steps.map((s) => s.status)).toEqual(['passed', 'running', 'pending']);
+    expect(r.current).toBe(1);
     expect(r.action).toBeNull();
   });
 
-  it('pauses and resumes', () => {
-    let r = applyProgress(started(), ev({ status: 'paused' }));
-    expect(r.phase).toBe('paused');
-    expect(r.steps[0].status).toBe('paused');
-    r = applyProgress(r, ev({ status: 'running' }));
+  it('stepIndex 0 (the run started) names no step', () => {
+    const r = applyProgress(started(), ev({ stepIndex: 0, stepName: '' }));
     expect(r.phase).toBe('running');
+    expect(r.current).toBeNull();
+    expect(r.steps.map((s) => s.status)).toEqual(['pending', 'pending', 'pending']);
+  });
+
+  it('a pause is requested, then held at the next action', () => {
+    let r = applyProgress(started(), ev({}));
+    r = requestPause(r);
+    expect(r.pauseRequested).toBe(true);
+    expect(r.phase).toBe('running');
+    r = applyProgress(r, ev({ status: 'paused', reportId: 'folder-1' }));
+    expect(r.phase).toBe('paused');
+    expect(r.pauseRequested).toBe(false);
+    expect(r.steps[0].status).toBe('paused');
+    expect(r.reportId).toBe('folder-1');
+    r = releasePause(r, false);
+    expect(r.phase).toBe('running');
+    expect(r.steps[0].status).toBe('running');
+    expect(r.stepMode).toBe(false);
+  });
+
+  it('step mode holds before each step, by the next step\'s index', () => {
+    let r = applyProgress(started(), ev({ stepIndex: 1, status: 'paused' }));
+    expect(r.steps.map((s) => s.status)).toEqual(['paused', 'pending', 'pending']);
+    r = releasePause(r, true);
+    expect(r.stepMode).toBe(true);
+    r = applyProgress(r, ev({ stepIndex: 1, status: 'running' }));
+    r = applyProgress(r, ev({ stepIndex: 1, status: 'passed' }));
+    r = applyProgress(r, ev({ stepIndex: 2, stepName: 'two', status: 'paused' }));
+    expect(r.steps.map((s) => s.status)).toEqual(['passed', 'paused', 'pending']);
+    expect(r.current).toBe(1);
+  });
+
+  it('a pause outside any step does not reopen the finished step it names', () => {
+    let r = applyProgress(started(), ev({ status: 'passed' }));
+    r = applyProgress(r, ev({ status: 'paused' }));
+    expect(r.phase).toBe('paused');
+    expect(r.steps[0].status).toBe('passed');
   });
 
   it('trusts the event over the parsed names: renames and appends', () => {
-    const r = applyProgress(started(), ev({ stepIndex: 4, stepName: 'five', status: 'running' }));
+    const r = applyProgress(started(), ev({ stepIndex: 5, stepName: 'five', status: 'running' }));
     expect(r.steps).toHaveLength(5);
     expect(r.steps[4]).toEqual({ name: 'five', status: 'running' });
     expect(r.steps[3]).toEqual({ name: '', status: 'pending' });
   });
 
   it('records a step failure with its error', () => {
-    const r = applyProgress(started(), ev({ stepIndex: 2, stepName: 'three', status: 'failed', error: 'boom' }));
+    const r = applyProgress(started(), ev({ stepIndex: 3, stepName: 'three', status: 'failed', error: 'boom' }));
     expect(r.steps[2]).toEqual({ name: 'three', status: 'failed', error: 'boom' });
     expect(r.error).toBe('boom');
     expect(runProgress(r)).toEqual({ done: 1, total: 3, failed: 1 });
@@ -194,10 +240,12 @@ describe('run reducer', () => {
     expect(stopped.phase).toBe('stopped');
     expect(stopped.steps[0].status).toBe('pending');
     expect(stopped.finished?.video).toBeUndefined();
+    // A stopped run may have no report at all.
+    expect(applyFinished(running, fin({ status: 'stopped', reportHtml: '' })).finished?.reportHtml).toBe('');
   });
 
   it('builds a blank view for a run started elsewhere', () => {
-    const r = applyProgress(blankRun('r1', 't', 5), ev({ stepIndex: 1, stepName: 'two' }));
+    const r = applyProgress(blankRun('r1', 't', 5), ev({ stepIndex: 2, stepName: 'two' }));
     expect(r.steps.map((s) => [s.name, s.status])).toEqual([
       ['', 'pending'],
       ['two', 'running'],

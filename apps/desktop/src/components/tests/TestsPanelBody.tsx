@@ -14,6 +14,8 @@
 import { type Component, For, Match, Show, Switch, createMemo, onMount } from 'solid-js';
 
 import { t } from '../../i18n';
+import { openSettingsTab } from '../../lib/connector-intents';
+import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
 import type { SavedTest, TestRecordMode, TestRunBrief } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import {
@@ -324,6 +326,8 @@ const StepList: Component<{ steps: StepView[]; current: number | null; active: b
 
 const RunPanel: Component<{ run: RunView }> = (props) => {
   const run = () => props.run;
+  /** The run folder id when an event named it (survives the replay's end); the replay id otherwise. */
+  const reportRef = () => run().reportId || run().runId;
   const active = () => isRunActive(run());
   const progress = () => runProgress(run());
   const phaseText = () => {
@@ -344,8 +348,16 @@ const RunPanel: Component<{ run: RunView }> = (props) => {
           <Show
             when={run().phase === 'paused'}
             fallback={
-              <button type="button" data-tests-pause style={BTN} onClick={() => void pauseRun(run().runId)}>
-                <span aria-hidden="true">⏸</span> {t('tests.pause')}
+              <button
+                type="button"
+                data-tests-pause
+                disabled={run().pauseRequested}
+                aria-busy={run().pauseRequested}
+                title={run().pauseRequested ? t('tests.pausing_hint') : undefined}
+                style={{ ...BTN, opacity: run().pauseRequested ? '0.6' : '1', cursor: run().pauseRequested ? 'progress' : 'pointer' }}
+                onClick={() => void pauseRun(run().runId)}
+              >
+                <span aria-hidden="true">⏸</span> {run().pauseRequested ? t('tests.pausing') : t('tests.pause')}
               </button>
             }
           >
@@ -392,19 +404,21 @@ const RunPanel: Component<{ run: RunView }> = (props) => {
                 {fin().summary}
               </div>
             </Show>
-            <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
-              <button type="button" data-tests-report style={{ ...BTN, color: 'var(--accent-text)', 'border-color': 'var(--accent)', background: 'var(--accent-bg)' }} onClick={() => void openRunReport(run().runId, 'report')}>
-                {t('tests.view_report')}
-              </button>
-              <button type="button" data-tests-folder style={BTN} onClick={() => void openRunReport(run().runId, 'folder')}>
-                {t('tests.show_folder')}
-              </button>
-              <Show when={fin().video}>
-                <button type="button" data-tests-video style={BTN} onClick={() => void openRunReport(run().runId, 'video')}>
-                  {t('tests.watch_video')}
+            <Show when={fin().reportHtml} fallback={<div data-tests-no-report style={HINT}>{t('tests.no_report')}</div>}>
+              <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
+                <button type="button" data-tests-report style={{ ...BTN, color: 'var(--accent-text)', 'border-color': 'var(--accent)', background: 'var(--accent-bg)' }} onClick={() => void openRunReport(reportRef(), 'report')}>
+                  {t('tests.view_report')}
                 </button>
-              </Show>
-            </div>
+                <button type="button" data-tests-folder style={BTN} onClick={() => void openRunReport(reportRef(), 'folder')}>
+                  {t('tests.show_folder')}
+                </button>
+                <Show when={fin().video}>
+                  <button type="button" data-tests-video style={BTN} onClick={() => void openRunReport(reportRef(), 'video')}>
+                    {t('tests.watch_video')}
+                  </button>
+                </Show>
+              </div>
+            </Show>
           </div>
         )}
       </Show>
@@ -577,7 +591,16 @@ const TestDetail: Component = () => {
                 <div id="tests-play-hint" style={{ ...HINT, 'margin-top': '-8px' }}>{t('tests.play_hint')}</div>
 
                 <Show when={savedTests.actionError()}>
-                  {(err) => <div role="alert" data-tests-action-error style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'overflow-wrap': 'anywhere' }}>{err()}</div>}
+                  {(err) => (
+                    <div role="alert" data-tests-action-error style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'align-items': 'flex-start' }}>
+                      <span style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'overflow-wrap': 'anywhere' }}>{err()}</span>
+                      <Show when={savedTests.needsDeveloperMode()}>
+                        <button type="button" data-tests-open-developer style={BTN} onClick={() => openSettingsTab(OPEN_SETTINGS_EVENT, 'developer')}>
+                          {t('tests.open_developer_settings')}
+                        </button>
+                      </Show>
+                    </div>
+                  )}
                 </Show>
 
                 <Show when={run()}>{(r) => <RunPanel run={r()} />}</Show>

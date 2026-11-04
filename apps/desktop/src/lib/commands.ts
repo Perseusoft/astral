@@ -1229,6 +1229,9 @@ export const devtoolsTestRunOpen = (id: string, reveal = false): Promise<void> =
   invoke('devtools_test_run_open', { id, reveal });
 
 // ── Saved tests and project config (issue #32) ──────────────────────────────
+//
+// Mirrors the contract documented at the top of
+// `apps/desktop/src-tauri/src/devmcp/saved_tests.rs`.
 
 /**
  * How much evidence a run keeps. `off` = report only; `steps` = a screenshot
@@ -1240,6 +1243,7 @@ export type TestRecordMode = 'off' | 'steps' | 'actions' | 'video';
 export type SavedTestRunStatus = 'passed' | 'failed' | 'running' | 'stopped';
 
 export interface SavedTestLastRun {
+  /** The run folder id (not a replay id). `tests_open_report` accepts either. */
   runId: string;
   status: SavedTestRunStatus;
   /** Epoch ms (an ISO string is tolerated, see `lib/saved-tests.ts` `toMs`). */
@@ -1250,6 +1254,7 @@ export interface SavedTestLastRun {
 /** A test under `.astral/tests/<slug>.astral.js` or a temporary one under `<data_dir>`. */
 export interface SavedTest {
   id: string;
+  /** Same as `id`. */
   slug: string;
   name: string;
   /** `owner/repo#n`, a GitHub issue URL, or `#n`. */
@@ -1267,6 +1272,9 @@ export interface SavedTest {
   author: 'agent' | 'human';
   /** Epoch ms (or ISO). */
   createdAt: number | string;
+  updatedAt?: number | string;
+  /** The script file. */
+  path?: string;
   lastRun?: SavedTestLastRun;
 }
 
@@ -1282,11 +1290,16 @@ export interface TestsRunArgs {
   id: string;
   env?: string;
   record?: TestRecordMode;
+  /** Rust's default is 600. */
   slowMoMs?: number;
   stepMode?: boolean;
+  projectRoot?: string;
+  /** Drive this tab instead of opening one at the env's base URL. */
+  tabId?: string;
 }
 
 export interface TestsRunStarted {
+  /** The replay id (events and controls use it). */
   runId: string;
   /** The browser tab (panel id) the run drives. */
   tabId: string;
@@ -1294,15 +1307,26 @@ export interface TestsRunStarted {
 
 export type TestStepStatus = 'running' | 'passed' | 'failed' | 'paused';
 
-/** `tests:progress`. */
+/**
+ * `tests:progress`. Also emitted for an agent's `test_run`.
+ *
+ * `stepIndex` is 1-based (the report's step index); `0` means "before the
+ * first step" (the run started, or an action outside any step). A `paused`
+ * event carries the step it holds in: from `tests_pause`, the current step
+ * (it holds before that step's next action); in step mode, the step about to
+ * start (with its name).
+ */
 export interface TestsProgressEvent {
   runId: string;
   testId: string;
   stepIndex: number;
   stepName: string;
   status: TestStepStatus;
-  action?: { kind: string; label: string };
+  action?: { kind: string; label: string; ok?: boolean };
   error?: string;
+  /** The run folder id, once the report exists. */
+  reportId?: string;
+  ts?: number;
 }
 
 /** `tests:finished`. */
@@ -1310,50 +1334,99 @@ export interface TestsFinishedEvent {
   runId: string;
   testId: string;
   status: Exclude<SavedTestRunStatus, 'running'>;
+  /** Path of report.html; `''` when the run never wrote a report. */
   reportHtml: string;
   /** Markdown, ready to paste into an issue comment. */
   summary: string;
-  /** ASSUMPTION: path of the mp4 when the run recorded video. */
+  /** The recording (mp4, or an animated PNG) when the run recorded video. */
   video?: string;
   error?: string;
+  /** The run folder id. */
+  reportId?: string;
+  ts?: number;
 }
 
-/** `tests:open`: show the Tests panel with this test loaded. Never runs it. */
+/** `tests:open` (an agent's `test_open_in_astral`): show the test loaded. Never runs it. */
 export interface TestsOpenEvent {
   testId: string;
+  name?: string;
   env?: string;
+  projectRoot?: string;
+  ts?: number;
 }
 
 export const TESTS_PROGRESS_EVENT = 'tests:progress';
 export const TESTS_FINISHED_EVENT = 'tests:finished';
 export const TESTS_OPEN_EVENT = 'tests:open';
 
-export interface AstralProject {
-  root: string;
-  name: string;
-  /** `.astral/config.json` exists. */
-  hasConfig: boolean;
-}
-
 export type CredentialSource = 'keychain' | 'env' | 'local';
 
 export interface AstralCredentialField {
+  /** `password`, `otpSecret`, or a `fields` key. */
   field: string;
   source: CredentialSource;
-  /** Whether a value exists. The value itself never crosses IPC. */
-  set: boolean;
+  /** The keychain id, `ASTRAL_TEST_*` variable name, or local key. Never a value. */
+  reference?: string;
+  /** Whether a value is available. The value itself never crosses IPC. */
+  set?: boolean;
+  /** Keychain secrets that are set: the origins they may be typed on. */
+  origins?: string[];
 }
 
 export interface AstralCredential {
   name: string;
   username?: string;
+  /** Secret fields only. */
   fields: AstralCredentialField[];
+  /** Every secret of this credential has a value. */
+  ready: boolean;
 }
 
+export interface AstralEnv {
+  name: string;
+  baseUrl: string;
+  /** The base URL's origin (where keychain secrets may be typed). */
+  origin: string;
+}
+
+export interface SecretsLocalInfo {
+  /** `.astral/secrets.local.json` exists. */
+  exists: boolean;
+  /** Git ignores it (Astral refuses to write it otherwise). */
+  ignored: boolean;
+}
+
+/** A row of `astral_projects_list`. */
+export interface AstralProject {
+  root: string;
+  /** `project` from the config, else the folder name. */
+  name: string;
+  /** `user` = added in Astral; `mcp` = an MCP client's root (not removable here). */
+  origin: 'user' | 'mcp';
+  /** `.astral/config.json` exists. */
+  hasConfig: boolean;
+  /** The config could not be read. */
+  error?: string;
+  envs: AstralEnv[];
+  defaultEnv?: string;
+  credentials: AstralCredential[];
+  secretsLocal: SecretsLocalInfo;
+  warnings: string[];
+}
+
+/** `astral_config_get`. */
 export interface AstralProjectConfig {
-  envs: { name: string; baseUrl: string }[];
+  projectRoot: string;
+  /** The config's project name (absent without a config). */
+  project?: string;
+  hasConfig: boolean;
+  /** The config could not be read (also the first warning). */
+  error?: string;
+  envs: AstralEnv[];
+  /** `''` when there is none. */
   defaultEnv: string;
   credentials: AstralCredential[];
+  secretsLocal: SecretsLocalInfo;
   warnings: string[];
 }
 
@@ -1387,7 +1460,8 @@ function defined(args: Record<string, unknown>): Record<string, unknown> {
 export const testsList = (filter: { projectRoot?: string; ticket?: string } = {}): Promise<SavedTest[]> =>
   testsBackend.invoke<SavedTest[]>('tests_list', defined(filter));
 
-export const testsGet = (id: string): Promise<SavedTestDetail> => testsBackend.invoke<SavedTestDetail>('tests_get', { id });
+export const testsGet = (id: string, projectRoot?: string): Promise<SavedTestDetail> =>
+  testsBackend.invoke<SavedTestDetail>('tests_get', defined({ id, projectRoot }));
 
 export const testsRun = (args: TestsRunArgs): Promise<TestsRunStarted> =>
   testsBackend.invoke<TestsRunStarted>('tests_run', defined({ ...args }));
@@ -1398,9 +1472,8 @@ export const testsStep = (runId: string): Promise<void> => testsBackend.invoke('
 export const testsStop = (runId: string): Promise<void> => testsBackend.invoke('tests_stop', { runId });
 
 /**
- * Open a run's report in the system browser, its folder (`folder`), or its
- * video (`video` — ASSUMPTION: an extra `video: true` flag on the contract's
- * `{runId, reveal?}`).
+ * Open a run's report with the system, show its folder (`folder`), or open
+ * its recording (`video`). `runId` is a replay id or a run folder id.
  */
 export const testsOpenReport = (runId: string, what: 'report' | 'folder' | 'video' = 'report'): Promise<void> =>
   testsBackend.invoke('tests_open_report', defined({ runId, reveal: what === 'folder' ? true : undefined, video: what === 'video' ? true : undefined }));
@@ -1411,7 +1484,12 @@ export const astralProjectsRemove = (root: string): Promise<void> => testsBacken
 export const astralConfigGet = (projectRoot: string): Promise<AstralProjectConfig> =>
   testsBackend.invoke<AstralProjectConfig>('astral_config_get', { projectRoot });
 
-/** Write-only: store a credential field's value in the OS keychain. Nothing is returned. */
+/**
+ * Write-only: store a credential field's value where its SecretRef says — the
+ * OS keychain (`{keychain}`) or the gitignored `.astral/secrets.local.json`
+ * (`{local}`; refused unless git ignores it). `{env}` refs are refused.
+ * Nothing is returned.
+ */
 export const astralSecretSet = (projectRoot: string, credential: string, field: string, value: string): Promise<void> =>
   testsBackend.invoke('astral_secret_set', { projectRoot, credential, field, value });
 

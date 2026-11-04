@@ -6,8 +6,11 @@ const { render } = await import('solid-js/web');
  * Settings → Developer → Projects (issue #32), against the in-memory backend.
  *
  * What it pins: projects list/add/remove; a project's envs, credentials and
- * field status (configured / missing) and its warnings; and above all that a
- * keychain value is **write-only** — it goes to `astral_secret_set` once, the
+ * field status (configured / missing) and its warnings; `{env}` fields with
+ * no input (configure the ASTRAL_TEST_* variable); `{local}` fields refused
+ * while git does not ignore the file; MCP-root projects not removable; the
+ * help example being the docs' one; and above all that a keychain value is
+ * **write-only** — it goes to `astral_secret_set` once, the
  * input is emptied right after, and the value never appears anywhere in the
  * DOM or in any answer the UI receives.
  *
@@ -16,7 +19,21 @@ const { render } = await import('solid-js/web');
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.reject('no tauri in this test')) }));
 
-const { ProjectsCard, CONFIG_EXAMPLE } = await import('./ProjectsCard');
+const { ProjectsCard, CONFIG_EXAMPLE, SCRIPT_EXAMPLE } = await import('./ProjectsCard');
+const { existsSync, readFileSync } = await import('node:fs');
+const { dirname, join } = await import('node:path');
+
+/** The repo's docs/Astral_Tests.md, found upwards from the working directory (jsdom has no file URL). */
+function readTestsDoc(): string {
+  let dir = process.cwd();
+  for (;;) {
+    const candidate = join(dir, 'docs', 'Astral_Tests.md');
+    if (existsSync(candidate)) return readFileSync(candidate, 'utf8');
+    const up = dirname(dir);
+    if (up === dir) throw new Error('docs/Astral_Tests.md not found');
+    dir = up;
+  }
+}
 const commands = await import('../../lib/commands');
 const fixtures = await import('../../lib/tests-fixtures');
 const { setLanguage } = await import('../../store/language');
@@ -73,6 +90,10 @@ async function expandProject() {
 describe('projects', () => {
   it('lists, adds and removes folders', async () => {
     expect(q(`[data-project-row="${fixtures.FIXTURE_PROJECT}"]`)).not.toBeNull();
+    // An MCP client's root is listed, marked, and not removable here.
+    const mcp = q(`[data-project-row="${fixtures.FIXTURE_MCP_PROJECT}"]`)!;
+    expect(mcp.querySelector('[data-project-origin="mcp"]')).not.toBeNull();
+    expect(mcp.querySelector('[data-project-remove]')).toBeNull();
     const input = q<HTMLInputElement>('#projects-add-input')!;
     type(input, '/Users/dev/code/shop');
     await settle();
@@ -100,10 +121,26 @@ describe('projects', () => {
     expect(q('[data-project-env="staging"]')).not.toBeNull();
     expect(q('[data-credential-field="devlab.demo.password"] [data-field-status]')?.getAttribute('data-field-status')).toBe('missing');
     expect(q('[data-credential-field="devlab.demo.otpSecret"] [data-field-status]')?.getAttribute('data-field-status')).toBe('set');
-    // Only keychain fields take a value here.
+    expect(q('[data-credential-ready]')?.getAttribute('data-credential-ready')).toBe('incomplete');
+    // Keychain fields take a value here.
     expect(q('[data-credential-field="devlab.demo.password"] [data-secret-input]')).not.toBeNull();
+    // Env fields never do: configure the ASTRAL_TEST_* variable instead.
     expect(q('[data-credential-field="devlab.demo.otpSecret"] [data-secret-input]')).toBeNull();
+    expect(q('[data-credential-field="devlab.demo.otpSecret"] [data-field-env-hint]')?.textContent).toContain('ASTRAL_TEST_DEVLAB_OTP');
+    // Local fields only while git ignores secrets.local.json (it does not here).
+    expect(q('[data-credential-field="devlab.demo.pin"] [data-secret-input]')).toBeNull();
+    expect(q('[data-credential-field="devlab.demo.pin"] [data-field-local-hint]')?.textContent).toContain('.gitignore');
     expect(q('[data-project-warnings]')?.textContent).toContain('secrets.local.json');
+  });
+
+  it('the help example is the one in docs/Astral_Tests.md', () => {
+    const docs = readTestsDoc();
+    expect(docs).toContain(CONFIG_EXAMPLE);
+    expect(SCRIPT_EXAMPLE).toContain("astral.fill({locator, credential: 'devlab.demo', field: 'password'})");
+    const cfg = JSON.parse(CONFIG_EXAMPLE) as { credentials: Record<string, { fields?: Record<string, unknown> }> };
+    for (const ref of Object.values(cfg.credentials).flatMap((c) => Object.values(c.fields ?? {}))) {
+      if (typeof ref === 'object' && ref && 'env' in ref) expect(String((ref as { env: string }).env)).toMatch(/^ASTRAL_TEST_/);
+    }
   });
 
   it('the help example carries no secret values, only references', () => {
