@@ -1120,3 +1120,43 @@ fn the_plugin_commands_are_main_window_only_and_never_touch_the_token() {
     let commands_with_main_check = code.matches("main_only(&webview)?;").count();
     assert_eq!(commands_with_main_check, commands.len(), "every plugin command re-checks the caller's label");
 }
+
+/// Saved tests (#32): the Tests panel, project and credential commands are
+/// granted to the main window only, every one re-checks the caller's label,
+/// and the IPC layer only ever *writes* a secret (it reads the keychain in
+/// one place: the MCP host's `secret_get`, which types a credential in Rust
+/// and returns nothing to any page).
+#[test]
+fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
+    let default = granted_by("capabilities/default.json");
+    let commands = [
+        "tests-list",
+        "tests-get",
+        "tests-run",
+        "tests-pause",
+        "tests-resume",
+        "tests-step",
+        "tests-stop",
+        "tests-open-report",
+        "astral-projects-list",
+        "astral-projects-add",
+        "astral-projects-remove",
+        "astral-config-get",
+        "astral-secret-set",
+        "astral-secret-clear",
+    ];
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(cmd), "{cmd} granted to remote pages");
+        assert!(!granted_by("capabilities/pip.json").contains(cmd), "{cmd} granted to PiP");
+    }
+    let source = std::fs::read_to_string(src_tauri().join("src/devmcp/saved_tests.rs")).expect("devmcp/saved_tests.rs");
+    let code = strip_comments(&source);
+    let commands_in_code = code.matches("#[tauri::command]").count();
+    assert_eq!(commands_in_code, commands.len(), "one command per grant");
+    // `control()` does the check for the four run controls.
+    assert_eq!(code.matches("main_only(&webview)?;").count() + code.matches("main_only(webview)?;").count(), commands.len() - 4 + 1, "every saved-test command re-checks the caller's label");
+    // The only keychain read is the host hook, never a command's return value.
+    assert_eq!(code.matches("SecretStore::get").count(), 1, "one keychain read: keychain_get");
+    assert!(!code.contains("-> Result<String, String>"), "no saved-test command returns a bare string (a secret could hide there)");
+}

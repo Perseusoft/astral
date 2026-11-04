@@ -369,6 +369,42 @@
           "markdownDescription": "Enables the agent_set_model command without any pre-configured scope."
         },
         {
+          "description": "Enables the astral_config_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-astral-config-get",
+          "markdownDescription": "Enables the astral_config_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the astral_projects_add command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-astral-projects-add",
+          "markdownDescription": "Enables the astral_projects_add command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the astral_projects_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-astral-projects-list",
+          "markdownDescription": "Enables the astral_projects_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the astral_projects_remove command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-astral-projects-remove",
+          "markdownDescription": "Enables the astral_projects_remove command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the astral_secret_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-astral-secret-clear",
+          "markdownDescription": "Enables the astral_secret_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the astral_secret_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-astral-secret-set",
+          "markdownDescription": "Enables the astral_secret_set command without any pre-configured scope."
+        },
+        {
           "description": "Enables the browser_profile_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-browser-profile-delete",
@@ -801,6 +837,54 @@
           "markdownDescription": "Enables the streaming_media_report command without any pre-configured scope."
         },
         {
+          "description": "Enables the tests_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-get",
+          "markdownDescription": "Enables the tests_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-list",
+          "markdownDescription": "Enables the tests_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_open_report command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-open-report",
+          "markdownDescription": "Enables the tests_open_report command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_pause command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-pause",
+          "markdownDescription": "Enables the tests_pause command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_resume command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-resume",
+          "markdownDescription": "Enables the tests_resume command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-run",
+          "markdownDescription": "Enables the tests_run command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_step command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-step",
+          "markdownDescription": "Enables the tests_step command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the tests_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-tests-stop",
+          "markdownDescription": "Enables the tests_stop command without any pre-configured scope."
+        },
+        {
           "description": "Enables the uadp_list_services command without any pre-configured scope.",
           "type": "string",
           "const": "allow-uadp-list-services",
@@ -895,6 +979,42 @@
           "type": "string",
           "const": "deny-agent-set-model",
           "markdownDescription": "Denies the agent_set_model command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the astral_config_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-astral-config-get",
+          "markdownDescription": "Denies the astral_config_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the astral_projects_add command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-astral-projects-add",
+          "markdownDescription": "Denies the astral_projects_add command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the astral_projects_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-astral-projects-list",
+          "markdownDescription": "Denies the astral_projects_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the astral_projects_remove command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-astral-projects-remove",
+          "markdownDescription": "Denies the astral_projects_remove command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the astral_secret_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-astral-secret-clear",
+          "markdownDescription": "Denies the astral_secret_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the astral_secret_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-astral-secret-set",
+          "markdownDescription": "Denies the astral_secret_set command without any pre-configured scope."
         },
         {
           "description": "Denies the browser_profile_delete command without any pre-configured scope.",
@@ -1327,6 +1447,54 @@
           "type": "string",
           "const": "deny-streaming-media-report",
           "markdownDescription": "Denies the streaming_media_report command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-get",
+          "markdownDescription": "Denies the tests_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-list",
+          "markdownDescription": "Denies the tests_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_open_report command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-open-report",
+          "markdownDescription": "Denies the tests_open_report command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_pause command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-pause",
+          "markdownDescription": "Denies the tests_pause command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_resume command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-resume",
+          "markdownDescription": "Denies the tests_resume command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-run",
+          "markdownDescription": "Denies the tests_run command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_step command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-step",
+          "markdownDescription": "Denies the tests_step command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the tests_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-tests-stop",
+          "markdownDescription": "Denies the tests_stop command without any pre-configured scope."
         },
         {
           "description": "Denies the uadp_list_services command without any pre-configured scope.",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-get"
+description = "Enables the tests_get command without any pre-configured scope."
+commands.allow = ["tests_get"]
+
+[[permission]]
+identifier = "deny-tests-get"
+description = "Denies the tests_get command without any pre-configured scope."
+commands.deny = ["tests_get"]

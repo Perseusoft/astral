@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-astral-projects-remove"
+description = "Enables the astral_projects_remove command without any pre-configured scope."
+commands.allow = ["astral_projects_remove"]
+
+[[permission]]
+identifier = "deny-astral-projects-remove"
+description = "Denies the astral_projects_remove command without any pre-configured scope."
+commands.deny = ["astral_projects_remove"]

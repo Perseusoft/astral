@@ -144,6 +144,24 @@ fn main() {
                 // the system browser (or revealing its folder). Main window only.
                 "devtools_test_runs_list",
                 "devtools_test_run_open",
+                // Saved tests (`src/devmcp/saved_tests.rs`, #32): the Tests
+                // panel (Play, pause, step, stop, reports), the project list
+                // and write-only project credentials. Main window only; no
+                // command returns a secret value.
+                "tests_list",
+                "tests_get",
+                "tests_run",
+                "tests_pause",
+                "tests_resume",
+                "tests_step",
+                "tests_stop",
+                "tests_open_report",
+                "astral_projects_list",
+                "astral_projects_add",
+                "astral_projects_remove",
+                "astral_config_get",
+                "astral_secret_set",
+                "astral_secret_clear",
                 // `commands/resources.rs`: memory/CPU per web view and
                 // process. Main window only (default.json; each command also
                 // re-checks the caller's label).

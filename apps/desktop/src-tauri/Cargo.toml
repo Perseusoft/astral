@@ -167,6 +167,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 # this, which is how a turn that fetched 140 items and drew none of them shipped
 # twice. See `tests/live_turn.rs`.
 tauri = { version = "2", features = ["test"] }
+# Scratch project folders in the saved-tests unit tests.
+tempfile = "3"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-step"
+description = "Enables the tests_step command without any pre-configured scope."
+commands.allow = ["tests_step"]
+
+[[permission]]
+identifier = "deny-tests-step"
+description = "Denies the tests_step command without any pre-configured scope."
+commands.deny = ["tests_step"]

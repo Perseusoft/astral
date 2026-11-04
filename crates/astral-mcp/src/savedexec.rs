@@ -839,7 +839,45 @@ impl<H: Host> Handler<H> {
 
 // ── The app's side: replays started by the user ─────────────────────────────
 
+/// A handle on a running server for the app's Tests panel: ▶ Play and the
+/// controls. Cheap to clone; usable without holding whatever lock guards
+/// the server.
+pub struct Player<H: Host> {
+    shared: Arc<crate::server::Shared<H>>,
+}
+
+impl<H: Host> Clone for Player<H> {
+    fn clone(&self) -> Self {
+        Self { shared: Arc::clone(&self.shared) }
+    }
+}
+
 impl<H: Host> McpServer<H> {
+    #[must_use]
+    pub fn player(&self) -> Player<H> {
+        Player { shared: Arc::clone(&self.shared) }
+    }
+
+    /// See [`Player::play`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Player::play`].
+    pub async fn play(&self, req: PlayRequest) -> Result<(String, String), String> {
+        self.player().play(req).await
+    }
+
+    /// See [`Player::control`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Player::control`].
+    pub fn control(&self, run_id: &str, what: &str) -> Result<(), String> {
+        self.player().control(run_id, what)
+    }
+}
+
+impl<H: Host> Player<H> {
     /// The roots of every connected client that qualify as projects.
     #[must_use]
     pub fn client_roots(&self) -> Vec<PathBuf> {

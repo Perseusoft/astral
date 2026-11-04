@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-list"
+description = "Enables the tests_list command without any pre-configured scope."
+commands.allow = ["tests_list"]
+
+[[permission]]
+identifier = "deny-tests-list"
+description = "Denies the tests_list command without any pre-configured scope."
+commands.deny = ["tests_list"]
