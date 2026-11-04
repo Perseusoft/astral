@@ -169,8 +169,13 @@ mod tests {
         let gaps = conformance(&m);
         assert!(gaps.iter().all(|g| !g.downgrades()), "{gaps:?}");
         assert_eq!(effective_type(&m, &gaps), PluginType::Music);
-        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb && g.subject.as_deref() == Some("shuffle")));
         assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptional && g.subject.as_deref() == Some("queue.add")));
+        assert!(!gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb), "{gaps:?}");
+
+        let mut v = sdk_music_manifest();
+        v["endpoints"][1]["body_params"]["action"] = "play|pause|toggle|next|previous|seek".into();
+        let gaps = conformance(&manifest(&v));
+        assert!(gaps.iter().any(|g| g.kind == GapKind::MissingOptionalVerb && g.subject.as_deref() == Some("shuffle")));
         assert!(!gaps.iter().any(|g| g.subject.as_deref() == Some("seek")));
     }
 

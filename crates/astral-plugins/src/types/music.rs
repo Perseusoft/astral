@@ -1,4 +1,5 @@
-//! `music` — the complete profile (`Astral_Plugins.md` §6.2, SDK §1/§4.1/§6.3).
+//! `music` — the complete profile (`Astral_Plugins.md` §6.2; routes closed by
+//! SDK §7.0, clarification C10).
 
 use super::{ActionSpec, Method, PluginType, Profile};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ pub static PROFILE: Profile = Profile {
         a("playlist.get", Method::Get, "/uadp/v1/playlists/:id", "library:read", false),
         a("search.catalog", Method::Get, "/uadp/v1/search", "library:read", false),
         a("playlist.create", Method::Post, "/uadp/v1/playlists", "library:write", true),
-        a("playlist.add", Method::Post, "/uadp/v1/playlists/:id", "library:write", true),
+        a("playlist.add", Method::Post, "/uadp/v1/playlists/:id/items", "library:write", true),
         a("open", Method::Get, "/uadp/v1/open", "player:read", false),
     ],
     state_event: Some("playback_state"),

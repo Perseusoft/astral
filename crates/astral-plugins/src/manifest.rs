@@ -396,7 +396,7 @@ impl PluginManifest {
 pub(crate) mod tests {
     use super::*;
 
-    /// The SDK §4.1 example, verbatim in substance.
+    /// The SDK §4.1 example (rev. with C8), verbatim in substance.
     pub(crate) fn sdk_music_manifest() -> Value {
         serde_json::json!({
           "service_id": "myplayer", "service_name": "My Player", "uadp_version": "1.0",
@@ -406,7 +406,7 @@ pub(crate) mod tests {
           "endpoints": [
             { "path": "/uadp/v1/playback",         "method": "GET",  "scope": "player:read" },
             { "path": "/uadp/v1/playback/control", "method": "POST", "scope": "player:control",
-              "body_params": { "action": "play|pause|toggle|next|previous|seek|volume", "position_s": "number?", "value": "number?" } },
+              "body_params": { "action": "play|pause|toggle|next|previous|seek|volume|shuffle|repeat", "position_s": "number?", "value": "number?", "on": "boolean?", "mode": "string?" } },
             { "path": "/uadp/v1/queue",            "method": "GET",  "scope": "player:read" },
             { "path": "/uadp/v1/library/tracks",   "method": "GET",  "scope": "library:read" }
           ],
@@ -434,7 +434,7 @@ pub(crate) mod tests {
         assert_eq!(r.path, "/uadp/v1/playback/control");
         assert_eq!(r.scopes, vec!["player:control"]);
         assert!(!r.confirm);
-        assert_eq!(m.control_verbs().unwrap().len(), 7);
+        assert_eq!(m.control_verbs().unwrap().len(), 9);
         assert!(m.resolve("queue.add").is_none(), "undeclared");
         assert!(m.ai_hints.extra.contains_key("persona"));
     }

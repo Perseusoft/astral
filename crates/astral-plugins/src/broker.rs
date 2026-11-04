@@ -1170,9 +1170,10 @@ fn query_of(params: &Map<String, Value>, m: &PluginManifest) -> Result<Vec<(Stri
     Ok(q)
 }
 
-/// `playback.control` sanity (§6.2, §8.1): the verb must be one of the type's
+/// `playback.control` sanity (§6.2, §8.1, SDK C8/C9): the verb must be one of the type's
 /// and, if the manifest enumerates verbs, one it declares; `volume` within
-/// `0..=1`; `seek` within `[0, duration]`; `repeat` one of `off|all|one`.
+/// `0..=1`; `seek` within `[0, duration]`; `shuffle` with a boolean `on`; `repeat`
+/// with `mode` one of `off|all|one`.
 /// The agent's per-step limits (+0.20 volume, ≤ 5 `next` per turn) are the
 /// agent's (Phase D); these are the floor for every caller.
 fn check_control(m: &PluginManifest, params: &Map<String, Value>, last: Option<&Value>) -> Result<(), PluginError> {
@@ -1206,11 +1207,12 @@ fn check_control(m: &PluginManifest, params: &Map<String, Value>, last: Option<&
                 return bad("position_s is past the end of the item");
             }
         }
-        "repeat" => {
-            let mode = params.get("mode").or_else(|| params.get("value")).and_then(Value::as_str);
-            if !matches!(mode, Some("off" | "all" | "one")) {
-                return bad("repeat mode must be off, all or one");
-            }
+        // SDK §7 (C8): `{ "action": "shuffle", "on": bool }`, `{ "action": "repeat", "mode": "off|all|one" }`.
+        "shuffle" if !params.get("on").is_some_and(Value::is_boolean) => {
+            return bad("shuffle needs on: true or false");
+        }
+        "repeat" if !matches!(params.get("mode").and_then(Value::as_str), Some("off" | "all" | "one")) => {
+            return bad("repeat mode must be off, all or one");
         }
         _ => {}
     }
@@ -1462,8 +1464,17 @@ mod tests {
         assert!(ok(serde_json::json!({ "action": "volume", "value": 1.5 })).is_err());
         assert!(ok(serde_json::json!({ "action": "seek", "position_s": -1 })).is_err());
         assert!(ok(serde_json::json!({ "action": "explode" })).is_err());
-        // Declared verbs in the SDK manifest do not include shuffle.
-        assert!(matches!(ok(serde_json::json!({ "action": "shuffle" })), Err(PluginError::UnknownAction { .. })));
+        assert!(ok(serde_json::json!({ "action": "shuffle", "on": true })).is_ok());
+        assert!(ok(serde_json::json!({ "action": "shuffle", "value": 1 })).is_err());
+        assert!(ok(serde_json::json!({ "action": "repeat", "mode": "all" })).is_ok());
+        assert!(ok(serde_json::json!({ "action": "repeat", "value": "all" })).is_err());
+        assert!(ok(serde_json::json!({})).is_err());
+        // A verb the manifest does not declare is refused before sending.
+        let mut v = sdk_music_manifest();
+        v["endpoints"][1]["body_params"]["action"] = "play|pause|toggle|next|previous".into();
+        let narrow = PluginManifest::parse(v.to_string().as_bytes(), "myplayer", "music").unwrap();
+        let p = serde_json::json!({ "action": "seek", "position_s": 1 });
+        assert!(matches!(check_control(&narrow, p.as_object().unwrap(), None), Err(PluginError::UnknownAction { .. })));
         let state = serde_json::json!({ "playing": true, "item": { "id": "x", "duration_s": 100 } });
         let p = serde_json::json!({ "action": "seek", "position_s": 150 });
         assert!(check_control(&m, p.as_object().unwrap(), Some(&state)).is_err());
