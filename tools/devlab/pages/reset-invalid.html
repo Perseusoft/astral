@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevLab — Enlace no válido</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js"></script>
+</head>
+<body data-page="reset-invalid">
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="topbar" role="banner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <span class="brand-name">DevLab</span>
+      <span class="brand-sub">Restablecer contraseña</span>
+    </div>
+    <nav aria-label="Principal" class="topnav">
+      <a href="/" data-testid="nav-home">Tienda</a>
+      <a href="/login" data-testid="nav-login">Iniciar sesión</a>
+      <a href="/register" data-testid="nav-register">Crear cuenta</a>
+      <a href="/account" data-testid="nav-account">Mi cuenta</a>
+      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Buzón</a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1" class="narrow">
+    <section class="card" aria-labelledby="page-title" data-testid="reset-invalid" data-reason="{{reason}}">
+      <h1 id="page-title">Enlace no válido</h1>
+      <p class="error" role="alert" data-testid="reset-invalid-message">{{message}}</p>
+      <div class="row">
+        <a class="btn primary" href="/forgot-password" data-testid="link-forgot">Solicitar un nuevo enlace</a>
+        <a href="/login" data-testid="link-login">Volver a iniciar sesión</a>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <script src="/auth.js"></script>
+</body>
+</html>
