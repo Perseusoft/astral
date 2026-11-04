@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-navigations-list"
+description = "Enables the devtools_navigations_list command without any pre-configured scope."
+commands.allow = ["devtools_navigations_list"]
+
+[[permission]]
+identifier = "deny-devtools-navigations-list"
+description = "Denies the devtools_navigations_list command without any pre-configured scope."
+commands.deny = ["devtools_navigations_list"]

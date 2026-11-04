@@ -133,6 +133,12 @@ fn main() {
                 "devtools_errors_clear",
                 "devtools_errors_summary",
                 "devtools_errors_mark_seen",
+                // DevTools drawer feed (`src/devmcp/mod.rs`), main window only.
+                "devtools_watch",
+                "devtools_network_list",
+                "devtools_console_list",
+                "devtools_navigations_list",
+                "devtools_activity_clear",
                 // `commands/resources.rs`: memory/CPU per web view and
                 // process. Main window only (default.json; each command also
                 // re-checks the caller's label).

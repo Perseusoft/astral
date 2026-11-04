@@ -501,6 +501,18 @@
           "markdownDescription": "Enables the devmcp_status command without any pre-configured scope."
         },
         {
+          "description": "Enables the devtools_activity_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-activity-clear",
+          "markdownDescription": "Enables the devtools_activity_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devtools_console_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-console-list",
+          "markdownDescription": "Enables the devtools_console_list command without any pre-configured scope."
+        },
+        {
           "description": "Enables the devtools_errors_clear command without any pre-configured scope.",
           "type": "string",
           "const": "allow-devtools-errors-clear",
@@ -523,6 +535,24 @@
           "type": "string",
           "const": "allow-devtools-errors-summary",
           "markdownDescription": "Enables the devtools_errors_summary command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devtools_navigations_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-navigations-list",
+          "markdownDescription": "Enables the devtools_navigations_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devtools_network_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-network-list",
+          "markdownDescription": "Enables the devtools_network_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devtools_watch command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-watch",
+          "markdownDescription": "Enables the devtools_watch command without any pre-configured scope."
         },
         {
           "description": "Enables the fetch_url command without any pre-configured scope.",
@@ -933,6 +963,18 @@
           "markdownDescription": "Denies the devmcp_status command without any pre-configured scope."
         },
         {
+          "description": "Denies the devtools_activity_clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-activity-clear",
+          "markdownDescription": "Denies the devtools_activity_clear command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_console_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-console-list",
+          "markdownDescription": "Denies the devtools_console_list command without any pre-configured scope."
+        },
+        {
           "description": "Denies the devtools_errors_clear command without any pre-configured scope.",
           "type": "string",
           "const": "deny-devtools-errors-clear",
@@ -955,6 +997,24 @@
           "type": "string",
           "const": "deny-devtools-errors-summary",
           "markdownDescription": "Denies the devtools_errors_summary command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_navigations_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-navigations-list",
+          "markdownDescription": "Denies the devtools_navigations_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_network_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-network-list",
+          "markdownDescription": "Denies the devtools_network_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_watch command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-watch",
+          "markdownDescription": "Denies the devtools_watch command without any pre-configured scope."
         },
         {
           "description": "Denies the fetch_url command without any pre-configured scope.",

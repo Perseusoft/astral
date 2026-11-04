@@ -26,6 +26,14 @@
 // action (click / submit / Enter / navigation) if it happened at most 5 s
 // before the error — for a request, before the request *started*. Action
 // labels are accessible names; a field's value is never read.
+//
+// DevTools feed (the user's drawer, #16): in `full` mode every fetch/XHR also
+// carries a stable per-document id (`rid`), the action that preceded it and
+// the page frame that started it (`at`); it is reported once when it starts
+// (`pend`) and again when it ends (`net`). Console entries carry the frame
+// they were called from (`at`). Navigation marks (`navs`: this document's
+// load or reload, and SPA history changes) are kept in every mode — Rust
+// numbers navigations with them so history survives reloads.
 (function () {
   'use strict';
   const KEY = __ASTRAL_DEVMCP_KEY__;
@@ -49,6 +57,7 @@
   let bodyBytes = 0;
 
   const MAX_ERRS = 200;
+  const MAX_NAVS = 50;
   const PREVIEW = 2048;
   const ACTION_WINDOW = 5000;
 
@@ -65,6 +74,19 @@
   let inflight = 0;
   let lastActivity = Date.now();
   let seq = 0;
+  let pend = [];
+  let navs = [];
+  // Request ids are unique across documents: a random per-document prefix.
+  const DOC = (function () {
+    try {
+      const a = new Uint32Array(2);
+      crypto.getRandomValues(a);
+      return a[0].toString(36) + a[1].toString(36);
+    } catch (_) {
+      return Math.random().toString(36).slice(2, 12);
+    }
+  })();
+  function rid(n) { return DOC + '-' + n; }
 
   const SENSITIVE = /^(authorization|proxy-authorization|cookie|set-cookie|set-cookie2|x-csrf-token|x-xsrf-token)$|token|key|secret|session|password|signature/i;
   function redactHeaders(pairs) {
@@ -102,6 +124,11 @@
   }
   function push(buf, entry, which) {
     if (!enabled || !full) return;
+    if (which === 'pend') {
+      if (buf.length >= MAX_ENTRIES) buf.shift();
+      buf.push(entry);
+      return;
+    }
     if (which === 'net') budget(entry);
     if (buf.length >= MAX_ENTRIES) { buf.shift(); if (which === 'net') droppedNet++; else droppedCon++; }
     buf.push(entry);
@@ -130,6 +157,48 @@
       }
     } finally { try { reader.cancel(); } catch (_) {} }
     return { body: out, truncated };
+  }
+
+  // ── Navigation marks and caller frames (DevTools feed) ────────────────────
+  function here() { try { return String(location.href).slice(0, 2048); } catch (_) { return ''; } }
+  let lastNavUrl = null;
+  function pushNav(kind, ts) {
+    if (!enabled) return;
+    const url = here();
+    if (kind === 'spa' && url === lastNavUrl) return;
+    lastNavUrl = url;
+    if (navs.length >= MAX_NAVS) navs.shift();
+    navs.push({ kind, url, ts });
+  }
+  // This document's own navigation: a reload, or anything else (a load).
+  // Stamped at the navigation's start (timeOrigin), so the document request
+  // and every sub-resource of this page sort after it.
+  (function () {
+    let kind = 'load';
+    let ts = Date.now();
+    try {
+      const n = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      if (n && n.type === 'reload') kind = 'reload';
+    } catch (_) {}
+    try {
+      const o = Number(performance.timeOrigin);
+      if (Number.isFinite(o) && o > 0 && o <= ts) ts = Math.round(o);
+    } catch (_) {}
+    pushNav(kind, ts);
+  })();
+  // The first page frame (http/https/file URL) of the current stack: where a
+  // request was started or console.* was called from. Injected scripts carry
+  // no such URL, so this wrapper's own frames are skipped by construction.
+  const PAGE_FRAME = /(?:https?|file):\/\/\S+:\d+:\d+/;
+  function callerAt() {
+    if (!full) return null;
+    try {
+      const lines = String(new Error().stack || '').split('\n');
+      for (const l of lines) {
+        if (PAGE_FRAME.test(l)) return l.trim().slice(0, 600);
+      }
+    } catch (_) {}
+    return null;
   }
 
   // ── Error Inbox: actions, previews, events ───────────────────────────────
@@ -212,13 +281,14 @@
       const t = elementOf(e.target);
       if (t) setAction('key', t);
     }, true);
-    window.addEventListener('popstate', () => setAction('navigate', null), true);
-    window.addEventListener('hashchange', () => setAction('navigate', null), true);
+    window.addEventListener('popstate', () => { setAction('navigate', null); pushNav('spa', Date.now()); }, true);
+    window.addEventListener('hashchange', () => { setAction('navigate', null); pushNav('spa', Date.now()); }, true);
     if (window.history && typeof history.pushState === 'function') {
       const oPush = history.pushState;
       history.pushState = function () {
         const r = oPush.apply(this, arguments);
         setAction('navigate', null);
+        pushNav('spa', Date.now());
         return r;
       };
     }
@@ -351,6 +421,8 @@
       } catch (_) {}
       inflight++; lastActivity = Date.now();
       const action = actionAt(ts);
+      const at = callerAt();
+      push(pend, { rid: rid(id), kind: 'fetch', method, url, ts, requestHeaders: reqHeaders, requestBody: reqBody, action, at }, 'pend');
       const p = origFetch.apply(this, arguments);
       p.then(async (res) => {
         const duration = performance.now() - t0;
@@ -359,10 +431,10 @@
         if (res.status >= 400) { try { preview = await previewOfResponse(res.clone()); } catch (_) {} }
         requestOutcome(req, res.status, res.statusText, duration, preview, action);
         const entry = {
-          id, kind: 'fetch', method, url, ts, status: res.status, statusText: res.statusText,
+          id, rid: rid(id), kind: 'fetch', method, url, ts, status: res.status, statusText: res.statusText,
           duration, requestHeaders: reqHeaders,
           responseHeaders: req.responseHeaders, requestBody: reqBody,
-          responseType: res.type, redirected: res.redirected,
+          responseType: res.type, redirected: res.redirected, action, at,
         };
         if (bodies) {
           try { const r = await readCapped(res.clone()); entry.responseBody = r.body; entry.responseBodyNote = r.note || null; entry.responseBodyTruncated = !!r.truncated; }
@@ -372,8 +444,8 @@
       }, (err) => {
         const duration = performance.now() - t0;
         const why = String((err && err.message) || err).slice(0, 300);
-        push(net, { id, kind: 'fetch', method, url, ts, status: 0, duration,
-          requestHeaders: reqHeaders, requestBody: reqBody, error: why }, 'net');
+        push(net, { id, rid: rid(id), kind: 'fetch', method, url, ts, status: 0, duration,
+          requestHeaders: reqHeaders, requestBody: reqBody, error: why, action, at }, 'net');
         // A request the page itself cancelled is not an error.
         if (!(err && err.name === 'AbortError')) {
           pushErr({ kind: 'network', message: why || 'network error', request: { method, url, startTs: ts, requestHeaders: reqHeaders, durationMs: duration }, action });
@@ -410,6 +482,8 @@
         inflight++; lastActivity = Date.now();
         const xhr = this;
         const action = actionAt(ts);
+        const at = callerAt();
+        push(pend, { rid: rid(id), kind: 'xhr', method: m.method, url: m.url, ts, requestHeaders: redactHeaders(m.headers), requestBody: reqBody, action, at }, 'pend');
         let ended = null;
         xhr.addEventListener('abort', function () { ended = 'abort'; });
         xhr.addEventListener('timeout', function () { ended = 'timeout'; });
@@ -424,11 +498,11 @@
             }
           } catch (_) {}
           const entry = {
-            id, kind: 'xhr', method: m.method, url: m.url, ts, status: xhr.status, statusText: xhr.statusText,
+            id, rid: rid(id), kind: 'xhr', method: m.method, url: m.url, ts, status: xhr.status, statusText: xhr.statusText,
             duration: performance.now() - t0, requestHeaders: redactHeaders(m.headers),
-            responseHeaders: redactHeaders(resHeaders), requestBody: reqBody,
+            responseHeaders: redactHeaders(resHeaders), requestBody: reqBody, action, at,
           };
-          if (xhr.status === 0) entry.error = 'network error, abort or CORS';
+          if (xhr.status === 0) entry.error = ended === 'abort' ? 'canceled' : ended === 'timeout' ? 'timeout' : 'network error, abort or CORS';
           const req = { method: m.method, url: m.url, startTs: ts, requestHeaders: entry.requestHeaders, responseHeaders: entry.responseHeaders };
           if (xhr.status === 0) {
             if (ended !== 'abort') {
@@ -477,7 +551,16 @@
       if (enabled) {
         let text = '';
         for (let i = 0; i < arguments.length && text.length < MAX_ARG; i++) text += (i ? ' ' : '') + fmt(arguments[i]);
-        push(con, { level, text: text.slice(0, MAX_ARG), ts: Date.now() }, 'con');
+        if (full) {
+          const c = { level, text: text.slice(0, MAX_ARG), ts: Date.now(), at: callerAt() };
+          if (level === 'error' || level === 'warn') {
+            for (let i = 0; i < arguments.length; i++) {
+              const a = arguments[i];
+              if (a instanceof Error && a.stack) { c.stack = String(a.stack).slice(0, MAX_ARG); break; }
+            }
+          }
+          push(con, c, 'con');
+        }
         if (level === 'error') {
           try {
             let msg = '';
@@ -529,8 +612,8 @@
 
   const api = Object.freeze({
     drain() {
-      const out = { net, con, errs, droppedNet, droppedCon, droppedErr, inflight, lastActivityMsAgo: Date.now() - lastActivity, enabled };
-      net = []; con = []; errs = []; droppedNet = 0; droppedCon = 0; droppedErr = 0; bodyBytes = 0;
+      const out = { net, con, errs, pend, navs, droppedNet, droppedCon, droppedErr, inflight, lastActivityMsAgo: Date.now() - lastActivity, enabled };
+      net = []; con = []; errs = []; pend = []; navs = []; droppedNet = 0; droppedCon = 0; droppedErr = 0; bodyBytes = 0;
       return JSON.stringify(out);
     },
     configure(c) {
@@ -538,8 +621,8 @@
       bodies = !!(c && c.bodies);
       full = !(c && c.full === false);
       slowMs = slowOf(c);
-      if (!enabled || !full) { net = []; con = []; bodyBytes = 0; }
-      if (!enabled) errs = [];
+      if (!enabled || !full) { net = []; con = []; pend = []; bodyBytes = 0; }
+      if (!enabled) { errs = []; navs = []; }
     },
   });
   try { Object.defineProperty(window, KEY, { value: api, enumerable: false, configurable: false, writable: false }); } catch (_) {}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-network-list"
+description = "Enables the devtools_network_list command without any pre-configured scope."
+commands.allow = ["devtools_network_list"]
+
+[[permission]]
+identifier = "deny-devtools-network-list"
+description = "Denies the devtools_network_list command without any pre-configured scope."
+commands.deny = ["devtools_network_list"]

@@ -428,7 +428,7 @@ pub fn action_applies(action_ts: i64, anchor_ts: i64) -> bool {
     (0..=ACTION_WINDOW_MS).contains(&d)
 }
 
-fn parse_action(v: &Value, anchor_ts: i64, now_ms: i64) -> Option<ErrorAction> {
+pub(crate) fn parse_action(v: &Value, anchor_ts: i64, now_ms: i64) -> Option<ErrorAction> {
     let a = v.get("action")?;
     let kind = match a.get("kind")?.as_str()? {
         "click" => ActionKind::Click,

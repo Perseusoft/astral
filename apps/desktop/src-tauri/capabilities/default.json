@@ -84,6 +84,11 @@
     "allow-devtools-errors-clear",
     "allow-devtools-errors-summary",
     "allow-devtools-errors-mark-seen",
+    "allow-devtools-watch",
+    "allow-devtools-network-list",
+    "allow-devtools-console-list",
+    "allow-devtools-navigations-list",
+    "allow-devtools-activity-clear",
     "allow-resources-snapshot",
     "allow-resources-watch",
     "allow-resources-unwatch"

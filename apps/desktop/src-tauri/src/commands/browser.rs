@@ -542,6 +542,11 @@ pub async fn browser_tab_open(
         })
         .on_page_load(move |_webview, payload| {
             use tauri::webview::PageLoadEvent;
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                // Developer mode / DevTools drawer: drain the capture while
+                // the old document is still there.
+                crate::devmcp::page_load_started(&tab_id_for_handler);
+            }
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 let url = payload.url().to_string();
                 let tid = tab_id_for_handler.clone();
