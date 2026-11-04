@@ -3,6 +3,7 @@ import { type Component, For, Show, createSignal, onCleanup, onMount } from 'sol
 import { t } from '../../i18n';
 import { DEFAULT_SLOW_API_MS, type DevMcpGroups, type DevMcpScope, type DevMcpSettings } from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
+import ProjectsCard from './ProjectsCard';
 import BrowserProfilesCard from './BrowserProfilesCard';
 import McpClientsCard from './McpClientsCard';
 import {
@@ -907,6 +908,9 @@ const DeveloperSettings: Component = () => {
 
         {/* Project profiles work with or without Developer mode. */}
         <BrowserProfilesCard />
+
+        {/* Saved-test projects (.astral/config.json), issue #32. */}
+        <ProjectsCard />
       </Show>
     </div>
   );

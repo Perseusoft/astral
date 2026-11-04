@@ -1,0 +1,270 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const { render } = await import('solid-js/web');
+
+/**
+ * The Tests panel (issue #32), rendered for real against the in-memory
+ * backend (`lib/tests-fixtures.ts`) that speaks the `tests_*` contract.
+ *
+ * What it pins: the list groups by ticket/project with the temporary badge
+ * and last result; a test opens with its options; ▶ sends the chosen options
+ * and brings the run's browser panel forward; live progress highlights the
+ * current step; Pause / Resume / Next step / Stop go to the right commands
+ * and show the right buttons; a finished run offers its report, folder and
+ * video; `tests:open` loads a test **without** running it.
+ *
+ * Runs only under `apps/desktop/vitest.solid.config.ts`.
+ */
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.reject('no tauri in this test')) }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn(async () => {}) }));
+
+const { TestsPanelBody } = await import('./TestsPanelBody');
+const store = await import('../../store/saved-tests');
+const commands = await import('../../lib/commands');
+const fixtures = await import('../../lib/tests-fixtures');
+const { dataStore } = await import('../../store/data');
+const { setLanguage } = await import('../../store/language');
+const opener = await import('@tauri-apps/plugin-opener');
+import type { TestsBackend } from '../../lib/commands';
+
+let dispose: (() => void) | undefined;
+let unbridge: (() => void) | undefined;
+let host: HTMLDivElement;
+let backend: ReturnType<typeof fixtures.createTestsFixtureBackend>;
+let spy: ReturnType<typeof vi.fn>;
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+};
+const q = <T extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as T | null;
+const qa = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)];
+const calls = (cmd: string) => spy.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1] as Record<string, unknown>);
+const click = async (sel: string) => {
+  const el = q<HTMLButtonElement>(sel);
+  if (!el) throw new Error(`no ${sel}`);
+  el.click();
+  await settle();
+};
+const stepStatuses = () => qa('[data-tests-step]').map((li) => li.dataset.status);
+const currentStep = () => qa('[data-tests-step]').findIndex((li) => li.getAttribute('aria-current') === 'step');
+
+beforeEach(async () => {
+  setLanguage('en');
+  store.resetSavedTestsForTests();
+  dataStore.clear();
+  backend = fixtures.createTestsFixtureBackend();
+  spy = vi.fn((cmd: string, args?: Record<string, unknown>) => backend.invoke(cmd, args));
+  commands.setTestsBackend({ invoke: spy as unknown as TestsBackend['invoke'], listen: backend.listen });
+  unbridge = store.installTestsBridge();
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  dispose = render(() => <TestsPanelBody />, host);
+  await settle();
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  unbridge?.();
+  host.remove();
+  backend.dispose();
+  commands.setTestsBackend(null);
+});
+
+async function openTest(id: string) {
+  await click(`[data-tests-row="${id}"]`);
+  expect(q('[data-tests-detail]')).not.toBeNull();
+}
+
+describe('the list', () => {
+  it('groups by ticket and project, with the temporary badge and last result', () => {
+    const groups = qa('[data-tests-group]').map((g) => g.dataset.testsGroup);
+    expect(groups).toEqual(['ticket:Perseusoft/astral#32', `project:${fixtures.FIXTURE_PROJECT}`]);
+    const cart = q('[data-tests-row="t-cart"]')!;
+    expect(cart.querySelector('[data-tests-temporary]')?.textContent).toMatch(/Temporary/);
+    expect(cart.querySelector('[data-tests-glyph="failed"]')?.getAttribute('aria-label')).toBe('Failed');
+    expect(q('[data-tests-row="t-login"] [data-tests-glyph="passed"]')).not.toBeNull();
+    expect(q('[data-tests-row="t-smoke"] [data-tests-glyph]')).toBeNull();
+  });
+
+  it('opens the ticket in the system browser', async () => {
+    await click('[data-tests-group-ticket]');
+    expect(opener.openUrl).toHaveBeenCalledWith('https://github.com/Perseusoft/astral/issues/32');
+  });
+});
+
+describe('a test', () => {
+  it('loads with the test and project defaults, and nothing runs', async () => {
+    await openTest('t-login');
+    expect(q('[data-tests-name]')?.textContent).toBe('Login with the demo account');
+    expect(q<HTMLSelectElement>('[data-tests-env]')?.value).toBe('local');
+    expect(q<HTMLSelectElement>('[data-tests-record]')?.value).toBe('steps');
+    expect(q<HTMLInputElement>('[data-tests-slow-mo]')?.value).toBe('600');
+    expect(q<HTMLInputElement>('[data-tests-step-mode]')?.checked).toBe(false);
+    expect(qa('[data-tests-history-row]')).toHaveLength(1);
+    expect(calls('tests_run')).toHaveLength(0);
+  });
+
+  it('Play sends the chosen options and brings the run tab forward', async () => {
+    const tab = dataStore.spawnBrowserPanel('https://example.com', { id: 'browser-test-run-1' });
+    dataStore.hidePanel(tab);
+    dataStore.spawnBrowserPanel('https://example.org');
+
+    await openTest('t-login');
+    const env = q<HTMLSelectElement>('[data-tests-env]')!;
+    env.value = 'staging';
+    env.dispatchEvent(new Event('change'));
+    const rec = q<HTMLSelectElement>('[data-tests-record]')!;
+    rec.value = 'video';
+    rec.dispatchEvent(new Event('change'));
+    const slow = q<HTMLInputElement>('[data-tests-slow-mo]')!;
+    slow.value = '1200';
+    slow.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    expect(q('[data-tests-slow-mo-value]')?.textContent).toBe('1200 ms');
+
+    await click('[data-tests-play]');
+    expect(calls('tests_run')).toEqual([{ id: 't-login', env: 'staging', record: 'video', slowMoMs: 1200, stepMode: false }]);
+
+    const panel = dataStore.panels.find((p) => p.id === tab)!;
+    expect(panel.hidden).toBeFalsy();
+    expect(panel.zIndex).toBe(Math.max(...dataStore.panels.map((p) => p.zIndex)));
+
+    expect(q<HTMLButtonElement>('[data-tests-play]')?.disabled).toBe(true);
+    expect(q('[data-tests-options]')?.hasAttribute('disabled')).toBe(true);
+    expect(stepStatuses()).toEqual(['pending', 'pending', 'pending', 'pending', 'pending']);
+  });
+
+  it('highlights the live step, pauses, resumes, finishes with evidence', async () => {
+    await openTest('t-login');
+    const rec = q<HTMLSelectElement>('[data-tests-record]')!;
+    rec.value = 'video';
+    rec.dispatchEvent(new Event('change'));
+    await click('[data-tests-play]');
+
+    backend.advance();
+    await settle();
+    expect(currentStep()).toBe(0);
+    expect(q('[data-tests-action]')?.textContent).toContain('Open the login page');
+
+    backend.advance();
+    await settle();
+    expect(stepStatuses().slice(0, 2)).toEqual(['passed', 'running']);
+    expect(currentStep()).toBe(1);
+    expect(q('[data-tests-phase]')?.textContent).toBe('Running · 1/5');
+    // Next step only makes sense while paused.
+    expect(q<HTMLButtonElement>('[data-tests-next]')?.disabled).toBe(true);
+
+    await click('[data-tests-pause]');
+    expect(calls('tests_pause')).toEqual([{ runId: 'run-1' }]);
+    expect(q('[data-tests-resume]')).not.toBeNull();
+    expect(q('[data-tests-pause]')).toBeNull();
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('paused');
+    // Paused: the backend does not move.
+    backend.advance();
+    await settle();
+    expect(currentStep()).toBe(1);
+
+    await click('[data-tests-resume]');
+    expect(calls('tests_resume')).toEqual([{ runId: 'run-1' }]);
+    expect(q('[data-tests-pause]')).not.toBeNull();
+
+    for (let i = 0; i < 4; i++) backend.advance();
+    await settle();
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('passed');
+    expect(stepStatuses()).toEqual(['passed', 'passed', 'passed', 'passed', 'passed']);
+    expect(currentStep()).toBe(-1);
+    expect(q('[data-tests-pause]')).toBeNull();
+    expect(q('[data-tests-summary]')?.textContent).toContain('passed');
+    expect(q<HTMLButtonElement>('[data-tests-play]')?.disabled).toBe(false);
+
+    await click('[data-tests-report]');
+    await click('[data-tests-folder]');
+    await click('[data-tests-video]');
+    expect(calls('tests_open_report')).toEqual([
+      { runId: 'run-1' },
+      { runId: 'run-1', reveal: true },
+      { runId: 'run-1', video: true },
+    ]);
+    // The history was re-read and has the new run on top.
+    expect(qa('[data-tests-history-row]')[0]?.dataset.testsHistoryRow).toBe('run-1');
+  });
+
+  it('step by step: each Next step runs exactly one step', async () => {
+    await openTest('t-smoke');
+    q<HTMLInputElement>('[data-tests-step-mode]')!.click();
+    await settle();
+    await click('[data-tests-play]');
+    expect(calls('tests_run')[0]).toMatchObject({ id: 't-smoke', stepMode: true });
+
+    backend.advance();
+    await settle();
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('paused');
+    expect(stepStatuses()).toEqual(['paused', 'pending']);
+    expect(q<HTMLButtonElement>('[data-tests-next]')?.disabled).toBe(false);
+
+    await click('[data-tests-next]');
+    expect(calls('tests_step')).toEqual([{ runId: 'run-1' }]);
+    expect(stepStatuses()).toEqual(['running', 'pending']);
+
+    backend.advance();
+    await settle();
+    expect(stepStatuses()).toEqual(['passed', 'paused']);
+    expect(currentStep()).toBe(1);
+  });
+
+  it('Stop ends the run as stopped', async () => {
+    await openTest('t-login');
+    await click('[data-tests-play]');
+    backend.advance();
+    await settle();
+    await click('[data-tests-stop]');
+    expect(calls('tests_stop')).toEqual([{ runId: 'run-1' }]);
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('stopped');
+    expect(q('[data-tests-phase]')?.textContent).toBe('Stopped · 0/5');
+    expect(q('[data-tests-stop]')).toBeNull();
+  });
+
+  it('a failing step shows its error', async () => {
+    await openTest('t-cart');
+    await click('[data-tests-play]');
+    for (let i = 0; i < 5; i++) backend.advance();
+    await settle();
+    expect(q('[data-tests-run]')?.dataset.phase).toBe('failed');
+    expect(stepStatuses()).toEqual(['passed', 'passed', 'passed', 'failed']);
+    expect(q('[data-tests-step="3"] [data-tests-step-error]')?.textContent).toContain('Expected total');
+    expect(q('[data-tests-video]')).toBeNull();
+  });
+
+  it('a run that fails to start says why and stays playable', async () => {
+    await openTest('t-login');
+    spy.mockImplementationOnce(() => Promise.reject(new Error('tab limit')));
+    await click('[data-tests-play]');
+    expect(q('[data-tests-action-error]')?.textContent).toContain('tab limit');
+    expect(q<HTMLButtonElement>('[data-tests-play]')?.disabled).toBe(false);
+  });
+});
+
+describe('tests:open', () => {
+  it('opens the panel with the test loaded and does not run it', async () => {
+    dispose?.();
+    dispose = undefined;
+    store.resetSavedTestsForTests();
+    backend.openTest('t-cart', 'local');
+    await settle();
+    const panel = dataStore.panels.find((p) => p.kind === 'tests');
+    expect(panel).toBeTruthy();
+    expect(store.savedTests.selectedId()).toBe('t-cart');
+    expect(store.savedTests.options().env).toBe('local');
+    dispose = render(() => <TestsPanelBody />, host);
+    await settle();
+    expect(q('[data-tests-name]')?.textContent).toBe('Cart total adds up');
+    expect(calls('tests_run')).toHaveLength(0);
+    // A second open reuses the one panel.
+    backend.openTest('t-login');
+    await settle();
+    expect(dataStore.panels.filter((p) => p.kind === 'tests')).toHaveLength(1);
+    expect(q('[data-tests-name]')?.textContent).toBe('Login with the demo account');
+  });
+});

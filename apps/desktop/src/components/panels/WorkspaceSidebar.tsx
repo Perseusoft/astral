@@ -9,6 +9,9 @@ import { streamingNowPlaying } from '../../store/streaming-media';
 import { BrandMark } from '../shell/BrandMark';
 import { pluginPlayback, pluginsStore } from '../../store/plugins';
 import { profileOf, statusLabelKey } from '../../lib/plugin-types';
+import { devmcpEnabled } from '../../store/devmcp';
+import { openTestsPanel, savedTests } from '../../store/saved-tests';
+import { lastRunGlyph } from '../../lib/saved-tests';
 
 interface Props {
   open: boolean;
@@ -422,6 +425,50 @@ const PluginsSection: Component<{ collapsed: boolean; onToggle: () => void }> = 
   );
 };
 
+/** A flask, for the TESTS row. */
+const TESTS_ICON = 'M9 3h6M10 3v6L4.5 18.5A2 2 0 006.2 21.5h11.6a2 2 0 001.7-3L14 9V3M7.5 15h9';
+
+/**
+ * TESTS: one row that opens (or brings forward) the saved-tests panel
+ * (issue #32). Shown in Developer mode, while the panel exists, or once the
+ * list has tests — never as noise for someone who has none.
+ */
+const TestsSection: Component = () => {
+  const panel = () => dataStore.panels.find((p) => p.kind === 'tests') ?? null;
+  const visible = () => devmcpEnabled() || panel() !== null || savedTests.list().length > 0;
+  const failing = () => savedTests.list().filter((x) => x.lastRun?.status === 'failed').length;
+  return (
+    <Show when={visible()}>
+      <div data-workspace-group="tests" style={{ "margin-bottom": '2px' }}>
+        <button
+          type="button"
+          data-workspace-tests
+          onClick={() => openTestsPanel()}
+          title={t('tests.open_panel')}
+          style={{
+            width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
+            padding: '6px 14px', background: 'none', border: 'none', cursor: 'pointer',
+            color: 'var(--text-secondary)', "font-size": '10px', "font-weight": '600',
+            "text-transform": 'uppercase', "letter-spacing": '0.06em', "font-family": 'inherit',
+            opacity: panel()?.hidden || panel()?.minimized ? '0.7' : '1',
+          }}
+        >
+          <span style={{ width: '8px' }} />
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d={TESTS_ICON} />
+          </svg>
+          {t('tests.title')}
+          <span style={{ "margin-left": 'auto', "font-size": '9px', color: 'var(--text-ghost)', "font-weight": '400', "text-transform": 'none' }}>
+            <Show when={failing() > 0} fallback={savedTests.list().length || ''}>
+              <span title={t('tests.failing', { n: String(failing()) })}>{lastRunGlyph('failed')} {failing()}</span>
+            </Show>
+          </span>
+        </button>
+      </div>
+    </Show>
+  );
+};
+
 const WorkspaceSidebar: Component<Props> = (props) => {
   const [collapsedGroups, setCollapsedGroups] = createSignal<Set<string>>(new Set());
 
@@ -431,6 +478,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
       if (isStreamingPanel(panel)) continue;
       // A plugin's panel is reached from the PLUGINS section's row for it.
       if (panel.kind === 'plugin') continue;
+      // So is the Tests panel, from the TESTS row.
+      if (panel.kind === 'tests') continue;
       const g = panelGroup(panel);
       if (!groups[g]) groups[g] = [];
       groups[g].push(panel);
@@ -546,6 +595,7 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             collapsed={collapsedGroups().has('plugins')}
             onToggle={() => toggleGroup('plugins')}
           />
+          <TestsSection />
 
           {/* Notes / Todos / Clipboard — real data from notesStore */}
           <div style={{

@@ -237,7 +237,11 @@ export interface FloatingPanel {
    * type's default views, drawn by `PluginPanelBody` from the plugin's state
    * and actions. Named by `pluginId` only; Rust owns the connection.
    */
-  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser' | 'streaming' | 'plugin';
+  /**
+   * `'tests'` is the saved-tests panel (issue #32): one per window, drawn by
+   * `TestsPanelBody` from `store/saved-tests.ts`. It carries no items.
+   */
+  kind?: 'data' | 'detail' | 'synthesis' | 'note-editor' | 'webview' | 'browser' | 'streaming' | 'plugin' | 'tests';
   /** For `'plugin'` panels: the plugin id (`plugins_list` row). */
   pluginId?: string;
   /** For a restored legacy 'webview' panel: the URL it was showing. */
@@ -1035,6 +1039,42 @@ function createDataStore() {
   }
 
   /**
+   * Open the Tests panel, or bring the existing one forward — there is one.
+   * Narrow and placed by `placePanel` like a plugin panel, so the run's
+   * browser panel (centred, 900 wide) can sit beside it while the user
+   * watches the clicks.
+   */
+  function openTestsPanel(title: string): string {
+    const existing = state.panels.find((p) => p.kind === 'tests');
+    if (existing) {
+      if (existing.hidden) showPanel(existing.id);
+      if (existing.minimized) toggleMinimize(existing.id);
+      bringToFront(existing.id);
+      return existing.id;
+    }
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const w = Math.max(400, Math.min(560, Math.round(vw * 0.34)));
+    const h = Math.max(440, Math.min(760, Math.round(vh * 0.8)));
+    const box = placePanel({ width: w, height: h, minWidth: 380, minHeight: 400 });
+    const panel: FloatingPanel = {
+      id: `tests-${Date.now()}`,
+      serviceId: 'astral:tests',
+      title,
+      items: [],
+      viewMode: 'list',
+      hints: {},
+      x: box.x, y: box.y, width: box.width, height: box.height,
+      minimized: false,
+      zIndex: state.nextZ,
+      kind: 'tests',
+    };
+    setState('panels', (prev) => [...prev, panel]);
+    setState('nextZ', (z) => z + 1);
+    return panel.id;
+  }
+
+  /**
    * Bring a saved session back, with every claim of "in progress" dropped.
    *
    * A panel is persisted verbatim, and two of its fields describe work that
@@ -1093,6 +1133,7 @@ function createDataStore() {
     spawnBrowserPanel,
     spawnStreamingPanel,
     openPluginPanel,
+    openTestsPanel,
     restorePanels,
     bringToFront,
     movePanel,

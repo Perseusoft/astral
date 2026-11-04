@@ -12,7 +12,8 @@ import { installDevtoolsErrorsBridge } from './store/devtools-errors';
 import { installDevtoolsActivityBridge, toggleDrawer } from './store/devtools-activity';
 import { isDevtoolsShortcut } from './components/dev/DevtoolsDrawer';
 import { installPluginsBridge } from './store/plugins';
-import { setPluginBackend } from './lib/commands';
+import { setPluginBackend, setTestsBackend } from './lib/commands';
+import { installTestsBridge } from './store/saved-tests';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -378,6 +379,32 @@ const App: Component = () => {
       });
     } else {
       onCleanup(installPluginsBridge());
+    }
+
+    // Saved tests (issue #32): `tests:progress` / `tests:finished` /
+    // `tests:open`. A dev build started with VITE_ASTRAL_TESTS_FIXTURES=1
+    // drives the Tests panel and Settings → Projects from an in-memory backend
+    // (`lib/tests-fixtures.ts`); dead code in a production build.
+    if (import.meta.env.DEV && import.meta.env.VITE_ASTRAL_TESTS_FIXTURES === '1') {
+      let stop: (() => void) | null = null;
+      let disposed = false;
+      void import('./lib/tests-fixtures').then(({ createTestsFixtureBackend }) => {
+        if (disposed) return;
+        const fixtures = createTestsFixtureBackend({ tickMs: 1200 });
+        setTestsBackend(fixtures);
+        const unbridge = installTestsBridge();
+        stop = () => {
+          unbridge();
+          fixtures.dispose();
+          setTestsBackend(null);
+        };
+      });
+      onCleanup(() => {
+        disposed = true;
+        stop?.();
+      });
+    } else {
+      onCleanup(installTestsBridge());
     }
 
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
