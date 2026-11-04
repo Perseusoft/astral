@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevLab — Iniciar sesión</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js"></script>
+</head>
+<body data-page="login">
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <header class="topbar" role="banner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <span class="brand-name">DevLab</span>
+      <span class="brand-sub">Acceso a tu cuenta</span>
+    </div>
+    <nav aria-label="Principal" class="topnav">
+      <a href="/" data-testid="nav-home">Tienda</a>
+      <a href="/login" data-testid="nav-login" aria-current="page">Iniciar sesión</a>
+      <a href="/register" data-testid="nav-register">Crear cuenta</a>
+      <a href="/account" data-testid="nav-account">Mi cuenta</a>
+      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Buzón</a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1" class="narrow">
+    <section class="card" aria-labelledby="page-title" data-testid="login-page">
+      <h1 id="page-title">Iniciar sesión</h1>
+      <p id="login-notice" class="notice" role="status" data-testid="login-notice" hidden></p>
+      <form id="login-form" aria-label="Formulario de inicio de sesión" data-testid="login-form" novalidate>
+        <div class="field">
+          <label for="login-email">Correo electrónico</label>
+          <input id="login-email" name="email" type="email" autocomplete="username" inputmode="email" required data-testid="login-email" placeholder="demo@devlab.test">
+        </div>
+        <div class="field">
+          <label for="login-password">Contraseña</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required data-testid="login-password">
+        </div>
+        <label class="check"><input type="checkbox" id="login-remember" name="remember" data-testid="login-remember"> Recordarme</label>
+        <p id="login-error" class="error" role="alert" data-testid="login-error" hidden></p>
+        <div class="row">
+          <button type="submit" class="btn primary" id="login-submit" data-testid="login-submit">Iniciar sesión</button>
+          <a href="/forgot-password" data-testid="link-forgot">¿Olvidaste tu contraseña?</a>
+        </div>
+        <p class="hint">¿No tienes cuenta? <a href="/register" data-testid="link-register">Crear una cuenta</a> · Cuenta de prueba: <code>demo@devlab.test</code> / <code>Demo1234!</code></p>
+      </form>
+    </section>
+  </main>
+  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <script src="/auth.js"></script>
+</body>
+</html>

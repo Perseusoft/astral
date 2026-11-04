@@ -102,3 +102,20 @@ dialog { border: 1px solid var(--border); border-radius: 14px; padding: 22px; wi
   background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 dialog::backdrop { background: rgba(5, 6, 10, .6); backdrop-filter: blur(2px); }
 .footer { text-align: center; color: var(--muted); font-size: 12px; padding: 16px 0 28px; }
+
+/* ---- Auth pages + mailbox ---- */
+main.narrow { max-width: 560px; }
+.notice { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--accent); }
+.notice.ok { border-left-color: var(--ok); }
+.field-error { color: var(--danger); font-size: 12.5px; margin: 2px 0 0; }
+input[aria-invalid="true"] { border-color: var(--danger); }
+.btn:disabled { cursor: progress; }
+.rules { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12.5px; display: grid; gap: 2px; }
+.rules li { color: var(--muted); }
+.rules li[data-met="true"] { color: var(--ok); }
+#confirm-status[data-match="true"] { color: var(--ok); }
+#confirm-status[data-match="false"] { color: var(--danger); }
+.links { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.mailbox { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.mail h2 { margin-bottom: 8px; }
+.mail-body { white-space: pre-wrap; word-break: break-word; font-size: 12.5px; background: var(--surface-2); padding: 10px 12px; border-radius: 8px; }

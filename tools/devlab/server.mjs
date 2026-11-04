@@ -6,12 +6,14 @@
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HOST = '127.0.0.1';
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public/', import.meta.url)));
+// HTML templates for the auth pages; not served as static files (so /account stays guarded).
+const PAGES_DIR = resolve(fileURLToPath(new URL('./pages/', import.meta.url)));
 
 function parsePort(argv) {
   const i = argv.findIndex((a) => a === '--port' || a.startsWith('--port='));
@@ -31,7 +33,7 @@ const PORT = parsePort(process.argv.slice(2));
 // ---------------------------------------------------------------------------
 
 const BOOT_ID = randomBytes(4).toString('hex');
-/** @type {Map<string, {user: string, createdAt: string}>} */
+/** @type {Map<string, {user: string, createdAt: string, email?: string, remember?: boolean, via?: string}>} */
 const sessions = new Map();
 
 function freshCounters() {
@@ -47,6 +49,7 @@ function freshCounters() {
     authorizationHeadersSeen: 0,
     notModified: 0,
     assetServes: 0,
+    auth: { logins: 0, failedLogins: 0, lockouts: 0, registrations: 0, resetEmails: 0, resetEmailsSuppressed: 0, resetsCompleted: 0 },
   };
 }
 let counters = freshCounters();
@@ -176,7 +179,8 @@ const routes = {
       return apiError(req, res, 401, 'invalid_credentials', 'Usuario o contraseña incorrectos', { timing: { db } });
     }
     const token = randomBytes(18).toString('base64url');
-    sessions.set(token, { user: 'demo', createdAt: new Date().toISOString() });
+    // Legacy demo/demo login maps onto the seeded demo@devlab.test account so /account works too.
+    sessions.set(token, { user: 'demo', email: 'demo@devlab.test', via: 'legacy', createdAt: new Date().toISOString() });
     counters.logins++;
     sendJson(req, res, 200, { ok: true, user: 'demo', clientToken: `fake-token-${randomBytes(6).toString('hex')}` }, {
       timing: { db },
@@ -349,16 +353,556 @@ const routes = {
   },
 
   'GET /__devlab/state': async (req, res) => {
-    sendJson(req, res, 200, { bootId: BOOT_ID, activeSessions: sessions.size, nextOrderId, ...counters });
+    sendJson(req, res, 200, {
+      bootId: BOOT_ID,
+      activeSessions: sessions.size,
+      nextOrderId,
+      ...counters,
+      authState: {
+        users: [...users.values()].map((u) => ({ name: u.name, email: u.email, createdAt: u.createdAt })),
+        locked: [...loginFailures].filter(([, f]) => f.lockedUntil > now()).map(([email, f]) => ({ email, lockedUntil: new Date(f.lockedUntil).toISOString() })),
+        mailbox: mailbox.length,
+        resetTokens: resetTokens.size,
+        faults: [...activeFaults],
+        clockOffsetMs,
+      },
+    });
   },
 
   'POST /__devlab/reset': async (req, res) => {
     counters = freshCounters();
     sessions.clear();
     nextOrderId = 1000;
+    resetAuthState();
     sendJson(req, res, 200, { ok: true, reset: true });
   },
 };
+
+// ---------------------------------------------------------------------------
+// Auth flows: /login, /register, /forgot-password, /reset-password, /account
+// ---------------------------------------------------------------------------
+//
+// Users live in memory (scrypt-hashed passwords). A fake clock offset lets
+// tests jump past the 60 s lockout and the 15 min reset-token expiry without
+// waiting. Fault switches inject deliberate bugs so e2e tests can prove that
+// they actually detect regressions.
+
+const SEED_USERS = [{ name: 'Usuaria Demo', email: 'demo@devlab.test', password: 'Demo1234!' }];
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MS = 60_000;
+const RESET_TOKEN_TTL_MS = 15 * 60_000;
+const REMEMBER_MAX_AGE_S = 30 * 24 * 3600;
+const LOGIN_SLOW_MS = 2500;
+const GENERIC_FORGOT_MESSAGE = 'Si el correo existe, te enviamos un enlace para restablecer tu contraseña.';
+
+const FAULTS = {
+  'reset-500': 'POST /api/auth/reset responde 500 (no consume el token).',
+  'login-slow': 'POST /api/auth/login tarda 2,5 s extra.',
+  'mail-missing': 'POST /api/auth/forgot responde igual pero no entrega ningún correo.',
+  'reset-ignores-password': 'POST /api/auth/reset responde 200 pero no cambia la contraseña.',
+  'console-error-on-account': '/api/account omite `preferences`; la página /account emite console.error.',
+};
+
+const PASSWORD_RULES = [
+  { id: 'length', text: 'Al menos 8 caracteres', test: (p) => p.length >= 8 },
+  { id: 'upper', text: 'Una letra mayúscula', test: (p) => /\p{Lu}/u.test(p) },
+  { id: 'lower', text: 'Una letra minúscula', test: (p) => /\p{Ll}/u.test(p) },
+  { id: 'digit', text: 'Un número', test: (p) => /\d/.test(p) },
+];
+const PASSWORD_MAX = 128;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** @type {Map<string, {name: string, email: string, salt: Buffer, hash: Buffer, createdAt: string, lastLoginAt: string | null}>} */
+const users = new Map();
+/** Failed-login tracking keyed by email (also for unknown emails, so lockout does not leak existence). */
+/** @type {Map<string, {count: number, lockedUntil: number}>} */
+const loginFailures = new Map();
+/** @type {Map<string, {email: string, createdAt: number, expiresAt: number, usedAt: number | null}>} */
+const resetTokens = new Map();
+/** Newest first. */
+/** @type {Array<{id: string, to: string, from: string, subject: string, text: string, link: string, path: string, sentAt: string, expiresAt: string}>} */
+let mailbox = [];
+let nextMailId = 1;
+/** @type {Set<string>} */
+const activeFaults = new Set();
+let clockOffsetMs = 0;
+
+const now = () => Date.now() + clockOffsetMs;
+const normEmail = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+const str = (v) => (typeof v === 'string' ? v : '');
+
+function hashPassword(password, salt = randomBytes(16)) {
+  return { salt, hash: scryptSync(password, salt, 32) };
+}
+
+function verifyPassword(user, password) {
+  return timingSafeEqual(scryptSync(password, user.salt, 32), user.hash);
+}
+
+function createUser({ name, email, password }) {
+  const user = { name, email: normEmail(email), ...hashPassword(password), createdAt: new Date(now()).toISOString(), lastLoginAt: null };
+  users.set(user.email, user);
+  return user;
+}
+
+function resetAuthState() {
+  users.clear();
+  for (const u of SEED_USERS) createUser(u);
+  loginFailures.clear();
+  resetTokens.clear();
+  mailbox = [];
+  nextMailId = 1;
+  activeFaults.clear();
+  clockOffsetMs = 0;
+}
+resetAuthState();
+
+/** Faults active for this request: global switches + `?fault=a,b` + `X-DevLab-Fault: a,b`. */
+function faultOn(req, url, name) {
+  if (activeFaults.has(name)) return true;
+  const local = [...url.searchParams.getAll('fault'), str(req.headers['x-devlab-fault'])]
+    .flatMap((s) => s.split(','))
+    .map((s) => s.trim());
+  return local.includes(name);
+}
+
+function passwordProblems(password) {
+  const failed = PASSWORD_RULES.filter((r) => !r.test(password)).map((r) => r.id);
+  if (password.length > PASSWORD_MAX) failed.push('max');
+  return failed;
+}
+
+function passwordFieldError(password) {
+  if (!password) return 'Introduce una contraseña';
+  const failed = passwordProblems(password);
+  if (failed.length === 0) return null;
+  if (failed.includes('max')) return `La contraseña no puede superar ${PASSWORD_MAX} caracteres`;
+  const texts = PASSWORD_RULES.filter((r) => failed.includes(r.id)).map((r) => r.text.toLowerCase());
+  return `La contraseña no cumple: ${texts.join(', ')}`;
+}
+
+function authError(req, res, status, code, message, more = {}, opts = {}) {
+  sendJson(req, res, status, { error: { code, message, requestId: req.devlabId, ...more } }, opts);
+}
+
+function validationError(req, res, fields, opts = {}) {
+  authError(req, res, 422, 'validation_failed', 'Revisa los campos marcados', { fields }, opts);
+}
+
+/** Session for the request, but only if it maps to an existing account. */
+function accountSessionOf(req) {
+  const s = sessionOf(req);
+  if (!s?.email) return null;
+  const user = users.get(s.email);
+  return user ? { session: s, user } : null;
+}
+
+function startSession(user, { remember = false, via = 'auth' } = {}) {
+  const token = randomBytes(18).toString('base64url');
+  sessions.set(token, { user: user.email, email: user.email, remember, via, createdAt: new Date(now()).toISOString() });
+  user.lastLoginAt = new Date(now()).toISOString();
+  const maxAge = remember ? `; Max-Age=${REMEMBER_MAX_AGE_S}` : '';
+  return [`devlab_session=${token}; ${SESSION_COOKIE_ATTRS}${maxAge}`, `devlab_user=${encodeURIComponent(user.email)}; Path=/; SameSite=Lax${maxAge}`];
+}
+
+const CLEAR_SESSION_COOKIES = [`devlab_session=; ${SESSION_COOKIE_ATTRS}; Max-Age=0`, `devlab_user=; Path=/; SameSite=Lax; Max-Age=0`];
+
+function endSession(req) {
+  const s = sessionOf(req);
+  if (s) sessions.delete(s.token);
+  return Boolean(s);
+}
+
+/** Only same-site absolute paths, never `//host` or `/\host`. */
+function safeNext(raw, fallback = '/account') {
+  const v = str(raw);
+  return v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\') ? v : fallback;
+}
+
+function publicUser(user) {
+  return { name: user.name, email: user.email, createdAt: user.createdAt, lastLoginAt: user.lastLoginAt };
+}
+
+function checkResetToken(token) {
+  if (!token) return { ok: false, status: 400, reason: 'missing', message: 'Falta el token de restablecimiento en el enlace.' };
+  const rec = resetTokens.get(token);
+  if (!rec) return { ok: false, status: 404, reason: 'unknown', message: 'El enlace de restablecimiento no es válido.' };
+  if (rec.usedAt) return { ok: false, status: 410, reason: 'used', message: 'Este enlace ya se utilizó. Solicita uno nuevo.' };
+  if (rec.expiresAt <= now()) return { ok: false, status: 410, reason: 'expired', message: 'Este enlace ha caducado (es válido 15 minutos). Solicita uno nuevo.' };
+  return { ok: true, rec };
+}
+
+function maskEmail(email) {
+  const [local, domain] = email.split('@');
+  return `${local.slice(0, 1)}${'•'.repeat(Math.max(1, local.length - 1))}@${domain}`;
+}
+
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/** Serve an HTML template from pages/, replacing `{{key}}` with escaped values. */
+async function servePage(req, res, name, { status = 200, vars = {}, headers = {} } = {}) {
+  let html = await readFile(join(PAGES_DIR, name), 'utf8');
+  html = html.replace(/\{\{(\w+)\}\}/g, (_, k) => (k in vars ? escapeHtml(vars[k]) : ''));
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html),
+    'Cache-Control': 'no-store',
+    'X-Request-Id': req.devlabId,
+    ...headers,
+  });
+  res.end(req.method === 'HEAD' ? undefined : html);
+}
+
+function redirect(req, res, location, status = 302, headers = {}) {
+  res.writeHead(status, { Location: location, 'Cache-Control': 'no-store', 'X-Request-Id': req.devlabId, ...headers });
+  res.end();
+}
+
+/** Keep `?fault=` when redirecting so per-request faults survive navigation. */
+function withFaultQuery(path, url) {
+  const f = url.searchParams.getAll('fault');
+  if (f.length === 0) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  return path + sep + f.map((v) => `fault=${encodeURIComponent(v)}`).join('&');
+}
+
+function logoutResponse(req, res, url) {
+  endSession(req);
+  redirect(req, res, withFaultQuery('/login?logged_out=1', url), 303, { 'Set-Cookie': CLEAR_SESSION_COOKIES });
+}
+
+function renderMailbox(req, url) {
+  const to = normEmail(url.searchParams.get('to'));
+  const list = to ? mailbox.filter((m) => m.to === to) : mailbox;
+  const items = list
+    .map(
+      (m) => `
+      <li class="card mail" data-testid="mail-item" data-mail-id="${escapeHtml(m.id)}" data-to="${escapeHtml(m.to)}" aria-labelledby="${escapeHtml(m.id)}-subject">
+        <h2 id="${escapeHtml(m.id)}-subject" data-testid="mail-subject">${escapeHtml(m.subject)}</h2>
+        <dl class="kv">
+          <dt>Para</dt><dd data-testid="mail-to">${escapeHtml(m.to)}</dd>
+          <dt>De</dt><dd>${escapeHtml(m.from)}</dd>
+          <dt>Enviado</dt><dd data-testid="mail-sent-at"><time datetime="${escapeHtml(m.sentAt)}">${escapeHtml(m.sentAt)}</time></dd>
+        </dl>
+        <pre class="mail-body" data-testid="mail-body">${escapeHtml(m.text)}</pre>
+        <p><a class="btn primary" href="${escapeHtml(m.path)}" data-testid="mail-reset-link">Restablecer contraseña</a></p>
+      </li>`,
+    )
+    .join('');
+  const body = list.length
+    ? `<ol class="mailbox" aria-label="Correos recibidos" data-testid="mailbox-list">${items}</ol>`
+    : `<p class="card" data-testid="mailbox-empty">No hay correos${to ? ` para ${escapeHtml(to)}` : ''} todavía.</p>`;
+  return `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevLab — Buzón</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js"></script>
+</head>
+<body data-page="mailbox">
+  <header class="topbar" role="banner">
+    <div class="brand"><span class="logo" aria-hidden="true">◆</span><span class="brand-name">DevLab</span><span class="brand-sub">Buzón de correo falso</span></div>
+    <nav aria-label="Principal" class="topnav">
+      <a href="/" data-testid="nav-home">Tienda</a>
+      <a href="/login" data-testid="nav-login">Iniciar sesión</a>
+      <a href="/__devlab/mailbox" aria-current="page" data-testid="nav-mailbox">Buzón</a>
+    </nav>
+  </header>
+  <main id="main" class="narrow">
+    <div class="card-head">
+      <h1>Buzón de DevLab</h1>
+      <div class="row">
+        <a class="btn small" href="/__devlab/mailbox${to ? `?to=${encodeURIComponent(to)}` : ''}" data-testid="mailbox-refresh">Actualizar</a>
+        <form method="post" action="/__devlab/mailbox/clear"><button type="submit" class="btn small ghost" data-testid="mailbox-clear">Vaciar buzón</button></form>
+      </div>
+    </div>
+    <p class="hint" data-testid="mailbox-count">${list.length} correo(s)${to ? ` para ${escapeHtml(to)}` : ''}. Los más recientes primero. JSON en <a href="/__devlab/mailbox.json">/__devlab/mailbox.json</a>.</p>
+    ${body}
+  </main>
+</body>
+</html>`;
+}
+
+/** @type {Record<string, (req: any, res: any, url: URL) => Promise<void>>} */
+const authRoutes = {
+  // ---- Pages --------------------------------------------------------------
+  'GET /login': async (req, res, url) => {
+    if (accountSessionOf(req)) return redirect(req, res, safeNext(url.searchParams.get('next')));
+    await servePage(req, res, 'login.html');
+  },
+  'GET /register': async (req, res) => {
+    if (accountSessionOf(req)) return redirect(req, res, '/account');
+    await servePage(req, res, 'register.html');
+  },
+  'GET /forgot-password': async (req, res) => servePage(req, res, 'forgot-password.html'),
+  'GET /reset-password': async (req, res, url) => {
+    const check = checkResetToken(str(url.searchParams.get('token')));
+    if (!check.ok) {
+      return servePage(req, res, 'reset-invalid.html', { status: check.status, vars: { reason: check.reason, message: check.message } });
+    }
+    await servePage(req, res, 'reset-password.html', { vars: { email: maskEmail(check.rec.email) } });
+  },
+  'GET /account': async (req, res, url) => {
+    const a = accountSessionOf(req);
+    if (!a) return redirect(req, res, withFaultQuery('/login?next=%2Faccount', url));
+    await servePage(req, res, 'account.html', {
+      vars: {
+        name: a.user.name,
+        email: a.user.email,
+        createdAt: a.user.createdAt,
+        sessionKind: a.session.remember ? 'Persistente (recordarme, 30 días)' : 'De navegador (se cierra al salir)',
+      },
+    });
+  },
+  'GET /logout': async (req, res, url) => logoutResponse(req, res, url),
+  'POST /logout': async (req, res, url) => logoutResponse(req, res, url),
+
+  // ---- JSON API -----------------------------------------------------------
+  'GET /api/auth/password-rules': async (req, res) => {
+    sendJson(req, res, 200, { rules: PASSWORD_RULES.map(({ id, text }) => ({ id, text })), maxLength: PASSWORD_MAX }, { cache: 'public, max-age=3600' });
+  },
+
+  'POST /api/auth/login': async (req, res, url) => {
+    const body = await readJsonBody(req);
+    if (faultOn(req, url, 'login-slow')) await sleep(LOGIN_SLOW_MS);
+    const db = jitter(60);
+    await sleep(db);
+    const email = normEmail(body.email);
+    const password = str(body.password);
+    if (!email || !password) {
+      return authError(req, res, 400, 'missing_fields', 'Introduce tu correo y tu contraseña', {}, { timing: { db } });
+    }
+    let f = loginFailures.get(email);
+    if (f && f.lockedUntil && f.lockedUntil <= now()) {
+      loginFailures.delete(email);
+      f = undefined;
+    }
+    const lockedResponse = (until) => {
+      const retryAfter = Math.max(1, Math.ceil((until - now()) / 1000));
+      authError(req, res, 423, 'account_locked',
+        `Cuenta bloqueada temporalmente por demasiados intentos fallidos. Inténtalo de nuevo en ${retryAfter} segundos.`,
+        { retryAfter, lockedUntil: new Date(until).toISOString() },
+        { timing: { db }, headers: { 'Retry-After': String(retryAfter) } });
+    };
+    if (f?.lockedUntil) return lockedResponse(f.lockedUntil);
+
+    const user = users.get(email);
+    if (!user || !verifyPassword(user, password)) {
+      counters.auth.failedLogins++;
+      f = f ?? { count: 0, lockedUntil: 0 };
+      f.count++;
+      loginFailures.set(email, f);
+      if (f.count >= MAX_FAILED_LOGINS) {
+        f.lockedUntil = now() + LOCK_MS;
+        counters.auth.lockouts++;
+        return lockedResponse(f.lockedUntil);
+      }
+      const left = MAX_FAILED_LOGINS - f.count;
+      return authError(req, res, 401, 'invalid_credentials',
+        `Correo o contraseña incorrectos. Te quedan ${left} ${left === 1 ? 'intento' : 'intentos'}.`,
+        { attemptsRemaining: left }, { timing: { db } });
+    }
+    loginFailures.delete(email);
+    counters.auth.logins++;
+    const remember = body.remember === true;
+    sendJson(req, res, 200, { ok: true, user: publicUser(user), remember, redirect: safeNext(body.next) }, {
+      timing: { db },
+      headers: { 'Set-Cookie': startSession(user, { remember }) },
+    });
+  },
+
+  'POST /api/auth/register': async (req, res) => {
+    const body = await readJsonBody(req);
+    const db = jitter(80);
+    await sleep(db);
+    const name = str(body.name).trim();
+    const email = normEmail(body.email);
+    const password = str(body.password);
+    const confirm = str(body.confirm);
+    /** @type {Record<string, string>} */
+    const fields = {};
+    if (!name) fields.name = 'Introduce tu nombre';
+    else if (name.length > 80) fields.name = 'El nombre no puede superar 80 caracteres';
+    if (!email) fields.email = 'Introduce tu correo electrónico';
+    else if (!EMAIL_RE.test(email)) fields.email = 'Introduce un correo electrónico válido (ej. nombre@dominio.com)';
+    const pwErr = passwordFieldError(password);
+    if (pwErr) fields.password = pwErr;
+    if (!confirm) fields.confirm = 'Repite la contraseña';
+    else if (confirm !== password) fields.confirm = 'Las contraseñas no coinciden';
+    if (Object.keys(fields).length) return validationError(req, res, fields, { timing: { db } });
+    if (users.has(email)) {
+      return authError(req, res, 409, 'email_taken', 'Ya existe una cuenta con ese correo electrónico', { fields: { email: 'Ya existe una cuenta con ese correo electrónico' } }, { timing: { db } });
+    }
+    const user = createUser({ name, email, password });
+    counters.auth.registrations++;
+    sendJson(req, res, 201, { ok: true, user: publicUser(user), redirect: '/account' }, {
+      timing: { db },
+      headers: { Location: '/account', 'Set-Cookie': startSession(user) },
+    });
+  },
+
+  'POST /api/auth/forgot': async (req, res, url) => {
+    const body = await readJsonBody(req);
+    const ext = jitter(120);
+    await sleep(ext);
+    const email = normEmail(body.email);
+    if (!email || !EMAIL_RE.test(email)) {
+      return validationError(req, res, { email: 'Introduce un correo electrónico válido (ej. nombre@dominio.com)' }, { timing: { ext } });
+    }
+    const user = users.get(email);
+    if (user) {
+      if (faultOn(req, url, 'mail-missing')) {
+        counters.auth.resetEmailsSuppressed++;
+      } else {
+        const token = randomBytes(24).toString('base64url');
+        const created = now();
+        resetTokens.set(token, { email, createdAt: created, expiresAt: created + RESET_TOKEN_TTL_MS, usedAt: null });
+        const path = `/reset-password?token=${token}`;
+        const link = `http://${req.headers.host ?? `${HOST}:${PORT}`}${path}`;
+        mailbox.unshift({
+          id: `mail-${nextMailId++}`,
+          to: email,
+          from: 'no-responder@devlab.test',
+          subject: 'Restablece tu contraseña de DevLab',
+          text:
+            `Hola, ${user.name}:\n\n` +
+            `Recibimos una solicitud para restablecer la contraseña de tu cuenta de DevLab.\n` +
+            `Abre este enlace para elegir una nueva (caduca en 15 minutos y solo puede usarse una vez):\n\n` +
+            `${link}\n\n` +
+            `Si no fuiste tú, ignora este correo.`,
+          link,
+          path,
+          token,
+          sentAt: new Date(created).toISOString(),
+          expiresAt: new Date(created + RESET_TOKEN_TTL_MS).toISOString(),
+        });
+        counters.auth.resetEmails++;
+      }
+    }
+    sendJson(req, res, 200, { ok: true, message: GENERIC_FORGOT_MESSAGE }, { timing: { ext } });
+  },
+
+  'GET /api/auth/reset': async (req, res, url) => {
+    const check = checkResetToken(str(url.searchParams.get('token')));
+    if (!check.ok) return authError(req, res, check.status, `token_${check.reason}`, check.message, { reason: check.reason });
+    sendJson(req, res, 200, { ok: true, email: maskEmail(check.rec.email), expiresAt: new Date(check.rec.expiresAt).toISOString() });
+  },
+
+  'POST /api/auth/reset': async (req, res, url) => {
+    const body = await readJsonBody(req);
+    const db = jitter(70);
+    await sleep(db);
+    const check = checkResetToken(str(body.token));
+    if (!check.ok) return authError(req, res, check.status, `token_${check.reason}`, check.message, { reason: check.reason }, { timing: { db } });
+    const password = str(body.password);
+    const confirm = str(body.confirm);
+    /** @type {Record<string, string>} */
+    const fields = {};
+    const pwErr = passwordFieldError(password);
+    if (pwErr) fields.password = pwErr;
+    if (!confirm) fields.confirm = 'Repite la contraseña';
+    else if (confirm !== password) fields.confirm = 'Las contraseñas no coinciden';
+    if (Object.keys(fields).length) return validationError(req, res, fields, { timing: { db } });
+    if (faultOn(req, url, 'reset-500')) {
+      return authError(req, res, 500, 'internal_error', 'Error interno al actualizar la contraseña (simulado)', {}, { timing: { db } });
+    }
+    check.rec.usedAt = now();
+    const user = users.get(check.rec.email);
+    if (user && !faultOn(req, url, 'reset-ignores-password')) {
+      Object.assign(user, hashPassword(password));
+      loginFailures.delete(user.email);
+      // A password reset signs the account out everywhere.
+      for (const [t, s] of sessions) if (s.email === user.email) sessions.delete(t);
+    }
+    counters.auth.resetsCompleted++;
+    sendJson(req, res, 200, { ok: true, message: 'Contraseña actualizada. Ya puedes iniciar sesión.', redirect: '/login?reset=1' }, { timing: { db } });
+  },
+
+  'POST /api/auth/logout': async (req, res) => {
+    const hadSession = endSession(req);
+    sendJson(req, res, 200, { ok: true, hadSession }, { headers: { 'Set-Cookie': CLEAR_SESSION_COOKIES } });
+  },
+
+  'GET /api/auth/me': async (req, res) => {
+    const a = accountSessionOf(req);
+    if (!a) return authError(req, res, 401, 'unauthenticated', 'No has iniciado sesión');
+    sendJson(req, res, 200, { user: publicUser(a.user), session: { createdAt: a.session.createdAt, remember: Boolean(a.session.remember) } }, { cache: 'private, no-store' });
+  },
+
+  'GET /api/account': async (req, res, url) => {
+    const db = jitter(40);
+    await sleep(db);
+    const a = accountSessionOf(req);
+    if (!a) return authError(req, res, 401, 'unauthenticated', 'Debes iniciar sesión para ver tu cuenta', {}, { timing: { db } });
+    const data = { ...publicUser(a.user), preferences: { language: 'es-ES', newsletter: false } };
+    // Fault: drop `preferences`; the account page then hits a TypeError and logs console.error.
+    if (faultOn(req, url, 'console-error-on-account')) delete data.preferences;
+    sendJson(req, res, 200, data, { timing: { db }, cache: 'private, no-store' });
+  },
+
+  // ---- Admin --------------------------------------------------------------
+  'GET /__devlab/faults': async (req, res) => {
+    sendJson(req, res, 200, { faults: Object.entries(FAULTS).map(([name, description]) => ({ name, on: activeFaults.has(name), description })) });
+  },
+
+  'POST /__devlab/faults': async (req, res) => {
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return authError(req, res, 400, 'invalid_body', 'Envía un objeto {"nombre-del-fallo": "on" | "off"}');
+    }
+    const entries = Object.entries(body);
+    const unknown = entries.map(([k]) => k).filter((k) => k !== 'all' && !(k in FAULTS));
+    if (unknown.length) return authError(req, res, 400, 'unknown_fault', `Fallo desconocido: ${unknown.join(', ')}`, { known: Object.keys(FAULTS) });
+    for (const [name, value] of entries) {
+      const on = value === true || value === 'on';
+      const off = value === false || value === 'off';
+      if (!on && !off) return authError(req, res, 400, 'invalid_value', `Valor no válido para ${name}: usa "on" u "off"`);
+      const names = name === 'all' ? Object.keys(FAULTS) : [name];
+      for (const n of names) on ? activeFaults.add(n) : activeFaults.delete(n);
+    }
+    sendJson(req, res, 200, { ok: true, active: [...activeFaults] });
+  },
+
+  'GET /__devlab/clock': async (req, res) => {
+    sendJson(req, res, 200, { offsetMs: clockOffsetMs, now: new Date(now()).toISOString() });
+  },
+
+  'POST /__devlab/clock': async (req, res) => {
+    const body = await readJsonBody(req);
+    if (Number.isFinite(body.advanceMs)) clockOffsetMs += body.advanceMs;
+    else if (Number.isFinite(body.offsetMs)) clockOffsetMs = body.offsetMs;
+    else return authError(req, res, 400, 'invalid_body', 'Envía {"advanceMs": n} o {"offsetMs": n}');
+    sendJson(req, res, 200, { ok: true, offsetMs: clockOffsetMs, now: new Date(now()).toISOString() });
+  },
+
+  'GET /__devlab/mailbox': async (req, res, url) => {
+    const html = renderMailbox(req, url);
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': Buffer.byteLength(html),
+      'Cache-Control': 'no-store',
+      'X-Request-Id': req.devlabId,
+    });
+    res.end(html);
+  },
+
+  'GET /__devlab/mailbox.json': async (req, res, url) => {
+    const to = normEmail(url.searchParams.get('to'));
+    const messages = to ? mailbox.filter((m) => m.to === to) : mailbox;
+    sendJson(req, res, 200, { total: messages.length, messages });
+  },
+
+  'POST /__devlab/mailbox/clear': async (req, res) => {
+    mailbox = [];
+    if (/application\/json/.test(str(req.headers.accept))) return sendJson(req, res, 200, { ok: true });
+    redirect(req, res, '/__devlab/mailbox', 303);
+  },
+};
+Object.assign(routes, authRoutes);
 
 // GET /api/orders/:id — used by the /orders/:id detail page.
 async function orderDetail(req, res, id) {
