@@ -76,6 +76,54 @@
   let seq = 0;
   let pend = [];
   let navs = [];
+
+  // ── Carry-over across a navigation ─────────────────────────────────────────
+  // A page that fetches and then navigates at once (`await fetch(...);
+  // location.assign('/next')`) unloads its document before Rust's next
+  // drain, and whatever it captured since the last drain would be lost —
+  // `expect.request` would never see that POST. So on `pagehide` the
+  // undrained buffers are handed to the next same-origin document of this
+  // tab through sessionStorage (per tab, per origin), and taken back — once —
+  // when the capture starts there. Entries are already redacted here; bodies
+  // are dropped when the hand-off would be large. Pending requests are not
+  // carried (the navigation ended them). A cross-origin navigation cannot
+  // read the hand-off and loses it, as before.
+  const CARRY = KEY + ':carry';
+  const CARRY_MAX_AGE = 30000;
+  const CARRY_MAX_CHARS = 1024 * 1024;
+  (function takeCarry() {
+    let raw = null;
+    try { raw = window.sessionStorage.getItem(CARRY); if (raw != null) window.sessionStorage.removeItem(CARRY); } catch (_) { return; }
+    if (!raw) return;
+    try {
+      const c = JSON.parse(raw);
+      if (!c || typeof c !== 'object' || !(Date.now() - Number(c.ts) < CARRY_MAX_AGE)) return;
+      const arr = (x, max) => (Array.isArray(x) ? x.slice(-max) : []);
+      net = arr(c.net, MAX_ENTRIES);
+      con = arr(c.con, MAX_ENTRIES);
+      errs = arr(c.errs, MAX_ERRS);
+      navs = arr(c.navs, MAX_NAVS);
+      droppedNet = Number(c.droppedNet) || 0;
+      droppedCon = Number(c.droppedCon) || 0;
+      droppedErr = Number(c.droppedErr) || 0;
+    } catch (_) {}
+  })();
+  function stashCarry() {
+    if (!enabled || (!net.length && !con.length && !errs.length && !navs.length)) return;
+    try {
+      const c = { ts: Date.now(), net, con, errs, navs, droppedNet, droppedCon, droppedErr };
+      let json = JSON.stringify(c);
+      if (json.length > CARRY_MAX_CHARS) {
+        c.net = net.map((e) => Object.assign({}, e, { requestBody: null, responseBody: null, responseBodyNote: 'body not kept across the navigation' }));
+        json = JSON.stringify(c);
+      }
+      if (json.length > CARRY_MAX_CHARS) return;
+      window.sessionStorage.setItem(CARRY, json);
+      // Handed off: a document restored from the back/forward cache must
+      // not report them a second time.
+      net = []; con = []; errs = []; navs = []; droppedNet = 0; droppedCon = 0; droppedErr = 0; bodyBytes = 0;
+    } catch (_) {}
+  }
   // Request ids are unique across documents: a random per-document prefix.
   const DOC = (function () {
     try {
@@ -609,6 +657,8 @@
     try { if (reason && reason.stack) stack = String(reason.stack).slice(0, MAX_ARG); } catch (_) {}
     pushErr({ kind: 'rejection', message: ('Unhandled rejection: ' + errorText(reason)).slice(0, MAX_ARG), stack });
   });
+
+  try { window.addEventListener('pagehide', stashCarry, true); } catch (_) {}
 
   const api = Object.freeze({
     drain() {

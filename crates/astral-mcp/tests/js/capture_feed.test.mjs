@@ -11,7 +11,7 @@ import vm from 'node:vm';
 
 const raw = readFileSync(fileURLToPath(new URL('../../js/capture.js', import.meta.url)), 'utf8');
 
-function page(cfg = { bodies: true, full: true, slowApiMs: 1500 }, nav = { type: 'navigate', timeOrigin: 1_799_999_999_000 }) {
+function page(cfg = { bodies: true, full: true, slowApiMs: 1500 }, nav = { type: 'navigate', timeOrigin: 1_799_999_999_000 }, sessionStorage = undefined) {
   let clock = 1_800_000_000_000;
   const listeners = {};
   const fetchQueue = [];
@@ -42,6 +42,7 @@ function page(cfg = { bodies: true, full: true, slowApiMs: 1500 }, nav = { type:
     fetch: () => fetchQueue.shift()(),
     addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
   };
+  if (sessionStorage) ctx.sessionStorage = sessionStorage;
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(raw.replace('__ASTRAL_DEVMCP_KEY__', '"k"').replace('__ASTRAL_DEVMCP_CFG__', JSON.stringify(cfg)), ctx);
@@ -155,4 +156,41 @@ test('errors-only mode reports no starts and no call sites; switching to full st
   assert.equal(d.pend[0].rid, d.net[0].rid);
   p.configure({ enabled: false });
   assert.deepEqual(p.drain().navs, []);
+});
+
+function fakeStorage() {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, size: () => m.size };
+}
+
+// #31 regression: `await fetch(POST /api/auth/register); location.assign('/account')`
+// — the POST ended after the last drain and the document went away before
+// the next one. It must reach the next document's drain, exactly once.
+test('a request that ends right before the page navigates is carried to the next document', async () => {
+  const store = fakeStorage();
+  const before = page(undefined, undefined, store);
+  before.drain();
+  before.queue(() => Promise.resolve(new Response('{"id":7}', { status: 201, headers: { 'content-type': 'application/json' } })));
+  await before.ctx.fetch('/api/auth/register', { method: 'POST', body: '{"email":"a@b.test"}' });
+  await settle();
+  before.ctx.console.error('about to leave');
+  before.fire('pagehide', { persisted: false });
+  assert.equal(store.size(), 1, 'handed off');
+  assert.equal(before.drain().net.length, 0, 'the old document no longer holds it (no double report from a bfcache restore)');
+
+  const after = page(undefined, { type: 'navigate', timeOrigin: 1_800_000_000_100 }, store);
+  const d = after.drain();
+  assert.equal(store.size(), 0, 'taken once');
+  assert.deepEqual(d.net.map((e) => [e.method, e.url, e.status]), [['POST', 'http://localhost:4555/api/auth/register', 201]]);
+  assert.equal(d.con[0].text, 'about to leave');
+  assert.equal(d.navs[d.navs.length - 1].kind, 'load', 'the new document still reports its own load, last');
+  assert.equal(after.drain().net.length, 0, 'not reported twice');
+
+  // Nothing to carry: nothing is written. A stale hand-off is ignored.
+  const quiet = page(undefined, undefined, fakeStorage());
+  quiet.drain();
+  quiet.fire('pagehide', {});
+  const stale = fakeStorage();
+  stale.setItem('k:carry', JSON.stringify({ ts: 1, net: [{ kind: 'fetch', url: 'x' }] }));
+  assert.equal(page(undefined, undefined, stale).drain().net.length, 0);
 });
