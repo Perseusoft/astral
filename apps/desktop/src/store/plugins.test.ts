@@ -94,7 +94,7 @@ describe('the Tauri contract (§10.5)', () => {
     });
     const stop = store.installPluginsBridge();
     await settle();
-    expect([...handlers.keys()].sort()).toEqual(['plugin:presence', 'plugin:state']);
+    expect([...handlers.keys()].sort()).toEqual(['plugin:presence', 'plugin:queue', 'plugin:state']);
     expect(invoke).toHaveBeenCalledWith('plugins_list', undefined);
     expect(invoke).toHaveBeenCalledWith('plugin_state', { pluginId: 'homefi' });
 

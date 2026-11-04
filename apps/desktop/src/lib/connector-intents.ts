@@ -87,6 +87,9 @@ export function resetByokFocus(): void {
 export const SETTINGS_TABS = [
   { id: 'general' as const, labelKey: 'settings.tab.general' },
   { id: 'services' as const, labelKey: 'settings.tab.services' },
+  // Local app plugins (docs/Astral_Plugins.md §7): also a list of things on
+  // this machine Astral talks to, so it sits beside Services.
+  { id: 'plugins' as const, labelKey: 'settings.tab.plugins' },
   { id: 'keys' as const, labelKey: 'settings.tab.keys' },
   // Last: it is for developers, and the one tab whose switch hands a page to
   // someone else.

@@ -342,6 +342,8 @@ export interface PluginError {
   /** The plugin's (or Rust's) sentence, plain text. */
   message: string;
   attemptsLeft: number | null;
+  /** `429 rate_limited` (SDK C2): how long to wait before asking again. */
+  retryAfterMs: number | null;
 }
 
 /**
@@ -354,6 +356,7 @@ export function readPluginError(e: unknown): PluginError {
   let text = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
   let code: KnownErrorCode | null = null;
   let attemptsLeft: number | null = null;
+  let retryAfterMs: number | null = null;
   if (!text && e && typeof e === 'object') text = JSON.stringify(e);
   let body: Record<string, unknown> | null = null;
   if (e && typeof e === 'object' && !(e instanceof Error)) body = e as Record<string, unknown>;
@@ -374,9 +377,11 @@ export function readPluginError(e: unknown): PluginError {
     }
     const left = body.attempts_left ?? body.attemptsLeft;
     if (typeof left === 'number' && Number.isFinite(left)) attemptsLeft = left;
+    const retry = body.retry_after_ms ?? body.retryAfterMs;
+    if (typeof retry === 'number' && Number.isFinite(retry) && retry > 0) retryAfterMs = Math.min(retry, 10 * 60_000);
     if (typeof body.message === 'string' && body.message.trim()) text = body.message;
   }
   if (!code) code = KNOWN_ERROR_CODES.find((c) => text.includes(c)) ?? null;
   const message = text.trim().slice(0, 400);
-  return { code, message, attemptsLeft };
+  return { code, message, attemptsLeft, retryAfterMs };
 }

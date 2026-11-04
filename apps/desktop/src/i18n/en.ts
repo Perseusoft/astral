@@ -384,6 +384,8 @@ export default {
   'plugins.pair.disabled': '{app} does not allow pairing right now. Turn on “Allow Astral” in its settings.',
   'plugins.pair.none_selected': 'Choose at least one permission.',
   'plugins.pair.done': '{app} is connected.',
+  'plugins.pair.rate_limited': 'Too many tries. {app} accepts a new pairing in {seconds} s.',
+  'plugins.pair.attempts_exhausted': 'Three wrong codes: {app} closed this pairing. Ask for a new code.',
   'plugins.pill.show': 'Show {app} controls',
   'plugins.pill.popover': '{app} — now playing',
   'plugins.pill.in_app': 'Playing in {app}, not in Astral',

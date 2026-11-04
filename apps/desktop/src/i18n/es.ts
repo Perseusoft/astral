@@ -365,6 +365,8 @@ export default {
   'plugins.pair.disabled': '{app} no permite emparejar ahora. Activa «Permitir Astral» en sus ajustes.',
   'plugins.pair.none_selected': 'Elige al menos un permiso.',
   'plugins.pair.done': '{app} está conectado.',
+  'plugins.pair.rate_limited': 'Demasiados intentos. {app} acepta un nuevo emparejamiento en {seconds} s.',
+  'plugins.pair.attempts_exhausted': 'Tres códigos incorrectos: {app} cerró este emparejamiento. Pide un código nuevo.',
   'plugins.pill.show': 'Mostrar los controles de {app}',
   'plugins.pill.popover': '{app} — sonando ahora',
   'plugins.pill.in_app': 'Suena en {app}, no en Astral',

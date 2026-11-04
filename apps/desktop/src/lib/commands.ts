@@ -927,6 +927,12 @@ export interface PluginStateEvent {
 
 export const PLUGIN_PRESENCE_EVENT = 'plugin:presence';
 export const PLUGIN_STATE_EVENT = 'plugin:state';
+/**
+ * *Assumed*, not in §10.5: the plugin's SSE `queue` event (SDK C6) forwarded as
+ * `{ pluginId, type, queue }`. Only used to know the queue changed; the list is
+ * re-read with `queue.list`. Harmless if Rust never emits it.
+ */
+export const PLUGIN_QUEUE_EVENT = 'plugin:queue';
 
 /**
  * Where plugin commands go. Tauri's `invoke` normally; the in-memory fixture

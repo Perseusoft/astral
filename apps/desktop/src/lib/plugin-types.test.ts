@@ -134,9 +134,14 @@ describe('readPluginError', () => {
       code: 'code_invalid',
       message: 'Wrong code',
       attemptsLeft: 2,
+      retryAfterMs: null,
+    });
+    expect(readPluginError('{"error":"rate_limited","message":"Wait","retry_after_ms":42000}')).toMatchObject({
+      code: 'rate_limited',
+      retryAfterMs: 42000,
     });
     expect(readPluginError('plugin answered 410 pairing_expired').code).toBe('pairing_expired');
-    expect(readPluginError(new Error('boom'))).toEqual({ code: null, message: 'boom', attemptsLeft: null });
+    expect(readPluginError(new Error('boom'))).toEqual({ code: null, message: 'boom', attemptsLeft: null, retryAfterMs: null });
     expect(readPluginError({ error: 'busy', message: 'Reindexing' })).toMatchObject({ code: 'busy', message: 'Reindexing' });
   });
 });

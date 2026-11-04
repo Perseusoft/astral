@@ -7,6 +7,8 @@ import { formatDate } from '../../lib/format-locale';
 import { streamingMediaControl, type StreamingNowPlaying } from '../../lib/commands';
 import { streamingNowPlaying } from '../../store/streaming-media';
 import { BrandMark } from '../shell/BrandMark';
+import { pluginPlayback, pluginsStore } from '../../store/plugins';
+import { profileOf, statusLabelKey } from '../../lib/plugin-types';
 
 interface Props {
   open: boolean;
@@ -350,6 +352,76 @@ const StreamingSection: Component<{ collapsed: boolean; onToggle: () => void }> 
   );
 };
 
+/** A plug, for the PLUGINS header. */
+const PLUGINS_ICON = 'M9 2v6M15 2v6M6 8h12v4a6 6 0 01-12 0zM12 18v4';
+
+const STATUS_DOT: Record<string, string> = {
+  connected: '#22c55e',
+  discovered: '#60a5fa',
+  pairing: '#60a5fa',
+  unauthorized: '#FF8A8A',
+  unreachable: '#FF8A8A',
+  absent: 'var(--text-ghost)',
+};
+
+/**
+ * PLUGINS: local apps Astral knows (docs/Astral_Plugins.md §7). One row per
+ * plugin, not per panel: a click opens (or brings forward) its panel, which
+ * says "not open · Open" itself when the app is closed — the normal case half
+ * the time, so the row stays calm. Absent when Rust knows no plugin at all.
+ */
+const PluginsSection: Component<{ collapsed: boolean; onToggle: () => void }> = (props) => {
+  const plugins = () => pluginsStore.list();
+  return (
+    <Show when={plugins().length > 0}>
+      <div data-workspace-group="plugins" style={{ "margin-bottom": '2px' }}>
+        <SectionHeader
+          section="plugins"
+          label={t('workspace.plugins')}
+          icon={PLUGINS_ICON}
+          count={plugins().length}
+          collapsed={props.collapsed}
+          onToggle={props.onToggle}
+        />
+        <Show when={!props.collapsed}>
+          <For each={plugins()}>
+            {(p) => {
+              const np = () => pluginPlayback(p.id);
+              return (
+                <button
+                  data-workspace-plugin={p.id}
+                  onClick={() => dataStore.openPluginPanel(p.id, p.name)}
+                  title={t(statusLabelKey(p.status))}
+                  style={{
+                    width: '100%', display: 'flex', "align-items": 'center', gap: '8px',
+                    padding: '5px 14px 5px 28px', background: 'none', border: 'none', cursor: 'pointer',
+                    color: 'var(--text-secondary)', "text-align": 'left', "font-family": 'inherit',
+                  }}
+                >
+                  <span style={{ width: '6px', height: '6px', "border-radius": '50%', background: STATUS_DOT[p.status] ?? 'var(--text-ghost)', "flex-shrink": '0' }} />
+                  <span style={{ flex: '1', "min-width": '0' }}>
+                    <span style={{ display: 'block', "font-size": '11px', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                      {p.name}
+                    </span>
+                    <Show when={np()?.item}>
+                      {(item) => (
+                        <span style={{ display: 'block', "font-size": '9px', color: 'var(--text-ghost)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
+                          {item().artist ? `${item().title} · ${item().artist}` : item().title}
+                        </span>
+                      )}
+                    </Show>
+                  </span>
+                  <span style={{ "font-size": '9px', color: 'var(--text-ghost)' }}>{t(profileOf(p.type).labelKey)}</span>
+                </button>
+              );
+            }}
+          </For>
+        </Show>
+      </div>
+    </Show>
+  );
+};
+
 const WorkspaceSidebar: Component<Props> = (props) => {
   const [collapsedGroups, setCollapsedGroups] = createSignal<Set<string>>(new Set());
 
@@ -357,6 +429,8 @@ const WorkspaceSidebar: Component<Props> = (props) => {
     const groups: Record<string, FloatingPanel[]> = {};
     for (const panel of dataStore.panels) {
       if (isStreamingPanel(panel)) continue;
+      // A plugin's panel is reached from the PLUGINS section's row for it.
+      if (panel.kind === 'plugin') continue;
       const g = panelGroup(panel);
       if (!groups[g]) groups[g] = [];
       groups[g].push(panel);
@@ -468,6 +542,10 @@ const WorkspaceSidebar: Component<Props> = (props) => {
             }}
           </For>
           <Show when={!hasOther()}>{streamingSection()}</Show>
+          <PluginsSection
+            collapsed={collapsedGroups().has('plugins')}
+            onToggle={() => toggleGroup('plugins')}
+          />
 
           {/* Notes / Todos / Clipboard — real data from notesStore */}
           <div style={{

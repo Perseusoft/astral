@@ -184,14 +184,16 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
       },
     ],
   ]);
+  // What plays *after* the current song, in order; the current one is not in it (SDK C10).
   const queue = [1, 2, 3, 4].map(fixtureTrack);
   const library = Array.from({ length: 23 }, (_, i) => fixtureTrack(i));
+  // `playlist.list` returns playlists without `items` (SDK C10; `playlist.get` has them).
   const playlists = ['Focus', 'Road trip', 'Sunday'].map((name, i) => ({
     uadp_type: 'uadp:playlist', uadp_version: '1.0', id: `pl_${i}`, ts: 1762250000, label: name, name,
-    owner: { name: 'José' }, items: library.slice(i * 3, i * 3 + 6),
+    owner: { name: 'José' },
   }));
   let state = fixturePlaybackState();
-  let pairing: { id: string; scopes: string[] } | null = null;
+  let pairing: { id: string; scopes: string[]; attempts: number } | null = null;
   const audit: PluginAuditLine[] = [];
 
   const setStatus = (id: string, status: PluginStatus) => {
@@ -201,11 +203,11 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
     emit('plugin:presence', { pluginId: id, type: p.type, status });
   };
   const publish = () => emit('plugin:state', { pluginId: 'homefi', type: 'music', state });
-  const setTrack = (i: number) => {
-    const item = library[((i % library.length) + library.length) % library.length];
+  const setItem = (item: FixtureTrack) => {
     state = { ...state, item, item_id: item.id, label: item.label, position_s: 0, playing: true };
   };
-  let cursor = 0;
+  const history: FixtureTrack[] = [];
+  const publishQueue = () => emit('plugin:queue', { pluginId: 'homefi', type: 'music', queue: { items: queue, cursor: null } });
 
   const timer = opts.tickMs
     ? setInterval(() => {
@@ -227,12 +229,17 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
           return [...plugins.values()] as T;
         case 'plugin_pair_begin':
           if (!p || p.status === 'absent') return fail('unreachable', `${p?.name ?? id} is not open`);
-          pairing = { id: `p_${Date.now().toString(16)}`, scopes: (args.scopes as string[]) ?? [] };
+          pairing = { id: `p_${Date.now().toString(16)}`, scopes: (args.scopes as string[]) ?? [], attempts: 0 };
           setStatus(id, 'pairing');
           return { pairingId: pairing.id, expiresIn: 120 } satisfies PluginPairingStarted as T;
         case 'plugin_pair_complete': {
           if (!p || !pairing || pairing.id !== args.pairingId) return fail('pairing_expired', 'The code expired');
-          if (args.code !== FIXTURE_CODE) return fail('code_invalid', 'Wrong code');
+          if (args.code !== FIXTURE_CODE) {
+            // Three misses close the pairing (SDK C3).
+            const left = 3 - ++pairing.attempts;
+            if (left <= 0) pairing = null;
+            return Promise.reject(JSON.stringify({ error: 'code_invalid', message: 'Wrong code', attempts_left: Math.max(0, left) }));
+          }
           const granted = ((args.scopes as string[]) ?? pairing.scopes).filter((s) => (p.offeredScopes ?? []).includes(s));
           const next: PluginSummary = { ...p, status: 'connected', scopes: granted, pairedAt: Date.now() };
           plugins.set(id, next);
@@ -270,8 +277,20 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
               if (a === 'toggle') state = { ...state, playing: !state.playing };
               else if (a === 'play') state = { ...state, playing: true };
               else if (a === 'pause') state = { ...state, playing: false };
-              else if (a === 'next') setTrack(++cursor);
-              else if (a === 'previous') setTrack(--cursor);
+              else if (a === 'next') {
+                const nextItem = queue.shift();
+                if (!nextItem) return fail('invalid_state', 'Nothing after this song');
+                history.push(state.item as FixtureTrack);
+                setItem(nextItem);
+                publishQueue();
+              } else if (a === 'previous') {
+                const prev = history.pop();
+                if (prev) {
+                  queue.unshift(state.item as FixtureTrack);
+                  setItem(prev);
+                  publishQueue();
+                } else state = { ...state, position_s: 0 };
+              }
               else if (a === 'seek') state = { ...state, position_s: Number(params.position_s) || 0 };
               else if (a === 'volume') state = { ...state, volume: Number(params.value) };
               else if (a === 'shuffle') state = { ...state, shuffle: params.on === true };
@@ -284,16 +303,20 @@ export function createFixtureBackend(opts: { paired?: boolean; tickMs?: number }
               return page(queue, params.cursor, 50) as T;
             case 'queue.add': {
               const t = library.find((x) => x.id === params.item_id);
-              if (t) queue.splice(params.next ? 0 : queue.length, 0, t);
-              return { accepted: true } as T;
+              if (!t) return fail('not_found', 'Unknown item');
+              queue.splice(params.next ? 0 : queue.length, 0, t);
+              publishQueue();
+              return page(queue, null, 50) as T;
             }
             case 'queue.play': {
-              const i = library.findIndex((x) => x.id === params.item_id);
-              if (i >= 0) {
-                cursor = i;
-                setTrack(i);
-                publish();
-              }
+              // Only items already in the queue (SDK C10).
+              const i = queue.findIndex((x) => x.id === params.item_id);
+              if (i < 0) return fail('not_found', 'Not in the queue');
+              history.push(state.item as FixtureTrack, ...queue.slice(0, i));
+              const [item] = queue.splice(0, i + 1).slice(-1);
+              setItem(item);
+              publish();
+              publishQueue();
               return state as T;
             }
             case 'library.list':

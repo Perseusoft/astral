@@ -66,6 +66,7 @@ import { ComparisonTableView } from './ComparisonTableView';
 import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
+import { PluginPanelBody } from '../plugins/PluginPanelBody';
 import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
 import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
 import BrowserDevMenu from '../dev/BrowserDevMenu';
@@ -820,7 +821,7 @@ const FloatingPanel: Component<Props> = (props) => {
               service sent. A mounted streaming surface has none — it is a
               native webview, not a UADP answer — so a `0` and a provenance
               chip would both be sentences about nothing. */}
-          <Show when={props.panel.kind !== 'streaming'}>
+          <Show when={props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin'}>
             <span class="mono" style={{ "font-size": '10px', color: 'var(--text-ghost)', "flex-shrink": '0' }}>
               {searchQuery() ? `${filteredItems().length}/${props.panel.items.length}` : props.panel.items.length}
             </span>
@@ -924,7 +925,7 @@ const FloatingPanel: Component<Props> = (props) => {
           </Show>
           {/* Nothing to filter on a native webview. The service has its own
               search, inside itself. */}
-          <Show when={props.panel.kind !== 'streaming'}>
+          <Show when={props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin'}>
             <HdrBtn
               aria-label={t(searchOpen() ? 'panel.search_close' : 'panel.search')}
               title={t(searchOpen() ? 'panel.search_close' : 'panel.search_tip')}
@@ -1176,9 +1177,15 @@ const FloatingPanel: Component<Props> = (props) => {
         />
       </Show>
 
+      {/* A local app plugin's panel (docs/Astral_Plugins.md §7): the type's
+          default views, fed by the plugin's state and actions through Rust. */}
+      <Show when={props.panel.kind === 'plugin' && props.panel.pluginId && !props.panel.minimized}>
+        <PluginPanelBody pluginId={props.panel.pluginId!} />
+      </Show>
+
       {/* Body — auto-renders based on content type */}
       {/* Music and video panels use display:none instead of unmount to keep playback alive when minimized */}
-      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && props.panel.kind !== 'streaming' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
+      <Show when={props.panel.kind !== 'synthesis' && props.panel.kind !== 'note-editor' && props.panel.kind !== 'webview' && props.panel.kind !== 'browser' && props.panel.kind !== 'streaming' && props.panel.kind !== 'plugin' && (!props.panel.minimized || contentType() === 'music' || contentType() === 'video')}>
         <div style={{ display: props.panel.minimized ? 'none' : 'flex', "flex-direction": 'column', flex: '1', overflow: 'hidden' }}>
         {/* Demo Mode: a discreet strip above the component pointing at the
             protocol data behind it. Hidden outside Demo Mode — the header icon

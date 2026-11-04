@@ -26,6 +26,7 @@ import { createSignal } from 'solid-js';
 
 import {
   PLUGIN_PRESENCE_EVENT,
+  PLUGIN_QUEUE_EVENT,
   PLUGIN_STATE_EVENT,
   currentPluginBackend,
   pluginAction,
@@ -48,7 +49,13 @@ import {
   readPluginError,
   type PluginError,
 } from '../lib/plugin-types';
-import { controlRequest, type MusicControl, type MusicPlayerView, type RepeatMode } from '@astral/uadp-renderer';
+import {
+  controlRequest,
+  type MusicControl,
+  type MusicPlayerAction,
+  type MusicPlayerView,
+  type RepeatMode,
+} from '@astral/uadp-renderer';
 import { nextMediaStamp, pauseAstralPlayback } from './streaming-media';
 
 /** The option key of §7.1's opt-in. */
@@ -57,6 +64,7 @@ export const PAUSE_ASTRAL_VIDEO_OPTION = 'pauseAstralVideo';
 const [summaries, setSummaries] = createSignal<readonly PluginSummary[]>([]);
 const [states, setStates] = createSignal<ReadonlyMap<string, unknown>>(new Map());
 const [starts, setStarts] = createSignal<ReadonlyMap<string, number>>(new Map());
+const [queueRevs, setQueueRevs] = createSignal<ReadonlyMap<string, number>>(new Map());
 const [errors, setErrors] = createSignal<ReadonlyMap<string, PluginError>>(new Map());
 const [loaded, setLoaded] = createSignal(false);
 const [listError, setListError] = createSignal<string | null>(null);
@@ -71,6 +79,8 @@ export const pluginsStore = {
   state: (id: string): unknown => states().get(id) ?? null,
   /** The last action error for a plugin, for the UI to say once. */
   error: (id: string): PluginError | null => errors().get(id) ?? null,
+  /** Bumped on each `plugin:queue`; a queue view reloads when it changes. */
+  queueRevision: (id: string): number => queueRevs().get(id) ?? 0,
   /** `plugins_list` answered at least once. */
   loaded: () => loaded(),
   /** `plugins_list` failed (no backend yet → "command not found"). */
@@ -196,6 +206,13 @@ export function applyPluginState(e: PluginStateEvent): void {
   }
 }
 
+/** `plugin:queue` (SDK C6): the queue changed. */
+export function applyPluginQueue(e: { pluginId?: unknown }): void {
+  if (!e || typeof e.pluginId !== 'string') return;
+  const id = e.pluginId;
+  setQueueRevs((prev) => new Map(prev).set(id, (prev.get(id) ?? 0) + 1));
+}
+
 async function fetchState(id: string): Promise<void> {
   try {
     const state = await pluginState(id);
@@ -255,7 +272,11 @@ export async function controlPlugin(
   control: MusicControl,
   value?: number | boolean | RepeatMode,
 ): Promise<void> {
-  const req = controlRequest(control, value);
+  await sendPlayerAction(id, controlRequest(control, value));
+}
+
+/** A `music_player` request, as the component emitted it (already bounded). */
+export async function sendPlayerAction(id: string, req: MusicPlayerAction): Promise<void> {
   const result = await runPluginAction(id, req.action, { ...req.params });
   if (result && typeof result === 'object' && (result as Record<string, unknown>).uadp_type === 'uadp:playback_state') {
     applyPluginState({ pluginId: id, type: pluginsStore.get(id)?.type ?? 'music', state: result });
@@ -315,6 +336,7 @@ export function installPluginsBridge(): () => void {
   const onEvent = (event: string, payload: unknown) => {
     if (event === PLUGIN_PRESENCE_EVENT) applyPluginPresence(payload as PluginPresenceEvent);
     else if (event === PLUGIN_STATE_EVENT) applyPluginState(payload as PluginStateEvent);
+    else if (event === PLUGIN_QUEUE_EVENT) applyPluginQueue(payload as { pluginId?: unknown });
   };
 
   if (backend.listen) {
@@ -327,6 +349,7 @@ export function installPluginsBridge(): () => void {
         const pair = await Promise.all([
           listen<PluginPresenceEvent>(PLUGIN_PRESENCE_EVENT, (e) => onEvent(PLUGIN_PRESENCE_EVENT, e.payload)),
           listen<PluginStateEvent>(PLUGIN_STATE_EVENT, (e) => onEvent(PLUGIN_STATE_EVENT, e.payload)),
+          listen<unknown>(PLUGIN_QUEUE_EVENT, (e) => onEvent(PLUGIN_QUEUE_EVENT, e.payload)),
         ]);
         if (disposed) {
           pair.forEach((stop) => stop());
@@ -351,6 +374,7 @@ export function resetPluginsForTests(): void {
   setSummaries([]);
   setStates(new Map());
   setStarts(new Map());
+  setQueueRevs(new Map());
   setErrors(new Map());
   setLoaded(false);
   setListError(null);

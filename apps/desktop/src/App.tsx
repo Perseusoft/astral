@@ -9,6 +9,8 @@ import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
 import { installDevMcpBridge } from './store/devmcp';
 import { installDevtoolsErrorsBridge } from './store/devtools-errors';
+import { installPluginsBridge } from './store/plugins';
+import { setPluginBackend } from './lib/commands';
 import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
@@ -333,6 +335,32 @@ const App: Component = () => {
     // browser panels an agent asks to open (`store/devmcp.ts`).
     onCleanup(installDevMcpBridge());
     onCleanup(installDevtoolsErrorsBridge());
+    // Local app plugins (issue #30): `plugin:presence` / `plugin:state`, then
+    // `plugins_list`. A dev build started with VITE_ASTRAL_PLUGIN_FIXTURES=1
+    // drives the whole plugin UI from an in-memory broker instead of Rust.
+    // The branch is dead code in a production build, so the fixtures are not
+    // even bundled there.
+    if (import.meta.env.DEV && import.meta.env.VITE_ASTRAL_PLUGIN_FIXTURES === '1') {
+      let stop: (() => void) | null = null;
+      let disposed = false;
+      void import('./lib/plugin-fixtures').then(({ createFixtureBackend }) => {
+        if (disposed) return;
+        const fixtures = createFixtureBackend({ tickMs: 1000 });
+        setPluginBackend(fixtures);
+        const unbridge = installPluginsBridge();
+        stop = () => {
+          unbridge();
+          fixtures.dispose();
+          setPluginBackend(null);
+        };
+      });
+      onCleanup(() => {
+        disposed = true;
+        stop?.();
+      });
+    } else {
+      onCleanup(installPluginsBridge());
+    }
 
     // Cmd+T / Ctrl+T — open a new browser FloatingPanel
     const onTabShortcut = (e: KeyboardEvent) => {
