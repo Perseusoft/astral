@@ -1,0 +1,47 @@
+[package]
+name = "astral-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Astral local app plugins: discovery, pairing, loopback client and broker (docs/Astral_Plugins.md)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+# Loopback HTTP + SSE. No `stream` feature: the SSE body is read with
+# `Response::chunk`, so nothing new is enabled on the workspace reqwest.
+reqwest.workspace = true
+# The manifest contract half only (`EndpointPath`, `resolve`, `AiHints`). The
+# transport half is not used: a plugin is never reached through `UadpClient`.
+uadp-client = { path = "../uadp-client", default-features = false }
+# Pairing tokens live in the OS keychain (`SecretStore`, scope "plugin").
+identity-broker = { path = "../identity-broker" }
+# The untrusted-content nonce.
+ring = "0.17"
+# Inlining plugin covers as `data:` URLs (the webview has no token). Already
+# in the graph (desktop, astral-mcp).
+base64 = "0.22"
+dirs = "5.0"
+tracing = "0.1"
+url = "2"
+
+# Process liveness for the registry (`registry::pid_alive`). Both already in
+# the graph (tokio, keyring, tauri).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+# The in-test mock plugin. axum 0.8 is already in the workspace graph
+# (prism-service), so this adds nothing to the build.
+axum = "0.8"
+tempfile = "3"
+# Builds the mock plugin's SSE body. Already in the graph (llm-client).
+futures-util = "0.3"

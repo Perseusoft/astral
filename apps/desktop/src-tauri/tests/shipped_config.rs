@@ -1075,3 +1075,48 @@ fn the_remote_patterns_match_what_tauri_will_see() {
         assert!(!allowed(refused), "{refused} must not be able to report");
     }
 }
+
+/// Local app plugins: the main window — and only the main window — can reach
+/// the plugin commands, and none of them can hand a pairing token back.
+///
+/// The token is the one thing that lets a process drive the user's apps, and
+/// `Astral_Plugins.md` §4.2 puts it in the OS keychain with "no IPC command
+/// returns it" as the rule. That rule is enforced by construction in
+/// `crates/astral-plugins` (the token type has no `Serialize`, and the
+/// broker's tests assert it never reaches an event, a summary, the state, the
+/// audit log or `paired.json`). This test pins the desktop half: the command
+/// module never reads the keychain or exposes a token itself, and the remote
+/// and PiP capabilities grant none of the commands.
+#[test]
+fn the_plugin_commands_are_main_window_only_and_never_touch_the_token() {
+    let default = granted_by("capabilities/default.json");
+    let commands = [
+        "plugins-list",
+        "plugin-pair-begin",
+        "plugin-pair-complete",
+        "plugin-revoke",
+        "plugin-state",
+        "plugin-action",
+        "plugin-launch",
+        "plugin-audit",
+        "plugin-set-option",
+    ];
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(cmd), "{cmd} granted to remote pages");
+        assert!(!granted_by("capabilities/pip.json").contains(cmd), "{cmd} granted to PiP");
+    }
+
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/plugins.rs")).expect("commands/plugins.rs");
+    // Code only: the module's documentation is allowed to *say* where the
+    // token lives.
+    let code = strip_comments(&source);
+    for forbidden in ["SecretStore", ".expose(", "TokenVault", "vault.get", "Token::"] {
+        assert!(
+            !code.contains(forbidden),
+            "commands/plugins.rs mentions {forbidden}: the IPC layer must never read or hold a pairing token"
+        );
+    }
+    let commands_with_main_check = code.matches("main_only(&webview)?;").count();
+    assert_eq!(commands_with_main_check, commands.len(), "every plugin command re-checks the caller's label");
+}

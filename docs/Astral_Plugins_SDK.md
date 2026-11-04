@@ -140,7 +140,7 @@ Astral mira el directorio cada 5 s. No hay que avisarle.
 
 // generic: cualquier categoría; cada endpoint con body_params se vuelve un formulario y una herramienta
 "category": "uadp:productivity", "actions": ["export.run"],
-"endpoints": [ { "path": "/uadp/v1/export", "method": "POST", "scope": "export:write",
+"endpoints": [ { "path": "/uadp/v1/export", "method": "POST", "scope": "export:write", "action": "export.run",
                  "description": "Export the current project to PDF",
                  "body_params": { "format": "pdf|html", "path": "string" } } ],
 "auth": { "scopes": ["export:write"] },
@@ -148,6 +148,12 @@ Astral mira el directorio cada 5 s. No hay que avisarle.
 ```
 
 `ai_hints.persona` y `user_goals` se escriben en inglés (son para el modelo); los textos que ve el usuario los pone Astral.
+
+### 4.3 Qué endpoint implementa cada acción (C12)
+
+`endpoints[]` admite un campo opcional **`action`** con el nombre de la acción que implementa (`"action": "export.run"`). Astral resuelve cada `actions[]` así: (1) el endpoint cuyo `action` coincide; si no hay, (2) la ruta de la tabla del perfil de tu tipo (§7.0 para `music`) con el mismo método y la misma ruta. Una acción que no casa por ninguna de las dos no se ofrece ni a la UI ni al agente (aparece como hueco de conformidad). Por eso `action` es **obligatorio** en toda acción de un plugin `generic` y en toda acción fuera de la tabla de tu perfil; en las del perfil es opcional. Solo `GET` y `POST` son acciones.
+
+Reglas del manifiesto que Astral comprueba al leerlo (C13) — si falla una, el plugin no aparece: `service_id` y `plugin.type` idénticos a los del fichero de registro; `auth.type` = `astral_plugin_token`; `auth.pair_endpoint` ausente o `/uadp/v1/pair`; cada `endpoints[].path` y `realtime[].endpoint` bajo `/uadp/v1/` y con forma de ruta UADP (absoluta, sin `..`, `@`, `?`, `#` ni `\`); scopes en `[a-z0-9:._-]`. Un `plugin.protocol` de otra mayor no conecta y Astral lo dice. El manifiesto se pide siempre en `/.well-known/uadp.json`; el campo `manifest` del registro es informativo.
 
 ---
 
@@ -518,3 +524,15 @@ Huecos encontrados al construir el mock y la conformidad (`tools/mock-plugins/`)
 | C9 | §7 | Validación de `playback/control`: `action` ausente / valores fuera de rango → `422 invalid_params`; acciones que necesitan ítem con `item: null` → `409 invalid_state`; `pause` idempotente. |
 | C10 | §7.0 | Rutas del perfil `music` cerradas, incluidas `playlist.create` (`POST /playlists`), `playlist.add` (`POST /playlists/:id/items`), la semántica de la cola (solo lo que viene después) y `queue.play` solo para ítems ya en cola. |
 | C11 | §10.1 | Opciones de la suite (`--code`/`--pair-code`, `--token`, `--no-optional`, `--skip-keepalive`), que empareja dos veces y maneja el reproductor. |
+
+Aclaraciones del lado de Astral (rev. 2 — fase B, `crates/astral-plugins`). Tampoco rompen `astral-plugin/1`; dicen qué hace el cliente donde el texto dejaba margen:
+
+| # | Dónde | Aclaración |
+| --- | --- | --- |
+| C12 | §4.3 | `endpoints[].action` (opcional) une un endpoint con su acción y gana sobre la tabla del perfil; obligatorio en `generic` y fuera de la tabla. Sin él y fuera de la tabla, la acción no se ofrece. |
+| C13 | §4.3 | Validación del manifiesto al leerlo (identidad = registro, `auth`, rutas bajo `/uadp/v1/` con forma UADP, scopes). |
+| C14 | §3 | Astral ignora ficheros de registro que no sean ficheros regulares (enlaces simbólicos), de más de 16 KB o (Unix) de otro usuario, y con `exe` no absoluto. Solo lanza el `exe` que guardó **al emparejar**, nunca uno leído después. |
+| C15 | §5 | `POST /pair` lleva los scopes marcados por defecto (§1/`Astral_Plugins.md` §6.1 ∩ los que ofreces; en `generic`, todos), que el usuario puede cambiar. Astral usa *concedidos ∩ aprobados* y los aplica también en su lado aunque el token tenga más. Un `expires_in` mayor de 600 s se recorta. |
+| C16 | §6 | Astral pide `/state` al conectar (si da `404`, la ruta de `playback.state`), abre el stream solo con el scope de lectura, sin `realtime` SSE sondea `/state` cada 2 s, reconecta con 1 s → 30 s y marca *Unreachable* a los 30 s caído. Sin un byte en 45 s (tres keepalives) reconecta. Hoy solo consume `ready`, el evento de estado del tipo y `bye`; el resto se ignora. |
+| C17 | §7 | Parámetros de ruta (`:id`) solo con ids `[A-Za-z0-9._:~-]`; `limit` ≤ `min(max_page_size, 200)`; cuerpos de respuesta > 4 MB y eventos SSE > 1 MB se descartan; 20 peticiones/s por plugin también en el cliente, contando acciones, portadas, apertura del stream y `/state`; una ráfaga espera hasta 1 s antes de fallar, y un `429` con `retry_after_ms` ≤ 1000 se reintenta una vez. Los `message` de error se muestran sin caracteres de control y hasta 300 caracteres. |
+| C18 | §6.3 | La UI de Astral no tiene token: cada `thumbnail_url` (estado, evento `queue`, respuestas) que apunte a **tu** servidor (`http://127.0.0.1:<port>/uadp/v1/…`, sin query) lo pide Astral con el token y lo entrega como `data:` (≤ 512 KB; `image/png|jpeg|gif|webp|avif|svg+xml`); un `data:image/…` se respeta; cualquier otra URL se borra (`null`). Las portadas consumen hasta 12 de tus 20 peticiones/s y se cachean. |

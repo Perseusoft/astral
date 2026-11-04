@@ -28,6 +28,8 @@ agent-runtime = { path = "../../../crates/agent-runtime" }
 # Developer mode (`src/devmcp/`): the MCP engine, permission matrix, capture
 # validation and page scripts. The platform half lives in this crate.
 astral-mcp = { path = "../../../crates/astral-mcp" }
+# Local app plugins (`commands/plugins.rs`): discovery, pairing, broker.
+astral-plugins = { path = "../../../crates/astral-plugins" }
 dirs = "5.0"
 tracing = "0.1"
 # Without a subscriber every `tracing::` call in this crate compiles to a

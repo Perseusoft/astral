@@ -172,6 +172,8 @@ fn main() {
             devmcp::init(app.handle());
             // Finish any project-profile deletes WebKit refused last session.
             commands::browser_profile::init(app.handle());
+            // Local app plugins: registry scan and paired plugins' streams.
+            commands::plugins::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -274,6 +276,19 @@ fn main() {
             commands::resources::resources_snapshot,
             commands::resources::resources_watch,
             commands::resources::resources_unwatch,
+            // Local app plugins (`commands/plugins.rs`, issue #30). Main
+            // window only; each command re-checks the caller's label. None
+            // of them returns a pairing token: the broker keeps it in the OS
+            // keychain and reads it only to build a request.
+            commands::plugins::plugins_list,
+            commands::plugins::plugin_pair_begin,
+            commands::plugins::plugin_pair_complete,
+            commands::plugins::plugin_revoke,
+            commands::plugins::plugin_state,
+            commands::plugins::plugin_action,
+            commands::plugins::plugin_launch,
+            commands::plugins::plugin_audit,
+            commands::plugins::plugin_set_option,
         ])
         .build(tauri::generate_context!())
         .expect("error building tauri")
@@ -281,6 +296,7 @@ fn main() {
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();
+                commands::plugins::shutdown();
             }
         });
 }

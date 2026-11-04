@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plugin-pair-complete"
+description = "Enables the plugin_pair_complete command without any pre-configured scope."
+commands.allow = ["plugin_pair_complete"]
+
+[[permission]]
+identifier = "deny-plugin-pair-complete"
+description = "Denies the plugin_pair_complete command without any pre-configured scope."
+commands.deny = ["plugin_pair_complete"]
