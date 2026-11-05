@@ -309,6 +309,50 @@ En la pestaña Red, el detalle de una petición dibuja sus fases (cola, DNS,
 conexión, TLS, espera, descarga) en una barra apilada, igual que la barra de
 su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
 
+## Plataformas (#34)
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Canal MCP (puente `astral-mcp` ↔ app) | socket Unix | *named pipe* | socket Unix |
+| Motor de página (`devmcp/engine/`) | WebKit (`mac.rs`) | WebView2 por CDP (`cdp.rs`) | no todavía (`stub.rs`) |
+| Vídeo de las pruebas | MP4 (AVFoundation) | PNG animado | PNG animado |
+
+**Canal en Windows.** El pipe se llama `\\.\pipe\astral-dev-mcp-<hash>`,
+derivado de la carpeta `dev` (la misma que guarda el token), así que el
+puente lo encuentra igual que el socket: `--dir`, `ASTRAL_DEV_DIR` o la
+carpeta de datos por defecto. Las comprobaciones son las del socket Unix:
+
+1. La carpeta debe ser nuestra y no un enlace ni un *junction*; recibe una
+   DACL protegida que solo da acceso a nuestro SID (el archivo del token la
+   hereda). El pipe se crea con una DACL protegida igual,
+   `PIPE_REJECT_REMOTE_CLIENTS` y `FILE_FLAG_FIRST_PIPE_INSTANCE`: si otro
+   proceso ya tiene el nombre, Astral se niega en vez de unirse.
+2. El proceso cliente (`GetNamedPipeClientProcessId`) debe correr con nuestro
+   SID de usuario. El puente comprueba lo mismo del servidor **antes** de
+   enviar el token, porque los nombres de pipe son globales a la máquina.
+3. El token, como en el socket.
+
+**Motor CDP.** WebView2 expone el protocolo de DevTools en la propia vista
+(`CallDevToolsProtocolMethod`), sin abrir puertos. La lógica del protocolo
+vive en `astral_mcp::cdp` (independiente de la plataforma, con tests) para
+reutilizarla con un Chrome externo (fase 4):
+
+- Mundo aislado `astral-devmcp`: `agent.js` se instala con
+  `Page.addScriptToEvaluateOnNewDocument { worldName }` y las llamadas van a
+  `Page.createIsolatedWorld` (el mismo mundo, por nombre) +
+  `Runtime.callFunctionOn` con los argumentos por valor.
+- Captura en el mundo de la página: `Runtime.evaluate`; los dos argumentos
+  van como literales JSON de `serde_json`.
+- Entrada de confianza (`isTrusted`): `Input.dispatchMouseEvent`,
+  `Input.dispatchKeyEvent` e `Input.insertText`, sin necesidad de foco ni de
+  ventana visible; así funciona escribir credenciales.
+- Capturas con `Page.captureScreenshot`, recarga forzada con
+  `Page.reload { ignoreCache }`.
+- **Limpiar datos del sitio** es por *origen* (`Storage.clearDataForOrigin`)
+  más las cookies que el navegador enviaría al host, no por dominio
+  registrable como en WebKit. Cada perfil de pestaña es su propia carpeta de
+  datos de WebView2, así que nunca toca otro perfil.
+
 ## Prueba de extremo a extremo
 
 `apps/desktop/src-tauri/examples/saved_tests_e2e.rs` guarda una prueba con una
