@@ -300,8 +300,9 @@ pub struct PerfRecord {
     pub resources: ResourceSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Memory>,
-    /// The collector's per-document id (never sent to the UI or agents).
-    #[serde(skip)]
+    /// The document's id (random, minted by the collector): stable across
+    /// updates, unlike `navId`, which can change once (see `feed.rs`).
+    #[serde(rename = "id", default)]
     pub doc: String,
 }
 
@@ -934,7 +935,7 @@ mod tests {
         assert_eq!(r.resources.by_type[0].initiator_type, "script", "heaviest first");
         let v = serde_json::to_value(&r).unwrap();
         assert_eq!(v["vitals"]["cls"], json!({"status": "unsupported"}));
-        assert!(v.get("doc").is_none());
+        assert_eq!(v["id"], "abc1");
         for k in ["seq", "navId", "url", "ts", "updatedTs", "phase", "support", "navigation", "vitals", "interactions", "resources"] {
             assert!(v.get(k).is_some(), "{k} missing: {v}");
         }
