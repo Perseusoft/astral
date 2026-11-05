@@ -49,9 +49,14 @@
 //! listen<{ sessionId, tool, tabId?, ok, ts }>('devmcp:activity', …);
 //! listen<{ tabId, shared }>('devmcp:tab-shared', …);       // the agent opened (and so shared) a tab
 //! listen<DevMcpStatus>('devmcp:status', …);                 // after any settings/connection change
-//! listen<{ requestId, tabId, url }>('devmcp:open-tab-request', …);
+//! listen<{ requestId, tabId, url, owner?: { kind: 'chat', chatId: string } }>('devmcp:open-tab-request', …);
 //!   // Create a browser panel whose id is exactly `tabId` and mount it (browser_tab_open(tabId, url, …)).
 //!   // Rust resolves the request when that webview is created; it times out after 15 s.
+//!   // With `owner` (Astral's chat opened it, id `panel-chat-…`), the tab is NOT shared with AI:
+//!   // do not mark it shared; only that chat reaches it (`agent_runtime/browser_agent.rs`).
+//! // Astral's chat driving a tab shows up as a client named "Astral chat" (sessionId >= 2^40) in
+//! // devmcp:client / status.clients while its turn runs, with devmcp:activity on its tab —
+//! // also with Developer mode off. devmcp_disconnect (the banner's Stop) stops it too.
 //! ```
 //!
 //! ## Test runs (`testrun.rs` / `testexec.rs` in `astral-mcp`, #31), main window only
@@ -266,6 +271,7 @@ use std::time::Duration;
 
 use astral_mcp::audit::AuditLog;
 use astral_mcp::hub::DevHub;
+use astral_mcp::inprocess::{Caller, InProcess, InProcessHost};
 use astral_mcp::errors::{ErrorGroup, ErrorList};
 use astral_mcp::policy::{tab_reachable, Settings, TabFacts, TabKind};
 use astral_mcp::scripts::{self, CaptureConfig};
@@ -322,6 +328,13 @@ pub struct DevMcp {
     paths: Option<DevPaths>,
     audit: Option<AuditLog>,
     settings_path: Option<PathBuf>,
+    /// The tools for Astral's own chat (`astral_mcp::inprocess`, #17). Set
+    /// once in [`init`]; exists whether or not Developer mode (and its
+    /// socket) is on.
+    in_process: OnceLock<InProcess<DevMcp>>,
+    /// Chats running a browser turn right now, shown as MCP clients so the
+    /// panel banner can name them ("Astral chat").
+    chat_clients: Mutex<Vec<ClientInfo>>,
 }
 
 static STATE: OnceLock<Arc<DevMcp>> = OnceLock::new();
@@ -437,7 +450,11 @@ impl DevMcp {
             bridge_path: bridge.map(|p| p.display().to_string()),
             bridge_warning: resolved.warning,
             connect_command,
-            clients: lock(&self.clients_cache).clone(),
+            clients: {
+                let mut v = lock(&self.clients_cache).clone();
+                v.extend(lock(&self.chat_clients).iter().cloned());
+                v
+            },
             shared_tabs: {
                 let mut v: Vec<String> = lock(&self.shared_tabs).iter().cloned().collect();
                 v.sort();
@@ -449,6 +466,38 @@ impl DevMcp {
 
     fn emit_status(&self) {
         self.emit(EVENT_STATUS, self.status());
+    }
+
+    /// Ask the UI for a browser panel and wait for its webview. An MCP
+    /// agent's tab (`owner: None`) is shared with AI; a chat's tab is not —
+    /// only that chat's grant reaches it — and the request says whose it is.
+    async fn open_tab_as(&self, url: Url, owner: Option<&Caller>) -> Result<String, String> {
+        let token = astral_mcp::transport::new_token().map_err(|e| e.to_string())?;
+        let tab_id = if owner.is_some() { format!("panel-chat-{}", &token[..10]) } else { format!("panel-mcp-{}", &token[..10]) };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        lock(&self.pending_opens).insert(tab_id.clone(), tx);
+        let share = owner.is_none();
+        if share {
+            lock(&self.shared_tabs).insert(tab_id.clone());
+        }
+        let mut request = serde_json::json!({ "requestId": tab_id, "tabId": tab_id, "url": url.as_str() });
+        if let Some(Caller::Chat { chat_id }) = owner {
+            request["owner"] = serde_json::json!({ "kind": "chat", "chatId": chat_id });
+        }
+        self.emit(EVENT_OPEN_TAB_REQUEST, request);
+        if tokio::time::timeout(OPEN_TAB_TIMEOUT, rx).await.is_ok_and(|r| r.is_ok()) {
+            if share {
+                self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true }));
+                self.emit_status();
+            }
+            Ok(tab_id)
+        } else {
+            lock(&self.pending_opens).remove(&tab_id);
+            if share {
+                lock(&self.shared_tabs).remove(&tab_id);
+            }
+            Err("Astral did not open the tab within 15 s (the window may be busy, or this build's UI does not handle agent tab requests yet)".into())
+        }
     }
 
     /// Start or stop the socket to match `enabled`, and tell connected clients
@@ -833,20 +882,7 @@ impl Host for DevMcp {
     }
 
     async fn open_tab(&self, url: Url) -> Result<String, String> {
-        let tab_id = format!("panel-mcp-{}", &astral_mcp::transport::new_token().map_err(|e| e.to_string())?[..10]);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        lock(&self.pending_opens).insert(tab_id.clone(), tx);
-        lock(&self.shared_tabs).insert(tab_id.clone());
-        self.emit(EVENT_OPEN_TAB_REQUEST, serde_json::json!({ "requestId": tab_id, "tabId": tab_id, "url": url.as_str() }));
-        if tokio::time::timeout(OPEN_TAB_TIMEOUT, rx).await.is_ok_and(|r| r.is_ok()) {
-            self.emit(EVENT_TAB_SHARED, serde_json::json!({ "tabId": tab_id, "shared": true }));
-            self.emit_status();
-            Ok(tab_id)
-        } else {
-            lock(&self.pending_opens).remove(&tab_id);
-            lock(&self.shared_tabs).remove(&tab_id);
-            Err("Astral did not open the tab within 15 s (the window may be busy, or this build's UI does not handle agent tab requests yet)".into())
-        }
+        self.open_tab_as(url, None).await
     }
 
     async fn screenshot(&self, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
@@ -979,6 +1015,12 @@ impl Host for DevMcp {
     }
 }
 
+impl InProcessHost for DevMcp {
+    async fn open_tab_for(&self, caller: &Caller, url: Url) -> Result<String, String> {
+        self.open_tab_as(url, Some(caller)).await
+    }
+}
+
 /// GET a local dev-server URL for source maps: no redirects (one to another
 /// host would bypass the locality check), 2 s timeout, capped body.
 async fn fetch_local(url: Url, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -1044,7 +1086,12 @@ pub fn init(app: &AppHandle) {
         paths,
         audit,
         settings_path,
+        in_process: OnceLock::new(),
+        chat_clients: Mutex::new(Vec::new()),
     });
+    // The chat's tools hold the host (`st`) for the life of the app, like
+    // `STATE` does: no socket, no Developer mode needed.
+    let _ = st.in_process.set(InProcess::new(Arc::clone(&st), st.audit.clone()));
     if STATE.set(Arc::clone(&st)).is_err() {
         return;
     }
@@ -1113,6 +1160,9 @@ pub fn page_load_started(tab_id: &str) {
 /// A tab is gone: drop its buffers, its share flag and its install record.
 pub fn tab_closed(tab_id: &str) {
     let Ok(st) = state() else { return };
+    if let Some(ip) = st.in_process.get() {
+        ip.tab_closed(tab_id);
+    }
     lock(&st.watched).remove(tab_id);
     st.hub.forget(tab_id);
     lock(&st.installed).remove(tab_id);
@@ -1123,9 +1173,50 @@ pub fn tab_closed(tab_id: &str) {
     }
 }
 
+// ── Astral's chat (#17) ───────────────────────────────────────────────────────
+
+/// The chat's in-process tools (`agent_runtime/browser_agent.rs`).
+///
+/// # Errors
+///
+/// Before [`init`] ran.
+pub fn in_process() -> Result<&'static InProcess<DevMcp>, String> {
+    state()?.in_process.get().ok_or_else(|| "the browser tools are not initialised yet".to_owned())
+}
+
+/// The display name a chat gets in `devmcp:client` and the panel banner.
+pub const CHAT_CLIENT_NAME: &str = "Astral chat";
+
+/// A chat started driving a tab: it shows as a connected client (so the
+/// banner says "Astral chat is controlling this panel") until
+/// [`chat_turn_ended`].
+pub fn chat_turn_started(session: u64) {
+    let Ok(st) = state() else { return };
+    let ts = server::now_ms();
+    {
+        let mut v = lock(&st.chat_clients);
+        v.retain(|c| c.session_id != session);
+        v.push(ClientInfo { session_id: session, name: Some(CHAT_CLIENT_NAME.into()), version: None, connected_at: ts });
+    }
+    st.emit(EVENT_CLIENT, ClientEvent { session_id: session, state: "connected", client_name: Some(CHAT_CLIENT_NAME.into()), client_version: None, ts });
+}
+
+pub fn chat_turn_ended(session: u64) {
+    let Ok(st) = state() else { return };
+    let was = {
+        let mut v = lock(&st.chat_clients);
+        let n = v.len();
+        v.retain(|c| c.session_id != session);
+        n != v.len()
+    };
+    if was {
+        st.emit(EVENT_CLIENT, ClientEvent { session_id: session, state: "disconnected", client_name: None, client_version: None, ts: server::now_ms() });
+    }
+}
+
 // ── Commands (main window only) ──────────────────────────────────────────────
 
-fn main_only(webview: &tauri::Webview) -> Result<(), String> {
+pub(crate) fn main_only(webview: &tauri::Webview) -> Result<(), String> {
     if webview.label() == MAIN_WINDOW {
         Ok(())
     } else {
