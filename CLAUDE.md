@@ -44,6 +44,8 @@ All project specs live in `docs/`:
 | `docs/UADP_Schema_Registry.md` | 10 service categories, 52 canonical schema types (`uadp:post`, `uadp:transaction`, etc.), common actions per service |
 | `docs/UADP_Flexibility.md` | Extension namespace (`ext.*`), `ai_hints` for agents, graceful degradation |
 | `docs/Astral_RenderLayer.md` | ComponentConfig as serializable JSON, Solid.js engine, UserProfile sync |
+| `docs/Astral_Developer.md` | Developer mode entry point: connect an MCP agent, tool groups, DevTools drawer, test runs, saved tests, performance, chat Browse mode, plugins |
+| `docs/Astral_Tests.md` | Saved tests, `.astral/config.json` and keychain credentials, page performance |
 | `docs/TASKS.md` | Milestone task board (M1–M11), prefix tags `[RUST]` `[TS]` `[PROTO]` `[INFRA]` `[DOC]` |
 | `docs/SETUP_UBUNTU.md` | Ubuntu dev environment setup |
 

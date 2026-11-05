@@ -1,8 +1,25 @@
-# Astral -- Agentic Browser
+# Astral -- the agentic browser for the agentic era
 
-Astral is an AI-agent-driven browser that uses UADP (Universal Agentic Data Protocol) to let AI agents access user data via structured JSON instead of rendering HTML. Built with Tauri 2, Rust, and Solid.js, it runs on Windows, macOS, Linux, Android, and iOS from a single codebase.
+Astral is a browser built for AI agents as much as for people. Agents read and act on structured data through UADP (Universal Agentic Data Protocol) instead of scraping HTML, and they can drive real browser tabs alongside you -- with your permission, and with every step visible. Built with Tauri 2, Rust, and Solid.js, it runs on Windows, macOS, Linux, Android, and iOS from a single codebase.
 
 **Rust | Tauri 2 | Solid.js | TypeScript | Tailwind CSS 4 | SQLite**
+
+## Features
+
+- **UADP data, not HTML** -- services expose structured JSON that agents query directly; Astral renders it as native UI components.
+- **Chat that browses (preview)** -- turn on Browse mode and the chat drives a browser tab on your device, step by step, with a Stop button. Uses your own OpenRouter key.
+- **Your keys stay yours** -- bring your own LLM keys; they live in the OS keychain and never reach the frontend or the gateway.
+
+### For developers: test your pages with agents
+
+- **MCP server** -- connect Claude Code or any MCP client with one command; the agent drives the real tabs you share with it. You choose which tool groups it may use, and every action shows up in an activity feed and audit log.
+- **Test runs with evidence** -- agents run step-by-step test flows and leave a readable report with a screenshot per step, network and console errors, and page performance (plus a video on macOS).
+- **Saved, reproducible tests** -- a tested flow is saved in your repo (`.astral/tests`) linked to its ticket; open it in Astral and watch it replay with ▶ Play.
+- **Credentials in the OS keychain** -- tests refer to credentials by name; Astral types the secret itself, the agent never sees it, and reports mask it.
+- **DevTools shared with agents** -- Problems, Network, Console and Performance in a drawer under each tab, readable by agents through the same MCP tools.
+- **Plugins (preview)** -- pair local apps with Astral and use them from inside the browser; an SDK and conformance suite are included for plugin authors.
+
+Developer mode currently runs on macOS. See [docs/Astral_Developer.md](docs/Astral_Developer.md).
 
 ## Quick Start
 
@@ -36,6 +53,8 @@ See `docs/` for full documentation.
 | [UADP Schema Registry](docs/UADP_Schema_Registry.md) | 52 canonical schema types, service categories, common actions |
 | [UADP Flexibility](docs/UADP_Flexibility.md) | Extension namespace, AI hints, graceful degradation |
 | [Render Layer](docs/Astral_RenderLayer.md) | ComponentConfig, Solid.js engine, UserProfile sync |
+| [Developer Mode & Testing](docs/Astral_Developer.md) | Connect an agent over MCP, DevTools, test runs, saved tests, performance, chat Browse mode |
+| [Saved Tests](docs/Astral_Tests.md) | Reproducible tests, `.astral/config.json`, credentials, page performance |
 | [Local Plugins](docs/Astral_Plugins.md) | Local app plugins: discovery, pairing, plugin types, broker and UI |
 | [Plugins SDK](docs/Astral_Plugins_SDK.md) | Plugin author guide: the `astral-plugin/1` HTTP + SSE contract, profiles, conformance suite |
 | [Tasks](docs/TASKS.md) | Milestone task board (M1-M11) |

@@ -1,5 +1,9 @@
 # Pruebas reproducibles en Astral (#32)
 
+> Visión general del modo Desarrollador (conectar un agente, permisos,
+> DevTools, test runs, modo Browse del chat, plugins):
+> [Astral_Developer.md](Astral_Developer.md).
+
 Una **prueba guardada** es un script de `run_script` (con `astral.test` /
 `astral.step` / `astral.expect`) más unos metadatos: nombre, ticket, entorno,
 credenciales que usa, modo de grabación, autor y fechas. Cualquier agente la

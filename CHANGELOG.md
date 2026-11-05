@@ -26,10 +26,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Code mode for AI agents: with the new "Scripts" permission on (off by default), an agent can run a short JavaScript program inside Astral's sandbox that clicks, reads and filters across several tools and returns only the result, using a fraction of the tokens. Every step is still checked against your Developer settings and recorded in the audit log.
 - An optional compact tool list for code mode, which shows agents only the script tool and a few essentials so their context stays small.
 - Agents can filter network requests by status, duration, URL and method, and network and console listings are now one compact line per entry, using far fewer tokens; full headers and timing are available on request.
+- DevTools drawer for browser panels, opened with the `</>` button or Option+Cmd+I: Problems, Network and Console tabs whose history survives reloads, with "Ask AI about this tab" and "Copy summary for AI".
+- The Network tab shows each request's timing breakdown: queue, DNS, connection, TLS, waiting and download.
+- A Performance tab shows a page's load and render timings (TTFB, FCP, LCP, INP), a load timeline, page weight by resource type and how this load compares with recent ones; metrics WebKit does not provide are marked as not supported, never shown as zero.
+- Connected AI agents read the same load and render timings through the MCP `page_performance` tool.
+- Test runs: an agent can run a test flow step by step over MCP and get a readable report with a screenshot per step, network and console errors and page performance; on macOS a run can also be recorded as a video.
+- Test runs can be turned off, and how many reports are kept can be set, in Settings > Developer.
+- Saved tests: an agent can save a flow it tested as a reproducible test linked to a ticket, in your project's `.astral/tests` folder or as a temporary test.
+- A Tests panel where you watch a saved test run with ▶ Play, in slow motion, with pause, step-by-step and stop; an agent can open a test there, but only you start it.
+- Test credentials are named in a project's `.astral/config.json` and kept in the OS keychain (or an environment variable): Astral types the value itself, the agent never sees it and reports mask it.
+- A Projects card in Settings > Developer lists your projects, their environments and whether each credential is set, with a write-only field to store a secret in the keychain.
+- DevLab gains realistic sign-in, registration and password-reset flows with a fake mailbox and switchable faults, plus an example Astral project with a saved login test.
+- Plugins (preview): Settings > Plugins pairs an app running on your computer with a one-time code and keeps its token in the OS keychain; a paired music player gets its own panel and a now-playing pill in the top bar.
+- A plugin author guide, a conformance suite and a mock music player plugin for building plugins.
+- Browse mode in the chat (preview): turn on "Browse" in the composer and the chat drives one browser tab on your computer, with every step shown live and a Stop button. It needs your own OpenRouter key and is limited to 25 actions or 5 minutes per message.
+
+### Changed
+
+- The browser `</>` button now opens Astral's DevTools drawer; the system Web Inspector is still available from inside the drawer.
+- The browser's Developer menu uses a gear icon so it is not confused with DevTools.
+- Test names, steps, reports and everything Astral tells an agent about a test run are always in English, whatever the page's language.
 
 ### Fixed
 
 - Deleting a project profile now empties its cookie jar too.
+- A panel's Web Inspector opens in its own window and stays open when the page reloads, moves or hides.
+- Right-click no longer shows the browser's built-in menu on Astral's own interface; text fields keep copy and paste, and web pages keep their full menu.
 - Error Inbox response previews no longer hide error codes such as `"code": "payment_gateway_error"`; only credentials (passwords, tokens, API keys, session ids, OAuth codes in URLs and similar) are redacted, and well-known API key formats are caught wherever they appear.
 
 ## [0.1.10] - 2026-10-21
