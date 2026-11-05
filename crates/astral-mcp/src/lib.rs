@@ -5,6 +5,7 @@
 //! |---|---|
 //! | [`policy`] | settings, the tool catalog, the permission matrix |
 //! | [`server`] | the MCP server (rmcp) that runs inside Astral, behind [`server::Host`] |
+//! | [`inprocess`] | the same tools for Astral's own chat, without the socket: grants, origin scope, OpenAI tool schemas |
 //! | [`transport`] | the Unix socket + token + peer-uid channel to the bridge |
 //! | [`bridge`] | the stdio side, used by the `astral-mcp` binary |
 //! | [`sandbox`] | `run_script`'s QuickJS sandbox: limits, `astral.*`, console capture |
@@ -43,6 +44,7 @@ pub mod capture;
 pub mod errors;
 pub mod feed;
 pub mod hub;
+pub mod inprocess;
 pub mod input;
 pub mod listing;
 pub mod nav;

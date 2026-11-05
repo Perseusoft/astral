@@ -605,7 +605,7 @@ impl<H: Host> Handler<H> {
     }
 
     /// After `open_tab`: until WebKit is done loading (None when the host cannot tell).
-    async fn wait_loaded(&self, tab: &str, timeout: Duration) -> Option<bool> {
+    pub(crate) async fn wait_loaded(&self, tab: &str, timeout: Duration) -> Option<bool> {
         let t0 = Instant::now();
         loop {
             let ps = self.shared.host.page_state(tab).await.ok()?;

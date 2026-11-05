@@ -1147,3 +1147,34 @@ impl<H: Host> Handler<H> {
         })
     }
 }
+
+// ── In-process callers (`inprocess.rs`) ─────────────────────────────────────
+
+impl<H: Host> Shared<H> {
+    /// Shared state with no socket behind it, for callers inside the app (the
+    /// chat, `inprocess.rs`). No transport is ever started on it: `paths`
+    /// and `token` are placeholders nothing reads.
+    pub(crate) fn detached(host: Arc<H>, audit: Option<AuditLog>) -> Self {
+        Self {
+            host,
+            controls: Mutex::new(HashMap::new()),
+            sessions: Sessions::default(),
+            token: RwLock::new(String::new()),
+            paths: DevPaths::in_dir(std::env::temp_dir().join("astral-inprocess-unused")),
+            audit,
+            last_before: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Give an in-process session a client name, for the audit log.
+    pub(crate) fn name_session(&self, session: u64, name: String) {
+        self.sessions.lock().insert(
+            session,
+            SessionEntry { peer: None, ct: CancellationToken::new(), name: Some(name), version: None, connected_at: now_ms(), subscriptions: HashSet::new(), roots_supported: false, roots: None },
+        );
+    }
+
+    pub(crate) fn forget_session(&self, session: u64) {
+        self.sessions.lock().remove(&session);
+    }
+}
