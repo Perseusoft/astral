@@ -565,6 +565,17 @@ export interface DevMcpOpenTabRequest {
   requestId: string;
   tabId: string;
   url: string;
+  /**
+   * Set when Astral's own chat opened the tab (#17, id `panel-chat-…`). Such a
+   * tab is NOT shared with MCP agents: only that chat's grant reaches it.
+   */
+  owner?: DevMcpTabOwner;
+}
+
+/** Who asked for an agent-opened tab. Only the chat names itself today. */
+export interface DevMcpTabOwner {
+  kind: 'chat';
+  chatId: string;
 }
 
 export const DEVMCP_CLIENT_EVENT = 'devmcp:client';
@@ -1631,3 +1642,78 @@ export const astralSecretSet = (projectRoot: string, credential: string, field: 
 
 export const astralSecretClear = (projectRoot: string, credential: string, field: string): Promise<void> =>
   testsBackend.invoke('astral_secret_clear', { projectRoot, credential, field });
+
+// ── Chat browser mode (#17, `agent_runtime/browser_agent.rs`) ─────────────────
+//
+// The chat drives one browser tab with astral-mcp's tools, run on this device
+// with the user's own OpenRouter key (read from the keychain inside Rust; it
+// never reaches TypeScript). Main window only. Errors are strings
+// `"<code>: <message>"` — `BrowserTurnErrorCode` lists the codes.
+
+/** `agent_browser_turn`'s answer. */
+export interface BrowserTurnResult {
+  /** The model's final answer (markdown), in the user's language. */
+  message: string;
+  /** Tool calls run this turn. */
+  toolCalls: number;
+  /** The OpenRouter model id that answered. */
+  model: string;
+  /** The tab this chat controls (after `open_tab` or the given tabId). */
+  tabId?: string;
+  /** The sites this chat may use, e.g. `["https://example.com"]`. */
+  origins: string[];
+}
+
+export interface BrowserTurnArgs {
+  /** `[A-Za-z0-9_-]{1,128}`; one turn at a time per chat. */
+  chatId: string;
+  /**
+   * A browser tab the user opened. It becomes the chat's only tab and its site
+   * the chat's only site. Without it the model opens one with `open_tab`.
+   */
+  tabId?: string;
+  /** The user's message, 1..=16000 bytes. */
+  text: string;
+  /** OpenRouter model id; default: the chat's picked model, else Rust's default. */
+  model?: string;
+}
+
+export type BrowserStepStatus = 'running' | 'ok' | 'error';
+export type BrowserStepErrorCode = 'denied' | 'origin_not_allowed' | 'expired' | 'tool_error' | 'not_run';
+
+/** `chat-browser:step`: each tool call sends `running`, then `ok` or `error` with the same `index`. */
+export interface BrowserStepEvent {
+  chatId: string;
+  /** One per `agent_browser_turn` call. */
+  turnId: string;
+  /** 1-based tool call number within the turn. */
+  index: number;
+  /** snapshot, click, type, navigate, open_tab, … */
+  tool: string;
+  /** Short human summary: `url=https://…, ref=e12, text="…"`. */
+  args: string;
+  status: BrowserStepStatus;
+  /** ok/error: one short line (≤ 200 chars). */
+  result?: string;
+  errorCode?: BrowserStepErrorCode;
+  tabId?: string;
+  /** Epoch ms. */
+  ts: number;
+}
+
+export const CHAT_BROWSER_STEP_EVENT = 'chat-browser:step';
+
+/** One browser turn. Resolves with the model's final answer. */
+export const agentBrowserTurn = (args: BrowserTurnArgs): Promise<BrowserTurnResult> =>
+  invoke<BrowserTurnResult>('agent_browser_turn', {
+    chatId: args.chatId,
+    text: args.text,
+    ...(args.tabId ? { tabId: args.tabId } : {}),
+    ...(args.model ? { model: args.model } : {}),
+  });
+
+/** Stop a chat's running browser turn. `true` if one was running. */
+export const agentBrowserStop = (chatId: string): Promise<boolean> => invoke<boolean>('agent_browser_stop', { chatId });
+
+/** Forget a chat's browser history, tab and sites. Rejects with `busy` while a turn runs. */
+export const agentBrowserReset = (chatId: string): Promise<void> => invoke('agent_browser_reset', { chatId });

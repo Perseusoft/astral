@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import type { BrowserStep, BrowserTurnErrorCode } from '../lib/browser-agent';
 
 export interface TokenUsage {
   prompt_tokens: number;
@@ -82,6 +83,24 @@ export interface ThoughtPhase {
  */
 export type MessageVariant = 'notice';
 
+/**
+ * A browser-mode turn (#17) rendered in an assistant message: the live tool
+ * steps, how it ended, and what Rust reported. Absent on every other message.
+ */
+export interface BrowserTurnView {
+  chatId: string;
+  /** Set from the first `chat-browser:step` of the turn. */
+  turnId?: string;
+  status: 'running' | 'done' | 'error' | 'stopped';
+  steps: BrowserStep[];
+  /** `error`/`stopped`: the code from Rust's `"<code>: <message>"`. */
+  errorCode?: BrowserTurnErrorCode;
+  /** Rust's message after the code (English), shown as details. */
+  errorDetail?: string;
+  toolCalls?: number;
+  model?: string;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -92,6 +111,8 @@ export interface Message {
   phases?: ThoughtPhase[];
   /** Absent for ordinary messages — see `MessageVariant`. */
   variant?: MessageVariant;
+  /** Present only on a browser-mode turn's answer — see `BrowserTurnView`. */
+  browser?: BrowserTurnView;
 }
 
 export interface ChatState {
@@ -180,12 +201,46 @@ function createChatStore() {
     });
   }
 
+  /**
+   * The assistant message a browser-mode turn renders into. Created with its
+   * `browser` view so ChatPanel does not seed the normal turn's thought trace.
+   */
+  function addBrowserTurn(chatId: string): string {
+    const id = generateId();
+    setState('messages', (prev) => [
+      ...prev,
+      { id, role: 'assistant', content: '', timestamp: Date.now(), browser: { chatId, status: 'running', steps: [] } },
+    ]);
+    return id;
+  }
+
+  /** Replace a browser turn's view; a message without one is left alone. */
+  function updateBrowserTurn(id: string, fn: (prev: BrowserTurnView) => BrowserTurnView): void {
+    setState('messages', (msg) => msg.id === id, (msg) => (msg.browser ? { ...msg, browser: fn(msg.browser) } : msg));
+  }
+
   function clearMessages(): void {
     setState('messages', []);
   }
 
   function restoreMessages(msgs: Message[]): void {
-    setState('messages', msgs);
+    // A browser turn saved mid-run did not survive the restart: Rust forgot it.
+    setState(
+      'messages',
+      msgs.map((m) =>
+        m.browser?.status === 'running'
+          ? {
+              ...m,
+              browser: {
+                ...m.browser,
+                status: 'stopped' as const,
+                errorCode: 'stopped' as const,
+                steps: m.browser.steps.map((st) => (st.status === 'running' ? { ...st, status: 'error' as const, errorCode: 'not_run' as const } : st)),
+              },
+            }
+          : m,
+      ),
+    );
   }
 
   return {
@@ -203,6 +258,8 @@ function createChatStore() {
     setVariant,
     upsertPhase,
     finalizePhases,
+    addBrowserTurn,
+    updateBrowserTurn,
     clearMessages,
     restoreMessages,
   };
