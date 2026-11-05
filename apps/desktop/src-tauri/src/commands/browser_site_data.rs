@@ -70,6 +70,23 @@ impl SiteDataKind {
             Self::All => &[],
         }
     }
+
+    /// The `Storage.clearDataForOrigin` storage types this kind covers over
+    /// CDP (Windows). Cookies and sessionStorage are not origin storage types
+    /// there: cookies are deleted by host (`Network.deleteCookies`) and
+    /// sessionStorage is cleared in the page; both are handled by the caller.
+    #[must_use]
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn cdp_storage_types(self) -> &'static [&'static str] {
+        match self {
+            Self::Cookies | Self::SessionStorage => &[],
+            Self::LocalStorage => &["local_storage"],
+            Self::IndexedDb => &["indexeddb"],
+            Self::Cache => &["cache_storage", "shader_cache"],
+            Self::ServiceWorkers => &["service_workers"],
+            Self::All => &["all"],
+        }
+    }
 }
 
 /// The kinds asked for, de-duplicated; `None` or empty means `All`, and `All`
@@ -127,7 +144,7 @@ pub struct ClearSiteDataResult {
 }
 
 #[cfg(target_os = "macos")]
-mod imp {
+pub(crate) mod imp {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -240,42 +257,27 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-const UNSUPPORTED: &str = "not supported on this platform yet (macOS only)";
-
 /// Remove `kinds` of website data for `host`'s registrable domain from the
 /// tab's own data store. Returns the records removed.
 ///
 /// # Errors
 ///
-/// WebKit not answering, or off macOS.
+/// The engine not answering, or a platform without one (see
+/// `devmcp::engine`: WebKit records on macOS, the origin plus the host's
+/// cookies over CDP on Windows).
 pub async fn clear_webview(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        imp::clear(webview, host, kinds).await
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (webview, host, kinds);
-        Err(format!("Clearing site data is {UNSUPPORTED}"))
-    }
+    crate::devmcp::engine::clear_site_data(webview, host, kinds).await
 }
 
-/// Reload bypassing the cache (`WKWebView.reloadFromOrigin`).
+/// Reload bypassing the cache (`WKWebView.reloadFromOrigin` on macOS,
+/// `Page.reload { ignoreCache }` on Windows).
 ///
 /// # Errors
 ///
-/// Nothing loaded to reload, the tab unreachable, or off macOS.
+/// Nothing loaded to reload, the tab unreachable, or a platform without an
+/// engine.
 pub async fn hard_reload_webview(webview: &tauri::Webview) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        imp::hard_reload(webview).await
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = webview;
-        Err(format!("Hard reload is {UNSUPPORTED}"))
-    }
+    crate::devmcp::engine::hard_reload(webview).await
 }
 
 fn main_only(webview: &tauri::Webview) -> Result<(), String> {
@@ -378,6 +380,17 @@ mod tests {
         for kind in &k[..6] {
             assert!(!kind.webkit_types().is_empty(), "{kind:?} maps to WebKit types");
             assert!(kind.webkit_types().iter().all(|t| t.starts_with("WKWebsiteDataType")));
+        }
+    }
+
+    #[test]
+    fn cdp_storage_types_cover_every_kind_but_cookies_and_session_storage() {
+        assert_eq!(SiteDataKind::All.cdp_storage_types(), ["all"]);
+        assert!(SiteDataKind::Cookies.cdp_storage_types().is_empty());
+        assert!(SiteDataKind::SessionStorage.cdp_storage_types().is_empty());
+        for k in [SiteDataKind::LocalStorage, SiteDataKind::IndexedDb, SiteDataKind::Cache, SiteDataKind::ServiceWorkers] {
+            assert!(!k.cdp_storage_types().is_empty(), "{k:?}");
+            assert!(k.cdp_storage_types().iter().all(|t| t.chars().all(|c| c.is_ascii_lowercase() || c == '_')));
         }
     }
 

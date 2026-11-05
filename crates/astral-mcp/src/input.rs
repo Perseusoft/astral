@@ -4,7 +4,7 @@
 //! The host delivers these as real `NSEvent`s straight to the tab's
 //! `WKWebView` (`-mouseDown:`/`-keyDown:`), which WebKit turns into DOM events
 //! with `isTrusted === true`. Measured on macOS 27 (see
-//! `tests/fixtures/webkit_harness.swift` and `devmcp/webkit.rs`):
+//! `tests/fixtures/webkit_harness.swift` and `devmcp/engine/mac.rs`):
 //!
 //! * delivered to the view itself, the events work while Astral is **not**
 //!   the frontmost app and its window is not key — nothing is activated, no

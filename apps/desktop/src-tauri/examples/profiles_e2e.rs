@@ -36,7 +36,7 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use astral_desktop::commands::{browser, browser_profile, browser_site_data};
 #[cfg(target_os = "macos")]
-use astral_desktop::devmcp::webkit;
+use astral_desktop::devmcp::engine as webkit;
 #[cfg(target_os = "macos")]
 use serde_json::json;
 #[cfg(target_os = "macos")]
