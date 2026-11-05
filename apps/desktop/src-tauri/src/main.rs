@@ -246,6 +246,10 @@ fn main() {
             agent_send_design_delta,
             agent_get_models,
             agent_set_model,
+            // Browser mode of the chat (#17): tools run on the device, BYOK model.
+            agent_runtime::browser_agent::agent_browser_turn,
+            agent_runtime::browser_agent::agent_browser_stop,
+            agent_runtime::browser_agent::agent_browser_reset,
             uadp_register_domain,
             uadp_list_services,
             uadp_services,

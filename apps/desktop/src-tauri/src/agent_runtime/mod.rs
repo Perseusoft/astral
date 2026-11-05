@@ -5,6 +5,7 @@
 //! response emission, and memory persistence.
 
 pub mod agent_error;
+pub mod browser_agent;
 pub mod commands;
 pub mod connectors;
 pub mod context;

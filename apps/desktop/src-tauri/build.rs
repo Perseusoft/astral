@@ -101,6 +101,11 @@ fn main() {
                 "agent_send_design_delta",
                 "agent_get_models",
                 "agent_set_model",
+                // `agent_runtime/browser_agent.rs` (#17): the chat drives one
+                // browser tab with the in-process MCP tools. Main window only.
+                "agent_browser_turn",
+                "agent_browser_stop",
+                "agent_browser_reset",
                 "uadp_register_domain",
                 "uadp_list_services",
                 "uadp_services",

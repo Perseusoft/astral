@@ -345,6 +345,24 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the agent_browser_reset command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-agent-browser-reset",
+          "markdownDescription": "Enables the agent_browser_reset command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the agent_browser_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-agent-browser-stop",
+          "markdownDescription": "Enables the agent_browser_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the agent_browser_turn command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-agent-browser-turn",
+          "markdownDescription": "Enables the agent_browser_turn command without any pre-configured scope."
+        },
+        {
           "description": "Enables the agent_get_models command without any pre-configured scope.",
           "type": "string",
           "const": "allow-agent-get-models",
@@ -967,6 +985,24 @@
           "type": "string",
           "const": "allow-whats-new-set-enabled",
           "markdownDescription": "Enables the whats_new_set_enabled command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the agent_browser_reset command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-agent-browser-reset",
+          "markdownDescription": "Denies the agent_browser_reset command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the agent_browser_stop command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-agent-browser-stop",
+          "markdownDescription": "Denies the agent_browser_stop command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the agent_browser_turn command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-agent-browser-turn",
+          "markdownDescription": "Denies the agent_browser_turn command without any pre-configured scope."
         },
         {
           "description": "Denies the agent_get_models command without any pre-configured scope.",

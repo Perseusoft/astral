@@ -1302,6 +1302,8 @@ pub fn devmcp_set_tab_shared(webview: tauri::Webview, tab_id: String, shared: bo
 #[tauri::command]
 pub async fn devmcp_disconnect(webview: tauri::Webview) -> Result<(), String> {
     main_only(&webview)?;
+    // The banner's Stop also stops Astral's own chat driving a tab.
+    crate::agent_runtime::browser_agent::stop_all();
     let st = Arc::clone(state()?);
     let guard = st.server.lock().await;
     if let Some(s) = guard.as_ref() {
