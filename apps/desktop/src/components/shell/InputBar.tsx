@@ -36,6 +36,18 @@ import { createTextDropTarget } from '../../lib/text-drag';
 import { runAgentAction } from '../../lib/agent-action';
 import { declaredHintsFrom } from '../../lib/declared-hints';
 import { serviceMapFrom } from '../../lib/service-map';
+import { OPEN_MODEL_PICKER_EVENT } from '../../lib/browser-agent';
+import {
+  browseEnabled,
+  newBrowserConversation,
+  privacyNoticePending,
+  runBrowserTurn,
+  toggleBrowseMode,
+} from '../../store/browser-agent';
+import BrowsePrivacyNotice from '../chat/BrowsePrivacyNotice';
+
+/** Browser mode's accent (#17) — the same cyan the Web mode uses for "the open web". */
+const BROWSE = '#00C9DB';
 
 const InputBar: Component = () => {
   const [value, setValue] = createSignal('');
@@ -68,6 +80,7 @@ const InputBar: Component = () => {
       commit: setModelChoice,
       clearSession: () => {
         chatStore.clearMessages();
+        newBrowserConversation();
         dataStore.clear();
       },
       onRefused: ({ id: refused, reason }) => {
@@ -280,6 +293,15 @@ const InputBar: Component = () => {
     };
     window.addEventListener('astral:prefill-input', handlePrefill as EventListener);
     onCleanup(() => window.removeEventListener('astral:prefill-input', handlePrefill as EventListener));
+
+    // Browser mode's "pick another model" (a model without tool calling).
+    const openModelPicker = () => {
+      setModelPickerOpen(true);
+      setModePickerOpen(false);
+      setExamplesOpen(false);
+    };
+    window.addEventListener(OPEN_MODEL_PICKER_EVENT, openModelPicker);
+    onCleanup(() => window.removeEventListener(OPEN_MODEL_PICKER_EVENT, openModelPicker));
 
     // Close popovers when clicking anywhere outside their roots.
     const onDocClick = (e: MouseEvent) => {
@@ -584,6 +606,21 @@ const InputBar: Component = () => {
       if (talkMode()) {
         setQueuedUtterance(content);
         setValue('');
+      }
+      return;
+    }
+
+    // Browser mode (#17): the chat drives a browser tab with on-device tools.
+    // `runBrowserTurn` writes both bubbles and never rejects.
+    if (isTauri() && browseEnabled()) {
+      setValue('');
+      setProcessing(true);
+      agentStatus.setThinking(content);
+      try {
+        await runBrowserTurn(content);
+      } finally {
+        setProcessing(false);
+        agentStatus.setIdle();
       }
       return;
     }
@@ -1354,6 +1391,52 @@ const InputBar: Component = () => {
         </Show>
         {/* END model + mode pickers */}
 
+        {/* Browse/Test (#17): sends drive a browser tab with on-device tools.
+            Desktop only — the loop runs in Rust. The first time in a chat it
+            asks first (privacy notice above the toggle). */}
+        <Show when={isTauri()}>
+          <div style={{ position: 'relative', "flex-shrink": '0' }}>
+            <button
+              type="button"
+              data-browse-toggle
+              aria-pressed={browseEnabled()}
+              aria-label={t('browse.toggle.aria')}
+              title={browseEnabled() ? t('browse.toggle.on_tip') : t('browse.toggle.off_tip')}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleBrowseMode();
+                setModePickerOpen(false);
+                setExamplesOpen(false);
+              }}
+              style={{
+                display: 'inline-flex', "align-items": 'center', gap: '5px',
+                padding: '4px 10px', "border-radius": '999px',
+                background: browseEnabled() ? `${BROWSE}22` : 'rgba(255,255,255,0.03)',
+                border: `1px solid ${browseEnabled() ? `${BROWSE}66` : 'rgba(255,255,255,0.08)'}`,
+                color: browseEnabled() ? BROWSE : 'var(--text-secondary)',
+                "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)',
+                cursor: 'pointer',
+                transition: 'all 160ms ease',
+                "white-space": 'nowrap',
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" />
+              </svg>
+              <span class="pill-label">{t('browse.toggle.label')}</span>
+            </button>
+            <Show when={privacyNoticePending()}>
+              <div
+                class="animate-fade-up"
+                style={{ position: 'absolute', bottom: 'calc(100% + 10px)', left: '0', "z-index": '30' }}
+              >
+                <BrowsePrivacyNotice />
+              </div>
+            </Show>
+          </div>
+        </Show>
+
         {/* Selection chip — compact in the bar, popover shows titles */}
         <Show when={selectionStore.count > 0}>
           {(() => {
@@ -1523,7 +1606,7 @@ const InputBar: Component = () => {
         <input
           ref={inputRef}
           type="text"
-          placeholder={selectionStore.count > 0 ? t('input.placeholder.selection') : t('input.placeholder')}
+          placeholder={browseEnabled() && isTauri() ? t('browse.placeholder') : selectionStore.count > 0 ? t('input.placeholder.selection') : t('input.placeholder')}
           value={value()}
           onInput={(e) => setValue(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSubmit(); } }}

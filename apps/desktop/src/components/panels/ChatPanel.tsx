@@ -7,6 +7,9 @@ import { agentStatus } from '../../store/agent-status';
 import { t } from '../../i18n';
 import { exampleQueries } from '../../lib/example-queries';
 import ThoughtTrace from '../chat/ThoughtTrace';
+import BrowserTurn from '../chat/BrowserTurn';
+import BrowseModeBar from '../chat/BrowseModeBar';
+import { browseEnabled, newBrowserConversation, stopBrowserTurn } from '../../store/browser-agent';
 import { asContentLanguageReport } from '../../lib/content-language';
 import { serviceMapFrom } from '../../lib/service-map';
 import { formatNumber } from '../../lib/format-locale';
@@ -160,7 +163,7 @@ const ChatPanel: Component<Props> = (props) => {
       // Find the target message
       const id = streamMsgId();
       const targetId = id
-        ?? chatStore.messages.filter(m => m.role === 'assistant').pop()?.id;
+        ?? chatStore.messages.filter(m => m.role === 'assistant' && !m.browser).pop()?.id;
 
       if (targetId) {
         // Only update if the current content is empty/thinking — don't overwrite
@@ -272,7 +275,7 @@ const ChatPanel: Component<Props> = (props) => {
 
         // Update chat with a friendly summary — find target message
         const id = streamMsgId()
-          ?? chatStore.messages.filter(m => m.role === 'assistant').pop()?.id;
+          ?? chatStore.messages.filter(m => m.role === 'assistant' && !m.browser).pop()?.id;
         if (id && services.length > 0) {
           const uniqueSvcs = [...new Set(services)];
           const svcNames = uniqueSvcs.map(s => s.charAt(0).toUpperCase() + s.slice(1));
@@ -498,7 +501,8 @@ const ChatPanel: Component<Props> = (props) => {
   createEffect(() => {
     const msgs = chatStore.messages;
     const last = msgs[msgs.length - 1];
-    if (last && last.role === 'assistant' && last.content === '') {
+    // A browser-mode turn (#17) draws its own steps; it is not this flow's.
+    if (last && last.role === 'assistant' && last.content === '' && !last.browser) {
       setStreamMsgId(last.id);
       setStreaming(true);
       // Seed the thought trace with an "identify" phase so the user immediately
@@ -626,7 +630,11 @@ const ChatPanel: Component<Props> = (props) => {
             class="icon-btn"
             aria-label={t('chat.clear')}
             style={{ width: '20px', height: '20px', "font-size": '9px' }}
-            onClick={() => chatStore.clearMessages()}
+            onClick={() => {
+              chatStore.clearMessages();
+              // A new conversation is a new chat for browser mode too.
+              newBrowserConversation();
+            }}
             title={t('chat.clear')}
           >&#x2298;</button>
           <button
@@ -826,11 +834,20 @@ const ChatPanel: Component<Props> = (props) => {
                       </Show>
                       {/* Wrapped in its own box only for the notice, which lays
                           its icon and sentence out as a row. */}
-                      {isNotice()
+                      {msg.browser
+                        ? (
+                          // Browser mode (#17): live steps, Stop, then the answer.
+                          <BrowserTurn
+                            view={msg.browser}
+                            content={msg.content}
+                            onStop={() => void stopBrowserTurn(msg.browser!.chatId)}
+                          />
+                        )
+                        : isNotice()
                         ? <span style={{ "min-width": '0' }}>{msg.content}</span>
                         : (msg.content || '')}
                       {/* Thinking/building indicator — only shown when there are no phases yet */}
-                      <Show when={isEmpty() && !isUser && (!msg.phases || msg.phases.length === 0)}>
+                      <Show when={isEmpty() && !isUser && !msg.browser && (!msg.phases || msg.phases.length === 0)}>
                         <div style={{ display: 'flex', "align-items": 'center', gap: '8px' }}>
                           <div class="shimmer" style={{
                             width: '100%', height: '8px', "border-radius": '4px',
@@ -978,6 +995,11 @@ const ChatPanel: Component<Props> = (props) => {
           </For>
         </Show>
       </div>
+
+      {/* Browser mode (#17): the site(s) this chat controls, Reset, Off. */}
+      <Show when={browseEnabled()}>
+        <BrowseModeBar />
+      </Show>
     </div>
   );
 };
