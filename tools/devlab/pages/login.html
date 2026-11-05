@@ -1,53 +1,53 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DevLab — Iniciar sesión</title>
+  <title>DevLab — Sign in</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/theme.js"></script>
 </head>
 <body data-page="login">
-  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar" role="banner">
     <div class="brand">
       <span class="logo" aria-hidden="true">◆</span>
       <span class="brand-name">DevLab</span>
-      <span class="brand-sub">Acceso a tu cuenta</span>
+      <span class="brand-sub">Access your account</span>
     </div>
-    <nav aria-label="Principal" class="topnav">
-      <a href="/" data-testid="nav-home">Tienda</a>
-      <a href="/login" data-testid="nav-login" aria-current="page">Iniciar sesión</a>
-      <a href="/register" data-testid="nav-register">Crear cuenta</a>
-      <a href="/account" data-testid="nav-account">Mi cuenta</a>
-      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Buzón</a>
+    <nav aria-label="Main" class="topnav">
+      <a href="/" data-testid="nav-home">Store</a>
+      <a href="/login" data-testid="nav-login" aria-current="page">Sign in</a>
+      <a href="/register" data-testid="nav-register">Create account</a>
+      <a href="/account" data-testid="nav-account">My account</a>
+      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Mailbox</a>
     </nav>
   </header>
   <main id="main" tabindex="-1" class="narrow">
     <section class="card" aria-labelledby="page-title" data-testid="login-page">
-      <h1 id="page-title">Iniciar sesión</h1>
+      <h1 id="page-title">Sign in</h1>
       <p id="login-notice" class="notice" role="status" data-testid="login-notice" hidden></p>
-      <form id="login-form" aria-label="Formulario de inicio de sesión" data-testid="login-form" novalidate>
+      <form id="login-form" aria-label="Sign-in form" data-testid="login-form" novalidate>
         <div class="field">
-          <label for="login-email">Correo electrónico</label>
+          <label for="login-email">Email</label>
           <input id="login-email" name="email" type="email" autocomplete="username" inputmode="email" required data-testid="login-email" placeholder="demo@devlab.test">
         </div>
         <div class="field">
-          <label for="login-password">Contraseña</label>
+          <label for="login-password">Password</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" required data-testid="login-password">
         </div>
-        <label class="check"><input type="checkbox" id="login-remember" name="remember" data-testid="login-remember"> Recordarme</label>
+        <label class="check"><input type="checkbox" id="login-remember" name="remember" data-testid="login-remember"> Remember me</label>
         <p id="login-error" class="error" role="alert" data-testid="login-error" hidden></p>
         <div class="row">
-          <button type="submit" class="btn primary" id="login-submit" data-testid="login-submit">Iniciar sesión</button>
-          <a href="/forgot-password" data-testid="link-forgot">¿Olvidaste tu contraseña?</a>
+          <button type="submit" class="btn primary" id="login-submit" data-testid="login-submit">Sign in</button>
+          <a href="/forgot-password" data-testid="link-forgot">Forgot your password?</a>
         </div>
-        <p class="hint">¿No tienes cuenta? <a href="/register" data-testid="link-register">Crear una cuenta</a> · Cuenta de prueba: <code>demo@devlab.test</code> / <code>Demo1234!</code></p>
+        <p class="hint">Don't have an account? <a href="/register" data-testid="link-register">Create an account</a> · Test account: <code>demo@devlab.test</code> / <code>Demo1234!</code></p>
       </form>
     </section>
   </main>
-  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <footer class="footer">DevLab · local fixture for testing Astral's developer tools</footer>
   <script src="/auth.js"></script>
 </body>
 </html>

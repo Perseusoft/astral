@@ -1,40 +1,40 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DevLab — Enlace no válido</title>
+  <title>DevLab — Invalid link</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/theme.js"></script>
 </head>
 <body data-page="reset-invalid">
-  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar" role="banner">
     <div class="brand">
       <span class="logo" aria-hidden="true">◆</span>
       <span class="brand-name">DevLab</span>
-      <span class="brand-sub">Restablecer contraseña</span>
+      <span class="brand-sub">Reset password</span>
     </div>
-    <nav aria-label="Principal" class="topnav">
-      <a href="/" data-testid="nav-home">Tienda</a>
-      <a href="/login" data-testid="nav-login">Iniciar sesión</a>
-      <a href="/register" data-testid="nav-register">Crear cuenta</a>
-      <a href="/account" data-testid="nav-account">Mi cuenta</a>
-      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Buzón</a>
+    <nav aria-label="Main" class="topnav">
+      <a href="/" data-testid="nav-home">Store</a>
+      <a href="/login" data-testid="nav-login">Sign in</a>
+      <a href="/register" data-testid="nav-register">Create account</a>
+      <a href="/account" data-testid="nav-account">My account</a>
+      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Mailbox</a>
     </nav>
   </header>
   <main id="main" tabindex="-1" class="narrow">
     <section class="card" aria-labelledby="page-title" data-testid="reset-invalid" data-reason="{{reason}}">
-      <h1 id="page-title">Enlace no válido</h1>
+      <h1 id="page-title">Invalid link</h1>
       <p class="error" role="alert" data-testid="reset-invalid-message">{{message}}</p>
       <div class="row">
-        <a class="btn primary" href="/forgot-password" data-testid="link-forgot">Solicitar un nuevo enlace</a>
-        <a href="/login" data-testid="link-login">Volver a iniciar sesión</a>
+        <a class="btn primary" href="/forgot-password" data-testid="link-forgot">Request a new link</a>
+        <a href="/login" data-testid="link-login">Back to sign in</a>
       </div>
     </section>
   </main>
-  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <footer class="footer">DevLab · local fixture for testing Astral's developer tools</footer>
   <script src="/auth.js"></script>
 </body>
 </html>

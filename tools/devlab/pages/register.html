@@ -1,69 +1,69 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DevLab — Crear cuenta</title>
+  <title>DevLab — Create account</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/theme.js"></script>
 </head>
 <body data-page="register">
-  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar" role="banner">
     <div class="brand">
       <span class="logo" aria-hidden="true">◆</span>
       <span class="brand-name">DevLab</span>
-      <span class="brand-sub">Registro</span>
+      <span class="brand-sub">Sign up</span>
     </div>
-    <nav aria-label="Principal" class="topnav">
-      <a href="/" data-testid="nav-home">Tienda</a>
-      <a href="/login" data-testid="nav-login">Iniciar sesión</a>
-      <a href="/register" data-testid="nav-register" aria-current="page">Crear cuenta</a>
-      <a href="/account" data-testid="nav-account">Mi cuenta</a>
-      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Buzón</a>
+    <nav aria-label="Main" class="topnav">
+      <a href="/" data-testid="nav-home">Store</a>
+      <a href="/login" data-testid="nav-login">Sign in</a>
+      <a href="/register" data-testid="nav-register" aria-current="page">Create account</a>
+      <a href="/account" data-testid="nav-account">My account</a>
+      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Mailbox</a>
     </nav>
   </header>
   <main id="main" tabindex="-1" class="narrow">
     <section class="card" aria-labelledby="page-title" data-testid="register-page">
-      <h1 id="page-title">Crear cuenta</h1>
-      <form id="register-form" aria-label="Formulario de registro" data-testid="register-form" novalidate>
+      <h1 id="page-title">Create account</h1>
+      <form id="register-form" aria-label="Sign-up form" data-testid="register-form" novalidate>
         <div class="field">
-          <label for="register-name">Nombre</label>
+          <label for="register-name">Name</label>
           <input id="register-name" name="name" autocomplete="name" required aria-describedby="error-name" data-testid="register-name">
           <p id="error-name" class="field-error" data-testid="error-name" hidden></p>
         </div>
         <div class="field">
-          <label for="register-email">Correo electrónico</label>
+          <label for="register-email">Email</label>
           <input id="register-email" name="email" type="email" autocomplete="email" inputmode="email" required aria-describedby="error-email" data-testid="register-email">
           <p id="error-email" class="field-error" data-testid="error-email" hidden></p>
         </div>
         <div class="field">
-          <label for="register-password">Contraseña</label>
+          <label for="register-password">Password</label>
           <input id="register-password" name="password" type="password" autocomplete="new-password" required aria-describedby="register-rules error-password" data-testid="register-password">
-          <ul class="rules" id="register-rules" aria-label="Requisitos de la contraseña" data-testid="password-rules">
-            <li data-rule="length" data-testid="rule-length" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> Al menos 8 caracteres <span class="sr-only rule-state">(pendiente)</span></li>
-            <li data-rule="upper" data-testid="rule-upper" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> Una letra mayúscula <span class="sr-only rule-state">(pendiente)</span></li>
-            <li data-rule="lower" data-testid="rule-lower" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> Una letra minúscula <span class="sr-only rule-state">(pendiente)</span></li>
-            <li data-rule="digit" data-testid="rule-digit" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> Un número <span class="sr-only rule-state">(pendiente)</span></li>
+          <ul class="rules" id="register-rules" aria-label="Password requirements" data-testid="password-rules">
+            <li data-rule="length" data-testid="rule-length" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> At least 8 characters <span class="sr-only rule-state">(not met)</span></li>
+            <li data-rule="upper" data-testid="rule-upper" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> One uppercase letter <span class="sr-only rule-state">(not met)</span></li>
+            <li data-rule="lower" data-testid="rule-lower" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> One lowercase letter <span class="sr-only rule-state">(not met)</span></li>
+            <li data-rule="digit" data-testid="rule-digit" data-met="false"><span class="rule-icon" aria-hidden="true">✗</span> One number <span class="sr-only rule-state">(not met)</span></li>
           </ul>
           <p id="error-password" class="field-error" data-testid="error-password" hidden></p>
         </div>
         <div class="field">
-          <label for="register-confirm">Confirmar contraseña</label>
+          <label for="register-confirm">Confirm password</label>
           <input id="register-confirm" name="confirm" type="password" autocomplete="new-password" required aria-describedby="confirm-status error-confirm" data-testid="register-confirm">
           <p id="confirm-status" class="hint" aria-live="polite" data-testid="confirm-status"></p>
           <p id="error-confirm" class="field-error" data-testid="error-confirm" hidden></p>
         </div>
         <p id="register-error" class="error" role="alert" data-testid="register-error" hidden></p>
         <div class="row">
-          <button type="submit" class="btn primary" data-testid="register-submit">Crear cuenta</button>
-          <span class="hint">¿Ya tienes cuenta? <a href="/login" data-testid="link-login">Iniciar sesión</a></span>
+          <button type="submit" class="btn primary" data-testid="register-submit">Create account</button>
+          <span class="hint">Already have an account? <a href="/login" data-testid="link-login">Sign in</a></span>
         </div>
       </form>
     </section>
   </main>
-  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <footer class="footer">DevLab · local fixture for testing Astral's developer tools</footer>
   <script src="/auth.js"></script>
 </body>
 </html>

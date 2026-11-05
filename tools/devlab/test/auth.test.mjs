@@ -84,7 +84,7 @@ test('login success sets HttpOnly session and /account greets the user', async (
   assert.doesNotMatch(setCookie, /Max-Age/, 'without remember-me the session cookie is a browser-session cookie');
   const page = await c.get('/account');
   assert.equal(page.status, 200);
-  assert.match(page.data, /Hola, Usuaria Demo/);
+  assert.match(page.data, /Hi, Demo User/);
   assert.match(page.data, /data-testid="account-email">demo@devlab\.test</);
 });
 
@@ -116,13 +116,13 @@ test('wrong password: 401 with attempts remaining; 5th attempt locks for 60 s (4
     assert.equal(r.status, 401);
     assert.equal(r.data.error.code, 'invalid_credentials');
     assert.equal(r.data.error.attemptsRemaining, 5 - i);
-    assert.match(r.data.error.message, /Correo o contraseña incorrectos/);
+    assert.match(r.data.error.message, /Incorrect email or password/);
   }
   const locked = await c.post('/api/auth/login', { ...DEMO, password: 'nope' });
   assert.equal(locked.status, 423);
   assert.equal(locked.data.error.code, 'account_locked');
   assert.equal(locked.res.headers.get('retry-after'), '60');
-  assert.match(locked.data.error.message, /bloqueada/);
+  assert.match(locked.data.error.message, /temporarily locked/);
 
   // Even the right password is refused while locked.
   assert.equal((await c.post('/api/auth/login', DEMO)).status, 423);
@@ -144,7 +144,7 @@ test('legacy demo/demo login still works and maps onto the seed account', async 
   assert.equal(r.data.user, 'demo');
   const page = await c.get('/account');
   assert.equal(page.status, 200);
-  assert.match(page.data, /Hola, Usuaria Demo/);
+  assert.match(page.data, /Hi, Demo User/);
 });
 
 test('register: validation, duplicate 409, success logs in', async () => {
@@ -161,7 +161,7 @@ test('register: validation, duplicate 409, success logs in', async () => {
   assert.equal(ok.status, 201);
   assert.equal(ok.data.redirect, '/account');
   const page = await c.get('/account');
-  assert.match(page.data, /Hola, Ana Pruebas/);
+  assert.match(page.data, /Hi, Ana Pruebas/);
 });
 
 test('register + logout + login', async () => {
@@ -179,7 +179,7 @@ test('forgot password: generic answer, mailbox entry, single-use reset, old pass
   const unknown = await requestReset('nadie@devlab.test');
   const known = await requestReset(DEMO.email);
   assert.equal(unknown.data.message, known.data.message);
-  assert.match(known.data.message, /Si el correo existe, te enviamos un enlace/);
+  assert.match(known.data.message, /If that email is registered, we've sent you a link/);
 
   const mb = await mailbox(DEMO.email);
   assert.equal(mb.total, 1);
@@ -192,7 +192,7 @@ test('forgot password: generic answer, mailbox entry, single-use reset, old pass
 
   const page = await client().get(mail.path);
   assert.equal(page.status, 200);
-  assert.match(page.data, /Restablecer contraseña/);
+  assert.match(page.data, /Reset password/);
 
   const weak = await client().post('/api/auth/reset', { token: mail.token, password: 'debil', confirm: 'debil' });
   assert.equal(weak.status, 422);
@@ -210,7 +210,7 @@ test('forgot password: generic answer, mailbox entry, single-use reset, old pass
   const usedPage = await client().get(mail.path);
   assert.equal(usedPage.status, 410);
   assert.match(usedPage.data, /data-reason="used"/);
-  assert.match(usedPage.data, /Enlace no válido/);
+  assert.match(usedPage.data, /Invalid link/);
 });
 
 test('reset token expires after 15 minutes; unknown/missing tokens are rejected', async () => {
@@ -275,7 +275,7 @@ test('fault login-slow delays login by ~2.5 s', async () => {
 test('fault mail-missing: same generic answer, no email delivered', async () => {
   const r = await client().post('/api/auth/forgot?fault=mail-missing', { email: DEMO.email });
   assert.equal(r.status, 200);
-  assert.match(r.data.message, /Si el correo existe/);
+  assert.match(r.data.message, /If that email is registered/);
   assert.equal((await mailbox()).total, 0);
   const empty = (await admin.get('/__devlab/mailbox')).data;
   assert.match(empty, /data-testid="mailbox-empty"/);

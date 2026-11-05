@@ -21,10 +21,10 @@ function log(kind, label, detail) {
   li.dataset.kind = kind;
   const t = document.createElement('span');
   t.className = 't';
-  t.textContent = new Date().toLocaleTimeString('es-ES', { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0');
+  t.textContent = new Date().toLocaleTimeString('en-GB', { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0');
   const k = document.createElement('span');
   k.className = 'k ' + kind;
-  k.textContent = { ok: 'OK', err: 'ERROR', warn: 'AVISO', info: 'INFO', click: 'CLIC' }[kind] ?? kind.toUpperCase();
+  k.textContent = { ok: 'OK', err: 'ERROR', warn: 'WARN', info: 'INFO', click: 'CLICK' }[kind] ?? kind.toUpperCase();
   const d = document.createElement('span');
   d.textContent = label + (detail ? ' — ' + detail : '');
   li.append(t, k, d);
@@ -45,10 +45,10 @@ async function timedFetch(url, options = {}) {
     const res = await fetch(url, { credentials: 'same-origin', ...options });
     const ms = Math.round(performance.now() - started);
     const reqId = res.headers.get('x-request-id') ?? '—';
-    log(res.ok || res.status === 304 ? 'ok' : 'err', `${method} ${url}`, `${res.status} en ${ms} ms (req ${reqId.slice(0, 8)})`);
+    log(res.ok || res.status === 304 ? 'ok' : 'err', `${method} ${url}`, `${res.status} in ${ms} ms (req ${reqId.slice(0, 8)})`);
     return res;
   } catch (err) {
-    log('err', `${method} ${url}`, `fallo de red: ${err.message}`);
+    log('err', `${method} ${url}`, `network failure: ${err.message}`);
     throw err;
   }
 }
@@ -72,7 +72,7 @@ function renderSession() {
   const loggedIn = Boolean(currentUser);
   $('#login-form').hidden = loggedIn;
   $('#session-box').hidden = !loggedIn;
-  $('#session-status').textContent = loggedIn ? `Sesión iniciada como ${currentUser}` : '';
+  $('#session-status').textContent = loggedIn ? `Signed in as ${currentUser}` : '';
 }
 
 function idbPut(key, value) {
@@ -97,7 +97,7 @@ function idbDelete() {
   });
 }
 
-const listOrNone = (arr) => (arr.length ? arr.join(', ') : '(vacío)');
+const listOrNone = (arr) => (arr.length ? arr.join(', ') : '(empty)');
 
 async function refreshStorage() {
   const cookieNames = document.cookie ? document.cookie.split(';').map((c) => c.split('=')[0].trim()) : [];
@@ -108,11 +108,11 @@ async function refreshStorage() {
   const ssKeys = Object.keys(sessionStorage).sort();
   $('[data-testid="storage-session"]').textContent = listOrNone(ssKeys);
 
-  let idbText = 'no disponible';
+  let idbText = 'not available';
   if (indexedDB.databases) {
     try {
       const dbs = await indexedDB.databases();
-      idbText = dbs.length ? 'presente: ' + dbs.map((d) => d.name).join(', ') : '(ninguna base)';
+      idbText = dbs.length ? 'present: ' + dbs.map((d) => d.name).join(', ') : '(no databases)';
     } catch (e) {
       idbText = 'error: ' + e.message;
     }
@@ -137,7 +137,7 @@ $('#login-form').addEventListener('submit', async (ev) => {
   const form = ev.currentTarget;
   const errBox = $('#login-error');
   errBox.hidden = true;
-  log('click', 'Iniciar sesión');
+  log('click', 'Sign in');
   const res = await timedFetch('/api/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -145,14 +145,14 @@ $('#login-form').addEventListener('submit', async (ev) => {
   });
   const data = await res.json();
   if (!res.ok) {
-    errBox.textContent = data.error?.message ?? 'Error al iniciar sesión';
+    errBox.textContent = data.error?.message ?? 'Sign-in failed';
     errBox.hidden = false;
     return;
   }
   localStorage.setItem(LS_USER, data.user);
   localStorage.setItem(LS_LOGIN_AT, new Date().toISOString());
   sessionStorage.setItem(SS_TOKEN, data.clientToken);
-  await idbPut('lastLogin', { user: data.user, at: Date.now() }).catch((e) => console.warn('IndexedDB no disponible', e));
+  await idbPut('lastLogin', { user: data.user, at: Date.now() }).catch((e) => console.warn('IndexedDB not available', e));
   form.reset();
   currentUser = data.user;
   renderSession();
@@ -160,7 +160,7 @@ $('#login-form').addEventListener('submit', async (ev) => {
 });
 
 $('#logout-btn').addEventListener('click', async () => {
-  log('click', 'Cerrar sesión');
+  log('click', 'Sign out');
   await timedFetch('/api/logout', { method: 'POST' });
   localStorage.removeItem(LS_USER);
   localStorage.removeItem(LS_LOGIN_AT);
@@ -172,7 +172,7 @@ $('#logout-btn').addEventListener('click', async () => {
 });
 
 $('#storage-refresh').addEventListener('click', () => {
-  log('click', 'Actualizar estado');
+  log('click', 'Refresh state');
   refreshStorage();
 });
 
@@ -180,7 +180,7 @@ $('#storage-refresh').addEventListener('click', () => {
 // Products
 // ---------------------------------------------------------------------------
 
-const eur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+const eur = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EUR' });
 let products = [];
 
 async function loadProducts() {
@@ -196,11 +196,11 @@ async function loadProducts() {
     li.children[0].textContent = p.name;
     li.children[1].textContent = eur.format(p.price);
     li.children[2].className = p.stock > 0 ? 'stock' : 'stock-out';
-    li.children[2].textContent = p.stock > 0 ? `${p.stock} en stock` : 'Agotado';
+    li.children[2].textContent = p.stock > 0 ? `${p.stock} in stock` : 'Out of stock';
     return li;
   }));
   list.setAttribute('aria-busy', 'false');
-  $('#products-meta').textContent = `${data.total} productos`;
+  $('#products-meta').textContent = `${data.total} products`;
 }
 
 // ---------------------------------------------------------------------------
@@ -217,7 +217,7 @@ function bearer() {
 function renderReceipt(data) {
   // BUG (intentional): the 500 body has no `receipt`, so this throws
   // "TypeError: Cannot read properties of undefined (reading 'total')".
-  showResult('Pago completado: ' + data.receipt.total.toFixed(2) + ' €');
+  showResult('Payment completed: €' + data.receipt.total.toFixed(2));
 }
 
 const scenarios = {
@@ -226,18 +226,18 @@ const scenarios = {
     const res = await timedFetch('/api/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: bearer() },
-      body: JSON.stringify({ items, note: 'Pedido de prueba DevLab' }),
+      body: JSON.stringify({ items, note: 'DevLab test order' }),
     });
     const data = await res.json();
-    showResult(res.ok ? `Pedido #${data.id} guardado — total ${eur.format(data.total)}` : `Error: ${data.error?.message}`);
+    showResult(res.ok ? `Order #${data.id} saved — total ${eur.format(data.total)}` : `Error: ${data.error?.message}`);
   },
 
   async 'slow-search'() {
     const q = $('#search-q').value;
-    showResult('Buscando… (tarda ~2,5 s)');
+    showResult('Searching… (takes ~2.5 s)');
     const res = await timedFetch('/api/search?q=' + encodeURIComponent(q));
     const data = await res.json();
-    showResult(`Búsqueda "${data.q}": ${data.total} resultado(s) — ${data.items.map((i) => i.name).join(', ') || 'ninguno'}`);
+    showResult(`Search "${data.q}": ${data.total} result(s) — ${data.items.map((i) => i.name).join(', ') || 'none'}`);
   },
 
   async checkout() {
@@ -255,22 +255,22 @@ const scenarios = {
   async profile() {
     const res = await timedFetch('/api/profile');
     const data = await res.json();
-    showResult(res.ok ? `Perfil: ${data.name} <${data.email}> — pedidos: ${data.orders}` : `${res.status}: ${data.error.message}`);
+    showResult(res.ok ? `Profile: ${data.name} <${data.email}> — orders: ${data.orders}` : `${res.status}: ${data.error.message}`);
   },
 
   async report() {
-    showResult('Descargando reporte (~1,5 MB, en streaming)…');
+    showResult('Downloading report (~1.5 MB, streamed)…');
     const started = performance.now();
     const res = await timedFetch('/api/report');
     const text = await res.text();
     const data = JSON.parse(text);
-    showResult(`Reporte: ${data.totalRows} filas, ${(text.length / 1024 / 1024).toFixed(2)} MB, cuerpo completo en ${Math.round(performance.now() - started)} ms`);
+    showResult(`Report: ${data.totalRows} rows, ${(text.length / 1024 / 1024).toFixed(2)} MB, full body in ${Math.round(performance.now() - started)} ms`);
   },
 
   async flaky() {
     const res = await timedFetch('/api/flaky');
     const data = await res.json();
-    showResult(res.ok ? `Llamada inestable: OK (intento ${data.attempt})` : `Llamada inestable: ${res.status} — reintentar en ${res.headers.get('retry-after')} s`);
+    showResult(res.ok ? `Flaky call: OK (attempt ${data.attempt})` : `Flaky call: ${res.status} — retry in ${res.headers.get('retry-after')} s`);
   },
 
   xhr() {
@@ -282,12 +282,12 @@ const scenarios = {
       xhr.responseType = 'json';
       xhr.onload = () => {
         const ms = Math.round(performance.now() - started);
-        log(xhr.status < 400 ? 'ok' : 'err', 'XHR GET /api/products?source=xhr', `${xhr.status} en ${ms} ms`);
-        showResult(`XHR: ${xhr.response?.total} productos (source=${xhr.response?.source})`);
+        log(xhr.status < 400 ? 'ok' : 'err', 'XHR GET /api/products?source=xhr', `${xhr.status} in ${ms} ms`);
+        showResult(`XHR: ${xhr.response?.total} products (source=${xhr.response?.source})`);
         resolve();
       };
       xhr.onerror = () => {
-        log('err', 'XHR GET /api/products?source=xhr', 'fallo de red');
+        log('err', 'XHR GET /api/products?source=xhr', 'network failure');
         resolve();
       };
       xhr.send();
@@ -301,18 +301,18 @@ const scenarios = {
   },
 
   'console-error'() {
-    const err = new Error('Fallo simulado al sincronizar el carrito');
+    const err = new Error('Simulated failure while syncing the cart');
     err.code = 'CART_SYNC_FAILED';
-    console.error('[devlab] Error al sincronizar el carrito:', err);
-    console.warn('[devlab] Aviso: el inventario podría estar desactualizado', { productId: 'p-5', stock: 0 });
-    log('warn', 'console.error + console.warn emitidos');
-    showResult('Se emitieron console.error y console.warn.');
+    console.error('[devlab] Failed to sync the cart:', err);
+    console.warn('[devlab] Warning: the inventory may be out of date', { productId: 'p-5', stock: 0 });
+    log('warn', 'console.error + console.warn emitted');
+    showResult('console.error and console.warn were emitted.');
   },
 
   reject() {
     // Intentionally unhandled.
-    Promise.reject(new Error('Promesa rechazada sin manejar: cupón inválido'));
-    showResult('Se creó una promesa rechazada sin manejador.');
+    Promise.reject(new Error('Unhandled promise rejection: invalid coupon'));
+    showResult('Created a rejected promise with no handler.');
   },
 
   modal() {
@@ -347,10 +347,10 @@ document.querySelector('.actions').addEventListener('click', (ev) => {
 $('#order-dialog').addEventListener('close', (ev) => {
   const dlg = ev.currentTarget;
   if (dlg.returnValue === 'confirm') {
-    log('info', 'Modal confirmado', `cliente: ${$('#dialog-name').value || '(vacío)'}`);
-    showResult('Datos de envío guardados.');
+    log('info', 'Modal confirmed', `customer: ${$('#dialog-name').value || '(empty)'}`);
+    showResult('Shipping details saved.');
   } else {
-    log('info', 'Modal cancelado');
+    log('info', 'Modal cancelled');
   }
   $('#dialog-form').reset();
 });
@@ -360,10 +360,10 @@ $('#order-dialog').addEventListener('close', (ev) => {
 // ---------------------------------------------------------------------------
 
 window.addEventListener('error', (ev) => {
-  log('err', 'Excepción no capturada', ev.message);
+  log('err', 'Uncaught exception', ev.message);
 });
 window.addEventListener('unhandledrejection', (ev) => {
-  log('err', 'Promesa rechazada sin manejar', ev.reason?.message ?? String(ev.reason));
+  log('err', 'Unhandled promise rejection', ev.reason?.message ?? String(ev.reason));
 });
 
 // ---------------------------------------------------------------------------
@@ -377,7 +377,7 @@ function renderRoute() {
     if (a.dataset.route === path) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
-  document.title = path === '/settings' ? 'DevLab — Ajustes' : 'DevLab — Tienda de pruebas';
+  document.title = path === '/settings' ? 'DevLab — Settings' : 'DevLab — Test store';
 }
 
 function navigateSpa(path) {
@@ -408,7 +408,7 @@ window.addEventListener('popstate', () => {
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   $('#theme-toggle').setAttribute('aria-pressed', String(theme === 'light'));
-  $('#theme-toggle').textContent = theme === 'light' ? 'Tema oscuro' : 'Tema claro';
+  $('#theme-toggle').textContent = theme === 'light' ? 'Dark theme' : 'Light theme';
 }
 $('#theme-toggle').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -424,7 +424,7 @@ renderRoute();
 localStorage.setItem(LS_VISITS, String(Number(localStorage.getItem(LS_VISITS) ?? 0) + 1));
 if (!sessionStorage.getItem(SS_TAB)) sessionStorage.setItem(SS_TAB, new Date().toISOString());
 const asset = window.DEVLAB_ASSET;
-$('#asset-version').textContent = asset ? `asset: ${asset.version} · ${asset.servedAt.slice(11, 19)}` : 'asset: (no cargado)';
-log('info', 'Página cargada', asset ? `asset ${asset.version} servido ${asset.servedAt}` : 'sin asset');
-loadProducts().catch((e) => console.error('[devlab] no se pudieron cargar los productos', e));
+$('#asset-version').textContent = asset ? `asset: ${asset.version} · ${asset.servedAt.slice(11, 19)}` : 'asset: (not loaded)';
+log('info', 'Page loaded', asset ? `asset ${asset.version} served ${asset.servedAt}` : 'no asset');
+loadProducts().catch((e) => console.error('[devlab] could not load the products', e));
 refreshStorage();

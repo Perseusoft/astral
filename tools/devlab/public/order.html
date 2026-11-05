@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DevLab — Detalle del pedido</title>
+  <title>DevLab — Order details</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script>
@@ -16,22 +16,22 @@
     <div class="brand">
       <span class="logo" aria-hidden="true">◆</span>
       <span class="brand-name">DevLab</span>
-      <span class="brand-sub">Detalle del pedido</span>
+      <span class="brand-sub">Order details</span>
     </div>
-    <nav aria-label="Principal" class="topnav">
-      <a href="/" data-testid="nav-home">Tienda</a>
+    <nav aria-label="Main" class="topnav">
+      <a href="/" data-testid="nav-home">Store</a>
     </nav>
   </header>
   <main id="main">
     <section class="card" aria-labelledby="order-title" data-testid="order-detail">
-      <h1 id="order-title">Pedido <span id="order-id" data-testid="order-id">—</span></h1>
+      <h1 id="order-title">Order <span id="order-id" data-testid="order-id">—</span></h1>
       <dl class="kv" id="order-data" aria-busy="true">
-        <dt>Estado</dt><dd data-testid="order-status">Cargando…</dd>
-        <dt>Fecha</dt><dd data-testid="order-date">—</dd>
+        <dt>Status</dt><dd data-testid="order-status">Loading…</dd>
+        <dt>Date</dt><dd data-testid="order-date">—</dd>
         <dt>Total</dt><dd data-testid="order-total">—</dd>
       </dl>
       <div class="row">
-        <a class="btn" href="/" role="button" data-testid="order-back">Volver a la tienda</a>
+        <a class="btn" href="/" role="button" data-testid="order-back">Back to the store</a>
       </div>
     </section>
   </main>
@@ -42,10 +42,10 @@
       var res = await fetch('/api/orders/' + encodeURIComponent(id));
       var data = await res.json();
       document.querySelector('[data-testid="order-status"]').textContent = data.status;
-      document.querySelector('[data-testid="order-date"]').textContent = new Date(data.createdAt).toLocaleString('es-ES');
-      document.querySelector('[data-testid="order-total"]').textContent = data.total.toFixed(2) + ' €';
+      document.querySelector('[data-testid="order-date"]').textContent = new Date(data.createdAt).toLocaleString('en-US');
+      document.querySelector('[data-testid="order-total"]').textContent = '€' + data.total.toFixed(2);
       document.getElementById('order-data').setAttribute('aria-busy', 'false');
-      console.info('[devlab] detalle del pedido cargado', id);
+      console.info('[devlab] order details loaded', id);
     })();
   </script>
 </body>

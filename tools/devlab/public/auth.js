@@ -69,7 +69,7 @@
         const met = RULES[li.dataset.rule](p);
         li.dataset.met = String(met);
         li.querySelector('.rule-icon').textContent = met ? '✓' : '✗';
-        li.querySelector('.rule-state').textContent = met ? '(cumplido)' : '(pendiente)';
+        li.querySelector('.rule-state').textContent = met ? '(met)' : '(not met)';
       }
       const c = confirmInput.value;
       if (!c) {
@@ -77,7 +77,7 @@
         delete confirmStatus.dataset.match;
       } else {
         const match = c === p;
-        confirmStatus.textContent = match ? 'Las contraseñas coinciden' : 'Las contraseñas no coinciden';
+        confirmStatus.textContent = match ? 'Passwords match' : 'Passwords do not match';
         confirmStatus.dataset.match = String(match);
       }
     };
@@ -87,10 +87,10 @@
     return () => {
       const p = pwInput.value;
       const errors = {};
-      if (!p) errors.password = 'Introduce una contraseña';
-      else if (!Object.values(RULES).every((r) => r(p))) errors.password = 'La contraseña no cumple todos los requisitos';
-      if (!confirmInput.value) errors.confirm = 'Repite la contraseña';
-      else if (confirmInput.value !== p) errors.confirm = 'Las contraseñas no coinciden';
+      if (!p) errors.password = 'Enter a password';
+      else if (!Object.values(RULES).every((r) => r(p))) errors.password = 'Password does not meet all the requirements';
+      if (!confirmInput.value) errors.confirm = 'Re-enter your password';
+      else if (confirmInput.value !== p) errors.confirm = 'Passwords do not match';
       return errors;
     };
   }
@@ -110,9 +110,9 @@
       const form = $('#login-form');
       const err = $('#login-error');
       const notice = $('#login-notice');
-      if (params.get('logged_out') === '1') show(notice, 'Has cerrado sesión.');
-      else if (params.get('reset') === '1') show(notice, 'Contraseña actualizada. Inicia sesión con tu nueva contraseña.');
-      else if (params.get('next')) show(notice, 'Inicia sesión para continuar.');
+      if (params.get('logged_out') === '1') show(notice, 'You have signed out.');
+      else if (params.get('reset') === '1') show(notice, 'Password updated. Sign in with your new password.');
+      else if (params.get('next')) show(notice, 'Sign in to continue.');
 
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
@@ -122,7 +122,7 @@
         const password = form.password.value;
         if (!email || !password) {
           err.dataset.code = 'missing_fields';
-          show(err, 'Introduce tu correo y tu contraseña');
+          show(err, 'Enter your email and password');
           (email ? form.password : form.email).focus();
           return;
         }
@@ -138,7 +138,7 @@
             return;
           }
           err.dataset.code = data.error?.code || 'error_' + res.status;
-          show(err, data.error?.message || 'No se pudo iniciar sesión (' + res.status + ')');
+          show(err, data.error?.message || 'Could not sign in (' + res.status + ')');
           form.password.value = '';
           form.password.setAttribute('aria-invalid', 'true');
           form.password.focus();
@@ -160,13 +160,13 @@
         ev.preventDefault();
         show(summary, '');
         const errors = validatePw();
-        if (!form.name.value.trim()) errors.name = 'Introduce tu nombre';
+        if (!form.name.value.trim()) errors.name = 'Enter your name';
         const email = form.email.value.trim();
-        if (!email) errors.email = 'Introduce tu correo electrónico';
-        else if (!EMAIL_RE.test(email)) errors.email = 'Introduce un correo electrónico válido (ej. nombre@dominio.com)';
+        if (!email) errors.email = 'Enter your email';
+        else if (!EMAIL_RE.test(email)) errors.email = 'Enter a valid email address (e.g. name@example.com)';
         let first = applyFieldErrors(form, map, errors);
         if (first) {
-          show(summary, 'Revisa los campos marcados');
+          show(summary, 'Check the highlighted fields');
           first.focus();
           return;
         }
@@ -183,7 +183,7 @@
           }
           first = applyFieldErrors(form, map, data.error?.fields || {});
           summary.dataset.code = data.error?.code || 'error_' + res.status;
-          show(summary, data.error?.message || 'No se pudo crear la cuenta (' + res.status + ')');
+          show(summary, data.error?.message || 'Could not create the account (' + res.status + ')');
           (first || form.email).focus();
         });
       });
@@ -200,7 +200,7 @@
         const email = form.email.value.trim();
         if (!EMAIL_RE.test(email)) {
           form.email.setAttribute('aria-invalid', 'true');
-          show(err, 'Introduce un correo electrónico válido (ej. nombre@dominio.com)');
+          show(err, 'Enter a valid email address (e.g. name@example.com)');
           form.email.focus();
           return;
         }
@@ -208,7 +208,7 @@
         await busy(form.querySelector('[type=submit]'), async () => {
           const { res, data } = await api('POST', '/api/auth/forgot', { email });
           if (res.ok) show(status, data.message);
-          else show(err, data.error?.fields?.email || data.error?.message || 'No se pudo enviar el enlace (' + res.status + ')');
+          else show(err, data.error?.fields?.email || data.error?.message || 'Could not send the link (' + res.status + ')');
         });
       });
     },
@@ -224,7 +224,7 @@
         delete err.dataset.code;
         let first = applyFieldErrors(form, map, validatePw());
         if (first) {
-          show(err, 'Revisa los campos marcados');
+          show(err, 'Check the highlighted fields');
           first.focus();
           return;
         }
@@ -244,8 +244,8 @@
           first = applyFieldErrors(form, map, data.error?.fields || {});
           err.dataset.code = data.error?.code || 'error_' + res.status;
           show(err, res.status >= 500
-            ? 'No se pudo actualizar la contraseña. Inténtalo de nuevo más tarde. (' + res.status + ')'
-            : data.error?.message || 'No se pudo actualizar la contraseña (' + res.status + ')');
+            ? 'Could not update the password. Please try again later. (' + res.status + ')'
+            : data.error?.message || 'Could not update the password (' + res.status + ')');
           if (first) first.focus();
         });
       });
@@ -262,9 +262,9 @@
         // With fault `console-error-on-account` the API omits `preferences`,
         // so this throws a TypeError that we report via console.error.
         $('[data-testid="account-language"]').textContent = data.preferences.language;
-        $('[data-testid="account-newsletter"]').textContent = data.preferences.newsletter ? 'Suscrito' : 'No suscrito';
+        $('[data-testid="account-newsletter"]').textContent = data.preferences.newsletter ? 'Subscribed' : 'Not subscribed';
       } catch (e) {
-        console.error('[devlab] No se pudieron mostrar las preferencias de la cuenta:', e);
+        console.error('[devlab] Could not display the account preferences:', e);
         $('[data-testid="account-language"]').textContent = '—';
         $('[data-testid="account-newsletter"]').textContent = '—';
       }

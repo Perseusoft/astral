@@ -282,7 +282,7 @@ async fn phase_devlab(mcp: &mut Mcp, devlab: &str) {
     const T: &str = "panel-e2e";
     let r = text(&mcp.call("navigate", json!({"tabId": T, "url": devlab})).await);
     check("navigate to DevLab", r.contains("\"navigated\":true"), &r);
-    for name in ["Pagar", "Ver perfil", "Promesa rechazada", "Error en consola", "Buscar (lento)"] {
+    for name in ["Pay", "View profile", "Rejected promise", "Console error", "Search (slow)"] {
         let r = mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": name, "exact": true}})).await;
         check(&format!("DevLab: click {name}"), r["isError"] != true, &r.to_string());
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -291,10 +291,10 @@ async fn phase_devlab(mcp: &mut Mcp, devlab: &str) {
     let errs = text(&mcp.call("errors", json!({"tabId": T})).await);
     println!("{errs}");
     let line = |needle: &str| errs.lines().find(|l| l.contains(needle)).unwrap_or_default().to_owned();
-    check("DevLab: Pagar → 500 linked to the click", line("/api/checkout → 500").contains("\"Pagar\""), &errs);
-    check("DevLab: Pagar's TypeError", errs.lines().any(|l| l.contains(" exception ") && l.contains("TypeError")), &errs);
-    check("DevLab: Ver perfil → 401", line("/api/profile → 401").contains("\"Ver perfil\""), &errs);
-    check("DevLab: slow search", line("/api/search").contains("slow") && line("/api/search").contains("Buscar (lento)"), &errs);
+    check("DevLab: Pay → 500 linked to the click", line("/api/checkout → 500").contains("\"Pay\""), &errs);
+    check("DevLab: Pay's TypeError", errs.lines().any(|l| l.contains(" exception ") && l.contains("TypeError")), &errs);
+    check("DevLab: View profile → 401", line("/api/profile → 401").contains("\"View profile\""), &errs);
+    check("DevLab: slow search", line("/api/search").contains("slow") && line("/api/search").contains("Search (slow)"), &errs);
     check("DevLab: rejection and console error", errs.contains(" rejection ") && errs.contains(" console "), &errs);
     measure_listings(mcp).await;
     phase_run_script(mcp, devlab).await;
@@ -329,7 +329,7 @@ async fn measure_listings(mcp: &mut Mcp) {
 /// new errors and the slow/failed calls, compared with doing it tool by tool.
 async fn phase_run_script(mcp: &mut Mcp, devlab: &str) {
     const T: &str = "panel-e2e";
-    const BUTTONS: [&str; 3] = ["Pagar", "Ver perfil", "Buscar (lento)"];
+    const BUTTONS: [&str; 3] = ["Pay", "View profile", "Search (slow)"];
     // Tool by tool, the way an agent did it before code mode.
     let r = text(&mcp.call("navigate", json!({"tabId": T, "url": devlab})).await);
     check("run_script: reload DevLab", r.contains("\"navigated\":true"), &r);
@@ -359,7 +359,7 @@ async fn phase_run_script(mcp: &mut Mcp, devlab: &str) {
     let code = r"
         const before = (await astral.errors()).nextSeq;
         const since = (await astral.network({limit: 1})).nextSince;
-        for (const name of ['Pagar', 'Ver perfil', 'Buscar (lento)']) await astral.click({locator: {role: 'button', name, exact: true}});
+        for (const name of ['Pay', 'View profile', 'Search (slow)']) await astral.click({locator: {role: 'button', name, exact: true}});
         await astral.sleep(3500);
         const errors = (await astral.errors({sinceSeq: before})).groups.map(g => `${g.kind} x${g.count} ${g.message}${g.action ? ' after ' + g.action.label : ''}`);
         const slow = (await astral.network({since, kind: 'api', minDurationMs: 1000})).entries.map(e => `${e.method} ${e.url} ${e.durationMs}ms`);
@@ -370,8 +370,8 @@ async fn phase_run_script(mcp: &mut Mcp, devlab: &str) {
     let r = mcp.call("run_script", json!({"tabId": T, "code": code})).await;
     let out = text(&r);
     check("run_script: runs against a real panel", r["isError"] != true && out.contains("\"ok\":true"), &out);
-    check("run_script: the 500 after Pagar", out.contains("/api/checkout") && out.contains("after Pagar"), &out);
-    check("run_script: the 401 after Ver perfil", out.contains("/api/profile 401"), &out);
+    check("run_script: the 500 after Pay", out.contains("/api/checkout") && out.contains("after Pay"), &out);
+    check("run_script: the 401 after View profile", out.contains("/api/profile 401"), &out);
     check("run_script: the slow search", out.contains("/api/search") && out.contains("ms\""), &out);
     check("run_script: wrapped as untrusted page data, once", out.matches("<<<UNTRUSTED_PAGE_CONTENT").count() == 1, &out);
     println!("{out}");

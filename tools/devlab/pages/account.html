@@ -1,53 +1,53 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DevLab — Mi cuenta</title>
+  <title>DevLab — My account</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/theme.js"></script>
 </head>
 <body data-page="account">
-  <a class="skip-link" href="#main">Saltar al contenido</a>
+  <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar" role="banner">
     <div class="brand">
       <span class="logo" aria-hidden="true">◆</span>
       <span class="brand-name">DevLab</span>
-      <span class="brand-sub">Mi cuenta</span>
+      <span class="brand-sub">My account</span>
     </div>
-    <nav aria-label="Principal" class="topnav">
-      <a href="/" data-testid="nav-home">Tienda</a>
-      <a href="/login" data-testid="nav-login">Iniciar sesión</a>
-      <a href="/register" data-testid="nav-register">Crear cuenta</a>
-      <a href="/account" data-testid="nav-account" aria-current="page">Mi cuenta</a>
-      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Buzón</a>
+    <nav aria-label="Main" class="topnav">
+      <a href="/" data-testid="nav-home">Store</a>
+      <a href="/login" data-testid="nav-login">Sign in</a>
+      <a href="/register" data-testid="nav-register">Create account</a>
+      <a href="/account" data-testid="nav-account" aria-current="page">My account</a>
+      <a href="/__devlab/mailbox" data-testid="nav-mailbox">Mailbox</a>
     </nav>
   </header>
   <main id="main" tabindex="-1" class="narrow">
     <section class="card" aria-labelledby="page-title" data-testid="account-page">
-      <h1 id="page-title" data-testid="account-greeting">Hola, {{name}}</h1>
-      <dl class="kv" aria-label="Datos de la cuenta">
-        <dt>Correo electrónico</dt><dd data-testid="account-email">{{email}}</dd>
-        <dt>Miembro desde</dt><dd data-testid="account-created"><time datetime="{{createdAt}}">{{createdAt}}</time></dd>
-        <dt>Sesión</dt><dd data-testid="account-session">{{sessionKind}}</dd>
+      <h1 id="page-title" data-testid="account-greeting">Hi, {{name}}</h1>
+      <dl class="kv" aria-label="Account details">
+        <dt>Email</dt><dd data-testid="account-email">{{email}}</dd>
+        <dt>Member since</dt><dd data-testid="account-created"><time datetime="{{createdAt}}">{{createdAt}}</time></dd>
+        <dt>Session</dt><dd data-testid="account-session">{{sessionKind}}</dd>
       </dl>
     </section>
     <section class="card" aria-labelledby="prefs-title" data-testid="account-preferences">
-      <h2 id="prefs-title">Preferencias</h2>
+      <h2 id="prefs-title">Preferences</h2>
       <dl class="kv" aria-busy="true" id="prefs">
-        <dt>Idioma</dt><dd data-testid="account-language">Cargando…</dd>
-        <dt>Boletín</dt><dd data-testid="account-newsletter">Cargando…</dd>
+        <dt>Language</dt><dd data-testid="account-language">Loading…</dd>
+        <dt>Newsletter</dt><dd data-testid="account-newsletter">Loading…</dd>
       </dl>
     </section>
     <section class="card" aria-labelledby="session-title">
-      <h2 id="session-title">Sesión</h2>
+      <h2 id="session-title">Session</h2>
       <form method="post" action="/logout" data-testid="logout-form">
-        <button type="submit" class="btn" data-testid="logout-submit">Cerrar sesión</button>
+        <button type="submit" class="btn" data-testid="logout-submit">Sign out</button>
       </form>
     </section>
   </main>
-  <footer class="footer">DevLab · fixture local para pruebas de herramientas de desarrollo de Astral</footer>
+  <footer class="footer">DevLab · local fixture for testing Astral's developer tools</footer>
   <script src="/auth.js"></script>
 </body>
 </html>

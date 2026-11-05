@@ -56,18 +56,18 @@ let counters = freshCounters();
 let nextOrderId = 1000;
 
 const PRODUCTS = [
-  { id: 'p-1', name: 'Teclado mecánico', price: 89.9, stock: 12, category: 'periféricos' },
-  { id: 'p-2', name: 'Ratón inalámbrico', price: 34.5, stock: 40, category: 'periféricos' },
-  { id: 'p-3', name: 'Monitor 27"', price: 279.0, stock: 5, category: 'pantallas' },
-  { id: 'p-4', name: 'Cable USB-C 2 m', price: 9.99, stock: 150, category: 'accesorios' },
-  { id: 'p-5', name: 'Auriculares con micro', price: 59.0, stock: 0, category: 'audio' },
-  { id: 'p-6', name: 'Soporte para portátil', price: 24.75, stock: 18, category: 'accesorios' },
+  { id: 'p-1', name: 'Mechanical keyboard', price: 89.9, stock: 12, category: 'peripherals' },
+  { id: 'p-2', name: 'Wireless mouse', price: 34.5, stock: 40, category: 'peripherals' },
+  { id: 'p-3', name: '27" monitor', price: 279.0, stock: 5, category: 'displays' },
+  { id: 'p-4', name: 'USB-C cable, 2 m', price: 9.99, stock: 150, category: 'accessories' },
+  { id: 'p-5', name: 'Headset with mic', price: 59.0, stock: 0, category: 'audio' },
+  { id: 'p-6', name: 'Laptop stand', price: 24.75, stock: 18, category: 'accessories' },
 ];
 
 // Stable config payload for the ETag / 304 endpoint.
 const CONFIG = {
   currency: 'EUR',
-  locale: 'es-ES',
+  locale: 'en-US',
   features: { search: true, checkout: true, reports: true },
   bootId: BOOT_ID,
 };
@@ -122,9 +122,9 @@ async function readJsonBody(req, limit = 1_000_000) {
  */
 function serverTiming(req, parts = {}) {
   const items = [];
-  if (parts.db != null) items.push(`db;dur=${parts.db};desc="Base de datos"`);
+  if (parts.db != null) items.push(`db;dur=${parts.db};desc="Database"`);
   items.push(`cache;desc=${parts.cache ?? 'miss'}`);
-  if (parts.ext != null) items.push(`ext;dur=${parts.ext};desc="Servicio externo"`);
+  if (parts.ext != null) items.push(`ext;dur=${parts.ext};desc="External service"`);
   items.push(`app;dur=${(performance.now() - req.devlabStart).toFixed(1)}`);
   return items.join(', ');
 }
@@ -176,7 +176,7 @@ const routes = {
     const db = jitter(60);
     await sleep(db);
     if (body.user !== 'demo' || body.password !== 'demo') {
-      return apiError(req, res, 401, 'invalid_credentials', 'Usuario o contraseña incorrectos', { timing: { db } });
+      return apiError(req, res, 401, 'invalid_credentials', 'Incorrect username or password', { timing: { db } });
     }
     const token = randomBytes(18).toString('base64url');
     // Legacy demo/demo login maps onto the seeded demo@devlab.test account so /account works too.
@@ -225,14 +225,14 @@ const routes = {
     await sleep(db);
     const s = sessionOf(req);
     if (!s) {
-      return apiError(req, res, 401, 'unauthenticated', 'Debes iniciar sesión para ver el perfil', {
+      return apiError(req, res, 401, 'unauthenticated', 'You must sign in to view the profile', {
         timing: { db },
         headers: { 'WWW-Authenticate': 'Cookie realm="devlab"' },
       });
     }
     sendJson(req, res, 200, {
       user: s.user,
-      name: 'Usuaria Demo',
+      name: 'Demo User',
       email: 'demo@devlab.local',
       memberSince: s.createdAt,
       orders: counters.ordersCreated,
@@ -247,7 +247,7 @@ const routes = {
     const db = jitter(90);
     await sleep(db + 25);
     if (!Array.isArray(body.items) || body.items.length === 0) {
-      return apiError(req, res, 422, 'invalid_order', 'El pedido debe contener al menos un artículo', { timing: { db } });
+      return apiError(req, res, 422, 'invalid_order', 'The order must contain at least one item', { timing: { db } });
     }
     const id = nextOrderId++;
     counters.ordersCreated++;
@@ -284,7 +284,7 @@ const routes = {
     const ext = jitter(180);
     await sleep(ext);
     counters.checkoutFailures++;
-    apiError(req, res, 500, 'payment_gateway_error', 'La pasarela de pago no respondió (simulado)', {
+    apiError(req, res, 500, 'payment_gateway_error', 'The payment gateway did not respond (simulated)', {
       timing: { ext, cache: 'bypass' },
       headers: { 'X-Error-Code': 'PGW_TIMEOUT' },
     });
@@ -298,10 +298,10 @@ const routes = {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Request-Id': req.devlabId,
-      'Server-Timing': 'db;dur=40;desc="Base de datos", cache;desc=miss, stream;desc="chunked ~1200ms"',
+      'Server-Timing': 'db;dur=40;desc="Database", cache;desc=miss, stream;desc="chunked ~1200ms"',
       'X-Powered-By': 'DevLab',
     });
-    res.write('{"title":"Reporte de ventas","rows":[');
+    res.write('{"title":"Sales report","rows":[');
     let row = 0;
     for (let c = 0; c < CHUNKS; c++) {
       await sleep(100);
@@ -315,7 +315,7 @@ const routes = {
           product: p.name,
           qty: (row * 7) % 13 + 1,
           amount: Math.round(p.price * ((row * 7) % 13 + 1) * 100) / 100,
-          region: ['norte', 'sur', 'este', 'oeste'][row % 4],
+          region: ['north', 'south', 'east', 'west'][row % 4],
           note: 'x'.repeat(10),
         }));
       }
@@ -332,7 +332,7 @@ const routes = {
       return sendJson(req, res, 200, { ok: true, attempt: counters.flaky.ok + counters.flaky.unavailable }, { timing: { ext } });
     }
     counters.flaky.unavailable++;
-    apiError(req, res, 503, 'service_unavailable', 'Servicio temporalmente no disponible', {
+    apiError(req, res, 503, 'service_unavailable', 'Service temporarily unavailable', {
       timing: { ext },
       headers: { 'Retry-After': '2' },
     });
@@ -387,27 +387,27 @@ const routes = {
 // waiting. Fault switches inject deliberate bugs so e2e tests can prove that
 // they actually detect regressions.
 
-const SEED_USERS = [{ name: 'Usuaria Demo', email: 'demo@devlab.test', password: 'Demo1234!' }];
+const SEED_USERS = [{ name: 'Demo User', email: 'demo@devlab.test', password: 'Demo1234!' }];
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MS = 60_000;
 const RESET_TOKEN_TTL_MS = 15 * 60_000;
 const REMEMBER_MAX_AGE_S = 30 * 24 * 3600;
 const LOGIN_SLOW_MS = 2500;
-const GENERIC_FORGOT_MESSAGE = 'Si el correo existe, te enviamos un enlace para restablecer tu contraseña.';
+const GENERIC_FORGOT_MESSAGE = "If that email is registered, we've sent you a link to reset your password.";
 
 const FAULTS = {
-  'reset-500': 'POST /api/auth/reset responde 500 (no consume el token).',
-  'login-slow': 'POST /api/auth/login tarda 2,5 s extra.',
-  'mail-missing': 'POST /api/auth/forgot responde igual pero no entrega ningún correo.',
-  'reset-ignores-password': 'POST /api/auth/reset responde 200 pero no cambia la contraseña.',
-  'console-error-on-account': '/api/account omite `preferences`; la página /account emite console.error.',
+  'reset-500': 'POST /api/auth/reset returns 500 (the token is not consumed).',
+  'login-slow': 'POST /api/auth/login takes an extra 2.5 s.',
+  'mail-missing': 'POST /api/auth/forgot answers as usual but delivers no email.',
+  'reset-ignores-password': 'POST /api/auth/reset returns 200 but does not change the password.',
+  'console-error-on-account': '/api/account omits `preferences`; the /account page logs console.error.',
 };
 
 const PASSWORD_RULES = [
-  { id: 'length', text: 'Al menos 8 caracteres', test: (p) => p.length >= 8 },
-  { id: 'upper', text: 'Una letra mayúscula', test: (p) => /\p{Lu}/u.test(p) },
-  { id: 'lower', text: 'Una letra minúscula', test: (p) => /\p{Ll}/u.test(p) },
-  { id: 'digit', text: 'Un número', test: (p) => /\d/.test(p) },
+  { id: 'length', text: 'At least 8 characters', test: (p) => p.length >= 8 },
+  { id: 'upper', text: 'One uppercase letter', test: (p) => /\p{Lu}/u.test(p) },
+  { id: 'lower', text: 'One lowercase letter', test: (p) => /\p{Ll}/u.test(p) },
+  { id: 'digit', text: 'One number', test: (p) => /\d/.test(p) },
 ];
 const PASSWORD_MAX = 128;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -473,12 +473,12 @@ function passwordProblems(password) {
 }
 
 function passwordFieldError(password) {
-  if (!password) return 'Introduce una contraseña';
+  if (!password) return 'Enter a password';
   const failed = passwordProblems(password);
   if (failed.length === 0) return null;
-  if (failed.includes('max')) return `La contraseña no puede superar ${PASSWORD_MAX} caracteres`;
+  if (failed.includes('max')) return `Password cannot be longer than ${PASSWORD_MAX} characters`;
   const texts = PASSWORD_RULES.filter((r) => failed.includes(r.id)).map((r) => r.text.toLowerCase());
-  return `La contraseña no cumple: ${texts.join(', ')}`;
+  return `Password needs: ${texts.join(', ')}`;
 }
 
 function authError(req, res, status, code, message, more = {}, opts = {}) {
@@ -486,7 +486,7 @@ function authError(req, res, status, code, message, more = {}, opts = {}) {
 }
 
 function validationError(req, res, fields, opts = {}) {
-  authError(req, res, 422, 'validation_failed', 'Revisa los campos marcados', { fields }, opts);
+  authError(req, res, 422, 'validation_failed', 'Check the highlighted fields', { fields }, opts);
 }
 
 /** Session for the request, but only if it maps to an existing account. */
@@ -524,11 +524,11 @@ function publicUser(user) {
 }
 
 function checkResetToken(token) {
-  if (!token) return { ok: false, status: 400, reason: 'missing', message: 'Falta el token de restablecimiento en el enlace.' };
+  if (!token) return { ok: false, status: 400, reason: 'missing', message: 'The reset link is missing its token.' };
   const rec = resetTokens.get(token);
-  if (!rec) return { ok: false, status: 404, reason: 'unknown', message: 'El enlace de restablecimiento no es válido.' };
-  if (rec.usedAt) return { ok: false, status: 410, reason: 'used', message: 'Este enlace ya se utilizó. Solicita uno nuevo.' };
-  if (rec.expiresAt <= now()) return { ok: false, status: 410, reason: 'expired', message: 'Este enlace ha caducado (es válido 15 minutos). Solicita uno nuevo.' };
+  if (!rec) return { ok: false, status: 404, reason: 'unknown', message: 'This reset link is not valid.' };
+  if (rec.usedAt) return { ok: false, status: 410, reason: 'used', message: 'This link has already been used. Request a new one.' };
+  if (rec.expiresAt <= now()) return { ok: false, status: 410, reason: 'expired', message: 'This link has expired (links are valid for 15 minutes). Request a new one.' };
   return { ok: true, rec };
 }
 
@@ -581,46 +581,46 @@ function renderMailbox(req, url) {
       <li class="card mail" data-testid="mail-item" data-mail-id="${escapeHtml(m.id)}" data-to="${escapeHtml(m.to)}" aria-labelledby="${escapeHtml(m.id)}-subject">
         <h2 id="${escapeHtml(m.id)}-subject" data-testid="mail-subject">${escapeHtml(m.subject)}</h2>
         <dl class="kv">
-          <dt>Para</dt><dd data-testid="mail-to">${escapeHtml(m.to)}</dd>
-          <dt>De</dt><dd>${escapeHtml(m.from)}</dd>
-          <dt>Enviado</dt><dd data-testid="mail-sent-at"><time datetime="${escapeHtml(m.sentAt)}">${escapeHtml(m.sentAt)}</time></dd>
+          <dt>To</dt><dd data-testid="mail-to">${escapeHtml(m.to)}</dd>
+          <dt>From</dt><dd>${escapeHtml(m.from)}</dd>
+          <dt>Sent</dt><dd data-testid="mail-sent-at"><time datetime="${escapeHtml(m.sentAt)}">${escapeHtml(m.sentAt)}</time></dd>
         </dl>
         <pre class="mail-body" data-testid="mail-body">${escapeHtml(m.text)}</pre>
-        <p><a class="btn primary" href="${escapeHtml(m.path)}" data-testid="mail-reset-link">Restablecer contraseña</a></p>
+        <p><a class="btn primary" href="${escapeHtml(m.path)}" data-testid="mail-reset-link">Reset password</a></p>
       </li>`,
     )
     .join('');
   const body = list.length
-    ? `<ol class="mailbox" aria-label="Correos recibidos" data-testid="mailbox-list">${items}</ol>`
-    : `<p class="card" data-testid="mailbox-empty">No hay correos${to ? ` para ${escapeHtml(to)}` : ''} todavía.</p>`;
+    ? `<ol class="mailbox" aria-label="Received emails" data-testid="mailbox-list">${items}</ol>`
+    : `<p class="card" data-testid="mailbox-empty">No emails${to ? ` for ${escapeHtml(to)}` : ''} yet.</p>`;
   return `<!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DevLab — Buzón</title>
+  <title>DevLab — Mailbox</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/theme.js"></script>
 </head>
 <body data-page="mailbox">
   <header class="topbar" role="banner">
-    <div class="brand"><span class="logo" aria-hidden="true">◆</span><span class="brand-name">DevLab</span><span class="brand-sub">Buzón de correo falso</span></div>
-    <nav aria-label="Principal" class="topnav">
-      <a href="/" data-testid="nav-home">Tienda</a>
-      <a href="/login" data-testid="nav-login">Iniciar sesión</a>
-      <a href="/__devlab/mailbox" aria-current="page" data-testid="nav-mailbox">Buzón</a>
+    <div class="brand"><span class="logo" aria-hidden="true">◆</span><span class="brand-name">DevLab</span><span class="brand-sub">Fake mailbox</span></div>
+    <nav aria-label="Main" class="topnav">
+      <a href="/" data-testid="nav-home">Store</a>
+      <a href="/login" data-testid="nav-login">Sign in</a>
+      <a href="/__devlab/mailbox" aria-current="page" data-testid="nav-mailbox">Mailbox</a>
     </nav>
   </header>
   <main id="main" class="narrow">
     <div class="card-head">
-      <h1>Buzón de DevLab</h1>
+      <h1>DevLab mailbox</h1>
       <div class="row">
-        <a class="btn small" href="/__devlab/mailbox${to ? `?to=${encodeURIComponent(to)}` : ''}" data-testid="mailbox-refresh">Actualizar</a>
-        <form method="post" action="/__devlab/mailbox/clear"><button type="submit" class="btn small ghost" data-testid="mailbox-clear">Vaciar buzón</button></form>
+        <a class="btn small" href="/__devlab/mailbox${to ? `?to=${encodeURIComponent(to)}` : ''}" data-testid="mailbox-refresh">Refresh</a>
+        <form method="post" action="/__devlab/mailbox/clear"><button type="submit" class="btn small ghost" data-testid="mailbox-clear">Empty mailbox</button></form>
       </div>
     </div>
-    <p class="hint" data-testid="mailbox-count">${list.length} correo(s)${to ? ` para ${escapeHtml(to)}` : ''}. Los más recientes primero. JSON en <a href="/__devlab/mailbox.json">/__devlab/mailbox.json</a>.</p>
+    <p class="hint" data-testid="mailbox-count">${list.length} email(s)${to ? ` for ${escapeHtml(to)}` : ''}. Newest first. JSON at <a href="/__devlab/mailbox.json">/__devlab/mailbox.json</a>.</p>
     ${body}
   </main>
 </body>
@@ -654,7 +654,7 @@ const authRoutes = {
         name: a.user.name,
         email: a.user.email,
         createdAt: a.user.createdAt,
-        sessionKind: a.session.remember ? 'Persistente (recordarme, 30 días)' : 'De navegador (se cierra al salir)',
+        sessionKind: a.session.remember ? 'Persistent (remember me, 30 days)' : 'Browser session (ends when the browser closes)',
       },
     });
   },
@@ -674,7 +674,7 @@ const authRoutes = {
     const email = normEmail(body.email);
     const password = str(body.password);
     if (!email || !password) {
-      return authError(req, res, 400, 'missing_fields', 'Introduce tu correo y tu contraseña', {}, { timing: { db } });
+      return authError(req, res, 400, 'missing_fields', 'Enter your email and password', {}, { timing: { db } });
     }
     let f = loginFailures.get(email);
     if (f && f.lockedUntil && f.lockedUntil <= now()) {
@@ -684,7 +684,7 @@ const authRoutes = {
     const lockedResponse = (until) => {
       const retryAfter = Math.max(1, Math.ceil((until - now()) / 1000));
       authError(req, res, 423, 'account_locked',
-        `Cuenta bloqueada temporalmente por demasiados intentos fallidos. Inténtalo de nuevo en ${retryAfter} segundos.`,
+        `Account temporarily locked after too many failed attempts. Try again in ${retryAfter} seconds.`,
         { retryAfter, lockedUntil: new Date(until).toISOString() },
         { timing: { db }, headers: { 'Retry-After': String(retryAfter) } });
     };
@@ -703,7 +703,7 @@ const authRoutes = {
       }
       const left = MAX_FAILED_LOGINS - f.count;
       return authError(req, res, 401, 'invalid_credentials',
-        `Correo o contraseña incorrectos. Te quedan ${left} ${left === 1 ? 'intento' : 'intentos'}.`,
+        `Incorrect email or password. ${left} ${left === 1 ? 'attempt' : 'attempts'} left.`,
         { attemptsRemaining: left }, { timing: { db } });
     }
     loginFailures.delete(email);
@@ -725,17 +725,17 @@ const authRoutes = {
     const confirm = str(body.confirm);
     /** @type {Record<string, string>} */
     const fields = {};
-    if (!name) fields.name = 'Introduce tu nombre';
-    else if (name.length > 80) fields.name = 'El nombre no puede superar 80 caracteres';
-    if (!email) fields.email = 'Introduce tu correo electrónico';
-    else if (!EMAIL_RE.test(email)) fields.email = 'Introduce un correo electrónico válido (ej. nombre@dominio.com)';
+    if (!name) fields.name = 'Enter your name';
+    else if (name.length > 80) fields.name = 'Name cannot be longer than 80 characters';
+    if (!email) fields.email = 'Enter your email';
+    else if (!EMAIL_RE.test(email)) fields.email = 'Enter a valid email address (e.g. name@example.com)';
     const pwErr = passwordFieldError(password);
     if (pwErr) fields.password = pwErr;
-    if (!confirm) fields.confirm = 'Repite la contraseña';
-    else if (confirm !== password) fields.confirm = 'Las contraseñas no coinciden';
+    if (!confirm) fields.confirm = 'Re-enter your password';
+    else if (confirm !== password) fields.confirm = 'Passwords do not match';
     if (Object.keys(fields).length) return validationError(req, res, fields, { timing: { db } });
     if (users.has(email)) {
-      return authError(req, res, 409, 'email_taken', 'Ya existe una cuenta con ese correo electrónico', { fields: { email: 'Ya existe una cuenta con ese correo electrónico' } }, { timing: { db } });
+      return authError(req, res, 409, 'email_taken', 'An account with that email already exists', { fields: { email: 'An account with that email already exists' } }, { timing: { db } });
     }
     const user = createUser({ name, email, password });
     counters.auth.registrations++;
@@ -751,7 +751,7 @@ const authRoutes = {
     await sleep(ext);
     const email = normEmail(body.email);
     if (!email || !EMAIL_RE.test(email)) {
-      return validationError(req, res, { email: 'Introduce un correo electrónico válido (ej. nombre@dominio.com)' }, { timing: { ext } });
+      return validationError(req, res, { email: 'Enter a valid email address (e.g. name@example.com)' }, { timing: { ext } });
     }
     const user = users.get(email);
     if (user) {
@@ -766,14 +766,14 @@ const authRoutes = {
         mailbox.unshift({
           id: `mail-${nextMailId++}`,
           to: email,
-          from: 'no-responder@devlab.test',
-          subject: 'Restablece tu contraseña de DevLab',
+          from: 'no-reply@devlab.test',
+          subject: 'Reset your DevLab password',
           text:
-            `Hola, ${user.name}:\n\n` +
-            `Recibimos una solicitud para restablecer la contraseña de tu cuenta de DevLab.\n` +
-            `Abre este enlace para elegir una nueva (caduca en 15 minutos y solo puede usarse una vez):\n\n` +
+            `Hi ${user.name},\n\n` +
+            `We received a request to reset the password for your DevLab account.\n` +
+            `Open this link to choose a new one (it expires in 15 minutes and can only be used once):\n\n` +
             `${link}\n\n` +
-            `Si no fuiste tú, ignora este correo.`,
+            `If you didn't ask for this, you can ignore this email.`,
           link,
           path,
           token,
@@ -804,11 +804,11 @@ const authRoutes = {
     const fields = {};
     const pwErr = passwordFieldError(password);
     if (pwErr) fields.password = pwErr;
-    if (!confirm) fields.confirm = 'Repite la contraseña';
-    else if (confirm !== password) fields.confirm = 'Las contraseñas no coinciden';
+    if (!confirm) fields.confirm = 'Re-enter your password';
+    else if (confirm !== password) fields.confirm = 'Passwords do not match';
     if (Object.keys(fields).length) return validationError(req, res, fields, { timing: { db } });
     if (faultOn(req, url, 'reset-500')) {
-      return authError(req, res, 500, 'internal_error', 'Error interno al actualizar la contraseña (simulado)', {}, { timing: { db } });
+      return authError(req, res, 500, 'internal_error', 'Internal error while updating the password (simulated)', {}, { timing: { db } });
     }
     check.rec.usedAt = now();
     const user = users.get(check.rec.email);
@@ -819,7 +819,7 @@ const authRoutes = {
       for (const [t, s] of sessions) if (s.email === user.email) sessions.delete(t);
     }
     counters.auth.resetsCompleted++;
-    sendJson(req, res, 200, { ok: true, message: 'Contraseña actualizada. Ya puedes iniciar sesión.', redirect: '/login?reset=1' }, { timing: { db } });
+    sendJson(req, res, 200, { ok: true, message: 'Password updated. You can now sign in.', redirect: '/login?reset=1' }, { timing: { db } });
   },
 
   'POST /api/auth/logout': async (req, res) => {
@@ -829,7 +829,7 @@ const authRoutes = {
 
   'GET /api/auth/me': async (req, res) => {
     const a = accountSessionOf(req);
-    if (!a) return authError(req, res, 401, 'unauthenticated', 'No has iniciado sesión');
+    if (!a) return authError(req, res, 401, 'unauthenticated', 'You are not signed in');
     sendJson(req, res, 200, { user: publicUser(a.user), session: { createdAt: a.session.createdAt, remember: Boolean(a.session.remember) } }, { cache: 'private, no-store' });
   },
 
@@ -837,8 +837,8 @@ const authRoutes = {
     const db = jitter(40);
     await sleep(db);
     const a = accountSessionOf(req);
-    if (!a) return authError(req, res, 401, 'unauthenticated', 'Debes iniciar sesión para ver tu cuenta', {}, { timing: { db } });
-    const data = { ...publicUser(a.user), preferences: { language: 'es-ES', newsletter: false } };
+    if (!a) return authError(req, res, 401, 'unauthenticated', 'You must sign in to view your account', {}, { timing: { db } });
+    const data = { ...publicUser(a.user), preferences: { language: 'en-US', newsletter: false } };
     // Fault: drop `preferences`; the account page then hits a TypeError and logs console.error.
     if (faultOn(req, url, 'console-error-on-account')) delete data.preferences;
     sendJson(req, res, 200, data, { timing: { db }, cache: 'private, no-store' });
@@ -852,15 +852,15 @@ const authRoutes = {
   'POST /__devlab/faults': async (req, res) => {
     const body = await readJsonBody(req);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return authError(req, res, 400, 'invalid_body', 'Envía un objeto {"nombre-del-fallo": "on" | "off"}');
+      return authError(req, res, 400, 'invalid_body', 'Send an object {"fault-name": "on" | "off"}');
     }
     const entries = Object.entries(body);
     const unknown = entries.map(([k]) => k).filter((k) => k !== 'all' && !(k in FAULTS));
-    if (unknown.length) return authError(req, res, 400, 'unknown_fault', `Fallo desconocido: ${unknown.join(', ')}`, { known: Object.keys(FAULTS) });
+    if (unknown.length) return authError(req, res, 400, 'unknown_fault', `Unknown fault: ${unknown.join(', ')}`, { known: Object.keys(FAULTS) });
     for (const [name, value] of entries) {
       const on = value === true || value === 'on';
       const off = value === false || value === 'off';
-      if (!on && !off) return authError(req, res, 400, 'invalid_value', `Valor no válido para ${name}: usa "on" u "off"`);
+      if (!on && !off) return authError(req, res, 400, 'invalid_value', `Invalid value for ${name}: use "on" or "off"`);
       const names = name === 'all' ? Object.keys(FAULTS) : [name];
       for (const n of names) on ? activeFaults.add(n) : activeFaults.delete(n);
     }
@@ -875,7 +875,7 @@ const authRoutes = {
     const body = await readJsonBody(req);
     if (Number.isFinite(body.advanceMs)) clockOffsetMs += body.advanceMs;
     else if (Number.isFinite(body.offsetMs)) clockOffsetMs = body.offsetMs;
-    else return authError(req, res, 400, 'invalid_body', 'Envía {"advanceMs": n} o {"offsetMs": n}');
+    else return authError(req, res, 400, 'invalid_body', 'Send {"advanceMs": n} or {"offsetMs": n}');
     sendJson(req, res, 200, { ok: true, offsetMs: clockOffsetMs, now: new Date(now()).toISOString() });
   },
 
@@ -910,7 +910,7 @@ async function orderDetail(req, res, id) {
   await sleep(db);
   sendJson(req, res, 200, {
     id,
-    status: 'enviado',
+    status: 'shipped',
     createdAt: new Date(Date.now() - 86_400_000).toISOString(),
     items: [{ productId: 'p-1', qty: 1 }, { productId: 'p-4', qty: 2 }],
     total: 109.88,
@@ -1001,7 +1001,7 @@ const server = createServer(async (req, res) => {
       counters.byRoute['GET /api/orders/:id'] = (counters.byRoute['GET /api/orders/:id'] ?? 0) + 1;
       await orderDetail(req, res, Number(path.split('/').pop()));
     } else if (path.startsWith('/api/') || path.startsWith('/__devlab/')) {
-      apiError(req, res, 404, 'not_found', `No existe ${req.method} ${path}`);
+      apiError(req, res, 404, 'not_found', `Not found: ${req.method} ${path}`);
     } else if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD', 'X-Request-Id': req.devlabId }).end();
     } else if (path === '/assets/version.js') {
@@ -1013,7 +1013,7 @@ const server = createServer(async (req, res) => {
       await serveFile(req, res, 'index.html');
     } else if (!(await serveFile(req, res, path.slice(1)))) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Request-Id': req.devlabId });
-      res.end('404 — no encontrado');
+      res.end('404 — not found');
     }
   } catch (err) {
     const status = err?.status ?? 500;
@@ -1030,7 +1030,7 @@ server.on('error', (err) => {
 
 server.listen(PORT, HOST, () => {
   const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
-  console.log(`[devlab] DevLab escuchando en http://${HOST}:${port}/  (Ctrl+C para salir)`);
+  console.log(`[devlab] DevLab listening on http://${HOST}:${port}/  (Ctrl+C to quit)`);
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

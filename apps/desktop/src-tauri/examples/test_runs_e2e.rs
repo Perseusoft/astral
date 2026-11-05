@@ -151,21 +151,21 @@ return await astral.test('Login with an account', async () => {{
   await astral.step('Open /account signed out', async () => {{
     await astral.navigate({{url: '{base}/account'}});
     await astral.expect.url('/login?next=');
-    await astral.expect.visible({{role: 'heading', name: 'Iniciar sesión'}});
+    await astral.expect.visible({{role: 'heading', name: 'Sign in'}});
   }});
   await astral.step('Wrong password', async () => {{
-    await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'mala-clave'}});
-    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
-    await astral.expect.text('Correo o contraseña incorrectos');
+    await astral.type({{locator: {{role: 'textbox', name: 'Email'}}, text: 'demo@devlab.test'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Password', exact: true}}, text: 'mala-clave'}});
+    await astral.click({{locator: {{role: 'button', name: 'Sign in'}}}});
+    await astral.expect.text('Incorrect email or password');
     await astral.expect.request({{urlContains: '/api/auth/login', method: 'POST', status: 401}});
     await astral.expect.noErrors({{ignoreStatus: [401]}});
   }});
   await astral.step('Right password', async () => {{
-    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'Demo1234!'}});
-    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Password', exact: true}}, text: 'Demo1234!'}});
+    await astral.click({{locator: {{role: 'button', name: 'Sign in'}}}});
     await astral.expect.url(/\/account$/, {{timeoutMs: 8000}});
-    await astral.expect.text('Hola, Usuaria Demo');
+    await astral.expect.text('Hi, Demo User');
     await astral.expect.noErrors();
   }});
 }}, {{record: 'actions'}});
@@ -183,7 +183,7 @@ return await astral.test('Login with an account', async () => {{
     let clicks: Vec<Value> = steps.iter().flat_map(|s| s["actions"].as_array().cloned().unwrap_or_default()).filter(|a| a["tool"] == "click").collect();
     check(
         "login: each click has a marker point, a caption and a screenshot",
-        !clicks.is_empty() && clicks.iter().all(|a| a["caption"] == "click «Iniciar sesión»" && a["shot"].as_str().is_some_and(|f| dir.join(f).exists())) && clicks.iter().any(|a| a["point"]["x"].is_number()),
+        !clicks.is_empty() && clicks.iter().all(|a| a["caption"] == "click «Sign in»" && a["shot"].as_str().is_some_and(|f| dir.join(f).exists())) && clicks.iter().any(|a| a["point"]["x"].is_number()),
         &format!("{clicks:?}"),
     );
     println!("      report: {}", dir.join("report.html").display());
@@ -194,28 +194,28 @@ return await astral.test('Login with an account', async () => {{
 return await astral.test('Reset a forgotten password', async () => {{
   await astral.step('Request the link', async () => {{
     await astral.navigate({{url: '{base}/forgot-password'}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
-    await astral.click({{locator: {{role: 'button', name: 'Enviar enlace'}}}});
-    await astral.expect.text('Si el correo existe');
+    await astral.type({{locator: {{role: 'textbox', name: 'Email'}}, text: 'demo@devlab.test'}});
+    await astral.click({{locator: {{role: 'button', name: 'Send link'}}}});
+    await astral.expect.text('If that email is registered');
     await astral.expect.request({{urlContains: '/api/auth/forgot', method: 'POST', status: '2xx'}});
   }});
   await astral.step('Open the email', async () => {{
     await astral.navigate({{url: '{base}/__devlab/mailbox'}});
-    await astral.click({{locator: {{role: 'link', name: 'Restablecer contraseña', nth: 0}}}});
+    await astral.click({{locator: {{role: 'link', name: 'Reset password', nth: 0}}}});
     await astral.expect.url('/reset-password?token=', {{timeoutMs: 8000}});
   }});
   await astral.step('Set a new password', async () => {{
-    await astral.type({{locator: {{role: 'textbox', name: 'Nueva contraseña'}}, text: 'Nueva5678'}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Confirmar contraseña'}}, text: 'Nueva5678'}});
-    await astral.click({{locator: {{role: 'button', name: 'Guardar contraseña'}}}});
-    await astral.expect.text('Contraseña actualizada');
+    await astral.type({{locator: {{role: 'textbox', name: 'New password'}}, text: 'Nueva5678'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Confirm password'}}, text: 'Nueva5678'}});
+    await astral.click({{locator: {{role: 'button', name: 'Save password'}}}});
+    await astral.expect.text('Password updated');
     await astral.screenshot({{name: 'password saved'}});
   }});
   await astral.step('Sign in with the new password', async () => {{
     await astral.navigate({{url: '{base}/login'}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'Nueva5678'}});
-    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Email'}}, text: 'demo@devlab.test'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Password', exact: true}}, text: 'Nueva5678'}});
+    await astral.click({{locator: {{role: 'button', name: 'Sign in'}}}});
     await astral.expect.url(/\/account$/, {{timeoutMs: 8000}});
   }});
 }}, {{record: 'video'}});
@@ -238,14 +238,14 @@ return await astral.test('Pay in the store', async () => {{
   await astral.step('Sign in to the store', async () => {{
     await astral.navigate({{url: '{base}/'}});
     // The previous run left a session: log out first.
-    if ((await astral.find({{role: 'button', name: 'Cerrar sesión'}})).count) await astral.click({{locator: {{role: 'button', name: 'Cerrar sesión'}}}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Usuario'}}, text: 'demo'}});
-    await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'demo'}});
-    await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
-    await astral.expect.visible({{role: 'button', name: 'Cerrar sesión'}});
+    if ((await astral.find({{role: 'button', name: 'Sign out'}})).count) await astral.click({{locator: {{role: 'button', name: 'Sign out'}}}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Username'}}, text: 'demo'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Password', exact: true}}, text: 'demo'}});
+    await astral.click({{locator: {{role: 'button', name: 'Sign in'}}}});
+    await astral.expect.visible({{role: 'button', name: 'Sign out'}});
   }});
   await astral.step('Pay', async () => {{
-    await astral.click({{locator: {{role: 'button', name: 'Pagar'}}}});
+    await astral.click({{locator: {{role: 'button', name: 'Pay'}}}});
     await astral.expect.request({{urlContains: '/api/checkout', method: 'POST', status: '2xx'}});
   }});
   await astral.step('No errors after paying', async () => {{

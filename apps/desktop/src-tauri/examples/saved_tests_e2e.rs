@@ -132,16 +132,16 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let script = r"return await astral.test('Login demo with a credential', async () => {
   await astral.step('Open the login page', async () => {
     await astral.navigate({url: astral.url('/login')});
-    if ((await astral.find({role: 'button', name: 'Cerrar sesión'})).count) await astral.click({locator: {role: 'button', name: 'Cerrar sesión'}});
-    await astral.expect.visible({role: 'heading', name: 'Iniciar sesión'});
+    if ((await astral.find({role: 'button', name: 'Sign out'})).count) await astral.click({locator: {role: 'button', name: 'Sign out'}});
+    await astral.expect.visible({role: 'heading', name: 'Sign in'});
   });
   await astral.step('Sign in as devlab.demo', async () => {
-    await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
-    const r = await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo'});
+    await astral.fill({locator: {role: 'textbox', name: 'Email'}, credential: 'devlab.demo', field: 'username'});
+    const r = await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'devlab.demo'});
     if (!r.masked) throw new Error('expected a masked result');
-    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
     await astral.expect.url(/\/account$/, {timeoutMs: 8000});
-    await astral.expect.text('Hola, Usuaria Demo');
+    await astral.expect.text('Hi, Demo User');
     await astral.expect.request({urlContains: '/api/auth/login', method: 'POST', status: 200});
   });
 }, {record: 'actions'});";
@@ -168,7 +168,7 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
 
     // The same server under another origin: refused, nothing typed.
     let other = base.replace("127.0.0.1", "localhost");
-    let code = format!("await astral.navigate({{url: '{other}/login'}}); return await astral.fill({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, credential: 'devlab.demo'}});");
+    let code = format!("await astral.navigate({{url: '{other}/login'}}); return await astral.fill({{locator: {{role: 'textbox', name: 'Password', exact: true}}, credential: 'devlab.demo'}});");
     let r = mcp.call("run_script", json!({"code": code, "tabId": TAB, "timeoutMs": 30_000})).await;
     check("another origin is refused", text(&r).contains("refused") && text(&r).contains("only typed on"), &text(&r));
 

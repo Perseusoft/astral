@@ -3,15 +3,15 @@
 return await astral.test('Login demo with a saved credential', async () => {
   await astral.step('Open the login page', () => astral.navigate({url: astral.url('/login')}));
   await astral.step('Sign in', async () => {
-    await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico', exact: true}, credential: 'devlab.demo', field: 'username'});
-    await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo', field: 'password'});
-    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.fill({locator: {role: 'textbox', name: 'Email', exact: true}, credential: 'devlab.demo', field: 'username'});
+    await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'devlab.demo', field: 'password'});
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
     await astral.expect.url('/account');
-    await astral.expect.text('Hola, Usuaria Demo');
+    await astral.expect.text('Hi, Demo User');
     await astral.expect.noErrors();
   });
   await astral.step('Sign out', async () => {
-    await astral.click({locator: {role: 'button', name: 'Cerrar sesión'}});
+    await astral.click({locator: {role: 'button', name: 'Sign out'}});
     await astral.expect.url('/login');
   });
 }, {record: 'actions'});

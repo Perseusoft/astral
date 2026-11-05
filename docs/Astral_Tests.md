@@ -29,9 +29,9 @@ El archivo es un script normal con los metadatos en un comentario inicial:
 return await astral.test('Login demo', async () => {
   await astral.step('Open the login page', () => astral.navigate({url: astral.url('/login')}));
   await astral.step('Sign in', async () => {
-    await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
-    await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo', field: 'password'});
-    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.fill({locator: {role: 'textbox', name: 'Email'}, credential: 'devlab.demo', field: 'username'});
+    await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'devlab.demo', field: 'password'});
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
     await astral.expect.url('/account');
   });
 }, {record: 'actions'});

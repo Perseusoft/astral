@@ -164,14 +164,14 @@ pub const SAVED_HELP: &str = r#"Saved tests (tool group "tests"). A flow you tes
 - test_save({name, script, ticket: 'owner/repo#123', temporary, ttlDays, record, env, replace}) saves the script to <project>/.astral/tests/<id>.astral.js (versioned) or, with temporary: true, to Astral's data folder for ttlDays (default 7). The script must parse and use only credentials the project declares. test_list({ticket}), test_get({id}) (source, metadata, last runs), test_run({id, env, record, tabId}), test_delete({id, confirm}), astral_project_info().
 - The project is your client's root that holds .astral/ or a git repo (MCP roots), or a folder the user added in Astral. Its .astral/config.json: {project, envs: {local: {baseUrl}}, defaultEnv, credentials: {"<name>": {username, password: SecretRef, otpSecret: SecretRef, fields: {"<field>": "text" | SecretRef}}}} with SecretRef = {keychain: "<id>"} (the user sets it in Astral) | {env: "ASTRAL_TEST_<NAME>"} | {local: "<key>"} (.astral/secrets.local.json, gitignored). Plain-text secrets are rejected. Never write a secret in a script, a test, a config or a message.
 - Language: write test names, step names, screenshot names and any expectation/assertion text in English, whatever language the user, the ticket or the page uses; only locators keep the page's own text (e.g. a Spanish button label).
-- In a script: astral.env() → {name, baseUrl}; astral.url('/login') → baseUrl + path (navigate there instead of hard-coding hosts); astral.credential('devlab.demo') → {name, username, fields} (never a secret); astral.fill({locator: {role: 'textbox', name: 'Contraseña'}, credential: 'devlab.demo', field: 'password'}) (also astral.type; field defaults to 'password'; 'username', 'otp' for the current one-time code, or a fields key). Astral resolves the value itself and types it with real key strokes; you get {typed: true, masked: true}, never the value, and reports show ••••••. A secret is typed only into a sensitive field (password, one-time-code, cc-*) on the env's own origin, so it cannot be read back or sent to another site. run_script takes project and env for this outside a saved test.
+- In a script: astral.env() → {name, baseUrl}; astral.url('/login') → baseUrl + path (navigate there instead of hard-coding hosts); astral.credential('devlab.demo') → {name, username, fields} (never a secret); astral.fill({locator: {role: 'textbox', name: 'Password'}, credential: 'devlab.demo', field: 'password'}) (also astral.type; field defaults to 'password'; 'username', 'otp' for the current one-time code, or a fields key). Astral resolves the value itself and types it with real key strokes; you get {typed: true, masked: true}, never the value, and reports show ••••••. A secret is typed only into a sensitive field (password, one-time-code, cc-*) on the env's own origin, so it cannot be read back or sent to another site. run_script takes project and env for this outside a saved test.
 Example:
 await test_save({name: 'Login demo', ticket: 'Perseusoft/astral#31', script: `return await astral.test('Login demo', async () => {
   await astral.step('Open the login page', () => astral.navigate({url: astral.url('/login')}));
   await astral.step('Sign in', async () => {
-    await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
-    await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo', field: 'password'});
-    await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
+    await astral.fill({locator: {role: 'textbox', name: 'Email'}, credential: 'devlab.demo', field: 'username'});
+    await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'devlab.demo', field: 'password'});
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
     await astral.expect.url('/account');
   });
 }, {record: 'actions'});`}) — then test_open_in_astral({id: 'login-demo'})."#;
@@ -189,13 +189,13 @@ Example:
 return await astral.test('Login demo', async () => {
   await astral.step('Open the store', () => astral.navigate({url: 'http://127.0.0.1:4555/'}));
   await astral.step('Sign in', async () => {
-    await astral.type({locator: {role: 'textbox', name: 'Usuario'}, text: 'demo'});
-    await astral.type({locator: {role: 'textbox', name: 'Contraseña'}, text: 'demo', submit: true});
-    await astral.expect.visible({role: 'button', name: 'Cerrar sesión'});
+    await astral.type({locator: {role: 'textbox', name: 'Username'}, text: 'demo'});
+    await astral.type({locator: {role: 'textbox', name: 'Password'}, text: 'demo', submit: true});
+    await astral.expect.visible({role: 'button', name: 'Sign out'});
     await astral.expect.noErrors();
   });
   await astral.step('Pay', async () => {
-    await astral.click({locator: {role: 'button', name: 'Pagar'}});
+    await astral.click({locator: {role: 'button', name: 'Pay'}});
     await astral.expect.request({urlContains: '/api/', method: 'POST', status: '2xx'});
   });
 }, {continueOnFailure: true, record: 'actions'});"#;
