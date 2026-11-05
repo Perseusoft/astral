@@ -50,5 +50,17 @@ rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Windows transport (`transport/pipe.rs`): the named pipe's and the dev
+# directory's owner-only DACLs, and the peer process's user SID. 0.59 is the
+# version astral-plugins already pulls in.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 tempfile = "3"

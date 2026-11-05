@@ -53,7 +53,27 @@ async fn connect(paths: &DevPaths) -> Result<tokio::net::UnixStream, BridgeError
     Ok(stream)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+async fn connect(paths: &DevPaths) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, BridgeError> {
+    let Ok(token) = transport::read_token(paths) else {
+        return Err(BridgeError::NotRunning);
+    };
+    // The server's user is checked inside `connect_pipe`, before the token
+    // goes anywhere.
+    let mut stream = match transport::connect_pipe(paths).await? {
+        Ok(s) => s,
+        Err(transport::PipeOpenFailure::Busy) => return Err(BridgeError::Stale),
+        Err(_) => return Err(BridgeError::NotRunning),
+    };
+    transport::client_handshake(&mut stream, &token).await.map_err(|e| match e {
+        TransportError::Auth(m) => BridgeError::Refused(m),
+        other => BridgeError::Transport(other),
+    })?;
+    Ok(stream)
+}
+
+#[cfg(not(any(unix, windows)))]
+#[allow(clippy::unused_async)]
 async fn connect(_paths: &DevPaths) -> Result<tokio::io::DuplexStream, BridgeError> {
     Err(BridgeError::Transport(TransportError::Unsupported))
 }

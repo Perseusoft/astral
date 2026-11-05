@@ -557,9 +557,10 @@ impl<H: Host> McpServer<H> {
     ///
     /// # Errors
     ///
-    /// [`TransportError`] when the directory, token or socket cannot be set up
-    /// safely, and [`TransportError::Unsupported`] off Unix.
-    #[cfg(unix)]
+    /// [`TransportError`] when the directory, token or socket (named pipe on
+    /// Windows) cannot be set up safely, and [`TransportError::Unsupported`]
+    /// elsewhere.
+    #[cfg(any(unix, windows))]
     pub fn start(host: Arc<H>, paths: DevPaths, audit: Option<AuditLog>) -> Result<Self, TransportError> {
         transport::prepare_dir(&paths)?;
         let token = transport::new_token()?;
@@ -575,7 +576,7 @@ impl<H: Host> McpServer<H> {
     /// # Errors
     ///
     /// Always [`TransportError::Unsupported`] on this platform.
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn start(_host: Arc<H>, _paths: DevPaths, _audit: Option<AuditLog>) -> Result<Self, TransportError> {
         Err(TransportError::Unsupported)
     }
@@ -645,7 +646,7 @@ impl<H: Host> McpServer<H> {
     /// # Errors
     ///
     /// When the new token cannot be written (the sessions are killed anyway).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn disconnect_all(&self) -> Result<(), TransportError> {
         for s in self.shared.sessions.lock().values() {
             s.ct.cancel();
@@ -659,7 +660,7 @@ impl<H: Host> McpServer<H> {
     /// # Errors
     ///
     /// Always [`TransportError::Unsupported`] on this platform.
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn disconnect_all(&self) -> Result<(), TransportError> {
         Err(TransportError::Unsupported)
     }
@@ -675,13 +676,20 @@ impl<H: Host> McpServer<H> {
     }
 }
 
-#[cfg(unix)]
-async fn accept_loop<H: Host>(listener: tokio::net::UnixListener, shared: Arc<Shared<H>>, ct: CancellationToken) {
+/// Accept connections; the peer's user is checked by `transport::accept`
+/// (peer uid on Unix, the client process's user SID on Windows) before a byte
+/// is read.
+#[cfg(any(unix, windows))]
+async fn accept_loop<H: Host>(mut listener: transport::Listener, shared: Arc<Shared<H>>, ct: CancellationToken) {
     loop {
         let stream = tokio::select! {
             () = ct.cancelled() => break,
-            r = listener.accept() => match r {
-                Ok((s, _)) => s,
+            r = transport::accept(&mut listener) => match r {
+                Ok(transport::Accepted::Peer(s)) => s,
+                Ok(transport::Accepted::Refused(peer)) => {
+                    tracing::warn!(%peer, "devmcp: refused a connection from another user");
+                    continue;
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "devmcp: accept failed");
                     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -689,21 +697,16 @@ async fn accept_loop<H: Host>(listener: tokio::net::UnixListener, shared: Arc<Sh
                 }
             },
         };
-        let peer_uid = stream.peer_cred().map(|c| c.uid());
-        match peer_uid {
-            Ok(uid) if transport::peer_uid_allowed(uid, transport::our_uid()) => {}
-            other => {
-                tracing::warn!(peer = ?other.ok(), "devmcp: refused a connection from another user");
-                continue;
-            }
-        }
         tokio::spawn(serve_connection(stream, Arc::clone(&shared), ct.child_token()));
     }
 }
 
-#[cfg(unix)]
-async fn serve_connection<H: Host>(stream: tokio::net::UnixStream, shared: Arc<Shared<H>>, ct: CancellationToken) {
+#[cfg(any(unix, windows))]
+async fn serve_connection<H: Host>(stream: transport::Stream, shared: Arc<Shared<H>>, ct: CancellationToken) {
+    #[cfg(unix)]
     let (read, mut write) = stream.into_split();
+    #[cfg(windows)]
+    let (read, mut write) = tokio::io::split(stream);
     let expected = shared.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let reader = match transport::accept_handshake(read, &mut write, &expected).await {
         Ok(r) => r,
