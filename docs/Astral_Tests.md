@@ -185,6 +185,93 @@ Contrato TypeScript completo en `apps/desktop/src-tauri/src/devmcp/saved_tests.r
   y `astral_secret_clear` (llavero o `secrets.local.json`; las referencias
   `env` se rechazan).
 
+## Rendimiento de las páginas (#33)
+
+Astral mide la carga y el renderizado de **cada documento** que muestra una
+pestaña capturada (la que vigila el cajón de DevTools o la que un agente puede
+alcanzar; con el modo desarrollador apagado basta con que el cajón la vigile).
+Lo mismo lo ven el usuario (pestaña Rendimiento del cajón), los agentes
+(`page_performance`) y los informes de pruebas.
+
+Código: `crates/astral-mcp/js/agent.js` (recolector, mundo aislado: la página
+no lo ve ni lo puede falsear), `crates/astral-mcp/src/perf.rs` (validación,
+umbrales, historial), `feed.rs` (cajón) y
+`apps/desktop/src-tauri/src/devmcp/mod.rs` (comandos y contrato TS).
+
+### Qué se mide
+
+| Métrica | Origen | WebKit (macOS 27, medido) |
+|---|---|---|
+| DNS, conexión, TLS, espera, TTFB, descarga, `domInteractive`, `DOMContentLoaded`, `load`, bytes | Navigation Timing L2 | Sí |
+| FCP | `paint` | Sí (sin entrada `first-paint`: FP no disponible) |
+| LCP y su elemento | `largest-contentful-paint` | Sí |
+| INP | `event` + `first-input` (p98, aproximación de web-vitals) | Sí; «pendiente» hasta la primera interacción |
+| CLS | `layout-shift` (ventanas de sesión) | **No** |
+| Tareas largas y tiempo de bloqueo | `longtask` | **No** |
+| Recursos por tipo (número y bytes) | Resource Timing | Sí; los de otro origen sin `Timing-Allow-Origin` cuentan como «restringidos» (tamaños en 0) |
+| Memoria JS | `performance.memory` | **No** |
+
+Todo se detecta en tiempo de ejecución (`PerformanceObserver.supportedEntryTypes`).
+Lo que el motor no puede medir se marca `unsupported` (en la UI: «no
+disponible»), lo que puede pero aún no ocurrió, `pending`; nunca 0.
+
+Calificaciones con los umbrales de web-vitals (bueno ≤ primero, malo >
+segundo): TTFB 0,8/1,8 s · FCP 1,8/3 s · LCP 2,5/4 s · CLS 0,1/0,25 · INP
+200/500 ms.
+
+### Cuándo se informa
+
+El recolector envía una instantánea con cada vaciado de recursos sólo si algo
+cambió: durante la carga, al terminar `load`, a medida que evolucionan LCP e
+INP, y marcada `final` en `pagehide` o al ocultarse la página. Lo último que
+Rust vacía antes de que el documento se vaya es la cifra final (el cajón vacía
+cada 250 ms y al empezar cada navegación). Una navegación SPA no crea un
+registro nuevo: el registro es del documento.
+
+### Dónde queda
+
+- **Por pestaña**: hasta 50 documentos, actualizados en su sitio (nuevo `seq`
+  en cada cambio), enlazados a la marca de navegación de su documento
+  (`navId`). Sobreviven a recargas; se van con la pestaña.
+- **Historial por página** (origen + ruta, sin query): las últimas 20 cargas
+  de las 200 páginas cargadas más recientemente, de cualquier pestaña, para
+  comparar si una página mejoró o empeoró. **Sólo en memoria**: sobrevive a
+  cerrar la pestaña, no a cerrar Astral. Decisión: los datos del cajón (red,
+  consola) tampoco se persisten, y los números que importan conservar ya
+  quedan en disco en los informes de pruebas.
+- **Agentes**: una copia aparte, sólo de pestañas que pueden alcanzar (lo
+  capturado sólo para el cajón nunca les llega).
+
+### Herramienta MCP `page_performance` (grupo `network`)
+
+`page_performance({tabId, navId?, url?, history? = 5})`: el documento más
+reciente de la pestaña (o el de `navId`, o la última carga de `url`), con
+métricas calificadas, fases de navegación, recursos, tareas largas y memoria;
+y las `history` cargas anteriores de la misma página con la comparación de
+cada métrica contra su mediana (`better` / `same` / `worse`). Desde
+`run_script`: `astral.pagePerformance({...})`.
+
+### En los informes de pruebas (#31)
+
+`report.json` incluye `performance`: el registro de la página en la que
+empezó la prueba y el de cada navegación durante la ejecución.
+`report.html` muestra una tabla «Rendimiento» (con colores bueno / mejorable /
+malo y el detalle de cada navegación) y el resumen en markdown añade la tabla
+«Rendimiento por navegación».
+
+### Cajón de DevTools (comandos Tauri, ventana principal)
+
+- `devtools_perf_list({tabId, sinceSeq?}) → {records, lastSeq}`
+- `devtools_perf_history({url, limit? = 10}) → PerfSample[]` (máx. 20)
+- `devtools:activity` trae `perf?: PerfRecord[]` (quedarse con la fila más
+  nueva por `id`).
+- `devtools_activity_clear({tabId, what: 'perf'})` vacía la lista de la
+  pestaña (no el historial).
+- Las peticiones de la pestaña Red ganan `timing.queueMs` y
+  `timing.restricted` (fases retenidas por el navegador).
+
+Tipos completos en el contrato TS de `devmcp/mod.rs`.
+
 ## Prueba de extremo a extremo
 
 `apps/desktop/src-tauri/examples/saved_tests_e2e.rs` guarda una prueba con una
