@@ -390,7 +390,7 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
         return answer(listProjects()) as Promise<T>;
       case 'astral_projects_add': {
         const root = String(args.root ?? '').trim();
-        if (!root.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(root)) throw new Error("type the folder's absolute path (e.g. /Users/me/code/my-app)");
+        if (!root.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(root)) throw new Error(`${JSON.stringify(root.slice(0, 80))} is not an absolute path — paste a path starting with / (e.g. /Users/me/code/my-app)`);
         if (!userProjects.some((p) => p.root === root)) {
           userProjects.push({ root, name: root.split(/[\\/]/).filter(Boolean).pop() ?? root });
         }

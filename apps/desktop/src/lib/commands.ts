@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { language } from '../store/language';
 
 /**
@@ -1627,6 +1628,27 @@ export const testsOpenReport = (runId: string, what: 'report' | 'folder' | 'vide
 
 export const astralProjectsList = (): Promise<AstralProject[]> => testsBackend.invoke<AstralProject[]>('astral_projects_list');
 export const astralProjectsAdd = (root: string): Promise<void> => testsBackend.invoke('astral_projects_add', { root });
+/**
+ * The OS folder picker (`tauri-plugin-dialog`, `dialog:allow-open` only).
+ * Resolves the chosen folder's path, or `null` when the user cancels. The path
+ * is not trusted: it goes to `astral_projects_add`, which validates it in Rust
+ * exactly like a typed one.
+ */
+export type FolderPicker = (title: string) => Promise<string | null>;
+
+const dialogFolderPicker: FolderPicker = async (title) => {
+  const picked = await openDialog({ directory: true, multiple: false, title });
+  return typeof picked === 'string' ? picked : null;
+};
+
+let folderPicker: FolderPicker = dialogFolderPicker;
+
+/** Swap the folder picker (tests, fixtures). `null` restores the OS dialog. */
+export function setFolderPicker(next: FolderPicker | null): void {
+  folderPicker = next ?? dialogFolderPicker;
+}
+
+export const pickFolder = (title: string): Promise<string | null> => folderPicker(title);
 export const astralProjectsRemove = (root: string): Promise<void> => testsBackend.invoke('astral_projects_remove', { root });
 export const astralConfigGet = (projectRoot: string): Promise<AstralProjectConfig> =>
   testsBackend.invoke<AstralProjectConfig>('astral_config_get', { projectRoot });

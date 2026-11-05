@@ -79,6 +79,7 @@ afterEach(() => {
   host.remove();
   backend.dispose();
   commands.setTestsBackend(null);
+  commands.setFolderPicker(null);
 });
 
 async function expandProject() {
@@ -88,6 +89,41 @@ async function expandProject() {
 }
 
 describe('projects', () => {
+  it('adds the folder chosen in the OS picker, and nothing when it is cancelled', async () => {
+    const titles: string[] = [];
+    let next: string | null = null;
+    commands.setFolderPicker(async (title) => {
+      titles.push(title);
+      return next;
+    });
+    const pick = q<HTMLButtonElement>('[data-projects-pick]')!;
+    expect(pick.textContent).toBe('Choose folder…');
+    // The picker is the primary action: it comes before the paste field.
+    expect(pick.compareDocumentPosition(q('#projects-add-input')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    pick.click();
+    await settle();
+    expect(titles).toEqual(['Choose a project folder']);
+    expect(calls('astral_projects_add')).toEqual([]);
+
+    next = '/Users/dev/code/picked';
+    pick.click();
+    await settle();
+    expect(calls('astral_projects_add')).toEqual([{ root: '/Users/dev/code/picked' }]);
+    expect(q('[data-project-row="/Users/dev/code/picked"]')).not.toBeNull();
+    expect(q('[data-projects-error]')).toBeNull();
+  });
+
+  it('says so when the folder picker cannot open', async () => {
+    commands.setFolderPicker(async () => {
+      throw new Error('dialog unavailable');
+    });
+    q<HTMLButtonElement>('[data-projects-pick]')!.click();
+    await settle();
+    expect(q('[data-projects-error]')?.textContent).toBe('Could not open the folder picker: dialog unavailable');
+    expect(calls('astral_projects_add')).toEqual([]);
+  });
+
   it('lists, adds and removes folders', async () => {
     expect(q(`[data-project-row="${fixtures.FIXTURE_PROJECT}"]`)).not.toBeNull();
     // An MCP client's root is listed, marked, and not removable here.
@@ -108,6 +144,7 @@ describe('projects', () => {
     q<HTMLFormElement>('[data-projects-add]')!.requestSubmit();
     await settle();
     expect(q('[data-projects-error]')?.textContent).toContain('absolute path');
+    expect(q('[data-projects-error]')?.textContent).toContain('"relative/path"');
 
     q<HTMLButtonElement>('[data-project-row="/Users/dev/code/shop"] [data-project-remove]')!.click();
     await settle();

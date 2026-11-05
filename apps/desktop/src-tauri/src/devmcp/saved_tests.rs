@@ -290,14 +290,93 @@ pub async fn astral_projects_list(webview: tauri::Webview) -> Result<Vec<Project
     tokio::task::spawn_blocking(move || projects.iter().map(|(p, origin)| project::project_info(p, origin, &keychain_get)).collect()).await.map_err(|e| e.to_string())
 }
 
-/// A typed path the user wants as a project: absolute, an existing folder,
-/// not the file-system root. Returns its canonical form.
-fn validated_folder(root: &str) -> Result<PathBuf, String> {
-    let p = Path::new(root.trim());
-    if !p.is_absolute() {
-        return Err("type the folder's absolute path (e.g. /Users/me/code/my-app)".into());
+/// How much of a rejected input an error message echoes back.
+const ECHO_MAX_CHARS: usize = 80;
+
+/// One layer of matching surrounding quotes a copied path often carries:
+/// straight, backtick (Markdown) and typographic.
+const QUOTE_PAIRS: [(char, char); 5] = [('"', '"'), ('\'', '\''), ('`', '`'), ('\u{201C}', '\u{201D}'), ('\u{2018}', '\u{2019}')];
+
+/// Characters a shell escapes with a backslash when a folder is dragged into
+/// a terminal (`/Users/me/My\ Projects`). Only these are unescaped: a
+/// backslash before anything else is kept as typed.
+#[cfg(not(windows))]
+const SHELL_ESCAPED: &str = " ()'\"&;!$`[]{}*?#~<>|,";
+
+/// The input as the user most likely meant it: trimmed, one layer of
+/// surrounding quotes removed, a `file://` URL turned into its path
+/// (percent-decoded), a leading `~` expanded to `home`, and shell-escaped
+/// characters unescaped. Pure, so every case is testable; it validates
+/// nothing — `validated_folder` still requires an existing absolute folder.
+fn normalized_path_input(raw: &str, home: Option<&Path>) -> PathBuf {
+    let mut s = raw.trim();
+    for (open, close) in QUOTE_PAIRS {
+        if let Some(inner) = s.strip_prefix(open).and_then(|rest| rest.strip_suffix(close)) {
+            s = inner.trim();
+            break;
+        }
     }
-    let canon = std::fs::canonicalize(p).map_err(|_| format!("{} does not exist", p.display()))?;
+
+    if s.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
+        // A URL that is not a local file path is left as typed and refused
+        // below as not absolute.
+        if let Ok(path) = url::Url::parse(s).map_err(drop).and_then(|u| u.to_file_path()) {
+            return path;
+        }
+        return PathBuf::from(s);
+    }
+
+    #[cfg(not(windows))]
+    let unescaped = {
+        let mut out = String::with_capacity(s.len());
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            match chars.peek() {
+                Some(&next) if c == '\\' && SHELL_ESCAPED.contains(next) => {
+                    out.push(next);
+                    chars.next();
+                }
+                _ => out.push(c),
+            }
+        }
+        out
+    };
+    #[cfg(windows)]
+    let unescaped = s.to_owned();
+
+    match (unescaped.as_str(), home) {
+        ("~", Some(home)) => home.to_path_buf(),
+        (rest, Some(home)) if rest.starts_with("~/") || (cfg!(windows) && rest.starts_with("~\\")) => home.join(&rest[2..]),
+        _ => PathBuf::from(unescaped),
+    }
+}
+
+/// `raw` trimmed, cut to `ECHO_MAX_CHARS` and debug-quoted, so the message
+/// shows exactly what arrived — quotes, backticks and newlines included.
+fn echo(raw: &str) -> String {
+    let raw = raw.trim();
+    let mut shown: String = raw.chars().take(ECHO_MAX_CHARS).collect();
+    if raw.chars().nth(ECHO_MAX_CHARS).is_some() {
+        shown.push('…');
+    }
+    format!("{shown:?}")
+}
+
+/// A typed, pasted or picked path the user wants as a project: absolute, an
+/// existing folder, not the file-system root. Returns its canonical form.
+/// The input is normalized first (`normalized_path_input`); canonicalizing
+/// afterwards is what the security properties rest on, so normalization
+/// cannot widen what is accepted beyond "an existing folder that is not /".
+fn validated_folder(root: &str) -> Result<PathBuf, String> {
+    if root.trim().is_empty() {
+        return Err("choose a folder or paste its absolute path".into());
+    }
+    let p = normalized_path_input(root, dirs::home_dir().as_deref());
+    if !p.is_absolute() {
+        let example = if cfg!(windows) { "a drive letter (e.g. C:\\Users\\me\\code\\my-app)" } else { "/ (e.g. /Users/me/code/my-app)" };
+        return Err(format!("{} is not an absolute path — paste a path starting with {example}", echo(root)));
+    }
+    let canon = std::fs::canonicalize(&p).map_err(|_| format!("{} does not exist", p.display()))?;
     if !canon.is_dir() {
         return Err(format!("{} is not a folder", canon.display()));
     }
@@ -492,6 +571,87 @@ mod tests {
         assert!(validated_folder(&f.display().to_string()).unwrap_err().contains("not a folder"));
         let ok = validated_folder(&format!("  {}  ", dir.path().display())).unwrap();
         assert_eq!(ok, std::fs::canonicalize(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn pasted_paths_are_normalized() {
+        let home = Path::new("/home/me");
+        let n = |raw: &str| normalized_path_input(raw, Some(home));
+        let want = PathBuf::from("/Users/me/code/my app");
+        // Whitespace and newlines around it.
+        assert_eq!(n("  /Users/me/code/my app \n"), want);
+        // One layer of straight, single, backtick and smart quotes.
+        assert_eq!(n("\"/Users/me/code/my app\""), want);
+        assert_eq!(n("'/Users/me/code/my app'"), want);
+        assert_eq!(n("`/Users/me/code/my app`"), want);
+        assert_eq!(n("\u{201C}/Users/me/code/my app\u{201D}"), want);
+        assert_eq!(n("\u{2018}/Users/me/code/my app\u{2019}"), want);
+        assert_eq!(n(" \" /Users/me/code/my app \" "), want);
+        // Only one layer, and only matching pairs.
+        assert_eq!(n("\"'/x'\""), PathBuf::from("'/x'"));
+        assert_eq!(n("\"/x'"), PathBuf::from("\"/x'"));
+        assert_eq!(n("\""), PathBuf::from("\""));
+        // A leading ~ is the home folder; ~user is not expanded.
+        assert_eq!(n("~"), PathBuf::from("/home/me"));
+        assert_eq!(n("~/code/app"), PathBuf::from("/home/me/code/app"));
+        assert_eq!(n("\"~/code/app\""), PathBuf::from("/home/me/code/app"));
+        assert_eq!(n("~other/app"), PathBuf::from("~other/app"));
+        assert_eq!(normalized_path_input("~/code", None), PathBuf::from("~/code"));
+        // A file:// URL, percent-decoded.
+        #[cfg(not(windows))]
+        {
+            assert_eq!(n("file:///Users/me/code/my%20app"), want);
+            assert_eq!(n("FILE:///Users/me/code/my%20app/"), PathBuf::from("/Users/me/code/my app/"));
+            assert_eq!(n("file://localhost/Users/me/code/my%20app"), want);
+            assert!(!n("file://example.com/share").is_absolute());
+            // Shell-escaped characters, as when a folder is dragged into a terminal.
+            assert_eq!(n("/Users/me/code/my\\ app"), want);
+            assert_eq!(n("~/My\\ Projects/a\\ \\(1\\)"), PathBuf::from("/home/me/My Projects/a (1)"));
+            assert_eq!(n("/a\\b"), PathBuf::from("/a\\b"));
+        }
+    }
+
+    #[test]
+    fn a_rejected_path_says_what_was_received() {
+        let err = validated_folder("relative/path").unwrap_err();
+        assert!(err.contains("\"relative/path\""), "{err}");
+        assert!(err.contains("not an absolute path"), "{err}");
+        let err = validated_folder("\"\"relative\"\"").unwrap_err();
+        assert!(err.starts_with(r#""\"\"relative\"\"" is not"#), "{err}");
+        let long = "x".repeat(200);
+        let err = validated_folder(&long).unwrap_err();
+        assert!(err.contains(&format!("\"{}…\"", "x".repeat(80))), "{err}");
+        assert!(!err.contains(&"x".repeat(81)), "{err}");
+        assert!(validated_folder("  \n ").unwrap_err().contains("choose a folder"));
+        assert!(validated_folder("file://example.com/share").unwrap_err().contains("not an absolute path"));
+    }
+
+    #[test]
+    fn normalized_paths_still_must_be_existing_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("my app (1)");
+        std::fs::create_dir(&sub).unwrap();
+        let canon = std::fs::canonicalize(&sub).unwrap();
+        let shown = sub.display().to_string();
+        let mut inputs = vec![
+            format!("\"{shown}\""),
+            format!("`{shown}`"),
+            format!("\u{201C}{shown}\u{201D}"),
+            url::Url::from_file_path(&sub).unwrap().to_string(),
+        ];
+        if cfg!(not(windows)) {
+            inputs.push(shown.replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)"));
+        }
+        for input in inputs {
+            assert_eq!(validated_folder(&input).unwrap(), canon, "{input}");
+        }
+        assert!(validated_folder(&format!("\"{}/missing\"", dir.path().display())).unwrap_err().contains("does not exist"));
+        assert!(validated_folder("\"/\"").is_err());
+        assert!(validated_folder("file:///").is_err());
+        #[cfg(not(windows))]
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(validated_folder("~").unwrap(), std::fs::canonicalize(home).unwrap());
+        }
     }
 
     #[test]

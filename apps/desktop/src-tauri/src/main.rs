@@ -152,6 +152,10 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // The native folder picker for Settings → Developer → Projects. The
+        // capability grants `dialog:allow-open` only; the chosen path is
+        // validated by `astral_projects_add` like a typed one.
+        .plugin(tauri_plugin_dialog::init())
         // The updater is a plugin in Tauri 2. `plugins.updater` in
         // tauri.conf.json is read by *this* line and by nothing else: without
         // it the endpoint, the public key and the whole block are inert, which

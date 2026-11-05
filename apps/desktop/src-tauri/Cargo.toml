@@ -48,6 +48,10 @@ indexmap = { version = "2", features = ["serde"] }
 urlencoding = "2"
 url = "2"
 tauri-plugin-opener = "2.5.3"
+# The native folder picker behind Settings → Developer → Projects → "Choose
+# folder…". Only `dialog:allow-open` is granted (capabilities/default.json),
+# and the path it returns still goes through `validated_folder` in Rust.
+tauri-plugin-dialog = "2"
 # In-app updates. In Tauri 2 the updater is a plugin: a `plugins.updater` block
 # in tauri.conf.json without this dependency configures nothing, which is the
 # state this repository was in from the day the block was written. The plugin is

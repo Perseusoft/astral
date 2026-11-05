@@ -15,10 +15,17 @@
  *
  * ## Picking a folder
  *
- * The desktop app has no dialog plugin yet (`tauri-plugin-dialog` is not a
- * dependency), so the folder is typed or pasted as an absolute path; Rust
- * validates it. Projects an MCP client exposes as roots (`origin: 'mcp'`) are
- * listed too, but only folders added here can be removed here.
+ * The primary action is "Choose folder…", the OS folder picker
+ * (`tauri-plugin-dialog`; the capability grants `dialog:allow-open` and
+ * nothing else). Pasting a path is the secondary option. Either way the path
+ * goes to `astral_projects_add` and Rust validates it: it trims, strips one
+ * layer of quotes/backticks, accepts `file://` URLs, `~` and shell-escaped
+ * spaces, then canonicalizes and requires an existing folder that is not the
+ * file-system root — and a refusal quotes what it received. (Dropping a folder
+ * on the input is not wired: `dragDropEnabled` is off for the main window, so
+ * Tauri reports no dropped paths.) Projects an MCP client exposes as roots
+ * (`origin: 'mcp'`) are listed too, but only folders added here can be
+ * removed here.
  */
 
 import { type Component, For, Index, Match, Show, Switch, createSignal, onMount } from 'solid-js';
@@ -29,6 +36,7 @@ import {
   astralProjectsAdd,
   astralProjectsList,
   astralProjectsRemove,
+  pickFolder,
   astralSecretClear,
   astralSecretSet,
   type AstralCredentialField,
@@ -390,20 +398,38 @@ export const ProjectsCard: Component = () => {
     }
   }
 
+  /** Add `root` (validated in Rust); `true` when it was added. */
+  async function addRoot(root: string): Promise<boolean> {
+    setAdding(true);
+    try {
+      await astralProjectsAdd(root);
+      await refresh();
+      return true;
+    } catch (err) {
+      setError(t('projects.add_failed', { error: message(err) }));
+      return false;
+    } finally {
+      setAdding(false);
+    }
+  }
+
   async function add(e: Event) {
     e.preventDefault();
     const root = draft().trim();
     if (!root || adding()) return;
-    setAdding(true);
+    if (await addRoot(root)) setDraft('');
+  }
+
+  async function choose() {
+    if (adding()) return;
+    let picked: string | null;
     try {
-      await astralProjectsAdd(root);
-      setDraft('');
-      await refresh();
+      picked = await pickFolder(t('projects.pick_title'));
     } catch (err) {
-      setError(t('projects.add_failed', { error: message(err) }));
-    } finally {
-      setAdding(false);
+      setError(t('projects.pick_failed', { error: message(err) }));
+      return;
     }
+    if (picked) await addRoot(picked);
   }
 
   onMount(() => void refresh());
@@ -428,6 +454,19 @@ export const ProjectsCard: Component = () => {
           </Show>
         )}
       </Show>
+
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+        <button
+          type="button"
+          data-projects-pick
+          onClick={() => void choose()}
+          disabled={adding()}
+          style={{ ...BTN, color: 'var(--text-primary)', background: 'var(--surface-2)', opacity: adding() ? '0.5' : '1' }}
+        >
+          {t('projects.pick')}
+        </button>
+        <span style={HINT}>{t('projects.pick_hint')}</span>
+      </div>
 
       <form data-projects-add onSubmit={add} style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
         <label for="projects-add-input" style={{ ...HINT, color: 'var(--text-secondary)' }}>{t('projects.add_label')}</label>
