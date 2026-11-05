@@ -384,6 +384,11 @@ pub struct Report {
     /// The user stopped it (Astral's Tests panel).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Load and render performance of each document the run's tab showed:
+    /// the page it started on and every navigation during the run, oldest
+    /// first (`perf.rs`; empty when the network group is off).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub performance: Vec<crate::perf::PerfRecord>,
 }
 
 impl Report {
@@ -414,6 +419,7 @@ impl Report {
             ticket: None,
             env: None,
             stopped: false,
+            performance: Vec::new(),
         }
     }
 
@@ -519,6 +525,9 @@ impl Report {
             }
             m.push('\n');
         }
+        if !self.performance.is_empty() {
+            m.push_str(&perf_markdown(&self.performance));
+        }
         let _ = writeln!(m, "- Informe: `{}`", dir.join("report.html").display());
         if let Some(v) = &self.video {
             if let Some(f) = v.mp4.as_ref().or(v.file.as_ref()) {
@@ -559,6 +568,39 @@ impl Report {
             report_json: dir.join("report.json").display().to_string(),
         }
     }
+}
+
+/// A vital as a report cell: `1.20 s (bueno)`, `n/d` when the engine
+/// cannot measure it, `—` when it was not observed.
+#[must_use]
+pub fn vital_cell(name: crate::perf::VitalName, v: crate::perf::Vital) -> String {
+    use crate::perf::MetricStatus;
+    match (v.status, v.value) {
+        (MetricStatus::Measured, Some(x)) => format!("{}{}", crate::perf::fmt_value(name, x), v.rating.map(|r| format!(" ({})", r.label_es())).unwrap_or_default()),
+        (MetricStatus::Unsupported, _) => "n/d".into(),
+        _ => "—".into(),
+    }
+}
+
+/// The performance table of the markdown summary.
+fn perf_markdown(records: &[crate::perf::PerfRecord]) -> String {
+    use std::fmt::Write as _;
+    let mut m = String::from("#### Rendimiento por navegación
+
+| navId | Página | TTFB | FCP | LCP | CLS | INP | Carga |
+|---|---|---|---|---|---|---|---|
+");
+    for r in records {
+        let path = url::Url::parse(&r.url).map_or_else(|_| r.url.clone(), |u| u.path().to_owned());
+        let cells: Vec<String> = crate::perf::vitals_list(&r.vitals).iter().map(|(_, n, v)| vital_cell(*n, *v)).collect();
+        let load = r.navigation.as_ref().and_then(|n| n.load_ms).map_or_else(|| "—".to_owned(), crate::perf::fmt_ms);
+        let _ = writeln!(m, "| {} | `{}` | {} | {load} |", r.nav_id, path.replace('|', "\\|").chars().take(80).collect::<String>(), cells.join(" | "));
+    }
+    m.push_str("
+_n/d: WebKit no lo mide; —: aún no observado (INP requiere una interacción)._
+
+");
+    m
 }
 
 /// One run, listed.

@@ -76,6 +76,7 @@ fn returns(tool: &str) -> &'static str {
     match tool {
         "network_requests" => "{entries:[{seq, kind, method, url, status, durationMs, size, initiator, failed, error?}], nextSince}; fields/verbose add headers, timing, bodies",
         "console_messages" => "{messages:[{seq, level, kind?, text, source?, line?, column?}], nextSince}; verbose adds stack and ts",
+        "page_performance" => "{record: {navId, seq, url, ts, phase, support, navigation?, vitals:{ttfb,fcp,lcp,cls,inp:{status, value?, rating?}}, lcpElement?, interactions, longTasks?, resources, memory?} | null, history:[{navId, ts, vitals, loadMs?, …}], comparison:[{metric, value, median, previousLoads, deltaPct, verdict}], documents:[{navId, seq, url, ts, phase}]}",
         "errors" => "{groups:[{id, kind, count, message, action?:{kind,label,role?}, at?, request?:{method,url,status?,durationMs?}}], nextSeq, hidden}",
         "snapshot" | "snapshot_diff" => "{text, note}: the tree as text, refs inline ([ref=e12])",
         "screenshot" => "{taken, bytes}: images cannot pass through a script; call the screenshot tool to see one",

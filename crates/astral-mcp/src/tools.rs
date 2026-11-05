@@ -399,6 +399,14 @@ impl<H: Host> Handler<H> {
                     let stats = host.hub().stats(id);
                     Ok(Out::PageText { what: format!("per-endpoint network latency of tab {id}"), body: json_text(&stats), trailer: String::new() })
                 }
+                "page_performance" => {
+                    refresh_capture(host, id).await;
+                    let history = usize::try_from(arg_u64(args, "history").unwrap_or(crate::perf::DEFAULT_HISTORY as u64)).unwrap_or(0).min(crate::perf::MAX_HISTORY_ARG);
+                    let records = host.hub().perf(id);
+                    let (body, trailer, data) =
+                        crate::perf::page_performance(id, &records, |u, n| host.hub().perf_history(u, n), arg_u64(args, "navId"), arg_str(args, "url"), history)?;
+                    Ok(Out::Lines { what: format!("page performance of tab {id}"), body, trailer, data })
+                }
                 "console_messages" => {
                     refresh_capture(host, id).await;
                     let (q, verbose) = listing::console_query(args)?;

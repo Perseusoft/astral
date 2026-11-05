@@ -532,6 +532,7 @@ impl<H: Host> Handler<H> {
                 let _ = tokio::time::timeout(Duration::from_secs(2), self.page(&tab, "clearMarks", json!({}), Duration::from_secs(2))).await;
             }
         }
+        r.report.performance = self.run_performance(&r).await;
         r.report.finish(now_ms());
         let keep = self.shared.host.settings().test_runs_keep();
         let (dir, root, id, secrets, report) = (r.dir.clone(), r.root.clone(), r.report.id.clone(), r.secrets.clone(), r.report.clone());
@@ -577,6 +578,23 @@ impl<H: Host> Handler<H> {
         }
         s.finished.push(brief.clone());
         brief
+    }
+
+    /// Page performance of the run's tab: the document the run started on
+    /// and every document loaded since (only with the network group on).
+    async fn run_performance(&self, r: &ActiveRun) -> Vec<crate::perf::PerfRecord> {
+        let Some(tab) = r.tab.as_deref() else { return Vec::new() };
+        if self.allowed("page_performance", tab).await.is_err() {
+            return Vec::new();
+        }
+        let host = &*self.shared.host;
+        refresh_capture(host, tab).await;
+        let all = host.hub().perf(tab);
+        let start = r.report.started_at;
+        let before = all.iter().filter(|p| p.ts < start).max_by_key(|p| p.ts).cloned();
+        let mut out: Vec<crate::perf::PerfRecord> = before.into_iter().chain(all.into_iter().filter(|p| p.ts >= start)).collect();
+        out.sort_by_key(|p| p.ts);
+        out
     }
 
     /// A replay that ended without recording a run (the script did not

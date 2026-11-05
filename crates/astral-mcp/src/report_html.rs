@@ -79,7 +79,7 @@ ul{margin:4px 0;padding-left:20px}li{margin:2px 0}
 code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:6px 0}
 table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
-.ok{color:var(--ok)}.ko{color:var(--bad)}.muted{color:var(--muted)}
+.ok{color:var(--ok)}.ko{color:var(--bad)}.warn{color:var(--run)}.muted{color:var(--muted)}
 details summary{cursor:pointer;color:var(--muted);margin:6px 0}
 footer{color:var(--muted);font-size:12px;margin-top:24px}
 .tl{display:flex;flex-direction:column;gap:10px}.act{display:flex;gap:12px;align-items:flex-start}
@@ -160,6 +160,8 @@ pub fn render(r: &Report) -> String {
         h.push_str("</section>");
     }
 
+    performance(&mut h, &r.performance);
+
     if r.steps.is_empty() {
         h.push_str("<p class=\"muted\">Esta prueba no registró pasos (usa astral.step(nombre, async () =&gt; {…})).</p>");
     }
@@ -173,6 +175,44 @@ pub fn render(r: &Report) -> String {
         r.client.as_deref().map(|c| format!(" · cliente {}", esc(c))).unwrap_or_default()
     );
     h
+}
+
+/// The page-performance card: one row per document, vitals rated, then the
+/// navigation phases and the resources of each.
+fn performance(h: &mut String, records: &[crate::perf::PerfRecord]) {
+    use crate::perf::{fmt_bytes, fmt_ms, vitals_list, Rating};
+    if records.is_empty() {
+        return;
+    }
+    h.push_str("<section class=\"card\"><div class=\"head\"><h2>Rendimiento</h2></div>");
+    h.push_str("<table><tr><th>navId</th><th>Página</th><th>TTFB</th><th>FCP</th><th>LCP</th><th>CLS</th><th>INP</th><th>DOMContentLoaded</th><th>Carga</th><th>Recursos</th></tr>");
+    for r in records {
+        let _ = write!(h, "<tr><td>{}</td><td><code>{}</code></td>", r.nav_id, esc(&r.url));
+        for (_, name, v) in vitals_list(&r.vitals) {
+            let class = match v.rating {
+                Some(Rating::Good) => "ok",
+                Some(Rating::Poor) => "ko",
+                Some(Rating::NeedsImprovement) => "warn",
+                None => "muted",
+            };
+            let _ = write!(h, "<td class=\"{class}\">{}</td>", esc(&crate::testrun::vital_cell(name, v)));
+        }
+        let nav = r.navigation.as_ref();
+        let opt = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), fmt_ms);
+        let _ = write!(
+            h,
+            "<td>{}</td><td>{}</td><td>{} · {}</td></tr>",
+            opt(nav.and_then(|n| n.dom_content_loaded_ms)),
+            opt(nav.and_then(|n| n.load_ms)),
+            r.resources.count,
+            fmt_bytes(r.resources.transfer_bytes + nav.map_or(0.0, |n| n.transfer_bytes))
+        );
+    }
+    h.push_str("</table>");
+    for r in records {
+        let _ = write!(h, "<details><summary>navId {} · {}</summary><pre>{}</pre></details>", r.nav_id, esc(&r.url), esc(&crate::perf::record_lines(r)));
+    }
+    h.push_str("<p class=\"meta\">Umbrales web-vitals (bueno / mejorable / malo): TTFB 0,8/1,8 s · FCP 1,8/3 s · LCP 2,5/4 s · CLS 0,1/0,25 · INP 200/500 ms. n/d: WebKit no lo mide; —: aún no observado.</p></section>");
 }
 
 fn step_card(h: &mut String, s: &Step) {
@@ -435,6 +475,31 @@ mod tests {
     use super::*;
     use crate::testrun::{Action, NetEvidence, Shot};
     use serde_json::json;
+
+    #[test]
+    fn performance_is_rated_per_navigation_in_html_and_markdown() {
+        let now = 1_793_806_212_000;
+        let mut r = Report::new("20261104-153012-perf".into(), "Perf".into(), now, "abcd".into());
+        let snap = json!({
+            "doc": "d1", "url": "https://app.example/login?<x>", "timeOrigin": now + 10, "phase": "loaded",
+            "types": ["event", "largest-contentful-paint", "navigation", "paint", "resource"],
+            "nav": {"type": "navigate", "ttfb": 950, "dcl": 1200, "load": 2100, "transfer": 4000},
+            "fcp": 1000, "lcp": 4500, "interactions": 0, "res": {"script": {"count": 2, "transfer": 2048}}
+        });
+        let mut p = crate::perf::parse_perf(Some(&snap), now + 3000).unwrap();
+        p.nav_id = 4;
+        r.performance.push(p);
+        r.finish(now + 5000);
+        let html = render(&r);
+        assert!(html.contains("<h2>Rendimiento</h2>"), "{html}");
+        assert!(html.contains("<td class=\"ko\">4.50 s (malo)</td>") && html.contains("<td class=\"warn\">950 ms (mejorable)</td>"), "{html}");
+        assert!(html.contains("<td class=\"muted\">n/d</td>"), "CLS is unsupported in WebKit");
+        assert!(!html.contains("<x>"), "escaped");
+        let md = r.markdown(std::path::Path::new("/tmp/run"));
+        assert!(md.contains("#### Rendimiento por navegación") && md.contains("| 4 | `/login` | 950 ms (mejorable) | 1.00 s (bueno) | 4.50 s (malo) | n/d | — | 2.10 s |"), "{md}");
+        let back: Report = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back.performance[0].vitals.lcp.value, Some(4500.0));
+    }
 
     #[test]
     fn renders_escaped_spanish_and_links_only_our_files() {

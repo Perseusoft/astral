@@ -28,6 +28,8 @@ struct Page {
     marks: Vec<Value>,
     cleared: usize,
     shots: usize,
+    /// The document's `timeOrigin` (set on the first resource drain).
+    origin: i64,
 }
 
 struct Fake {
@@ -117,7 +119,18 @@ impl Host for Fake {
                 p.cleared += 1;
                 ok(json!({"cleared": true}))
             }
-            "drainResources" => ok(json!({"resources": [], "lastResourceMsAgo": 10_000})),
+            "drainResources" => {
+                if p.origin == 0 {
+                    p.origin = now_ms() - 800;
+                }
+                ok(json!({"resources": [], "lastResourceMsAgo": 10_000, "perf": {
+                    "doc": "d1", "url": "https://shop.test/", "timeOrigin": p.origin, "phase": "loaded",
+                    "types": ["event", "first-input", "largest-contentful-paint", "navigation", "paint", "resource"],
+                    "nav": {"type": "navigate", "ttfb": 120, "dcl": 300, "load": 650, "transfer": 3000},
+                    "fcp": 400, "lcp": 2700, "lcpEl": "h1", "interactions": if p.logged_in { 1 } else { 0 }, "inp": 90,
+                    "res": {"script": {"count": 2, "transfer": 40000, "decoded": 120_000, "restricted": 0}}
+                }}))
+            }
             _ => Ok(json!({"ok": false, "error": format!("op {op} not scripted")}).to_string()),
         }
     }
@@ -332,6 +345,20 @@ async fn a_run_writes_a_report_with_evidence_and_never_the_password() {
     assert!(res["result"]["contents"][0]["text"].as_str().unwrap().contains("\"status\": \"failed\""), "{res}");
     let (lst, _) = c.request("resources/list", json!({})).await;
     assert!(lst.to_string().contains(&format!("astral://test-runs/{id}")));
+
+    // ── page performance: in the report and through page_performance ──
+    let perf = report["performance"].as_array().unwrap();
+    assert_eq!(perf.len(), 1, "the page the run started on: {perf:?}");
+    assert_eq!(perf[0]["vitals"]["lcp"]["rating"], "needs-improvement");
+    assert_eq!(perf[0]["vitals"]["inp"]["rating"], "good", "the run's clicks made it measured");
+    assert_eq!(perf[0]["vitals"]["cls"]["status"], "unsupported");
+    assert!(summary.contains("#### Rendimiento por navegación") && summary.contains("2.70 s (mejorable)"), "{summary}");
+    assert!(html.contains("<h2>Rendimiento</h2>"));
+    let pp = c.call("page_performance", json!({"tabId": "p1"})).await;
+    let t = text(&pp);
+    assert!(t.contains("LCP 2.70 s needs-improvement") && t.contains("CLS unsupported") && t.contains("web-vitals thresholds"), "{t}");
+    let pp = c.call("page_performance", json!({"tabId": "p1", "navId": 99})).await;
+    assert_eq!(pp["isError"], true, "{pp}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
