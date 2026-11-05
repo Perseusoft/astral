@@ -175,11 +175,11 @@ describe('the banner', () => {
   it('shows who and what for BANNER_IDLE_MS after the last call, then goes', () => {
     vi.useFakeTimers();
     dev.applyActivity({ sessionId: 1, tool: 'snapshot', tabId: 't', ok: true, ts: 1 });
-    expect(dev.bannerFor('t')).toEqual({ client: 'Claude Code', tool: 'snapshot', ok: true });
+    expect(dev.bannerFor('t')).toEqual({ client: 'Claude Code', chat: false, tool: 'snapshot', ok: true });
     vi.advanceTimersByTime(dev.BANNER_IDLE_MS - 100);
     dev.applyActivity({ sessionId: 1, tool: 'click', tabId: 't', ok: false, ts: 2 });
     vi.advanceTimersByTime(dev.BANNER_IDLE_MS - 100);
-    expect(dev.bannerFor('t')).toEqual({ client: 'Claude Code', tool: 'click', ok: false });
+    expect(dev.bannerFor('t')).toEqual({ client: 'Claude Code', chat: false, tool: 'click', ok: false });
     vi.advanceTimersByTime(200);
     expect(dev.bannerFor('t')).toBeNull();
   });
@@ -203,6 +203,53 @@ describe('the banner', () => {
       status({ settings: settings({ enabled: false }), clients: [{ sessionId: 1, connectedAt: 1 }] }),
     );
     expect(dev.bannerFor('t')).toBeNull();
+  });
+});
+
+describe("Astral's chat (#17)", () => {
+  const CHAT = 2 ** 40 + 7;
+
+  it('keeps the chat banner when Developer mode is off, and names it', () => {
+    dev.applyDevMcpStatus(
+      status({ settings: settings({ enabled: false }), clients: [{ sessionId: CHAT, name: 'Astral chat', connectedAt: 1 }] }),
+    );
+    dev.applyActivity({ sessionId: CHAT, tool: 'click', tabId: 'panel-chat-1', ok: true, ts: 1 });
+    // The next status (Developer mode still off) must not drop it.
+    dev.applyDevMcpStatus(
+      status({ settings: settings({ enabled: false }), clients: [{ sessionId: CHAT, name: 'Astral chat', connectedAt: 1 }] }),
+    );
+    expect(dev.bannerFor('panel-chat-1')).toEqual({ client: 'Astral chat', chat: true, tool: 'click', ok: true });
+  });
+
+  it('still drops MCP agents\' activity when the mode is off', () => {
+    dev.applyDevMcpStatus(
+      status({
+        clients: [
+          { sessionId: 1, name: 'claude-code', connectedAt: 1 },
+          { sessionId: CHAT, name: 'Astral chat', connectedAt: 1 },
+        ],
+      }),
+    );
+    dev.applyActivity({ sessionId: 1, tool: 'click', tabId: 'a', ok: true, ts: 1 });
+    dev.applyActivity({ sessionId: CHAT, tool: 'click', tabId: 'b', ok: true, ts: 1 });
+    dev.applyDevMcpStatus(
+      status({
+        settings: settings({ enabled: false }),
+        clients: [
+          { sessionId: 1, name: 'claude-code', connectedAt: 1 },
+          { sessionId: CHAT, name: 'Astral chat', connectedAt: 1 },
+        ],
+      }),
+    );
+    expect(dev.bannerFor('a')).toBeNull();
+    expect(dev.bannerFor('b')?.chat).toBe(true);
+  });
+
+  it('drops the chat banner once its turn ends (the client leaves)', () => {
+    dev.applyDevMcpStatus(status({ settings: settings({ enabled: false }), clients: [{ sessionId: CHAT, connectedAt: 1 }] }));
+    dev.applyActivity({ sessionId: CHAT, tool: 'click', tabId: 'b', ok: true, ts: 1 });
+    dev.applyClientEvent({ sessionId: CHAT, state: 'disconnected', ts: 2 });
+    expect(dev.bannerFor('b')).toBeNull();
   });
 });
 
@@ -293,6 +340,27 @@ describe('devmcp:open-tab-request', () => {
     expect(panel?.browserUrl).toBe(req.url);
     expect(panel?.serviceId).toBe('browser');
     expect(dev.isTabShared(req.tabId)).toBe(true);
+  });
+
+  it("opens a chat's tab in front, not shared with MCP agents, bound to that chat", async () => {
+    const { browserChat, resetBrowserAgentForTests } = await import('./browser-agent');
+    resetBrowserAgentForTests('chat-a');
+    const chatReq = { requestId: 'panel-chat-0123456789', tabId: 'panel-chat-0123456789', url: 'https://shop.example/cart', owner: { kind: 'chat' as const, chatId: 'chat-a' } };
+    dataStore.spawnBrowserPanel('https://other.example/');
+    const id = dev.handleOpenTabRequest(chatReq);
+    expect(id).toBe(chatReq.tabId);
+    expect(dev.isTabShared(chatReq.tabId)).toBe(false);
+    const panel = dataStore.panels.find((p) => p.id === chatReq.tabId)!;
+    expect(panel.kind).toBe('browser');
+    expect(Math.max(...dataStore.panels.map((p) => p.zIndex))).toBe(panel.zIndex);
+    expect(browserChat('chat-a').tabId).toBe(chatReq.tabId);
+    expect(browserChat('chat-a').origins).toEqual(['https://shop.example']);
+  });
+
+  it('refuses an owner it does not know', () => {
+    const bad = { ...req, owner: { kind: 'robot', chatId: 'x' } } as unknown as Parameters<typeof dev.handleOpenTabRequest>[0];
+    expect(dev.handleOpenTabRequest(bad)).toBeNull();
+    expect(dataStore.panels).toHaveLength(0);
   });
 
   it('is wired to the event', async () => {

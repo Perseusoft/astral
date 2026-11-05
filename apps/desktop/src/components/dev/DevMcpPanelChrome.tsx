@@ -10,6 +10,7 @@ import {
   setTabSharedWithAi,
   showsAgentDot,
 } from '../../store/devmcp';
+import { stopAllBrowserTurns } from '../../store/browser-agent';
 
 /**
  * Developer mode on a panel: the share switch, the "an agent can reach this"
@@ -107,7 +108,8 @@ export const DevAgentDot: Component<{ tabId: string | null }> = (props) => (
 /**
  * Under the header, while an agent has acted on this tab in the last few
  * seconds (`BANNER_IDLE_MS`): who, the last tool, and Stop — which
- * disconnects every agent, the only stop Rust offers.
+ * disconnects every agent, the only stop Rust offers for MCP clients. When
+ * Astral's own chat is acting, Stop ends the chat's turn instead.
  */
 export const DevActivityBanner: Component<{ tabId: string | null }> = (props) => {
   const banner = () => (props.tabId ? bannerFor(props.tabId) : null);
@@ -140,9 +142,10 @@ export const DevActivityBanner: Component<{ tabId: string | null }> = (props) =>
           <button
             type="button"
             data-devmcp-stop
-            title={t('devmcp.banner.stop_tip')}
+            title={b().chat ? t('browse.banner.stop_tip') : t('devmcp.banner.stop_tip')}
             onMouseDown={(e: MouseEvent) => e.stopPropagation()}
-            onClick={() => void disconnectDevMcpClients().catch(() => {})}
+            // Astral's chat: stop its turn, and leave any MCP agent connected.
+            onClick={() => void (b().chat ? stopAllBrowserTurns() : disconnectDevMcpClients().catch(() => {}))}
             style={{
               height: '20px',
               padding: '0 8px',

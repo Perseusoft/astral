@@ -21,6 +21,11 @@
  *  • **Agent tabs.** `devmcp:open-tab-request` creates a browser panel whose
  *    id is exactly the requested tab id, through the same `spawnBrowserPanel`
  *    every other browser panel uses.
+ *  • **Astral's chat** (#17). A chat's browser turn shows up as a client
+ *    ("Astral chat", `sessionId >= 2^40`) with activity on its tab — with
+ *    Developer mode on or off, so its banner and Stop never depend on it. A
+ *    tab the chat opens (`owner.kind === 'chat'`) is NOT shared with MCP
+ *    agents: it opens as a normal panel, bound to that chat.
  *
  * Plain signals replaced whole, like `streaming-media.ts`, to keep clear of
  * the Solid store trap where deleting a key inside a setter deletes nothing.
@@ -46,8 +51,11 @@ import {
   type DevMcpStatus,
   type DevMcpTabSharedEvent,
 } from '../lib/commands';
+import { isChatSession } from '../lib/browser-agent';
 import { isTauri } from '../lib/platform';
+import { t } from '../i18n';
 import { browserStore } from './browser';
+import { noteChatTabOpened } from './browser-agent';
 import { dataStore } from './data';
 
 /** How long a panel's "being controlled" banner stays after the agent's last call there. */
@@ -155,6 +163,8 @@ export function clientDisplayName(name: string | undefined | null): string | nul
 export interface PanelBanner {
   /** The client's display name, or `null` when it gave none. */
   client: string | null;
+  /** Astral's own chat is the one acting (its Stop stops the chat's turn). */
+  chat: boolean;
   tool: string;
   ok: boolean;
 }
@@ -168,7 +178,8 @@ export function bannerFor(tabId: string): PanelBanner | null {
   if (!a) return null;
   const client = clients().find((c) => c.sessionId === a.sessionId);
   if (!client) return null;
-  return { client: clientDisplayName(client.name), tool: a.tool, ok: a.ok };
+  const chat = isChatSession(client.sessionId);
+  return { client: chat ? t('browse.client_name') : clientDisplayName(client.name), chat, tool: a.tool, ok: a.ok };
 }
 
 /**
@@ -204,7 +215,9 @@ export function applyDevMcpStatus(next: DevMcpStatus | null | undefined): void {
   setShared(new Set(next.sharedTabs ?? []));
   setClients([...(next.clients ?? [])]);
   const live = new Set((next.clients ?? []).map((c) => c.sessionId));
-  dropActivity((a) => next.settings.enabled && live.has(a.sessionId));
+  // Developer mode off ends every MCP agent's activity, but not the chat's:
+  // the chat drives tabs without Developer mode, and its banner + Stop must show.
+  dropActivity((a) => live.has(a.sessionId) && (next.settings.enabled || isChatSession(a.sessionId)));
 }
 
 /** `devmcp:tab-shared`. */
@@ -267,6 +280,10 @@ function isHttpUrl(raw: string): boolean {
  * → `browser_tab_open(tabId, url, bounds)`), and mark it shared here at once —
  * Rust already did.
  *
+ * A tab Astral's chat asked for (`owner.kind === 'chat'`) is the exception:
+ * Rust did not share it and neither does this. It opens in front, as a normal
+ * browser panel, and becomes that chat's tab (`store/browser-agent.ts`).
+ *
  * If the panel cannot create its webview soon (the Settings sheet is open and
  * every webview is parked, the canvas is narrower than the panel…), the
  * webview is created off-screen so the agent's `open_tab` resolves; the panel
@@ -281,10 +298,20 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
     console.warn('[devmcp] ignored a malformed open-tab request:', req);
     return null;
   }
+  const chatOwner = req.owner && req.owner.kind === 'chat' && typeof req.owner.chatId === 'string' ? req.owner.chatId : null;
+  if (req.owner !== undefined && chatOwner === null) {
+    console.warn('[devmcp] ignored an open-tab request with an unknown owner:', req);
+    return null;
+  }
   const id = dataStore.spawnBrowserPanel(req.url, { id: req.tabId });
   const panel = dataStore.panels.find((p) => p.id === id);
   if (panel?.hidden) dataStore.showPanel(id);
-  applyTabShared({ tabId: id, shared: true });
+  if (chatOwner !== null) {
+    dataStore.bringToFront(id);
+    noteChatTabOpened(chatOwner, id, req.url);
+  } else {
+    applyTabShared({ tabId: id, shared: true });
+  }
   setTimeout(() => {
     const still = dataStore.panels.find((p) => p.id === id);
     if (!still || browserStore.isOpen(id)) return;
