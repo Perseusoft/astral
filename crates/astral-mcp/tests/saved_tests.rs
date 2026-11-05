@@ -286,7 +286,7 @@ async fn connect(user_project: bool, client_roots: bool) -> Rig {
 }
 
 const SCRIPT: &str = r"return await astral.test('Login demo', async () => {
-  await astral.step('Entrar', async () => {
+  await astral.step('Sign in', async () => {
     console.log('base', astral.url('/login'), astral.env().name, astral.credential('devlab.demo').username);
     await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
     const r = await astral.fill({locator: {role: 'textbox', name: 'Contraseña'}, credential: 'devlab.demo', field: 'password'});
@@ -357,8 +357,8 @@ async fn a_saved_test_types_its_credential_natively_and_the_secret_is_nowhere() 
         let ev = host.events.lock().unwrap();
         let all = serde_json::to_string(&(&ev.progress, &ev.finished)).unwrap();
         assert!(!all.contains(PASSWORD), "not in app events");
-        assert!(ev.progress.iter().any(|p| p.status == "passed" && p.step_name == "Entrar"));
-        assert!(ev.progress.iter().any(|p| p.action.as_ref().is_some_and(|a| a.label == "escribir «••••••» en «Contraseña»")), "{:?}", ev.progress);
+        assert!(ev.progress.iter().any(|p| p.status == "passed" && p.step_name == "Sign in"));
+        assert!(ev.progress.iter().any(|p| p.action.as_ref().is_some_and(|a| a.label == "type «••••••» into «Contraseña»")), "{:?}", ev.progress);
         let f = ev.finished.last().unwrap();
         assert_eq!((f.status, f.test_id.as_str()), ("passed", "login-demo"));
         assert!(f.summary.contains("Perseusoft/astral#31"));
@@ -367,7 +367,7 @@ async fn a_saved_test_types_its_credential_natively_and_the_secret_is_nowhere() 
     let g = body(&got);
     assert_eq!(g["runs"][0]["testId"], "login-demo");
     assert_eq!(g["test"]["lastRun"]["status"], "passed");
-    assert_eq!(g["steps"], json!(["Entrar"]));
+    assert_eq!(g["steps"], json!(["Sign in"]));
 
     // A keychain secret, bound to its origin.
     let code = "await astral.fill({ref: 'e2', credential: 'devlab.admin'}); return 'ok';";
@@ -427,8 +427,8 @@ async fn mcp_roots_are_projects_and_play_pauses_steps_and_stops() {
     let Rig { host, server, client: mut c, root, dir: _dir } = connect(false, true).await;
     let info = c.call("astral_project_info", json!({})).await;
     assert!(text(&info).contains("from mcp") && text(&info).contains(&root.display().to_string()), "{info}");
-    let script = "await astral.step('Uno', async () => { await astral.click({ref: 'e9'}); }); await astral.step('Dos', async () => { await astral.click({ref: 'e9'}); });";
-    let saved = c.call("test_save", json!({"name": "Dos pasos", "script": script})).await;
+    let script = "await astral.step('One', async () => { await astral.click({ref: 'e9'}); }); await astral.step('Two', async () => { await astral.click({ref: 'e9'}); });";
+    let saved = c.call("test_save", json!({"name": "Two steps", "script": script})).await;
     assert_ne!(saved["isError"], true, "{saved}");
     let (prompts, _) = c.request("prompts/list", json!({})).await;
     assert_eq!(prompts["result"]["prompts"][0]["name"], "create-test-for-ticket");
@@ -436,7 +436,7 @@ async fn mcp_roots_are_projects_and_play_pauses_steps_and_stops() {
     assert!(p.to_string().contains("test_open_in_astral"), "{p}");
 
     // ▶ Play from the app, in step mode: it waits before each step.
-    let (run_id, tab) = server.play(PlayRequest { id: "dos-pasos".into(), step_mode: true, slow_mo_ms: Some(0), ..PlayRequest::default() }).await.unwrap();
+    let (run_id, tab) = server.play(PlayRequest { id: "two-steps".into(), step_mode: true, slow_mo_ms: Some(0), ..PlayRequest::default() }).await.unwrap();
     assert_eq!(tab, "p1", "a tab opened at the env's base URL");
     let paused_at = |host: &Fake, step: usize| host.events.lock().unwrap().progress.iter().filter(|p| p.status == "paused" && p.step_index == step).count();
     wait_until(|| paused_at(&host, 1) == 1).await;
@@ -453,7 +453,7 @@ async fn mcp_roots_are_projects_and_play_pauses_steps_and_stops() {
     assert!(server.control(&run_id, "resume").is_err(), "a finished run has no controls");
 
     // Resume leaves step mode and runs to the end.
-    let (run_id, _) = server.play(PlayRequest { id: "dos-pasos".into(), step_mode: true, slow_mo_ms: Some(0), ..PlayRequest::default() }).await.unwrap();
+    let (run_id, _) = server.play(PlayRequest { id: "two-steps".into(), step_mode: true, slow_mo_ms: Some(0), ..PlayRequest::default() }).await.unwrap();
     wait_until(|| host.events.lock().unwrap().progress.iter().any(|p| p.run_id == run_id && p.status == "paused")).await;
     server.control(&run_id, "resume").unwrap();
     wait_until(|| host.events.lock().unwrap().finished.iter().any(|f| f.run_id == run_id)).await;
@@ -465,7 +465,7 @@ async fn mcp_roots_are_projects_and_play_pauses_steps_and_stops() {
 
     // Tests off: Play is refused with what to turn on.
     host.settings.lock().unwrap().groups.tests = false;
-    let e = server.play(PlayRequest { id: "dos-pasos".into(), ..PlayRequest::default() }).await.unwrap_err();
+    let e = server.play(PlayRequest { id: "two-steps".into(), ..PlayRequest::default() }).await.unwrap_err();
     assert!(e.contains("Developer"), "{e}");
 }
 

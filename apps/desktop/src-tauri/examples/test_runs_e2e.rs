@@ -147,13 +147,13 @@ async fn scenario(app: tauri::AppHandle) {
     // ── (a) Login: wrong password, then the right one. record: actions ──
     let login = format!(
         r#"
-return await astral.test('Login con cuenta', async () => {{
-  await astral.step('Abrir /account sin sesión', async () => {{
+return await astral.test('Login with an account', async () => {{
+  await astral.step('Open /account signed out', async () => {{
     await astral.navigate({{url: '{base}/account'}});
     await astral.expect.url('/login?next=');
     await astral.expect.visible({{role: 'heading', name: 'Iniciar sesión'}});
   }});
-  await astral.step('Contraseña incorrecta', async () => {{
+  await astral.step('Wrong password', async () => {{
     await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
     await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'mala-clave'}});
     await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
@@ -161,7 +161,7 @@ return await astral.test('Login con cuenta', async () => {{
     await astral.expect.request({{urlContains: '/api/auth/login', method: 'POST', status: 401}});
     await astral.expect.noErrors({{ignoreStatus: [401]}});
   }});
-  await astral.step('Contraseña correcta', async () => {{
+  await astral.step('Right password', async () => {{
     await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'Demo1234!'}});
     await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
     await astral.expect.url(/\/account$/, {{timeoutMs: 8000}});
@@ -175,7 +175,7 @@ return await astral.test('Login con cuenta', async () => {{
     let v = body(&r);
     check("login: run_script answered with testRuns", v["testRuns"].is_array(), &v.to_string());
     let run = v["result"].clone();
-    check("login: progress notifications arrived live", notes.iter().any(|n| n["params"]["message"].as_str().is_some_and(|m| m.contains("step 2 «Contraseña incorrecta»"))), &format!("{notes:?}"));
+    check("login: progress notifications arrived live", notes.iter().any(|n| n["params"]["message"].as_str().is_some_and(|m| m.contains("step 2 «Wrong password»"))), &format!("{notes:?}"));
     let (dir, report) = check_run("login", &run, "passed");
     let steps = report["steps"].as_array().cloned().unwrap_or_default();
     let typed: Vec<Value> = steps.iter().flat_map(|s| s["actions"].as_array().cloned().unwrap_or_default()).filter(|a| a["tool"] == "type").collect();
@@ -183,7 +183,7 @@ return await astral.test('Login con cuenta', async () => {{
     let clicks: Vec<Value> = steps.iter().flat_map(|s| s["actions"].as_array().cloned().unwrap_or_default()).filter(|a| a["tool"] == "click").collect();
     check(
         "login: each click has a marker point, a caption and a screenshot",
-        !clicks.is_empty() && clicks.iter().all(|a| a["caption"] == "clic «Iniciar sesión»" && a["shot"].as_str().is_some_and(|f| dir.join(f).exists())) && clicks.iter().any(|a| a["point"]["x"].is_number()),
+        !clicks.is_empty() && clicks.iter().all(|a| a["caption"] == "click «Iniciar sesión»" && a["shot"].as_str().is_some_and(|f| dir.join(f).exists())) && clicks.iter().any(|a| a["point"]["x"].is_number()),
         &format!("{clicks:?}"),
     );
     println!("      report: {}", dir.join("report.html").display());
@@ -191,27 +191,27 @@ return await astral.test('Login con cuenta', async () => {{
     // ── (b) Forgot password through the mailbox. record: video ──
     let forgot = format!(
         r#"
-return await astral.test('Recuperar contraseña', async () => {{
-  await astral.step('Pedir el enlace', async () => {{
+return await astral.test('Reset a forgotten password', async () => {{
+  await astral.step('Request the link', async () => {{
     await astral.navigate({{url: '{base}/forgot-password'}});
     await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
     await astral.click({{locator: {{role: 'button', name: 'Enviar enlace'}}}});
     await astral.expect.text('Si el correo existe');
     await astral.expect.request({{urlContains: '/api/auth/forgot', method: 'POST', status: '2xx'}});
   }});
-  await astral.step('Abrir el correo', async () => {{
+  await astral.step('Open the email', async () => {{
     await astral.navigate({{url: '{base}/__devlab/mailbox'}});
     await astral.click({{locator: {{role: 'link', name: 'Restablecer contraseña', nth: 0}}}});
     await astral.expect.url('/reset-password?token=', {{timeoutMs: 8000}});
   }});
-  await astral.step('Nueva contraseña', async () => {{
+  await astral.step('Set a new password', async () => {{
     await astral.type({{locator: {{role: 'textbox', name: 'Nueva contraseña'}}, text: 'Nueva5678'}});
     await astral.type({{locator: {{role: 'textbox', name: 'Confirmar contraseña'}}, text: 'Nueva5678'}});
     await astral.click({{locator: {{role: 'button', name: 'Guardar contraseña'}}}});
     await astral.expect.text('Contraseña actualizada');
-    await astral.screenshot({{name: 'contraseña guardada'}});
+    await astral.screenshot({{name: 'password saved'}});
   }});
-  await astral.step('Entrar con la nueva', async () => {{
+  await astral.step('Sign in with the new password', async () => {{
     await astral.navigate({{url: '{base}/login'}});
     await astral.type({{locator: {{role: 'textbox', name: 'Correo electrónico'}}, text: 'demo@devlab.test'}});
     await astral.type({{locator: {{role: 'textbox', name: 'Contraseña', exact: true}}, text: 'Nueva5678'}});
@@ -234,8 +234,8 @@ return await astral.test('Recuperar contraseña', async () => {{
     // ── (c) Checkout fails: evidence of the failure. record: steps ──
     let checkout = format!(
         r#"
-return await astral.test('Pagar en la tienda', async () => {{
-  await astral.step('Iniciar sesión en la tienda', async () => {{
+return await astral.test('Pay in the store', async () => {{
+  await astral.step('Sign in to the store', async () => {{
     await astral.navigate({{url: '{base}/'}});
     // The previous run left a session: log out first.
     if ((await astral.find({{role: 'button', name: 'Cerrar sesión'}})).count) await astral.click({{locator: {{role: 'button', name: 'Cerrar sesión'}}}});
@@ -244,11 +244,11 @@ return await astral.test('Pagar en la tienda', async () => {{
     await astral.click({{locator: {{role: 'button', name: 'Iniciar sesión'}}}});
     await astral.expect.visible({{role: 'button', name: 'Cerrar sesión'}});
   }});
-  await astral.step('Pagar', async () => {{
+  await astral.step('Pay', async () => {{
     await astral.click({{locator: {{role: 'button', name: 'Pagar'}}}});
     await astral.expect.request({{urlContains: '/api/checkout', method: 'POST', status: '2xx'}});
   }});
-  await astral.step('Sin errores tras pagar', async () => {{
+  await astral.step('No errors after paying', async () => {{
     await astral.expect.noErrors({{waitMs: 800}});
   }});
 }}, {{continueOnFailure: true}});
@@ -259,7 +259,7 @@ return await astral.test('Pagar en la tienda', async () => {{
     let run = v["result"].clone();
     let (dir, report) = check_run("checkout", &run, "failed");
     let pay = &report["steps"][1];
-    check("checkout: the Pagar step failed on expect.request with the 500", pay["status"] == "failed" && pay["failedAssertion"]["kind"] == "request" && pay["failedAssertion"]["actual"].as_str().is_some_and(|a| a.contains("500")), &pay.to_string());
+    check("checkout: the Pay step failed on expect.request with the 500", pay["status"] == "failed" && pay["failedAssertion"]["kind"] == "request" && pay["failedAssertion"]["actual"].as_str().is_some_and(|a| a.contains("500")), &pay.to_string());
     check("checkout: the failing request in detail", pay["evidence"]["network"]["failing"].as_array().is_some_and(|f| f.iter().any(|x| x["url"].as_str().is_some_and(|u| u.contains("/api/checkout")))), &pay["evidence"]["network"].to_string());
     check("checkout: Error Inbox groups with error_detail and MCP hints", pay["evidence"]["errorDetails"].as_array().is_some_and(|d| !d.is_empty()) && pay["evidence"]["debug"]["tabId"] == TAB, &pay["evidence"].to_string());
     check("checkout: a screenshot of the failure", pay["evidence"]["screenshots"].as_array().is_some_and(|s| s.iter().any(|x| x["file"].as_str().is_some_and(|f| dir.join(f).exists()))), "");
@@ -269,7 +269,7 @@ return await astral.test('Pagar en la tienda', async () => {{
 
     // ── the tools ──
     let l = mcp.call("test_runs_list", json!({})).await;
-    check("test_runs_list lists the three runs", text(&l).matches("\n").count() >= 2 && text(&l).contains("recuperar-contrasena"), &text(&l));
+    check("test_runs_list lists the three runs", text(&l).matches("\n").count() >= 2 && text(&l).contains("reset-a-forgotten-password"), &text(&l));
     let g = mcp.call("test_run_get", json!({"id": run["id"], "includeScreenshot": true})).await;
     let content = g["content"].as_array().cloned().unwrap_or_default();
     check("test_run_get returns the failed step's screenshot as an image", content.len() == 2 && content[1]["type"] == "image", &g.to_string());

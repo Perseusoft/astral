@@ -82,13 +82,13 @@ pub enum Rating {
 }
 
 impl Rating {
-    /// Spanish label, for reports.
+    /// Human label, for reports.
     #[must_use]
-    pub fn label_es(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Good => "bueno",
-            Self::NeedsImprovement => "mejorable",
-            Self::Poor => "malo",
+            Self::Good => "good",
+            Self::NeedsImprovement => "needs improvement",
+            Self::Poor => "poor",
         }
     }
 

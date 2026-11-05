@@ -199,7 +199,7 @@ pub struct Action {
     pub ms: u64,
     #[serde(default)]
     pub ts: i64,
-    /// The caption shown on the page (`click «Iniciar sesión»`).
+    /// The caption shown on the page (`click «Sign in»`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
     /// Where it was marked, when the target was found on the page.
@@ -468,27 +468,27 @@ impl Report {
     pub fn markdown(&self, dir: &Path) -> String {
         use std::fmt::Write as _;
         let verdict = match self.status {
-            Status::Passed => "SUPERADA",
-            Status::Failed => "FALLÓ",
-            Status::Running => "EN CURSO",
+            Status::Passed => "PASSED",
+            Status::Failed => "FAILED",
+            Status::Running => "RUNNING",
         };
         let cell = |s: &str| s.replace('|', "\\|").replace(['\n', '\r'], " ").chars().take(160).collect::<String>();
         #[allow(clippy::cast_precision_loss)]
         let secs = |ms: u64| format!("{:.1} s", ms as f64 / 1000.0);
         let mut m = format!(
-            "### Prueba «{}»: {verdict} ({}/{} pasos, {})\n\n",
+            "### Test «{}»: {verdict} ({}/{} steps, {})\n\n",
             cell(&self.name),
             self.totals.passed,
             self.totals.steps,
             secs(self.duration_ms)
         );
         if !self.steps.is_empty() {
-            m.push_str("| # | Paso | Estado | Duración | Detalle |\n|---|---|---|---|---|\n");
+            m.push_str("| # | Step | Status | Duration | Detail |\n|---|---|---|---|---|\n");
             for st in &self.steps {
                 let detail = st
                     .failed_assertion
                     .as_ref()
-                    .map(|a| format!("expect.{}: {}{}", a.kind, a.description, a.actual.as_deref().map(|x| format!(" (obtenido: {x})")).unwrap_or_default()))
+                    .map(|a| format!("expect.{}: {}{}", a.kind, a.description, a.actual.as_deref().map(|x| format!(" (actual: {x})")).unwrap_or_default()))
                     .or_else(|| st.error.clone())
                     .unwrap_or_default();
                 let _ = writeln!(
@@ -498,8 +498,8 @@ impl Report {
                     cell(&st.name),
                     match st.status {
                         Status::Passed => "ok",
-                        Status::Failed => "**falló**",
-                        Status::Running => "en curso",
+                        Status::Failed => "**failed**",
+                        Status::Running => "running",
                     },
                     secs(st.duration_ms),
                     cell(&detail)
@@ -508,17 +508,17 @@ impl Report {
             m.push('\n');
         }
         if let Some(e) = &self.error {
-            let _ = writeln!(m, "**Error fuera de los pasos:** {}\n", cell(e));
+            let _ = writeln!(m, "**Error outside the steps:** {}\n", cell(e));
         }
         if let Some(f) = self.steps.iter().find(|s| s.status == Status::Failed) {
-            let _ = write!(m, "**Primer fallo:** paso {} «{}»", f.index, cell(&f.name));
+            let _ = write!(m, "**First failure:** step {} «{}»", f.index, cell(&f.name));
             if let Some(u) = &f.evidence.url {
-                let _ = write!(m, " en `{}`", cell(u));
+                let _ = write!(m, " at `{}`", cell(u));
             }
             m.push('\n');
             let failing: Vec<&str> = f.evidence.network.as_ref().map(|n| n.lines.iter().take(f.evidence.network.as_ref().map_or(0, |n| n.failed.min(3))).map(String::as_str).collect()).unwrap_or_default();
             for l in failing {
-                let _ = writeln!(m, "- petición fallida: `{}`", cell(l));
+                let _ = writeln!(m, "- failed request: `{}`", cell(l));
             }
             for g in f.evidence.errors.iter().take(3) {
                 let _ = writeln!(m, "- error `{}` {} ×{}: {}", g.id, g.kind, g.count, cell(&g.message));
@@ -528,20 +528,20 @@ impl Report {
         if !self.performance.is_empty() {
             m.push_str(&perf_markdown(&self.performance));
         }
-        let _ = writeln!(m, "- Informe: `{}`", dir.join("report.html").display());
+        let _ = writeln!(m, "- Report: `{}`", dir.join("report.html").display());
         if let Some(v) = &self.video {
             if let Some(f) = v.mp4.as_ref().or(v.file.as_ref()) {
-                let _ = writeln!(m, "- Grabación: `{}`", dir.join(f).display());
+                let _ = writeln!(m, "- Recording: `{}`", dir.join(f).display());
             }
         }
         if let Some(t) = &self.test_id {
-            let _ = writeln!(m, "- Prueba guardada: `{t}`{}", self.env.as_deref().map(|e| format!(" (entorno `{e}`)")).unwrap_or_default());
+            let _ = writeln!(m, "- Saved test: `{t}`{}", self.env.as_deref().map(|e| format!(" (env `{e}`)")).unwrap_or_default());
         }
         if let Some(t) = &self.ticket {
             let _ = writeln!(m, "- Ticket: {}", cell(t));
         }
         if self.stopped {
-            m.push_str("- Detenida por el usuario\n");
+            m.push_str("- Stopped by the user\n");
         }
         let _ = writeln!(m, "- Id: `{}` (test_run_get)", self.id);
         m
@@ -570,14 +570,14 @@ impl Report {
     }
 }
 
-/// A vital as a report cell: `1.20 s (bueno)`, `n/d` when the engine
+/// A vital as a report cell: `1.20 s (good)`, `n/a` when the engine
 /// cannot measure it, `—` when it was not observed.
 #[must_use]
 pub fn vital_cell(name: crate::perf::VitalName, v: crate::perf::Vital) -> String {
     use crate::perf::MetricStatus;
     match (v.status, v.value) {
-        (MetricStatus::Measured, Some(x)) => format!("{}{}", crate::perf::fmt_value(name, x), v.rating.map(|r| format!(" ({})", r.label_es())).unwrap_or_default()),
-        (MetricStatus::Unsupported, _) => "n/d".into(),
+        (MetricStatus::Measured, Some(x)) => format!("{}{}", crate::perf::fmt_value(name, x), v.rating.map(|r| format!(" ({})", r.label())).unwrap_or_default()),
+        (MetricStatus::Unsupported, _) => "n/a".into(),
         _ => "—".into(),
     }
 }
@@ -585,9 +585,9 @@ pub fn vital_cell(name: crate::perf::VitalName, v: crate::perf::Vital) -> String
 /// The performance table of the markdown summary.
 fn perf_markdown(records: &[crate::perf::PerfRecord]) -> String {
     use std::fmt::Write as _;
-    let mut m = String::from("#### Rendimiento por navegación
+    let mut m = String::from("#### Performance per navigation
 
-| navId | Página | TTFB | FCP | LCP | CLS | INP | Carga |
+| navId | Page | TTFB | FCP | LCP | CLS | INP | Load |
 |---|---|---|---|---|---|---|---|
 ");
     for r in records {
@@ -597,7 +597,7 @@ fn perf_markdown(records: &[crate::perf::PerfRecord]) -> String {
         let _ = writeln!(m, "| {} | `{}` | {} | {load} |", r.nav_id, path.replace('|', "\\|").chars().take(80).collect::<String>(), cells.join(" | "));
     }
     m.push_str("
-_n/d: WebKit no lo mide; —: aún no observado (INP requiere una interacción)._
+_n/a: not measured by WebKit; —: not observed yet (INP needs an interaction)._
 
 ");
     m
@@ -856,12 +856,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// File name for a screenshot: `NN-pasoK[-<name slug>].png` (`NN-prueba…`
+/// File name for a screenshot: `NN-stepK[-<name slug>].png` (`NN-test…`
 /// outside a step). Never the step's name: file names stay free of page and
 /// typed text, which the report masks but a file name could not.
 #[must_use]
 pub fn shot_file(n: usize, step: usize, name: Option<&str>) -> String {
-    let base = if step == 0 { format!("{n:02}-prueba") } else { format!("{n:02}-paso{step}") };
+    let base = if step == 0 { format!("{n:02}-test") } else { format!("{n:02}-step{step}") };
     match name.map(slug).filter(|s| s != "test") {
         Some(nm) => format!("{base}-{nm}.png"),
         None => format!("{base}.png"),
@@ -965,7 +965,7 @@ mod tests {
         r.tab_id = Some("panel-1".into());
         r.steps.push(Step {
             index: 1,
-            name: "Abrir".into(),
+            name: "Open a tab".into(),
             status: Status::Passed,
             started_at: 1_793_806_212_000,
             ended_at: 1_793_806_212_400,
@@ -978,7 +978,7 @@ mod tests {
         });
         r.steps.push(Step {
             index: 2,
-            name: "Entrar".into(),
+            name: "Sign in".into(),
             status: Status::Failed,
             started_at: 1_793_806_212_400,
             ended_at: 1_793_806_213_400,
@@ -995,7 +995,7 @@ mod tests {
             }),
             assertions: vec![],
             actions: vec![Action { tool: "type".into(), target: Some("textbox \"Contraseña\"".into()), detail: Some("hunter22".into()), ok: true, error: None, ms: 30, ts: 0, caption: None, point: None, shot: None, navigated: false }],
-            evidence: Evidence { screenshots: vec![Shot { file: "02-entrar.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0 }], ..Evidence::default() },
+            evidence: Evidence { screenshots: vec![Shot { file: "02-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0 }], ..Evidence::default() },
         });
         r
     }
@@ -1023,7 +1023,7 @@ mod tests {
         assert!(!text.contains("hunter22"), "{text}");
         assert!(text.contains(MASK));
         assert!(!text.contains("abcdefghijklmnop"), "bearer tokens are redacted: {text}");
-        assert!(text.contains("Abrir"), "too-short secrets do not wipe other words");
+        assert!(text.contains("Open a tab"), "too-short secrets do not wipe other words");
     }
 
     #[test]
@@ -1031,14 +1031,14 @@ mod tests {
         for s in ["textbox \"Contraseña\"", "Password", "#login-pass", "Código PIN", "API token"] {
             assert!(names_a_secret(s), "{s}");
         }
-        for s in ["textbox \"Usuario\"", "Email", "Buscar"] {
+        for s in ["textbox \"Usuario\"", "Email", "Search"] {
             assert!(!names_a_secret(s), "{s}");
         }
     }
 
     #[test]
     fn ids_slugs_and_times() {
-        assert_eq!(slug("Reset password: ñandú / Paso 2!"), "reset-password-nandu-paso-2");
+        assert_eq!(slug("Reset password: ñandú / Step 2!"), "reset-password-nandu-step-2");
         assert_eq!(slug("   "), "test");
         assert_eq!(slug(&"x".repeat(100)).len(), 40);
         assert_eq!(utc_string(0), "1970-01-01 00:00:00 UTC");
@@ -1049,10 +1049,10 @@ mod tests {
         for bad in ["../etc", "20261104-153012-../x", "20261104-153012-Login", "2026110-153012-x", "20261104-153012-a/b", ""] {
             assert!(!valid_run_id(bad), "{bad}");
         }
-        assert_eq!(shot_file(3, 2, None), "03-paso2.png");
-        assert_eq!(shot_file(4, 1, Some("después")), "04-paso1-despues.png");
-        assert_eq!(shot_file(5, 0, Some("fallo")), "05-prueba-fallo.png");
-        assert_eq!(shot_file(6, 3, Some("••••••")), "06-paso3.png");
+        assert_eq!(shot_file(3, 2, None), "03-step2.png");
+        assert_eq!(shot_file(4, 1, Some("después")), "04-step1-despues.png");
+        assert_eq!(shot_file(5, 0, Some("failure")), "05-test-failure.png");
+        assert_eq!(shot_file(6, 3, Some("••••••")), "06-step3.png");
     }
 
     #[test]

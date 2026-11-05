@@ -37,7 +37,7 @@ pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptRes
     let text = format!(
         "Create a reproducible Astral test for ticket {ticket}, covering {flow}.{env}\n\
 1. Call astral_project_info() to see the project's envs and credential names (never values). If a login needs a credential that is not declared, ask me to add it to .astral/config.json as a reference (keychain set in Astral, env ASTRAL_TEST_…, or local in a gitignored .astral/secrets.local.json). Never write a password anywhere.\n\
-2. Write the script with run_script: one astral.test(name, async () => {{…}}, {{record: 'actions'}}) with an astral.step per stage; navigate with astral.url('/path'); log in with astral.fill({{locator, credential: '<name>', field: 'username'|'password'|'otp'}}); check outcomes with astral.expect.visible/text/url/request/noErrors. Run it until it passes (or fails for the reason the ticket reports).\n\
+2. Write the script with run_script: one astral.test(name, async () => {{…}}, {{record: 'actions'}}) with an astral.step per stage; navigate with astral.url('/path'); log in with astral.fill({{locator, credential: '<name>', field: 'username'|'password'|'otp'}}); check outcomes with astral.expect.visible/text/url/request/noErrors. Write the test name, step names, screenshot names and expectations in English, even if I, the ticket or the page use another language (locators keep the page's own text). Run it until it passes (or fails for the reason the ticket reports).\n\
 3. Save it: test_save({{name, script, ticket: \"{ticket}\"}}) (temporary: true if I only need it for now).\n\
 4. Call test_open_in_astral({{id}}) and tell me it is ready: I will press ▶ Play in Astral to watch it. Then post the run's markdown summary (test_run_get) as a comment on the ticket if I ask."
     );
@@ -55,7 +55,7 @@ mod tests {
         a.insert("ticket".into(), Value::String("Perseusoft/astral#31".into()));
         let r = get(CREATE_TEST_FOR_TICKET, Some(&a)).unwrap();
         let v = serde_json::to_value(&r).unwrap().to_string();
-        assert!(v.contains("test_save") && v.contains("test_open_in_astral") && v.contains("Perseusoft/astral#31") && v.contains("credential"), "{v}");
+        assert!(v.contains("test_save") && v.contains("test_open_in_astral") && v.contains("Perseusoft/astral#31") && v.contains("credential") && v.contains("in English"), "{v}");
         assert!(get(CREATE_TEST_FOR_TICKET, None).is_err());
         assert!(get("nope", Some(&a)).is_err());
     }

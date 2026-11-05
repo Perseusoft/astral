@@ -22,7 +22,7 @@ fn devlab_config_parses() {
 #[test]
 fn devlab_saved_test_parses_and_uses_declared_credentials() {
     let t = saved::read(&saved::project_tests_dir(&root()), "login-demo").expect("saved test");
-    assert_eq!(t.meta.name, "Login demo con credencial guardada");
+    assert_eq!(t.meta.name, "Login demo with a saved credential");
     assert_eq!(t.meta.ticket.as_deref(), Some("Perseusoft/astral#31"));
     assert_eq!(t.meta.env.as_deref(), Some("local"));
     assert_eq!(t.meta.credentials, vec!["devlab.demo"]);

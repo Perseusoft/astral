@@ -41,7 +41,7 @@ const MAX_RUNS_PER_SCRIPT: usize = 10;
 const MARK_LEAD: Duration = Duration::from_millis(150);
 /// The name of a screenshot taken because a step failed (also what makes
 /// [`Handler::capture`] add `errorDetails` and `debug`).
-const FAILED_SHOT: &str = "fallo";
+const FAILED_SHOT: &str = "failure";
 const SHOT_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -164,24 +164,24 @@ fn caption_for(tool: &str, args: &Value) -> String {
     match tool {
         "click" => {
             if args.get("doubleClick").and_then(Value::as_bool) == Some(true) {
-                format!("doble clic «{name}»")
+                format!("double-click «{name}»")
             } else {
-                format!("clic «{name}»")
+                format!("click «{name}»")
             }
         }
-        "type" => format!("escribir «{{text}}» en «{name}»"),
+        "type" => format!("type «{{text}}» into «{name}»"),
         "select" => {
             let vals: Vec<String> = args.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|v| clean_text(v, 30, false)).collect()).unwrap_or_default();
-            format!("elegir «{}» en «{name}»", vals.join(", "))
+            format!("select «{}» in «{name}»", vals.join(", "))
         }
         "press_key" => {
             let key = args.get("key").and_then(Value::as_str).map(|k| clean_text(k, 30, false)).unwrap_or_default();
-            if name.is_empty() { format!("tecla «{key}»") } else { format!("tecla «{key}» en «{name}»") }
+            if name.is_empty() { format!("press «{key}»") } else { format!("press «{key}» in «{name}»") }
         }
-        "navigate" => format!("navegar a {}", args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default()),
-        "back" => "atrás".into(),
-        "forward" => "adelante".into(),
-        "reload" | "hard_reload" => "recargar".into(),
+        "navigate" => format!("go to {}", args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default()),
+        "back" => "back".into(),
+        "forward" => "forward".into(),
+        "reload" | "hard_reload" => "reload".into(),
         other => other.to_owned(),
     }
 }
@@ -302,7 +302,7 @@ impl<H: Host> Handler<H> {
             }
             "screenshot" => {
                 let r = s.active.as_mut().ok_or("astral.screenshot({name}) saves to a test run: call it inside astral.test")?;
-                let name = s_of(&args, "name").map_or_else(|| "captura".into(), |n| clean_text(&n, 80, false));
+                let name = s_of(&args, "name").map_or_else(|| "screenshot".into(), |n| clean_text(&n, 80, false));
                 let label = r.step.as_ref().map_or(0, |o| o.step.index);
                 let shot = self.save_shot(r, label, &name, false, arg_bool(args.as_object().unwrap_or(&Map::new()), "fullPage"), run).await?;
                 let out = json!({ "taken": true, "file": shot.file, "bytes": shot.bytes });
@@ -399,7 +399,7 @@ impl<H: Host> Handler<H> {
         if r.report.steps.len() >= testrun::MAX_STEPS {
             return Err(format!("a test run records at most {} steps", testrun::MAX_STEPS));
         }
-        let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("paso {}", r.report.steps.len() + 1));
+        let name = s_of(args, "name").map(|n| clean_text(&n, 120, false)).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("step {}", r.report.steps.len() + 1));
         if let Some(sv) = s.saved.clone() {
             // Step mode (and a pause) stops here, before the step starts.
             let (next, report_id) = (r.report.steps.len() + 1, r.report.id.clone());
@@ -522,7 +522,7 @@ impl<H: Host> Handler<H> {
         }
         let stopped = s.saved.as_ref().is_some_and(|sv| sv.control.stopped());
         r.report.stopped = stopped;
-        r.report.error = if stopped { Some("detenida por el usuario".into()) } else { error };
+        r.report.error = if stopped { Some("stopped by the user".into()) } else { error };
         r.report.failed_assertion = assertion.filter(|a| !a.pass);
         if let Some(rec) = r.recorder.take() {
             r.report.video = Some(self.stop_recorder(rec, &r.dir).await);
@@ -624,12 +624,12 @@ impl<H: Host> Handler<H> {
     async fn capture(&self, r: &mut ActiveRun, cursors: Cursors, label: usize, shot_name: &str, shot: bool, run: &str) -> Evidence {
         let mut ev = Evidence::default();
         let Some(tab) = r.tab.clone() else {
-            r.note_once(&mut ev, "sin pestaña: pasa tabId a run_script o a astral.test para capturar evidencias".into());
+            r.note_once(&mut ev, "no tab: pass tabId to run_script or astral.test to capture evidence".into());
             return ev;
         };
         let host = &*self.shared.host;
         let Ok((settings, info)) = self.allowed("list_tabs", &tab).await.and_then(|x| if policy::tab_reachable(&x.0, x.1.kind, x.1.shared) { Ok(x) } else { Err(String::new()) }) else {
-            r.note_once(&mut ev, format!("la pestaña {tab} ya no está compartida o no existe"));
+            r.note_once(&mut ev, format!("tab {tab} is no longer shared or does not exist"));
             return ev;
         };
         let url = host.page_state(&tab).await.map(|p| p.url).unwrap_or(info.url.clone());
@@ -638,7 +638,7 @@ impl<H: Host> Handler<H> {
         if shot {
             match self.save_shot(r, label, shot_name, true, false, run).await {
                 Ok(s) => ev.screenshots.push(s),
-                Err(e) => r.note_once(&mut ev, format!("captura no disponible: {e}")),
+                Err(e) => r.note_once(&mut ev, format!("screenshot unavailable: {e}")),
             }
         }
         refresh_capture(host, &tab).await;
@@ -677,7 +677,7 @@ impl<H: Host> Handler<H> {
             };
             ev.network = Some(n);
         } else {
-            r.note_once(&mut ev, "red: el grupo network está desactivado".into());
+            r.note_once(&mut ev, "network: the network tool group is off".into());
         }
         if settings.groups.allows(ToolGroup::Console) {
             let (entries, _) = host.hub().console(&tab, &ConsoleQuery { since: cursors.seq, levels: Some(vec![ConsoleLevel::Error, ConsoleLevel::Warn]), limit: 30, seq: None });
@@ -691,7 +691,7 @@ impl<H: Host> Handler<H> {
                 })
                 .collect();
         } else {
-            r.note_once(&mut ev, "consola: el grupo console está desactivado".into());
+            r.note_once(&mut ev, "console: the console tool group is off".into());
         }
         if settings.groups.allows(ToolGroup::Errors) {
             let data = crate::tools::errors_data(host.hub(), &tab, &settings, cursors.errors, None);
@@ -880,7 +880,7 @@ impl<H: Host> Handler<H> {
         }
         let shown_caption = if tool_name == "type" {
             let n = caption_name(&args, result.as_ref().ok());
-            Some(if secret { format!("escribir «{MASK}» en «{n}»") } else { format!("escribir «{}» en «{n}»", detail.clone().unwrap_or_default()) })
+            Some(if secret { format!("type «{MASK}» into «{n}»") } else { format!("type «{}» into «{n}»", detail.clone().unwrap_or_default()) })
         } else if marked {
             Some(caption)
         } else {
@@ -1055,7 +1055,7 @@ impl<H: Host> Handler<H> {
             return;
         };
         if let Err(e) = self.allowed("screenshot", &tab).await {
-            r.report.video = Some(Video { fps: testrun::VIDEO_FPS, notes: vec![format!("sin vídeo: {e}")], ..Video::default() });
+            r.report.video = Some(Video { fps: testrun::VIDEO_FPS, notes: vec![format!("no video: {e}")], ..Video::default() });
             return;
         }
         let frames_dir = r.dir.join("frames");
@@ -1081,7 +1081,7 @@ impl<H: Host> Handler<H> {
                 let tabs = shared.host.list_tabs().await;
                 let facts = tabs.iter().find(|t| t.id == tab).map(|t| policy::TabFacts { kind: t.kind, shared: t.shared });
                 if policy::authorize(&settings, "screenshot", Some(&tab), facts).is_err() || !settings.groups.allows(ToolGroup::Tests) {
-                    v.notes.push("la grabación se detuvo: la pestaña o el grupo screenshot dejaron de estar disponibles".into());
+                    v.notes.push("recording stopped: the tab or the screenshot tool group became unavailable".into());
                     break;
                 }
                 if let Ok(Ok(png)) = tokio::time::timeout(Duration::from_secs(3), shared.host.screenshot(&tab, false)).await {
@@ -1109,10 +1109,10 @@ impl<H: Host> Handler<H> {
         rec.stop.store(true, Ordering::Relaxed);
         let mut v = match tokio::time::timeout(Duration::from_secs(10), rec.handle).await {
             Ok(Ok(v)) => v,
-            _ => Video { fps: testrun::VIDEO_FPS, notes: vec!["la grabación no terminó a tiempo".into()], ..Video::default() },
+            _ => Video { fps: testrun::VIDEO_FPS, notes: vec!["the recording did not finish in time".into()], ..Video::default() },
         };
         if v.frames.is_empty() {
-            v.notes.push("no se grabó ningún fotograma".into());
+            v.notes.push("no frames were recorded".into());
             return v;
         }
         let list: Vec<(PathBuf, u64)> = v
@@ -1129,11 +1129,11 @@ impl<H: Host> Handler<H> {
             Ok(Ok(a)) => {
                 v.file = Some("recording.png".into());
                 if a.skipped > 0 {
-                    v.notes.push(format!("{} fotogramas omitidos (tamaño distinto)", a.skipped));
+                    v.notes.push(format!("{} frames skipped (different size)", a.skipped));
                 }
             }
-            Ok(Err(e)) => v.notes.push(format!("no se pudo crear la animación: {e}")),
-            Err(e) => v.notes.push(format!("no se pudo crear la animación: {e}")),
+            Ok(Err(e)) => v.notes.push(format!("could not build the animation: {e}")),
+            Err(e) => v.notes.push(format!("could not build the animation: {e}")),
         }
         let t0 = v.frames.first().map_or(0, |f| f.ts);
         let frames: Vec<(PathBuf, u64)> = v.frames.iter().map(|f| (dir.join(&f.file), u64::try_from(f.ts - t0).unwrap_or(0))).collect();
@@ -1406,13 +1406,13 @@ mod tests {
 
     #[test]
     fn captions_and_targets() {
-        assert_eq!(caption_for("click", &json!({"locator": {"role": "button", "name": "Iniciar sesión"}})), "clic «Iniciar sesión»");
-        assert_eq!(caption_for("type", &json!({"locator": {"role": "textbox", "name": "Correo"}, "text": "a@b.c"})), "escribir «{text}» en «Correo»");
-        assert_eq!(caption_for("press_key", &json!({"key": "Enter"})), "tecla «Enter»");
-        assert!(caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).starts_with("navegar a https://x.test/"));
+        assert_eq!(caption_for("click", &json!({"locator": {"role": "button", "name": "Sign in"}})), "click «Sign in»");
+        assert_eq!(caption_for("type", &json!({"locator": {"role": "textbox", "name": "Email"}, "text": "a@b.c"})), "type «{text}» into «Email»");
+        assert_eq!(caption_for("press_key", &json!({"key": "Enter"})), "press «Enter»");
+        assert!(caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).starts_with("go to https://x.test/"));
         assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).contains("SECRETSECRET123"));
         assert_eq!(target_desc(&json!({"ref": "e12"})).as_deref(), Some("ref e12"));
-        assert_eq!(target_desc(&json!({"locator": {"role": "button", "name": "Pagar", "nth": 1}})).as_deref(), Some("button \"Pagar\" nth 1"));
+        assert_eq!(target_desc(&json!({"locator": {"role": "button", "name": "Pay", "nth": 1}})).as_deref(), Some("button \"Pay\" nth 1"));
     }
 
     #[test]

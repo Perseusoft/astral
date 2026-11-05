@@ -27,8 +27,8 @@ El archivo es un script normal con los metadatos en un comentario inicial:
 ```js
 /* astral-test {"version":1,"id":"login-demo","name":"Login demo","ticket":"Perseusoft/astral#31","env":"local","credentials":["devlab.demo"],"record":"actions","author":"agent","client":"claude-code","createdAt":1793800000000,"updatedAt":1793800000000,"temporary":false} */
 return await astral.test('Login demo', async () => {
-  await astral.step('Abrir', () => astral.navigate({url: astral.url('/login')}));
-  await astral.step('Entrar', async () => {
+  await astral.step('Open the login page', () => astral.navigate({url: astral.url('/login')}));
+  await astral.step('Sign in', async () => {
     await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
     await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo', field: 'password'});
     await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
@@ -36,6 +36,16 @@ return await astral.test('Login demo', async () => {
   });
 }, {record: 'actions'});
 ```
+
+**Idioma**: el nombre de la prueba, los pasos, las capturas y las
+expectativas se escriben siempre en inglés, sea cual sea el idioma del usuario,
+del ticket o de la página (sólo los localizadores conservan el texto de la
+página, p. ej. `name: 'Iniciar sesión'`). Lo mismo vale para todo lo que genera
+Astral sobre una ejecución: `report.html` (`lang="en"`), `report.json`, el
+resumen en markdown, las leyendas de las acciones (`click «…»`), las notas, los
+mensajes de progreso y las descripciones de las herramientas MCP y del prompt
+`create-test-for-ticket`. Los nombres de las capturas son `NN-stepK-….png`
+(`NN-test-….png` fuera de un paso). La interfaz de la app sigue en es/en.
 
 Las temporales guardan además `expiresAt` y `projectRoot` (el proyecto cuyos
 entornos y credenciales usan). Si el script no llama a `astral.test`, al
@@ -255,9 +265,9 @@ cada métrica contra su mediana (`better` / `same` / `worse`). Desde
 
 `report.json` incluye `performance`: el registro de la página en la que
 empezó la prueba y el de cada navegación durante la ejecución.
-`report.html` muestra una tabla «Rendimiento» (con colores bueno / mejorable /
-malo y el detalle de cada navegación) y el resumen en markdown añade la tabla
-«Rendimiento por navegación».
+`report.html` muestra una tabla «Performance» (con colores good / needs
+improvement / poor y el detalle de cada navegación) y el resumen en markdown
+añade la tabla «Performance per navigation» (`n/a`: WebKit no la mide).
 
 ### Cajón de DevTools (comandos Tauri, ventana principal)
 

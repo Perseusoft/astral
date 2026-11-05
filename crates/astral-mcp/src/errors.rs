@@ -742,7 +742,7 @@ impl ErrorStore {
 // ── For agents ───────────────────────────────────────────────────────────────
 
 /// One line per group, for the `errors` tool:
-/// `<id> <kind> ×<count> <message> | after click "Pagar" (button) | at src/pay.ts:42:7`.
+/// `<id> <kind> ×<count> <message> | after click "Pay" (button) | at src/pay.ts:42:7`.
 #[must_use]
 pub fn compact_line(g: &ErrorGroup) -> String {
     let first = g.message.lines().next().unwrap_or_default();
@@ -937,7 +937,7 @@ mod tests {
 
     #[test]
     fn a_slow_request_links_to_the_click_that_started_it() {
-        let click = json!({"kind": "click", "label": "Buscar (lento)", "role": "button", "ts": NOW - 7000});
+        let click = json!({"kind": "click", "label": "Search (slow)", "role": "button", "ts": NOW - 7000});
         // Request started 1 s after the click, answered 6 s after it.
         let raw = json!({"kind": "slow", "ts": NOW - 1000, "pageUrl": "http://localhost:4555/",
             "request": {"method": "get", "url": "http://localhost:4555/api/search?q=a", "status": 200, "durationMs": 5000, "startTs": NOW - 6000},
@@ -945,7 +945,7 @@ mod tests {
         let e = parse_error_event(&raw, NOW).unwrap();
         assert_eq!(e.kind, ErrorKind::Slow);
         assert_eq!(e.message, "GET /api/search?q=a took 5000 ms");
-        assert_eq!(e.action.as_ref().map(|a| a.label.as_str()), Some("Buscar (lento)"));
+        assert_eq!(e.action.as_ref().map(|a| a.label.as_str()), Some("Search (slow)"));
         assert!(e.request.unwrap().response_body_preview.is_none());
 
         // The same action is too old for an error with no request.
@@ -961,7 +961,7 @@ mod tests {
                          "requestHeaders": [["Authorization", "Bearer x"], ["content-type", "application/json"]],
                          "responseHeaders": [["server-timing", "db;dur=12"], ["set-cookie", "a=b"]],
                          "bodyPreview": "{\"error\":\"card declined\",\"token\":\"tok_1\"}", "durationMs": 120},
-             "action": {"kind": "click", "label": "Pagar", "role": "button", "ts": NOW - 100}},
+             "action": {"kind": "click", "label": "Pay", "role": "button", "ts": NOW - 100}},
             {"kind": "exception", "message": "TypeError: x is undefined", "ts": NOW, "stack": "pay@http://localhost:4555/app.js:3:9",
              "source": {"url": "http://localhost:4555/app.js", "line": 3, "col": 9}},
             {"kind": "console", "message": "bad", "stack": "f@http://localhost:4555/app.js:7:1"},
@@ -995,7 +995,7 @@ mod tests {
     fn compact_lines_read_well() {
         let mut g = ErrorStore::new().ingest("t", vec![http("POST", "http://h/api/pay", 500)]).remove(0);
         g.message = "POST /api/pay → 500".into();
-        g.action = Some(ErrorAction { kind: ActionKind::Click, label: "Pagar".into(), role: Some("button".into()), ts: 0 });
+        g.action = Some(ErrorAction { kind: ActionKind::Click, label: "Pay".into(), role: Some("button".into()), ts: 0 });
         g.source = Some(SourceLoc {
             url: "http://h/app.js?t=1".into(),
             line: 1,
@@ -1003,7 +1003,7 @@ mod tests {
             resolved: Some(ResolvedSource { file: "src/pay.ts".into(), line: 42, col: 7, snippet: None, snippet_start: None }),
         });
         let l = compact_line(&g);
-        assert!(l.ends_with("http ×1 POST /api/pay → 500 | after click \"Pagar\" (button) | at src/pay.ts:42:7"), "{l}");
+        assert!(l.ends_with("http ×1 POST /api/pay → 500 | after click \"Pay\" (button) | at src/pay.ts:42:7"), "{l}");
     }
 
     #[test]

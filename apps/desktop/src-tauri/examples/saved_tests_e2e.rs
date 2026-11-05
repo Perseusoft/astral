@@ -129,13 +129,13 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let info = mcp.call("astral_project_info", json!({})).await;
     check("astral_project_info: env and credential by name", text(&info).contains("credential devlab.demo: username, password") && !text(&info).contains("(not set)"), &text(&info));
 
-    let script = r"return await astral.test('Login demo con credencial', async () => {
-  await astral.step('Abrir el login', async () => {
+    let script = r"return await astral.test('Login demo with a credential', async () => {
+  await astral.step('Open the login page', async () => {
     await astral.navigate({url: astral.url('/login')});
     if ((await astral.find({role: 'button', name: 'Cerrar sesión'})).count) await astral.click({locator: {role: 'button', name: 'Cerrar sesión'}});
     await astral.expect.visible({role: 'heading', name: 'Iniciar sesión'});
   });
-  await astral.step('Entrar con devlab.demo', async () => {
+  await astral.step('Sign in as devlab.demo', async () => {
     await astral.fill({locator: {role: 'textbox', name: 'Correo electrónico'}, credential: 'devlab.demo', field: 'username'});
     const r = await astral.fill({locator: {role: 'textbox', name: 'Contraseña', exact: true}, credential: 'devlab.demo'});
     if (!r.masked) throw new Error('expected a masked result');
@@ -145,7 +145,7 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     await astral.expect.request({urlContains: '/api/auth/login', method: 'POST', status: 200});
   });
 }, {record: 'actions'});";
-    let saved = mcp.call("test_save", json!({"name": "Login demo con credencial", "script": script, "ticket": "Perseusoft/astral#32", "replace": true})).await;
+    let saved = mcp.call("test_save", json!({"name": "Login demo with a credential", "script": script, "ticket": "Perseusoft/astral#32", "replace": true})).await;
     let s: Value = serde_json::from_str(&text(&saved)).unwrap_or(Value::Null);
     let id = s["id"].as_str().unwrap_or_default().to_owned();
     check("test_save wrote .astral/tests/<id>.astral.js", !id.is_empty() && root.join(format!(".astral/tests/{id}.astral.js")).exists(), &text(&saved));

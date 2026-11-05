@@ -219,7 +219,7 @@ impl RunControl {
 pub struct ProgressAction {
     /// The tool: `click`, `type`, `navigate`…
     pub kind: String,
-    /// The caption drawn on the page: `clic «Iniciar sesión»`, `escribir «••••••» en «Contraseña»`.
+    /// The caption drawn on the page: `click «Sign in»`, `type «••••••» into «Password»`.
     pub label: String,
     pub ok: bool,
 }
@@ -1009,7 +1009,7 @@ mod tests {
             expires_at: None,
             project_root: project_root.map(|p| p.display().to_string()),
         };
-        saved::write(&saved::project_tests_dir(&root), &meta("login", "Perseusoft/astral#31", false, None), "await astral.step('Entrar', async () => {});\nawait astral.step(\"Pagar\", () => 1);", false).unwrap();
+        saved::write(&saved::project_tests_dir(&root), &meta("login", "Perseusoft/astral#31", false, None), "await astral.step('Sign in', async () => {});\nawait astral.step(\"Pay\", () => 1);", false).unwrap();
         saved::write(&tmp, &meta("scratch", "Perseusoft/astral#32", true, Some(&root)), "1", false).unwrap();
         saved::write(&tmp, &meta("orphan", "x#1", true, Some(Path::new("/nowhere"))), "1", false).unwrap();
         let projects = known_projects(std::slice::from_ref(&root), std::slice::from_ref(&root));
@@ -1021,13 +1021,13 @@ mod tests {
         assert_eq!(p[0].project_root.as_deref(), Some(root.display().to_string().as_str()));
         let (t, r) = find_test("login", None, &projects, Some(&tmp)).unwrap();
         assert_eq!(r.as_deref(), Some(root.as_path()));
-        assert_eq!(step_names(&t.source), ["Entrar", "Pagar"]);
+        assert_eq!(step_names(&t.source), ["Sign in", "Pay"]);
         assert_eq!(find_test("scratch", None, &projects, Some(&tmp)).unwrap().1.as_deref(), Some(root.as_path()));
         assert!(find_test("orphan", None, &projects, Some(&tmp)).unwrap_err().contains("not one of Astral's projects"), "never reads a project it does not know");
         assert!(find_test("../x", None, &projects, Some(&tmp)).is_err());
         let d = test_detail(&t, Some(&root), None);
         assert_eq!(d["test"]["slug"], "login");
-        assert_eq!(d["steps"], json!(["Entrar", "Pagar"]));
+        assert_eq!(d["steps"], json!(["Sign in", "Pay"]));
     }
 
     #[test]

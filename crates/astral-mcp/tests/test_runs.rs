@@ -232,19 +232,19 @@ fn all_text(dir: &Path) -> String {
 }
 
 const FLOW: &str = r"
-  await astral.step('Iniciar sesión', async () => {
+  await astral.step('Sign in', async () => {
     await astral.type({locator: {role: 'textbox', name: 'Usuario'}, text: 'demo-user'});
     await astral.type({ref: 'e2', text: 'hunter2-Secret'});
     await astral.click({locator: {role: 'button', name: 'Iniciar sesión'}});
     await astral.expect.visible({role: 'button', name: 'Cerrar sesión'});
     await astral.expect.noErrors({waitMs: 0});
   });
-  await astral.step('Pagar', async () => {
+  await astral.step('Pay', async () => {
     await astral.click({locator: {role: 'button', name: 'Pagar'}});
     await astral.expect.request({urlContains: '/api/pay', method: 'POST', status: '2xx', timeoutMs: 300});
   });
-  await astral.step('Después', async () => {
-    await astral.screenshot({name: 'al final'});
+  await astral.step('After paying', async () => {
+    await astral.screenshot({name: 'at the end'});
     await astral.expect.noErrors({waitMs: 0});
   });
 ";
@@ -252,7 +252,7 @@ const FLOW: &str = r"
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_writes_a_report_with_evidence_and_never_the_password() {
     let (host, _server, mut c, dir) = connect().await;
-    let code = format!("return await astral.test('Login y pago', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, record: 'actions'}});");
+    let code = format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, record: 'actions'}});");
     let (resp, notes) = c.request("tools/call", json!({"name": "run_script", "arguments": {"code": code, "timeoutMs": 30000}, "_meta": {"progressToken": "tok-1"}})).await;
     let r = resp["result"].clone();
     assert_ne!(r["isError"], true, "{r}");
@@ -265,36 +265,36 @@ async fn a_run_writes_a_report_with_evidence_and_never_the_password() {
     assert_eq!(run["firstFailure"]["step"], 2, "{run}");
     assert_eq!(v["testRuns"][0]["id"], run["id"], "run_script's result names the run");
     let summary = run["summary"].as_str().unwrap();
-    assert!(summary.contains("FALLÓ") && summary.contains("| 2 | Pagar | **falló**") && summary.contains("report.html"), "{summary}");
+    assert!(summary.contains("FAILED") && summary.contains("| 2 | Pay | **failed**") && summary.contains("report.html"), "{summary}");
 
     // Live progress on the run_script call.
     let progress: Vec<String> = notes.iter().filter(|n| n["method"] == "notifications/progress").filter_map(|n| n["params"]["message"].as_str().map(str::to_owned)).collect();
-    assert!(progress.iter().any(|m| m.starts_with("test «Login y pago» started")), "{progress:?}");
-    assert!(progress.iter().any(|m| m.contains("step 2 «Pagar» failed") && m.contains("expect.request")), "{progress:?}");
-    assert!(progress.iter().any(|m| m.contains("clic «Pagar»")), "{progress:?}");
+    assert!(progress.iter().any(|m| m.starts_with("test «Login and payment» started")), "{progress:?}");
+    assert!(progress.iter().any(|m| m.contains("step 2 «Pay» failed") && m.contains("expect.request")), "{progress:?}");
+    assert!(progress.iter().any(|m| m.contains("click «Pagar»")), "{progress:?}");
     assert!(progress.iter().all(|m| !m.contains(PASSWORD)), "{progress:?}");
     assert!(notes.iter().filter(|n| n["method"] == "notifications/progress").all(|n| n["params"]["progressToken"] == "tok-1"));
 
     // The folder.
     let id = run["id"].as_str().unwrap().to_owned();
     let folder = dir.path().join("test-runs").join(&id);
-    assert!(id.ends_with("-login-y-pago"), "{id}");
+    assert!(id.ends_with("-login-and-payment"), "{id}");
     let report: Value = serde_json::from_slice(&std::fs::read(folder.join("report.json")).unwrap()).unwrap();
     let html = std::fs::read_to_string(folder.join("report.html")).unwrap();
-    assert!(html.contains("Paso 2 · Pagar") && html.contains("Fallido") && html.contains("Comprobación fallida"));
+    assert!(html.contains("Step 2 · Pay") && html.contains("Failed") && html.contains("Failed assertion"));
     assert!(!all_text(&folder).contains(PASSWORD), "the typed password is nowhere in the run folder");
     let steps = report["steps"].as_array().unwrap();
     let login = &steps[0];
     let typed: Vec<&Value> = login["actions"].as_array().unwrap().iter().filter(|a| a["tool"] == "type").collect();
     assert_eq!(typed[0]["detail"], "demo-user");
     assert_eq!(typed[1]["detail"], "••••••");
-    assert_eq!(typed[1]["caption"], "escribir «••••••» en «Contraseña»");
+    assert_eq!(typed[1]["caption"], "type «••••••» into «Contraseña»");
     assert_eq!(login["assertions"].as_array().unwrap().len(), 2);
     // record 'actions': a screenshot after every marked action, with its point.
     let actions = login["actions"].as_array().unwrap();
     assert!(actions.iter().all(|a| a["shot"].as_str().is_some_and(|f| folder.join(f).exists())), "{actions:?}");
     assert_eq!(actions[2]["point"]["x"], 100.0);
-    assert_eq!(actions[2]["caption"], "clic «Iniciar sesión»");
+    assert_eq!(actions[2]["caption"], "click «Iniciar sesión»");
     // The step's own screenshot and URL.
     assert!(login["evidence"]["screenshots"][0]["file"].as_str().is_some_and(|f| folder.join(f).exists()));
     assert_eq!(login["evidence"]["url"], "https://shop.test/");
@@ -316,13 +316,13 @@ async fn a_run_writes_a_report_with_evidence_and_never_the_password() {
     // earlier 500 is not "new" there.
     let after = &steps[2];
     assert_eq!(after["status"], "passed", "{after}");
-    assert!(after["evidence"]["screenshots"].as_array().unwrap().iter().any(|s| s["name"] == "al final" && s["auto"] == false));
+    assert!(after["evidence"]["screenshots"].as_array().unwrap().iter().any(|s| s["name"] == "at the end" && s["auto"] == false));
 
     // Markers were drawn for actions and cleared at the end; the page got
     // the typed text only to mask it itself.
     {
         let p = host.page.lock().unwrap();
-        assert!(p.marks.iter().any(|m| m["caption"] == "clic «Pagar»"));
+        assert!(p.marks.iter().any(|m| m["caption"] == "click «Pagar»"));
         assert!(p.cleared >= 1);
     }
 
@@ -352,8 +352,8 @@ async fn a_run_writes_a_report_with_evidence_and_never_the_password() {
     assert_eq!(perf[0]["vitals"]["lcp"]["rating"], "needs-improvement");
     assert_eq!(perf[0]["vitals"]["inp"]["rating"], "good", "the run's clicks made it measured");
     assert_eq!(perf[0]["vitals"]["cls"]["status"], "unsupported");
-    assert!(summary.contains("#### Rendimiento por navegación") && summary.contains("2.70 s (mejorable)"), "{summary}");
-    assert!(html.contains("<h2>Rendimiento</h2>"));
+    assert!(summary.contains("#### Performance per navigation") && summary.contains("2.70 s (needs improvement)"), "{summary}");
+    assert!(html.contains("<h2>Performance</h2>"));
     let pp = c.call("page_performance", json!({"tabId": "p1"})).await;
     let t = text(&pp);
     assert!(t.contains("LCP 2.70 s needs-improvement") && t.contains("CLS unsupported") && t.contains("web-vitals thresholds"), "{t}");
@@ -373,19 +373,19 @@ async fn stop_on_failure_test_option_video_retention_and_the_switch() {
     assert_eq!(run["totals"]["steps"], 2, "stopped after the failed step: {run}");
 
     // expect.noErrors can ignore expected statuses (an expected 500 here).
-    let code = "return await astral.test('Ignora', async () => { await astral.step('Pagar', async () => { await astral.click({locator: {role: 'button', name: 'Pagar'}}); await astral.expect.noErrors({waitMs: 0, ignoreStatus: [500]}); }); }, {tabId: 'p1'});";
+    let code = "return await astral.test('Ignore an expected 500', async () => { await astral.step('Pay', async () => { await astral.click({locator: {role: 'button', name: 'Pagar'}}); await astral.expect.noErrors({waitMs: 0, ignoreStatus: [500]}); }); }, {tabId: 'p1'});";
     let v = body(&c.call("run_script", json!({"code": code})).await);
     assert_eq!(v["result"]["status"], "passed", "{v}");
 
     // A script that never finishes its test: closed with the timeout as the error.
-    let code = "await astral.test('Cuelga', async () => { await astral.step('Bucle', async () => { for (;;) {} }); }, {tabId: 'p1'});";
+    let code = "await astral.test('Hangs', async () => { await astral.step('Endless loop', async () => { for (;;) {} }); }, {tabId: 'p1'});";
     let r = c.call("run_script", json!({"code": code, "timeoutMs": 1000})).await;
     assert_eq!(r["isError"], true);
     let v = body(&r);
     assert_eq!(v["testRuns"][0]["status"], "failed", "{v}");
 
     // record 'video': frames, assembled into an animated PNG.
-    let code = "return await astral.test('Video', async () => { await astral.step('Esperar', () => astral.sleep(900)); }, {tabId: 'p1', record: 'video'});";
+    let code = "return await astral.test('Video', async () => { await astral.step('Wait', () => astral.sleep(900)); }, {tabId: 'p1', record: 'video'});";
     let v = body(&c.call("run_script", json!({"code": code})).await);
     let id = v["result"]["id"].as_str().unwrap().to_owned();
     let folder = dir.path().join("test-runs").join(&id);
@@ -395,11 +395,11 @@ async fn stop_on_failure_test_option_video_retention_and_the_switch() {
     assert_eq!(report["video"]["file"], "recording.png");
     let apng = std::fs::read(folder.join("recording.png")).unwrap();
     assert!(apng.windows(4).any(|w| w == b"acTL") && apng.windows(4).any(|w| w == b"fdAT"));
-    assert!(std::fs::read_to_string(folder.join("report.html")).unwrap().contains("Reproductor fotograma a fotograma"));
+    assert!(std::fs::read_to_string(folder.join("report.html")).unwrap().contains("Frame-by-frame player"));
 
     // Retention: keep the newest N.
     host.settings.lock().unwrap().test_runs_keep = 2;
-    let code = "return await astral.test('Corta', async () => { await astral.step('Nada', async () => {}); }, {tabId: 'p1', record: 'off'});";
+    let code = "return await astral.test('Short', async () => { await astral.step('Nothing', async () => {}); }, {tabId: 'p1', record: 'off'});";
     let v = body(&c.call("run_script", json!({"code": code})).await);
     assert_eq!(v["result"]["status"], "passed");
     assert_eq!(v["result"]["totals"]["screenshots"], 0, "record off: no screenshot of a passing step");
