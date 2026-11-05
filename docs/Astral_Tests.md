@@ -272,6 +272,33 @@ malo y el detalle de cada navegación) y el resumen en markdown añade la tabla
 
 Tipos completos en el contrato TS de `devmcp/mod.rs`.
 
+### Pestaña Rendimiento del cajón
+
+`apps/desktop/src/components/dev/devtools/PerfView.tsx` (reglas puras en
+`lib/devtools-perf.ts`, estado en `store/devtools-activity.ts`):
+
+- **Página actual**: TTFB, FCP, LCP, INP y CLS en fichas verde / ámbar / rojo
+  con unidades; «No soportado por WebKit» o «Esperando…» en vez de un 0; el
+  elemento LCP en palabras («la imagen hero.png»); fase cargando / cargada /
+  final. La insignia de la pestaña cuenta las métricas malas.
+- **Pistas** breves («LCP lento: la imagen hero.png tarda 3,2 s en
+  aparecer.»), sólo con lo medido.
+- **Cronología de la carga**: redirección, DNS, conexión, TLS, espera y
+  descarga, con marcas de DOM interactivo, DOMContentLoaded, load, FCP y LCP.
+- **Peso** por tipo de recurso (lo más pesado primero) y la nota de recursos
+  sin `Timing-Allow-Origin`.
+- **Últimas cargas de esta página** (`devtools_perf_history`): ↑ / ↓ frente a
+  la carga anterior y la mediana; se vuelve a pedir cuando llega un documento
+  nuevo de la página o cambia de fase.
+- **Documentos de esta pestaña**: elegir uno lo muestra arriba.
+- «Preguntar a la IA» y el resumen de la pestaña («Compartir con IA») llevan
+  una sección de rendimiento y, si un agente alcanza la pestaña,
+  `page_performance({tabId})`.
+
+En la pestaña Red, el detalle de una petición dibuja sus fases (cola, DNS,
+conexión, TLS, espera, descarga) en una barra apilada, igual que la barra de
+su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
+
 ## Prueba de extremo a extremo
 
 `apps/desktop/src-tauri/examples/saved_tests_e2e.rs` guarda una prueba con una

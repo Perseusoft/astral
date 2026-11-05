@@ -19,7 +19,10 @@ const { render } = await import('solid-js/web');
  * Rust's inbox or the drawer's own capture) that jump to their row; the
  * network summary bar, status pills, inline actions and duration tones;
  * folded empty navigations and empty states; richer console rows; the AI
- * strip (share switch, ask / copy a summary of the whole tab).
+ * strip (share switch, ask / copy a summary of the whole tab). And #33: the
+ * request timing breakdown (stacked phases, the Timing-Allow-Origin note) and
+ * the Performance tab (vitals with unsupported / pending states, hints,
+ * timeline, weight, the page's recent loads, previous documents, clear).
  *
  * Runs only under `apps/desktop/vitest.solid.config.ts`.
  */
@@ -42,7 +45,7 @@ const dev = await import('../../store/devmcp');
 const { setLanguage } = await import('../../store/language');
 const { t } = await import('../../i18n');
 const fx = await import('../../lib/devtools.fixtures');
-import type { ConsoleEntry, DevMcpStatus, ErrorGroup, NetRequest } from '../../lib/commands';
+import type { ConsoleEntry, DevMcpStatus, ErrorGroup, NetRequest, PerfRecord } from '../../lib/commands';
 
 const TAB = fx.DT_TAB;
 const RECT = { x: 0, y: 0, left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 };
@@ -64,6 +67,7 @@ const status = (enabled = true): DevMcpStatus => ({
 let requests: NetRequest[];
 let entries: ConsoleEntry[];
 let inboxGroups: ErrorGroup[] | null;
+let perf: PerfRecord[];
 let dispose: (() => void) | undefined;
 let stopBridge: (() => void) | undefined;
 let host: HTMLDivElement;
@@ -88,7 +92,7 @@ async function openDrawer(): Promise<void> {
   await settle();
 }
 
-async function openTab(key: 'issues' | 'network' | 'console'): Promise<void> {
+async function openTab(key: 'issues' | 'network' | 'console' | 'perf'): Promise<void> {
   q<HTMLButtonElement>(`[data-devtools-tab="${key}"]`)!.click();
   await settle();
 }
@@ -99,6 +103,7 @@ beforeEach(() => {
   requests = fx.ALL_REQUESTS;
   entries = fx.ALL_ENTRIES;
   inboxGroups = null;
+  perf = [];
   invoke.mockReset();
   invoke.mockImplementation((cmd: string) => {
     switch (cmd) {
@@ -110,6 +115,10 @@ beforeEach(() => {
         return Promise.resolve(inboxGroups ? { tabId: TAB, groups: inboxGroups, nextSeq: 31 } : null);
       case 'devtools_navigations_list':
         return Promise.resolve(fx.ALL_NAVS);
+      case 'devtools_perf_list':
+        return Promise.resolve({ records: perf, lastSeq: 41 });
+      case 'devtools_perf_history':
+        return Promise.resolve(fx.PERF_HISTORY);
       default:
         return Promise.resolve(null);
     }
@@ -623,5 +632,147 @@ describe('AI strip', () => {
     await openDrawer();
     expect(q('[data-devtools-ai-access]')!.dataset.devtoolsAiAccess).toBe('widened');
     expect(q('[data-devtools-ai-access]')!.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('request timing (#33)', () => {
+  it('shows the phases as a stacked bar, in the row and in the detail', async () => {
+    requests = [...fx.ALL_REQUESTS.filter((r) => r.id !== 'r-order-1'), { ...fx.ORDER_1, timing: { queueMs: 4, dnsMs: 2, connectMs: 30, tlsMs: 14, ttfbMs: 170, downloadMs: 16 } }];
+    mount();
+    await openDrawer();
+    await openTab('network');
+    const row = q('[data-devtools-req="r-order-1"]')!;
+    expect([...row.querySelectorAll<HTMLElement>('[data-timing-segment]')].map((e) => e.dataset.timingSegment)).toEqual(['queueMs', 'dnsMs', 'connectMs', 'tlsMs', 'ttfbMs', 'downloadMs']);
+    row.click();
+    qa('[data-devtools-detail] [role="tab"]')[2].click();
+    const stack = q('[data-devtools-timing-stack]')!;
+    expect(stack.textContent).toContain('Cola 4 ms');
+    expect(stack.querySelector('[role="img"]')!.getAttribute('aria-label')).toContain('Conexión 16 ms, TLS 14 ms');
+    expect(q('[data-devtools-phases]')!.textContent).toContain('Cola');
+    expect(q('[data-devtools-timing-restricted]')).toBeNull();
+  });
+
+  it('says why a cross-origin request has no phases', async () => {
+    requests = [...fx.ALL_REQUESTS, fx.CDN_RESTRICTED];
+    mount();
+    await openDrawer();
+    await openTab('network');
+    q('[data-devtools-req="r-cdn-1"]')!.click();
+    qa('[data-devtools-detail] [role="tab"]')[2].click();
+    expect(q('[data-devtools-timing-restricted]')!.textContent).toContain('no envió Timing-Allow-Origin');
+    expect(q('[data-devtools-phases]')).toBeNull();
+    expect(q('[data-devtools-detail-duration]')!.textContent).toBe('140 ms');
+  });
+});
+
+describe('performance tab (#33)', () => {
+  it('invites a reload when there is nothing measured yet', async () => {
+    mount();
+    await openDrawer();
+    await openTab('perf');
+    expect(q('[data-devtools-perf-empty]')!.textContent).toContain('Aún no hay datos de rendimiento');
+  });
+
+  it('shows the current document: vitals, unsupported and pending states, hints, timeline and weight', async () => {
+    perf = [fx.PERF_LOAD, fx.PERF_RELOAD];
+    mount();
+    await openDrawer();
+    // One poor vital on the current document (INP): the tab says so.
+    expect(q('[data-devtools-tab-badge="perf"]')!.textContent).toBe('1');
+    await openTab('perf');
+    expect(q('[data-devtools-tab="perf"]')!.textContent).toContain('Rendimiento');
+    expect(q('[data-devtools-perf-which]')!.textContent).toBe('Página actual');
+    expect(q('[data-devtools-perf-phase]')!.textContent).toBe('Final');
+
+    const tile = (k: string) => q(`[data-devtools-vital="${k}"]`)!;
+    expect(qa('[data-devtools-vital]').map((e) => e.dataset.devtoolsVital)).toEqual(['ttfb', 'fcp', 'lcp', 'inp', 'cls']);
+    expect(tile('cls').dataset.status).toBe('unsupported');
+    expect(tile('cls').querySelector('[data-devtools-vital-value]')!.textContent).toBe('No soportado por WebKit');
+    expect(tile('cls').textContent).not.toMatch(/\b0\b/);
+    expect(tile('inp').dataset.rating).toBe('poor');
+    expect(tile('inp').querySelector('[data-devtools-vital-value]')!.textContent).toBe('620 ms');
+    expect(tile('inp').querySelector('[data-devtools-vital-rating]')!.textContent).toBe('Malo');
+    expect(tile('lcp').querySelector('[data-devtools-vital-lcp-el]')!.textContent).toBe('El elemento <h1>');
+
+    expect(q('[data-devtools-perf-hint="inp"]')!.dataset.tone).toBe('poor');
+    expect(q('[data-devtools-perf-timeline] [data-devtools-perf-mark="lcp"]')).not.toBeNull();
+    expect(q('[data-devtools-perf-timeline] [data-devtools-perf-mark="fp"]')).toBeNull();
+    expect(qa('[data-devtools-perf-weight] [data-devtools-perf-type]').map((e) => e.dataset.devtoolsPerfType)).toEqual(['document', 'img', 'script', 'link']);
+    expect(q('[data-devtools-perf-restricted]')!.textContent).toContain('1 recursos de otros orígenes');
+    // Laid out beside the webview like the rest of the drawer: nothing floats over it.
+    expect(qa('[data-devtools-perf] *').some((e) => getComputedStyle(e).position === 'fixed')).toBe(false);
+  });
+
+  it("compares the page's recent loads and refetches when a new load arrives", async () => {
+    perf = [fx.PERF_LOAD, fx.PERF_RELOAD];
+    mount();
+    await openDrawer();
+    stopBridge = activity.installDevtoolsActivityBridge();
+    await settle();
+    await openTab('perf');
+    expect(calls('devtools_perf_history')[0][1]).toEqual({ url: fx.PERF_RELOAD.url, limit: activity.PERF_HISTORY_LIMIT });
+    const rows = qa('[data-devtools-perf-history-table] tbody tr');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].dataset.current).toBe('true');
+    expect(rows[2].textContent).toContain('otra pestaña');
+    expect(q('[data-devtools-perf-delta="lcp"]')!.textContent).toBe('↓ 60%');
+    const lcp = q('[data-devtools-perf-trend="lcp"]')!;
+    expect(lcp.dataset.trend).toBe('faster');
+    expect(lcp.textContent).toMatch(/^LCP \d+% más rápido de lo normal$/);
+
+    const n = calls('devtools_perf_history').length;
+    const next: PerfRecord = { ...fx.PERF_RELOAD, id: 'doc-c', seq: 50, navId: 4, ts: fx.PERF_RELOAD.ts + 60_000, phase: 'loading' };
+    emit({ tabId: TAB, perf: [next] });
+    await settle();
+    expect(calls('devtools_perf_history').length).toBe(n + 1);
+    expect(q('[data-devtools-perf-phase]')!.textContent).toBe('Cargando');
+    // The same document updated in place is one row, not two.
+    emit({ tabId: TAB, perf: [{ ...next, seq: 51, phase: 'loaded' }] });
+    await settle();
+    expect(qa('[data-devtools-perf-doc]')).toHaveLength(3);
+    expect(calls('devtools_perf_history').length).toBe(n + 2);
+  });
+
+  it('opens a previous document and comes back to the current one', async () => {
+    perf = [fx.PERF_LOAD, fx.PERF_RELOAD];
+    mount();
+    await openDrawer();
+    await openTab('perf');
+    const docs = qa('[data-devtools-perf-doc]');
+    expect(docs.map((d) => d.dataset.devtoolsPerfDoc)).toEqual(['doc-b', 'doc-a']);
+    docs[1].click();
+    await settle();
+    expect(q('[data-devtools-perf-which]')!.textContent).toBe('Documento anterior');
+    expect(q('[data-devtools-vital="lcp"] [data-devtools-vital-value]')!.textContent).toBe('3,2 s');
+    expect(q('[data-devtools-perf-hint="lcp"]')!.textContent).toBe('LCP lento: la imagen hero.png tarda 3,2 s en aparecer.');
+    expect(q('[data-devtools-perf-history-table] tr[data-current]')!.dataset.devtoolsPerfSample).toBe('16');
+    q<HTMLButtonElement>('[data-devtools-perf-latest]')!.click();
+    await settle();
+    expect(q('[data-devtools-perf-which]')!.textContent).toBe('Página actual');
+  });
+
+  it('asks the AI, feeds the tab summary, and clears through Rust', async () => {
+    perf = [fx.PERF_LOAD, fx.PERF_RELOAD];
+    dev.applyDevMcpStatus({ ...status(true), sharedTabs: [TAB] });
+    mount();
+    await openDrawer();
+    await openTab('perf');
+    const asked: string[] = [];
+    const onAsk = (e: Event) => asked.push((e as CustomEvent<{ text: string }>).detail.text);
+    window.addEventListener('astral:submit-query', onAsk);
+    q<HTMLButtonElement>('[data-devtools-perf-ask]')!.click();
+    q<HTMLButtonElement>('[data-devtools-ai-ask]')!.click();
+    window.removeEventListener('astral:submit-query', onAsk);
+    expect(asked[0]).toMatch(/^Revisa el rendimiento de \/orders\/42/);
+    expect(asked[0]).toContain('INP 620 ms (malo)');
+    expect(asked[0]).toContain('`page_performance({"tabId":"browser-1"})`');
+    expect(asked[1]).toContain('**Rendimiento (página actual)**');
+    expect(asked[1]).toContain('page_performance');
+
+    q<HTMLButtonElement>('[data-devtools-perf-clear]')!.click();
+    await settle();
+    expect(calls('devtools_activity_clear')).toEqual([['devtools_activity_clear', { tabId: TAB, what: 'perf' }]]);
+    expect(q('[data-devtools-perf-empty]')).not.toBeNull();
+    expect(activity.activityOf(TAB).requests.length).toBeGreaterThan(0);
   });
 });

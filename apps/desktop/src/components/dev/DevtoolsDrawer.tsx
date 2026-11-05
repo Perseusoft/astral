@@ -22,6 +22,11 @@
  * built from the drawer's own capture otherwise. Each card can jump to its
  * row in **Network** or **Console**.
  *
+ * **Performance** (#33, `PerfView`): the tab's documents' load and render
+ * timing — vitals, hints, load timeline, weight, the page's recent loads —
+ * from the same activity store. Its badge counts the current document's
+ * poor vitals.
+ *
  * ## AI
  *
  * Under the tabs, `AiBar`: whether AI agents can read this tab (the same
@@ -40,7 +45,7 @@
 import { type Component, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 
 import { t } from '../../i18n';
-import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest } from '../../lib/commands';
+import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest, PerfRecord, PerfSample } from '../../lib/commands';
 import { DEFAULT_SLOW_API_MS } from '../../lib/commands';
 import {
   DEFAULT_NET_FILTER,
@@ -55,6 +60,7 @@ import {
   localIssues,
   type NetFilter,
 } from '../../lib/devtools';
+import { buildPerfPrompt, latestRecord, poorVitalCount } from '../../lib/devtools-perf';
 import { buildAskPrompt, buildReportForAll } from '../../lib/error-inbox';
 import { isMac } from '../../lib/platform';
 import { browserStore } from '../../store/browser';
@@ -69,6 +75,7 @@ import {
   closeDrawer,
   drawerHeight,
   isDrawerOpen,
+  perfHistoryOf,
   preserveLog,
   setDrawerHeight,
   setPreserveLog,
@@ -82,13 +89,14 @@ import { AiBar } from './devtools/AiBar';
 import { ConsoleView, type ConsoleFilter } from './devtools/ConsoleView';
 import { IssuesView } from './devtools/IssuesView';
 import { NetworkView } from './devtools/NetworkView';
+import { PerfView } from './devtools/PerfView';
 import { SMALL_BTN, TabStrip, copyText } from './devtools/shared';
 import { askAstral } from './ErrorInbox';
 
 /** Room always left for the page above the drawer. */
 const MIN_PAGE_HEIGHT = 120;
 
-type DrawerTab = 'issues' | 'network' | 'console';
+type DrawerTab = 'issues' | 'network' | 'console' | 'perf';
 
 /** `⌥⌘I` on a Mac, `Ctrl+Alt+I` elsewhere. */
 export const devtoolsShortcutLabel = (): string => (isMac() ? '⌥⌘I' : 'Ctrl+Alt+I');
@@ -178,6 +186,9 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
   const filter = () => ({ ...netFilter(), slowMs: slowMs() });
   const netErrors = createMemo(() => state().requests.filter(isErrorRequest).length);
   const consoleErrors = createMemo(() => consoleErrorCount(state().entries));
+  const perfRecords = () => state().perf;
+  const currentPerf = createMemo(() => latestRecord(state().perf));
+  const perfPoor = createMemo(() => poorVitalCount(currentPerf()));
 
   /* Problems: Rust's inbox while it runs and has answered, the drawer's own capture otherwise. */
   const inboxList = () => (errorsActive() ? errorList(props.tabId) : null);
@@ -202,8 +213,10 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
     onCleanup(openErrorInbox(props.tabId));
   });
 
-  const hasData = () => issues().length > 0 || state().requests.length > 0 || state().entries.length > 0 || state().navs.length > 0;
-  const summary = () => buildTabSummary({ state: state(), issues: issues(), slowMs: slowMs(), mcpTabId: mcpTab() });
+  const hasData = () =>
+    issues().length > 0 || state().requests.length > 0 || state().entries.length > 0 || state().navs.length > 0 || state().perf.length > 0;
+  const summary = () =>
+    buildTabSummary({ state: state(), issues: issues(), slowMs: slowMs(), mcpTabId: mcpTab(), perfHistory: perfHistoryOf(currentPerf()?.url) });
   const idBase = () => `devtools-${props.tabId}`;
   /**
    * The tab id for MCP tool hints in prompts: only when an agent can actually
@@ -233,6 +246,10 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
 
   function askEntry(e: ConsoleEntry, nav: NavMark | null, count: number) {
     askAstral(buildConsolePrompt(e, { nav, count, mcpTabId: mcpTab() }));
+  }
+
+  function askPerf(r: PerfRecord, history: readonly PerfSample[]) {
+    askAstral(buildPerfPrompt(r, { history, mcpTabId: mcpTab() }));
   }
 
   function askIssues(list: readonly ErrorGroup[]) {
@@ -378,6 +395,8 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
       />
 
       <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', padding: '0 6px 0 4px', 'border-bottom': '1px solid var(--border-subtle)', 'flex-shrink': '0' }}>
+        {/* Narrow drawer: the tabs scroll sideways rather than push the buttons out. */}
+        <div data-devtools-tabs-scroll style={{ 'min-width': '0', 'overflow-x': 'auto', 'overflow-y': 'hidden', 'scrollbar-width': 'none', 'flex-shrink': '1' }}>
         <TabStrip<DrawerTab>
           idBase={idBase()}
           label={t('devtools.tabs_label')}
@@ -387,8 +406,10 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
             { key: 'issues', label: t('devtools.tab.issues'), badge: issues().length, badgeLabel: t('devtools.tab_issues', { n: String(issues().length) }) },
             { key: 'network', label: t('devtools.tab.network'), badge: netErrors(), badgeLabel: t('devtools.tab_errors', { n: String(netErrors()) }) },
             { key: 'console', label: t('devtools.tab.console'), badge: consoleErrors(), badgeLabel: t('devtools.tab_errors', { n: String(consoleErrors()) }) },
+            { key: 'perf', label: t('devtools.tab.perf'), badge: perfPoor(), badgeLabel: t('devtools.tab_perf_poor', { n: String(perfPoor()) }) },
           ]}
         />
+        </div>
         <span style={{ flex: '1' }} />
         <span role="status" data-devtools-note={note()?.tone} style={{ 'font-size': '10.5px', color: note()?.tone === 'error' ? 'var(--red)' : 'var(--green)', 'white-space': 'nowrap' }}>
           {note()?.text ?? ''}
@@ -494,6 +515,15 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
               setPreserve={setPreserveLog}
               onClear={() => void clearActivity(props.tabId, 'console')}
               onAsk={askEntry}
+            />
+          </Match>
+          <Match when={tab() === 'perf'}>
+            <PerfView
+              tabId={props.tabId}
+              records={perfRecords}
+              loading={activityLoading(props.tabId)}
+              onClear={() => void clearActivity(props.tabId, 'perf')}
+              onAsk={askPerf}
             />
           </Match>
         </Switch>
