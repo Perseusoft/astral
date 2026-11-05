@@ -15,6 +15,12 @@
  *  • **Live.** `devtools:activity` batches are merged as they come. A request
  *    is re-sent when it completes, same `id`, new `seq`: the newest copy
  *    wins; late resource timing re-sends it with the same `seq`: it replaces.
+ *  • **Performance (#33).** Records per document come with the same list /
+ *    event / clear cycle (`devtools_perf_list`, `devtools:activity.perf`,
+ *    `devtools_activity_clear('perf')`), keyed by record `id`. A backend
+ *    without `devtools_perf_list` only leaves the Performance tab empty. A
+ *    page's recent loads (`devtools_perf_history`, any tab) are fetched on
+ *    demand by the tab and kept here per page.
  *  • **Preserve on reload.** A view setting, on by default. Off, the drawer
  *    only shows the latest navigation; nothing is thrown away, so turning it
  *    back on brings the history back.
@@ -35,11 +41,16 @@ import {
   devtoolsConsoleList,
   devtoolsNavigationsList,
   devtoolsNetworkList,
+  devtoolsPerfHistory,
+  devtoolsPerfList,
   devtoolsWatch,
   type DevtoolsActivityEvent,
   type DevtoolsClearWhat,
+  type PerfPage,
+  type PerfSample,
 } from '../lib/commands';
 import { EMPTY_ACTIVITY, applyActivity, type ActivityState } from '../lib/devtools';
+import { pageKey } from '../lib/devtools-perf';
 import { isTauri } from '../lib/platform';
 import { devmcpEnabled, isTabReachable } from './devmcp';
 
@@ -59,8 +70,14 @@ const [unavailable, setUnavailable] = createSignal(false);
 const [watchErrors, setWatchErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
 const [preserve, setPreserve] = createSignal(readBool(PRESERVE_KEY, true));
 const [height, setHeight] = createSignal(readNumber(HEIGHT_KEY, DRAWER_DEFAULT_HEIGHT));
+/** Recent loads per page (`pageKey`), newest first. */
+const [histories, setHistories] = createSignal<ReadonlyMap<string, readonly PerfSample[]>>(new Map());
+
+/** How many loads the Performance tab compares. */
+export const PERF_HISTORY_LIMIT = 10;
 
 const inFlight = new Map<string, Promise<void>>();
+const historyInFlight = new Map<string, Promise<void>>();
 const again = new Set<string>();
 
 /* ── Persistence (localStorage may be missing or throw) ───────────────────── */
@@ -170,7 +187,7 @@ function update(tabId: string, fn: (prev: ActivityState) => ActivityState): void
 /** `devtools:activity`. */
 export function applyActivityEvent(e: DevtoolsActivityEvent | null | undefined): void {
   if (!e || typeof e.tabId !== 'string' || !e.tabId) return;
-  update(e.tabId, (prev) => applyActivity(prev, { requests: e.requests, entries: e.entries, navigations: e.navigations }));
+  update(e.tabId, (prev) => applyActivity(prev, { requests: e.requests, entries: e.entries, navigations: e.navigations, perf: e.perf }));
 }
 
 /* ── Commands ─────────────────────────────────────────────────────────────── */
@@ -182,21 +199,71 @@ function canCall(): boolean {
 async function fetchOnce(tabId: string): Promise<void> {
   const prev = tabs().get(tabId);
   const incremental = !!prev?.loaded;
-  const [net, cons, navs] = await Promise.all([
+  const [net, cons, navs, perf] = await Promise.all([
     devtoolsNetworkList(tabId, incremental ? prev!.netSeq : undefined, incremental ? undefined : INITIAL_LIMIT),
     devtoolsConsoleList(tabId, incremental ? prev!.consoleSeq : undefined, incremental ? undefined : INITIAL_LIMIT),
     devtoolsNavigationsList(tabId, incremental ? prev!.navSeq : undefined),
+    listPerf(tabId, incremental ? prev!.perfSeq : undefined),
   ]);
   update(tabId, (p) =>
     applyActivity(p, {
       requests: net?.requests,
       entries: cons?.entries,
       navigations: Array.isArray(navs) ? navs : [],
+      perf: perf?.records,
       netSeq: Number(net?.lastSeq) || 0,
       consoleSeq: Number(cons?.lastSeq) || 0,
+      perfSeq: Number(perf?.lastSeq) || 0,
       loaded: true,
     }),
   );
+}
+
+/**
+ * `devtools_perf_list`, on its own failure path: a backend from before #33
+ * lacks it, and that must not take the network and console down with it.
+ */
+async function listPerf(tabId: string, sinceSeq: number | undefined): Promise<PerfPage | null> {
+  try {
+    return await devtoolsPerfList(tabId, sinceSeq || undefined);
+  } catch (error) {
+    if (!isMissingCommand(error)) console.warn('[devtools] devtools_perf_list failed:', error);
+    return null;
+  }
+}
+
+/* ── A page's recent loads ────────────────────────────────────────────────── */
+
+/** The last loads of the page `url` is on (origin + path), newest first; empty until fetched. Reactive. */
+export function perfHistoryOf(url: string | null | undefined): readonly PerfSample[] {
+  if (!url) return [];
+  return histories().get(pageKey(url)) ?? [];
+}
+
+/**
+ * Fetch (again) the recent loads of the page `url` is on. Concurrent calls
+ * for one page share the request. A backend without the command leaves the
+ * history empty.
+ */
+export function loadPerfHistory(url: string, limit = PERF_HISTORY_LIMIT): Promise<void> {
+  if (!url || !canCall()) return Promise.resolve();
+  const key = pageKey(url);
+  const running = historyInFlight.get(key);
+  if (running) return running;
+  const task = (async () => {
+    try {
+      const list = await devtoolsPerfHistory(url, limit);
+      const map = new Map(histories());
+      map.set(key, Array.isArray(list) ? list : []);
+      setHistories(map);
+    } catch (error) {
+      if (!isMissingCommand(error)) console.warn('[devtools] devtools_perf_history failed:', error);
+    } finally {
+      historyInFlight.delete(key);
+    }
+  })();
+  historyInFlight.set(key, task);
+  return task;
 }
 
 /** List a tab's activity: all of it the first time, then what came after `lastSeq`. */
@@ -230,13 +297,19 @@ export function loadActivity(tabId: string): Promise<void> {
   return task;
 }
 
-/** Forget a tab's network, console or both, here and in Rust. */
+/**
+ * Forget a tab's network, console, performance records or all of them, here
+ * and in Rust. Performance history (other loads of a page) is not the tab's
+ * and stays.
+ */
 export async function clearActivity(tabId: string, what: DevtoolsClearWhat): Promise<void> {
+  const all = what === 'all';
   update(tabId, (p) => ({
     ...p,
-    requests: what === 'console' ? p.requests : [],
-    entries: what === 'network' ? p.entries : [],
-    navs: what === 'all' ? [] : p.navs,
+    requests: all || what === 'network' ? [] : p.requests,
+    entries: all || what === 'console' ? [] : p.entries,
+    perf: all || what === 'perf' ? [] : p.perf,
+    navs: all ? [] : p.navs,
   }));
   if (!canCall()) return;
   try {
@@ -346,6 +419,8 @@ export function installDevtoolsActivityBridge(): () => void {
 export function resetDevtoolsActivityForTests(): void {
   inFlight.clear();
   again.clear();
+  historyInFlight.clear();
+  setHistories(new Map());
   setTabs(new Map());
   setOpenTabs(new Set<string>());
   setLoading(new Set<string>());

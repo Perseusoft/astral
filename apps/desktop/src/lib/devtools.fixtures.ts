@@ -9,7 +9,7 @@
  * Then an SPA navigation to the receipt.
  */
 
-import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest } from './commands';
+import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest, PerfRecord, PerfSample, Vitals } from './commands';
 
 export const DT_TAB = 'browser-1';
 export const DT_T0 = Date.UTC(2026, 10, 4, 9, 42, 0);
@@ -219,3 +219,122 @@ export const INBOX_TYPE_ERROR: ErrorGroup = {
 };
 
 export const INBOX_GROUPS: ErrorGroup[] = [INBOX_TYPE_ERROR, INBOX_PAY];
+
+/* ── Page performance (#33) ──────────────────────────────────────────────── */
+
+/** A cross-origin script whose server sends no Timing-Allow-Origin: phases withheld. */
+export const CDN_RESTRICTED = req({
+  seq: 14,
+  id: 'r-cdn-1',
+  navId: 1,
+  url: 'https://cdn.thirdparty.example/widget.js',
+  kind: 'script',
+  startTs: DT_T0 + 330,
+  durationMs: 140,
+  timing: { restricted: true },
+});
+
+/** What WebKit gives (macOS 27, measured): no CLS, no long tasks, no memory, no first paint. */
+const WEBKIT_SUPPORT: PerfRecord['support'] = { navigation: true, paint: true, lcp: true, cls: false, inp: true, longTasks: false, memory: false };
+
+function vitals(p: Partial<Vitals>): Vitals {
+  return {
+    ttfb: { status: 'pending' },
+    fcp: { status: 'pending' },
+    lcp: { status: 'pending' },
+    cls: { status: 'unsupported' },
+    inp: { status: 'pending' },
+    ...p,
+  };
+}
+
+/**
+ * The first load of `/orders/42`: a slow LCP on the hero image, while the
+ * page is still loading. Arrives before its navigation mark (`navId: 0`).
+ */
+export const PERF_LOAD_EARLY: PerfRecord = {
+  id: 'doc-a',
+  seq: 15,
+  navId: 0,
+  url: `${ORIGIN}/orders/42`,
+  ts: DT_T0,
+  updatedTs: DT_T0 + 400,
+  phase: 'loading',
+  support: WEBKIT_SUPPORT,
+  navigation: { navType: 'navigate', dnsMs: 12, connectMs: 40, tlsMs: 22, waitMs: 120, ttfbMs: 190, downloadMs: 30, transferBytes: 14_500, encodedBytes: 14_200, decodedBytes: 52_000, protocol: 'h2' },
+  vitals: vitals({ ttfb: { status: 'measured', value: 190, rating: 'good' } }),
+  interactions: 0,
+  resources: { count: 2, transferBytes: 200_000, decodedBytes: 600_000, restricted: 0, byType: [{ initiatorType: 'script', count: 2, transferBytes: 200_000, decodedBytes: 600_000, restricted: 0 }] },
+};
+
+/** …re-sent loaded, with its real `navId` and a new `seq`. */
+export const PERF_LOAD: PerfRecord = {
+  ...PERF_LOAD_EARLY,
+  seq: 16,
+  navId: 1,
+  updatedTs: DT_T0 + 3_600,
+  phase: 'loaded',
+  navigation: { ...PERF_LOAD_EARLY.navigation!, domInteractiveMs: 620, domContentLoadedMs: 700, loadMs: 3_400 },
+  vitals: vitals({
+    ttfb: { status: 'measured', value: 190, rating: 'good' },
+    fcp: { status: 'measured', value: 980, rating: 'good' },
+    lcp: { status: 'measured', value: 3_240, rating: 'needs-improvement' },
+  }),
+  lcpElement: `img ${ORIGIN}/img/hero.png`,
+  resources: {
+    count: 7,
+    transferBytes: 2_310_000,
+    decodedBytes: 2_900_000,
+    restricted: 1,
+    byType: [
+      { initiatorType: 'img', count: 3, transferBytes: 1_900_000, decodedBytes: 1_950_000, restricted: 0 },
+      { initiatorType: 'script', count: 3, transferBytes: 380_000, decodedBytes: 900_000, restricted: 1 },
+      { initiatorType: 'link', count: 1, transferBytes: 30_000, decodedBytes: 50_000, restricted: 0 },
+    ],
+  },
+};
+
+/** The reload: faster, the user clicked once, the page has since been left. */
+export const PERF_RELOAD: PerfRecord = {
+  ...PERF_LOAD,
+  id: 'doc-b',
+  seq: 27,
+  navId: 2,
+  ts: NAV_RELOAD.ts,
+  updatedTs: NAV_RELOAD.ts + 9_000,
+  phase: 'final',
+  navigation: { ...PERF_LOAD.navigation!, navType: 'reload', dnsMs: 0, connectMs: 0, tlsMs: 0, waitMs: 90, ttfbMs: 110, loadMs: 1_500, domContentLoadedMs: 600 },
+  vitals: vitals({
+    ttfb: { status: 'measured', value: 110, rating: 'good' },
+    fcp: { status: 'measured', value: 700, rating: 'good' },
+    lcp: { status: 'measured', value: 1_300, rating: 'good' },
+    inp: { status: 'measured', value: 620, rating: 'poor' },
+  }),
+  interactions: 1,
+  lcpElement: 'h1',
+};
+
+function sample(r: PerfRecord, tabId = DT_TAB): PerfSample {
+  return {
+    tabId,
+    navId: r.navId,
+    seq: r.seq,
+    url: r.url,
+    ts: r.ts,
+    phase: r.phase,
+    navType: r.navigation?.navType,
+    vitals: r.vitals,
+    domContentLoadedMs: r.navigation?.domContentLoadedMs,
+    loadMs: r.navigation?.loadMs,
+    transferBytes: (r.navigation?.transferBytes ?? 0) + r.resources.transferBytes,
+    resourceCount: r.resources.count,
+  };
+}
+
+/** A load of the same page in another tab, earlier, slower still. */
+export const SAMPLE_OTHER_TAB: PerfSample = {
+  ...sample({ ...PERF_LOAD, navId: 7, seq: 3, ts: DT_T0 - 600_000, vitals: vitals({ fcp: { status: 'measured', value: 1_400 }, lcp: { status: 'measured', value: 4_600 } }) }, 'browser-9'),
+};
+
+/** `devtools_perf_history` for `/orders/42`, newest first. */
+export const PERF_HISTORY: PerfSample[] = [sample(PERF_RELOAD), sample(PERF_LOAD), SAMPLE_OTHER_TAB];

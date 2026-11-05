@@ -16,11 +16,13 @@
  */
 
 import { t } from '../i18n';
-import type { ConsoleEntry, ConsoleLevel, ErrorAction, ErrorGroup, ErrorKind, HeaderPair, NavMark, NetKind, NetRequest } from './commands';
+import type { ConsoleEntry, ConsoleLevel, ErrorAction, ErrorGroup, ErrorKind, HeaderPair, NavMark, NetKind, NetRequest, NetTiming, PerfRecord, PerfSample } from './commands';
 import { errorTitle, formatDuration, isSensitiveHeader, prettyBody, requestPath } from './error-inbox';
+import { formatBytes, formatClock, formatClockMs } from './devtools-format';
+import { latestRecord, mergePerf, perfMcpCall, perfSummaryLines } from './devtools-perf';
 import { formatNumber } from './format-locale';
 
-export { formatDuration, requestPath };
+export { formatBytes, formatClock, formatClockMs, formatDuration, requestPath };
 
 /* ── State ───────────────────────────────────────────────────────────────── */
 
@@ -32,12 +34,16 @@ export interface ActivityState {
   entries: ConsoleEntry[];
   /** Ordered by `seq`. One per `navId`. */
   navs: NavMark[];
+  /** Performance records (#33), ordered by navigation start. One per document `id`. */
+  perf: PerfRecord[];
   /** Highest network `seq` seen: the next `sinceSeq`. */
   netSeq: number;
   /** Highest console `seq` seen: the next `sinceSeq`. */
   consoleSeq: number;
   /** Highest navigation `seq` seen: the next `sinceSeq`. */
   navSeq: number;
+  /** Highest performance-record `seq` seen: the next `sinceSeq`. */
+  perfSeq: number;
   /** A full list has come back at least once. */
   loaded: boolean;
 }
@@ -46,9 +52,11 @@ export const EMPTY_ACTIVITY: ActivityState = Object.freeze({
   requests: [],
   entries: [],
   navs: [],
+  perf: [],
   netSeq: 0,
   consoleSeq: 0,
   navSeq: 0,
+  perfSeq: 0,
   loaded: false,
 }) as ActivityState;
 
@@ -157,22 +165,29 @@ export function applyActivity(
     requests?: readonly unknown[];
     entries?: readonly unknown[];
     navigations?: readonly unknown[];
+    perf?: readonly unknown[];
     netSeq?: number;
     consoleSeq?: number;
     navSeq?: number;
+    perfSeq?: number;
     loaded?: boolean;
   },
 ): ActivityState {
   const requests = Array.isArray(batch.requests) ? batch.requests : [];
   const entries = Array.isArray(batch.entries) ? batch.entries : [];
   const navs = Array.isArray(batch.navigations) ? batch.navigations : [];
+  const perf = Array.isArray(batch.perf) ? batch.perf : [];
+  // Older states (and tests) may lack the perf fields.
+  const prevPerf = prev.perf ?? [];
   return {
     requests: mergeRequests(prev.requests, requests),
     entries: mergeEntries(prev.entries, entries),
     navs: mergeNavs(prev.navs, navs),
+    perf: mergePerf(prevPerf, perf),
     netSeq: Math.max(maxSeq(requests, prev.netSeq), Number(batch.netSeq) || 0),
     consoleSeq: Math.max(maxSeq(entries, prev.consoleSeq), Number(batch.consoleSeq) || 0),
     navSeq: Math.max(maxSeq(navs, prev.navSeq), Number(batch.navSeq) || 0),
+    perfSeq: Math.max(maxSeq(perf, prev.perfSeq ?? 0), Number(batch.perfSeq) || 0),
     loaded: prev.loaded || !!batch.loaded,
   };
 }
@@ -313,30 +328,6 @@ export function statusLabel(r: NetRequest): string {
   return String(r.status);
 }
 
-/** `812 B`, `14.2 kB`, `3.1 MB` (decimal units, like browsers show). */
-export function formatBytes(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n) || n < 0) return '—';
-  if (n < 1000) return `${Math.round(n)} B`;
-  if (n < 1_000_000) return `${formatNumber(n / 1000, { maximumFractionDigits: 1 })} kB`;
-  return `${formatNumber(n / 1_000_000, { maximumFractionDigits: 1 })} MB`;
-}
-
-const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-
-/** `10:42:03` in local time, 24h. */
-export function formatClock(ts: number): string {
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-/** `10:42:03.120`, for hover titles. */
-export function formatClockMs(ts: number): string {
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${formatClock(ts)}.${pad(d.getMilliseconds(), 3)}`;
-}
-
 /** `+120 ms`, `+1.2 s` from the start of the navigation. */
 export function formatSinceNav(ts: number, navStart: number): string {
   const ms = ts - navStart;
@@ -377,12 +368,62 @@ export function headerPairs(h: readonly HeaderPair[] | null | undefined): Header
   return out;
 }
 
-/** Navigation-relative phases with a duration, for the "Tiempos" tab. */
+type PhaseKey = 'queueMs' | 'dnsMs' | 'connectMs' | 'tlsMs' | 'ttfbMs' | 'downloadMs';
+const PHASE_ORDER: readonly PhaseKey[] = ['queueMs', 'dnsMs', 'connectMs', 'tlsMs', 'ttfbMs', 'downloadMs'];
+
+/** The phases of a request with a duration, for the "Tiempos" tab. `connectMs` includes TLS, as the browser reports it. */
 export function timingPhases(r: NetRequest): { key: string; ms: number }[] {
   const t0 = r.timing;
   if (!t0) return [];
-  const order: (keyof NonNullable<NetRequest['timing']>)[] = ['dnsMs', 'connectMs', 'tlsMs', 'ttfbMs', 'downloadMs'];
-  return order.filter((k) => typeof t0[k] === 'number' && (t0[k] as number) >= 0).map((k) => ({ key: k, ms: t0[k] as number }));
+  return PHASE_ORDER.filter((k) => typeof t0[k] === 'number' && (t0[k] as number) >= 0).map((k) => ({ key: k, ms: t0[k] as number }));
+}
+
+/** The browser withheld this request's phases: cross-origin without `Timing-Allow-Origin`. */
+export function timingRestricted(r: Pick<NetRequest, 'timing'>): boolean {
+  return !!r.timing?.restricted;
+}
+
+/** One segment of a request's stacked timing bar. */
+export interface TimingSegment {
+  key: PhaseKey;
+  ms: number;
+  /** % of the bar. */
+  pct: number;
+  color: string;
+}
+
+export const PHASE_COLORS: Record<PhaseKey, string> = {
+  queueMs: 'var(--text-ghost)',
+  dnsMs: 'var(--tangerine)',
+  connectMs: 'var(--amber)',
+  tlsMs: 'var(--accent)',
+  ttfbMs: 'var(--green)',
+  downloadMs: 'var(--horizon)',
+};
+
+/**
+ * The phases laid end to end, Chrome-style: queue, DNS, connection (TLS
+ * taken out, it is its own segment), TLS, waiting for the first byte,
+ * download. Empty when the phases are unknown or all zero.
+ */
+export function timingSegments(timing: NetTiming | undefined): TimingSegment[] {
+  if (!timing || timing.restricted) return [];
+  const val = (k: PhaseKey) => {
+    const v = timing[k];
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+  };
+  const tls = Math.min(val('tlsMs'), val('connectMs'));
+  const parts: { key: PhaseKey; ms: number }[] = PHASE_ORDER.map((key) => ({ key, ms: key === 'connectMs' ? val('connectMs') - tls : key === 'tlsMs' ? tls : val(key) }));
+  const total = parts.reduce((n, p) => n + p.ms, 0);
+  if (total <= 0) return [];
+  return parts.filter((p) => p.ms > 0).map((p) => ({ ...p, pct: (p.ms / total) * 100, color: PHASE_COLORS[p.key] }));
+}
+
+/** `Cola 4 ms · DNS 2 ms · …`, for a hover title. */
+export function timingTitle(r: NetRequest): string | null {
+  if (timingRestricted(r)) return t('devtools.timing.restricted_short');
+  const parts = timingPhases(r).map((p) => `${t(`devtools.timing.${p.key}`)} ${formatDuration(p.ms)}`);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 /* ── cURL ────────────────────────────────────────────────────────────────── */
@@ -583,6 +624,7 @@ export function buildRequestPrompt(r: NetRequest, opts: { nav?: NavMark | null; 
     .map((p) => `${t(`devtools.timing.${p.key}`)} ${formatDuration(p.ms)}`)
     .join(', ');
   if (phases) facts.push(`- ${t('devtools.report.timing')}: ${phases}`);
+  else if (timingRestricted(r)) facts.push(`- ${t('devtools.report.timing')}: ${t('devtools.timing.restricted')}`);
 
   const out = [question, facts.join('\n')];
   const reqH = safePairs(r.requestHeaders);
@@ -962,7 +1004,9 @@ function requestSummaryLine(r: NetRequest): string {
 }
 
 export interface TabSummaryInput {
-  state: Pick<ActivityState, 'requests' | 'entries' | 'navs'>;
+  state: Pick<ActivityState, 'requests' | 'entries' | 'navs'> & { perf?: readonly PerfRecord[] };
+  /** Recent loads of the current page (`devtools_perf_history`), newest first, when known. */
+  perfHistory?: readonly PerfSample[];
   /** The Problems tab's cards. */
   issues: readonly ErrorGroup[];
   slowMs: number;
@@ -1047,6 +1091,9 @@ export function buildTabSummary(input: TabSummaryInput): string {
     out.push(`**${t('devtools.summary.console')}**\n${lines.join('\n')}`);
   }
 
+  const perf = latestRecord(state.perf ?? []);
+  if (perf) out.push(`**${t('devtools.summary.perf')}**\n${perfSummaryLines(perf, input.perfHistory ?? []).join('\n')}`);
+
   if (state.navs.length) {
     const shown = state.navs.slice(-SUMMARY_NAVS);
     const lines = shown.map((n) => `- ${formatClock(n.ts)} ${t(`devtools.nav.${n.kind}`)} ${requestPath(n.url)}`);
@@ -1063,6 +1110,7 @@ export function buildTabSummary(input: TabSummaryInput): string {
     if (failed.length) lines.push(call('network_requests', { tabId, status: 'error' }));
     if (slow.length) lines.push(call('network_requests', { tabId, kind: 'api', minDurationMs: slowMs }));
     if (noisy.length) lines.push(call('console_messages', { tabId, level: ['error', 'warn'] }));
+    if (perf) lines.push(perfMcpCall(tabId));
     lines.push(t('devtools.summary.mcp_seq'));
     out.push(lines.join('\n'));
   }

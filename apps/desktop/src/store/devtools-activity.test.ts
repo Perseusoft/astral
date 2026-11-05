@@ -7,7 +7,10 @@
  * closing calls `devtools_watch({ on: false })`; `devtools:activity` merges
  * live (a pending request re-sent on completion is one row); history across
  * a reload lands in two navigation sections; clear goes to Rust with `what`;
- * a backend without the commands degrades to "unavailable"; the drawer
+ * a backend without the commands degrades to "unavailable"; performance
+ * records (#33) are listed with the rest, merged by record id from events,
+ * cleared with `what: 'perf'`, and a backend without `devtools_perf_list`
+ * keeps the rest working; a page's history is fetched once per call; the drawer
  * height and "preserve" setting are remembered and survive a broken
  * localStorage.
  */
@@ -49,7 +52,7 @@ const settle = async () => {
 };
 const calls = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd);
 
-let backend: { requests: unknown[]; entries: unknown[]; navs: unknown[]; netSeq: number; consoleSeq: number };
+let backend: { requests: unknown[]; entries: unknown[]; navs: unknown[]; netSeq: number; consoleSeq: number; perf?: unknown[] | 'missing'; perfSeq?: number };
 
 beforeEach(() => {
   invoke.mockReset();
@@ -69,6 +72,11 @@ beforeEach(() => {
         return Promise.resolve({ entries: backend.entries, lastSeq: backend.consoleSeq });
       case 'devtools_navigations_list':
         return Promise.resolve(backend.navs);
+      case 'devtools_perf_list':
+        if (backend.perf === 'missing') return Promise.reject('command devtools_perf_list not found');
+        return Promise.resolve(backend.perf ? { records: backend.perf, lastSeq: backend.perfSeq ?? 0 } : null);
+      case 'devtools_perf_history':
+        return Promise.resolve(fx.PERF_HISTORY);
       default:
         return Promise.resolve(null);
     }
@@ -210,6 +218,71 @@ describe('live events', () => {
     store.openDrawer(TAB);
     await settle();
     expect(store.activityOf(TAB).requests.filter((r) => r.id === 'r-pay-1')).toHaveLength(1);
+  });
+});
+
+describe('performance (#33)', () => {
+  it('lists records with the rest, then only what came after', async () => {
+    backend.perf = [fx.PERF_LOAD];
+    backend.perfSeq = 16;
+    store.openDrawer(TAB);
+    await settle();
+    expect(calls('devtools_perf_list')[0][1]).toEqual({ tabId: TAB });
+    expect(store.activityOf(TAB).perf.map((r) => r.id)).toEqual(['doc-a']);
+    expect(store.activityOf(TAB).perfSeq).toBe(16);
+    store.closeDrawer(TAB);
+    backend.perf = [fx.PERF_RELOAD];
+    backend.perfSeq = 27;
+    store.openDrawer(TAB);
+    await settle();
+    expect(calls('devtools_perf_list').at(-1)![1]).toEqual({ tabId: TAB, sinceSeq: 16 });
+    expect(store.activityOf(TAB).perf.map((r) => r.id)).toEqual(['doc-a', 'doc-b']);
+  });
+
+  it('merges events by record id, whatever navId the early copy had', () => {
+    store.applyActivityEvent({ tabId: TAB, perf: [fx.PERF_LOAD_EARLY] });
+    store.applyActivityEvent({ tabId: TAB, perf: [fx.PERF_LOAD] });
+    store.applyActivityEvent({ tabId: TAB, perf: [fx.PERF_LOAD_EARLY] });
+    const s = store.activityOf(TAB);
+    expect(s.perf).toHaveLength(1);
+    expect(s.perf[0]).toMatchObject({ navId: 1, phase: 'loaded', seq: 16 });
+  });
+
+  it("clears with what: 'perf' and keeps network and console", async () => {
+    store.applyActivityEvent({ tabId: TAB, requests: [fx.DOC_1], entries: [fx.LOG_BOOT], perf: [fx.PERF_LOAD] });
+    await store.clearActivity(TAB, 'perf');
+    expect(calls('devtools_activity_clear')).toEqual([['devtools_activity_clear', { tabId: TAB, what: 'perf' }]]);
+    const s = store.activityOf(TAB);
+    expect(s.perf).toHaveLength(0);
+    expect(s.requests).toHaveLength(1);
+    expect(s.entries).toHaveLength(1);
+    store.applyActivityEvent({ tabId: TAB, perf: [fx.PERF_LOAD] });
+    await store.clearActivity(TAB, 'network');
+    expect(store.activityOf(TAB).perf).toHaveLength(1);
+    await store.clearActivity(TAB, 'all');
+    expect(store.activityOf(TAB).perf).toHaveLength(0);
+  });
+
+  it('a backend without devtools_perf_list keeps network and console', async () => {
+    backend.perf = 'missing';
+    store.openDrawer(TAB);
+    await settle();
+    expect(store.activityUnavailable()).toBe(false);
+    expect(store.activityOf(TAB).requests).toHaveLength(3);
+    expect(store.activityOf(TAB).perf).toHaveLength(0);
+  });
+
+  it('fetches a page history by page and shares concurrent calls', async () => {
+    expect(store.perfHistoryOf(fx.PERF_LOAD.url)).toEqual([]);
+    await Promise.all([store.loadPerfHistory(fx.PERF_LOAD.url), store.loadPerfHistory(`${fx.PERF_LOAD.url}?again=1`)]);
+    expect(calls('devtools_perf_history')).toEqual([['devtools_perf_history', { url: fx.PERF_LOAD.url, limit: store.PERF_HISTORY_LIMIT }]]);
+    expect(store.perfHistoryOf(`${fx.PERF_LOAD.url}#x`)).toHaveLength(3);
+  });
+
+  it('forgets a closed tab\'s records', () => {
+    store.applyActivityEvent({ tabId: TAB, perf: [fx.PERF_LOAD] });
+    store.forgetTab(TAB);
+    expect(store.activityOf(TAB).perf).toHaveLength(0);
   });
 });
 

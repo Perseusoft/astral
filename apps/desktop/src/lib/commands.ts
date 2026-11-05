@@ -863,11 +863,18 @@ export interface NavMark {
 export type NetKind = 'fetch' | 'xhr' | 'document' | 'script' | 'stylesheet' | 'image' | 'font' | 'other';
 
 export interface NetTiming {
+  /** Start → request sent, before DNS (stalled / queued). */
+  queueMs?: number;
   dnsMs?: number;
   connectMs?: number;
   tlsMs?: number;
   ttfbMs?: number;
   downloadMs?: number;
+  /**
+   * The phases were withheld: a cross-origin response without
+   * `Timing-Allow-Origin`. Only the request's `durationMs` is real.
+   */
+  restricted?: boolean;
 }
 
 /** A header as `[name, value]`: names lower-case, in order, duplicates allowed. */
@@ -943,11 +950,13 @@ export interface DevtoolsActivityEvent {
   requests?: NetRequest[];
   entries?: ConsoleEntry[];
   navigations?: NavMark[];
+  /** Performance records changed (#33): keep the newest per `id`. */
+  perf?: PerfRecord[];
 }
 
 export const DEVTOOLS_ACTIVITY_EVENT = 'devtools:activity';
 
-export type DevtoolsClearWhat = 'network' | 'console' | 'all';
+export type DevtoolsClearWhat = 'network' | 'console' | 'perf' | 'all';
 
 /** Start (`on: true`) or stop streaming `devtools:activity` for a tab. */
 export const devtoolsWatch = (tabId: string, on: boolean): Promise<void> => invoke('devtools_watch', { tabId, on });
@@ -968,9 +977,136 @@ export const devtoolsConsoleList = (tabId: string, sinceSeq?: number, limit?: nu
 export const devtoolsNavigationsList = (tabId: string, sinceSeq?: number): Promise<NavMark[]> =>
   invoke<NavMark[]>('devtools_navigations_list', pageArgs(tabId, sinceSeq));
 
-/** `'all'` also drops the navigation marks; `'network'` / `'console'` keep them. */
+/** `'all'` also drops the navigation marks; `'network'` / `'console'` / `'perf'` keep them. */
 export const devtoolsActivityClear = (tabId: string, what: DevtoolsClearWhat): Promise<void> =>
   invoke('devtools_activity_clear', { tabId, what });
+
+/* ── Page performance (#33) ──────────────────────────────────────────────────
+ *
+ * Mirrors `astral_mcp::perf` (camelCase); the contract is in the module doc of
+ * `src-tauri/src/devmcp/mod.rs` ("Page performance"). One record per
+ * document, updated in place and re-sent with a new `seq`: key rows by `id`
+ * (its `navId` can change once, when the navigation mark arrives late).
+ * What the engine cannot measure is `'unsupported'`, what it has not seen yet
+ * is `'pending'` — never 0.
+ */
+
+export type PerfRating = 'good' | 'needs-improvement' | 'poor';
+
+/** ms; CLS is unitless. */
+export interface Vital {
+  status: 'measured' | 'pending' | 'unsupported';
+  value?: number;
+  rating?: PerfRating;
+}
+
+export interface Vitals {
+  ttfb: Vital;
+  fcp: Vital;
+  lcp: Vital;
+  cls: Vital;
+  inp: Vital;
+}
+
+export type VitalKey = keyof Vitals;
+
+export interface PerfSupport {
+  navigation: boolean;
+  paint: boolean;
+  lcp: boolean;
+  cls: boolean;
+  inp: boolean;
+  longTasks: boolean;
+  memory: boolean;
+}
+
+/** ms. `*Ms` phases are durations; the rest are offsets from navigation start (absent until they happened). */
+export interface NavTiming {
+  navType: 'navigate' | 'reload' | 'back_forward' | 'prerender';
+  redirectMs?: number;
+  dnsMs?: number;
+  /** TLS included. */
+  connectMs?: number;
+  tlsMs?: number;
+  /** Request sent → first byte. */
+  waitMs?: number;
+  ttfbMs?: number;
+  downloadMs?: number;
+  domInteractiveMs?: number;
+  domContentLoadedMs?: number;
+  loadMs?: number;
+  transferBytes: number;
+  encodedBytes: number;
+  decodedBytes: number;
+  protocol?: string;
+}
+
+export interface ResourceTypeSummary {
+  initiatorType: string;
+  count: number;
+  transferBytes: number;
+  decodedBytes: number;
+  /** Cross-origin without Timing-Allow-Origin: their sizes are 0. */
+  restricted: number;
+}
+
+export type PerfPhase = 'loading' | 'loaded' | 'final';
+
+export interface PerfRecord {
+  /** The document; stable across updates. */
+  id: string;
+  seq: number;
+  navId: number;
+  url: string;
+  /** Epoch ms the navigation started (= its NavMark's `ts`). */
+  ts: number;
+  updatedTs: number;
+  /** `final`: the page was hidden or left. */
+  phase: PerfPhase;
+  support: PerfSupport;
+  navigation?: NavTiming;
+  /** First paint (WebKit: never). */
+  fpMs?: number;
+  vitals: Vitals;
+  /** `"img https://…/hero.png"`, `"h1"`. */
+  lcpElement?: string;
+  /** INP's sample size. */
+  interactions: number;
+  longTasks?: { count: number; totalMs: number; maxMs: number; blockingMs: number };
+  /** Sub-resources, not the document. `byType` is heaviest first. */
+  resources: { count: number; transferBytes: number; decodedBytes: number; restricted: number; byType: ResourceTypeSummary[] };
+  memory?: { usedBytes: number; totalBytes: number; limitBytes: number };
+}
+
+/** One load of a page, for comparing loads. */
+export interface PerfSample {
+  tabId: string;
+  navId: number;
+  seq: number;
+  url: string;
+  ts: number;
+  phase: PerfPhase;
+  navType?: string;
+  vitals: Vitals;
+  domContentLoadedMs?: number;
+  loadMs?: number;
+  /** Document + sub-resources. */
+  transferBytes: number;
+  resourceCount: number;
+}
+
+export interface PerfPage {
+  records: PerfRecord[];
+  lastSeq: number;
+}
+
+/** A tab's performance records, oldest first; `seq > sinceSeq` when given. */
+export const devtoolsPerfList = (tabId: string, sinceSeq?: number): Promise<PerfPage> =>
+  invoke<PerfPage>('devtools_perf_list', pageArgs(tabId, sinceSeq));
+
+/** The last loads of the page `url` is on (origin + path, any tab, this session), newest first. `limit` ≤ 20. */
+export const devtoolsPerfHistory = (url: string, limit?: number): Promise<PerfSample[]> =>
+  invoke<PerfSample[]>('devtools_perf_history', limit == null ? { url } : { url, limit });
 
 /* ── Local app plugins (issue #30) ───────────────────────────────────────────
  *
