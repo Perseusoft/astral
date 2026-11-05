@@ -1,0 +1,73 @@
+---
+/**
+ * A light, fair comparison with classic headless browser automation.
+ * No product names: the point is the working model, not a rival.
+ */
+const rows = [
+  {
+    aspect: "Where it runs",
+    astral: "In the tab you are looking at, with a separate profile per project",
+    classic: "In a separate browser, usually headless, started for each run",
+  },
+  {
+    aspect: "Seeing what happened",
+    astral: "Watch it live, or press ▶ Play to replay in slow motion, step by step",
+    classic: "Traces, logs and videos you open after the run",
+  },
+  {
+    aspect: "Credentials",
+    astral: "OS keychain; Astral types them and the agent never sees them",
+    classic: "Often environment variables or .env files the test process can read",
+  },
+  {
+    aspect: "Debugging context",
+    astral: "Network, console, Error Inbox and performance, shared with the agent",
+    classic: "Whatever the test collects, read after the fact",
+  },
+  {
+    aspect: "Best at",
+    astral: "The daily loop: you and your agent building and checking a flow together",
+    classic: "Large suites in CI, run in parallel across several browser engines",
+  },
+];
+---
+
+<section class="px-6 py-24 lg:px-8" aria-labelledby="vs-headless-title">
+  <div class="mx-auto max-w-5xl">
+    <div class="text-center mb-12 reveal">
+      <h2 id="vs-headless-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+        The same tab, not a hidden one
+      </h2>
+      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+        How Astral compares with classic headless automation.
+      </p>
+    </div>
+
+    <div class="reveal overflow-x-auto rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+      <table class="w-full min-w-[640px] text-left text-sm">
+        <caption class="sr-only">Astral compared with classic headless browser automation</caption>
+        <thead>
+          <tr class="border-b border-white/[0.06]">
+            <th scope="col" class="px-5 py-4 font-semibold text-gray-500 w-1/5"><span class="sr-only">Aspect</span></th>
+            <th scope="col" class="px-5 py-4 font-semibold text-[#FFB84D]">Astral</th>
+            <th scope="col" class="px-5 py-4 font-semibold text-gray-300">Classic headless automation</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr class="border-b border-white/[0.04] last:border-0 align-top">
+              <th scope="row" class="px-5 py-4 font-medium text-white">{r.aspect}</th>
+              <td class="px-5 py-4 leading-relaxed text-gray-300">{r.astral}</td>
+              <td class="px-5 py-4 leading-relaxed text-gray-400">{r.classic}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+
+    <p class="reveal mt-6 text-center text-sm text-gray-500 max-w-2xl mx-auto">
+      Astral doesn't replace your CI suite. Use it where you build and review flows with your agent,
+      and keep headless runs where scale matters.
+    </p>
+  </div>
+</section>

@@ -1,0 +1,63 @@
+---
+/**
+ * Local app plugins (#30). Types come from the astral-plugin/1 profiles;
+ * music has its own UI today, the other types use generic action panels.
+ */
+const types = [
+  { name: "music", color: "#FFB84D" },
+  { name: "video", color: "#FF7A3D" },
+  { name: "tasks", color: "#00C9DB" },
+  { name: "notes", color: "#C084FC" },
+  { name: "messaging", color: "#34D399" },
+  { name: "generic", color: "#9CA3AF" },
+];
+
+const facts = [
+  {
+    title: "Pick a type, get the UI",
+    body: "A plugin declares what it is. A music player gets a now-playing pill and a player panel with its queue and library; other types work today through generic action panels.",
+  },
+  {
+    title: "Control it without switching apps",
+    body: "Play, pause, skip or pick from the queue in Astral while the audio keeps playing in your app. Each plugin only gets the scopes you approved when pairing.",
+  },
+  {
+    title: "Paired, local, scoped",
+    body: "Plugins talk to Astral on 127.0.0.1 only. You pair each app with a 6-digit code, its token lives in the OS keychain, and every action lands in an audit log.",
+  },
+  {
+    title: "No SDK to install",
+    body: "The contract is HTTP, JSON and server-sent events. The Plugin SDK guide walks through it, with a mock plugin and a conformance suite to test against.",
+  },
+];
+---
+
+<section id="plugins" class="scroll-mt-24 px-6 py-24 lg:px-8 particles" aria-labelledby="plugins-title">
+  <div class="mx-auto max-w-6xl">
+    <div class="text-center mb-12 reveal">
+      <h2 id="plugins-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+        Your local apps, inside Astral
+      </h2>
+      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+        Plugins let the apps already running on your computer — a music player, a task list,
+        your notes — show up in Astral while they're open.
+      </p>
+      <ul class="mt-8 flex flex-wrap justify-center gap-2" role="list" aria-label="Plugin types">
+        {types.map((t) => (
+          <li class="rounded-full border px-3.5 py-1 font-mono text-xs" style={`border-color: ${t.color}40; color: ${t.color}; background: ${t.color}0d`}>
+            {t.name}
+          </li>
+        ))}
+      </ul>
+    </div>
+
+    <div class="grid gap-6 sm:grid-cols-2">
+      {facts.map((f, i) => (
+        <div class={`reveal reveal-delay-${(i % 2) + 1} card-glow rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6`}>
+          <h3 class="text-lg font-semibold text-white">{f.title}</h3>
+          <p class="mt-2 text-sm leading-relaxed text-gray-400">{f.body}</p>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

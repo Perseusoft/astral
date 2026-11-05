@@ -17,6 +17,7 @@ const { currentPage = "home" } = Astro.props;
 
     <!-- Desktop nav -->
     <div class="hidden sm:flex items-center gap-6 text-sm">
+      <a href="/#developers" class="text-gray-400 hover:text-[#FFB84D] transition">Developers</a>
       <a href="/#features" class={`transition ${currentPage === "home" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}>Features</a>
       <a
         href="/agentic-browser"
@@ -59,6 +60,7 @@ const { currentPage = "home" } = Astro.props;
 
   <!-- Mobile nav panel -->
   <div id="mobile-menu" class="hidden sm:hidden border-t border-white/[0.04] bg-[#0a0a14]/95 backdrop-blur-xl px-6 py-4 space-y-3">
+    <a href="/#developers" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Developers</a>
     <a href="/#features" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Features</a>
     <a href="/agentic-browser" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Why Astral</a>
     <a href="/uadp" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">UADP</a>
