@@ -24,6 +24,13 @@
 //! later re-reports the row with its `seq` unchanged, as the agent's log
 //! merges it in place. The UI keeps the newest row per `id`.
 //!
+//! Page performance (`perf.rs`): one [`PerfRecord`] per document, at most
+//! [`crate::perf::MAX_PERF_PER_TAB`] per tab, re-reported (new `seq`) every
+//! time it changes, and linked to the navigation mark of its document (same
+//! `ts`, the document's `timeOrigin`) whichever arrives first. The history
+//! by page ([`DevFeed::perf_history`]) outlives the tab: it is in memory
+//! until Developer mode is turned off with no drawer open, or Astral quits.
+//!
 //! An item that fed an Error Inbox group carries that group's id
 //! (`errorGroupId`, for `error_detail`). The link is made by matching the
 //! drain's error events to its requests (method + URL, nearest end time) and
@@ -37,6 +44,7 @@ use serde::Serialize;
 
 use crate::capture::{clean_text, ConsoleEntry, ConsoleLevel, NavEvent, NavKind, NetKind, NetworkEntry, PageDrain, ResourceDrain, Timing};
 use crate::errors::{fingerprint, group_id, parse_server_timing, ErrorAction, ErrorEvent, ErrorKind, ServerTiming};
+use crate::perf::{PerfHistory, PerfRecord, PerfSample, SAME_DOCUMENT_MS};
 
 pub const MAX_REQUESTS: usize = 1000;
 pub const MAX_CONSOLE: usize = 2000;
@@ -75,10 +83,13 @@ pub enum RequestKind {
 }
 
 /// Network phases in ms; a phase the browser withheld (cross-origin without
-/// `Timing-Allow-Origin`) is absent.
+/// `Timing-Allow-Origin`) is absent, and then `restricted` is true.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhaseTiming {
+    /// Waiting before the network: cache lookup, queueing, stalls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dns_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +100,10 @@ pub struct PhaseTiming {
     pub ttfb_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_ms: Option<f64>,
+    /// The browser withheld the phases (cross-origin without
+    /// `Timing-Allow-Origin`): only the total duration is known.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -173,12 +188,15 @@ pub struct Activity {
     pub entries: Vec<FeedConsoleEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub navigations: Vec<NavMark>,
+    /// Performance records created or updated (newest row per document).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub perf: Vec<PerfRecord>,
 }
 
 impl Activity {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.requests.is_empty() && self.entries.is_empty() && self.navigations.is_empty()
+        self.requests.is_empty() && self.entries.is_empty() && self.navigations.is_empty() && self.perf.is_empty()
     }
 
     /// Fold a later ingest's activity into this one (newest row per id).
@@ -188,6 +206,14 @@ impl Activity {
         }
         self.entries.extend(later.entries);
         self.navigations.extend(later.navigations);
+        for p in later.perf {
+            self.put_perf(p);
+        }
+    }
+
+    fn put_perf(&mut self, p: PerfRecord) {
+        self.perf.retain(|x| x.doc != p.doc);
+        self.perf.push(p);
     }
 
     /// A request changed again within the same ingest: only its newest row
@@ -203,7 +229,9 @@ impl Activity {
 pub enum ClearWhat {
     Network,
     Console,
-    /// Network, console and navigation marks.
+    /// The tab's performance records (not the per-page history).
+    Perf,
+    /// Network, console, performance records and navigation marks.
     All,
 }
 
@@ -213,6 +241,7 @@ impl ClearWhat {
         Some(match s {
             "network" => Self::Network,
             "console" => Self::Console,
+            "perf" => Self::Perf,
             "all" => Self::All,
             _ => return None,
         })
@@ -289,6 +318,8 @@ struct TabFeed {
     navs: VecDeque<NavMark>,
     requests: VecDeque<NetRequest>,
     console: VecDeque<FeedConsoleEntry>,
+    /// One performance record per document, oldest first.
+    perf: VecDeque<PerfRecord>,
     /// Resource timing of a fetch/XHR whose request has not arrived (yet).
     unpaired: VecDeque<(String, PhaseTiming, Option<f64>)>,
     /// Resource ids handed out (`res-<n>`).
@@ -306,6 +337,7 @@ impl TabFeed {
             navs: VecDeque::new(),
             requests: VecDeque::new(),
             console: VecDeque::new(),
+            perf: VecDeque::new(),
             unpaired: VecDeque::new(),
             resource_ids: 0,
         }
@@ -355,6 +387,39 @@ impl TabFeed {
         out.put_request(r);
     }
 
+    /// The navigation a document that started at `ts` belongs to: the load
+    /// or reload mark stamped with the same `timeOrigin`, else the newest
+    /// mark before it (its own mark has not arrived yet; [`Self::relink_perf`]
+    /// fixes that when it does).
+    fn nav_for_document(&self, ts: i64) -> u64 {
+        self.navs
+            .iter()
+            .rev()
+            .find(|n| n.kind != NavKind::Spa && (n.ts - ts).abs() <= SAME_DOCUMENT_MS)
+            .map_or_else(|| self.nav_for(ts), |n| n.nav_id)
+    }
+
+    /// Store a performance record (fresh `seq`, its document's `navId`).
+    fn put_perf(&mut self, mut p: PerfRecord, out: &mut Activity) {
+        p.nav_id = self.nav_for_document(p.ts);
+        // The collector only reports changes; a repeat changes nothing.
+        if self.perf.iter().any(|x| x.doc == p.doc && PerfRecord { seq: p.seq, updated_ts: p.updated_ts, ..x.clone() } == p) {
+            return;
+        }
+        p.seq = self.seq_or_next(0);
+        crate::perf::upsert(&mut self.perf, p.clone());
+        out.put_perf(p);
+    }
+
+    /// A load/reload mark arrived after its document's performance record:
+    /// move the record to it.
+    fn relink_perf(&mut self, mark: &NavMark, out: &mut Activity) {
+        let stale: Vec<PerfRecord> = self.perf.iter().filter(|p| (p.ts - mark.ts).abs() <= SAME_DOCUMENT_MS && p.nav_id != mark.nav_id).cloned().collect();
+        for p in stale {
+            self.put_perf(p, out);
+        }
+    }
+
     /// A new document: whatever the previous one left pending will never
     /// answer (its JS world is gone).
     fn cancel_pending_before(&mut self, nav_id: u64, out: &mut Activity) {
@@ -372,6 +437,7 @@ impl TabFeed {
 pub struct DevFeed {
     tabs: Mutex<HashMap<String, TabFeed>>,
     counter: Arc<AtomicU64>,
+    history: Mutex<PerfHistory>,
 }
 
 impl DevFeed {
@@ -384,7 +450,7 @@ impl DevFeed {
 
     #[must_use]
     pub fn with_counter(counter: Arc<AtomicU64>) -> Self {
-        Self { tabs: Mutex::new(HashMap::new()), counter }
+        Self { tabs: Mutex::new(HashMap::new()), counter, history: Mutex::new(PerfHistory::default()) }
     }
 
     fn with<R>(&self, tab: &str, f: impl FnOnce(&mut TabFeed) -> R) -> R {
@@ -411,6 +477,12 @@ impl DevFeed {
     /// requests and console entries only when `full` (the page ran the full
     /// capture). `links` are the drain's Error Inbox links.
     pub fn ingest_page(&self, tab: &str, drain: &PageDrain, full: bool, links: &mut ErrorLinks) -> Activity {
+        let out = self.ingest_page_inner(tab, drain, full, links);
+        self.remember_perf(tab, &out);
+        out
+    }
+
+    fn ingest_page_inner(&self, tab: &str, drain: &PageDrain, full: bool, links: &mut ErrorLinks) -> Activity {
         self.with(tab, |t| {
             let mut out = Activity::default();
             for (url, gid) in links.resources.drain(..) {
@@ -425,6 +497,7 @@ impl DevFeed {
                 let mark = t.push_nav(n.seq, n.kind, n.url.clone(), n.ts);
                 if n.kind != NavKind::Spa {
                     t.cancel_pending_before(mark.nav_id, &mut out);
+                    t.relink_perf(&mark, &mut out);
                 }
                 out.navigations.push(mark);
             }
@@ -497,8 +570,11 @@ impl DevFeed {
     /// Ingest an isolated-world resource drain (resource timing, and the
     /// document request itself).
     pub fn ingest_resources(&self, tab: &str, drain: &ResourceDrain) -> Activity {
-        self.with(tab, |t| {
+        let out = self.with(tab, |t| {
             let mut out = Activity::default();
+            if let Some(p) = &drain.perf {
+                t.put_perf(p.clone(), &mut out);
+            }
             for res in &drain.resources {
                 let Some(timing) = res.timing.as_ref() else { continue };
                 let phases = phases(timing);
@@ -555,7 +631,39 @@ impl DevFeed {
                 t.put_request(r, &mut out);
             }
             out
+        });
+        self.remember_perf(tab, &out);
+        out
+    }
+
+    /// Record what an ingest changed in the per-page history.
+    fn remember_perf(&self, tab: &str, out: &Activity) {
+        if out.perf.is_empty() {
+            return;
+        }
+        let mut h = self.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for p in &out.perf {
+            h.put(tab, p);
+        }
+    }
+
+    /// Performance records after `since`, oldest first, and the tab's latest
+    /// `seq`.
+    #[must_use]
+    pub fn perf(&self, tab: &str, since: u64) -> (Vec<PerfRecord>, u64) {
+        self.read(tab, |t| {
+            let Some(t) = t else { return (Vec::new(), 0) };
+            let mut v: Vec<PerfRecord> = t.perf.iter().filter(|p| p.seq > since).cloned().collect();
+            v.sort_by_key(|p| p.seq);
+            (v, t.last)
         })
+    }
+
+    /// The last `limit` loads of the page `url` is on (origin + path), any
+    /// tab, newest first.
+    #[must_use]
+    pub fn perf_history(&self, url: &str, limit: usize) -> Vec<PerfSample> {
+        self.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(url, limit)
     }
 
     /// Requests after `since`, oldest first; with more than `limit`, the
@@ -597,6 +705,9 @@ impl DevFeed {
             if matches!(what, ClearWhat::Console | ClearWhat::All) {
                 t.console.clear();
             }
+            if matches!(what, ClearWhat::Perf | ClearWhat::All) {
+                t.perf.clear();
+            }
             if what == ClearWhat::All {
                 // `navId` keeps counting; new entries still get the current one.
                 t.navs.clear();
@@ -614,9 +725,11 @@ impl DevFeed {
         self.tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|t, _| keep(t));
     }
 
-    /// Forget everything (Developer mode turned off).
+    /// Forget everything (Developer mode turned off), the per-page
+    /// performance history included.
     pub fn clear_all(&self) {
         self.tabs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 }
 
@@ -644,10 +757,18 @@ fn header<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 fn phases(t: &Timing) -> PhaseTiming {
     if !t.detailed {
-        return PhaseTiming::default();
+        return PhaseTiming { restricted: true, ..PhaseTiming::default() };
     }
     let p = |v: f64| Some(v);
-    PhaseTiming { dns_ms: p(t.dns), connect_ms: p(t.connect), tls_ms: p(t.tls), ttfb_ms: p(t.ttfb), download_ms: p(t.download) }
+    PhaseTiming {
+        queue_ms: p(t.queue),
+        dns_ms: p(t.dns),
+        connect_ms: p(t.connect),
+        tls_ms: p(t.tls),
+        ttfb_ms: p(t.ttfb),
+        download_ms: p(t.download),
+        restricted: false,
+    }
 }
 
 fn size_of(t: &Timing) -> Option<f64> {
@@ -947,6 +1068,82 @@ mod tests {
         assert!(feed.ensure_nav("t", "http://h/?api_key=k", NOW).is_some());
         assert!(feed.ensure_nav("t", "http://h/", NOW).is_none());
         assert!(!feed.navigations("t", 0)[0].url.contains("api_key=k"));
+    }
+
+    fn perf_drain(doc: &str, url: &str, origin: i64, phase: &str, lcp: f64) -> ResourceDrain {
+        parse_resource_drain(&json!({"resources": [], "perf": {
+            "doc": doc, "url": url, "timeOrigin": origin, "phase": phase,
+            "types": ["event", "largest-contentful-paint", "navigation", "paint", "resource"],
+            "nav": {"type": "navigate", "ttfb": 90, "dcl": 200, "load": 400, "transfer": 1000},
+            "fcp": 150, "lcp": lcp, "interactions": 0, "res": {}
+        }}), NOW + 60_000)
+    }
+
+    #[test]
+    #[allow(clippy::many_single_char_names)]
+    fn perf_records_follow_their_document_across_reloads_and_bump_seq() {
+        let feed = DevFeed::new();
+        feed.ingest_page("t", &drain(&json!({"navs": [{"kind": "load", "url": "http://h/a", "ts": NOW}]})), true, &mut ErrorLinks::default());
+        let a = feed.ingest_resources("t", &perf_drain("doc1", "http://h/a", NOW, "loading", 0.0));
+        assert_eq!(a.perf.len(), 1);
+        let first = a.perf[0].clone();
+        assert_eq!(first.nav_id, 1);
+        assert_eq!(first.vitals.lcp.status, crate::perf::MetricStatus::Pending);
+        // A repeat is not an update.
+        assert!(feed.ingest_resources("t", &perf_drain("doc1", "http://h/a", NOW, "loading", 0.0)).perf.is_empty());
+        // An update of the same document: same row, new seq.
+        let b = feed.ingest_resources("t", &perf_drain("doc1", "http://h/a", NOW, "loaded", 1200.0));
+        assert!(b.perf[0].seq > first.seq);
+        assert_eq!(b.perf[0].vitals.lcp.value, Some(1200.0));
+        let (all, last) = feed.perf("t", 0);
+        assert_eq!(all.len(), 1);
+        assert_eq!(last, b.perf[0].seq);
+        assert!(feed.perf("t", b.perf[0].seq).0.is_empty(), "since filters");
+        // The reload's record arrives before its navigation mark: it is
+        // relinked when the mark comes.
+        let c = feed.ingest_resources("t", &perf_drain("doc2", "http://h/a", NOW + 5000, "loaded", 900.0));
+        assert_eq!(c.perf[0].nav_id, 1, "no mark yet: the newest navigation");
+        let d = feed.ingest_page("t", &drain(&json!({"navs": [{"kind": "reload", "url": "http://h/a", "ts": NOW + 5000}]})), true, &mut ErrorLinks::default());
+        assert_eq!(d.navigations[0].nav_id, 2);
+        assert_eq!(d.perf.len(), 1);
+        assert_eq!(d.perf[0].nav_id, 2);
+        let (all, _) = feed.perf("t", 0);
+        assert_eq!(all.iter().map(|p| p.nav_id).collect::<Vec<_>>(), [1, 2]);
+        // History by page, newest first, also after the tab is gone.
+        feed.forget("t");
+        let h = feed.perf_history("http://h/a?x=1", 10);
+        assert_eq!(h.iter().map(|s| (s.nav_id, s.vitals.lcp.value)).collect::<Vec<_>>(), [(2, Some(900.0)), (1, Some(1200.0))]);
+        assert!(feed.perf("t", 0).0.is_empty());
+        feed.clear_all();
+        assert!(feed.perf_history("http://h/a", 10).is_empty());
+    }
+
+    #[test]
+    fn clearing_perf_keeps_the_rest_and_activity_reports_it() {
+        let feed = DevFeed::new();
+        let a = feed.ingest_resources("t", &perf_drain("d", "http://h/", NOW, "loaded", 100.0));
+        let v = serde_json::to_value(&a).unwrap();
+        assert_eq!(v["perf"][0]["vitals"]["lcp"]["rating"], "good");
+        assert_eq!(ClearWhat::parse("perf"), Some(ClearWhat::Perf));
+        feed.clear("t", ClearWhat::Perf);
+        assert!(feed.perf("t", 0).0.is_empty());
+        assert_eq!(feed.perf_history("http://h/", 5).len(), 1, "the history is not the tab's list");
+    }
+
+    #[test]
+    fn withheld_resource_timing_is_marked_restricted() {
+        let feed = DevFeed::new();
+        let res = parse_resource_drain(&json!({"resources": [
+            {"url": "https://cdn.other/x.js", "initiatorType": "script", "duration": 30, "detailedTiming": false, "ts": NOW},
+            {"url": "http://h/y.js", "initiatorType": "script", "duration": 30, "detailedTiming": true, "queue": 4, "ttfb": 9, "ts": NOW},
+        ]}), NOW + 60_000);
+        let a = feed.ingest_resources("t", &res);
+        let t0 = a.requests[0].timing.as_ref().unwrap();
+        assert!(t0.restricted && t0.ttfb_ms.is_none());
+        let t1 = a.requests[1].timing.as_ref().unwrap();
+        assert!(!t1.restricted && t1.queue_ms == Some(4.0));
+        let v = serde_json::to_value(t1).unwrap();
+        assert!(v.get("restricted").is_none(), "only sent when true: {v}");
     }
 
     #[test]

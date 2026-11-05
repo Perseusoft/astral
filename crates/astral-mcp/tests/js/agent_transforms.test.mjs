@@ -166,3 +166,44 @@ test('the key grammar', () => {
   for (const ok of ['Enter', 'a', 'Shift+Tab', 'Control+Alt+Delete', 'ArrowDown', 'é', 'Cmd+a']) assert.ok(T.KEY_RE.test(ok), ok);
   for (const bad of ['', 'Shift+', 'Foo+Bar+Baz+Qux+a', 'Enter Enter']) assert.ok(!T.KEY_RE.test(bad), bad);
 });
+
+// ── Page performance (#33) ──────────────────────────────────────────────────
+const perfState = () => ({ cls: 0, clsCur: 0, clsFirst: 0, clsLast: 0, inpTop: [], inpIds: new Set(), inpCount: 0 });
+
+test('INP is the longest interaction below 50, the p98 approximation above', () => {
+  const st = perfState();
+  assert.equal(T.inpValue(st), null, 'no interaction: no INP');
+  T.inpAdd(st, 1, 80);
+  T.inpAdd(st, 1, 120); // the same interaction: its longest event counts
+  T.inpAdd(st, 2, 60);
+  assert.equal(T.inpValue(st), 120);
+  assert.equal(st.inpCount, 2);
+  for (let i = 3; i < 103; i++) T.inpAdd(st, i, 10);
+  // 102 interactions: the 3rd longest (floor(102/50) = 2).
+  assert.equal(st.inpCount, 102);
+  assert.equal(T.inpValue(st), 10);
+  assert.ok(st.inpTop.length <= 10);
+});
+
+test('CLS keeps the worst session window and ignores shifts after input', () => {
+  const st = perfState();
+  T.clsAdd(st, 0.05, 100, false);
+  T.clsAdd(st, 0.05, 600, false); // same window
+  assert.ok(Math.abs(st.cls - 0.1) < 1e-9);
+  T.clsAdd(st, 0.5, 700, true); // right after input: excluded
+  assert.ok(Math.abs(st.cls - 0.1) < 1e-9);
+  T.clsAdd(st, 0.02, 3000, false); // a new window, smaller
+  assert.ok(Math.abs(st.cls - 0.1) < 1e-9);
+  for (let t = 4000; t < 10000; t += 500) T.clsAdd(st, 0.01, t, false); // a window capped at 5 s
+  assert.ok(st.cls < 0.13, String(st.cls));
+});
+
+test('a snapshot without observers says what is unsupported instead of 0', () => {
+  const s = T.perfSnapshot();
+  assert.equal(s.cls, null, 'no layout-shift support here: null, not 0');
+  assert.equal(s.longTasks, null);
+  assert.equal(s.mem, null);
+  assert.equal(s.inp, null);
+  assert.ok(Array.isArray(s.types));
+  assert.equal(typeof s.doc, 'string');
+});

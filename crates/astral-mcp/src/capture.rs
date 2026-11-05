@@ -71,6 +71,10 @@ pub struct Timing {
     pub tls: f64,
     pub ttfb: f64,
     pub download: f64,
+    /// Waiting before the network (fetchStart → DNS, connected → request
+    /// sent): cache lookups, queueing, stalls.
+    #[serde(default)]
+    pub queue: f64,
     pub transfer_size: f64,
     pub encoded_body_size: f64,
     pub decoded_body_size: f64,
@@ -219,6 +223,8 @@ pub struct ResourceDrain {
     pub resources: Vec<NetworkEntry>,
     pub dropped: u64,
     pub last_resource_ms_ago: u64,
+    /// The document's performance snapshot, when it changed (`perf.rs`).
+    pub perf: Option<crate::perf::PerfRecord>,
 }
 
 // ── Sanitising primitives ────────────────────────────────────────────────────
@@ -503,6 +509,7 @@ fn parse_resource(v: &Value, now_ms: i64) -> Option<NetworkEntry> {
             tls: phase("tls"),
             ttfb: phase("ttfb"),
             download: phase("download"),
+            queue: phase("queue"),
             transfer_size: clamp(num(v, "transferSize"), MAX_BYTES),
             encoded_body_size: clamp(num(v, "encodedBodySize"), MAX_BYTES),
             decoded_body_size: clamp(num(v, "decodedBodySize"), MAX_BYTES),
@@ -553,6 +560,7 @@ pub fn parse_resource_drain(v: &Value, now_ms: i64) -> ResourceDrain {
         resources: list.iter().take(MAX_ENTRIES_PER_DRAIN).filter_map(|e| parse_resource(e, now_ms)).collect(),
         dropped: count(v, "dropped", 1e9) as u64,
         last_resource_ms_ago: count(v, "lastResourceMsAgo", 1e12) as u64,
+        perf: crate::perf::parse_perf(v.get("perf"), now_ms),
     }
 }
 

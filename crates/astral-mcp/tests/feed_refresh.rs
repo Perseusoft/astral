@@ -160,3 +160,34 @@ async fn a_shared_tab_feeds_both_and_the_agent_never_sees_the_document_row() {
     let nav = &host.hub.feed.navigations("t", 0)[0];
     assert!(feed.iter().filter(|r| r.nav_id == nav.nav_id).all(|r| r.seq > nav.seq));
 }
+
+/// Page performance: the drawer gets it for any tab it watches; the agent's
+/// copy (same seq and navId) only for a tab it can reach.
+#[tokio::test]
+async fn page_performance_reaches_the_agent_only_on_a_reachable_tab() {
+    for agent in [false, true] {
+        let host = fake(agent);
+        let t = now();
+        *host.resources.lock().unwrap() = vec![json!({"ok": true, "value": {"resources": [], "perf": {
+            "doc": "abc", "url": "http://localhost:4555/", "timeOrigin": t - 1000, "phase": "loaded",
+            "types": ["navigation", "paint", "largest-contentful-paint", "event"],
+            "nav": {"type": "reload", "ttfb": 30, "load": 200}, "fcp": 80, "lcp": 120, "interactions": 0, "res": {}
+        }}})
+        .to_string()];
+        refresh_capture(&host, "t").await;
+        refresh_capture(&host, "t").await;
+        let (feed, _) = host.hub.feed.perf("t", 0);
+        assert_eq!(feed.len(), 1);
+        assert_eq!(feed[0].nav_id, 2, "linked to the reload's mark (same timeOrigin)");
+        let fed: Vec<_> = host.fed.lock().unwrap().iter().flat_map(|a| a.perf.clone()).collect();
+        assert_eq!(fed.last().map(|p| p.seq), Some(feed[0].seq), "sent with devtools:activity");
+        let agent_copy = host.hub.perf("t");
+        if agent {
+            assert_eq!(agent_copy.iter().map(|p| (p.seq, p.nav_id)).collect::<Vec<_>>(), [(feed[0].seq, 2)]);
+            assert_eq!(host.hub.perf_history("http://localhost:4555/", 5).len(), 1);
+        } else {
+            assert!(agent_copy.is_empty() && host.hub.perf_history("http://localhost:4555/", 5).is_empty(), "never visible to an agent");
+            assert_eq!(host.hub.feed.perf_history("http://localhost:4555/", 5).len(), 1);
+        }
+    }
+}

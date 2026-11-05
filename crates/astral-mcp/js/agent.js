@@ -119,12 +119,30 @@ if (!globalThis.__astralDev) {
     // are buffered here and drained by Rust.
     const resources = [];
     let droppedResources = 0;
+    // Per initiatorType: what this document loaded (for the perf summary,
+    // independent of the drain above). Cross-origin entries without
+    // Timing-Allow-Origin report zero sizes: counted as `restricted`.
+    const perfRes = Object.create(null);
+    let perfResTypes = 0;
+    function perfResource(e, timed) {
+      let t = String(e.initiatorType || 'other').slice(0, 32);
+      if (!perfRes[t]) {
+        if (perfResTypes >= 30) t = 'other';
+        if (!perfRes[t]) { perfRes[t] = { count: 0, transfer: 0, decoded: 0, restricted: 0 }; perfResTypes++; }
+      }
+      const r = perfRes[t];
+      r.count++;
+      r.transfer += Number(e.transferSize) || 0;
+      r.decoded += Number(e.decodedBodySize) || 0;
+      if (!timed && !(e.transferSize > 0) && !(e.decodedBodySize > 0)) r.restricted++;
+    }
     let lastResourceAt = Date.now();
     function pushResource(e, docDuration) {
       lastResourceAt = Date.now();
       if (resources.length >= MAX_RESOURCES) { resources.shift(); droppedResources++; }
       const timed = e.requestStart > 0 || e.responseStart > e.startTime;
       const ph = (a, b) => (timed && a > 0 && b >= a) ? b - a : 0;
+      if (docDuration === undefined) perfResource(e, timed);
       resources.push({
         url: String(e.name),
         initiatorType: String(e.initiatorType || ''),
@@ -135,6 +153,9 @@ if (!globalThis.__astralDev) {
         tls: (timed && e.secureConnectionStart > 0) ? Math.max(0, e.connectEnd - e.secureConnectionStart) : 0,
         ttfb: ph(e.requestStart, e.responseStart),
         download: ph(e.responseStart, e.responseEnd),
+        // Waiting before the network: fetchStart → DNS (cache, queueing)
+        // and connection ready → request sent (stalled).
+        queue: ph(e.fetchStart, e.domainLookupStart) + ph(e.connectEnd || e.domainLookupEnd, e.requestStart),
         transferSize: e.transferSize || 0,
         encodedBodySize: e.encodedBodySize || 0,
         decodedBodySize: e.decodedBodySize || 0,
@@ -173,6 +194,152 @@ if (!globalThis.__astralDev) {
       else pushDocument();
       window.addEventListener('load', () => setTimeout(pushDocument, 0), { once: true });
     } catch (_) {}
+
+    // ── Page performance (#33) ──────────────────────────────────────────────
+    // Load and render timing of this document, from this world (the page
+    // cannot see, call or fake any of it; the timeline is the document's
+    // own). Everything is feature-detected through
+    // PerformanceObserver.supportedEntryTypes — never assumed: WebKit on
+    // macOS 27 lists event, first-input, largest-contentful-paint, mark,
+    // measure, navigation, paint and resource, and has no layout-shift (CLS),
+    // longtask or performance.memory. Rust turns a missing type into an
+    // explicit `unsupported`, never into 0.
+    //
+    // The snapshot is sent with the resource drain whenever it changed:
+    // first while loading, again as LCP/INP/CLS evolve and at load, and once
+    // more marked `final` on pagehide or when the page is hidden (what Rust
+    // drains before the document goes is the last word).
+    const PERF_TYPES = (function () {
+      try { return Array.from(PerformanceObserver.supportedEntryTypes || []).map(String).slice(0, 40); } catch (_) { return []; }
+    })();
+    const perfHas = (t) => PERF_TYPES.indexOf(t) >= 0;
+    const perf = {
+      phase: 'loading', fp: null, fcp: null, lcp: null, lcpEl: null, lcpDone: false,
+      cls: 0, clsCur: 0, clsFirst: 0, clsLast: 0,
+      inpTop: [], inpIds: new Set(), inpCount: 0,
+      lt: { count: 0, total: 0, max: 0, blocking: 0 },
+      sent: '',
+    };
+    // INP: the interaction at the 98th percentile — with n interactions, the
+    // floor(n/50)-th longest (the web-vitals approximation, keeping the 10
+    // longest). Pure, for the Node tests.
+    function inpAdd(st, id, duration) {
+      const hit = st.inpTop.find((x) => x.id === id);
+      if (hit) { hit.d = Math.max(hit.d, duration); }
+      else {
+        if (!st.inpIds.has(id)) { if (st.inpIds.size < 10000) st.inpIds.add(id); st.inpCount++; }
+        st.inpTop.push({ id, d: duration });
+      }
+      st.inpTop.sort((a, b) => b.d - a.d);
+      if (st.inpTop.length > 10) st.inpTop.length = 10;
+    }
+    function inpValue(st) {
+      if (!st.inpTop.length) return null;
+      return st.inpTop[Math.min(st.inpTop.length - 1, Math.floor(st.inpCount / 50))].d;
+    }
+    // CLS: the largest session window (shifts < 1 s apart, window ≤ 5 s),
+    // shifts right after input excluded. Pure, for the Node tests.
+    function clsAdd(st, value, startTime, hadRecentInput) {
+      if (hadRecentInput) return;
+      if (st.clsCur && startTime - st.clsLast < 1000 && startTime - st.clsFirst < 5000) { st.clsCur += value; }
+      else { st.clsCur = value; st.clsFirst = startTime; }
+      st.clsLast = startTime;
+      if (st.clsCur > st.cls) st.cls = st.clsCur;
+    }
+    function perfObserve(type, fn, extra) {
+      if (!perfHas(type)) return;
+      try {
+        const po = new PerformanceObserver((list) => { for (const e of list.getEntries()) { try { fn(e); } catch (_) {} } });
+        po.observe(Object.assign({ type, buffered: true }, extra || {}));
+      } catch (_) {}
+    }
+    function onPaint(e) {
+      if (e.name === 'first-paint' && perf.fp == null) perf.fp = e.startTime;
+      if (e.name === 'first-contentful-paint' && perf.fcp == null) perf.fcp = e.startTime;
+    }
+    try { for (const e of performance.getEntriesByType('paint')) onPaint(e); } catch (_) {}
+    perfObserve('paint', onPaint);
+    perfObserve('largest-contentful-paint', (e) => {
+      if (perf.lcpDone) return;
+      perf.lcp = e.startTime || e.renderTime || e.loadTime || 0;
+      let el = '';
+      try { el = e.element ? String(e.element.tagName || '').toLowerCase() : ''; } catch (_) {}
+      const u = e.url ? String(e.url).slice(0, 2048) : '';
+      perf.lcpEl = (el + (u ? ' ' + u : '')).trim() || null;
+    });
+    perfObserve('layout-shift', (e) => clsAdd(perf, Number(e.value) || 0, e.startTime, !!e.hadRecentInput));
+    const onEvent = (e) => { if (e.interactionId) inpAdd(perf, e.interactionId, e.duration); };
+    perfObserve('event', onEvent, { durationThreshold: 40 });
+    perfObserve('first-input', onEvent);
+    perfObserve('longtask', (e) => {
+      const d = Number(e.duration) || 0;
+      perf.lt.count++; perf.lt.total += d; perf.lt.max = Math.max(perf.lt.max, d); perf.lt.blocking += Math.max(0, d - 50);
+    });
+    // LCP stops at the first input (as browsers report it).
+    try {
+      const stopLcp = () => { perf.lcpDone = true; };
+      for (const t of ['keydown', 'pointerdown', 'mousedown']) window.addEventListener(t, stopLcp, { capture: true, once: true });
+    } catch (_) {}
+    try {
+      window.addEventListener('pagehide', () => { perf.phase = 'final'; }, { capture: true });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') perf.phase = 'final'; }, { capture: true });
+    } catch (_) {}
+    function perfNav() {
+      let n = null;
+      try { n = performance.getEntriesByType('navigation')[0] || null; } catch (_) {}
+      if (!n) return null;
+      const d = (a, b) => (a > 0 && b >= a) ? b - a : null;
+      const at = (v) => (v > 0 ? v : null);
+      return {
+        type: String(n.type || ''),
+        redirect: d(n.redirectStart, n.redirectEnd),
+        dns: d(n.domainLookupStart, n.domainLookupEnd),
+        connect: d(n.connectStart, n.connectEnd),
+        tls: n.secureConnectionStart > 0 ? d(n.secureConnectionStart, n.connectEnd) : null,
+        wait: d(n.requestStart, n.responseStart),
+        ttfb: at(n.responseStart),
+        download: d(n.responseStart, n.responseEnd),
+        domInteractive: at(n.domInteractive),
+        dcl: at(n.domContentLoadedEventEnd),
+        load: at(n.loadEventEnd),
+        transfer: Number(n.transferSize) || 0,
+        encoded: Number(n.encodedBodySize) || 0,
+        decoded: Number(n.decodedBodySize) || 0,
+        protocol: String(n.nextHopProtocol || '').slice(0, 16),
+      };
+    }
+    function perfSnapshot() {
+      const nav = perfNav();
+      if (perf.phase === 'loading' && nav && nav.load != null) perf.phase = 'loaded';
+      let mem = null;
+      try {
+        const m = performance.memory;
+        if (m && typeof m.usedJSHeapSize === 'number') {
+          const mb = (v) => Math.round((Number(v) || 0) / 1048576) * 1048576;
+          mem = { used: mb(m.usedJSHeapSize), total: mb(m.totalJSHeapSize), limit: mb(m.jsHeapSizeLimit) };
+        }
+      } catch (_) {}
+      let url = '';
+      try { url = String(location.href).slice(0, 2048); } catch (_) {}
+      return {
+        doc: DOC_ID, url, timeOrigin: Math.round(Number(performance.timeOrigin) || 0), phase: perf.phase, types: PERF_TYPES,
+        nav, fp: perf.fp, fcp: perf.fcp, lcp: perf.lcp, lcpEl: perf.lcpEl,
+        cls: perfHas('layout-shift') ? perf.cls : null,
+        inp: inpValue(perf), interactions: perf.inpCount,
+        longTasks: perfHas('longtask') ? perf.lt : null,
+        res: perfRes, mem,
+      };
+    }
+    // The snapshot when it changed since the last drain, else null.
+    function perfDrain() {
+      try {
+        const s = perfSnapshot();
+        const j = JSON.stringify(s);
+        if (j === perf.sent) return null;
+        perf.sent = j;
+        return s;
+      } catch (_) { return null; }
+    }
 
     // ── Input probe ─────────────────────────────────────────────────────────
     // Rust delivers native (trusted) input from outside the page; this records
@@ -1493,7 +1660,7 @@ if (!globalThis.__astralDev) {
     function drainResources() {
       const out = resources.splice(0, resources.length);
       const dropped = droppedResources; droppedResources = 0;
-      return { resources: out, dropped, lastResourceMsAgo: Date.now() - lastResourceAt };
+      return { resources: out, dropped, lastResourceMsAgo: Date.now() - lastResourceAt, perf: perfDrain() };
     }
 
     function info() {
@@ -1617,7 +1784,7 @@ if (!globalThis.__astralDev) {
     }
     const api = { call };
     if (globalThis.__ASTRAL_DEVMCP_TEST__ === true) {
-      api.__test = { shape, onlyInteractive, serialize, mergeTexts, describe, fnv1a, stableToken, matchText, KEY_RE };
+      api.__test = { shape, onlyInteractive, serialize, mergeTexts, describe, fnv1a, stableToken, matchText, KEY_RE, inpAdd, inpValue, clsAdd, perfSnapshot };
     }
     return Object.freeze(api);
   })();

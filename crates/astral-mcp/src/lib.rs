@@ -12,7 +12,8 @@
 //! | [`capture`] | validation/redaction of everything drained from a page |
 //! | [`hub`] | `DevHub`: per-tab network/console ring buffers and the Error Inbox |
 //! | [`errors`] | Error Inbox: error events, grouping, redacted previews |
-//! | [`feed`] | `DevFeed`: the user's devtools drawer history (network, console, navigations) |
+//! | [`feed`] | `DevFeed`: the user's devtools drawer history (network, console, navigations, performance) |
+//! | [`perf`] | page performance: the collector's snapshot, web-vitals ratings, per-tab records, per-page history |
 //! | [`sourcemaps`] | resolving local dev-server stack frames through source maps |
 //! | [`tools`] | what each tool does: reading, acting (native input, navigation settle), verifying, batches |
 //! | [`listing`] | `network_requests` / `console_messages`: filters and compact lines |
@@ -45,6 +46,7 @@ pub mod hub;
 pub mod input;
 pub mod listing;
 pub mod nav;
+pub mod perf;
 pub mod policy;
 pub mod project;
 pub mod prompts;

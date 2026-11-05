@@ -154,6 +154,10 @@ pub struct DevHub {
     /// The user's devtools drawer history. Separate from the agent's log
     /// above; never read by an MCP tool.
     pub feed: crate::feed::DevFeed,
+    /// The agent's page-performance records and per-page history
+    /// (`page_performance`): copies of what the feed numbered, taken only
+    /// while an agent may reach the tab.
+    perf: Mutex<crate::perf::PerfBook>,
 }
 
 fn push_bounded<T>(q: &mut VecDeque<T>, item: T, dropped: &mut u64) {
@@ -181,6 +185,7 @@ impl Default for DevHub {
             seq,
             errors: ErrorStore::default(),
             sourcemaps: SourceMapCache::default(),
+            perf: Mutex::new(crate::perf::PerfBook::default()),
         }
     }
 }
@@ -386,6 +391,36 @@ impl DevHub {
         })
     }
 
+    fn perf_book<R>(&self, f: impl FnOnce(&mut crate::perf::PerfBook) -> R) -> R {
+        f(&mut self.perf.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Keep the agent's copy of performance records the feed created or
+    /// updated (call only for a tab an agent may reach).
+    pub fn ingest_perf(&self, tab: &str, records: &[crate::perf::PerfRecord]) {
+        if records.is_empty() {
+            return;
+        }
+        self.perf_book(|b| {
+            for r in records {
+                b.put(tab, r.clone());
+            }
+        });
+    }
+
+    /// A tab's performance records as an agent may see them, oldest
+    /// document first.
+    #[must_use]
+    pub fn perf(&self, tab: &str) -> Vec<crate::perf::PerfRecord> {
+        self.perf_book(|b| b.list(tab))
+    }
+
+    /// The agent's history of the page `url` is on, newest first.
+    #[must_use]
+    pub fn perf_history(&self, url: &str, limit: usize) -> Vec<crate::perf::PerfSample> {
+        self.perf_book(|b| b.history.get(url, limit))
+    }
+
     /// Forget a tab entirely (closed).
     pub fn forget(&self, tab: &str) {
         self.forget_log(tab);
@@ -399,12 +434,14 @@ impl DevHub {
         self.with(|tabs| {
             tabs.remove(tab);
         });
+        self.perf_book(|b| b.forget(tab));
     }
 
     /// Forget everything but the devtools feed of the tabs `keep_feed` says
     /// yes to (Developer mode turned off while the drawer is open).
     pub fn clear_keeping_feed(&self, keep_feed: impl Fn(&str) -> bool) {
         self.with(HashMap::clear);
+        self.perf_book(crate::perf::PerfBook::clear);
         self.errors.clear_all();
         self.sourcemaps.clear();
         self.feed.retain(keep_feed);
@@ -413,6 +450,7 @@ impl DevHub {
     /// Forget everything (Developer mode turned off).
     pub fn clear(&self) {
         self.with(HashMap::clear);
+        self.perf_book(crate::perf::PerfBook::clear);
         self.errors.clear_all();
         self.feed.clear_all();
         self.sourcemaps.clear();

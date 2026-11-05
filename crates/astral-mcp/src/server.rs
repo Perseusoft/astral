@@ -326,6 +326,11 @@ pub async fn refresh_capture<H: Host>(host: &H, tab_id: &str) {
             }
         }
     }
+    if full {
+        // Page performance: the agent keeps what the feed numbered (same
+        // seq/navId), and only while it may reach the tab.
+        host.hub().ingest_perf(tab_id, &activity.perf);
+    }
     if !activity.is_empty() {
         host.on_feed(tab_id, activity);
     }
