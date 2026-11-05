@@ -44,6 +44,8 @@ import {
   statusLabel,
   statusPillText,
   statusTone,
+  timingSegments,
+  timingTitle,
   toneColor,
   waterfallBar,
 } from '../../../lib/devtools';
@@ -493,7 +495,12 @@ const ReqRow: Component<{
   const bar = () => waterfallBar(r(), p.row.start, p.row.end);
   const dTone = () => durationTone(r().durationMs, p.slowMs);
   const dColor = () => durationColor(dTone());
-  const timeTip = () => t('devtools.since_nav', { rel: formatSinceNav(r().startTs, p.row.start), abs: formatClockMs(r().startTs) });
+  const phases = () => (r().pending || bad() ? [] : timingSegments(r().timing));
+  const timeTip = () => {
+    const base = t('devtools.since_nav', { rel: formatSinceNav(r().startTs, p.row.start), abs: formatClockMs(r().startTs) });
+    const detail = timingTitle(r());
+    return detail ? `${base}\n${detail}` : base;
+  };
   const pill = () => statusPillText(r());
   const label = () =>
     `${r().method.toUpperCase()} ${requestPath(r().url)}, ${pill()}, ${r().kind}${r().sizeBytes != null ? `, ${formatBytes(r().sizeBytes)}` : ''}${r().durationMs != null ? `, ${formatDuration(r().durationMs!)}` : ''}${r().action ? `, ${actionText(r().action!)}` : ''}`;
@@ -591,8 +598,13 @@ const ReqRow: Component<{
               background: r().pending ? 'var(--text-muted)' : bad() ? color() : dTone() !== 'normal' ? dColor() : 'var(--horizon)',
               opacity: r().pending ? '0.6' : '1',
               'border-radius': '3px',
+              display: 'flex',
+              overflow: 'hidden',
             }}
-          />
+          >
+            {/* The request's phases inside its bar, when the browser gave them. */}
+            <For each={phases()}>{(seg) => <span data-timing-segment={seg.key} style={{ width: `${seg.pct}%`, background: seg.color }} />}</For>
+          </span>
         </span>
       </Show>
     </div>

@@ -8,6 +8,7 @@ import { type Component, type JSX, For, Show } from 'solid-js';
 
 import { t } from '../../../i18n';
 import type { NavMark } from '../../../lib/commands';
+import type { TimingSegment } from '../../../lib/devtools';
 import { formatDuration, isSensitiveHeader } from '../../../lib/error-inbox';
 
 export const SMALL_BTN = {
@@ -243,6 +244,38 @@ export const BarList: Component<{ items: { label: string; ms: number; title?: st
   );
 };
 
+/**
+ * A request's phases end to end in one bar (queue, DNS, connection, TLS,
+ * waiting, download), Chrome-style; with `legend`, the coloured names and
+ * durations under it.
+ */
+export const TimingStack: Component<{ segments: TimingSegment[]; attr: string; legend?: boolean; height?: number }> = (p) => (
+  <Show when={p.segments.length > 0}>
+    <div {...{ [p.attr]: '' }} style={{ 'margin-bottom': p.legend ? '6px' : '0' }}>
+      <div
+        role="img"
+        aria-label={p.segments.map((s) => `${t(`devtools.timing.${s.key}`)} ${formatDuration(s.ms)}`).join(', ')}
+        style={{ display: 'flex', height: `${p.height ?? 8}px`, 'border-radius': '3px', overflow: 'hidden', background: 'var(--surface-2)' }}
+      >
+        <For each={p.segments}>
+          {(s) => <span data-timing-segment={s.key} title={`${t(`devtools.timing.${s.key}`)} ${formatDuration(s.ms)}`} style={{ width: `${s.pct}%`, 'min-width': '2px', background: s.color }} />}
+        </For>
+      </div>
+      <Show when={p.legend}>
+        <div style={{ display: 'flex', 'flex-wrap': 'wrap', gap: '4px 10px', 'margin-top': '4px', 'font-size': '10px', color: 'var(--text-secondary)' }}>
+          <For each={p.segments}>
+            {(s) => (
+              <span style={{ display: 'inline-flex', 'align-items': 'center', gap: '4px', 'white-space': 'nowrap' }}>
+                <span aria-hidden="true" style={{ width: '7px', height: '7px', 'border-radius': '2px', background: s.color }} />
+                {t(`devtools.timing.${s.key}`)} <span class="mono" style={{ color: 'var(--text-primary)' }}>{formatDuration(s.ms)}</span>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  </Show>
+);
 
 /* ── Navigation separators ───────────────────────────────────────────────── */
 
@@ -317,13 +350,14 @@ export const NavGap: Component<{ navs: readonly NavMark[]; label: string }> = (p
 
 /* ── Empty states ────────────────────────────────────────────────────────── */
 
-export type EmptyIcon = 'network' | 'console' | 'filter' | 'ok';
+export type EmptyIcon = 'network' | 'console' | 'filter' | 'ok' | 'perf';
 
 const EMPTY_ICON_COLOR: Record<EmptyIcon, string> = {
   network: 'var(--horizon)',
   console: 'var(--horizon)',
   filter: 'var(--text-muted)',
   ok: 'var(--green)',
+  perf: 'var(--horizon)',
 };
 
 /**
@@ -370,6 +404,11 @@ export const EmptyState: Component<{
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         {p.icon === 'ok' ? (
           <path d="M5 12.5l4.5 4.5L19 7.5" />
+        ) : p.icon === 'perf' ? (
+          <>
+            <path d="M4 18a8 8 0 1 1 16 0" />
+            <path d="M12 18l4-6" />
+          </>
         ) : p.icon === 'filter' ? (
           <path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" />
         ) : p.icon === 'console' ? (

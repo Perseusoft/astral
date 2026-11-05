@@ -17,10 +17,12 @@ import {
   statusLabel,
   statusTone,
   timingPhases,
+  timingRestricted,
+  timingSegments,
   toneColor,
 } from '../../../lib/devtools';
 import { prettyBody } from '../../../lib/error-inbox';
-import { ASK_BTN, BarList, HeaderTable, MONO_BOX, MUTED_NOTE, SECTION_LABEL, SMALL_BTN, TabStrip } from './shared';
+import { ASK_BTN, BarList, HeaderTable, MONO_BOX, MUTED_NOTE, SECTION_LABEL, SMALL_BTN, TabStrip, TimingStack } from './shared';
 
 type DetailTab = 'headers' | 'response' | 'timing' | 'origin';
 
@@ -155,7 +157,13 @@ export const RequestDetail: Component<{
             <Show when={phases().length > 0}>
               <div>
                 <div style={SECTION_LABEL}>{t('devtools.detail.phases')}</div>
+                <TimingStack segments={timingSegments(r().timing)} attr="data-devtools-timing-stack" legend />
                 <BarList attr="data-devtools-phases" items={phases()} color="var(--horizon)" />
+              </div>
+            </Show>
+            <Show when={timingRestricted(r())}>
+              <div data-devtools-timing-restricted role="note" style={{ ...MUTED_NOTE, 'line-height': '1.45' }}>
+                {t('devtools.timing.restricted')}
               </div>
             </Show>
             <Show when={serverTiming().length > 0}>
@@ -164,7 +172,7 @@ export const RequestDetail: Component<{
                 <BarList attr="data-devtools-server-timing" items={serverTiming()} color="var(--amber)" />
               </div>
             </Show>
-            <Show when={phases().length === 0 && serverTiming().length === 0}>
+            <Show when={phases().length === 0 && serverTiming().length === 0 && !timingRestricted(r())}>
               <div style={MUTED_NOTE}>{t('devtools.detail.no_timing')}</div>
             </Show>
           </Match>
