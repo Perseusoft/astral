@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtools-perf-history"
+description = "Enables the devtools_perf_history command without any pre-configured scope."
+commands.allow = ["devtools_perf_history"]
+
+[[permission]]
+identifier = "deny-devtools-perf-history"
+description = "Denies the devtools_perf_history command without any pre-configured scope."
+commands.deny = ["devtools_perf_history"]

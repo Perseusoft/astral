@@ -115,7 +115,8 @@
 //!   requestHeaders: [string, string][]; responseHeaders: [string, string][];
 //!   requestBodyPreview?: string; responseBodyPreview?: string;   // ≤ 8 KB, redacted
 //!   serverTiming?: { name: string; dur?: number; desc?: string }[];
-//!   timing?: { dnsMs?: number; connectMs?: number; tlsMs?: number; ttfbMs?: number; downloadMs?: number };
+//!   timing?: { queueMs?: number; dnsMs?: number; connectMs?: number; tlsMs?: number; ttfbMs?: number; downloadMs?: number;
+//!             restricted?: true };   // phases withheld: cross-origin without Timing-Allow-Origin (only durationMs is real)
 //!   action?: { kind: 'click'|'submit'|'key'|'navigate'; label: string; role?: string; ts: number };
 //!   initiator?: string;   // fetch/xhr: `url:line:col` of the calling page frame; resources: initiatorType
 //!   errorGroupId?: string;
@@ -130,8 +131,9 @@
 //! await invoke<{ requests: NetRequest[]; lastSeq: number }>('devtools_network_list', { tabId, sinceSeq?, limit? });
 //! await invoke<{ entries: ConsoleEntry[]; lastSeq: number }>('devtools_console_list', { tabId, sinceSeq?, limit? });
 //! await invoke<NavMark[]>('devtools_navigations_list', { tabId, sinceSeq? });
-//! await invoke('devtools_activity_clear', { tabId, what: 'network' | 'console' | 'all' });
-//! listen<{ tabId: string; requests?: NetRequest[]; entries?: ConsoleEntry[]; navigations?: NavMark[] }>('devtools:activity', …);
+//! await invoke('devtools_activity_clear', { tabId, what: 'network' | 'console' | 'perf' | 'all' });
+//! listen<{ tabId: string; requests?: NetRequest[]; entries?: ConsoleEntry[]; navigations?: NavMark[];
+//!          perf?: PerfRecord[] }>('devtools:activity', …);   // PerfRecord: see "Page performance" below
 //! ```
 //!
 //! `seq` is the agent's `seq`: one counter for every tab, so a request or
@@ -157,6 +159,79 @@
 //! A load or reload ends whatever the old document left pending with
 //! `failed: "canceled: the page navigated away"`. `devtools:activity` is sent
 //! for watched tabs only, at most once per drain (≈ 4/s).
+//!
+//! ## Page performance (`perf.rs` in `astral-mcp`, #33), main window only
+//!
+//! Load and render timing of every document a captured tab shows (the same
+//! tabs as the feed: watched by the drawer or reachable by an agent; works
+//! with Developer mode off for a watched tab). Measured in the isolated
+//! world (`js/agent.js`), so the page can neither see nor fake it. One
+//! record per *document* (an SPA route change is not a new record), updated
+//! in place: every change re-sends it in `devtools:activity.perf` with a new
+//! `seq` — keep the newest row per `id`. Its `navId` is the navigation mark
+//! of its document (same `ts`); a record that arrives before its mark is
+//! re-sent with the right `navId` once the mark comes (so key rows by `id`,
+//! not `navId`). At most 50 per tab; gone with the tab.
+//!
+//! Feature-detected, never assumed: what the engine cannot measure is
+//! `status: 'unsupported'` (show "no disponible"), what it can but has not
+//! seen yet is `'pending'` — never 0. On WebKit (macOS 27, measured): TTFB,
+//! FCP, LCP (+ element) and INP are supported; CLS (`layout-shift`), long
+//! tasks and `performance.memory` are not, and there is no first-paint
+//! entry (`fpMs` absent). INP stays `pending` until the user interacts.
+//!
+//! ```ts
+//! type Rating = 'good' | 'needs-improvement' | 'poor';
+//! // web-vitals thresholds (good ≤ a, poor > b): TTFB 800/1800 ms, FCP 1800/3000 ms,
+//! // LCP 2500/4000 ms, CLS 0.1/0.25, INP 200/500 ms.
+//! interface Vital { status: 'measured' | 'pending' | 'unsupported'; value?: number; rating?: Rating }  // ms; CLS unitless
+//! interface Vitals { ttfb: Vital; fcp: Vital; lcp: Vital; cls: Vital; inp: Vital }
+//! interface PerfSupport { navigation: boolean; paint: boolean; lcp: boolean; cls: boolean; inp: boolean;
+//!                         longTasks: boolean; memory: boolean }
+//! interface NavTiming {                       // ms; *Ms phases are durations, the rest offsets from navigation start
+//!   navType: 'navigate' | 'reload' | 'back_forward' | 'prerender';
+//!   redirectMs?: number; dnsMs?: number; connectMs?: number /* TLS included */; tlsMs?: number;
+//!   waitMs?: number /* request sent → first byte */; ttfbMs?: number; downloadMs?: number;
+//!   domInteractiveMs?: number; domContentLoadedMs?: number; loadMs?: number;   // absent until it happened
+//!   transferBytes: number; encodedBytes: number; decodedBytes: number; protocol?: string;
+//! }
+//! interface ResourceTypeSummary { initiatorType: string; count: number; transferBytes: number; decodedBytes: number;
+//!                                 restricted: number /* cross-origin without Timing-Allow-Origin: sizes are 0 */ }
+//! interface PerfRecord {
+//!   id: string;          // the document (stable across updates)
+//!   seq: number; navId: number; url: string;
+//!   ts: number;          // epoch ms the navigation started (performance.timeOrigin) = its NavMark's ts
+//!   updatedTs: number;
+//!   phase: 'loading' | 'loaded' | 'final';   // final: the page was hidden or left (pagehide)
+//!   support: PerfSupport;
+//!   navigation?: NavTiming;                  // absent only where Navigation Timing is unsupported
+//!   fpMs?: number;                           // first paint (WebKit: never)
+//!   vitals: Vitals;
+//!   lcpElement?: string;                     // "img https://…/hero.png", "h1"
+//!   interactions: number;                    // INP's sample size
+//!   longTasks?: { count: number; totalMs: number; maxMs: number; blockingMs: number };  // only if support.longTasks
+//!   resources: { count: number; transferBytes: number; decodedBytes: number; restricted: number;
+//!                byType: ResourceTypeSummary[] /* heaviest first */ };   // sub-resources, not the document
+//!   memory?: { usedBytes: number; totalBytes: number; limitBytes: number };  // only if support.memory
+//! }
+//! interface PerfSample {                     // one load of a page, for comparing loads
+//!   tabId: string; navId: number; seq: number; url: string; ts: number; phase: PerfRecord['phase'];
+//!   navType?: string; vitals: Vitals; domContentLoadedMs?: number; loadMs?: number;
+//!   transferBytes: number /* document + sub-resources */; resourceCount: number;
+//! }
+//! await invoke<{ records: PerfRecord[]; lastSeq: number }>('devtools_perf_list', { tabId, sinceSeq? });  // oldest first
+//! await invoke<PerfSample[]>('devtools_perf_history', { url, limit? });  // same page (origin + path), any tab, newest first;
+//!                                                                         // limit default 10, max 20
+//! ```
+//!
+//! The history keeps the last 20 loads of the 200 most recently loaded
+//! pages, across reloads, navigations and tabs, **in memory only**: it
+//! survives closing the tab but not quitting Astral (a test run's
+//! `report.json` keeps the numbers of its own navigations on disk). It is
+//! dropped when Developer mode is turned off with no drawer open;
+//! `devtools_activity_clear('perf' | 'all')` empties the tab's list, not the
+//! history. Agents read the same data with the `page_performance` MCP tool
+//! (network group), only for tabs they can reach.
 //!
 //! ## Saved tests (#32), main window only
 //!
@@ -546,6 +621,14 @@ pub struct NetworkList {
 #[serde(rename_all = "camelCase")]
 pub struct ConsoleList {
     pub entries: Vec<astral_mcp::feed::FeedConsoleEntry>,
+    pub last_seq: u64,
+}
+
+/// `devtools_perf_list` result.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerfList {
+    pub records: Vec<astral_mcp::perf::PerfRecord>,
     pub last_seq: u64,
 }
 
@@ -1290,8 +1373,37 @@ pub fn devtools_navigations_list(webview: tauri::Webview, tab_id: String, since_
     Ok(state()?.hub.feed.navigations(&tab_id, since_seq.unwrap_or(0)))
 }
 
-/// Empty a tab's network list, console list, or both (`all`, which also
-/// drops every navigation mark but the current one). `seq` keeps counting.
+/// A tab's page-performance records changed after `sinceSeq` (one per
+/// document; an update re-sends the record with a new `seq`), oldest first.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_perf_list(webview: tauri::Webview, tab_id: String, since_seq: Option<u64>) -> Result<PerfList, String> {
+    main_only(&webview)?;
+    let (records, last_seq) = state()?.hub.feed.perf(&tab_id, since_seq.unwrap_or(0));
+    Ok(PerfList { records, last_seq })
+}
+
+/// The last `limit` loads (default 10, at most 20) of the page `url` is on
+/// (origin + path, any tab, this session), newest first.
+///
+/// # Errors
+///
+/// When called from anything but the main window.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn devtools_perf_history(webview: tauri::Webview, url: String, limit: Option<usize>) -> Result<Vec<astral_mcp::perf::PerfSample>, String> {
+    main_only(&webview)?;
+    let limit = limit.unwrap_or(10).clamp(1, astral_mcp::perf::MAX_HISTORY_PER_URL);
+    Ok(state()?.hub.feed.perf_history(&url, limit))
+}
+
+/// Empty a tab's network list, console list, performance records, or all of
+/// them (`all`, which also drops every navigation mark but the current one).
+/// `seq` keeps counting.
 ///
 /// # Errors
 ///
@@ -1300,7 +1412,7 @@ pub fn devtools_navigations_list(webview: tauri::Webview, tab_id: String, since_
 #[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
 pub fn devtools_activity_clear(webview: tauri::Webview, tab_id: String, what: String) -> Result<(), String> {
     main_only(&webview)?;
-    let what = astral_mcp::feed::ClearWhat::parse(&what).ok_or_else(|| format!("what must be 'network', 'console' or 'all', not {what:?}"))?;
+    let what = astral_mcp::feed::ClearWhat::parse(&what).ok_or_else(|| format!("what must be 'network', 'console', 'perf' or 'all', not {what:?}"))?;
     state()?.hub.feed.clear(&tab_id, what);
     Ok(())
 }
@@ -1470,6 +1582,8 @@ mod tests {
         assert_eq!(net, serde_json::json!({"requests": [], "lastSeq": 9}));
         let con = serde_json::to_value(ConsoleList { entries: vec![], last_seq: 9 }).unwrap();
         assert_eq!(con, serde_json::json!({"entries": [], "lastSeq": 9}));
+        let perf = serde_json::to_value(PerfList { records: vec![], last_seq: 9 }).unwrap();
+        assert_eq!(perf, serde_json::json!({"records": [], "lastSeq": 9}));
         // devtools:activity: tabId plus only the lists that have something.
         let feed = astral_mcp::feed::DevFeed::new();
         let mark = feed.ensure_nav("panel-1", "http://localhost:4555/", 5).unwrap();
@@ -1479,6 +1593,34 @@ mod tests {
         })
         .unwrap();
         assert_eq!(ev, serde_json::json!({"tabId": "panel-1", "navigations": [{"seq": 1, "navId": 1, "url": "http://localhost:4555/", "ts": 5, "kind": "load"}]}));
+        // devtools:activity with page performance (#33), and the history.
+        let now = server::now_ms();
+        let drain = astral_mcp::capture::parse_resource_drain(
+            &serde_json::json!({"resources": [], "perf": {
+                "doc": "abc", "url": "http://localhost:4555/", "timeOrigin": now - 1000, "phase": "loaded",
+                "types": ["event", "first-input", "largest-contentful-paint", "mark", "measure", "navigation", "paint", "resource"],
+                "nav": {"type": "navigate", "ttfb": 120, "dcl": 300, "load": 650, "transfer": 3000}, "fcp": 400, "lcp": 2700, "interactions": 0, "res": {}
+            }}),
+            now,
+        );
+        let activity = feed.ingest_resources("panel-1", &drain);
+        let ev = serde_json::to_value(ActivityEvent { tab_id: "panel-1".into(), activity }).unwrap();
+        let rec = &ev["perf"][0];
+        assert_eq!(rec["navId"], 1);
+        assert_eq!(rec["vitals"]["lcp"], serde_json::json!({"status": "measured", "value": 2700.0, "rating": "needs-improvement"}));
+        assert_eq!(rec["vitals"]["cls"], serde_json::json!({"status": "unsupported"}));
+        assert_eq!(rec["vitals"]["inp"], serde_json::json!({"status": "pending"}));
+        assert_eq!(rec["support"], serde_json::json!({"navigation": true, "paint": true, "lcp": true, "cls": false, "inp": true, "longTasks": false, "memory": false}));
+        assert_eq!(rec["navigation"]["loadMs"], 650.0);
+        assert_eq!(rec["id"], "abc");
+        for k in ["seq", "url", "ts", "updatedTs", "phase", "interactions", "resources"] {
+            assert!(rec.get(k).is_some(), "{k} missing: {rec}");
+        }
+        let hist = serde_json::to_value(feed.perf_history("http://localhost:4555/?q=1", 10)).unwrap();
+        assert_eq!(hist[0]["tabId"], "panel-1");
+        for k in ["navId", "seq", "url", "ts", "phase", "navType", "vitals", "loadMs", "transferBytes", "resourceCount"] {
+            assert!(hist[0].get(k).is_some(), "{k} missing: {hist}");
+        }
     }
 
     #[test]

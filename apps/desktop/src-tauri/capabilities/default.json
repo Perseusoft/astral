@@ -89,6 +89,8 @@
     "allow-devtools-console-list",
     "allow-devtools-navigations-list",
     "allow-devtools-activity-clear",
+    "allow-devtools-perf-list",
+    "allow-devtools-perf-history",
     "allow-devtools-test-runs-list",
     "allow-devtools-test-run-open",
     "allow-tests-list",

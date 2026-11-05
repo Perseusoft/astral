@@ -585,6 +585,18 @@
           "markdownDescription": "Enables the devtools_network_list command without any pre-configured scope."
         },
         {
+          "description": "Enables the devtools_perf_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-perf-history",
+          "markdownDescription": "Enables the devtools_perf_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the devtools_perf_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-devtools-perf-list",
+          "markdownDescription": "Enables the devtools_perf_list command without any pre-configured scope."
+        },
+        {
           "description": "Enables the devtools_test_run_open command without any pre-configured scope.",
           "type": "string",
           "const": "allow-devtools-test-run-open",
@@ -1195,6 +1207,18 @@
           "type": "string",
           "const": "deny-devtools-network-list",
           "markdownDescription": "Denies the devtools_network_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_perf_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-perf-history",
+          "markdownDescription": "Denies the devtools_perf_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the devtools_perf_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-devtools-perf-list",
+          "markdownDescription": "Denies the devtools_perf_list command without any pre-configured scope."
         },
         {
           "description": "Denies the devtools_test_run_open command without any pre-configured scope.",

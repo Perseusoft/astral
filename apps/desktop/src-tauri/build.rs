@@ -139,6 +139,9 @@ fn main() {
                 "devtools_console_list",
                 "devtools_navigations_list",
                 "devtools_activity_clear",
+                // Page performance in the drawer (#33), main window only.
+                "devtools_perf_list",
+                "devtools_perf_history",
                 // Test runs (`src/devmcp/mod.rs`, #31): the list of runs
                 // `astral.test` recorded, and opening a run's report.html in
                 // the system browser (or revealing its folder). Main window only.
