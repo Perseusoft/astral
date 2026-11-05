@@ -23,13 +23,26 @@
 
 #![allow(clippy::doc_markdown, clippy::many_single_char_names, clippy::unnecessary_wraps)]
 
+// WebKit data stores (`dataStoreForIdentifier:`) exist only on macOS; elsewhere
+// the example builds to a stub so `cargo check --all-targets` stays green (#34).
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("profiles_e2e drives WKWebView data stores and runs on macOS only");
+}
+
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
 use astral_desktop::commands::{browser, browser_profile, browser_site_data};
+#[cfg(target_os = "macos")]
 use astral_desktop::devmcp::webkit;
+#[cfg(target_os = "macos")]
 use serde_json::json;
+#[cfg(target_os = "macos")]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(target_os = "macos")]
 fn check(name: &str, ok: bool, detail: &str) {
     println!("{} {name}{}", if ok { "PASS" } else { "FAIL" }, if ok { String::new() } else { format!(": {detail}") });
     if !ok {
@@ -37,6 +50,7 @@ fn check(name: &str, ok: bool, detail: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
 async fn serve() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -58,10 +72,12 @@ async fn serve() -> u16 {
     port
 }
 
+#[cfg(target_os = "macos")]
 fn profile(v: serde_json::Value) -> Option<browser_profile::ProfileRequest> {
     Some(serde_json::from_value(v).unwrap())
 }
 
+#[cfg(target_os = "macos")]
 async fn open(app: &tauri::AppHandle, tab: &str, url: &str, p: Option<browser_profile::ProfileRequest>) -> Result<tauri::Webview, String> {
     use tauri::Manager;
     browser::browser_tab_open(app.clone(), tab.into(), Some(url.into()), 0.0, 40.0, 600.0, 400.0, p).await?;
@@ -79,11 +95,13 @@ async fn open(app: &tauri::AppHandle, tab: &str, url: &str, p: Option<browser_pr
     Err(format!("{tab} did not load"))
 }
 
+#[cfg(target_os = "macos")]
 async fn js(wv: &tauri::Webview, body: &str) -> String {
     webkit::call_js(wv, webkit::World::Page, body.into(), vec![], Duration::from_secs(5)).await.unwrap().unwrap_or_default()
 }
 
 /// Cookie and localStorage value `k` as seen by this tab: `"<cookie>|<local>"`.
+#[cfg(target_os = "macos")]
 async fn read(wv: &tauri::Webview, k: &str) -> String {
     js(wv, &format!(
         "const c = document.cookie.split('; ').find(x => x.startsWith('{k}=')); \
@@ -92,15 +110,18 @@ async fn read(wv: &tauri::Webview, k: &str) -> String {
     .await
 }
 
+#[cfg(target_os = "macos")]
 async fn write(wv: &tauri::Webview, k: &str, v: &str) {
     js(wv, &format!("document.cookie = '{k}={v}; max-age=3600; path=/'; localStorage.setItem('{k}', '{v}'); return 'ok';")).await;
 }
 
+#[cfg(target_os = "macos")]
 async fn close(app: &tauri::AppHandle, tab: &str) {
     browser::browser_tab_close(app.clone(), tab.into()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
 }
 
+#[cfg(target_os = "macos")]
 async fn scenario(app: tauri::AppHandle) {
     let port = serve().await;
     let url = format!("http://127.0.0.1:{port}/");
@@ -225,6 +246,7 @@ async fn scenario(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+#[cfg(target_os = "macos")]
 fn main() {
     tauri::Builder::default()
         .setup(|app| {

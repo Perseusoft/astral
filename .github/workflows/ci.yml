@@ -89,6 +89,41 @@ jobs:
       - name: Tests
         run: cargo test --all
 
+  # Windows and macOS compile only in release.yml otherwise, so a cfg(windows)
+  # or cfg(target_os = "macos") break would surface at tag time (#34). Check +
+  # clippy only: the Linux job above is the one that runs the tests. Same lint
+  # allowances as the Linux clippy, so the three jobs fail on the same things.
+  #
+  # `--all-targets` on `cargo check` makes the test code compile on both OSes
+  # too; tests that need a Unix socket or AppKit are cfg-gated in the source.
+  check-rust-platforms:
+    name: check-rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          # One cache per OS; check-only artifacts, so never shared with the
+          # release workflow's caches.
+          shared-key: check-${{ matrix.os }}
+
+      - name: Check (workspace, all targets)
+        run: cargo check --workspace --all-targets
+
+      - name: Clippy
+        run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
+
   test-ts:
     runs-on: ubuntu-latest
     steps:
