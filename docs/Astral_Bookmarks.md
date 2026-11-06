@@ -7,7 +7,7 @@
 - **Local primero.** Todo vive en el dispositivo: no hay red, ni cuenta, ni dominio. Nada sale de la máquina.
 - **Preparado para sync futuro.** IDs estables (UUID v4), `updatedAt` en cada cambio y borrados como *tombstones* (`deletedAt`). Cuando exista cuenta, un sync solo necesita pedir `bookmarks_list({ sinceUpdatedAt })`.
 - **Importar** desde Chrome, Edge, Brave, Arc, Firefox, Safari y archivos HTML Netscape. **Exportar** a HTML Netscape.
-- Pendiente (fuera de este backend): la UI (estrella en la barra de URL, sección en el Workspace, búsqueda, edición) y una herramienta de solo lectura para agentes.
+- La UI está descrita en §8. Pendiente: una herramienta de solo lectura para agentes.
 
 ## 2. Almacenamiento: SQLite
 
@@ -70,3 +70,13 @@ Rutas por sistema: macOS completo; Windows y Linux en modo "mejor esfuerzo" (tab
 ## 7. Pruebas
 
 `cargo test -p astral-desktop --lib bookmarks`: normalización de URL, parser Chromium (fixture), Firefox (se construye un `places.sqlite` mínimo en el test y se comprueba que el original queda intacto byte a byte), Safari (plist), HTML Netscape (anidado, roto, profundidad, entidades) e ida y vuelta export→import, deduplicación, tombstones y purga, movimientos y orden, detección de perfiles sobre un árbol temporal. Comprobación manual (solo lectura, imprime recuentos) contra los navegadores reales de la máquina: `cargo test -p astral-desktop --lib real_sources -- --ignored --nocapture`.
+
+## 8. UI
+
+Frontend en `apps/desktop/src/`: envoltorios tipados en `lib/commands.ts`, ayudantes puros en `lib/bookmarks.ts`, estado en `store/bookmarks.ts` y componentes en `components/bookmarks/`.
+
+- **Estado.** El árbol se vuelve a leer con cada `bookmarks:changed` (y tras cada escritura propia); las lecturas concurrentes se agrupan. "¿Está guardada esta URL?" se pregunta a Rust (`bookmarks_is_bookmarked`), que es quien sabe normalizar, y se cachea por URL; con cada cambio las respuestas pasan a *viejas* (no desaparecen), así la estrella no parpadea mientras llega la nueva.
+- **Estrella ☆/★** en la barra de direcciones de cada panel del navegador, junto a `<>`. ☆ guarda la página en la *Barra de marcadores* y abre un popover para renombrar, cambiar de carpeta o quitar; ★ abre el mismo popover. ⌘D / Ctrl+D hace lo mismo con el panel del navegador de delante. El popover es `position: fixed` + `role="dialog"`, así que `store/native-occlusion.ts` oculta solo los webviews que tapa. Listo, Enter o un clic fuera guardan; Escape cierra sin guardar.
+- **Sección MARCADORES** en el Workspace (con Notas/Tareas/Portapapeles): árbol plegable con favicon guardado o un globo (no se pide ningún favicon a la red para dibujar la lista), clic abre en un panel nuevo (`spawnBrowserPanel`), búsqueda con `bookmarks_search`. Como en Astral no hay clic derecho, cada fila tiene un menú "⋯" (`role="menu"`): abrir, renombrar, mover a…, eliminar (una carpeta con contenido pide confirmación). El "⋯" de la cabecera: nueva carpeta e importar/exportar. Sin arrastrar y soltar: "Mover a…" añade al final.
+- **Importar / exportar** (diálogo modal, desde el "⋯" de la sección, su estado vacío o Ajustes → General): fuentes detectadas con recuento y botón; las que macOS bloquea explican el acceso total al disco, abren directamente Ajustes del Sistema → Privacidad y seguridad → Acceso total al disco (`x-apple.systempreferences:…Privacy_AllFiles`, el único esquema extra que la capability concede al plugin opener) y ofrecen la vía HTML, con instrucciones de exportación para Safari, Chrome/Edge/Brave y Firefox. Cada importación termina con un resumen (añadidos, duplicados y no compatibles omitidos). Exportar usa el diálogo de guardar.
+- **Pruebas.** `lib/bookmarks.test.ts`, `store/bookmarks.test.ts` (suite raíz) y `components/bookmarks/*.client-spec.tsx` (`vitest -c apps/desktop/vitest.solid.config.ts`).
