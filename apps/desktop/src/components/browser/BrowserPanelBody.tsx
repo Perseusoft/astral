@@ -8,6 +8,7 @@ import type { TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
 import { DevtoolsButton, DevtoolsDrawer } from '../dev/DevtoolsDrawer';
 import { forgetTab, isDrawerOpen } from '../../store/devtools-activity';
+import { BookmarkStar } from '../bookmarks/BookmarkStar';
 
 interface Props {
   panelId: string;
@@ -350,6 +351,14 @@ export const BrowserPanelBody: Component<Props> = (props) => {
             }}
             onFocusIn={(e) => { e.currentTarget.style.borderColor = 'var(--accent)'; }}
             onFocusOut={(e) => { e.currentTarget.style.borderColor = 'var(--border-subtle)'; }}
+          />
+
+          {/* ☆/★: bookmark this page (#35). Cmd/Ctrl+D does the same for the
+              frontmost panel (App.tsx). */}
+          <BookmarkStar
+            panelId={props.panelId}
+            url={panelState()?.history[panelState()!.current] ?? props.initialUrl}
+            disabled={!panelState()}
           />
 
           {/* `<>`: Astral's DevTools drawer (#16), fed by the same capture the

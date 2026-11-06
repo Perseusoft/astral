@@ -22,6 +22,8 @@ import NoteAssistant from './components/shell/NoteAssistant';
 import WelcomeDialog from './components/shell/WelcomeDialog';
 import LinkOpenDialog from './components/shell/LinkOpenDialog';
 import WhatsNewDialog from './components/shell/WhatsNewDialog';
+import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
+import { installBookmarksBridge } from './store/bookmarks';
 import TourGuide from './components/shell/TourGuide';
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
@@ -436,6 +438,26 @@ const App: Component = () => {
     };
     window.addEventListener('keydown', onHardReloadShortcut);
     onCleanup(() => window.removeEventListener('keydown', onHardReloadShortcut));
+
+    // Local bookmarks (#35): the tree, and `bookmarks:changed`.
+    onCleanup(installBookmarksBridge());
+
+    // Cmd+D / Ctrl+D — the frontmost browser panel's ☆/★: bookmark the page
+    // (Bookmarks bar) and open the edit popover, or open it on the existing
+    // bookmark; pressed again, close it. Like the other tab shortcuts, only
+    // reaches here while Astral's own UI has keyboard focus.
+    const onBookmarkShortcut = (e: KeyboardEvent) => {
+      if (!isBookmarkShortcut(e)) return;
+      const id = frontmostBrowserPanelId(dataStore.panels);
+      if (!id) return;
+      e.preventDefault();
+      const url = browserStore.currentUrl(id) ?? dataStore.panels.find((p) => p.id === id)?.browserUrl ?? null;
+      void toggleStarForPanel(id, url).then((error) => {
+        if (error) console.warn('[bookmarks] could not bookmark the page:', error);
+      });
+    };
+    window.addEventListener('keydown', onBookmarkShortcut);
+    onCleanup(() => window.removeEventListener('keydown', onBookmarkShortcut));
   });
 
   // ── Offering the tour ─────────────────────────────────────────────
