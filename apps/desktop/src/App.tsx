@@ -22,6 +22,7 @@ import NoteAssistant from './components/shell/NoteAssistant';
 import WelcomeDialog from './components/shell/WelcomeDialog';
 import LinkOpenDialog from './components/shell/LinkOpenDialog';
 import WhatsNewDialog from './components/shell/WhatsNewDialog';
+import BookmarksImportDialog from './components/bookmarks/BookmarksImportDialog';
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
 import TourGuide from './components/shell/TourGuide';
@@ -599,6 +600,7 @@ const App: Component = () => {
       {/* "What's new in Astral {version}" — after an update, once onboarding is
           out of the way; or on demand from Settings → General. Tracked against
           native webviews by `useNativeOccluderWatch` through its role="dialog". */}
+      <BookmarksImportDialog />
       <WhatsNewDialog suppressed={welcomeStore.open || tourStore.active || pendingLink() !== null} />
 
       {/* Guided tour — spotlight + bubble over the live app */}

@@ -2436,4 +2436,6 @@ export default {
   'bookmarks.export.exporting': 'Exporting…',
   'bookmarks.export.pick_title': 'Save bookmarks as HTML',
   'bookmarks.export.done': 'Exported {n} bookmarks.',
+  'settings.bookmarks.title': 'Bookmarks',
+  'settings.bookmarks.desc': 'Bring bookmarks from Chrome, Edge, Brave, Arc, Firefox, Safari or an HTML file, or export yours to HTML. They stay on this device.',
 } as Record<string, string>;

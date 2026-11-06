@@ -19,7 +19,9 @@ import { LINK_PREFERENCES } from '../../lib/link-open';
 import { linkPreference, setLinkPreference } from '../../store/link-open';
 import { altKeyLabel } from '../../lib/platform';
 import { t } from '../../i18n';
+import { Button } from '@astral/astral-ui';
 import UpdateRow from './UpdateRow';
+import { openBookmarksImportDialog } from '../../store/bookmarks';
 
 /** The card every row in this pane is built out of. */
 const ROW_STYLE = {
@@ -360,6 +362,21 @@ const GeneralSettings: Component = () => {
             'box-shadow': '0 1px 3px rgba(0,0,0,0.3)',
           }} />
         </button>
+      </div>
+
+      {/* Bookmarks (#35): the same Import / export dialog as the sidebar's. */}
+      <div data-settings-bookmarks style={ROW_STYLE}>
+        <div style={{ flex: '1', 'min-width': '0' }}>
+          <div style={{ 'font-size': 'var(--font-small)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)', 'margin-bottom': '2px' }}>
+            {t('settings.bookmarks.title')}
+          </div>
+          <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.5' }}>
+            {t('settings.bookmarks.desc')}
+          </div>
+        </div>
+        <Button variant="secondary" size="sm" data-settings-bookmarks-open onClick={() => openBookmarksImportDialog()}>
+          {t('bookmarks.action.import_export')}
+        </Button>
       </div>
     </div>
   );
