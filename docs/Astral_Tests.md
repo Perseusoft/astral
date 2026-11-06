@@ -6,8 +6,27 @@ credenciales que usa, modo de grabación, autor y fechas. Cualquier agente la
 puede repetir (`test_run`) y el dueño del ticket la puede **ver ejecutarse**:
 el agente llama a `test_open_in_astral`, Astral abre el panel de Pruebas con la
 prueba cargada y en pausa, y el usuario pulsa **▶ Play** (cámara lenta, pausa y
-paso a paso). El agente nunca inicia esa ejecución: Play es también el control
-de seguridad.
+paso a paso). Por defecto el agente no inicia esa ejecución: Play es también el
+control de seguridad.
+
+**Excepción: Play iniciado por un agente.** Para demos, grabaciones y revisiones
+en vivo, `test_open_in_astral({id, play: true, slowMoMs?})` (por defecto
+`slowMoMs` 600) abre el panel y además arranca la ejecución exactamente como si
+el usuario hubiera pulsado ▶ Play: pestaña visible, pasos en vivo, cámara lenta,
+credenciales tecleadas de forma nativa desde el llavero e informe al final. No
+amplía lo que un agente ya podía hacer —con el grupo Pruebas activo ya podía
+ejecutar cualquier prueba guardada con `test_run`— y se limita así:
+
+- exige el mismo permiso que `test_run` (Desarrollador con scripts y el grupo
+  Pruebas activos);
+- sólo para pruebas **guardadas en un proyecto conocido** (`.astral/tests/` de
+  una raíz del cliente o de una carpeta añadida por el usuario), nunca
+  temporales;
+- no si esa prueba ya se está ejecutando;
+- la ejecución pertenece a la sesión del agente: el log de auditoría registra
+  `test_play` (con `via: test_open_in_astral:<runId>`) y cada acción con el
+  nombre del cliente, el `report.json` lleva ese cliente, y el panel muestra
+  «Iniciada por <cliente>». El usuario conserva Pausa, Paso y Detener.
 
 Código: `crates/astral-mcp/src/{project,saved,savedexec,prompts}.rs` (motor) y
 `apps/desktop/src-tauri/src/devmcp/saved_tests.rs` (comandos Tauri, contrato TS).
@@ -168,7 +187,7 @@ guardada (por defecto: el primer proyecto y su `defaultEnv`).
 | `test_get({id, project?})` | Metadatos, código, pasos y últimas ejecuciones |
 | `test_run({id, env?, record?, tabId?, slowMoMs?, timeoutMs?, project?})` | La ejecuta (abre pestaña en `baseUrl` si no se da `tabId`) y devuelve el resumen |
 | `test_delete({id, confirm?, project?})` | Temporales directamente; de proyecto con `confirm: true` |
-| `test_open_in_astral({id, env?, project?})` | Evento `tests:open`: la UI muestra la prueba en pausa; no la ejecuta |
+| `test_open_in_astral({id, env?, project?, play?, slowMoMs?})` | Evento `tests:open`: la UI muestra la prueba en pausa; no la ejecuta. Con `play: true` (prueba de proyecto, grupo Pruebas) la arranca como ▶ Play y devuelve `playing: {runId, tabId, slowMoMs}` |
 | `astral_project_info({project?})` | Raíz, entornos, nombres de credenciales y si sus secretos están configurados |
 
 Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). Ayuda:
@@ -187,8 +206,10 @@ Contrato TypeScript completo en `apps/desktop/src-tauri/src/devmcp/saved_tests.r
   `astral.step` y se detiene antes del siguiente), `tests_resume` (sale del modo
   paso a paso), `tests_stop` (termina; el informe queda marcado como detenido).
 - `tests_open_report({runId, reveal?, video?})`.
-- Eventos: `tests:progress`, `tests:finished`, `tests:open` (también para las
-  ejecuciones que lanza un agente con `test_run`).
+- Eventos: `tests:progress`, `tests:finished` (también para las ejecuciones
+  que lanza un agente con `test_run`) y `tests:open`; con
+  `play: {runId, tabId, slowMoMs, startedBy}` la ejecución ya está en marcha
+  (la arrancó Rust para el agente) y el panel la sigue como una de ▶ Play.
 - Proyectos y credenciales: `astral_projects_list/add/remove`,
   `astral_config_get(projectRoot)` (nombres y si cada secreto está puesto,
   nunca valores), `astral_secret_set({projectRoot, credential, field, value})`
@@ -281,6 +302,21 @@ añade la tabla «Performance per navigation» (`n/a`: WebKit no la mide).
   `timing.restricted` (fases retenidas por el navegador).
 
 Tipos completos en el contrato TS de `devmcp/mod.rs`.
+
+### Herramienta MCP `devtools_show` (grupo `read`)
+
+Para demos, grabaciones y revisiones en vivo dirigidas por un agente:
+`devtools_show({tabId, view: 'issues'|'network'|'console'|'performance',
+requestId?, close?})` abre el cajón de DevTools de esa pestaña en la ventana
+de Astral (trae el panel al frente) y muestra la vista pedida; `close: true`
+lo cierra. Con `requestId` (el `id` de la petición o su `seq`, como los da
+`network_requests`) selecciona esa petición en Red y abre su pestaña Tiempos.
+Sigue la regla de pestañas alcanzables (compartida con IA o dentro del
+ámbito), sólo pestañas de navegador. No lee nada nuevo: devuelve lo que se
+muestra (`{tabId, drawer, view, request?}`; método, URL y estado de la
+petición sólo si el grupo `network` está activo). Rust emite
+`devmcp:devtools-show` a la ventana principal y
+`store/devtools-activity.ts` (`applyDevtoolsShow`) lo aplica.
 
 ### Pestaña Rendimiento del cajón
 
