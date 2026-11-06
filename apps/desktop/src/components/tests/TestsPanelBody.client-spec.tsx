@@ -13,7 +13,9 @@ const { render } = await import('solid-js/web');
  * and show the right buttons (Pause holds at the next action, as Rust does);
  * a finished run offers its report, folder and video by its run folder id;
  * a run refused because Developer mode is off offers Settings › Developer;
- * `tests:open` loads a test **without** running it.
+ * `tests:open` loads a test **without** running it — unless an agent's
+ * `play: true` already started it, which the panel then follows like a ▶ run
+ * and labels with the client that started it.
  *
  * Runs only under `apps/desktop/vitest.solid.config.ts`.
  */
@@ -312,5 +314,49 @@ describe('tests:open', () => {
     await settle();
     expect(dataStore.panels.filter((p) => p.kind === 'tests')).toHaveLength(1);
     expect(q('[data-tests-name]')?.textContent).toBe('Login with the demo account');
+  });
+
+  it("with an agent's play, follows the run it started as after ▶ and says who started it", async () => {
+    const runId = backend.playTest('t-login', 'claude-code', 0);
+    await settle();
+    expect(dataStore.panels.find((p) => p.kind === 'tests')).toBeTruthy();
+    expect(store.savedTests.selectedId()).toBe('t-login');
+    // Rust started it: the panel never calls tests_run itself.
+    expect(calls('tests_run')).toHaveLength(0);
+    const run = store.savedTests.run(runId)!;
+    expect(run.startedBy).toBe('claude-code');
+    expect(run.tabId).toBe(`browser-test-${runId}`);
+    expect(q(`[data-tests-run="${runId}"]`)).not.toBeNull();
+    expect(q('[data-tests-started-by]')?.textContent).toBe('Started by claude-code');
+    expect(stepStatuses().every((st) => st === 'pending')).toBe(true);
+    expect(q<HTMLButtonElement>('[data-tests-play]')?.disabled).toBe(true);
+
+    // Live progress ticks the steps; the user's controls drive the agent's run.
+    backend.advance();
+    await settle();
+    expect(currentStep()).toBe(0);
+    expect(q(`[data-tests-run="${runId}"]`)?.dataset.phase).toBe('running');
+    await click('[data-tests-pause]');
+    expect(calls('tests_pause')).toEqual([{ runId }]);
+    backend.advance();
+    await settle();
+    expect(q(`[data-tests-run="${runId}"]`)?.dataset.phase).toBe('paused');
+    await click('[data-tests-resume]');
+    for (let i = 0; i < 6; i++) backend.advance();
+    await settle();
+    expect(q(`[data-tests-run="${runId}"]`)?.dataset.phase).toBe('passed');
+    expect(stepStatuses().every((st) => st === 'passed')).toBe(true);
+    expect(q('[data-tests-started-by]')?.textContent).toBe('Started by claude-code');
+  });
+
+  it('progress that beats tests:open is kept', async () => {
+    await openTest('t-login');
+    const runId = backend.playTest('t-login', 'cursor', 0);
+    backend.advance();
+    await settle();
+    const run = store.savedTests.run(runId)!;
+    expect(run.startedBy).toBe('cursor');
+    expect(run.steps.length).toBeGreaterThan(0);
+    expect(run.phase).toBe('running');
   });
 });

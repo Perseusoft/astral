@@ -8,8 +8,11 @@
  * `tests:progress` / `tests:finished` by the pure rules in `lib/saved-tests.ts`.
  *
  * `tests:open` (an agent's `test_open_in_astral`) opens the panel with the
- * test **loaded, never running**: pressing ▶ is the user's call and doubles
- * as the safety check.
+ * test **loaded, not running**: pressing ▶ is the user's call. The one
+ * exception is an agent's `play: true`, which Rust only honours with the
+ * Tests group on and for a test saved in a project, and starts itself (as
+ * `tests_run` would): the event then names the run, and the panel follows it
+ * like a ▶ run, saying which client started it.
  *
  * Plain signals with whole-value replacement, as in `store/plugins.ts`.
  */
@@ -36,6 +39,7 @@ import {
   type TestRecordMode,
   type TestsFinishedEvent,
   type TestsOpenEvent,
+  type TestsOpenPlay,
   type TestsProgressEvent,
 } from '../lib/commands';
 import { isTauri } from '../lib/platform';
@@ -331,14 +335,43 @@ export function applyTestsFinished(e: TestsFinishedEvent): void {
   if (selectedId() === e.testId) void reloadDetail();
 }
 
-/** `tests:open`: show the panel with the test loaded. Never starts a run. */
+function readPlay(p: unknown): TestsOpenPlay | null {
+  if (!p || typeof p !== 'object') return null;
+  const o = p as Partial<TestsOpenPlay>;
+  if (typeof o.runId !== 'string' || !o.runId || typeof o.tabId !== 'string') return null;
+  return {
+    runId: o.runId,
+    tabId: o.tabId,
+    slowMoMs: typeof o.slowMoMs === 'number' && Number.isFinite(o.slowMoMs) ? o.slowMoMs : DEFAULT_SLOW_MO_MS,
+    startedBy: typeof o.startedBy === 'string' && o.startedBy.trim() ? o.startedBy.trim().slice(0, 80) : t('tests.started_by_agent'),
+  };
+}
+
+/**
+ * `tests:open`: show the panel with the test loaded. Starts nothing; with
+ * `play`, follows the run Rust already started for the agent, exactly as
+ * after ▶ (steps, controls, report), marked with who started it.
+ */
 export async function applyTestsOpen(e: TestsOpenEvent): Promise<void> {
   if (!e || typeof e.testId !== 'string' || !e.testId) return;
   openTestsPanel();
   const opts: { env?: string; projectRoot?: string } = {};
   if (typeof e.env === 'string' && e.env) opts.env = e.env;
   if (typeof e.projectRoot === 'string' && e.projectRoot) opts.projectRoot = e.projectRoot;
+  const play = readPlay(e.play);
+  if (play) {
+    // Progress may already be flowing; keep it and fold the rest in.
+    const early = runs().get(play.runId) ?? blankRun(play.runId, e.testId, Date.now());
+    putRun({ ...early, tabId: play.tabId || early.tabId, startedBy: play.startedBy });
+    if (play.tabId) void focusRunTab(play.tabId);
+  }
   await Promise.all([refreshTests(), selectTest(e.testId, opts)]);
+  if (!play) return;
+  const d = detail();
+  const current = runs().get(play.runId);
+  if (!current || !d || d.test.id !== e.testId) return;
+  const fresh = startRun({ runId: play.runId, tabId: play.tabId }, { testId: e.testId, steps: d.steps, stepMode: false, record: d.test.record, now: current.startedAt });
+  putRun({ ...mergeEarly(current, fresh), startedBy: play.startedBy });
 }
 
 /** Open (or bring forward) the Tests panel; loads the list the first time. */

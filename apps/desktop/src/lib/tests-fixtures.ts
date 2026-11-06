@@ -203,6 +203,12 @@ export interface TestsFixtureBackend extends TestsBackend {
   advance(): void;
   /** Emit `tests:open` as an agent's `test_open_in_astral` would. */
   openTest(testId: string, env?: string): void;
+  /**
+   * An agent's `test_open_in_astral({play: true})`: start the run as Rust
+   * does (no `tests_run` from the UI), then emit `tests:open` naming it.
+   * Returns the run id.
+   */
+  playTest(testId: string, startedBy: string, slowMoMs?: number): string;
   /** Turn Developer mode (scripts, tests) off/on: off, `tests_run` refuses as Rust does. */
   setDeveloperMode(on: boolean): void;
   /** Every `invoke`, in order, with its arguments. */
@@ -316,6 +322,26 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
     if (r.cursor >= 1) progress(r, 'running', { action: true });
   }
 
+  /** A run as `tests_run` (or an agent's `play: true`) starts it. */
+  function startSim(s: FixtureScript, stepMode: boolean, video: boolean): { runId: string; tabId: string } {
+    const runId = `run-${++seq}`;
+    runs.set(runId, {
+      runId,
+      testId: s.test.id,
+      steps: s.steps,
+      failAt: s.failAt,
+      cursor: 0,
+      started: false,
+      paused: false,
+      pauseRequested: false,
+      heldBefore: false,
+      stepMode,
+      video,
+      done: false,
+    });
+    return { runId, tabId: `browser-test-${runId}` };
+  }
+
   const timer = opts.tickMs ? setInterval(() => runs.forEach(advanceRun), opts.tickMs) : null;
 
   const answer = <T,>(value: T): Promise<T> => Promise.resolve(structuredCloneSafe(value));
@@ -344,22 +370,7 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
         if (!developerMode) throw new Error(DEVELOPER_OFF_ERROR);
         const s = scripts.find((x) => x.test.id === args.id);
         if (!s) throw new Error(`no test ${String(args.id)}`);
-        const runId = `run-${++seq}`;
-        runs.set(runId, {
-          runId,
-          testId: s.test.id,
-          steps: s.steps,
-          failAt: s.failAt,
-          cursor: 0,
-          started: false,
-          paused: false,
-          pauseRequested: false,
-          heldBefore: false,
-          stepMode: args.stepMode === true,
-          video: args.record === 'video',
-          done: false,
-        });
-        return answer({ runId, tabId: `browser-test-${runId}` }) as Promise<T>;
+        return answer(startSim(s, args.stepMode === true, args.record === 'video')) as Promise<T>;
       }
       case 'tests_pause': {
         const r = runOf();
@@ -457,6 +468,19 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
         ...(s?.test.projectRoot ? { projectRoot: s.test.projectRoot } : {}),
         ts: now(),
       } satisfies TestsOpenEvent);
+    },
+    playTest: (testId, startedBy, slowMoMs = 600) => {
+      const s = scripts.find((x) => x.test.id === testId);
+      if (!s) throw new Error(`no test ${testId}`);
+      const started = startSim(s, false, false);
+      emit(TESTS_OPEN_EVENT, {
+        testId,
+        name: s.test.name,
+        ...(s.test.projectRoot ? { projectRoot: s.test.projectRoot } : {}),
+        play: { ...started, slowMoMs, startedBy },
+        ts: now(),
+      } satisfies TestsOpenEvent);
+      return started.runId;
     },
     setDeveloperMode: (on) => {
       developerMode = on;

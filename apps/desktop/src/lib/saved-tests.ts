@@ -205,6 +205,8 @@ export interface RunView {
   reportId?: string;
   finished?: { reportHtml: string; summary: string; video?: string };
   startedAt: number;
+  /** An MCP client started it (`test_open_in_astral` with `play`), not ▶. */
+  startedBy?: string;
 }
 
 export function isRunActive(run: RunView | null | undefined): boolean {

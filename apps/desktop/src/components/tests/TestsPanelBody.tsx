@@ -341,6 +341,13 @@ const RunPanel: Component<{ run: RunView }> = (props) => {
         <span role="status" aria-live="polite" data-tests-phase style={{ 'font-size': 'var(--font-caption)', color: run().phase === 'failed' ? 'var(--red)' : run().phase === 'passed' ? 'var(--green)' : 'var(--text-secondary)' }}>
           {phaseText()}
         </span>
+        <Show when={run().startedBy}>
+          {(client) => (
+            <span data-tests-started-by title={t('tests.started_by_tip')} style={{ 'font-size': 'var(--font-caption)', color: 'var(--accent-text)', 'margin-left': 'auto' }}>
+              {t('tests.started_by', { client: client() })}
+            </span>
+          )}
+        </Show>
       </div>
 
       <Show when={active()}>

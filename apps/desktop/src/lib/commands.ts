@@ -1494,13 +1494,28 @@ export interface TestsFinishedEvent {
   ts?: number;
 }
 
-/** `tests:open` (an agent's `test_open_in_astral`): show the test loaded. Never runs it. */
+/**
+ * `tests:open` (an agent's `test_open_in_astral`): show the test loaded.
+ * Without `play` it never runs it. With `play` (the agent's `play: true`,
+ * allowed by the Tests group for a test saved in a project) Rust has already
+ * started the run exactly as `tests_run` does: follow `runId` like a ▶ run.
+ */
 export interface TestsOpenEvent {
   testId: string;
   name?: string;
   env?: string;
   projectRoot?: string;
+  play?: TestsOpenPlay;
   ts?: number;
+}
+
+/** The run an agent started from `test_open_in_astral({play: true})`. */
+export interface TestsOpenPlay {
+  runId: string;
+  tabId: string;
+  slowMoMs: number;
+  /** The MCP client's name, for "Started by …". */
+  startedBy: string;
 }
 
 export const TESTS_PROGRESS_EVENT = 'tests:progress';
