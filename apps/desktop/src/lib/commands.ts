@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { language } from '../store/language';
 
 /**
@@ -1739,3 +1739,197 @@ export const agentBrowserStop = (chatId: string): Promise<boolean> => invoke<boo
 
 /** Forget a chat's browser history, tab and sites. Rejects with `busy` while a turn runs. */
 export const agentBrowserReset = (chatId: string): Promise<void> => invoke('agent_browser_reset', { chatId });
+
+// ── Bookmarks (#35, `src-tauri/src/bookmarks/mod.rs`) ─────────────────────────
+//
+// Local-first: one SQLite file on the device, no network, no account. Main
+// window only. Arguments are camelCase, times epoch ms. A rejected invoke
+// carries a JSON string `{"error": BookmarkErrorCode, "message": string}` —
+// `parseBookmarkError` (lib/bookmarks.ts) turns any rejection into that shape.
+
+export type BookmarkKind = 'bookmark' | 'folder';
+export type BookmarkSource = 'chrome' | 'edge' | 'brave' | 'arc' | 'firefox' | 'safari' | 'html' | 'astral';
+
+export interface Bookmark {
+  /** UUID, stable forever. */
+  id: string;
+  /** `null` only for the two roots. */
+  parentId: string | null;
+  kind: BookmarkKind;
+  title: string;
+  /** `null` for folders. */
+  url: string | null;
+  /** Sort key among siblings (fractional): compare, never display. */
+  position: number;
+  createdAt: number;
+  updatedAt: number;
+  /** Tombstone; only non-null in `bookmarks_list({ sinceUpdatedAt })`. */
+  deletedAt: number | null;
+  source: BookmarkSource;
+  faviconUrl: string | null;
+}
+
+export interface BookmarkNode extends Bookmark {
+  children: BookmarkNode[];
+}
+
+/** Root "Bookmarks bar". */
+export const BOOKMARKS_BAR_ID = '00000000-0000-4000-8000-000000000001';
+/** Root "Other bookmarks" (the default parent, and where imports land). */
+export const OTHER_BOOKMARKS_ID = '00000000-0000-4000-8000-000000000002';
+
+export interface NewBookmark {
+  kind?: BookmarkKind;
+  title: string;
+  url?: string;
+  /** Default: Other bookmarks. */
+  parentId?: string;
+  /** Default: append. */
+  index?: number;
+  faviconUrl?: string;
+}
+
+/** `faviconUrl: ''` clears it. */
+export interface BookmarkPatch {
+  title?: string;
+  url?: string;
+  faviconUrl?: string;
+  parentId?: string;
+  index?: number;
+}
+
+export type ImportUnavailableReason = 'needs_full_disk_access' | 'unreadable' | 'empty';
+
+export interface ImportSource {
+  /** Opaque (`chrome:Default`; `edge:*` = a folder the OS refused). Pass back as-is. */
+  id: string;
+  browser: Exclude<BookmarkSource, 'html' | 'astral'>;
+  profile: string | null;
+  /** `Brave (Personal)`; never a path. */
+  label: string;
+  /** Bookmarks (not folders) found; `null` when it could not be read. */
+  countEstimate: number | null;
+  available: boolean;
+  reason?: ImportUnavailableReason;
+}
+
+export interface ImportReport {
+  added: number;
+  skippedDuplicates: number;
+  skippedUnsupported: number;
+  folders: number;
+  /** The new "Imported from …" folder; `null` when nothing was added. */
+  folderId: string | null;
+}
+
+export type BookmarksChangedReason = 'add' | 'update' | 'move' | 'delete' | 'import';
+
+export interface BookmarksChangedEvent {
+  reason: BookmarksChangedReason;
+  /** Rows touched (import: the new folder's id). */
+  ids: string[];
+}
+
+export const BOOKMARKS_CHANGED_EVENT = 'bookmarks:changed';
+
+export type BookmarkErrorCode =
+  | 'forbidden'
+  | 'not_found'
+  | 'invalid_input'
+  | 'root_immutable'
+  | 'not_a_folder'
+  | 'invalid_move'
+  | 'unknown_source'
+  | 'needs_full_disk_access'
+  | 'source_unreadable'
+  | 'parse_error'
+  | 'io'
+  | 'storage';
+
+/** `[live roots]`: Bookmarks bar, then Other bookmarks. */
+export const bookmarksTree = (): Promise<BookmarkNode[]> => invoke<BookmarkNode[]>('bookmarks_tree');
+
+/** Flat. With `sinceUpdatedAt` (exclusive): the changed rows, tombstones included. */
+export const bookmarksList = (sinceUpdatedAt?: number): Promise<Bookmark[]> =>
+  invoke<Bookmark[]>('bookmarks_list', sinceUpdatedAt === undefined ? {} : { sinceUpdatedAt });
+
+/** Title/URL; every word must match, case- and accent-insensitive. Default limit 50. */
+export const bookmarksSearch = (query: string, limit?: number): Promise<Bookmark[]> =>
+  invoke<Bookmark[]>('bookmarks_search', limit === undefined ? { query } : { query, limit });
+
+/** By normalized URL (Rust normalizes; pass the URL as shown). */
+export const bookmarksIsBookmarked = (url: string): Promise<boolean> => invoke<boolean>('bookmarks_is_bookmarked', { url });
+
+/** Every live bookmark with that normalized URL. */
+export const bookmarksByUrl = (url: string): Promise<Bookmark[]> => invoke<Bookmark[]>('bookmarks_by_url', { url });
+
+export const bookmarksAdd = (input: NewBookmark): Promise<Bookmark> => invoke<Bookmark>('bookmarks_add', { input });
+
+export const bookmarksUpdate = (id: string, patch: BookmarkPatch): Promise<Bookmark> =>
+  invoke<Bookmark>('bookmarks_update', { id, patch });
+
+/** `index` among the new parent's live children; default: append. */
+export const bookmarksMove = (id: string, parentId: string, index?: number): Promise<Bookmark> =>
+  invoke<Bookmark>('bookmarks_move', index === undefined ? { id, parentId } : { id, parentId, index });
+
+/** Tombstones it (a folder: with everything inside). Returns the ids. */
+export const bookmarksDelete = (id: string): Promise<string[]> => invoke<string[]>('bookmarks_delete', { id });
+
+export const bookmarksImportSources = (): Promise<ImportSource[]> => invoke<ImportSource[]>('bookmarks_import_sources');
+
+/** Import a detected browser profile (an `ImportSource.id`). */
+export const bookmarksImportSource = (source: string): Promise<ImportReport> =>
+  invoke<ImportReport>('bookmarks_import', { source });
+
+/** Import a Netscape HTML file chosen in the open dialog (.html/.htm). */
+export const bookmarksImportHtml = (htmlPath: string): Promise<ImportReport> =>
+  invoke<ImportReport>('bookmarks_import', { htmlPath });
+
+/** Write every live bookmark as Netscape HTML. Returns how many were written. */
+export const bookmarksExportHtml = (path: string): Promise<number> => invoke<number>('bookmarks_export_html', { path });
+
+/**
+ * The native file pickers for bookmark import/export (`dialog:allow-open`,
+ * `dialog:allow-save`). Resolve the chosen path, or `null` on cancel. Rust
+ * re-checks the path (absolute, .html/.htm). Swappable for tests.
+ */
+export interface BookmarkFilePickers {
+  openHtml(title: string): Promise<string | null>;
+  saveHtml(title: string, defaultName: string): Promise<string | null>;
+}
+
+const HTML_FILTERS = [{ name: 'HTML', extensions: ['html', 'htm'] }];
+
+const dialogBookmarkPickers: BookmarkFilePickers = {
+  async openHtml(title) {
+    const picked = await openDialog({ multiple: false, directory: false, title, filters: HTML_FILTERS });
+    return typeof picked === 'string' ? picked : null;
+  },
+  async saveHtml(title, defaultName) {
+    const picked = await saveDialog({ title, defaultPath: defaultName, filters: HTML_FILTERS });
+    return typeof picked === 'string' ? picked : null;
+  },
+};
+
+let bookmarkPickers: BookmarkFilePickers = dialogBookmarkPickers;
+
+/** Swap the bookmark file pickers (tests). `null` restores the OS dialogs. */
+export function setBookmarkFilePickers(next: BookmarkFilePickers | null): void {
+  bookmarkPickers = next ?? dialogBookmarkPickers;
+}
+
+export const pickBookmarksHtmlToImport = (title: string): Promise<string | null> => bookmarkPickers.openHtml(title);
+export const pickBookmarksHtmlToExport = (title: string, defaultName: string): Promise<string | null> =>
+  bookmarkPickers.saveHtml(title, defaultName);
+
+/**
+ * macOS System Settings → Privacy & Security → Full Disk Access, through the
+ * opener plugin (the capability allows exactly the `x-apple.systempreferences:`
+ * scheme besides the defaults). Rejects off macOS or when the OS refuses.
+ */
+export const FULL_DISK_ACCESS_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles';
+
+export async function openFullDiskAccessSettings(): Promise<void> {
+  const { openUrl } = await import('@tauri-apps/plugin-opener');
+  await openUrl(FULL_DISK_ACCESS_SETTINGS_URL);
+}
