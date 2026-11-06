@@ -585,6 +585,27 @@ export const DEVMCP_TAB_SHARED_EVENT = 'devmcp:tab-shared';
 export const DEVMCP_STATUS_EVENT = 'devmcp:status';
 export const DEVMCP_OPEN_TAB_REQUEST_EVENT = 'devmcp:open-tab-request';
 
+/** A DevTools drawer view, as `devtools_show` names it. */
+export type DevtoolsShowView = 'issues' | 'network' | 'console' | 'performance';
+
+/**
+ * `devmcp:devtools-show`: an agent's `devtools_show`. Open (or switch, or
+ * with `close` close) the tab's DevTools drawer; with `requestId` select that
+ * request in Network and open its `detailTab`. Rust already checked the tab
+ * is one the agent may reach.
+ */
+export interface DevMcpDevtoolsShowEvent {
+  tabId: string;
+  close: boolean;
+  view?: DevtoolsShowView;
+  /** The drawer's request id (`NetRequest.id`). */
+  requestId?: string;
+  detailTab?: 'timing';
+  ts?: number;
+}
+
+export const DEVMCP_DEVTOOLS_SHOW_EVENT = 'devmcp:devtools-show';
+
 export const devmcpGetSettings = (): Promise<DevMcpSettings> => invoke<DevMcpSettings>('devmcp_get_settings');
 
 /** Save and apply live (starts/stops the socket). Resolves with the new status. */

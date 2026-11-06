@@ -776,3 +776,59 @@ describe('performance tab (#33)', () => {
     expect(activity.activityOf(TAB).requests.length).toBeGreaterThan(0);
   });
 });
+
+describe('agent-driven (devmcp:devtools-show)', () => {
+  const show = (payload: unknown) => handlers.get('devmcp:devtools-show')!({ payload });
+  const selectedTab = () => qa(`[data-devtools-drawer="${TAB}"] [role="tablist"]`)[0]?.querySelector('[aria-selected="true"]')?.getAttribute('data-devtools-tab');
+
+  it('opens the drawer at the requested view, switches it and closes it', async () => {
+    stopBridge = activity.installDevtoolsActivityBridge();
+    mount();
+    await settle();
+    expect(q('[data-devtools-drawer]')).toBeNull();
+    show({ tabId: TAB, close: false, view: 'console' });
+    await settle();
+    expect(q(`[data-devtools-drawer="${TAB}"]`)).not.toBeNull();
+    expect(activity.isDrawerOpen(TAB)).toBe(true);
+    expect(selectedTab()).toBe('console');
+    expect(calls('devtools_watch')[0]).toEqual(['devtools_watch', { tabId: TAB, on: true }]);
+
+    show({ tabId: TAB, close: false, view: 'performance' });
+    await settle();
+    expect(selectedTab()).toBe('perf');
+    expect(activity.drawerFocus(TAB)).toBeNull();
+
+    show({ tabId: TAB, close: true });
+    await settle();
+    expect(q('[data-devtools-drawer]')).toBeNull();
+    // Reopened by hand later, the drawer does not replay the agent's ask.
+    await openDrawer();
+    expect(selectedTab()).toBe('issues');
+  });
+
+  it("selects a request and opens its Timing details, and the user's pick then holds", async () => {
+    stopBridge = activity.installDevtoolsActivityBridge();
+    mount();
+    await settle();
+    show({ tabId: TAB, close: false, view: 'network', requestId: 'r-pay-1', detailTab: 'timing' });
+    await settle();
+    expect(selectedTab()).toBe('network');
+    expect(q('[data-devtools-detail="r-pay-1"]')).not.toBeNull();
+    expect(q('[data-devtools-req="r-pay-1"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(q('[data-devtools-detail] [aria-selected="true"]')?.getAttribute('data-devtools-tab')).toBe('timing');
+    expect(q('[data-devtools-phases]')).not.toBeNull();
+
+    // Live activity does not drag the detail back to Timing.
+    q<HTMLButtonElement>('[data-devtools-detail] [data-devtools-tab="headers"]')!.click();
+    emit({ tabId: TAB, entries: [] });
+    await settle();
+    expect(q('[data-devtools-detail] [aria-selected="true"]')?.getAttribute('data-devtools-tab')).toBe('headers');
+  });
+
+  it('ignores malformed asks', () => {
+    expect(activity.applyDevtoolsShow({ tabId: TAB, close: false, view: 'elements' as never })).toBe(false);
+    expect(activity.applyDevtoolsShow({ tabId: '', close: false, view: 'network' })).toBe(false);
+    expect(activity.applyDevtoolsShow(null)).toBe(false);
+    expect(activity.isDrawerOpen(TAB)).toBe(false);
+  });
+});

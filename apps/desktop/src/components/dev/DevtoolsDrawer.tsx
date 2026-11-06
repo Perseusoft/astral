@@ -42,7 +42,7 @@
  * event as the Error Inbox.
  */
 
-import { type Component, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { type Component, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 
 import { t } from '../../i18n';
 import type { ConsoleEntry, ErrorGroup, NavMark, NetRequest, PerfRecord, PerfSample } from '../../lib/commands';
@@ -73,6 +73,8 @@ import {
   agentCanReach,
   clearActivity,
   closeDrawer,
+  consumeDrawerFocus,
+  drawerFocus,
   drawerHeight,
   isDrawerOpen,
   perfHistoryOf,
@@ -81,6 +83,7 @@ import {
   setPreserveLog,
   toggleDrawer,
   watchError,
+  type DrawerView,
 } from '../../store/devtools-activity';
 import { clearErrors, errorList, errorsActive, errorsLoading, loadErrors, openErrorInbox } from '../../store/devtools-errors';
 import { nativeOcclusion } from '../../store/native-occlusion';
@@ -96,7 +99,7 @@ import { askAstral } from './ErrorInbox';
 /** Room always left for the page above the drawer. */
 const MIN_PAGE_HEIGHT = 120;
 
-type DrawerTab = 'issues' | 'network' | 'console' | 'perf';
+type DrawerTab = DrawerView;
 
 /** `⌥⌘I` on a Mac, `Ctrl+Alt+I` elsewhere. */
 export const devtoolsShortcutLabel = (): string => (isMac() ? '⌥⌘I' : 'Ctrl+Alt+I');
@@ -206,6 +209,31 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
     else if (state().loaded && !(errorsActive() && errorsLoading(props.tabId))) setChosen('network');
   });
   const setTab = (next: DrawerTab) => setChosen(next);
+
+  /* An agent's devtools_show: its view (and request, with Timing), once. */
+  const [detailFocus, setDetailFocus] = createSignal<{ id: string; tab: 'timing'; seq: number } | null>(null);
+  createEffect(
+    on(
+      () => drawerFocus(props.tabId),
+      (f) => {
+        if (!f) return;
+        setChosen(f.view);
+        if (f.view === 'network' && f.requestId) {
+          setNetFilter({ ...DEFAULT_NET_FILTER });
+          setSelectedId(f.requestId);
+          setDetailFocus(f.detailTab ? { id: f.requestId, tab: f.detailTab, seq: f.seq } : null);
+        }
+        consumeDrawerFocus(props.tabId, f.seq);
+      },
+    ),
+  );
+  // Picking another request drops the agent's detail tab.
+  createEffect(
+    on(selectedId, (id) => {
+      const f = detailFocus();
+      if (f && f.id !== id) setDetailFocus(null);
+    }, { defer: true }),
+  );
 
   // Looking at Problems marks the inbox seen, like opening the header popover.
   createEffect(() => {
@@ -495,6 +523,7 @@ export const DevtoolsDrawer: Component<{ tabId: string }> = (props) => {
               setPreserve={setPreserveLog}
               selectedId={selectedId}
               setSelectedId={setSelectedId}
+              detailFocus={detailFocus}
               onClear={() => {
                 setSelectedId(null);
                 void clearActivity(props.tabId, 'network');

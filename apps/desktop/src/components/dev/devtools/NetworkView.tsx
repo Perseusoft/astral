@@ -81,6 +81,8 @@ export const NetworkView: Component<{
   setPreserve: (v: boolean) => void;
   selectedId: Accessor<string | null>;
   setSelectedId: (id: string | null) => void;
+  /** A detail tab an agent asked for (`devtools_show`), for that request. */
+  detailFocus?: Accessor<{ id: string; tab: 'timing'; seq: number } | null>;
   onClear: () => void;
   onCopyCurl: (r: NetRequest) => void;
   onAsk: (r: NetRequest, nav: NavMark | null) => void;
@@ -436,6 +438,7 @@ export const NetworkView: Component<{
               request={row().req}
               nav={row().nav}
               navStart={row().start}
+              focusTab={props.detailFocus?.()?.id === row().req.id ? props.detailFocus?.() ?? null : null}
               onClose={() => {
                 props.setSelectedId(null);
                 scroller?.focus();

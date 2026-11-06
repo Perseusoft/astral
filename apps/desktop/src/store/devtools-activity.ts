@@ -25,6 +25,12 @@
  *    only shows the latest navigation; nothing is thrown away, so turning it
  *    back on brings the history back.
  *
+ *  • **Agent-driven (`devmcp:devtools-show`).** An agent's `devtools_show`
+ *    opens (or closes) a tab's drawer and asks for a view and, in Network, a
+ *    request with its Timing details: a one-shot `DrawerFocus` the drawer
+ *    takes on mount or when it changes, then consumes. The panel is brought
+ *    forward so the user (or a recording) sees it.
+ *
  * The drawer is the browser panel's `<>` button and works whether or not
  * Developer mode is on: with it off, a watched tab runs a local-only capture
  * (no agent can read it), so recording starts when the drawer opens. Outside
@@ -36,6 +42,7 @@
 import { createEffect, createRoot, createSignal, on } from 'solid-js';
 
 import {
+  DEVMCP_DEVTOOLS_SHOW_EVENT,
   DEVTOOLS_ACTIVITY_EVENT,
   devtoolsActivityClear,
   devtoolsConsoleList,
@@ -44,6 +51,7 @@ import {
   devtoolsPerfHistory,
   devtoolsPerfList,
   devtoolsWatch,
+  type DevMcpDevtoolsShowEvent,
   type DevtoolsActivityEvent,
   type DevtoolsClearWhat,
   type PerfPage,
@@ -52,6 +60,7 @@ import {
 import { EMPTY_ACTIVITY, applyActivity, type ActivityState } from '../lib/devtools';
 import { pageKey } from '../lib/devtools-perf';
 import { isTauri } from '../lib/platform';
+import { dataStore } from './data';
 import { devmcpEnabled, isTabReachable } from './devmcp';
 
 /** How many items the first list asks for, per kind. */
@@ -70,6 +79,9 @@ const [unavailable, setUnavailable] = createSignal(false);
 const [watchErrors, setWatchErrors] = createSignal<ReadonlyMap<string, string>>(new Map());
 const [preserve, setPreserve] = createSignal(readBool(PRESERVE_KEY, true));
 const [height, setHeight] = createSignal(readNumber(HEIGHT_KEY, DRAWER_DEFAULT_HEIGHT));
+/** One-shot view requests from `devmcp:devtools-show`, per tab. */
+const [focuses, setFocuses] = createSignal<ReadonlyMap<string, DrawerFocus>>(new Map());
+let focusSeq = 0;
 /** Recent loads per page (`pageKey`), newest first. */
 const [histories, setHistories] = createSignal<ReadonlyMap<string, readonly PerfSample[]>>(new Map());
 
@@ -369,10 +381,70 @@ export function forgetTab(tabId: string): void {
   setTabs(map);
 }
 
+/* ── Agent-driven views (`devmcp:devtools-show`) ──────────────────────────── */
+
+/** The drawer's own tab keys. */
+export type DrawerView = 'issues' | 'network' | 'console' | 'perf';
+
+/** What an agent asked the drawer to show. `seq` tells two equal asks apart. */
+export interface DrawerFocus {
+  view: DrawerView;
+  requestId?: string;
+  detailTab?: 'timing';
+  seq: number;
+}
+
+const VIEW_OF: Record<string, DrawerView> = { issues: 'issues', network: 'network', console: 'console', performance: 'perf' };
+
+/** The pending ask for this tab's drawer, if any. Reactive. */
+export function drawerFocus(tabId: string | null | undefined): DrawerFocus | null {
+  return (tabId && focuses().get(tabId)) || null;
+}
+
+/** The drawer took the ask: a later remount must not replay it. */
+export function consumeDrawerFocus(tabId: string, seq: number): void {
+  if (focuses().get(tabId)?.seq !== seq) return;
+  const next = new Map(focuses());
+  next.delete(tabId);
+  setFocuses(next);
+}
+
+/**
+ * An agent's `devtools_show`: bring the tab's panel forward and open its
+ * drawer at the asked view (or close it). Rust already checked the agent may
+ * reach the tab. Returns whether anything was done.
+ */
+export function applyDevtoolsShow(e: DevMcpDevtoolsShowEvent | null | undefined): boolean {
+  if (!e || typeof e.tabId !== 'string' || !e.tabId) return false;
+  if (e.close === true) {
+    consumeDrawerFocus(e.tabId, focuses().get(e.tabId)?.seq ?? -1);
+    closeDrawer(e.tabId);
+    return true;
+  }
+  const view = typeof e.view === 'string' ? VIEW_OF[e.view] : undefined;
+  if (!view) return false;
+  const panel = dataStore.panels.find((p) => p.id === e.tabId);
+  if (panel) {
+    if (panel.hidden) dataStore.showPanel(panel.id);
+    if (panel.minimized) dataStore.toggleMinimize(panel.id);
+    dataStore.bringToFront(panel.id);
+  }
+  const focus: DrawerFocus = { view, seq: ++focusSeq };
+  if (view === 'network' && typeof e.requestId === 'string' && e.requestId) {
+    focus.requestId = e.requestId;
+    if (e.detailTab === 'timing') focus.detailTab = 'timing';
+  }
+  const next = new Map(focuses());
+  next.set(e.tabId, focus);
+  setFocuses(next);
+  openDrawer(e.tabId);
+  return true;
+}
+
 /* ── Wiring ───────────────────────────────────────────────────────────────── */
 
 /**
- * Listen to `devtools:activity`, and re-watch open drawers when Developer
+ * Listen to `devtools:activity` and `devmcp:devtools-show`, and re-watch open drawers when Developer
  * mode turns on (Rust may only capture while it is on). Call once from the
  * app shell; returns the cleanup. The listener is a no-op outside Tauri.
  */
@@ -398,7 +470,11 @@ export function installDevtoolsActivityBridge(): () => void {
     void (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const unlisten = await listen<DevtoolsActivityEvent>(DEVTOOLS_ACTIVITY_EVENT, (e) => applyActivityEvent(e.payload));
+        const stops = await Promise.all([
+          listen<DevtoolsActivityEvent>(DEVTOOLS_ACTIVITY_EVENT, (e) => applyActivityEvent(e.payload)),
+          listen<DevMcpDevtoolsShowEvent>(DEVMCP_DEVTOOLS_SHOW_EVENT, (e) => void applyDevtoolsShow(e.payload)),
+        ]);
+        const unlisten = () => stops.forEach((s) => s());
         if (disposed) unlisten();
         else stop = unlisten;
       } catch (error) {
@@ -426,6 +502,7 @@ export function resetDevtoolsActivityForTests(): void {
   setLoading(new Set<string>());
   setUnavailable(false);
   setWatchErrors(new Map());
+  setFocuses(new Map());
   setPreserve(true);
   setHeight(DRAWER_DEFAULT_HEIGHT);
 }

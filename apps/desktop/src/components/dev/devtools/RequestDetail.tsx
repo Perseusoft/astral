@@ -3,7 +3,7 @@
  * Initiator, plus "Copy as cURL" and "Ask AI".
  */
 
-import { type Component, Match, Show, Switch, createMemo, createSignal } from 'solid-js';
+import { type Component, Match, Show, Switch, createEffect, createMemo, createSignal } from 'solid-js';
 
 import { t } from '../../../i18n';
 import type { NavMark, NetRequest } from '../../../lib/commands';
@@ -31,11 +31,21 @@ export const RequestDetail: Component<{
   request: NetRequest;
   nav: NavMark | null;
   navStart: number;
+  /** Switch to this tab when it changes (an agent's `devtools_show`). */
+  focusTab?: { tab: DetailTab; seq: number } | null;
   onClose: () => void;
   onCopyCurl: (r: NetRequest) => void;
   onAsk: (r: NetRequest) => void;
 }> = (props) => {
   const [tab, setTab] = createSignal<DetailTab>('headers');
+  // Once per ask: live updates re-render the row but must not undo the user's pick.
+  let appliedSeq = -1;
+  createEffect(() => {
+    const f = props.focusTab;
+    if (!f || f.seq === appliedSeq) return;
+    appliedSeq = f.seq;
+    setTab(f.tab);
+  });
   const r = () => props.request;
   const idBase = () => `devtools-${props.tabId}-detail`;
   const body = createMemo(() => (r().responseBodyPreview ? prettyBody(r().responseBodyPreview!) : null));
