@@ -188,6 +188,21 @@ fn main() {
                 "plugin_launch",
                 "plugin_audit",
                 "plugin_set_option",
+                // `commands/bookmarks.rs`: local bookmarks (issue #35). Main
+                // window only (default.json; each command also re-checks the
+                // caller's label). Paths only for user-chosen .html files.
+                "bookmarks_tree",
+                "bookmarks_list",
+                "bookmarks_search",
+                "bookmarks_is_bookmarked",
+                "bookmarks_by_url",
+                "bookmarks_add",
+                "bookmarks_update",
+                "bookmarks_move",
+                "bookmarks_delete",
+                "bookmarks_import_sources",
+                "bookmarks_import",
+                "bookmarks_export_html",
             ]),
         ),
     )

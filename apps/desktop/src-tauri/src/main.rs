@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_runtime;
+mod bookmarks;
 mod changelog;
 mod commands;
 mod devmcp;
@@ -319,6 +320,21 @@ fn main() {
             commands::plugins::plugin_launch,
             commands::plugins::plugin_audit,
             commands::plugins::plugin_set_option,
+            // Local bookmarks (`commands/bookmarks.rs`, issue #35). Main window
+            // only; each command re-checks the caller's label. Browser import
+            // sources are named by opaque id, never by path.
+            commands::bookmarks::bookmarks_tree,
+            commands::bookmarks::bookmarks_list,
+            commands::bookmarks::bookmarks_search,
+            commands::bookmarks::bookmarks_is_bookmarked,
+            commands::bookmarks::bookmarks_by_url,
+            commands::bookmarks::bookmarks_add,
+            commands::bookmarks::bookmarks_update,
+            commands::bookmarks::bookmarks_move,
+            commands::bookmarks::bookmarks_delete,
+            commands::bookmarks::bookmarks_import_sources,
+            commands::bookmarks::bookmarks_import,
+            commands::bookmarks::bookmarks_export_html,
         ])
         .build(tauri::generate_context!())
         .expect("error building tauri")

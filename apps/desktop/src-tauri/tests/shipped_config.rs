@@ -1160,3 +1160,37 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
     assert_eq!(code.matches("SecretStore::get").count(), 1, "one keychain read: keychain_get");
     assert!(!code.contains("-> Result<String, String>"), "no saved-test command returns a bare string (a secret could hide there)");
 }
+
+/// Bookmarks (#35): main window only, every command re-checks the caller's
+/// label, `dialog:allow-save` is granted for the HTML export, and the only
+/// path-taking commands go through the `.html`/`.htm` check.
+#[test]
+fn the_bookmark_commands_are_main_window_only() {
+    let default = granted_by("capabilities/default.json");
+    let commands = [
+        "bookmarks-tree",
+        "bookmarks-list",
+        "bookmarks-search",
+        "bookmarks-is-bookmarked",
+        "bookmarks-by-url",
+        "bookmarks-add",
+        "bookmarks-update",
+        "bookmarks-move",
+        "bookmarks-delete",
+        "bookmarks-import-sources",
+        "bookmarks-import",
+        "bookmarks-export-html",
+    ];
+    for cmd in commands {
+        assert!(default.contains(cmd), "default.json must grant {cmd}");
+        assert!(!granted_by("capabilities/streaming-media.json").contains(cmd), "{cmd} granted to remote pages");
+        assert!(!granted_by("capabilities/pip.json").contains(cmd), "{cmd} granted to PiP");
+    }
+    assert!(default.contains("dialog:allow-save"), "the export needs the native save dialog");
+
+    let source = std::fs::read_to_string(src_tauri().join("src/commands/bookmarks.rs")).expect("commands/bookmarks.rs");
+    let code = strip_comments(&source);
+    assert_eq!(code.matches("#[tauri::command]").count(), commands.len(), "one command per grant");
+    assert_eq!(code.matches("main_only(&webview)?;").count(), commands.len(), "every bookmark command re-checks the caller's label");
+    assert_eq!(code.matches("checked_html_path(&").count(), 2, "both path-taking commands check the path");
+}

@@ -423,6 +423,78 @@
           "markdownDescription": "Enables the astral_secret_set command without any pre-configured scope."
         },
         {
+          "description": "Enables the bookmarks_add command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-add",
+          "markdownDescription": "Enables the bookmarks_add command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_by_url command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-by-url",
+          "markdownDescription": "Enables the bookmarks_by_url command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-delete",
+          "markdownDescription": "Enables the bookmarks_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_export_html command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-export-html",
+          "markdownDescription": "Enables the bookmarks_export_html command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_import command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-import",
+          "markdownDescription": "Enables the bookmarks_import command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_import_sources command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-import-sources",
+          "markdownDescription": "Enables the bookmarks_import_sources command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_is_bookmarked command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-is-bookmarked",
+          "markdownDescription": "Enables the bookmarks_is_bookmarked command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-list",
+          "markdownDescription": "Enables the bookmarks_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_move command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-move",
+          "markdownDescription": "Enables the bookmarks_move command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-search",
+          "markdownDescription": "Enables the bookmarks_search command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_tree command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-tree",
+          "markdownDescription": "Enables the bookmarks_tree command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the bookmarks_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-bookmarks-update",
+          "markdownDescription": "Enables the bookmarks_update command without any pre-configured scope."
+        },
+        {
           "description": "Enables the browser_profile_delete command without any pre-configured scope.",
           "type": "string",
           "const": "allow-browser-profile-delete",
@@ -1063,6 +1135,78 @@
           "type": "string",
           "const": "deny-astral-secret-set",
           "markdownDescription": "Denies the astral_secret_set command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_add command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-add",
+          "markdownDescription": "Denies the bookmarks_add command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_by_url command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-by-url",
+          "markdownDescription": "Denies the bookmarks_by_url command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-delete",
+          "markdownDescription": "Denies the bookmarks_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_export_html command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-export-html",
+          "markdownDescription": "Denies the bookmarks_export_html command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_import command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-import",
+          "markdownDescription": "Denies the bookmarks_import command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_import_sources command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-import-sources",
+          "markdownDescription": "Denies the bookmarks_import_sources command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_is_bookmarked command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-is-bookmarked",
+          "markdownDescription": "Denies the bookmarks_is_bookmarked command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-list",
+          "markdownDescription": "Denies the bookmarks_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_move command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-move",
+          "markdownDescription": "Denies the bookmarks_move command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_search command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-search",
+          "markdownDescription": "Denies the bookmarks_search command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_tree command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-tree",
+          "markdownDescription": "Denies the bookmarks_tree command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the bookmarks_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-bookmarks-update",
+          "markdownDescription": "Denies the bookmarks_update command without any pre-configured scope."
         },
         {
           "description": "Denies the browser_profile_delete command without any pre-configured scope.",
