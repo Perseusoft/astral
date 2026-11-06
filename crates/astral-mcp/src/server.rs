@@ -513,11 +513,6 @@ impl<H: Host> Shared<H> {
         let map = self.sessions.lock();
         ids.iter().filter_map(|id| map.get(id)).filter_map(|s| s.roots.clone()).flatten().collect()
     }
-    /// A replay of this saved test is running now.
-    pub(crate) fn test_running(&self, test_id: &str) -> bool {
-        self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|c| c.test_id == test_id)
-    }
-
     /// A session's qualifying roots, asking the client (`roots/list`) the
     /// first time if it said it can answer.
     pub(crate) async fn session_roots(&self, session: u64) -> Vec<std::path::PathBuf> {
