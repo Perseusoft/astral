@@ -12,6 +12,7 @@ import { profileOf, statusLabelKey } from '../../lib/plugin-types';
 import { devmcpEnabled } from '../../store/devmcp';
 import { openTestsPanel, savedTests } from '../../store/saved-tests';
 import { lastRunGlyph } from '../../lib/saved-tests';
+import { BookmarksSection } from '../bookmarks/BookmarksSection';
 
 interface Props {
   open: boolean;
@@ -597,11 +598,12 @@ const WorkspaceSidebar: Component<Props> = (props) => {
           />
           <TestsSection />
 
-          {/* Notes / Todos / Clipboard — real data from notesStore */}
+          {/* Bookmarks (#35) / Notes / Todos / Clipboard — local data */}
           <div style={{
             "margin-top": '8px', "padding-top": '8px',
             "border-top": '1px solid var(--border-subtle)',
           }}>
+            <BookmarksSection />
             <NoteSection type="note" label={t('workspace.notes')} icon="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8" color="#a78bfa" />
             <NoteSection type="todo" label={t('workspace.todos')} icon="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" color="#22c55e" />
             <NoteSection type="clipboard" label={t('workspace.clipboard')} icon="M9 2H5a2 2 0 00-2 2v16a2 2 0 002 2h14a2 2 0 002-2V8l-6-6zM9 2v4h4" color="#60a5fa" />
