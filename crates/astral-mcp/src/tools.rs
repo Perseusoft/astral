@@ -249,6 +249,7 @@ impl<H: Host> Handler<H> {
                     Ok(Out::Page(format!("the elements of tab {id} matching a locator"), v))
                 }
                 "read_page" => self.read_page(id, tab).await,
+                "devtools_show" => self.devtools_show(id, tab, settings, args).await,
                 "open_tab" => {
                     let url = agent_url(require(args, "url")?)?;
                     let new_id = host.open_tab(url).await?;

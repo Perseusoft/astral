@@ -54,6 +54,9 @@
 //!   // Rust resolves the request when that webview is created; it times out after 15 s.
 //!   // With `owner` (Astral's chat opened it, id `panel-chat-…`), the tab is NOT shared with AI:
 //!   // do not mark it shared; only that chat reaches it (`agent_runtime/browser_agent.rs`).
+//! listen<{ tabId, close: boolean, view?: 'issues'|'network'|'console'|'performance', requestId?, detailTab?: 'timing', ts }>(
+//!   'devmcp:devtools-show', …);  // an agent's devtools_show: open/switch (or close) that tab's DevTools drawer;
+//!   // with requestId select that request in Network and open its detailTab. Rust already checked the tab is reachable.
 //! // Astral's chat driving a tab shows up as a client named "Astral chat" (sessionId >= 2^40) in
 //! // devmcp:client / status.clients while its turn runs, with devmcp:activity on its tab —
 //! // also with Developer mode off. devmcp_disconnect (the banner's Stop) stops it too.
@@ -299,6 +302,8 @@ pub const EVENT_ACTIVITY: &str = "devmcp:activity";
 pub const EVENT_TAB_SHARED: &str = "devmcp:tab-shared";
 pub const EVENT_STATUS: &str = "devmcp:status";
 pub const EVENT_OPEN_TAB_REQUEST: &str = "devmcp:open-tab-request";
+/// An agent's `devtools_show`: open, switch or close a tab's DevTools drawer.
+pub const EVENT_DEVTOOLS_SHOW: &str = "devmcp:devtools-show";
 pub const EVENT_ERRORS: &str = "devtools:errors";
 pub const EVENT_DEVTOOLS_ACTIVITY: &str = "devtools:activity";
 /// `devtools:errors` is sent at most this often per tab (trailing edge kept).
@@ -975,6 +980,10 @@ impl Host for DevMcp {
 
     fn on_test_open(&self, event: astral_mcp::savedexec::TestOpen) {
         self.emit(saved_tests::EVENT_OPEN, event);
+    }
+
+    fn show_devtools(&self, event: astral_mcp::ui::DevtoolsShow) -> Result<(), String> {
+        self.app.emit_to(EventTarget::webview(MAIN_WINDOW), EVENT_DEVTOOLS_SHOW, event).map_err(|e| format!("could not reach Astral's window: {e}"))
     }
 
     async fn encode_video(&self, frames: Vec<(PathBuf, u64)>, out: PathBuf) -> Result<(), String> {

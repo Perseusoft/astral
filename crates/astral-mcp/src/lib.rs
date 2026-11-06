@@ -32,6 +32,7 @@
 //! | [`script`] | `run_script`: the bridge from the sandbox to permission-checked, audited tool calls; `astral.help` |
 //! | [`scripts`] | the isolated-world agent script and the page-world capture script |
 //! | [`untrusted`] | marking page text as untrusted for the agent |
+//! | [`ui`] | `devtools_show`: driving Astral's DevTools drawer for the user to watch |
 //! | [`urls`] | which URLs an agent may open |
 //! | [`audit`] | the append-only audit log |
 
@@ -66,5 +67,6 @@ pub mod testexec;
 pub mod testrun;
 pub mod tools;
 pub mod transport;
+pub mod ui;
 pub mod untrusted;
 pub mod urls;

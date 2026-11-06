@@ -263,6 +263,16 @@ pub trait Host: Send + Sync + 'static {
     fn on_test_open(&self, event: crate::savedexec::TestOpen) {
         let _ = event;
     }
+    /// An agent asked to show (or close) a tab's `DevTools` drawer
+    /// (`devmcp:devtools-show`). Hosts without a UI keep the default.
+    ///
+    /// # Errors
+    ///
+    /// The host has no `DevTools` drawer.
+    fn show_devtools(&self, event: crate::ui::DevtoolsShow) -> Result<(), String> {
+        let _ = event;
+        Err("the DevTools drawer is not available on this host".into())
+    }
 }
 
 #[must_use]
@@ -490,6 +500,10 @@ impl<H: Host> Shared<H> {
     }
     pub(crate) fn control_of(&self, run_id: &str) -> Option<Arc<crate::savedexec::RunControl>> {
         self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(run_id).cloned()
+    }
+    /// A replay of this saved test is running now.
+    pub(crate) fn test_running(&self, test_id: &str) -> bool {
+        self.controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|c| c.test_id == test_id)
     }
 
     /// The qualifying roots of every connected client (as last fetched).

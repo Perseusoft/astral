@@ -311,6 +311,18 @@ pub const CATALOG: &[ToolSpec] = &[
         args: &[TAB],
     },
     ToolSpec {
+        name: "devtools_show",
+        group: ToolGroup::Read,
+        needs_tab: true,
+        description: "Show the user a tab's DevTools drawer. For demos, recordings and live reviews: opens the browser tab's drawer in Astral at view issues (the Error Inbox), network, console or performance, or switches the open drawer to that view; close: true closes it. requestId (a request id or the seq that network_requests prints) selects that request in Network and opens its Timing details. It changes only what the user sees; read the data with network_requests, console_messages, errors and page_performance. Returns what is shown: {tabId, drawer, view, request?}.",
+        args: &[
+            TAB,
+            ("view", r#"{"type":"string","enum":["issues","network","console","performance"],"description":"The drawer view to show (network when requestId is given)"}"#, false),
+            ("requestId", r#"{"type":["string","integer"],"description":"Network: the request to select, by id or seq"}"#, false),
+            ("close", r#"{"type":"boolean","description":"Close the drawer instead"}"#, false),
+        ],
+    },
+    ToolSpec {
         name: "open_tab",
         group: ToolGroup::Navigate,
         needs_tab: false,

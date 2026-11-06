@@ -482,7 +482,7 @@ mod tests {
         let all = help(None, &s);
         assert!(all.contains("- click() → click:") && !all.contains("- network_requests") && all.contains("networkRequests() → network_requests"), "{all}");
         assert!(all.contains("evaluate() → evaluate") && all.contains("[off: the user turned off the evaluate group]"));
-        assert!(all.len() < 7000, "the overview stays short: {}", all.len());
+        assert!(all.len() < 7100, "the overview stays short: {}", all.len());
         assert!(all.contains("Test runs") && all.contains("fill = type"), "{all}");
         let saved = help(Some("tests"), &s);
         assert!(saved.contains("test_open_in_astral") && saved.contains("credential") && saved.contains("expect.noErrors"), "{saved}");
