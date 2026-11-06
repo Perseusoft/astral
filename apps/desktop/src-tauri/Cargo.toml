@@ -65,6 +65,13 @@ time = { version = "0.3", features = ["formatting"] }
 # "What's new" (`commands/whats_new.rs`, `changelog.rs`) compares CHANGELOG
 # versions with the running one. Already in the graph through tauri.
 semver = "1"
+# Local bookmarks (`src/bookmarks/`, issue #35): `uuid` v4 ids and `plist`
+# (Safari's Bookmarks.plist) are already in this binary through tauri;
+# `unicode-normalization` (accent-insensitive search) is already in the
+# workspace lockfile and has no dependencies of its own.
+uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1"
+plist = "1"
 
 # Raising the PiP window above another app's *fullscreen* space is a separate
 # AppKit property from always-on-top (`NSWindowCollectionBehaviorFullScreenAuxiliary`
