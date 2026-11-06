@@ -650,8 +650,14 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "test_open_in_astral",
         group: ToolGroup::Tests,
         needs_tab: false,
-        description: "Show a saved test to the user: Astral opens its Tests panel with the test loaded and paused. It does NOT run it — the user presses ▶ Play and watches it in a visible tab at human speed, with pause and step-by-step. Offer this after saving a test or when the user wants to see a ticket's flow.",
-        args: &[TEST_ID, ("env", r#"{"type":"string","description":"The env to preselect"}"#, false), PROJECT],
+        description: "Show a saved test to the user: Astral opens its Tests panel with the test loaded and paused. By default it does NOT run it — the user presses ▶ Play and watches it in a visible tab at human speed, with pause and step-by-step. Offer this after saving a test or when the user wants to see a ticket's flow. play: true (for demos, recordings and live reviews the user asked you to drive) also starts it exactly as ▶ Play would: a new visible tab at the env's base URL, steps ticking live, slow motion (slowMoMs, default 600), credentials typed from the keychain, the report at the end; the panel says it was started by your client and the user can pause, step or stop it. play only works for tests saved in a known project (not temporary ones), and not while the test is already running. Returns {opened, playing?: {runId, tabId, slowMoMs}}.",
+        args: &[
+            TEST_ID,
+            ("env", r#"{"type":"string","description":"The env to preselect (and run against, with play)"}"#, false),
+            PROJECT,
+            ("play", r#"{"type":"boolean","description":"Also start the run, as if the user pressed ▶ Play (default false)"}"#, false),
+            ("slowMoMs", r#"{"type":"integer","minimum":0,"maximum":5000,"description":"With play: delay before each action in ms (default 600)"}"#, false),
+        ],
     },
     ToolSpec {
         name: "astral_project_info",

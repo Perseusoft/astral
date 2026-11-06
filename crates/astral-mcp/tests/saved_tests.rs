@@ -408,6 +408,7 @@ async fn a_saved_test_types_its_credential_natively_and_the_secret_is_nowhere() 
         let ev = host.events.lock().unwrap();
         assert_eq!(ev.open[0].test_id, "login-demo");
         assert_eq!(ev.open[0].env.as_deref(), Some("staging"));
+        assert!(ev.open[0].play.is_none(), "without play nothing runs");
     }
     let d = c.call("test_delete", json!({"id": "login-demo-2"})).await;
     assert!(text(&d).contains("confirm: true"), "{d}");
@@ -467,6 +468,60 @@ async fn mcp_roots_are_projects_and_play_pauses_steps_and_stops() {
     host.settings.lock().unwrap().groups.tests = false;
     let e = server.play(PlayRequest { id: "two-steps".into(), ..PlayRequest::default() }).await.unwrap_err();
     assert!(e.contains("Developer"), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_can_start_a_play_of_a_project_test_and_it_is_audited() {
+    let Rig { host, server, client: mut c, dir, .. } = connect(true, false).await;
+    let script = "await astral.step('One', async () => { await astral.click({ref: 'e9'}); }); await astral.step('Two', async () => { await astral.click({ref: 'e9'}); });";
+    assert_ne!(c.call("test_save", json!({"name": "Two steps", "script": script})).await["isError"], true);
+    assert_ne!(c.call("test_save", json!({"name": "Scratch", "script": script, "temporary": true})).await["isError"], true);
+
+    // Argument and project rules.
+    let r = c.call("test_open_in_astral", json!({"id": "two-steps", "slowMoMs": 100})).await;
+    assert!(text(&r).contains("slowMoMs needs play: true"), "{r}");
+    let r = c.call("test_open_in_astral", json!({"id": "two-steps", "play": true, "slowMoMs": 99_999})).await;
+    assert!(text(&r).contains("slowMoMs must be an integer"), "{r}");
+    let r = c.call("test_open_in_astral", json!({"id": "two-steps", "play": "yes"})).await;
+    assert!(text(&r).contains("play must be a boolean"), "{r}");
+    let r = c.call("test_open_in_astral", json!({"id": "scratch", "play": true})).await;
+    assert!(r["isError"] == true && text(&r).contains("not saved in a project"), "{r}");
+    assert!(host.events.lock().unwrap().open.is_empty(), "nothing was shown for a refused call");
+
+    // play: true starts it as ▶ Play does and tells the panel who did.
+    let r = c.call("test_open_in_astral", json!({"id": "two-steps", "play": true, "slowMoMs": 0})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v: Value = serde_json::from_str(&text(&r)).unwrap();
+    let run_id = v["playing"]["runId"].as_str().unwrap().to_owned();
+    assert_eq!((v["playing"]["tabId"].as_str(), v["playing"]["slowMoMs"].as_u64()), (Some("p1"), Some(0)));
+    {
+        let ev = host.events.lock().unwrap();
+        let open = ev.open.last().unwrap();
+        let play = open.play.as_ref().expect("a play");
+        assert_eq!((play.run_id.as_str(), play.tab_id.as_str(), play.started_by.as_str()), (run_id.as_str(), "p1", "t"));
+        let wire = serde_json::to_value(open).unwrap();
+        assert_eq!(wire["play"]["startedBy"], "t");
+        assert_eq!(wire["play"]["runId"], run_id.as_str());
+    }
+    wait_until(|| host.events.lock().unwrap().finished.iter().any(|f| f.run_id == run_id)).await;
+    let f = host.events.lock().unwrap().finished.iter().find(|f| f.run_id == run_id).cloned().unwrap();
+    assert_eq!(f.status, "passed", "{f:?}");
+    let report: Value = serde_json::from_slice(&std::fs::read(Path::new(&f.report_html).with_file_name("report.json")).unwrap()).unwrap();
+    assert_eq!(report["client"], "t", "the run is the agent's, not the user's");
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.lines().any(|l| l.contains("\"tool\":\"test_play\"") && l.contains(&format!("test_open_in_astral:{run_id}")) && l.contains("\"client\":\"t\"")), "{audit}");
+
+    // Not twice at once.
+    let r = c.call("test_open_in_astral", json!({"id": "two-steps", "play": true, "slowMoMs": 5000})).await;
+    let slow: Value = serde_json::from_str(&text(&r)).unwrap();
+    let again = c.call("test_open_in_astral", json!({"id": "two-steps", "play": true})).await;
+    assert!(text(&again).contains("already running"), "{again}");
+    server.control(slow["playing"]["runId"].as_str().unwrap(), "stop").unwrap();
+
+    // The Tests group gates it like test_run.
+    host.settings.lock().unwrap().groups.tests = false;
+    let r = c.call("test_open_in_astral", json!({"id": "two-steps", "play": true})).await;
+    assert!(r["isError"] == true && text(&r).contains("turned off"), "{r}");
 }
 
 async fn wait_until(mut f: impl FnMut() -> bool) {

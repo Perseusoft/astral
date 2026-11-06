@@ -32,7 +32,10 @@
 //!          action?: { kind, label, ok }, error?, reportId?, ts }>('tests:progress', …);   // also for agents' test_run
 //! listen<{ runId, testId, status: 'passed'|'failed'|'stopped', reportHtml /* '' if no report */, summary /* markdown */,
 //!          video?: string /* mp4 (or animated PNG) path */, error?, reportId?, ts }>('tests:finished', …);
-//! listen<{ testId, name, env?, projectRoot?, ts }>('tests:open', …);   // an agent's test_open_in_astral: show it, never run it
+//! listen<{ testId, name, env?, projectRoot?, play?: { runId, tabId, slowMoMs, startedBy }, ts }>('tests:open', …);
+//!   // an agent's test_open_in_astral: show it. Without play it never runs; with play (an agent's play: true, Tests
+//!   // group on, a project test) Rust already started the run as tests_run does: follow runId like a ▶ Play run and
+//!   // say "started by <startedBy>".
 //!
 //! interface ProjectInfo { root; name; origin: 'user'|'mcp'; hasConfig: boolean; error?; envs: {name, baseUrl, origin}[];
 //!   defaultEnv?; credentials: …; secretsLocal: { exists, ignored }; warnings: string[] }

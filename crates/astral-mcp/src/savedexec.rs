@@ -266,7 +266,9 @@ pub struct TestFinished {
     pub ts: i64,
 }
 
-/// `tests:open`: show the Tests panel with this test loaded. Never runs it.
+/// `tests:open`: show the Tests panel with this test loaded. Without `play`
+/// it never runs it; with `play`, an agent already started the run (as ▶
+/// Play would) and the panel follows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestOpen {
@@ -276,7 +278,59 @@ pub struct TestOpen {
     pub env: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub play: Option<TestOpenPlay>,
     pub ts: i64,
+}
+
+/// The run an agent started with `test_open_in_astral({play: true})`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestOpenPlay {
+    pub run_id: String,
+    pub tab_id: String,
+    pub slow_mo_ms: u64,
+    /// The MCP client that started it, for "started by <client>".
+    pub started_by: String,
+}
+
+/// `test_open_in_astral`'s `play` / `slowMoMs`: `Some(slowMoMs)` when the
+/// agent asked to start the run.
+///
+/// # Errors
+///
+/// A non-boolean `play`, a bad `slowMoMs`, or `slowMoMs` without `play`.
+pub(crate) fn play_args(args: &Map<String, Value>) -> Result<Option<u64>, String> {
+    let play = match args.get("play") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("play must be a boolean".into()),
+    };
+    let slow = match args.get("slowMoMs") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().filter(|n| *n <= MAX_SLOW_MO_MS).ok_or_else(|| format!("slowMoMs must be an integer from 0 to {MAX_SLOW_MO_MS}"))?),
+    };
+    match (play, slow) {
+        (false, Some(_)) => Err("slowMoMs needs play: true (without play the user picks the speed)".into()),
+        (false, None) => Ok(None),
+        (true, s) => Ok(Some(s.unwrap_or(UI_SLOW_MO_MS))),
+    }
+}
+
+/// An agent may only start a Play of a test saved in one of its known
+/// projects (versioned in the repo), never a temporary one.
+///
+/// # Errors
+///
+/// A temporary test or one outside every known project.
+pub(crate) fn agent_play_allowed(t: &SavedTest, root: Option<&Path>) -> Result<(), String> {
+    if t.meta.temporary || root.is_none() {
+        return Err(format!(
+            "{} is not saved in a project: play: true only starts tests saved in a known project (.astral/tests/ of your client's root or a folder the user added). Open it without play and let the user press ▶ Play, or save it without temporary.",
+            t.meta.id
+        ));
+    }
+    Ok(())
 }
 
 /// Replay run ids → their run folder ids, for `tests_open_report`.
@@ -701,18 +755,49 @@ impl<H: Host> Handler<H> {
     }
 
     pub(crate) async fn test_open_in_astral(&self, args: &Map<String, Value>) -> ToolOut {
+        let play = play_args(args)?;
         let (t, root) = self.locate(args).await?;
-        let env = arg_str(args, "env").map(|e| clean_text(e, 200, false));
+        let env = arg_str(args, "env").map(|e| clean_text(e, 200, false)).or_else(|| t.meta.env.clone());
+        let Some(slow_mo_ms) = play else {
+            self.shared.host.on_test_open(TestOpen {
+                test_id: t.meta.id.clone(),
+                name: t.meta.name.clone(),
+                env,
+                project_root: root.map(|r| r.display().to_string()),
+                play: None,
+                ts: now_ms(),
+            });
+            return Ok(Out::Plain(json!({
+                "opened": t.meta.id,
+                "note": "Astral shows the Tests panel with this test loaded and paused. Nothing runs until the user presses ▶ Play (they can slow it down, pause and step through it). Tell the user it is ready.",
+            })));
+        };
+        agent_play_allowed(&t, root.as_deref())?;
+        if !tests_on(&self.shared.host.settings()) {
+            return Err("tests are off: turn on Developer mode, scripts and tests in Astral → Settings → Developer".into());
+        }
+        if self.shared.test_running(&t.meta.id) {
+            return Err(format!("{} is already running in Astral; wait for it to finish (test_runs_list) or let the user stop it", t.meta.id));
+        }
+        let req = PlayRequest { id: t.meta.id.clone(), project_root: root.clone(), env: env.clone(), record: None, slow_mo_ms: Some(slow_mo_ms), step_mode: false, tab_id: None };
+        // The run belongs to this session: its actions are audited under
+        // this client and its tab shows this client's activity.
+        let handler = Arc::new(Handler::for_session(Arc::clone(&self.shared), self.session));
+        let (run_id, tab_id) = start_play(handler, &self.shared, req, slow_mo_ms).await?;
+        let started_by = self.shared.client_name(self.session).unwrap_or_else(|| "an agent".into());
+        self.record_via("test_play", Some(tab_id.clone()), None, Some(&format!("test_open_in_astral:{run_id}")));
         self.shared.host.on_test_open(TestOpen {
             test_id: t.meta.id.clone(),
             name: t.meta.name.clone(),
-            env: env.clone().or_else(|| t.meta.env.clone()),
+            env,
             project_root: root.map(|r| r.display().to_string()),
+            play: Some(TestOpenPlay { run_id: run_id.clone(), tab_id: tab_id.clone(), slow_mo_ms, started_by }),
             ts: now_ms(),
         });
         Ok(Out::Plain(json!({
             "opened": t.meta.id,
-            "note": "Astral shows the Tests panel with this test loaded and paused. Nothing runs until the user presses ▶ Play (they can slow it down, pause and step through it). Tell the user it is ready.",
+            "playing": { "runId": run_id, "tabId": tab_id, "slowMoMs": slow_mo_ms },
+            "note": "Astral shows the Tests panel with this test running, exactly as if the user pressed ▶ Play: steps tick live in a visible tab, credentials are typed from the keychain, and the user can pause, step or stop it. The report is written when it ends (test_runs_list / test_run_get).",
         })))
     }
 
@@ -895,20 +980,8 @@ impl<H: Host> Player<H> {
     /// Unknown test, tests turned off, no tab could be opened.
     pub async fn play(&self, req: PlayRequest) -> Result<(String, String), String> {
         let handler = Arc::new(Handler::for_app(Arc::clone(&self.shared)));
-        let control = RunControl::new(new_run_id(), req.id.clone(), req.slow_mo_ms.unwrap_or(UI_SLOW_MO_MS), req.step_mode);
-        let p = handler.prepare(&req, Arc::clone(&control), UI_TIMEOUT).await?;
-        let tab = p.tab.clone();
-        self.shared.register_control(&control);
-        let shared = Arc::clone(&self.shared);
-        let run_id = control.run_id.clone();
-        tokio::spawn(async move {
-            let out = handler.execute(p).await;
-            if let Err(e) = out {
-                tracing::warn!(error = %e, "devmcp: a replay failed to run");
-            }
-            shared.unregister_control(&control.run_id);
-        });
-        Ok((run_id, tab))
+        let slow = req.slow_mo_ms.unwrap_or(UI_SLOW_MO_MS);
+        start_play(handler, &self.shared, req, slow).await
     }
 
     /// Pause, resume, step or stop a replay (`what`).
@@ -927,6 +1000,26 @@ impl<H: Host> Player<H> {
         }
         Ok(())
     }
+}
+
+/// Start a replay in the background as ▶ Play does, on `handler`'s session
+/// (0 = the user's ▶, an agent's for `test_open_in_astral({play: true})`).
+/// Returns `(runId, tabId)` once the tab is open and the run registered.
+async fn start_play<H: Host>(handler: Arc<Handler<H>>, shared: &Arc<crate::server::Shared<H>>, req: PlayRequest, slow_mo_ms: u64) -> Result<(String, String), String> {
+    let control = RunControl::new(new_run_id(), req.id.clone(), slow_mo_ms, req.step_mode);
+    let p = handler.prepare(&req, Arc::clone(&control), UI_TIMEOUT).await?;
+    let tab = p.tab.clone();
+    shared.register_control(&control);
+    let shared = Arc::clone(shared);
+    let run_id = control.run_id.clone();
+    tokio::spawn(async move {
+        let out = handler.execute(p).await;
+        if let Err(e) = out {
+            tracing::warn!(error = %e, "devmcp: a replay failed to run");
+        }
+        shared.unregister_control(&control.run_id);
+    });
+    Ok((run_id, tab))
 }
 
 /// `settings` allows the test tools at all.
