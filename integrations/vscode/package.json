@@ -1,0 +1,103 @@
+{
+  "name": "astral-tests",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "publisher": "perseusoft",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "homepage": "https://github.com/Perseusoft/astral/blob/main/docs/Astral_Integrations.md",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Perseusoft/astral.git",
+    "directory": "integrations/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/Perseusoft/astral/issues"
+  },
+  "keywords": ["astral", "testing", "e2e", "browser", "mcp"],
+  "categories": ["Testing", "AI"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./dist/extension.js",
+  "l10n": "./l10n",
+  "activationEvents": [
+    "workspaceContains:**/.astral/config.json",
+    "onMcpCollection:astral.mcp"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "astral.refresh", "title": "%command.refresh%", "category": "Astral", "icon": "$(refresh)" },
+      { "command": "astral.pickEnv", "title": "%command.pickEnv%", "category": "Astral" },
+      { "command": "astral.openReport", "title": "%command.openReport%", "category": "Astral" },
+      { "command": "astral.openReportExternal", "title": "%command.openReportExternal%", "category": "Astral" },
+      { "command": "astral.openInAstral", "title": "%command.openInAstral%", "category": "Astral" },
+      { "command": "astral.runFile", "title": "%command.runFile%", "category": "Astral" },
+      { "command": "astral.doctor", "title": "%command.doctor%", "category": "Astral" },
+      { "command": "astral.setupMcp", "title": "%command.setupMcp%", "category": "Astral" }
+    ],
+    "menus": {
+      "commandPalette": [
+        { "command": "astral.runFile", "when": "resourceFilename =~ /\\.astral\\.js$/" },
+        { "command": "astral.openInAstral", "when": "resourceFilename =~ /\\.astral\\.js$/" }
+      ],
+      "testing/item/context": [
+        { "command": "astral.openReport", "when": "controllerId == astral && testId =~ /::test::/" },
+        { "command": "astral.openReportExternal", "when": "controllerId == astral && testId =~ /::test::/" },
+        { "command": "astral.openInAstral", "when": "controllerId == astral && testId =~ /::test::/" }
+      ]
+    },
+    "configuration": {
+      "title": "Astral",
+      "properties": {
+        "astral.testBinary": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "%config.testBinary%"
+        },
+        "astral.mcpBinary": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "%config.mcpBinary%"
+        },
+        "astral.engine": {
+          "type": "string",
+          "enum": ["auto", "lite", "cdp"],
+          "enumDescriptions": ["%config.engine.auto%", "%config.engine.lite%", "%config.engine.cdp%"],
+          "default": "auto",
+          "markdownDescription": "%config.engine%"
+        },
+        "astral.defaultEnv": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "%config.defaultEnv%"
+        }
+      }
+    },
+    "mcpServerDefinitionProviders": [
+      { "id": "astral.mcp", "label": "Astral" }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "type-check": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "package": "node esbuild.mjs --production && vsce package --no-dependencies --out astral-tests.vsix",
+    "package:check": "vsce ls --no-dependencies",
+    "publish:vsce": "vsce publish --no-dependencies --packagePath astral-tests.vsix",
+    "publish:ovsx": "ovsx publish astral-tests.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "ovsx": "^0.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}

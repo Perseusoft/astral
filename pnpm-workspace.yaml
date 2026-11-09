@@ -1,7 +1,12 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  - 'integrations/vscode'
 allowBuilds:
+  # integrations/vscode packaging (vsce/ovsx) needs neither: keytar is only for
+  # `vsce login`, vsce-sign only for marketplace signature verification.
+  '@vscode/vsce-sign': false
   esbuild: false
+  keytar: false
   msedge-tts: true
   sharp: false
