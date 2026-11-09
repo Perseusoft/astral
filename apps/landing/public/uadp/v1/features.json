@@ -153,7 +153,7 @@
       "ts": 1790380800,
       "label": "Cross-Platform",
       "title": "Cross-Platform",
-      "body": "Built with Tauri 2 — runs natively on macOS, Windows, Linux, Android, and iOS. Same codebase, same experience everywhere.",
+      "body": "Built with Tauri 2 — runs natively on macOS, Windows, and Linux. Android and iOS apps are on the roadmap, from the same codebase.",
       "links": [
         {
           "rel": "up",
