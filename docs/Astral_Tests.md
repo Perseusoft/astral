@@ -501,6 +501,14 @@ reutilizarla con un Chrome externo (fase 4):
   registrable como en WebKit. Cada perfil de pestaña es su propia carpeta de
   datos de WebView2, así que nunca toca otro perfil.
 
+## Fuera de la app: `astral-test` (#37)
+
+Las mismas pruebas se ejecutan sin Astral, en CI o en el bucle de un agente,
+con `astral-test run` (Lightpanda o un Chrome ya instalado, nunca descargado;
+NDJSON, JUnit, `report.json`/`report.html` por prueba). Las credenciales del
+llavero no están disponibles fuera de la app: en CI se usan referencias `env`
+(`ASTRAL_TEST_*`) o `local`. Detalles en [Astral_Test_Runner.md](Astral_Test_Runner.md).
+
 ## Prueba de extremo a extremo
 
 `apps/desktop/src-tauri/examples/saved_tests_e2e.rs` guarda una prueba con una

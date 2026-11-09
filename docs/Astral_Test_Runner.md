@@ -1,0 +1,318 @@
+# astral-test: ejecutor de pruebas sin la app (#37)
+
+`astral-test` ejecuta las **pruebas guardadas** de un proyecto
+(`.astral/tests/*.astral.js`, ver [Astral_Tests.md](Astral_Tests.md)) en modo
+headless, sin abrir Astral y **sin incluir ni descargar ningún navegador**. Está
+pensado para dos usuarios:
+
+1. **Un agente de IA** que corre las pruebas en su bucle de trabajo: arranque
+   rápido, resultados deterministas y una salida NDJSON que dice exactamente
+   qué paso falló, qué se esperaba, qué pasó, en qué URL, con un fragmento del
+   DOM alrededor del elemento y los errores de consola.
+2. **CI** (GitHub Actions, GitLab): códigos de salida estables, `junit.xml`,
+   `report.json` y `report.html` por prueba.
+
+Código: `crates/astral-test` (binario `astral-test`). La ejecución de los
+scripts, la evidencia, la redacción y los informes son los de `astral-mcp`,
+sin duplicar (ver [Arquitectura](#arquitectura-la-costura)).
+
+## Instalación
+
+```bash
+# Desde el repo (Rust estable)
+cargo install --path crates/astral-test
+# o sin instalar
+cargo build --release -p astral-test && ./target/release/astral-test --help
+```
+
+Un único binario (~13 MB en release en macOS arm64). Necesita **un motor ya
+instalado** en la máquina:
+
+| Motor | Qué buscar | Cómo se encuentra |
+|---|---|---|
+| `lite` | [Lightpanda](https://lightpanda.io) | `$ASTRAL_LIGHTPANDA`, o `lightpanda` en el `PATH` |
+| `cdp` | Google Chrome, Chromium o Microsoft Edge | `$ASTRAL_CHROME`, las rutas habituales de cada SO, o en el `PATH` (`google-chrome`, `chromium`, `microsoft-edge`…) |
+| `cdp` | Cualquier navegador ya arrancado con DevTools | `--cdp-url ws://host:puerto/devtools/browser/…` o `http://host:puerto` |
+
+`astral-test doctor` dice qué encontró y qué usaría.
+
+## CLI
+
+```text
+astral-test run [RUTA=.] [--env NOMBRE] [--test ID]... [--collection ID]
+                [--engine lite|cdp] [--cdp-url ws://…|http://…]
+                [--reporter pretty|json|junit]... [--out DIR=astral-test-results]
+                [--timeout-ms N=120000] [--bail] [--record off|steps|actions|video]
+astral-test list [RUTA=.] [--json]
+astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--json]
+```
+
+- `RUTA`: el proyecto o cualquier carpeta dentro (se busca hacia arriba la
+  primera con `.astral/`).
+- `--test` (repetible) o `--collection` (de `.astral/config.json`, #36); sin
+  ninguno, todas las pruebas ordenadas por id. Una colección conserva su orden.
+- `--env`: un entorno de `config.json` o una URL http(s). Sin él, cada prueba
+  usa su `env`, si no su `baseUrl`, si no `defaultEnv` (igual que `test_run`).
+  En una colección todas usan el entorno de la colección (`--env` o
+  `defaultEnv`), como en la app.
+- `--reporter` (repetible): `pretty` por defecto. Con `json` en stdout,
+  `pretty` pasa a stderr.
+- `--record`: la evidencia por prueba (`steps` por defecto: una captura por
+  paso; `off` es lo más rápido; `actions` una por acción; `video` en `cdp`).
+- `--bail`: tras el primer fallo, el resto se informa como `skipped`.
+- Ctrl-C detiene la prueba en curso (su informe queda marcado como detenido) y
+  salta el resto.
+
+### Códigos de salida
+
+| Código | Significado |
+|---|---|
+| 0 | Todas las pruebas seleccionadas pasaron (las `skipped` no fallan) |
+| 1 | Al menos una prueba falló (la app no hizo lo que la prueba espera) |
+| 2 | Uso o configuración: argumentos, proyecto, `config.json`, prueba o entorno desconocidos, credencial no resoluble, prueba pedida con `--test` en un entorno protegido sin `readOnly` |
+| 3 | Motor: ningún navegador encontrado, no arranca, no responde o murió |
+
+Si hay varios, gana el más grave: 3 > 2 > 1.
+
+### Entornos protegidos y colecciones (#36)
+
+Se usan las funciones de `astral_mcp` (`load_config_checked`,
+`collections::plan`, `check_protected`), con las mismas reglas y mensajes que
+la app:
+
+- En un entorno `protected` (o una URL con su mismo origen) sólo corren las
+  pruebas con `"readOnly": true` en su cabecera.
+- En una colección o en una ejecución de todas, las demás se informan
+  `skipped` con el rechazo como motivo (NDJSON `skipReason`, JUnit
+  `<skipped message="…">`).
+- Una prueba pedida por nombre con `--test` se rechaza: `status: "error"`,
+  `failure.kind: "config"`, salida 2.
+
+## Credenciales en CI
+
+Las referencias de `config.json` se resuelven igual que en la app, **excepto
+el llavero**:
+
+| Referencia | En `astral-test` |
+|---|---|
+| `{ "env": "ASTRAL_TEST_…" }` | La variable de entorno del proceso (en CI, un *secret*) |
+| `{ "local": "<clave>" }` | `.astral/secrets.local.json` (debe estar en `.gitignore`; `doctor` lo comprueba) |
+| `{ "keychain": "<id>" }` | **No disponible**: el llavero es de la app. La prueba falla con `failure.kind: "config"` y un mensaje que dice qué poner (`{"env": "ASTRAL_TEST_<CREDENCIAL>_<CAMPO>"}`); `test_end.warnings` y `doctor` lo avisan antes |
+
+Los valores nunca aparecen en la salida: `astral-mcp` enmascara lo tecleado en
+los informes, y el ejecutor además enmascara **todos** los secretos que el
+proyecto resuelve en esa máquina en todo lo que escribe él (eventos, extracto
+del DOM, `final.dom.txt`), aunque la página los muestre como texto.
+
+## Salida para agentes: NDJSON (`--reporter json`)
+
+Un objeto JSON por línea en stdout, con `flush` en cada línea. Todas llevan
+`type`, `schemaVersion` (hoy `1`) y `ts` (ms epoch). Orden:
+
+```text
+run_start
+  test_start                (por prueba)
+    step_start / step_end   (por astral.step, en vivo)
+  test_end                  (estado, pasos, fallo, artefactos)
+run_end                     (siempre la última línea, también tras un error de uso o de motor)
+```
+
+Cambios aditivos mantienen `schemaVersion`; renombrar o quitar un campo lo sube.
+
+| Evento | Campos |
+|---|---|
+| `run_start` | `runner {name, version}`, `project {root, name}`, `env? {name, baseUrl, protected}`, `engine {kind, product, launched, binary?, startMs, screenshots}`, `tests [ids]`, `out` |
+| `test_start` | `testId`, `name`, `file`, `ticket?`, `index` (1…), `total` |
+| `step_start` | `testId`, `step` (1…), `name` |
+| `step_end` | `testId`, `step`, `name`, `status` (`passed`\|`failed`), `durationMs`, `error?` |
+| `test_end` | `testId`, `name`, `status` (`passed`\|`failed`\|`skipped`\|`error`), `durationMs`, `steps [{step, name, status, durationMs, error?}]`, `failure?`, `skipReason?`, `reportDir?`, `reportJson?`, `reportHtml?`, `warnings []` |
+| `run_end` | `status` (`passed`\|`failed`\|`error`), `exitCode`, `totals {tests, passed, failed, skipped, errors}`, `durationMs`, `out?`, `junit?`, `error? {kind: usage\|config\|engine, message, hint?}` |
+
+`failed` es un veredicto sobre la app; `error` significa que la prueba no se
+pudo ejecutar tal como está (configuración, motor, detenida).
+
+**`failure`** (todo redactado):
+
+| Campo | Qué es |
+|---|---|
+| `kind` | `assertion` \| `action` \| `script` \| `timeout` \| `config` \| `engine` \| `stopped` |
+| `message` | Por qué, en una línea |
+| `step`, `stepName` | El paso que falló |
+| `assertion`, `expected`, `actual` | La expectativa (`url: URL contains "/account"`), lo esperado y lo obtenido (para `expect.url` sin `actual`, la URL de la página) |
+| `target` | El elemento de la acción que falló (`button "Pay"`) |
+| `url`, `title` | Dónde estaba la pestaña (URL del navegador, no la que dice la página) |
+| `domExcerpt` | ~17 líneas del árbol de accesibilidad alrededor del objetivo (o del valor `actual`), marcando con `>` la línea encontrada; si no está, la parte de arriba |
+| `console`, `errors`, `failingRequests` | Errores/avisos de consola, grupos del Error Inbox y peticiones fallidas del paso |
+| `screenshot`, `domSnapshot` | Captura del fallo (`cdp`) y árbol completo (`*.dom.txt`) |
+| `hint` | Qué hacer, cuando el ejecutor lo sabe (p. ej. credencial en el llavero) |
+
+Ejemplo real (DevLab, el botón «Pay» devuelve 500 y lanza un `TypeError`):
+
+```json
+{"schemaVersion":1,"ts":1794225124329,"type":"test_end","testId":"checkout-no-errors","status":"failed","durationMs":3474,
+ "failure":{"kind":"assertion","message":"no new errors","step":2,"stepName":"Pay","assertion":"noErrors: no new errors",
+  "actual":"exception ×1 Uncaught TypeError: Cannot read properties of undefined (reading 'total'); http ×1 POST /api/checkout → 500 Internal Server Error",
+  "target":"button \"Pay\"","url":"http://127.0.0.1:4555/",
+  "domExcerpt":"…\n>         - button \"Pay\" [focused] [ref=e1]\n          - button \"View profile\" [ref=e43]\n…",
+  "failingRequests":[{"method":"POST","url":"http://127.0.0.1:4555/api/checkout","status":500}], "…": "…"}}
+```
+
+`astral-test list --json` y `astral-test doctor --json` devuelven un único
+documento JSON con `schemaVersion`.
+
+## Artefactos (`--out`)
+
+```text
+astral-test-results/
+  junit.xml                    (--reporter junit)
+  <testId>/report.json         el mismo modelo que en la app (#31/#32)
+  <testId>/report.html
+  <testId>/NN-stepK-….png      capturas (cdp)  |  NN-stepK-….dom.txt (lite)
+  <testId>/final.dom.txt       árbol completo al fallar
+```
+
+Una carpeta `<testId>` de una ejecución anterior se sustituye sólo si contiene
+un `report.json` (nunca se borra otra cosa).
+
+## Motores
+
+| | `lite` (Lightpanda) | `cdp` (Chrome/Chromium/Edge) |
+|---|---|---|
+| Fidelidad | Sin renderizado ni CSS layout: DOM + JS | Completa |
+| Evidencia | Árbol DOM (`.dom.txt`) en lugar de capturas; sin vídeo | Capturas PNG, vídeo (`--record video`, PNG animado) |
+| Coste | Pensado para ser mucho más ligero (no medido aquí, ver spike) | ~0,4–0,7 s de arranque; ~1,6 GB de RSS sumado del árbol de procesos (medido) |
+| Licencia | **AGPL-3.0**: sólo se ejecuta como proceso aparte que instala el usuario; nunca se enlaza, se incluye ni se descarga | La del navegador instalado |
+| Uso | Bucle de un agente, CI rápido de flujos sin dependencia visual | Fidelidad total, pruebas que dependen de layout o de capturas |
+
+Por defecto: `lite` si Lightpanda está instalado, si no `cdp` (`--cdp-url` o un
+Chrome instalado), si no salida 3 con cómo instalar uno. `--cdp-url` sin
+`--engine` implica `cdp`.
+
+- **Chrome** se lanza con `--headless=new --remote-debugging-port=0` y un
+  perfil temporal; el endpoint se lee de su stderr. El proceso tiene su propio
+  grupo y se mata entero al terminar. En contenedores como root:
+  `ASTRAL_CHROME_NO_SANDBOX=1` (como root en Linux se añade solo).
+- **Lightpanda** se lanza con `lightpanda serve --host 127.0.0.1 --port <libre>
+  --timeout 3600` y `LIGHTPANDA_DISABLE_TELEMETRY=true`; el endpoint sale de
+  `/json/version` o es la raíz del WebSocket. `ASTRAL_LIGHTPANDA_ARGS`
+  sustituye los argumentos extra.
+- Cada prueba corre en un **contexto de navegador nuevo**
+  (`Target.createBrowserContext`): ni cookies ni almacenamiento pasan de una
+  prueba a otra.
+- Si el navegador no tiene mundos aislados o scripts por documento, el
+  ejecutor lo detecta, usa el mundo de la página y lo dice en
+  `test_end.warnings`.
+
+### Nota de licencia (Lightpanda)
+
+Lightpanda se distribuye bajo AGPL-3.0. `astral-test` (MIT) **no** lo enlaza,
+no lo incluye en el binario ni en el repositorio y **no lo descarga**: sólo
+arranca un ejecutable que el usuario ya instaló y habla con él por un socket
+local (CDP). Quien instale Lightpanda acepta su licencia; revisar con legal
+antes de distribuirlo dentro de una imagen de CI propia.
+
+## Doctor y spike de Lightpanda
+
+`astral-test doctor` revisa el proyecto, `config.json`, cada credencial (por
+nombre, nunca su valor), que `secrets.local.json` esté ignorado y los
+motores. Con `--probe` arranca el motor y recorre contra una página local
+cada capacidad CDP que usa una ejecución: contexto aislado, pestaña +
+scripts + navegación, mundo aislado, árbol de accesibilidad, clic y teclado
+de confianza (`isTrusted`), captura de red/consola, captura de pantalla,
+navegación e historial. Sale 0 (listo), 2 (proyecto) o 3 (motor).
+
+**Spike (pendiente, requiere Lightpanda instalado por el usuario):**
+
+```bash
+# Con lightpanda en el PATH o ASTRAL_LIGHTPANDA=/ruta/a/lightpanda
+crates/astral-test/scripts/lightpanda-spike.sh ./lightpanda-spike
+```
+
+Compila en release, arranca DevLab si no está en `:4555`, ejecuta
+`doctor --engine lite --probe`, y las seis pruebas del fixture
+`crates/astral-test/fixtures/devlab-ci` con `lite` y con `cdp`; deja
+`probe-lite.json`, `run-lite.ndjson`, `run-cdp.ndjson` y `summary.txt` (estados
+lado a lado, tiempo, RSS máximo del árbol de procesos). Esperado: 4 pasan y 2
+fallan a propósito (`checkout-no-errors`, `wrong-greeting`). Las pruebas
+`#[ignore]` del motor: `cargo test -p astral-test --test live -- --ignored`.
+
+## GitHub Actions
+
+```yaml
+name: e2e
+on: [push, pull_request]
+jobs:
+  astral-test:
+    runs-on: ubuntu-latest          # trae Google Chrome instalado
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install --path crates/astral-test
+      - name: Start the app under test
+        run: node tools/devlab/server.mjs &
+      - name: Run saved tests
+        run: |
+          astral-test run crates/astral-test/fixtures/devlab-ci \
+            --collection smoke --engine cdp \
+            --reporter pretty --reporter junit --out astral-test-results
+        env:
+          ASTRAL_TEST_DEVLAB_DEMO_PASSWORD: ${{ secrets.DEVLAB_DEMO_PASSWORD }}
+          # ASTRAL_CHROME_NO_SANDBOX: "1"   # si Chrome no arranca por el sandbox
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: astral-test-results, path: astral-test-results }
+      - if: always()
+        uses: mikepenz/action-junit-report@v4
+        with: { report_paths: astral-test-results/junit.xml }
+```
+
+En GitLab: `artifacts: reports: junit: astral-test-results/junit.xml`.
+
+## Arquitectura: la costura
+
+El motor de ejecución ya estaba detrás de `astral_mcp::server::Host` (la app
+lo implementa sobre WKWebView en macOS y sobre WebView2/CDP en Windows). El
+ejecutor añade **otra implementación de `Host`** y no toca la ejecución:
+
+```text
+astral-test run
+  └─ astral_mcp::headless::HeadlessRunner      (servidor "detached": sin socket ni MCP)
+       └─ savedexec::prepare / execute          (lo mismo que test_run: proyecto, env,
+            │                                    credenciales, regla de protegidos, sandbox
+            │                                    QuickJS, astral.test/step/expect, informes)
+            └─ Host = astral_test::host::BrowserHost
+                 └─ astral_mcp::cdp::Session    (mundo aislado, scripts, historial,
+                      │                          capturas, entrada de confianza: compartido
+                      │                          con WebView2)
+                      └─ TabChannel → engine::ws::Conn (WebSocket CDP, sesiones "flatten")
+                           └─ Chrome headless | Lightpanda | --cdp-url
+```
+
+Cambios en `astral-mcp`, sin alterar el comportamiento de la app:
+
+- `headless.rs`: `HeadlessRunner` y `headless_settings()`
+  (`prepare`/`execute` de `savedexec` pasan a `pub(crate)`).
+- `Host::renders()` (por defecto `true`): si es `false`, la evidencia guarda el
+  árbol de accesibilidad (`NN-….dom.txt`, enlazado en `report.html`) donde iría
+  un PNG, y no se graba vídeo.
+- `cdp::Session::navigate` (`Page.navigate`, con `errorText`).
+
+## Evidencia (macOS, Chrome 156, DevLab en :4555)
+
+Ejecutado con el binario release y `crates/astral-test/scripts/measure.py`
+(RSS del árbol de procesos muestreado cada 50 ms):
+
+| Ejecución | Resultado | Pared | Arranque motor | RSS árbol máx. | RSS ejecutor |
+|---|---|---|---|---|---|
+| 6 pruebas, `--record steps` (×3) | 4 pasan, 2 fallan a propósito, idéntico las 3 veces | 19,5 / 21,0 / 19,8 s | 739 / 431 / 595 ms | ~1,65 GB | 28 MB |
+| 6 pruebas, `--record off` | idem | 15,1 s | 390 ms | ~1,66 GB | 27 MB |
+| Colección `smoke` (4) | 4 pasan, salida 0 | 8,3 s | 393 ms | ~1,63 GB | 15 MB |
+| `smoke` en `prodlike` (protegido) | 1 pasa (readOnly), 2 `skipped` con el rechazo | 1,7 s | 360 ms | — | — |
+
+Por prueba (`steps`): 1,1–1,4 s (`account-requires-login`), 2,0 s
+(`forgot-password`), 2,6–3,0 s (`login-demo`), 2,0–2,3 s (`store-scenarios`),
+3,4 s y 7,0 s las que fallan (esperan a propósito 1,5 s / 5 s). El RSS sumado
+de Chrome cuenta varias veces páginas compartidas: es una cota superior.
+`astral-test --version` arranca en <10 ms con ~3 MB.
+
+**Lightpanda no se ha medido** (no está instalado en esta máquina; ver spike).
