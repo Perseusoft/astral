@@ -90,12 +90,19 @@ jobs:
         run: cargo test --all
 
   # Windows and macOS compile only in release.yml otherwise, so a cfg(windows)
-  # or cfg(target_os = "macos") break would surface at tag time (#34). Check +
-  # clippy only: the Linux job above is the one that runs the tests. Same lint
-  # allowances as the Linux clippy, so the three jobs fail on the same things.
+  # or cfg(target_os = "macos") break would surface at tag time (#34). Check,
+  # clippy and tests. Same lint allowances as the Linux clippy, so the three
+  # jobs fail on the same things.
   #
   # `--all-targets` on `cargo check` makes the test code compile on both OSes
   # too; tests that need a Unix socket or AppKit are cfg-gated in the source.
+  #
+  # Tests: the developer/testing crates (astral-mcp: the MCP engine, saved
+  # tests, reports, transport; astral-test: the headless runner) are the ones
+  # 0.2.0 ships on all three OSes, so they run here on both. The desktop crate's
+  # unit tests run too; on Windows that step is allowed to fail until it has
+  # been green there once (it never ran on Windows before this job), so a red
+  # step is a finding to fix, not a blocked merge.
   check-rust-platforms:
     name: check-rust (${{ matrix.os }})
     strategy:
@@ -123,6 +130,15 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
+
+      - name: Tests (astral-mcp, astral-test)
+        run: cargo test -p astral-mcp -p astral-test
+
+      - name: Tests (astral-desktop)
+        # TODO: drop continue-on-error on Windows once this step has been green
+        # there (see the comment above the job).
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
+        run: cargo test -p astral-desktop
 
   test-ts:
     runs-on: ubuntu-latest
@@ -212,3 +228,153 @@ jobs:
       - run: pnpm install
       - name: Build landing
         run: pnpm --filter @astral/landing build
+
+  # astral-test, the headless runner the 0.2.0 release ships for all three OSes
+  # (crates/astral-test, docs/Astral_Test_Runner.md), run the way a user's CI
+  # runs it: a release build, DevLab as the app under test, and the Chrome every
+  # GitHub-hosted runner already has (cdp engine; nothing is downloaded).
+  # The fixture's `smoke` collection is 4 tests that must all pass; the other
+  # two fixture tests fail on purpose and are not part of it.
+  #
+  # The steps are scripts/ci/astral-test-e2e.sh, so the job is reproducible on
+  # a laptop with the same command. It runs `astral-test doctor --probe` first,
+  # so a browser that cannot be driven fails as an engine problem (exit 3, with
+  # the capability that failed) instead of as four test failures.
+  #
+  # Chrome's sandbox: docs/Astral_Test_Runner.md asks for
+  # ASTRAL_CHROME_NO_SANDBOX=1 only in containers running as root (and the
+  # runner adds it by itself as root on Linux). GitHub's Ubuntu runner is
+  # neither, and its Google Chrome .deb ships the setuid sandbox helper, so it
+  # is not set. If Ubuntu's AppArmor user-namespace restriction ever stops
+  # Chrome from starting, doctor.json in the artifacts will say so; set it
+  # under `env:` for the ubuntu leg then, never globally.
+  e2e-runner:
+    name: e2e-runner (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # DevLab's seeded demo account password (tools/devlab/server.mjs,
+      # SEED_USERS). A public fixture value of a local test server that is in
+      # the repository in plain text, not a credential: it is set here on
+      # purpose and not as a secret. The fixture's config.json reads it as
+      # {"env": "ASTRAL_TEST_DEVLAB_DEMO_PASSWORD"}, which is how a real
+      # project would read a CI secret.
+      ASTRAL_TEST_DEVLAB_DEMO_PASSWORD: Demo1234!
+    steps:
+      - uses: actions/checkout@v4
+
+      # DevLab is plain Node with no dependencies (no pnpm install).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: e2e-runner-${{ matrix.os }}
+
+      - name: Build astral-test (release)
+        run: cargo build --release --locked -p astral-test
+
+      - name: Saved tests against DevLab (cdp, collection smoke)
+        shell: bash
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: bash scripts/ci/astral-test-e2e.sh "target/release/astral-test${EXE}" astral-test-results
+
+      - name: Upload JUnit and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: astral-test-results-${{ matrix.os }}
+          path: astral-test-results
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The desktop app's developer mode end to end: a real Tauri app opens real
+  # webview tabs, an MCP client talks to it through the astral-mcp bridge
+  # binary, and saved tests and collections run against DevLab
+  # (apps/desktop/src-tauri/examples/collections_e2e.rs). Run through
+  # scripts/ci/desktop-e2e.sh, which gives the example what it needs on each OS:
+  # an isolated HOME whose `Library/Application Support` is the app's data dir
+  # (XDG_DATA_HOME on Linux, a junction to %APPDATA% on Windows), a short
+  # ASTRAL_DEV_DIR (Unix socket length; a named pipe on Windows) and the
+  # bridge built in the same job.
+  #
+  #   windows-latest  WebView2 is preinstalled; tabs are driven over CDP.
+  #   macos-latest    WKWebView, the engine developer mode was built on.
+  #   ubuntu-latest   under xvfb-run. Allowed to fail: Linux has no page
+  #                   engine for developer mode yet.
+  #                   TODO(feat/linux-gtk-engine): drop `experimental` for
+  #                   ubuntu once the WebKitGTK engine lands.
+  desktop-e2e:
+    name: desktop-e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            experimental: false
+          - os: macos-latest
+            experimental: false
+          - os: ubuntu-latest
+            experimental: true
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libfido2-dev \
+            libudev-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            xvfb \
+            xauth
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: desktop-e2e-${{ matrix.os }}
+
+      - name: collections_e2e against DevLab
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a bash scripts/ci/desktop-e2e.sh collections_e2e desktop-e2e
+          else
+            bash scripts/ci/desktop-e2e.sh collections_e2e desktop-e2e
+          fi
+
+      - name: Upload the run log and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-${{ matrix.os }}
+          path: desktop-e2e
+          if-no-files-found: warn
+          retention-days: 14
