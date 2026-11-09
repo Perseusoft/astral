@@ -9,11 +9,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.1] - 2026-11-09
 
-0.2.0 was tagged but never published. 0.2.1 is the first release that ships the changes listed under 0.2.0 below.
+0.2.0 was tagged but never published, so 0.2.1 is the first release with everything below (the same features listed under 0.2.0, plus the release build fix).
+
+### Added
+
+- Developer mode: connect an AI coding agent to Astral over MCP, choose exactly which panels it may see, and watch what it does in an activity feed.
+- One-click setup for popular MCP clients, with the connect command shown in a readable, copyable form.
+- Agent tools are faster and cheaper to run: compact page snapshots, stable element references, and actions that wait for the page to settle.
+- On macOS, clicks and keystrokes from an agent reach a page as real input.
+- Separate browser profiles per project, so sign-ins and cookies stay apart.
+- Clear a site's data or hard-reload a panel from its menu.
+- A resources view showing memory and CPU per tab and per process.
+- A "What's new" summary after Astral updates itself, which can be turned off in Settings.
+- When an update is available, Settings shows its full release notes, grouped by section.
+- Error Inbox in Developer mode: each browser panel shows a badge with its new errors, and opens a list of console errors, failed and slow API calls, and network failures, grouped by repeat and linked to the click that caused them.
+- Error Inbox entries on localhost point to your original source code through source maps, and "Copy for AI" or "Ask AI" hands an error to a model with cookies and authorization headers removed.
+- Connected AI coding agents can read the Error Inbox through the MCP `errors` and `error_detail` tools and get live updates as new errors arrive.
+- The slow API threshold for the Error Inbox can be set in Settings > Developer.
+- DevLab, a fake web app for trying out the developer tools: run `node tools/devlab/server.mjs`.
+- Code mode for AI agents: with the new "Scripts" permission on (off by default), an agent can run a short JavaScript program inside Astral's sandbox that clicks, reads and filters across several tools and returns only the result, using a fraction of the tokens. Every step is still checked against your Developer settings and recorded in the audit log.
+- An optional compact tool list for code mode, which shows agents only the script tool and a few essentials so their context stays small.
+- Agents can filter network requests by status, duration, URL and method, and network and console listings are now one compact line per entry, using far fewer tokens; full headers and timing are available on request.
+- DevTools drawer for browser panels, opened with the `</>` button or Option+Cmd+I: Problems, Network and Console tabs whose history survives reloads, with "Ask AI about this tab" and "Copy summary for AI".
+- The Network tab shows each request's timing breakdown: queue, DNS, connection, TLS, waiting and download.
+- A Performance tab shows a page's load and render timings (TTFB, FCP, LCP, INP), a load timeline, page weight by resource type and how this load compares with recent ones; metrics WebKit does not provide are marked as not supported, never shown as zero.
+- Connected AI agents read the same load and render timings through the MCP `page_performance` tool.
+- Test runs: an agent can run a test flow step by step over MCP and get a readable report with a screenshot per step, network and console errors and page performance; on macOS a run can also be recorded as a video.
+- Test runs can be turned off, and how many reports are kept can be set, in Settings > Developer.
+- Saved tests: an agent can save a flow it tested as a reproducible test linked to a ticket, in your project's `.astral/tests` folder or as a temporary test.
+- A Tests panel where you watch a saved test run with ▶ Play, in slow motion, with pause, step-by-step and stop; an agent can open a test there, but only you start it.
+- Test credentials are named in a project's `.astral/config.json` and kept in the OS keychain (or an environment variable): Astral types the value itself, the agent never sees it and reports mask it.
+- A Projects card in Settings > Developer lists your projects, their environments and whether each credential is set, with a write-only field to store a secret in the keychain.
+- DevLab gains realistic sign-in, registration and password-reset flows with a fake mailbox and switchable faults, plus an example Astral project with a saved login test.
+- Plugins (preview): Settings > Plugins pairs an app running on your computer with a one-time code and keeps its token in the OS keychain; a paired music player gets its own panel and a now-playing pill in the top bar.
+- A plugin author guide, a conformance suite and a mock music player plugin for building plugins.
+- Browse mode in the chat (preview): turn on "Browse" in the composer and the chat drives one browser tab on your computer, with every step shown live and a Stop button. It needs your own OpenRouter key and is limited to 25 actions or 5 minutes per message.
+- Test collections: group saved tests into ordered collections and run them against an environment from `.astral/config.json`, in one visible tab, with a summary report that links to each test.
+- Protected environments: on an environment marked protected only tests saved as read-only may run; agents get a clear refusal, a collection skips the rest with the reason, and Astral asks before it runs anything there.
+- Run history: every replay is kept in a local history on your computer, never in the repository. The Tests panel shows the latest runs per environment and can edit environments; agents read the same history with `test_history`.
+- For a demo, an agent can start ▶ Play itself: the run is labelled with the agent's name, the Tests panel follows it, and you keep Pause, Step and Stop. With `devtools_show` an agent can open the DevTools drawer on the view it wants to show you.
+- `astral-test`, a headless runner for saved tests in CI or on your machine: one small binary that uses a Chrome, Chromium or Edge you already have (no browser bundled), with readable, JSON (NDJSON) and JUnit output, HTML reports and stable exit codes. It is not distributed yet.
+- `astral-mcp setup --client <name>` registers Astral's MCP server with Claude Code, Codex, VS Code / GitHub Copilot, Cursor, Windsurf, Antigravity or Gemini CLI. It keeps every other server in the file, backs it up first and writes no secrets; `--print` shows the configuration for JetBrains AI Assistant and other clients, and `--instructions` adds a short Astral testing section to `AGENTS.md`.
+- A Claude Code plugin with an Astral testing skill, and a VS Code / Open VSX extension that shows saved tests in the Test Explorer and runs them with `astral-test`. Neither is published yet.
+- Bookmarks that stay on your computer: ☆ in the address bar or ⌘D / Ctrl+D saves a page, a Bookmarks section in the Workspace sidebar has folders and search, bookmarks import from Chrome, Edge, Brave, Arc, Firefox, Safari or an HTML file, and everything exports to a standard bookmarks HTML file.
+- Developer mode on Linux: agents connect over MCP and drive WebKitGTK panels with the same tools as on macOS (DevTools feed, saved tests and ▶ Play, collections, screenshots, real clicks and keystrokes, keychain credentials through the Secret Service, clearing site data, page performance). It needs WebKitGTK 2.40 or later; on an older system Astral still starts and Developer mode says what is missing. Test videos are animated PNGs on Linux and Windows; only macOS also writes an H.264 mp4.
+
+### Changed
+
+- The browser `</>` button now opens Astral's DevTools drawer; the system Web Inspector is still available from inside the drawer.
+- The browser's Developer menu uses a gear icon so it is not confused with DevTools.
+- Test names, steps, reports and everything Astral tells an agent about a test run are always in English, whatever the page's language.
+- Developer mode on Windows (WebView2 driven over CDP, the MCP bridge over a named pipe) ships in 0.2.1 but has not been verified at runtime on a Windows machine yet; it compiles and its CI legs are informational until it is (#34). Report anything that does not work there.
 
 ### Fixed
 
 - Release builds now use a committed `Cargo.lock` and Tauri npm packages aligned with the Tauri crates, so every platform build succeeds.
+- Deleting a project profile now empties its cookie jar too.
+- On Linux, browser panels open where the tab layout puts them, follow resizes and hide properly, instead of stacking under the main view.
+- A panel's Web Inspector opens in its own window and stays open when the page reloads, moves or hides.
+- Right-click no longer shows the browser's built-in menu on Astral's own interface; text fields keep copy and paste, and web pages keep their full menu.
+- Error Inbox response previews no longer hide error codes such as `"code": "payment_gateway_error"`; only credentials (passwords, tokens, API keys, session ids, OAuth codes in URLs and similar) are redacted, and well-known API key formats are caught wherever they appear.
 
 ## [0.2.0] - 2026-11-09
 
