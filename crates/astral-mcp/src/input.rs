@@ -281,6 +281,98 @@ pub fn text_strokes(text: &str, multiline: bool) -> Result<Vec<KeyStroke>, Strin
     Ok(out)
 }
 
+// ── GDK (Linux, WebKitGTK) ──────────────────────────────────────────────────
+
+/// What one [`KeyStroke`] becomes on WebKitGTK (`devmcp/engine/gtk.rs`).
+///
+/// Platform-neutral so the mapping is tested on every OS; the desktop app
+/// turns a [`GdkKey::Press`] into a `GdkEventKey` pair handed to the view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GdkKey {
+    /// A key press and release: an X keysym (`GDK_KEY_*`) and the modifiers
+    /// held. Characters are typed by their keysym, which GTK's input method
+    /// commits as text.
+    Press { keyval: u32, modifiers: Modifiers },
+    /// Text with no key of its own (a long chunk from [`text_strokes`]):
+    /// inserted whole with WebKit's `InsertText` editing command, one
+    /// `beforeinput`/`input` pair, as `Input.insertText` does over CDP.
+    Insert(String),
+}
+
+/// `gdk_unicode_to_keyval`: Latin-1 characters are their own keysym, every
+/// other character is `0x0100_0000 | code point`, which GDK maps back to the
+/// character (`gdk_keyval_to_unicode`).
+#[must_use]
+pub fn unicode_keyval(c: char) -> u32 {
+    let cp = u32::from(c);
+    if (0x20..=0x7e).contains(&cp) || (0xa0..=0xff).contains(&cp) {
+        cp
+    } else {
+        0x0100_0000 | cp
+    }
+}
+
+/// The X keysym of a named key, by macOS key code (what [`KeyStroke`] carries).
+const fn gdk_named(mac_code: u16, shift: bool) -> Option<u32> {
+    Some(match mac_code {
+        36 => 0xff0d,             // Return
+        76 => 0xff8d,             // KP_Enter
+        48 if shift => 0xfe20,    // ISO_Left_Tab (what GTK reports for Shift+Tab)
+        48 => 0xff09,             // Tab
+        53 => 0xff1b,             // Escape
+        51 => 0xff08,             // BackSpace
+        117 => 0xffff,            // Delete
+        126 => 0xff52,            // Up
+        125 => 0xff54,            // Down
+        123 => 0xff51,            // Left
+        124 => 0xff53,            // Right
+        115 => 0xff50,            // Home
+        119 => 0xff57,            // End
+        116 => 0xff55,            // Prior (Page Up)
+        121 => 0xff56,            // Next (Page Down)
+        122 => 0xffbe,            // F1
+        120 => 0xffbf,
+        99 => 0xffc0,
+        118 => 0xffc1,
+        96 => 0xffc2,
+        97 => 0xffc3,
+        98 => 0xffc4,
+        100 => 0xffc5,
+        101 => 0xffc6,
+        109 => 0xffc7,
+        103 => 0xffc8,
+        111 => 0xffc9,            // F12
+        _ => return None,
+    })
+}
+
+/// The GDK form of one key stroke.
+///
+/// * A multi-character chunk (key code 0) is [`GdkKey::Insert`].
+/// * A printable character is its keysym (Shift kept, so `Z` stays `Z`);
+///   with Control held the keysym is the bare character's, as X reports
+///   Control+A (the C0 character in `chars` is AppKit's, not X's).
+/// * A named key (Enter, Tab, arrows, F-keys…) is its keysym by key code.
+/// * Anything else is inserted as text.
+#[must_use]
+pub fn gdk_key(stroke: &KeyStroke) -> GdkKey {
+    let bare = if stroke.chars_ignoring_modifiers.is_empty() { &stroke.chars } else { &stroke.chars_ignoring_modifiers };
+    if stroke.key_code == 0 && bare.chars().count() > 1 {
+        return GdkKey::Insert(stroke.chars.clone());
+    }
+    let single = bare.chars().next().filter(|_| bare.chars().count() == 1);
+    let printable = single.filter(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(c));
+    let modifiers = stroke.modifiers;
+    if let Some(c) = printable {
+        let c = if modifiers.shift && c.is_ascii_alphabetic() { c.to_ascii_uppercase() } else { c };
+        return GdkKey::Press { keyval: unicode_keyval(c), modifiers };
+    }
+    match gdk_named(stroke.key_code, modifiers.shift) {
+        Some(keyval) => GdkKey::Press { keyval, modifiers },
+        None => GdkKey::Insert(stroke.chars.clone()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +446,38 @@ mod tests {
     #[test]
     fn empty_text_is_no_strokes() {
         assert!(text_strokes("", false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn gdk_keys_are_keysyms() {
+        let k = |c: &str| gdk_key(&parse_combo(c).unwrap().stroke);
+        let press = |keyval, modifiers| GdkKey::Press { keyval, modifiers };
+        let none = Modifiers::default();
+        let shift = Modifiers { shift: true, ..Modifiers::default() };
+        assert_eq!(k("a"), press(u32::from('a'), none));
+        assert_eq!(k("Z"), press(u32::from('Z'), shift));
+        assert_eq!(k("Enter"), press(0xff0d, none));
+        assert_eq!(k("Tab"), press(0xff09, none));
+        assert_eq!(k("Shift+Tab"), press(0xfe20, shift));
+        assert_eq!(k("Backspace"), press(0xff08, none));
+        assert_eq!(k("ArrowDown"), press(0xff54, none));
+        assert_eq!(k("F12"), press(0xffc9, none));
+        assert_eq!(k("é"), press(0xe9, none), "Latin-1 is its own keysym");
+        assert_eq!(k("日"), press(0x0100_65e5, none));
+        let ctrl_a = k("Control+a");
+        assert_eq!(ctrl_a, press(u32::from('a'), Modifiers { control: true, ..Modifiers::default() }), "the bare letter, not AppKit's C0");
+    }
+
+    #[test]
+    fn gdk_text_strokes_and_chunks() {
+        let s = text_strokes("aZ!😀", false).unwrap();
+        let keys: Vec<GdkKey> = s.iter().map(gdk_key).collect();
+        assert_eq!(keys[2], GdkKey::Press { keyval: u32::from('!'), modifiers: Modifiers { shift: true, ..Modifiers::default() } });
+        assert_eq!(keys[3], GdkKey::Press { keyval: 0x0101_f600, modifiers: Modifiers::default() });
+        let long = text_strokes(&"x".repeat(PER_KEY_MAX_CHARS + 1), false).unwrap();
+        assert!(matches!(gdk_key(&long[0]), GdkKey::Insert(ref t) if t.len() == CHUNK_CHARS));
+        assert_eq!(unicode_keyval(' '), 0x20);
+        assert_eq!(unicode_keyval('\u{a0}'), 0xa0);
+        assert_eq!(unicode_keyval('€'), 0x0100_20ac);
     }
 }
