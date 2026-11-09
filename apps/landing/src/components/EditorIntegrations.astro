@@ -1,0 +1,127 @@
+---
+/**
+ * "Works with your editor and agent" — #38 P1 and P2. Sources:
+ * docs/Astral_Integrations.md (astral-mcp setup, clients, AGENTS.md section,
+ * Claude Code plugin, VS Code / Open VSX extension) and
+ * integrations/claude-code/README.md (install commands). Client names are
+ * text marks only. Nothing here is published yet, so availability comes from
+ * src/data/downloads.ts.
+ */
+import ClientSwitcher from "./ClientSwitcher.tsx";
+import { DOWNLOADS } from "../data/downloads";
+
+const isAvailable = (id: string) => DOWNLOADS.find((d) => d.id === id)?.available === true;
+const extensionAvailable = isAvailable("vscode-marketplace") || isAvailable("vscode-open-vsx");
+const pluginAvailable = isAvailable("claude-code-plugin");
+
+const setupFacts = [
+  "Merges into the existing file and keeps every other server and key",
+  "Backs the file up before changing it; running it twice changes nothing",
+  "Writes only the binary path: no tokens, no secrets",
+  "--dry-run shows the diff, --instructions adds Astral's section to AGENTS.md",
+];
+
+const extensionPoints = [
+  "Saved tests and collections in the Test Explorer, run through astral-test",
+  "Failures land on the line of the step that failed, with expected and actual as a diff",
+  "▶ Run and ▶ Open in Astral above every test file",
+  "Never sends a non-readOnly test to a protected environment",
+];
+---
+
+<section id="integrations" class="relative scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="integrations-title">
+  <div class="mx-auto max-w-6xl">
+    <div class="text-center mb-12 reveal">
+      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#C084FC]/20 bg-[#C084FC]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#C084FC] mb-5">
+        MCP · extensions · plugins
+      </div>
+      <h2 id="integrations-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+        Works with your editor and agent
+      </h2>
+      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+        One command registers Astral's MCP server with the client you already use, and your agent gets a short
+        guide on how to test with it.
+      </p>
+    </div>
+
+    <div class="grid gap-8 lg:grid-cols-5">
+      <div class="reveal lg:col-span-3 min-w-0">
+        <h3 class="mb-4 text-xl font-semibold text-white">
+          <code class="text-[#00C9DB]">astral-mcp setup --client &lt;x&gt;</code>
+        </h3>
+        <ClientSwitcher client:visible />
+        <p class="mt-3 text-xs leading-relaxed text-gray-500">
+          <code class="text-gray-400">astral-mcp setup --list</code> shows every client and whether it is installed;
+          <code class="text-gray-400">--client all-detected</code> sets up all of them.
+        </p>
+      </div>
+
+      <div class="reveal reveal-delay-2 lg:col-span-2">
+        <ul class="space-y-3" role="list">
+          {setupFacts.map((f) => (
+            <li class="flex gap-3 text-sm leading-relaxed text-gray-300">
+              <svg xmlns="http://www.w3.org/2000/svg" class="mt-0.5 h-5 w-5 flex-shrink-0 text-[#00C9DB]" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd" />
+              </svg>
+              <span>{f}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+
+    <div class="mt-14 grid gap-6 md:grid-cols-3">
+      <!-- VS Code / Open VSX -->
+      <div class="reveal card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+        <div class="flex items-center justify-between gap-3">
+          <h3 class="text-lg font-semibold text-white">VS Code extension</h3>
+          {!extensionAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Coming soon</span>}
+        </div>
+        <p class="mt-1 text-xs text-gray-500">Visual Studio Marketplace and Open VSX: Cursor, Windsurf, Antigravity, VSCodium</p>
+        <ul class="mt-4 flex-1 space-y-2 text-sm leading-relaxed text-gray-400" role="list">
+          {extensionPoints.map((p) => <li class="pl-3 border-l border-[#00C9DB]/30">{p}</li>)}
+        </ul>
+        <p class="mt-4 text-xs leading-relaxed text-gray-500">
+          In VS Code 1.101 and later it also registers the Astral MCP server for you.
+        </p>
+      </div>
+
+      <!-- Claude Code plugin -->
+      <div class="reveal reveal-delay-1 card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+        <div class="flex items-center justify-between gap-3">
+          <h3 class="text-lg font-semibold text-white">Claude Code plugin</h3>
+          {!pluginAvailable && <span class="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Coming soon</span>}
+        </div>
+        <p class="mt-1 text-xs text-gray-500">The astral-testing skill</p>
+        <p class="mt-4 text-sm leading-relaxed text-gray-400">
+          When to reach for Astral, how to save, run and read tests, and the credential rules: never ask for or print a
+          secret.
+        </p>
+        <pre class="mt-4 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14]/80 px-3 py-2 text-[11px] leading-relaxed text-gray-400"><code>/plugin marketplace add Perseusoft/astral
+/plugin install astral@astral</code></pre>
+        <p class="mt-3 text-xs leading-relaxed text-gray-500">
+          The plugin brings the skill; <code class="text-gray-400">astral-mcp setup --client claude-code</code> connects the server.
+        </p>
+      </div>
+
+      <!-- AGENTS.md + JetBrains -->
+      <div class="reveal reveal-delay-2 card-glow flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6">
+        <h3 class="text-lg font-semibold text-white">Any agent that reads AGENTS.md</h3>
+        <p class="mt-1 text-xs text-gray-500">Codex, Cursor, Antigravity · GEMINI.md for Gemini CLI</p>
+        <p class="mt-4 flex-1 text-sm leading-relaxed text-gray-400">
+          <code class="text-gray-300">--instructions</code> adds the same guide, shorter, between
+          <code class="text-gray-300">astral:begin</code> and <code class="text-gray-300">astral:end</code> markers.
+          Running it again replaces the block instead of duplicating it.
+        </p>
+        <div class="mt-5 rounded-xl border border-dashed border-white/[0.08] px-4 py-3">
+          <p class="text-sm font-semibold text-gray-300">
+            JetBrains <span class="ml-1 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">plugin coming</span>
+          </p>
+          <p class="mt-1 text-xs leading-relaxed text-gray-500">
+            Today: <code class="text-gray-400">--client jetbrains --print</code> gives you the JSON for AI Assistant's MCP settings.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
