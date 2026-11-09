@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Deleting a project profile now empties its cookie jar too.
+- On Linux, browser panels open where the tab layout puts them, follow resizes and hide properly, instead of stacking under the main view.
 - A panel's Web Inspector opens in its own window and stays open when the page reloads, moves or hides.
 - Right-click no longer shows the browser's built-in menu on Astral's own interface; text fields keep copy and paste, and web pages keep their full menu.
 - Error Inbox response previews no longer hide error codes such as `"code": "payment_gateway_error"`; only credentials (passwords, tokens, API keys, session ids, OAuth codes in URLs and similar) are redacted, and well-known API key formats are caught wherever they appear.

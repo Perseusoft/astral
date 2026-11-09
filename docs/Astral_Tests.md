@@ -556,14 +556,23 @@ macOS, a través de la API nativa de webkit2gtk-4.1 que wry expone
   desbloqueado (GNOME Keyring o KWallet, lo normal en un escritorio); sin él,
   `secrets.local.json` o `env` siguen funcionando.
 
-**Limitación en Linux: los paneles no se colocan.** Con
-`tauri-runtime-wry` 2.12, un webview hijo en Linux se mete en la `GtkBox` de
-la ventana (`WebviewKind::WindowChild` → `build_gtk(default_vbox)`), así que
-`set_position`/`set_size` no hacen nada: los paneles se apilan bajo la vista
-principal y «ocultar» no los saca de la pantalla. No afecta a las
-herramientas (la entrada nativa, las capturas y las pruebas funcionan, y el
-informe de entrada dice `onScreen` con la posición real), pero sí a la
-interfaz de pestañas en Linux; es un problema de la app, no del motor.
+**Paneles en Linux (`src/linux_panels.rs`).** Con `tauri-runtime-wry` 2.12,
+un webview hijo en Linux se mete en la `GtkBox` de la ventana
+(`WebviewKind::WindowChild` → `build_gtk(default_vbox)`), y ahí
+`set_position`/`set_size` no hacen nada: los paneles se apilaban bajo la vista
+principal y «ocultar» no los sacaba de la pantalla. Astral lo corrige en la
+app: al crear el primer panel, la vista principal pasa a un `GtkOverlay` (en
+el mismo hueco de la caja) con un `GtkFixed` encima marcado *pass-through*, y
+cada panel se mueve de la caja a ese `Fixed`. Desde ahí `browser_tab_open`,
+`browser_tab_set_bounds` y `browser_tab_hide` lo colocan con
+`gtk_fixed_move` y lo dimensionan con `set_size_request`; ocultar lo aparca en
+(-100000, -100000), como en macOS y Windows, así que sigue vivo para el
+agente y el informe de entrada dice `onScreen: false`. Donde no hay panel, los
+clics llegan a la vista principal. macOS y Windows no pasan por ese código.
+`examples/linux_panels_probe.rs` lo comprueba bajo Xvfb: abre dos paneles,
+mueve y redimensiona uno, oculta y vuelve a mostrar el otro, compara los
+límites pedidos con los que GTK asignó, y hace clics X reales con `xdotool`
+sobre la vista principal y sobre un panel.
 
 ### Verificación en Linux
 
@@ -574,12 +583,13 @@ del job de CI más `xvfb`, `dbus-x11` y `gnome-keyring`; los ejemplos de
 
 | Ejemplo | Cubre | Resultado |
 |---|---|---|
-| `devmcp_e2e` | Herramientas MCP, mundo aislado, red, consola, capturas, entrada de confianza (también no ASCII), CSP estricta, navegación, Error Inbox | 77/77 |
+| `devmcp_e2e` | Herramientas MCP, mundo aislado, red, consola, capturas, entrada de confianza (también no ASCII y en un panel oculto, fuera de pantalla), CSP estricta, navegación, Error Inbox | 77/77 |
 | `devtools_feed_e2e` | Feed de DevTools a través de recargas | 8/8 |
 | `saved_tests_e2e` | Prueba guardada con credencial de `secrets.local.json` | 13/13 |
 | `collections_e2e` | Colecciones, entorno protegido (rechazo), historial | 19/19 |
 | `test_runs_e2e` | Informes con capturas, vídeo (PNG animado), fallos con evidencia | 34/34 |
 | `engine_e2e` | `open_tab`, `page_performance`, recarga forzada, limpiar datos, `screenshot`, credencial del llavero (Secret Service), ▶ Play iniciado por un agente | 26/26 |
+| `linux_panels_probe` | Paneles colocados, redimensionados, ocultos y mostrados de nuevo; clics que atraviesan la capa de paneles | 9/9 |
 
 `astral-test --engine cdp` corre en el mismo contenedor con el `chromium` de
 apt (`doctor --probe` completo; colección `smoke` de
