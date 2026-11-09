@@ -168,7 +168,7 @@ mod stub_impl {
             if key != INDEX_KEY && !bucket.contains_key(key) {
                 let idx = bucket
                     .get(INDEX_KEY)
-                    .map(|s| s.clone())
+                    .cloned()
                     .unwrap_or_default();
                 let mut keys: Vec<&str> = idx.lines().filter(|l| !l.is_empty()).collect();
                 keys.push(key);
@@ -192,7 +192,7 @@ mod stub_impl {
                 if key != INDEX_KEY {
                     let idx = bucket
                         .get(INDEX_KEY)
-                        .map(|s| s.clone())
+                        .cloned()
                         .unwrap_or_default();
                     let keys: Vec<&str> = idx
                         .lines()

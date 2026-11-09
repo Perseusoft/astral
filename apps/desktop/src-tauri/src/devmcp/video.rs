@@ -272,13 +272,9 @@ mod imp {
 
         /// An uncompressed-deflate PNG (stored blocks), RGB.
         fn solid_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
-            let mut raw = Vec::new();
-            for _ in 0..h {
-                raw.push(0);
-                for _ in 0..w {
-                    raw.extend_from_slice(&rgb);
-                }
-            }
+            // Each scanline: filter byte 0, then `w` RGB pixels.
+            let row: Vec<u8> = std::iter::once(0).chain(rgb.repeat(w as usize)).collect();
+            let raw = row.repeat(h as usize);
             // zlib: header, stored blocks, adler32.
             let mut z = vec![0x78, 0x01];
             let chunks: Vec<&[u8]> = raw.chunks(65_535).collect();
