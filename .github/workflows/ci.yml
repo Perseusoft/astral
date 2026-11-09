@@ -101,10 +101,14 @@ jobs:
   #
   # Tests: the developer/testing crates (astral-mcp: the MCP engine, saved
   # tests, reports, transport; astral-test: the headless runner) are the ones
-  # 0.2.0 ships on all three OSes, so they run here on both. The desktop crate's
-  # unit tests run too; on Windows that step is allowed to fail until it has
-  # been green there once (it never ran on Windows before this job), so a red
-  # step is a finding to fix, not a blocked merge.
+  # 0.2.0 ships on all three OSes, so they run here on both, plus the desktop
+  # crate's unit tests.
+  #
+  # Windows: informational until Windows is verified, see #34. There is no
+  # Windows machine to reproduce on before 0.2.0, and the Windows build cannot
+  # be cross-checked from macOS (rquickjs-sys needs the MSVC C toolchain), so
+  # the whole Windows leg is continue-on-error: it reports, it cannot block
+  # main. Make it blocking again once it has been green.
   check-rust-platforms:
     name: check-rust (${{ matrix.os }})
     strategy:
@@ -112,6 +116,8 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # Informational until Windows is verified, see #34 (comment above).
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -138,9 +144,6 @@ jobs:
         run: cargo test -p astral-mcp -p astral-test
 
       - name: Tests (astral-desktop)
-        # TODO: drop continue-on-error on Windows once this step has been green
-        # there (see the comment above the job).
-        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: cargo test -p astral-desktop
 
   test-ts:
@@ -251,6 +254,8 @@ jobs:
   # is not set. If Ubuntu's AppArmor user-namespace restriction ever stops
   # Chrome from starting, doctor.json in the artifacts will say so; set it
   # under `env:` for the ubuntu leg then, never globally.
+  #
+  # Windows: informational until Windows is verified, see #34.
   e2e-runner:
     name: e2e-runner (${{ matrix.os }})
     strategy:
@@ -258,6 +263,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     timeout-minutes: 30
     env:
       # DevLab's seeded demo account password (tools/devlab/server.mjs,
@@ -314,6 +320,7 @@ jobs:
   # bridge built in the same job.
   #
   #   windows-latest  WebView2 is preinstalled; tabs are driven over CDP.
+  #                   Informational until Windows is verified, see #34.
   #   macos-latest    WKWebView, the engine developer mode was built on.
   #   ubuntu-latest   under xvfb-run. Allowed to fail: Linux has no page
   #                   engine for developer mode yet.
@@ -326,7 +333,8 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            experimental: false
+            # Informational until Windows is verified, see #34.
+            experimental: true
           - os: macos-latest
             experimental: false
           - os: ubuntu-latest

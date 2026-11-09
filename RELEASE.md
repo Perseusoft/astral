@@ -173,9 +173,14 @@ y poner `ASTRAL_TEST_PUBLISHED = true` en `apps/landing/src/data/downloads.ts`.
 | Job (`ci.yml`) | SO | Qué demuestra |
 |---|---|---|
 | `test-rust` | ubuntu | clippy + `cargo test --all` |
-| `check-rust (…)` | windows, macos | `cargo check --all-targets`, clippy, `cargo test -p astral-mcp -p astral-test`, `cargo test -p astral-desktop` (en Windows se permite fallar hasta que pase una vez) |
+| `check-rust (…)` | windows, macos | `cargo check --all-targets`, clippy, `cargo test -p astral-mcp -p astral-test`, `cargo test -p astral-desktop` |
 | `e2e-runner (…)` | ubuntu, windows, macos | `astral-test` en release + DevLab + el Chrome del runner: `doctor --probe` y la colección `smoke` del fixture (4/4); sube `junit.xml` y los informes |
-| `desktop-e2e (…)` | windows, macos, ubuntu | `collections_e2e`: la app Tauri real con pestañas WebView2/WKWebView/WebKitGTK, MCP por el puente, contra DevLab. Ubuntu bajo `xvfb-run` y `continue-on-error` hasta que llegue el motor de Linux (`feat/linux-gtk-engine`) |
+| `desktop-e2e (…)` | windows, macos, ubuntu | `collections_e2e`: la app Tauri real con pestañas WebView2/WKWebView/WebKitGTK, MCP por el puente, contra DevLab. Ubuntu bajo `xvfb-run` hasta que llegue el motor de Linux (`feat/linux-gtk-engine`) |
+
+**Windows es informativo** hasta que se verifique (#34): no hay entorno Windows
+antes de 0.2.0, así que los tres jobs de Windows (`check-rust`, `e2e-runner`,
+`desktop-e2e`) llevan `continue-on-error`. Se ejecutan y dan señal real, pero
+no bloquean `main` ni la release. Lo mismo para `desktop-e2e (ubuntu)`.
 
 Los dos e2e son scripts que se ejecutan igual en local:
 
