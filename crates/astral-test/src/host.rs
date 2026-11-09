@@ -1,0 +1,365 @@
+//! [`astral_mcp::server::Host`] over a browser reached by CDP: the seam
+//! that lets a saved test written in the app run unchanged in CI.
+//!
+//! | `Host` | here |
+//! |---|---|
+//! | `open_tab` | `Target.createTarget` (about:blank) in the test's browser context → `attachToTarget {flatten}` → install `capture.js` (page world) and `agent.js` (isolated world) → `Page.navigate` |
+//! | `call_isolated` / `drain_page` | `astral_mcp::cdp::Session::call_function` (isolated world, or the page world on a browser without isolated worlds) |
+//! | `navigate`, `page_state`, `screenshot`, `native_input` | `astral_mcp::cdp::Session` (`Target.getTargetInfo` for the browser's URL and title) |
+//! | `renders` | `false` on `lite`: evidence is DOM snapshots |
+//! | `secret_get` | always an error: there is no keychain in CI |
+//! | `test_runs_dir` | `--out` |
+//! | `on_test_progress` | the runner's step events |
+//!
+//! Each test gets a fresh browser context ([`BrowserHost::begin_test`]):
+//! no cookie, storage or cache crosses from one test to the next.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use astral_mcp::cdp::{self, Channel, Session, SessionState, World};
+use astral_mcp::hub::DevHub;
+use astral_mcp::input::{NativeInput, NativeReport};
+use astral_mcp::policy::{Settings, TabKind};
+use astral_mcp::scripts::{self, CaptureConfig};
+use astral_mcp::server::{Activity, ClientEvent, Host, NavAction, PageState, TabInfo, TabProfile};
+use serde_json::{json, Value};
+use url::Url;
+
+use crate::engine::ws::{is_unsupported, Conn};
+
+/// What `secret_get` says: the keychain is the app's, never the runner's.
+pub const NO_KEYCHAIN: &str = "astral-test cannot read the OS keychain: a credential stored with {\"keychain\": …} only works in the Astral app. \
+For CI, reference it as {\"env\": \"ASTRAL_TEST_<NAME>\"} (set the variable as a CI secret) or {\"local\": \"<key>\"} (.astral/secrets.local.json, gitignored) in .astral/config.json";
+
+/// Per-step progress, as the runner wants it.
+pub type ProgressSink = Box<dyn Fn(astral_mcp::savedexec::TestProgress) + Send + Sync>;
+
+/// A CDP channel on one attached tab.
+#[derive(Clone)]
+pub struct TabChannel {
+    conn: Arc<Conn>,
+    session: String,
+}
+
+impl Channel for TabChannel {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.conn.call(method, params, Some(&self.session)).await
+    }
+}
+
+struct Tab {
+    target: String,
+    session: String,
+    state: Arc<SessionState>,
+    /// The browser has no isolated worlds (some CDP implementations): the
+    /// agent library runs in the page's world instead.
+    page_world_only: AtomicBool,
+}
+
+/// The headless host.
+pub struct BrowserHost {
+    conn: Arc<Conn>,
+    hub: DevHub,
+    settings: Settings,
+    runs_dir: PathBuf,
+    project: PathBuf,
+    capture_key: String,
+    renders: bool,
+    tabs: Mutex<BTreeMap<String, Arc<Tab>>>,
+    context: Mutex<Option<String>>,
+    next_tab: AtomicU64,
+    progress: ProgressSink,
+    notes: Mutex<Vec<String>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl BrowserHost {
+    /// `renders`: the engine produces pixels (screenshots) — `false` for
+    /// Lightpanda.
+    pub fn new(conn: Arc<Conn>, runs_dir: PathBuf, project: PathBuf, renders: bool, progress: ProgressSink) -> Self {
+        Self {
+            conn,
+            hub: DevHub::new(),
+            settings: astral_mcp::headless::headless_settings(),
+            runs_dir,
+            project,
+            capture_key: format!("__astral_devmcp_{}", random_hex()),
+            renders,
+            tabs: Mutex::new(BTreeMap::new()),
+            context: Mutex::new(None),
+            next_tab: AtomicU64::new(1),
+            progress,
+            notes: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Things the engine could not do as the app would (said once each).
+    #[must_use]
+    pub fn take_notes(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.notes))
+    }
+
+    fn note(&self, n: String) {
+        let mut g = lock(&self.notes);
+        if !g.contains(&n) {
+            g.push(n);
+        }
+    }
+
+    /// A fresh browser context for the next test (cookies, storage, cache).
+    /// A browser that cannot make one keeps the default context, noted.
+    pub async fn begin_test(&self) {
+        match self.conn.call("Target.createBrowserContext", json!({ "disposeOnDetach": true }), None).await {
+            Ok(v) => *lock(&self.context) = v.get("browserContextId").and_then(Value::as_str).map(str::to_owned),
+            Err(e) => {
+                *lock(&self.context) = None;
+                self.note(format!("the browser could not create an isolated context per test ({e}): tests share cookies and storage"));
+            }
+        }
+    }
+
+    /// Close the test's tabs and context.
+    pub async fn end_test(&self) {
+        let tabs: Vec<(String, Arc<Tab>)> = std::mem::take(&mut *lock(&self.tabs)).into_iter().collect();
+        for (_, t) in tabs {
+            let _ = tokio::time::timeout(Duration::from_secs(3), self.conn.call("Target.closeTarget", json!({ "targetId": t.target }), None)).await;
+            self.conn.unregister(&t.session);
+        }
+        let ctx = lock(&self.context).take();
+        if let Some(c) = ctx {
+            let _ = tokio::time::timeout(Duration::from_secs(3), self.conn.call("Target.disposeBrowserContext", json!({ "browserContextId": c }), None)).await;
+        }
+    }
+
+    fn tab(&self, id: &str) -> Result<Arc<Tab>, String> {
+        lock(&self.tabs).get(id).cloned().ok_or_else(|| format!("no tab {id}"))
+    }
+
+    fn session(&self, t: &Tab) -> Session<TabChannel> {
+        Session::new(TabChannel { conn: Arc::clone(&self.conn), session: t.session.clone() }, Arc::clone(&t.state))
+    }
+
+    /// The browser's URL and title of a tab (not the page's claim).
+    async fn target_info(&self, t: &Tab) -> Result<(String, String), String> {
+        let v = self.conn.call("Target.getTargetInfo", json!({ "targetId": t.target }), None).await?;
+        let info = v.get("targetInfo").ok_or("no target info")?;
+        Ok((
+            info.get("url").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            info.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        ))
+    }
+
+    /// Run a body in the agent's world: isolated, or the page's on a browser
+    /// without isolated worlds (switched once, noted).
+    async fn call_agent_world(&self, t: &Tab, body: &str, args: &[(&str, String)]) -> Result<Option<String>, String> {
+        let s = self.session(t);
+        if !t.page_world_only.load(Ordering::Relaxed) {
+            match s.call_function(World::Isolated, body, args).await {
+                Err(e) if is_unsupported(&e) => {
+                    t.page_world_only.store(true, Ordering::Relaxed);
+                    self.note(format!("this browser has no isolated JS worlds ({e}): Astral's page library runs in the page's own world"));
+                }
+                other => return other,
+            }
+        }
+        s.call_function(World::Page, body, args).await
+    }
+
+    /// Run a function body in a tab's page world (the probe's checks).
+    ///
+    /// # Errors
+    ///
+    /// No such tab, the page threw, or the protocol error.
+    pub async fn eval_page(&self, tab_id: &str, body: &str) -> Result<Option<String>, String> {
+        let t = self.tab(tab_id)?;
+        within(Duration::from_secs(10), self.session(&t).call_function(World::Page, body, &[])).await
+    }
+
+    async fn install(&self, t: &Tab) -> Result<(), String> {
+        let s = self.session(t);
+        let capture = scripts::capture_source(&self.capture_key, &CaptureConfig { bodies: true, full: true, slow_api_ms: self.settings.slow_api_ms() });
+        match s.install(&capture, scripts::AGENT_JS).await {
+            Ok(()) => Ok(()),
+            Err(e) if is_unsupported(&e) => {
+                // No per-document scripts: the agent library is prepended to
+                // every call anyway; only the page capture (network/console
+                // evidence) is missing.
+                self.note(format!("this browser cannot install scripts for new documents ({e}): network and console evidence is not captured"));
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn random_hex() -> String {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    format!("{:016x}", h.finish())
+}
+
+async fn within<T>(timeout: Duration, f: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(timeout, f).await.unwrap_or_else(|_| Err(format!("the page did not answer within {} s", timeout.as_secs())))
+}
+
+impl Host for BrowserHost {
+    fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    fn hub(&self) -> &DevHub {
+        &self.hub
+    }
+
+    async fn list_tabs(&self) -> Vec<TabInfo> {
+        let tabs: Vec<(String, Arc<Tab>)> = lock(&self.tabs).iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect();
+        let mut out = Vec::with_capacity(tabs.len());
+        for (id, t) in tabs {
+            if self.conn.is_detached(&t.session) {
+                continue;
+            }
+            let (url, title) = self.target_info(&t).await.unwrap_or_default();
+            out.push(TabInfo { id, title: astral_mcp::capture::clean_text(&title, 200, false), url, kind: TabKind::Browser, shared: true, active: true, profile: TabProfile::Ephemeral });
+        }
+        out
+    }
+
+    async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
+        let t = self.tab(tab_id)?;
+        within(timeout, self.call_agent_world(&t, &scripts::agent_call_body(), &[("op", op.to_owned()), ("args", args_json)])).await?.ok_or_else(|| "the page returned nothing".to_owned())
+    }
+
+    async fn drain_page(&self, tab_id: &str) -> Result<Option<String>, String> {
+        let t = self.tab(tab_id)?;
+        within(Duration::from_secs(3), self.session(&t).call_function(World::Page, scripts::CAPTURE_DRAIN_BODY, &[("key", self.capture_key.clone())])).await
+    }
+
+    async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
+        let t = self.tab(tab_id)?;
+        let s = self.session(&t);
+        within(Duration::from_secs(30), async {
+            match action {
+                NavAction::Url(u) => s.navigate(u.as_str()).await,
+                NavAction::Back => s.history(cdp::History::Back).await,
+                NavAction::Forward => s.history(cdp::History::Forward).await,
+                NavAction::Reload => s.history(cdp::History::Reload).await,
+                NavAction::HardReload => s.hard_reload().await,
+            }
+        })
+        .await
+    }
+
+    async fn open_tab(&self, url: Url) -> Result<String, String> {
+        let mut p = json!({ "url": "about:blank" });
+        if let Some(c) = lock(&self.context).clone() {
+            p["browserContextId"] = json!(c);
+        }
+        let target = self.conn.call("Target.createTarget", p, None).await?.get("targetId").and_then(Value::as_str).map(str::to_owned).ok_or("the browser opened no tab")?;
+        let session = self
+            .conn
+            .call("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None)
+            .await?
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or("the browser did not attach to the new tab")?;
+        let state = Arc::new(SessionState::default());
+        self.conn.register(&session, Arc::clone(&state));
+        let t = Arc::new(Tab { target, session, state, page_world_only: AtomicBool::new(false) });
+        let s = self.session(&t);
+        s.ensure_page_enabled().await?;
+        self.install(&t).await?;
+        let id = format!("tab-{}", self.next_tab.fetch_add(1, Ordering::Relaxed));
+        lock(&self.tabs).insert(id.clone(), Arc::clone(&t));
+        s.navigate(url.as_str()).await?;
+        Ok(id)
+    }
+
+    async fn screenshot(&self, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
+        if !self.renders {
+            return Err("this engine (Lightpanda) does not render pages: no screenshots; the run keeps DOM snapshots instead".into());
+        }
+        let t = self.tab(tab_id)?;
+        let height = if full_page {
+            let raw = self
+                .call_agent_world(&t, "return String(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));", &[])
+                .await?;
+            raw.and_then(|s| s.parse::<f64>().ok()).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.min(16_384.0))
+        } else {
+            None
+        };
+        within(Duration::from_secs(15), self.session(&t).screenshot(height)).await
+    }
+
+    fn renders(&self) -> bool {
+        self.renders
+    }
+
+    async fn page_state(&self, tab_id: &str) -> Result<PageState, String> {
+        let t = self.tab(tab_id)?;
+        let url = match self.target_info(&t).await {
+            Ok((u, _)) => u,
+            Err(_) => self.session(&t).page_state().await?.0,
+        };
+        // A context torn down mid-navigation means "loading".
+        let loading = !matches!(self.call_agent_world(&t, "return document.readyState;", &[]).await, Ok(Some(ref s)) if s == "complete");
+        Ok(PageState { url, loading })
+    }
+
+    async fn native_input(&self, tab_id: &str, input: NativeInput) -> Result<NativeReport, String> {
+        let t = self.tab(tab_id)?;
+        let s = self.session(&t);
+        within(Duration::from_secs(20), async {
+            match &input {
+                NativeInput::Click { x, y, count } => s.click(*x, *y, *count).await?,
+                NativeInput::Keys(strokes) => s.keys(strokes).await?,
+            }
+            // Headless: no window, but CDP input needs neither focus nor one.
+            Ok(NativeReport { app_active: true, window_key: true, on_screen: true })
+        })
+        .await
+    }
+
+    fn on_client(&self, _event: ClientEvent) {}
+
+    fn on_activity(&self, _event: Activity) {}
+
+    fn test_runs_dir(&self) -> Option<PathBuf> {
+        Some(self.runs_dir.clone())
+    }
+
+    fn user_projects(&self) -> Vec<PathBuf> {
+        vec![self.project.clone()]
+    }
+
+    fn secret_get(&self, _key: &str) -> Result<Option<String>, String> {
+        Err(NO_KEYCHAIN.into())
+    }
+
+    fn on_test_progress(&self, event: astral_mcp::savedexec::TestProgress) {
+        (self.progress)(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keychain_message_says_what_to_do_in_ci() {
+        assert!(NO_KEYCHAIN.contains("ASTRAL_TEST_") && NO_KEYCHAIN.contains("secrets.local.json"));
+    }
+
+    #[test]
+    fn capture_keys_differ() {
+        assert_ne!(random_hex(), random_hex());
+    }
+}

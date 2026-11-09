@@ -1,0 +1,324 @@
+//! The command line.
+//!
+//! ```text
+//! astral-test run [PATH=.] [--env NAME] [--test ID]... [--collection ID]
+//!                 [--engine lite|cdp] [--cdp-url ws://…] [--reporter pretty|json|junit]...
+//!                 [--out DIR] [--timeout-ms N] [--bail] [--record off|steps|actions|video]
+//! astral-test list [PATH=.] [--json]
+//! astral-test doctor [PATH=.] [--engine lite|cdp] [--cdp-url ws://…] [--probe] [--json]
+//! ```
+//!
+//! Parsing errors exit 2 (as every usage error), `--help`/`--version` 0.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::Fatal;
+
+/// Default and bounds of `--timeout-ms` (one test, end to end).
+pub const DEFAULT_TIMEOUT_MS: u64 = astral_mcp::savedexec::RUN_TIMEOUT_MS;
+pub const MIN_TIMEOUT_MS: u64 = 5_000;
+pub const MAX_TIMEOUT_MS: u64 = astral_mcp::savedexec::MAX_RUN_TIMEOUT_MS;
+/// Where artifacts go when `--out` is not given (relative to the working
+/// directory).
+pub const DEFAULT_OUT: &str = "astral-test-results";
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "astral-test",
+    version,
+    about = "Run Astral's saved tests (.astral/tests/*.astral.js) headless, for CI and coding agents",
+    long_about = "Run Astral's saved tests (.astral/tests/*.astral.js) headless, without the Astral app.\n\n\
+Engines: lite (Lightpanda, if installed: no rendering, DOM snapshots instead of screenshots) or cdp \
+(a Chrome/Chromium/Edge already installed, launched headless, or any DevTools endpoint with --cdp-url). \
+No browser is ever downloaded.\n\n\
+Exit codes: 0 all passed, 1 a test failed, 2 usage or config error, 3 engine error.\n\n\
+For agents: --reporter json prints NDJSON events (run_start, test_start, step_start, step_end, test_end, run_end) on stdout; \
+a failed test_end carries the step, expected vs actual, the URL, a DOM excerpt and console errors."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Run saved tests.
+    Run(RunArgs),
+    /// List the project's saved tests.
+    List(ListArgs),
+    /// Check the project, its config and credentials, and which engines are available.
+    Doctor(DoctorArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EngineKind {
+    /// Lightpanda over CDP: fast, no rendering (DOM snapshots, no screenshots).
+    Lite,
+    /// Chrome / Chromium / Edge over CDP: full fidelity and screenshots.
+    Cdp,
+}
+
+impl EngineKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lite => "lite",
+            Self::Cdp => "cdp",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum)]
+pub enum ReporterKind {
+    /// Human-readable, colored on a terminal (default).
+    Pretty,
+    /// NDJSON events on stdout, one per line.
+    Json,
+    /// junit.xml in --out.
+    Junit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RecordArg {
+    Off,
+    Steps,
+    Actions,
+    Video,
+}
+
+impl RecordArg {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Steps => "steps",
+            Self::Actions => "actions",
+            Self::Video => "video",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct RunArgs {
+    /// The project folder (or any folder inside it): the nearest one holding .astral/.
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    /// An env of .astral/config.json (default: each test's own, else defaultEnv).
+    #[arg(long, value_name = "NAME")]
+    pub env: Option<String>,
+    /// Run only this test id (repeatable).
+    #[arg(long = "test", value_name = "ID")]
+    pub tests: Vec<String>,
+    /// Run the tests of this collection of .astral/config.json.
+    #[arg(long, value_name = "ID", conflicts_with = "tests")]
+    pub collection: Option<String>,
+    /// lite (Lightpanda) or cdp (Chrome/Chromium/Edge). Default: lite if installed, else cdp.
+    #[arg(long, value_enum)]
+    pub engine: Option<EngineKind>,
+    /// A DevTools endpoint to use instead of launching a browser: ws://host:port/devtools/browser/… or http://host:port.
+    #[arg(long, value_name = "URL")]
+    pub cdp_url: Option<String>,
+    /// pretty (default), json (NDJSON on stdout) and/or junit (junit.xml in --out). Repeatable.
+    #[arg(long = "reporter", value_enum, value_name = "KIND")]
+    pub reporters: Vec<ReporterKind>,
+    /// Artifacts folder: <out>/<testId>/report.json, report.html, screenshots or DOM snapshots; junit.xml.
+    #[arg(long, value_name = "DIR", default_value = DEFAULT_OUT)]
+    pub out: PathBuf,
+    /// Time limit of each test, end to end.
+    #[arg(long, value_name = "MS", default_value_t = DEFAULT_TIMEOUT_MS)]
+    pub timeout_ms: u64,
+    /// Stop at the first failing test (the rest are reported skipped).
+    #[arg(long)]
+    pub bail: bool,
+    /// Evidence recorded per test, over each test's own setting.
+    #[arg(long, value_enum)]
+    pub record: Option<RecordArg>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct ListArgs {
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    /// One JSON document on stdout instead of a table.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct DoctorArgs {
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    #[arg(long, value_enum)]
+    pub engine: Option<EngineKind>,
+    #[arg(long, value_name = "URL")]
+    pub cdp_url: Option<String>,
+    /// Also start the engine and check every DevTools capability a replay uses, against a local page.
+    #[arg(long)]
+    pub probe: bool,
+    /// One JSON document on stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// What `--cdp-url` points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CdpTarget {
+    /// A browser WebSocket endpoint.
+    Ws(url::Url),
+    /// An HTTP DevTools endpoint: `/json/version` names the WebSocket.
+    Http(url::Url),
+}
+
+/// Validate `--cdp-url`.
+///
+/// # Errors
+///
+/// Not a URL, or not `ws://` / `http://` (TLS endpoints are not supported).
+pub fn parse_cdp_url(s: &str) -> Result<CdpTarget, Fatal> {
+    let u = url::Url::parse(s.trim()).map_err(|e| Fatal::usage(format!("--cdp-url {s:?} is not a URL: {e}")))?;
+    if u.host_str().is_none() {
+        return Err(Fatal::usage(format!("--cdp-url {s:?} has no host")));
+    }
+    match u.scheme() {
+        "ws" => Ok(CdpTarget::Ws(u)),
+        "http" => Ok(CdpTarget::Http(u)),
+        "wss" | "https" => Err(Fatal::usage(format!("--cdp-url {s:?}: TLS endpoints are not supported; use ws:// or http:// (e.g. through an SSH tunnel)"))),
+        other => Err(Fatal::usage(format!("--cdp-url {s:?}: scheme {other:?} is not ws or http"))),
+    }
+}
+
+impl RunArgs {
+    /// Checks clap cannot express.
+    ///
+    /// # Errors
+    ///
+    /// A usage error (exit 2).
+    pub fn validate(&self) -> Result<(), Fatal> {
+        if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&self.timeout_ms) {
+            return Err(Fatal::usage(format!("--timeout-ms must be between {MIN_TIMEOUT_MS} and {MAX_TIMEOUT_MS}")));
+        }
+        if let Some(u) = &self.cdp_url {
+            parse_cdp_url(u)?;
+            if self.engine == Some(EngineKind::Lite) {
+                return Err(Fatal::usage("--cdp-url drives an existing browser: it goes with --engine cdp, not lite"));
+            }
+        }
+        for t in &self.tests {
+            if !astral_mcp::saved::valid_id(t) {
+                return Err(Fatal::usage(format!("--test {t:?} is not a test id (lower-case letters, digits and -; see astral-test list)")));
+            }
+        }
+        Ok(())
+    }
+
+    /// The reporters asked for, without duplicates; `pretty` when none.
+    #[must_use]
+    pub fn reporters(&self) -> Vec<ReporterKind> {
+        let mut out: Vec<ReporterKind> = Vec::new();
+        for r in &self.reporters {
+            if !out.contains(r) {
+                out.push(*r);
+            }
+        }
+        if out.is_empty() {
+            out.push(ReporterKind::Pretty);
+        }
+        out
+    }
+}
+
+/// Did the raw arguments ask for the JSON reporter? Used to report a
+/// command line that does not parse as a `run_end` event too.
+#[must_use]
+pub fn wants_json(args: &[String]) -> bool {
+    args.windows(2).any(|w| w[0] == "--reporter" && w[1] == "json") || args.iter().any(|a| a == "--reporter=json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("astral-test").chain(args.iter().copied()))
+    }
+
+    fn run(args: &[&str]) -> RunArgs {
+        match parse(args).unwrap().command {
+            Command::Run(r) => r,
+            other => panic!("not run: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn run_defaults() {
+        let r = run(&["run"]);
+        assert_eq!(r.path, PathBuf::from("."));
+        assert_eq!(r.out, PathBuf::from(DEFAULT_OUT));
+        assert_eq!(r.timeout_ms, DEFAULT_TIMEOUT_MS);
+        assert!(r.tests.is_empty() && r.collection.is_none() && r.engine.is_none() && !r.bail);
+        assert_eq!(r.reporters(), [ReporterKind::Pretty]);
+        r.validate().unwrap();
+    }
+
+    #[test]
+    fn run_with_everything() {
+        let r = run(&[
+            "run", "tools/devlab", "--env", "local", "--test", "login-demo", "--test", "signup", "--engine", "cdp", "--cdp-url", "ws://127.0.0.1:9222/devtools/browser/x",
+            "--reporter", "json", "--reporter", "junit", "--reporter", "json", "--out", "/tmp/o", "--timeout-ms", "30000", "--bail", "--record", "off",
+        ]);
+        assert_eq!(r.tests, ["login-demo", "signup"]);
+        assert_eq!(r.engine, Some(EngineKind::Cdp));
+        assert_eq!(r.reporters(), [ReporterKind::Json, ReporterKind::Junit], "duplicates dropped, order kept");
+        assert_eq!(r.record, Some(RecordArg::Off));
+        assert!(r.bail);
+        r.validate().unwrap();
+    }
+
+    #[test]
+    fn usage_errors_exit_2() {
+        for bad in [
+            &["run", "--engine", "chrome"][..],
+            &["run", "--reporter", "tap"],
+            &["run", "--test", "a", "--collection", "smoke"],
+            &["run", "--timeout-ms", "soon"],
+            &["frobnicate"],
+        ] {
+            let e = parse(bad).unwrap_err();
+            assert_eq!(e.exit_code(), 2, "{bad:?}");
+        }
+        assert_eq!(parse(&["--help"]).unwrap_err().exit_code(), 0);
+        assert_eq!(parse(&["--version"]).unwrap_err().exit_code(), 0);
+    }
+
+    #[test]
+    fn validation_after_parsing() {
+        assert_eq!(run(&["run", "--timeout-ms", "10"]).validate().unwrap_err().exit, crate::Exit::Usage);
+        assert!(run(&["run", "--engine", "lite", "--cdp-url", "ws://127.0.0.1:9222"]).validate().unwrap_err().message.contains("--engine cdp"));
+        assert!(run(&["run", "--test", "../etc"]).validate().is_err());
+        assert!(run(&["run", "--cdp-url", "wss://cloud.example/x"]).validate().unwrap_err().message.contains("TLS"));
+    }
+
+    #[test]
+    fn cdp_urls() {
+        assert!(matches!(parse_cdp_url("ws://127.0.0.1:9222/devtools/browser/abc").unwrap(), CdpTarget::Ws(_)));
+        assert!(matches!(parse_cdp_url("http://localhost:9222").unwrap(), CdpTarget::Http(_)));
+        assert!(parse_cdp_url("9222").is_err());
+        assert!(parse_cdp_url("ftp://x").is_err());
+    }
+
+    #[test]
+    fn list_and_doctor() {
+        assert!(matches!(parse(&["list", "--json"]).unwrap().command, Command::List(ListArgs { json: true, .. })));
+        assert!(matches!(parse(&["doctor", "x", "--engine", "lite"]).unwrap().command, Command::Doctor(DoctorArgs { engine: Some(EngineKind::Lite), .. })));
+    }
+
+    #[test]
+    fn json_is_spotted_in_raw_args() {
+        let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(wants_json(&v(&["run", "--reporter", "json", "--bogus"])));
+        assert!(wants_json(&v(&["run", "--reporter=json"])));
+        assert!(!wants_json(&v(&["run", "--reporter", "pretty"])));
+    }
+}

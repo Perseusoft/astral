@@ -12,6 +12,7 @@ members = [
     "crates/mobile-core",
     "crates/astral-mcp",
     "crates/astral-plugins",
+    "crates/astral-test",
     "xtask",
 ]
 

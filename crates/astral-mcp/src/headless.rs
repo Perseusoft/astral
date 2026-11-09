@@ -1,8 +1,8 @@
 //! Replaying saved tests outside the app (`astral-test`, #37).
 //!
 //! A headless runner has no MCP socket, no client and no user: it implements
-//! [`Host`] over some browser (Chrome or Lightpanda over the DevTools
-//! protocol) and calls [`HeadlessRunner::run`] once per test. The replay goes
+//! [`Host`] over some browser (Chrome or Lightpanda, driven over CDP) and
+//! calls [`HeadlessRunner::run`] once per test. The replay goes
 //! through exactly what `test_run` goes through — `savedexec::prepare` finds
 //! the test, its project, env and credentials and opens the tab;
 //! `savedexec::execute` runs the script in the same sandbox, with the same
