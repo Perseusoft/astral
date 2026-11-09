@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Developer mode on Linux: agents connect over MCP and drive WebKitGTK panels with the same tools as on macOS (DevTools feed, saved tests and ▶ Play, collections, screenshots, real clicks and keystrokes, keychain credentials through the Secret Service, clearing site data, page performance). It needs WebKitGTK 2.40 or later; on an older system Astral still starts and Developer mode says what is missing. Test videos are animated PNGs on Linux.
-
 ## [0.2.0] - 2026-11-09
 
 ### Added
@@ -54,13 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `astral-mcp setup --client <name>` registers Astral's MCP server with Claude Code, Codex, VS Code / GitHub Copilot, Cursor, Windsurf, Antigravity or Gemini CLI. It keeps every other server in the file, backs it up first and writes no secrets; `--print` shows the configuration for JetBrains AI Assistant and other clients, and `--instructions` adds a short Astral testing section to `AGENTS.md`.
 - A Claude Code plugin with an Astral testing skill, and a VS Code / Open VSX extension that shows saved tests in the Test Explorer and runs them with `astral-test`. Neither is published yet.
 - Bookmarks that stay on your computer: ☆ in the address bar or ⌘D / Ctrl+D saves a page, a Bookmarks section in the Workspace sidebar has folders and search, bookmarks import from Chrome, Edge, Brave, Arc, Firefox, Safari or an HTML file, and everything exports to a standard bookmarks HTML file.
+- Developer mode on Linux: agents connect over MCP and drive WebKitGTK panels with the same tools as on macOS (DevTools feed, saved tests and ▶ Play, collections, screenshots, real clicks and keystrokes, keychain credentials through the Secret Service, clearing site data, page performance). It needs WebKitGTK 2.40 or later; on an older system Astral still starts and Developer mode says what is missing. Test videos are animated PNGs on Linux and Windows; only macOS also writes an H.264 mp4.
 
 ### Changed
 
 - The browser `</>` button now opens Astral's DevTools drawer; the system Web Inspector is still available from inside the drawer.
 - The browser's Developer menu uses a gear icon so it is not confused with DevTools.
 - Test names, steps, reports and everything Astral tells an agent about a test run are always in English, whatever the page's language.
-- Developer mode is coming to Windows: the MCP bridge connects over a named pipe there and agents will drive pages through WebView2. It is still in progress.
+- Developer mode on Windows (WebView2 driven over CDP, the MCP bridge over a named pipe) ships in 0.2.0 but has not been verified at runtime on a Windows machine yet; it compiles and its CI legs are informational until it is (#34). Report anything that does not work there.
 
 ### Fixed
 
