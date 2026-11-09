@@ -1,14 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
-import type { SavedTest, TestsFinishedEvent, TestsProgressEvent } from './commands';
+import type { AstralEnv, CollectionRun, SavedTest, TestHistoryEntry, TestsFinishedEvent, TestsProgressEvent } from './commands';
 import {
   DEFAULT_SLOW_MO_MS,
+  MAX_ENVS,
   applyFinished,
   applyProgress,
   blankRun,
+  checkBaseUrl,
   clampSlowMo,
+  currentCollectionTest,
+  envDraftsOf,
+  foldCollectionRun,
   folderName,
+  groupByCollection,
   groupTests,
+  historyDots,
+  isBlockedOn,
+  isCollectionRunActive,
+  isEnvProtected,
+  latestCollectionRun,
+  planCollection,
+  readCollectionRun,
+  resolveEnv,
+  toEnvEdits,
+  validateEnvDrafts,
   hoursLeft,
   isDeveloperModeError,
   isRunActive,
@@ -29,6 +45,7 @@ const test = (over: Partial<SavedTest>): SavedTest => ({
   record: 'off',
   credentials: [],
   author: 'agent',
+  readOnly: false,
   createdAt: 1_000,
   ...over,
 });
@@ -250,5 +267,178 @@ describe('run reducer', () => {
       ['', 'pending'],
       ['two', 'running'],
     ]);
+  });
+});
+
+/* ── Issue #36 ─────────────────────────────────────────────────────────────── */
+
+const env = (name: string, baseUrl: string, prot = false): AstralEnv => ({ name, baseUrl, origin: new URL(baseUrl).origin, protected: prot });
+const ENVS = [env('local', 'http://localhost:3000'), env('prod', 'https://app.example', true), env('prod-alias', 'https://app.example/v2'), env('staging', 'https://staging.example')];
+
+const colRun = (over: Partial<CollectionRun> = {}): CollectionRun => ({
+  version: 1,
+  collectionRunId: 'col-1',
+  collectionId: 'smoke',
+  name: 'Smoke',
+  projectRoot: '/p/app',
+  protected: false,
+  status: 'running',
+  current: 0,
+  total: 2,
+  passed: 0,
+  failed: 0,
+  skipped: 0,
+  perTest: [
+    { id: 'a', name: 'A', readOnly: true, status: 'running', replayId: 'play-1', durationMs: 0 },
+    { id: 'b', name: 'B', readOnly: false, status: 'pending', durationMs: 0 },
+  ],
+  startedAt: 100,
+  durationMs: 0,
+  reportHtml: '',
+  reportJson: '',
+  ts: 10,
+  ...over,
+});
+
+describe('groupByCollection', () => {
+  it('groups collections first in config order, a test may be in several, the rest as before', () => {
+    const tests = [
+      test({ id: 'a', projectRoot: '/p/app', createdAt: 1 }),
+      test({ id: 'b', projectRoot: '/p/app', createdAt: 2 }),
+      test({ id: 'c', projectRoot: '/p/app', ticket: 'o/r#1', createdAt: 3 }),
+      test({ id: 'a', projectRoot: '/p/other', createdAt: 4 }),
+      test({ id: 'd', createdAt: 5 }),
+    ];
+    const { collections, rest } = groupByCollection(tests, [
+      { projectRoot: '/p/app/', collections: [{ id: 'smoke', name: 'Smoke', tests: ['b', 'a', 'gone'] }, { id: 'one', name: 'One', tests: ['a'] }] },
+    ]);
+    expect(collections.map((c) => [c.collection.id, c.tests.map((t) => `${t.id}@${t.projectRoot}`), c.missing])).toEqual([
+      ['smoke', ['b@/p/app', 'a@/p/app'], ['gone']],
+      ['one', ['a@/p/app'], []],
+    ]);
+    // Another project's `a` is not the collection's `a`.
+    expect(rest.map((g) => [g.key, g.tests.map((t) => t.id)])).toEqual(groupTests([tests[2], tests[3], tests[4]]).map((g) => [g.key, g.tests.map((t) => t.id)]));
+    expect(rest.flatMap((g) => g.tests.map((t) => `${t.id}@${t.projectRoot ?? ''}`)).sort()).toEqual(['a@/p/other', 'c@/p/app', 'd@']);
+  });
+
+  it('without collections it is groupTests', () => {
+    const tests = [test({ id: 'a', projectRoot: '/p/app' })];
+    expect(groupByCollection(tests, [{ projectRoot: '/p/app', collections: [] }])).toEqual({ collections: [], rest: groupTests(tests) });
+  });
+});
+
+describe('protected envs', () => {
+  it('resolves the env as Rust does: asked, test, default, first', () => {
+    expect(resolveEnv(ENVS, { asked: 'staging', testEnv: 'prod', defaultEnv: 'local' })?.name).toBe('staging');
+    expect(resolveEnv(ENVS, { asked: '', testEnv: 'prod', defaultEnv: 'local' })?.name).toBe('prod');
+    expect(resolveEnv(ENVS, { defaultEnv: 'local' })?.name).toBe('local');
+    expect(resolveEnv(ENVS, {})?.name).toBe('local');
+    expect(resolveEnv(ENVS, { asked: 'nope' })).toBeNull();
+    expect(resolveEnv([], {})).toBeNull();
+  });
+
+  it('an env sharing a protected origin is protected too', () => {
+    expect(isEnvProtected(ENVS[1], ENVS)).toBe(true);
+    expect(isEnvProtected(ENVS[2], ENVS)).toBe(true);
+    expect(isEnvProtected(ENVS[0], ENVS)).toBe(false);
+    expect(isEnvProtected(null, ENVS)).toBe(false);
+  });
+
+  it('blocks only tests that are not readOnly, and plans a collection', () => {
+    const ro = test({ id: 'ro', readOnly: true });
+    const rw = test({ id: 'rw' });
+    expect(isBlockedOn(rw, ENVS[1], ENVS)).toBe(true);
+    expect(isBlockedOn(ro, ENVS[1], ENVS)).toBe(false);
+    expect(isBlockedOn(rw, ENVS[0], ENVS)).toBe(false);
+    const plan = planCollection({ tests: [rw, ro] }, ENVS[2], ENVS);
+    expect([plan.run.map((t) => t.id), plan.skip.map((t) => t.id)]).toEqual([['ro'], ['rw']]);
+  });
+});
+
+describe('env editor validation', () => {
+  it('checks base URLs like Rust', () => {
+    expect(checkBaseUrl(' https://a.example/x ')).toBeNull();
+    expect(checkBaseUrl('http://127.0.0.1:4555')).toBeNull();
+    expect(checkBaseUrl('')).toBe('url_empty');
+    expect(checkBaseUrl('not a url')).toBe('url_invalid');
+    expect(checkBaseUrl('ftp://a.example')).toBe('url_scheme');
+    expect(checkBaseUrl('https://u:p@a.example')).toBe('url_credentials');
+    expect(checkBaseUrl('https://u@a.example')).toBe('url_credentials');
+  });
+
+  it('flags names, duplicates, URLs and the default per row', () => {
+    const v = validateEnvDrafts(
+      [
+        { name: ' local ', baseUrl: 'http://localhost', protected: false },
+        { name: 'local', baseUrl: 'https://b.example', protected: false },
+        { name: 'bad name', baseUrl: 'mailto:x@y', protected: true },
+        { name: 'x'.repeat(65), baseUrl: 'https://c.example', protected: false },
+      ],
+      'prod',
+    );
+    expect(v.ok).toBe(false);
+    expect(v.rows).toEqual([{}, { name: 'name_duplicate' }, { name: 'name_invalid', baseUrl: 'url_scheme' }, { name: 'name_invalid' }]);
+    expect(v.defaultEnv).toBe('default_missing');
+    expect(validateEnvDrafts([{ name: 'a', baseUrl: 'https://a.example', protected: false }], 'a')).toEqual({ ok: true, rows: [{}], tooMany: false });
+    expect(validateEnvDrafts([], '').ok).toBe(true);
+    const many = Array.from({ length: MAX_ENVS + 1 }, (_, i) => ({ name: `e${i}`, baseUrl: 'https://a.example', protected: false }));
+    expect(validateEnvDrafts(many, '')).toMatchObject({ ok: false, tooMany: true });
+  });
+
+  it('round-trips drafts into trimmed edits', () => {
+    expect(envDraftsOf(ENVS.slice(0, 2))).toEqual([
+      { name: 'local', baseUrl: 'http://localhost:3000', protected: false },
+      { name: 'prod', baseUrl: 'https://app.example', protected: true },
+    ]);
+    expect(toEnvEdits([{ name: ' a ', baseUrl: ' https://a.example ', protected: true }, { name: 'b', baseUrl: 'http://b', protected: false }])).toEqual([
+      { name: 'a', baseUrl: 'https://a.example', protected: true },
+      { name: 'b', baseUrl: 'http://b' },
+    ]);
+  });
+});
+
+describe('tests:collection', () => {
+  it('reads a payload and drops malformed ones', () => {
+    expect(readCollectionRun(colRun())).toEqual(colRun());
+    expect(readCollectionRun(null)).toBeNull();
+    expect(readCollectionRun({ ...colRun(), collectionRunId: '' })).toBeNull();
+    expect(readCollectionRun({ ...colRun(), status: 'weird' })).toBeNull();
+    expect(readCollectionRun({ ...colRun(), perTest: 'x' })).toBeNull();
+    expect(readCollectionRun({ ...colRun(), perTest: [{ id: 'a', status: 'bogus' }] })).toBeNull();
+    expect(readCollectionRun({ ...colRun(), ts: 'now' })).toBeNull();
+  });
+
+  it('keeps the newest by ts per run', () => {
+    const empty: ReadonlyMap<string, CollectionRun> = new Map();
+    const one = foldCollectionRun(empty, colRun({ ts: 10 }));
+    expect(one.get('col-1')?.ts).toBe(10);
+    expect(foldCollectionRun(one, colRun({ ts: 5, status: 'failed' }))).toBe(one);
+    expect(foldCollectionRun(one, { junk: true })).toBe(one);
+    const two = foldCollectionRun(one, colRun({ ts: 11, status: 'passed' }));
+    expect(two.get('col-1')?.status).toBe('passed');
+    const other = foldCollectionRun(two, colRun({ collectionRunId: 'col-2', ts: 1 }));
+    expect([...other.keys()]).toEqual(['col-1', 'col-2']);
+  });
+
+  it('finds the running test and the latest run of a collection', () => {
+    expect(currentCollectionTest(colRun())?.id).toBe('a');
+    expect(currentCollectionTest(colRun({ status: 'passed' }))).toBeNull();
+    expect(isCollectionRunActive(colRun())).toBe(true);
+    const runs = [colRun({ collectionRunId: 'c1', startedAt: 1 }), colRun({ collectionRunId: 'c2', startedAt: 5 }), colRun({ collectionRunId: 'c3', startedAt: 9, collectionId: 'other' })];
+    expect(latestCollectionRun(runs, '/p/app/', 'smoke')?.collectionRunId).toBe('c2');
+    expect(latestCollectionRun(runs, '/p/x', 'smoke')).toBeNull();
+  });
+});
+
+describe('historyDots', () => {
+  it('the last n, newest first, with distinct shapes', () => {
+    const h = (status: TestHistoryEntry['status'], at: number): TestHistoryEntry => ({ testId: 't', status, runId: `p${at}`, at, durationMs: 1 });
+    const dots = historyDots([h('passed', 1), h('failed', 3), h('stopped', 2), h('bogus' as never, 4)], 2);
+    expect(dots.map((d) => [d.status, d.glyph, d.at])).toEqual([
+      ['failed', '✕', 3],
+      ['stopped', '■', 2],
+    ]);
+    expect(historyDots(undefined)).toEqual([]);
+    expect(historyDots([h('passed', 1)])[0].color).toBe('var(--green)');
   });
 });
