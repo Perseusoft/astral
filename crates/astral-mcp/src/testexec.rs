@@ -43,6 +43,8 @@ const MARK_LEAD: Duration = Duration::from_millis(150);
 /// [`Handler::capture`] add `errorDetails` and `debug`).
 const FAILED_SHOT: &str = "failure";
 const SHOT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Drawing and clearing the layout outlines.
+const LAYOUT_PAGE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Cursors {
@@ -290,7 +292,11 @@ impl<H: Host> Handler<H> {
         let args = if args.is_object() { args } else { json!({}) };
         match op {
             "begin" => self.test_begin(s, &args, default_tab, run, &settings).await,
-            "end" => self.test_end(s, &args, run).await,
+            "end" => {
+                self.auto_layout_check(s, &args, default_tab, run).await;
+                self.test_end(s, &args, run).await
+            }
+            "assertLayout" => self.assert_layout(s, &args, default_tab, run).await,
             "stepStart" => self.step_start(s, &args).await,
             "stepEnd" => self.step_end(s, &args, run).await,
             "assert" => {
@@ -362,6 +368,7 @@ impl<H: Host> Handler<H> {
             report.test_id = Some(sv.test_id.clone());
             report.ticket.clone_from(&sv.ticket);
             report.env.clone_from(&sv.env_name);
+            report.viewport.clone_from(&sv.viewport);
             crate::savedexec::remember_report(&sv.control.run_id, &id);
         }
         let cursors = self.cursors(tab.as_deref()).await;
@@ -533,6 +540,15 @@ impl<H: Host> Handler<H> {
             }
         }
         r.report.performance = self.run_performance(&r).await;
+        if let (Some(vp), Some(tab)) = (r.report.viewport.as_mut(), r.tab.as_deref()) {
+            // What the test's last page saw (a page without a meta viewport
+            // lays out wider than a mobile viewport, for one).
+            if let Ok(v) = self.page(tab, "layoutMeasure", json!({}), LAYOUT_PAGE_TIMEOUT).await {
+                if let Some(m) = crate::layout::Measured::of(&v) {
+                    vp.emulation.measured = Some(m);
+                }
+            }
+        }
         r.report.finish(now_ms());
         let keep = self.shared.host.settings().test_runs_keep();
         let (dir, root, id, secrets, report) = (r.dir.clone(), r.root.clone(), r.report.id.clone(), r.secrets.clone(), r.report.clone());
@@ -1078,6 +1094,90 @@ impl<H: Host> Handler<H> {
         });
         let a = Assertion { kind: "noErrors".into(), description: desc, pass, expected: None, actual, message: None, ts: now_ms() };
         Ok(Self::assert_result(s, a))
+    }
+
+    // ── Layout (#39) ─────────────────────────────────────────────────────────
+
+    /// `astral.expect.layout()` / `astral.assertLayout()`: the layout probe on
+    /// the run's tab, at the replay's viewport. The check goes to
+    /// `report.layout` and, when it found something, a full-page screenshot
+    /// with the findings outlined to the step. On an engine that does not
+    /// lay out pages the check is recorded `skipped` and no assertion is made:
+    /// it is never a pass.
+    async fn assert_layout(&self, s: &mut TestSession, args: &Value, default_tab: Option<&str>, run: &str) -> Result<Value, String> {
+        let tab = s.default_tab().or(default_tab).ok_or("no tab: pass tabId to run_script or to astral.test")?.to_owned();
+        self.allowed("layout_check", &tab).await?;
+        let opts = crate::layout::CheckOptions::from_args(args)?;
+        let cfg = s.project.as_ref().map(|p| p.config.layout.clone()).unwrap_or_default();
+        let vp = s.saved.as_ref().and_then(|sv| sv.viewport.as_ref()).map(|v| v.viewport.clone());
+        let (mut check, _) = self.layout_probe(&tab, &opts, &cfg, vp.as_ref(), false).await?;
+        if let Some(r) = s.active.as_mut() {
+            check.step = r.step.as_ref().map_or(0, |o| o.step.index);
+            if !check.findings.is_empty() && self.page(&tab, "layoutMarks", check.marks_args(), LAYOUT_PAGE_TIMEOUT).await.is_ok() {
+                let shot = self.save_shot(r, check.step, &format!("layout {}", check.viewport), false, true, run).await;
+                let _ = self.page(&tab, "layoutClear", json!({}), LAYOUT_PAGE_TIMEOUT).await;
+                match shot {
+                    Ok(shot) => {
+                        check.screenshot = Some(shot.file.clone());
+                        match r.step.as_mut() {
+                            Some(o) => o.step.evidence.screenshots.push(shot),
+                            None => r.report.evidence.get_or_insert_with(Evidence::default).screenshots.push(shot),
+                        }
+                    }
+                    Err(e) => tracing::debug!(error = %e, "devmcp: no outlined layout screenshot"),
+                }
+            }
+            r.report.layout.push(check.clone());
+        }
+        let text = check.summary(10);
+        if check.status == crate::layout::CheckStatus::Skipped {
+            return Ok(json!({ "skipped": true, "pass": false, "text": text, "check": check }));
+        }
+        let actual = (!check.findings.is_empty()).then(|| {
+            // Rule and element only: the findings themselves (message, fix,
+            // rect) are in `report.layout`.
+            let errs: Vec<String> = check.findings.iter().filter(|f| f.severity == crate::layout::Severity::Error).map(|f| format!("{} {}", f.rule, f.selector)).collect();
+            let lines = if errs.is_empty() { format!("{} warnings", check.warnings) } else { errs.join("; ") };
+            clean_text(&lines, 600, false)
+        });
+        let a = Assertion {
+            kind: "layout".into(),
+            description: format!("layout at {} has no errors ({} error{}, {} warning{})", check.viewport, check.errors, if check.errors == 1 { "" } else { "s" }, check.warnings, if check.warnings == 1 { "" } else { "s" }),
+            pass: check.status == crate::layout::CheckStatus::Passed,
+            expected: None,
+            actual,
+            message: None,
+            ts: now_ms(),
+        };
+        let mut v = Self::assert_result(s, a);
+        if let Some(o) = v.as_object_mut() {
+            o.insert("check".into(), serde_json::to_value(&check).unwrap_or(Value::Null));
+        }
+        Ok(v)
+    }
+
+    /// `layoutCheck: true` on a replay: once the test body ends with every
+    /// step passed, one more step, `Layout check [<viewport>]`, runs
+    /// [`Self::assert_layout`]. A test that already failed is left as it is.
+    async fn auto_layout_check(&self, s: &mut TestSession, args: &Value, default_tab: Option<&str>, run: &str) {
+        let Some(sv) = s.saved.clone() else { return };
+        if !sv.layout_check || sv.control.stopped() {
+            return;
+        }
+        let Some(r) = s.active.as_ref() else { return };
+        let threw = args.get("error").is_some_and(|e| !e.is_null()) || args.get("assertion").is_some_and(|a| !a.is_null());
+        if threw || r.step.is_some() || r.report.steps.iter().any(|st| st.status == Status::Failed) {
+            return;
+        }
+        let vp = sv.viewport.as_ref().map_or_else(|| "page".to_owned(), |v| v.viewport.name.clone());
+        if self.step_start(s, &json!({ "name": format!("Layout check [{vp}]") })).await.is_err() {
+            return;
+        }
+        let end = match self.assert_layout(s, &json!({}), default_tab, run).await {
+            Ok(_) => json!({}),
+            Err(e) => json!({ "error": e }),
+        };
+        let _ = self.step_end(s, &end, run).await;
     }
 
     fn assert_result(s: &mut TestSession, a: Assertion) -> Value {

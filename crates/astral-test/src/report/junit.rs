@@ -61,7 +61,9 @@ impl Junit {
         }
         for t in &self.tests {
             let file = self.files.iter().find(|(id, _)| id == &t.test_id).map(|(_, f)| format!(" file=\"{}\"", esc(f))).unwrap_or_default();
-            let _ = write!(x, "    <testcase classname=\"{}\" name=\"{}\" time=\"{}\"{file}", esc(&self.suite), esc(&format!("{}: {}", t.test_id, t.name)), secs(t.duration_ms));
+            // One testcase per test × viewport: the viewport is a name suffix.
+            let vp = t.viewport.as_ref().map(|v| format!(" [{}]", v.viewport.name)).unwrap_or_default();
+            let _ = write!(x, "    <testcase classname=\"{}\" name=\"{}\" time=\"{}\"{file}", esc(&self.suite), esc(&format!("{}: {}{vp}", t.test_id, t.name)), secs(t.duration_ms));
             let mut body = String::new();
             match t.status {
                 TestStatus::Passed => {}
@@ -76,8 +78,21 @@ impl Junit {
                     let _ = writeln!(body, "      <{tag} message=\"{}\" type=\"{}\">{}</{tag}>", esc(msg), esc(&kind), esc(&details(t)));
                 }
             }
+            let mut out: Vec<String> = Vec::new();
             if let Some(h) = &t.report_html {
-                let _ = writeln!(body, "      <system-out>{}</system-out>", esc(&format!("report: {h}")));
+                out.push(format!("report: {h}"));
+            }
+            if let Some(v) = &t.viewport {
+                out.push(format!("viewport: {}{}", v.viewport.label(), v.emulation.as_ref().map(|e| format!(" ({})", e.line())).unwrap_or_default()));
+            }
+            for c in &t.layout {
+                out.push(c.summary(10));
+                if let Some(s) = &c.screenshot {
+                    out.push(format!("layout screenshot: {s}"));
+                }
+            }
+            if !out.is_empty() {
+                let _ = writeln!(body, "      <system-out>{}</system-out>", esc(&out.join("\n")));
             }
             if body.is_empty() {
                 x.push_str("/>\n");
@@ -190,6 +205,23 @@ mod tests {
         assert!(!x.contains('\u{1}'), "control characters are dropped");
         assert_eq!(x.matches("<testcase ").count(), 3);
         assert_eq!(x.matches("</testcase>").count(), 3);
+    }
+
+    #[test]
+    fn a_testcase_per_viewport_with_a_name_suffix_and_the_layout_in_system_out() {
+        let mut j = Junit::new(PathBuf::from("/nowhere/junit.xml"));
+        for e in crate::report::testkit::matrix() {
+            j.event(1_793_806_212_000, &e);
+        }
+        let x = j.render();
+        assert_eq!(x.matches("<testcase ").count(), 3);
+        assert!(x.contains("name=\"home: Home [mobile]\"") && x.contains("name=\"home: Home [desktop]\"") && x.contains("name=\"home: Home [tablet]\""), "{x}");
+        assert!(x.contains("tests=\"3\" failures=\"1\""));
+        assert!(x.contains("layout [mobile]: failed — 1 error, 0 warnings\n- error small-text p.legal"), "{x}");
+        assert!(x.contains("layout screenshot: /out/home@mobile/04-step2-layout-mobile.png"));
+        assert!(x.contains("layout [tablet]: skipped — this engine does not lay out pages"), "a skipped check says why: {x}");
+        assert!(x.contains("viewport: mobile 390x844 @3x touch (size emulated, dpr emulated, touch emulated, userAgent emulated)"));
+        assert!(x.contains("Terms") || !x.contains("<conditions>"), "page text is escaped");
     }
 
     #[test]

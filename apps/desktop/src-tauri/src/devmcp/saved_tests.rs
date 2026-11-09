@@ -215,7 +215,7 @@ pub async fn tests_run(
         .as_ref()
         .map(astral_mcp::server::McpServer::player)
         .ok_or("tests run through Developer mode: turn it on (with scripts and tests) in Settings → Developer")?;
-    let req = PlayRequest { id, project_root, env, record, slow_mo_ms, step_mode: step_mode.unwrap_or(false), tab_id };
+    let req = PlayRequest { id, project_root, env, record, slow_mo_ms, step_mode: step_mode.unwrap_or(false), tab_id, viewport: None, layout_check: None };
     let (run_id, tab_id) = player.play(req).await?;
     Ok(RunStarted { run_id, tab_id })
 }

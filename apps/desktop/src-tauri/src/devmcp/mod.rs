@@ -923,6 +923,36 @@ impl Host for DevMcp {
         engine::snapshot(&wv, height).await
     }
 
+    /// The app's engines (WKWebView, WebView2, WebKitGTK) resize the tab's
+    /// panel to the viewport's CSS size; DPR, touch and the user agent stay
+    /// the system's and are reported `notEmulated` (#39).
+    async fn set_viewport(&self, tab_id: &str, viewport: Option<&astral_mcp::layout::Viewport>) -> Result<astral_mcp::layout::Emulation, String> {
+        let wv = self.webview(tab_id)?;
+        if tab_id.starts_with(WINDOW_PREFIX) || crate::commands::streaming_app::is_mounted_service_tab(tab_id) {
+            return Err("viewports apply to browser tabs, not streaming ones".into());
+        }
+        let Some(vp) = viewport else {
+            crate::commands::browser::set_viewport_override(&self.app, tab_id, None)?;
+            use astral_mcp::layout::{Applied, Emulation};
+            return Ok(Emulation {
+                size: Applied::Resized,
+                dpr: Applied::NotEmulated,
+                touch: Applied::NotEmulated,
+                user_agent: None,
+                measured: None,
+                notes: vec!["the panel is back to the size Astral's layout gives it".into()],
+            });
+        };
+        crate::commands::browser::set_viewport_override(&self.app, tab_id, Some((f64::from(vp.width), f64::from(vp.height))))?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut e = astral_mcp::layout::Emulation::resized(vp);
+        e.notes.push("Astral resized the tab's panel to the viewport's CSS size; its device pixel ratio, touch input and user agent are the system's (not emulated)".into());
+        if let Ok(Some(raw)) = engine::call_js(&wv, engine::World::Isolated, astral_mcp::layout::MEASURE_BODY.into(), vec![], Duration::from_secs(3)).await {
+            e.measured = serde_json::from_str::<serde_json::Value>(&raw).ok().as_ref().and_then(astral_mcp::layout::Measured::of);
+        }
+        Ok(e)
+    }
+
     async fn page_state(&self, tab_id: &str) -> Result<PageState, String> {
         let wv = self.webview(tab_id)?;
         let (url, loading) = engine::page_state(&wv).await?;

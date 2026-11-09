@@ -363,6 +363,7 @@ impl<H: Host> Handler<H> {
                 "test_delete" => self.test_delete(args).await,
                 "test_open_in_astral" => self.test_open_in_astral(args).await,
                 "astral_project_info" => self.astral_project_info(args).await,
+                "layout_check" => self.layout_check_tool(id, args, settings).await,
                 "collections_list" => self.collections_list(args).await,
                 "collection_run" => self.collection_run_tool(args).await,
                 "test_history" => self.test_history_tool(args).await,

@@ -12,8 +12,12 @@
 //! ```
 //!
 //! Field names are camelCase like `report.json`. Additive changes keep
-//! [`SCHEMA_VERSION`]; renaming or removing a field bumps it.
+//! [`SCHEMA_VERSION`]; renaming or removing a field bumps it. Viewports
+//! (#39) were additive: with a test × viewport matrix each run of a test has
+//! its own `test_start` … `test_end`, both with `viewport`, and step events
+//! carry the viewport's name; `test_end` may carry `layout` checks.
 
+use astral_mcp::layout::{Emulation, LayoutCheck, Viewport};
 use serde::Serialize;
 
 /// Version of the event schema.
@@ -109,7 +113,21 @@ pub struct RunStart {
     pub out: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The viewport of one run of a test (#39): what was asked and, on
+/// `test_end`, how the engine applied it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewportRef {
+    /// `name`, `width`, `height`, `dpr`, `touch`, `userAgent?`.
+    #[serde(flatten)]
+    pub viewport: Viewport,
+    /// Per part: `emulated` | `resized` | `notEmulated`, and what the page
+    /// measured (`test_end` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emulation: Option<Emulation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestStart {
     pub test_id: String,
@@ -118,9 +136,12 @@ pub struct TestStart {
     pub file: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
-    /// 1-based position in the run.
+    /// 1-based position in the run (each test × viewport counts once).
     pub index: usize,
     pub total: usize,
+    /// The viewport of this run, when the test or collection lists viewports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<ViewportRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -130,6 +151,9 @@ pub struct StepStart {
     /// 1-based `astral.step` index.
     pub step: usize,
     pub name: String,
+    /// The viewport name of the run, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -149,6 +173,8 @@ pub struct StepEnd {
     pub duration_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -274,7 +300,7 @@ pub struct Failure {
     pub hint: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestEnd {
     pub test_id: String,
@@ -298,6 +324,39 @@ pub struct TestEnd {
     /// valued).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// The viewport of this run and how the engine applied it (#39).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<ViewportRef>,
+    /// Layout checks of the run (`astral.expect.layout`, `layoutCheck`):
+    /// `status` passed | failed | skipped (an engine without layout, with
+    /// `reason`), findings with rule, severity, selector, rect, message and
+    /// fix; `screenshot` is an absolute path.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<LayoutCheck>,
+}
+
+impl TestEnd {
+    /// `login [mobile]`, or the id alone.
+    #[must_use]
+    pub fn label(&self) -> String {
+        label(&self.test_id, self.viewport.as_ref())
+    }
+}
+
+impl TestStart {
+    #[must_use]
+    pub fn label(&self) -> String {
+        label(&self.test_id, self.viewport.as_ref())
+    }
+}
+
+/// `id [viewport]`.
+#[must_use]
+pub fn label(id: &str, vp: Option<&ViewportRef>) -> String {
+    match vp {
+        Some(v) => format!("{id} [{}]", v.viewport.name),
+        None => id.to_owned(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -374,7 +433,7 @@ mod tests {
 
     #[test]
     fn every_line_carries_type_schema_version_and_ts() {
-        let e = Event::StepStart(StepStart { test_id: "login".into(), step: 1, name: "Open".into() });
+        let e = Event::StepStart(StepStart { test_id: "login".into(), step: 1, name: "Open".into(), viewport: None });
         let v = line(&e);
         assert_eq!(v, json!({ "type": "step_start", "schemaVersion": SCHEMA_VERSION, "ts": 1_700_000_000_000_i64, "testId": "login", "step": 1, "name": "Open" }));
         assert!(!e.to_line(0).contains('\n'), "one event, one line");
@@ -412,6 +471,8 @@ mod tests {
             report_json: Some("/out/login/report.json".into()),
             report_html: Some("/out/login/report.html".into()),
             warnings: vec![],
+            viewport: None,
+            layout: vec![],
         });
         let v = line(&e);
         assert_eq!(v["type"], "test_end");

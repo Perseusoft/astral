@@ -65,6 +65,21 @@ pub struct CollectionTestResult {
     /// Why it was skipped or failed before running (English).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The viewport of this run of the test (#39): one entry per test ×
+    /// viewport when the collection or the test lists viewports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<String>,
+}
+
+impl CollectionTestResult {
+    /// `login [mobile]`, or the id alone.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match &self.viewport {
+            Some(v) => format!("{} [{v}]", self.id),
+            None => self.id.clone(),
+        }
+    }
 }
 
 /// A collection run: the `tests:collection` event, `report.json` and the
@@ -150,7 +165,7 @@ impl CollectionRun {
             self.total
         );
         for (i, t) in self.per_test.iter().enumerate() {
-            let _ = write!(s, "\n{}. {} {} {}ms", i + 1, t.id, t.status, t.duration_ms);
+            let _ = write!(s, "\n{}. {} {} {}ms", i + 1, t.label(), t.status, t.duration_ms);
             if let Some(r) = &t.run_id {
                 let _ = write!(s, " run {r}");
             }
@@ -226,6 +241,36 @@ pub struct Plan {
     pub protected: bool,
     /// `(test, skip reason)` in order.
     pub tests: Vec<(saved::SavedTest, Option<String>)>,
+    /// Per test (same order): its viewports (empty: one run at the tab's
+    /// own size) and whether its layout is checked (#39).
+    pub viewports: Vec<(Vec<crate::layout::Viewport>, bool)>,
+}
+
+/// One run of a collection: a test at a viewport.
+#[derive(Debug, Clone)]
+pub struct Cell {
+    /// Index into [`Plan::tests`].
+    pub test: usize,
+    pub viewport: Option<crate::layout::Viewport>,
+    pub layout_check: bool,
+}
+
+impl Plan {
+    /// The test × viewport matrix, in run order: each test at each of its
+    /// viewports before the next test.
+    #[must_use]
+    pub fn cells(&self) -> Vec<Cell> {
+        let mut out = Vec::new();
+        for (i, (vps, check)) in self.viewports.iter().enumerate() {
+            if vps.is_empty() {
+                out.push(Cell { test: i, viewport: None, layout_check: *check });
+            }
+            for v in vps {
+                out.push(Cell { test: i, viewport: Some(v.clone()), layout_check: *check });
+            }
+        }
+        out
+    }
 }
 
 /// Check a collection against its project and pick the env: unknown
@@ -242,29 +287,35 @@ pub fn plan(root: &Path, cfg: &ProjectConfig, collection_id: &str, env: Option<&
     let protected = env.as_ref().is_some_and(|e| cfg.is_protected(e));
     let dir = saved::project_tests_dir(root);
     let mut tests = Vec::with_capacity(c.tests.len());
+    let mut viewports = Vec::with_capacity(c.tests.len());
     for id in &c.tests {
         let t = saved::read(&dir, id)?;
         let skip = project::check_protected(cfg, env.as_ref(), &t.meta.id, t.meta.read_only).err();
+        viewports.push(crate::layout::plan_for(cfg, &t.meta, Some(&c))?);
         tests.push((t, skip));
     }
-    Ok(Plan { collection: c, env, protected, tests })
+    Ok(Plan { collection: c, env, protected, tests, viewports })
 }
 
-/// The run's starting state: every test pending (or skipped).
+/// The run's starting state: every test × viewport pending (or skipped).
 fn initial(plan: &Plan, id: &str, root: &Path, started_by: Option<String>) -> CollectionRun {
     let per_test = plan
-        .tests
+        .cells()
         .iter()
-        .map(|(t, skip)| CollectionTestResult {
-            id: t.meta.id.clone(),
-            name: t.meta.name.clone(),
-            read_only: t.meta.read_only,
-            status: if skip.is_some() { "skipped" } else { "pending" }.into(),
-            run_id: None,
-            replay_id: None,
-            report_path: None,
-            duration_ms: 0,
-            reason: skip.clone(),
+        .map(|cell| {
+            let (t, skip) = &plan.tests[cell.test];
+            CollectionTestResult {
+                id: t.meta.id.clone(),
+                name: t.meta.name.clone(),
+                read_only: t.meta.read_only,
+                status: if skip.is_some() { "skipped" } else { "pending" }.into(),
+                run_id: None,
+                replay_id: None,
+                report_path: None,
+                duration_ms: 0,
+                reason: skip.clone(),
+                viewport: cell.viewport.as_ref().map(|v| v.name.clone()),
+            }
         })
         .collect::<Vec<_>>();
     let now = now_ms();
@@ -363,7 +414,7 @@ pub fn render_html(r: &CollectionRun) -> String {
             "<tr><td>{}</td><td>{}<div class=\"why\"><code>{}</code>{}</div>{}</td><td><span class=\"badge {}\">{}</span></td><td>{}</td><td>{link}</td></tr>",
             i + 1,
             esc(&t.name),
-            esc(&t.id),
+            esc(&t.label()),
             if t.read_only { " · readOnly" } else { "" },
             t.reason.as_deref().map(|w| format!("<div class=\"why\">{}</div>", esc(w))).unwrap_or_default(),
             esc(&t.status),
@@ -430,11 +481,11 @@ impl<H: Host> Handler<H> {
         let host = &self.shared.host;
         host.on_collection_progress(run.clone());
         let mut tab: Option<String> = None;
-        for (i, (t, skip)) in plan.tests.iter().enumerate() {
+        for (slot, cell) in plan.cells().into_iter().enumerate() {
+            let (t, skip) = &plan.tests[cell.test];
             if skip.is_some() {
                 continue;
             }
-            let slot = i;
             if ctl.stopped() {
                 run.per_test[slot].status = "skipped".into();
                 run.per_test[slot].reason = Some("the collection was stopped before this test".into());
@@ -455,6 +506,8 @@ impl<H: Host> Handler<H> {
                 slow_mo_ms: Some(req.slow_mo_ms),
                 step_mode: false,
                 tab_id: tab.clone(),
+                viewport: cell.viewport.clone(),
+                layout_check: Some(cell.layout_check),
             };
             let mut prepared = self.prepare(&preq, Arc::clone(&control), per_test).await;
             if prepared.is_err() && preq.tab_id.is_some() {
@@ -704,6 +757,8 @@ mod tests {
             expires_at: None,
             project_root: None,
             read_only,
+            viewports: vec![],
+            layout_check: false,
         };
         saved::write(&saved::project_tests_dir(root), &meta, "1", false).unwrap();
     }
@@ -769,6 +824,46 @@ mod tests {
         assert!(r.lines().contains("1 passed, 1 failed, 1 skipped of 3"));
         let wire = serde_json::to_value(&r).unwrap();
         assert!(wire["perTest"][0]["runId"].is_string() && wire["perTest"][0]["reportPath"].is_null() && wire["collectionRunId"] == "col-abc");
+    }
+
+    #[test]
+    fn the_matrix_expands_test_by_viewport_and_the_collection_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        save(root, "login", true);
+        save(root, "home", true);
+        // home declares its own viewports in its header.
+        let mut t = saved::read(&saved::project_tests_dir(root), "home").unwrap();
+        t.meta.viewports = vec![json!("mobile"), json!({"width": 1024, "height": 768})];
+        saved::write(&saved::project_tests_dir(root), &t.meta, &t.source, true).unwrap();
+        let cfg = project::parse_config(
+            r#"{"envs": {"local": {"baseUrl": "http://127.0.0.1:4555"}},
+                "collections": {"own": {"name": "Own", "tests": ["login", "home"]},
+                                "rwd": {"name": "RWD", "tests": ["login", "home"], "viewports": ["mobile", "tablet", "desktop"], "layoutCheck": true}},
+                "tests": {"login": {"layoutCheck": true}}}"#,
+        )
+        .unwrap();
+        let own = plan(root, &cfg, "own", None).unwrap();
+        let cells = own.cells();
+        let names: Vec<(String, Option<String>, bool)> = cells.iter().map(|c| (own.tests[c.test].0.meta.id.clone(), c.viewport.as_ref().map(|v| v.name.clone()), c.layout_check)).collect();
+        assert_eq!(
+            names,
+            [("login".into(), None, true), ("home".into(), Some("mobile".into()), false), ("home".into(), Some("1024x768".into()), false)],
+            "no viewports: one run at the tab's size; a test's own viewports expand; tests.<id> turns on its layout check"
+        );
+        let rwd = plan(root, &cfg, "rwd", None).unwrap();
+        assert_eq!(rwd.cells().len(), 6, "the collection's viewports win over the test's own");
+        assert!(rwd.cells().iter().all(|c| c.layout_check));
+        let r = initial(&rwd, "col-m", root, None);
+        assert_eq!(r.total, 6);
+        assert_eq!(r.per_test.iter().map(CollectionTestResult::label).collect::<Vec<_>>(), ["login [mobile]", "login [tablet]", "login [desktop]", "home [mobile]", "home [tablet]", "home [desktop]"]);
+        assert_eq!(serde_json::to_value(&r.per_test[0]).unwrap()["viewport"], "mobile");
+        assert!(serde_json::to_value(&initial(&own, "col-o", root, None).per_test[0]).unwrap().get("viewport").is_none(), "absent when the run has none");
+        assert!(r.lines().contains("1. login [mobile] pending"));
+        // A broken header is a plan error, not a silent default.
+        t.meta.viewports = vec![json!("phone")];
+        saved::write(&saved::project_tests_dir(root), &t.meta, &t.source, true).unwrap();
+        assert!(plan(root, &cfg, "own", None).unwrap_err().contains("unknown viewport preset"));
     }
 
     #[test]

@@ -174,6 +174,15 @@ pub trait Host: Send + Sync + 'static {
     fn renders(&self) -> bool {
         true
     }
+    /// Size a tab's viewport (#39): `Some` applies it, `None` gives the tab
+    /// back its own size. Returns what was applied, part by part — a host
+    /// that only resizes says the DPR, touch and user agent are
+    /// `notEmulated` rather than pretending. Hosts that cannot keep the
+    /// default (an error), and runs that ask for a viewport fail with it.
+    fn set_viewport(&self, tab_id: &str, viewport: Option<&crate::layout::Viewport>) -> impl Future<Output = Result<crate::layout::Emulation, String>> + Send {
+        let _ = (tab_id, viewport);
+        async { Err("this Astral cannot change a tab's viewport".to_owned()) }
+    }
     /// The `WKWebView` URL and loading flag for a tab. Hosts that cannot tell keep
     /// the default (an error), and navigation detection then relies on the
     /// page's document id alone.

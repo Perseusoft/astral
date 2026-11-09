@@ -313,8 +313,17 @@ const PRELUDE: &str = r#"(function (g, fns) {
       if (!r.pass) throw new AssertionError(r.text, r.assertion);
       return r.assertion;
     },
+    layout: async function (o) {
+      o = o || {};
+      const r = T('assertLayout', { rules: o.rules, ignore: o.ignore, maxFindings: o.maxFindings });
+      // An engine without layout: recorded as skipped, never a pass.
+      if (r.skipped) return r.check;
+      if (!r.pass) throw new AssertionError(r.text, r.assertion);
+      return r.check;
+    },
   };
   astral.expect = Object.freeze(expect);
+  astral.assertLayout = expect.layout;
   astral.screenshot = async function (args) {
     if (!inTest) return invoke('screenshot', args);
     if (typeof args === 'string') args = { name: args };

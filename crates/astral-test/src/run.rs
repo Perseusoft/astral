@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use astral_mcp::headless::{HeadlessRequest, HeadlessRunner, Stage};
+use astral_mcp::layout::Viewport;
 use astral_mcp::savedexec::TestProgress;
 use astral_mcp::testrun::{self, Status};
 use serde_json::{json, Value};
@@ -23,11 +24,11 @@ use serde_json::{json, Value};
 use crate::cli::RunArgs;
 use crate::engine::{self, discover, Engine};
 use crate::events::{
-    EnvRef, Event, Failure, FailureKind, ProjectRef, RunEnd, RunError, RunErrorKind, RunStart, RunStatus, Runner, StepEnd, StepStart, StepStatus, TestEnd, TestStart, TestStatus, Totals,
+    EnvRef, Event, Failure, FailureKind, ProjectRef, RunEnd, RunError, RunErrorKind, RunStart, RunStatus, Runner, StepEnd, StepStart, StepStatus, TestEnd, TestStart, TestStatus, Totals, ViewportRef,
 };
 use crate::failure;
 use crate::host::BrowserHost;
-use crate::project::{self, Project, TestEntry};
+use crate::project::{self, Project, Selected, TestEntry};
 use crate::report::{self, Emitter};
 use crate::{Exit, Fatal, RUNNER, VERSION};
 
@@ -35,6 +36,8 @@ use crate::{Exit, Fatal, RUNNER, VERSION};
 #[derive(Default)]
 struct Tracker {
     test: String,
+    /// The viewport of the run (one test × viewport cell at a time).
+    viewport: Option<String>,
     started: HashMap<usize, (String, Instant)>,
     ended: HashSet<usize>,
     secrets: Vec<String>,
@@ -61,7 +64,7 @@ fn on_progress(tracker: &Mutex<Tracker>, emitter: &Emitter, p: &TestProgress) {
         match p.status {
             "running" if p.action.is_none() && !t.started.contains_key(&p.step_index) => {
                 t.started.insert(p.step_index, (p.step_name.clone(), Instant::now()));
-                Some(Event::StepStart(StepStart { test_id: p.test_id.clone(), step: p.step_index, name: p.step_name.clone() }))
+                Some(Event::StepStart(StepStart { test_id: p.test_id.clone(), step: p.step_index, name: p.step_name.clone(), viewport: t.viewport.clone() }))
             }
             "passed" | "failed" if !t.ended.contains(&p.step_index) => {
                 t.ended.insert(p.step_index);
@@ -73,6 +76,7 @@ fn on_progress(tracker: &Mutex<Tracker>, emitter: &Emitter, p: &TestProgress) {
                     status: if p.status == "passed" { StepStatus::Passed } else { StepStatus::Failed },
                     duration_ms,
                     error: p.error.as_deref().map(|e| failure::scrub(e, &t.secrets)),
+                    viewport: t.viewport.clone(),
                 }))
             }
             _ => None,
@@ -141,6 +145,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     let root = project::find_root(&args.path)?;
     let proj = project::load(&root)?;
     let selected = proj.select(&args.tests, args.collection.as_deref(), args.env.as_deref())?;
+    let cells = matrix(&proj, &selected, args.collection.as_deref())?;
     let run_env = proj.check_env(args.env.as_deref())?;
     std::fs::create_dir_all(out).map_err(|e| Fatal::usage(format!("could not create --out {}: {e}", out.display())))?;
     let found = discover::find(env);
@@ -174,12 +179,14 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     let mut totals = Totals::default();
     let mut exit = Exit::Pass;
     let mut stop_reason: Option<String> = None;
-    let total = selected.len();
-    for (i, sel) in selected.iter().enumerate() {
+    let total = cells.len();
+    for (i, cell) in cells.iter().enumerate() {
+        let sel = cell.sel;
         let t = sel.entry;
         if stop_reason.is_none() && interrupted.load(Ordering::SeqCst) {
             stop_reason = Some("interrupted (Ctrl-C)".into());
         }
+        let vp_ref = cell.viewport.as_ref().map(|v| ViewportRef { viewport: v.clone(), emulation: None });
         let start = TestStart {
             test_id: t.id().to_owned(),
             name: t.test.meta.name.clone(),
@@ -187,10 +194,11 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             ticket: t.test.meta.ticket.clone(),
             index: i + 1,
             total,
+            viewport: vp_ref.clone(),
         };
         if let Some(r) = &stop_reason {
             emitter.emit(&Event::TestStart(start));
-            let end = skipped(t, r.clone());
+            let end = skipped(t, r.clone(), vp_ref);
             totals.add(end.status);
             emitter.emit(&Event::TestEnd(end));
             continue;
@@ -198,7 +206,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
         if let Some(why) = &sel.skip {
             // Protected env, test not readOnly: the app's refusal as the reason.
             emitter.emit(&Event::TestStart(start));
-            let mut end = skipped(t, why.clone());
+            let mut end = skipped(t, why.clone(), vp_ref);
             if sel.explicit {
                 // Asked for by name: refusing it is a usage error, not a quiet skip.
                 end.status = TestStatus::Error;
@@ -211,7 +219,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             continue;
         }
         emitter.emit(&Event::TestStart(start));
-        let end = run_one(args, &proj, t, sel.env.clone(), &eng, &host, &runner, &tracker, emitter, out).await;
+        let end = run_one(args, &proj, t, sel.env.clone(), cell, &eng, &host, &runner, &tracker, emitter, out).await;
         let status = end.status;
         let kind = end.failure.as_ref().map(|f| f.kind);
         totals.add(status);
@@ -226,7 +234,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             exit = exit.worst(Exit::Engine);
             stop_reason = Some(format!("the browser is gone: {why}"));
         } else if args.bail && matches!(status, TestStatus::Failed | TestStatus::Error) {
-            stop_reason = Some(format!("--bail: {} did not pass", t.id()));
+            stop_reason = Some(format!("--bail: {} did not pass", crate::events::label(t.id(), cell.viewport.as_ref().map(|v| ViewportRef { viewport: v.clone(), emulation: None }).as_ref())));
         }
     }
 
@@ -246,7 +254,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     Ok(exit)
 }
 
-fn skipped(t: &TestEntry, reason: String) -> TestEnd {
+fn skipped(t: &TestEntry, reason: String, viewport: Option<ViewportRef>) -> TestEnd {
     TestEnd {
         test_id: t.id().to_owned(),
         name: t.test.meta.name.clone(),
@@ -259,7 +267,39 @@ fn skipped(t: &TestEntry, reason: String) -> TestEnd {
         report_json: None,
         report_html: None,
         warnings: vec![],
+        viewport,
+        layout: vec![],
     }
+}
+
+/// One run of the matrix: a selected test at one viewport (or at the
+/// engine's own size when it lists none).
+pub struct Cell<'a> {
+    pub sel: &'a Selected<'a>,
+    pub viewport: Option<Viewport>,
+    pub layout_check: bool,
+}
+
+/// The test × viewport matrix, in run order (each test at each of its
+/// viewports before the next test). A collection's `viewports` win over the
+/// tests' own (`astral_mcp::layout::plan_for`).
+///
+/// # Errors
+///
+/// A test whose `viewports` are invalid (exit 2, before any browser starts).
+pub fn matrix<'a>(proj: &Project, selected: &'a [Selected<'a>], collection: Option<&str>) -> Result<Vec<Cell<'a>>, Fatal> {
+    let col = collection.and_then(|c| proj.collections.get(c));
+    let mut out = Vec::new();
+    for sel in selected {
+        let (vps, layout_check) = astral_mcp::layout::plan_for(&proj.config, &sel.entry.test.meta, col).map_err(|e| Fatal::usage(e).with_hint("fix the test's viewports (see docs/Astral_Tests.md)"))?;
+        if vps.is_empty() {
+            out.push(Cell { sel, viewport: None, layout_check });
+        }
+        for v in vps {
+            out.push(Cell { sel, viewport: Some(v), layout_check });
+        }
+    }
+    Ok(out)
 }
 
 fn simple_failure(kind: FailureKind, message: String, hint: Option<String>) -> Failure {
@@ -311,12 +351,12 @@ fn settle_dir(out: &Path, report_id: &str, test_id: &str) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one test, its context
-async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<String>, eng: &Engine, host: &Arc<BrowserHost>, runner: &HeadlessRunner<BrowserHost>, tracker: &Mutex<Tracker>, emitter: &Emitter, out: &Path) -> TestEnd {
+async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<String>, cell: &Cell<'_>, eng: &Engine, host: &Arc<BrowserHost>, runner: &HeadlessRunner<BrowserHost>, tracker: &Mutex<Tracker>, emitter: &Emitter, out: &Path) -> TestEnd {
     let t0 = Instant::now();
     let secrets = proj.known_secrets();
     {
         let mut tr = lock(tracker);
-        *tr = Tracker { test: t.id().to_owned(), secrets: secrets.clone(), ..Tracker::default() };
+        *tr = Tracker { test: t.id().to_owned(), viewport: cell.viewport.as_ref().map(|v| v.name.clone()), secrets: secrets.clone(), ..Tracker::default() };
     }
     let mut warnings = proj.credential_warnings(t);
     host.begin_test().await;
@@ -326,6 +366,8 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
         env,
         record: args.record.map(|r| r.as_str().to_owned()),
         timeout: Duration::from_millis(args.timeout_ms),
+        viewport: cell.viewport.clone(),
+        layout_check: cell.layout_check,
     };
     let outcome = runner.run(&req).await;
     let report = outcome.report_id.as_deref().and_then(|id| testrun::read_report(out, id).ok());
@@ -352,6 +394,7 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
                         status: if s.status == Status::Failed { StepStatus::Failed } else { StepStatus::Passed },
                         duration_ms: s.duration_ms,
                         error: s.error.clone(),
+                        viewport: cell.viewport.as_ref().map(|v| v.name.clone()),
                     })
                 })
                 .collect()
@@ -376,8 +419,27 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
         report_json: None,
         report_html: None,
         warnings,
+        viewport: cell.viewport.as_ref().map(|v| ViewportRef { viewport: v.clone(), emulation: report.as_ref().and_then(|(r, _)| r.viewport.as_ref()).map(|r| r.emulation.clone()) }),
+        layout: vec![],
     };
-    let dir = outcome.report_id.as_deref().filter(|_| report.is_some()).map(|id| settle_dir(out, id, t.id()));
+    // One folder per test × viewport: <out>/<testId>, or <out>/<testId>@<viewport>.
+    let folder = cell.viewport.as_ref().map_or_else(|| t.id().to_owned(), |v| format!("{}@{}", t.id(), v.name));
+    let dir = outcome.report_id.as_deref().filter(|_| report.is_some()).map(|id| settle_dir(out, id, &folder));
+    if let Some((r, _)) = &report {
+        let base = dir.clone().unwrap_or_else(|| out.to_path_buf());
+        end.layout = r
+            .layout
+            .iter()
+            .cloned()
+            .map(|mut c| {
+                c.screenshot = c.screenshot.map(|f| base.join(f).display().to_string());
+                c
+            })
+            .collect();
+        for c in r.layout.iter().filter(|c| c.status == astral_mcp::layout::CheckStatus::Skipped) {
+            end.warnings.push(format!("layout not checked at {}: {}", c.viewport, c.reason.as_deref().unwrap_or("skipped")));
+        }
+    }
     if let Some(d) = &dir {
         end.report_dir = Some(d.display().to_string());
         end.report_json = Some(d.join("report.json").display().to_string());
@@ -437,5 +499,60 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<Stri
             _ => TestStatus::Failed,
         };
     }
+    // A layout check this engine could not make is never a pass: a run that
+    // otherwise passed is reported skipped, with the reason.
+    if end.status == TestStatus::Passed {
+        if let Some(c) = end.layout.iter().find(|c| c.status == astral_mcp::layout::CheckStatus::Skipped) {
+            end.status = TestStatus::Skipped;
+            end.skip_reason = Some(format!("layout not checked at {}: {}", c.viewport, c.reason.as_deref().unwrap_or("skipped")));
+        }
+    }
     end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join(".astral/tests");
+        std::fs::create_dir_all(&t).unwrap();
+        std::fs::write(
+            d.path().join(".astral/config.json"),
+            r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"}},
+               "collections":{"rwd":{"name":"RWD","tests":["a-home","b-plain"],"viewports":["mobile","desktop"],"layoutCheck":true}},
+               "tests":{"b-plain":{"layoutCheck":true}}}"#,
+        )
+        .unwrap();
+        let h = |id: &str, extra: &str| format!("/* astral-test {{\"version\":1,\"id\":\"{id}\",\"name\":\"{id}\",\"createdAt\":1{extra}}} */\nreturn 1;\n");
+        std::fs::write(t.join("a-home.astral.js"), h("a-home", r#","viewports":["mobile",{"width":1024,"height":768,"name":"laptop"},"tablet"]"#)).unwrap();
+        std::fs::write(t.join("b-plain.astral.js"), h("b-plain", "")).unwrap();
+        d
+    }
+
+    fn names(cells: &[Cell<'_>]) -> Vec<String> {
+        cells.iter().map(|c| format!("{}@{}{}", c.sel.entry.id(), c.viewport.as_ref().map_or("-", |v| v.name.as_str()), if c.layout_check { "+layout" } else { "" })).collect()
+    }
+
+    #[test]
+    fn the_matrix_is_test_by_viewport_in_order_and_a_collection_wins() {
+        let d = project();
+        let p = project::load(d.path()).unwrap();
+        let all = p.select(&[], None, None).unwrap();
+        assert_eq!(names(&matrix(&p, &all, None).unwrap()), ["a-home@mobile", "a-home@laptop", "a-home@tablet", "b-plain@-+layout"], "no viewports: one run as before");
+        let col = p.select(&[], Some("rwd"), None).unwrap();
+        assert_eq!(names(&matrix(&p, &col, Some("rwd")).unwrap()), ["a-home@mobile+layout", "a-home@desktop+layout", "b-plain@mobile+layout", "b-plain@desktop+layout"]);
+    }
+
+    #[test]
+    fn a_bad_viewport_is_a_usage_error_before_any_browser_starts() {
+        let d = project();
+        std::fs::write(d.path().join(".astral/tests/a-home.astral.js"), "/* astral-test {\"version\":1,\"id\":\"a-home\",\"name\":\"a\",\"createdAt\":1,\"viewports\":[\"watch\"]} */\nreturn 1;\n").unwrap();
+        let p = project::load(d.path()).unwrap();
+        let all = p.select(&["a-home".into()], None, None).unwrap();
+        let e = matrix(&p, &all, None).err().unwrap();
+        assert_eq!(e.exit, Exit::Usage);
+        assert!(e.message.contains("unknown viewport preset \"watch\""), "{}", e.message);
+    }
 }

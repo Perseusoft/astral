@@ -82,6 +82,10 @@ pub(crate) struct SavedCtx {
     pub(crate) control: Arc<RunControl>,
     /// The collection run this replay is part of (#36).
     pub(crate) collection_run: Option<String>,
+    /// The viewport this replay runs at, as the host applied it (#39).
+    pub(crate) viewport: Option<crate::layout::ViewportRun>,
+    /// Check the layout once the test's steps pass (#39).
+    pub(crate) layout_check: bool,
 }
 
 // ── Run control ──────────────────────────────────────────────────────────────
@@ -522,6 +526,13 @@ pub struct PlayRequest {
     pub slow_mo_ms: Option<u64>,
     pub step_mode: bool,
     pub tab_id: Option<String>,
+    /// Run at this viewport (#39). `None`: the first of the test's own
+    /// viewports, if it declares any, else the tab's own size. Runners that
+    /// expand the test × viewport matrix pass each one.
+    pub viewport: Option<crate::layout::Viewport>,
+    /// Check the layout after the test (`None`: the test's and the
+    /// project's `layoutCheck`).
+    pub layout_check: Option<bool>,
 }
 
 /// A replay ready to go: the tab exists, the code and context are built.
@@ -625,6 +636,13 @@ impl<H: Host> Handler<H> {
             None => RecordMode::Steps,
             Some(m) => RecordMode::parse(m).ok_or("record must be 'off', 'steps', 'actions' or 'video'")?,
         };
+        let viewports = match args.get("viewports") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(v) => {
+                crate::layout::parse_viewports(v, "viewports")?;
+                v.as_array().cloned().unwrap_or_default()
+            }
+        };
         let picked = self.pick_project(arg_str(args, "project")).await?;
         if !temporary && picked.is_none() {
             return Err("no project to save into: save it with temporary: true, or ask the user to add the project folder in Astral → Settings → Developer → Projects (or connect from a client whose roots include the repo)".into());
@@ -688,6 +706,8 @@ impl<H: Host> Handler<H> {
             expires_at: temporary.then(|| saved::expiry(now, arg_u64(args, "ttlDays"))),
             project_root: if temporary { root.as_ref().map(|r| r.display().to_string()) } else { None },
             read_only: arg_bool(args, "readOnly"),
+            viewports,
+            layout_check: arg_bool(args, "layoutCheck"),
         };
         let (d2, m2, s2) = (dir.clone(), meta.clone(), script.clone());
         let path = tokio::task::spawn_blocking(move || saved::write(&d2, &m2, &s2, replace)).await.map_err(|e| e.to_string())??;
@@ -783,7 +803,7 @@ impl<H: Host> Handler<H> {
         if self.shared.test_running(&t.meta.id) {
             return Err(format!("{} is already running in Astral; wait for it to finish (test_runs_list) or let the user stop it", t.meta.id));
         }
-        let req = PlayRequest { id: t.meta.id.clone(), project_root: root.clone(), env: env.clone(), record: None, slow_mo_ms: Some(slow_mo_ms), step_mode: false, tab_id: None };
+        let req = PlayRequest { id: t.meta.id.clone(), project_root: root.clone(), env: env.clone(), record: None, slow_mo_ms: Some(slow_mo_ms), step_mode: false, tab_id: None, viewport: None, layout_check: None };
         // The run belongs to this session: its actions are audited under
         // this client and its tab shows this client's activity.
         let handler = Arc::new(Handler::for_session(Arc::clone(&self.shared), self.session));
@@ -834,6 +854,8 @@ impl<H: Host> Handler<H> {
             slow_mo_ms: arg_u64(args, "slowMoMs"),
             step_mode: false,
             tab_id: arg_str(args, "tabId").map(str::to_owned),
+            viewport: crate::layout::viewport_arg(args)?,
+            layout_check: None,
         };
         let timeout = Duration::from_millis(arg_u64(args, "timeoutMs").unwrap_or(RUN_TIMEOUT_MS).clamp(5000, MAX_RUN_TIMEOUT_MS));
         let control = RunControl::new(new_run_id(), req.id.clone(), req.slow_mo_ms.unwrap_or(0), false);
@@ -869,6 +891,9 @@ impl<H: Host> Handler<H> {
             None => None,
             Some(m) => Some(RecordMode::parse(m).ok_or("record must be 'off', 'steps', 'actions' or 'video'")?),
         };
+        let (planned, planned_check) = crate::layout::plan_for(&cfg, &t.meta, None)?;
+        let viewport = req.viewport.clone().or_else(|| planned.into_iter().next());
+        let layout_check = req.layout_check.unwrap_or(planned_check);
         let settings = self.shared.host.settings();
         if !settings.enabled || !settings.groups.allows(ToolGroup::Tests) {
             return Err("tests are off: turn on Developer mode, scripts and tests in Astral → Settings → Developer".into());
@@ -891,13 +916,31 @@ impl<H: Host> Handler<H> {
             let opts = json!({ "name": t.meta.name, "record": record.unwrap_or(t.meta.record) });
             format!("const __astralSaved = {opts}; let __astralValue; await astral.test(__astralSaved.name, async () => {{ __astralValue = await (async () => {{{}\n}})(); }}, __astralSaved); return __astralValue;", t.source)
         };
+        let viewport = match &viewport {
+            Some(vp) => Some(self.apply_viewport(&tab, vp, req.tab_id.is_none(), &run).await?),
+            None => None,
+        };
         let ctx = Arc::new(ProjectCtx { root, config: cfg, env: env.clone() });
-        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None };
+        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None, viewport, layout_check };
         Ok(Prepared { code, tab, ctx, saved, timeout })
+    }
+
+    /// Size the replay's tab to `vp` (and, for a tab it just opened, load
+    /// its page again so the first document sees the viewport's size and
+    /// user agent).
+    async fn apply_viewport(&self, tab: &str, vp: &crate::layout::Viewport, opened: bool, run: &str) -> Result<crate::layout::ViewportRun, String> {
+        let emulation = self.shared.host.set_viewport(tab, Some(vp)).await.map_err(|e| format!("could not set viewport {}: {e}", vp.label()))?;
+        if opened {
+            if let Err(e) = self.script_call("reload", json!({ "tabId": tab }), None, run).await {
+                tracing::debug!(error = %e, "devmcp: reload after setting the viewport");
+            }
+        }
+        Ok(crate::layout::ViewportRun { viewport: vp.clone(), emulation })
     }
 
     pub(crate) async fn execute(&self, p: Prepared) -> ToolOut {
         let control = Arc::clone(&p.saved.control);
+        let sized = p.saved.viewport.is_some().then(|| p.tab.clone());
         let job = crate::script::ScriptJob {
             code: p.code,
             timeout: p.timeout,
@@ -907,7 +950,15 @@ impl<H: Host> Handler<H> {
             cancel: Arc::clone(&control.cancel),
             run: control.run_id.clone(),
         };
-        self.run_job(job).await
+        let out = self.run_job(job).await;
+        if let Some(tab) = sized {
+            // Give the tab back its own size (the next test of a collection
+            // sets its own).
+            if let Err(e) = self.shared.host.set_viewport(&tab, None).await {
+                tracing::debug!(error = %e, "devmcp: resetting the viewport");
+            }
+        }
+        out
     }
 
     /// `tests:progress` for a replay.
@@ -1107,6 +1158,8 @@ mod tests {
             expires_at: None,
             project_root: project_root.map(|p| p.display().to_string()),
             read_only: false,
+            viewports: vec![],
+            layout_check: false,
         };
         saved::write(&saved::project_tests_dir(&root), &meta("login", "Perseusoft/astral#31", false, None), "await astral.step('Sign in', async () => {});\nawait astral.step(\"Pay\", () => 1);", false).unwrap();
         saved::write(&tmp, &meta("scratch", "Perseusoft/astral#32", true, Some(&root)), "1", false).unwrap();

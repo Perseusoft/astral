@@ -43,6 +43,14 @@
 //!
 //! `collections` groups saved tests (ids of `.astral/tests/`) to run in
 //! order; an id that names no saved test is an error ([`check_collections`]).
+//!
+//! ## Viewports and layout (#39)
+//!
+//! A collection may list `viewports` (presets `mobile`, `tablet`, `desktop`
+//! or `{width, height, dpr?, touch?, userAgent?, name?}`) and `layoutCheck:
+//! true`; so may a test, in its header or in `tests.<id>` here. `layout`
+//! holds the project's `ignore` selectors and `thresholds`
+//! (`crate::layout`).
 //! An env with `"protected": true` (e.g. production) only runs tests whose
 //! header says `"readOnly": true` ([`check_protected`]): agents and headless
 //! runners are refused, the UI asks for confirmation and blocks the others.
@@ -288,6 +296,22 @@ pub struct Collection {
     pub name: String,
     /// Saved test ids, in run order.
     pub tests: Vec<String>,
+    /// Run every test at each of these (over the tests' own); empty: the
+    /// tests' own viewports, else one run at the engine's size.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub viewports: Vec<crate::layout::Viewport>,
+    /// Check the layout after each test, at each viewport.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub layout_check: bool,
+}
+
+/// `tests.<id>`: per-test settings kept in the config instead of the
+/// test's header.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestSettings {
+    pub viewports: Vec<crate::layout::Viewport>,
+    pub layout_check: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -298,6 +322,10 @@ pub struct ProjectConfig {
     pub credentials: BTreeMap<String, Credential>,
     /// `collections`, by id.
     pub collections: BTreeMap<String, Collection>,
+    /// `tests.<id>`: viewports and layout check per saved test.
+    pub tests: BTreeMap<String, TestSettings>,
+    /// `layout`: ignore selectors and thresholds of every layout check.
+    pub layout: crate::layout::LayoutConfig,
     /// Things worth telling the user that do not stop the config from loading.
     pub warnings: Vec<String>,
 }
@@ -375,6 +403,11 @@ pub fn validate_collections<S: AsRef<str>>(cfg: &ProjectConfig, known: &[S]) -> 
             return Err(format!("collections.{}.tests: no saved test {} in .astral/tests/ (test_list lists them)", c.id, missing.join(", ")));
         }
     }
+    for id in cfg.tests.keys() {
+        if !known.iter().any(|k| k.as_ref() == id) {
+            return Err(format!("tests.{id}: no saved test {id} in .astral/tests/ (test_list lists them)"));
+        }
+    }
     Ok(())
 }
 
@@ -384,7 +417,7 @@ pub fn validate_collections<S: AsRef<str>>(cfg: &ProjectConfig, known: &[S]) -> 
 ///
 /// As [`validate_collections`].
 pub fn check_collections(cfg: &ProjectConfig, root: &Path) -> Result<(), String> {
-    if cfg.collections.is_empty() {
+    if cfg.collections.is_empty() && cfg.tests.is_empty() {
         return Ok(());
     }
     let known: Vec<String> = crate::saved::list(&crate::saved::project_tests_dir(root)).into_iter().map(|t| t.meta.id).collect();
@@ -419,7 +452,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     let Value::Object(top) = v else { return Err("must be a JSON object".into()) };
     let mut cfg = ProjectConfig::default();
     for k in top.keys() {
-        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "$schema") {
+        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "tests" | "layout" | "$schema") {
             cfg.warnings.push(format!("unknown key {k:?} ignored"));
         }
     }
@@ -514,6 +547,12 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     if let Some(cols) = top.get("collections") {
         cfg.collections = parse_collections(cols, &mut cfg.warnings)?;
     }
+    if let Some(t) = top.get("tests") {
+        cfg.tests = parse_test_settings(t, &mut cfg.warnings)?;
+    }
+    if let Some(l) = top.get("layout") {
+        cfg.layout = crate::layout::parse_layout_config(l, &mut cfg.warnings)?;
+    }
     Ok(cfg)
 }
 
@@ -538,10 +577,45 @@ fn parse_collections(v: &Value, warnings: &mut Vec<String>) -> Result<BTreeMap<S
             }
             tests.push(t.to_owned());
         }
-        for k in o.keys().filter(|k| !matches!(k.as_str(), "name" | "tests")) {
+        for k in o.keys().filter(|k| !matches!(k.as_str(), "name" | "tests" | "viewports" | "layoutCheck")) {
             warnings.push(format!("collections.{id}: unknown key {k:?} ignored"));
         }
-        out.insert(id.clone(), Collection { id: id.clone(), name: name.chars().take(120).collect(), tests });
+        let (viewports, layout_check) = viewports_and_check(o, &format!("collections.{id}"))?;
+        out.insert(id.clone(), Collection { id: id.clone(), name: name.chars().take(120).collect(), tests, viewports, layout_check });
+    }
+    Ok(out)
+}
+
+/// `viewports` and `layoutCheck` of a collection or a `tests.<id>` entry.
+fn viewports_and_check(o: &Map<String, Value>, at: &str) -> Result<(Vec<crate::layout::Viewport>, bool), String> {
+    let viewports = match o.get("viewports") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => crate::layout::parse_viewports(v, &format!("{at}.viewports"))?,
+    };
+    let check = match o.get("layoutCheck") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(format!("{at}.layoutCheck must be true or false")),
+    };
+    Ok((viewports, check))
+}
+
+/// `tests`: `{ "<test id>": { "viewports": [...], "layoutCheck": true } }`.
+/// Ids are checked for shape here and for existence by
+/// [`validate_collections`].
+fn parse_test_settings(v: &Value, warnings: &mut Vec<String>) -> Result<BTreeMap<String, TestSettings>, String> {
+    let Value::Object(map) = v else { return Err("tests must be an object of {\"<test id>\": {\"viewports\": […], \"layoutCheck\": true}}".into()) };
+    let mut out = BTreeMap::new();
+    for (id, t) in map {
+        if !crate::saved::valid_id(id) {
+            return Err(format!("tests.{id:?}: keys are saved test ids (lowercase letters, digits and dashes)"));
+        }
+        let Value::Object(o) = t else { return Err(format!("tests.{id} must be an object with viewports and/or layoutCheck")) };
+        for k in o.keys().filter(|k| !matches!(k.as_str(), "viewports" | "layoutCheck")) {
+            warnings.push(format!("tests.{id}: unknown key {k:?} ignored"));
+        }
+        let (viewports, layout_check) = viewports_and_check(o, &format!("tests.{id}"))?;
+        out.insert(id.clone(), TestSettings { viewports, layout_check });
     }
     Ok(out)
 }
@@ -1319,6 +1393,44 @@ mod tests {
     }
 
     #[test]
+    fn viewports_tests_and_layout_parse_and_absent_means_none() {
+        let c = parse_config(
+            r#"{"collections": {"rwd": {"name": "RWD", "tests": ["home"], "viewports": ["mobile", {"name": "fold", "width": 280, "height": 653, "dpr": 2.5, "touch": true}], "layoutCheck": true},
+                                "plain": {"name": "Plain", "tests": ["home"]}},
+                "tests": {"home": {"viewports": ["desktop"], "layoutCheck": true}, "login": {}},
+                "layout": {"ignore": [".chat"], "thresholds": {"minFontPx": 11}}}"#,
+        )
+        .unwrap();
+        let rwd = c.collection("rwd").unwrap();
+        assert_eq!(rwd.viewports.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["mobile", "fold"]);
+        assert!(rwd.layout_check && rwd.viewports[1].touch);
+        let plain = c.collection("plain").unwrap();
+        assert!(plain.viewports.is_empty() && !plain.layout_check, "backward compatible: nothing set, nothing changes");
+        assert_eq!(c.tests["home"].viewports[0].width, 1440);
+        assert!(c.tests["home"].layout_check && !c.tests["login"].layout_check);
+        assert_eq!(c.layout.ignore, [".chat"]);
+        assert!((c.layout.thresholds.min_font_px - 11.0).abs() < f64::EPSILON);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(parse_config("{}").unwrap().layout, crate::layout::LayoutConfig::default());
+        for (bad, msg) in [
+            (r#"{"collections": {"a": {"name": "A", "tests": [], "viewports": ["phone"]}}}"#, "collections.a.viewports[0]: unknown viewport preset"),
+            (r#"{"collections": {"a": {"name": "A", "tests": [], "viewports": []}}}"#, "1 to 8 viewports"),
+            (r#"{"collections": {"a": {"name": "A", "tests": [], "layoutCheck": "yes"}}}"#, "layoutCheck must be true or false"),
+            (r#"{"tests": {"Bad Id": {}}}"#, "saved test ids"),
+            (r#"{"tests": {"x": {"viewports": [{"width": 10, "height": 10}]}}}"#, "tests.x.viewports[0].width"),
+            (r#"{"tests": []}"#, "tests must be an object"),
+            (r#"{"layout": {"ignore": ".a"}}"#, "layout.ignore must be an array"),
+        ] {
+            let e = parse_config(bad).unwrap_err();
+            assert!(e.contains(msg), "{bad}: {e}");
+        }
+        // tests.<id> must name a saved test, like collections.
+        let unknown = parse_config(r#"{"tests": {"ghost": {"layoutCheck": true}}}"#).unwrap();
+        assert!(validate_collections(&unknown, &["home"]).unwrap_err().contains("tests.ghost"));
+        assert!(validate_collections(&unknown, &["ghost"]).is_ok());
+    }
+
+    #[test]
     fn collections_and_protected_envs_parse() {
         let c = parse_config(
             r#"{"envs": {"local": {"baseUrl": "http://127.0.0.1:4555"}, "prod": {"baseUrl": "https://devlab.test", "protected": true}},
@@ -1375,6 +1487,8 @@ mod tests {
             expires_at: None,
             project_root: None,
             read_only: false,
+            viewports: vec![],
+            layout_check: false,
         };
         crate::saved::write(&crate::saved::project_tests_dir(root), &meta, "1", false).unwrap();
         assert_eq!(load_config_checked(root).unwrap().unwrap().collections["smoke"].tests, ["login"]);
