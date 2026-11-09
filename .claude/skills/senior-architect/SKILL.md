@@ -5,7 +5,7 @@ description: Comprehensive software architecture skill for designing scalable, m
 
 # Senior Architect
 
-> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. Opus may be used for complex architectural analysis (trade-offs, system design decisions). For any implementation output — diagrams, scaffolding, code, configs — delegate to a Sonnet-backed subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`) via the `Agent` tool with `model: "sonnet"`.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here the orchestrator or `uadp-architect` decides, and `rust-engineer` or `typescript-pro` builds.
 
 Complete toolkit for senior architect with modern tools and best practices.
 

@@ -5,7 +5,7 @@ description: Creates or validates UADP schema types and autodiscovery manifests.
 
 # UADP Schema & Manifest
 
-> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit schema files, manifests, or adapter YAML yourself — delegate to the `uadp-architect` subagent (or `rust-engineer` / `typescript-pro` for language-specific parts) via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here `uadp-architect` designs, and `rust-engineer` and `typescript-pro` build.
 
 Adds a UADP schema type to the spec and to both implementations, or checks a manifest against the spec.
 

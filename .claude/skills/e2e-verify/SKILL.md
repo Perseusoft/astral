@@ -5,7 +5,7 @@ description: Runs Astral's end-to-end checks safely on the current OS - the astr
 
 # Astral End-to-End Verification
 
-> **Execution model**: follow `CLAUDE.md` → "Orchestration Model". The orchestrating session picks what to run; `rust-engineer` runs it and reads the output.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here the orchestrator picks what to run, and `runner` runs it (`rust-engineer` if a failure needs a fix).
 
 Sources: `RELEASE.md` → "Lo que CI comprueba en cada PR", `docs/Astral_Tests.md` → "Plataformas" and "Verificación en Linux", `docs/Astral_Test_Runner.md`, and the header comment of each example.
 

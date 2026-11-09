@@ -5,7 +5,7 @@ description: Extends the Astral monorepo with a new Rust crate or TypeScript pac
 
 # Astral Monorepo Setup
 
-> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit/Bash scaffolding yourself — delegate each implementation step to a Sonnet-backed subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`) via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here `rust-engineer` or `typescript-pro` builds.
 
 The monorepo is a Cargo workspace (root `Cargo.toml`) plus a pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`, `integrations/vscode`). The current layout is in `CLAUDE.md` → "Architecture"; `docs/Astral_Repo_Guide.md` is the original plan and differs from the tree in places.
 

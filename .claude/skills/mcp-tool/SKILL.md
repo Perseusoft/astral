@@ -5,7 +5,7 @@ description: Adds or changes a tool in Astral's MCP server (crates/astral-mcp), 
 
 # Astral MCP Tool
 
-> **Execution model**: follow `CLAUDE.md` → "Orchestration Model". The orchestrating session plans; `rust-engineer` implements. Hand the docs step to the same agent.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here `rust-engineer` builds, docs included.
 
 A tool is declared once in a catalog and that single entry feeds `tools/list`, authorization, the `astral.*` script API and its help text. The work is keeping the places below in step. Read `docs/Astral_Developer.md` §2 and the module comments at the top of `policy.rs`, `tools.rs` and `server.rs` first.
 

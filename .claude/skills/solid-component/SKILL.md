@@ -5,7 +5,7 @@ description: Creates Solid.js UADP renderer components driven by ComponentConfig
 
 # Solid.js UADP Component Creator
 
-> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit the component yourself — delegate to the `typescript-pro` subagent via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here `typescript-pro` builds.
 
 Creates Solid.js components in `packages/uadp-renderer/` that render UADP data types driven by ComponentConfig JSON.
 

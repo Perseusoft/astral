@@ -5,7 +5,7 @@ description: UI design system toolkit for Senior UI Designer including design to
 
 # UI Design System
 
-> **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit tokens, components, or handoff docs yourself — delegate to the `typescript-pro` or `ui-ux-designer` subagent via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
+> **Execution model**: follow `CLAUDE.md` → "Orchestration Model"; here `ui-ux-designer` critiques, and `typescript-pro` builds.
 
 Professional toolkit for creating and maintaining scalable design systems.
 
