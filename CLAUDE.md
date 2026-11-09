@@ -47,6 +47,18 @@ All project specs live in `docs/`:
 | `docs/Astral_Bookmarks.md` | Local-first bookmarks: SQLite store, sync-ready model, browser/HTML import, HTML export, UI |
 | `docs/Astral_Developer.md` | Developer mode entry point: connect an MCP agent, tool groups, DevTools drawer, test runs, saved tests, performance, chat Browse mode, plugins |
 | `docs/Astral_Tests.md` | Saved tests, `.astral/config.json` and keychain credentials, page performance |
+| `docs/Astral_Test_Runner.md` | `astral-test`: headless runner for saved tests in CI and locally (no bundled browser), NDJSON/JUnit output, engines, GitHub Actions |
+| `docs/Astral_Integrations.md` | Editor and agent integrations: `astral-mcp setup` per client, AGENTS.md section, Claude Code plugin, VS Code / Open VSX extension |
+| `docs/Astral_Plugins.md` | Local app plugins: discovery, pairing, security, plugin types, UI and agent integration |
+| `docs/Astral_Plugins_SDK.md` | Plugin author guide: the `astral-plugin/1` HTTP + SSE contract, manifest, pairing, conformance |
+| `docs/Astral_Agentic_Models.md` | LLM models, system prompts and the tool-calling flow in the gateway and Tauri |
+| `docs/Astral_Dual_Mode.md` | UADP mode vs Web mode (DuckDuckGo) search: architecture, toggle, desktop and gateway flows |
+| `docs/Astral_MiniTV.md` | Mini TV floating player, picture-in-picture window, playback arbiter, loopback embed origin |
+| `docs/Astral_Streaming_DRM.md` | Why DRM streaming services (Widevine) cannot play inside Astral |
+| `docs/UADP_Channel.md` | `uadp:channel`, `playback` and `uadp:schedule_entry` (UADP_Flexibility §25) |
+| `docs/astral-sentinel.md` | `astral-sentinel`: identity, account and sync service, data schema, UADP API |
+| `docs/Astral_Demo_Videos.md` | Production guide for the demo videos |
+| `docs/SIGNING.md` | Code-signing setup: Apple Developer, SignPath, Tauri updater keys |
 | `docs/TASKS.md` | Milestone task board (M1–M11), prefix tags `[RUST]` `[TS]` `[PROTO]` `[INFRA]` `[DOC]` |
 | `docs/SETUP_UBUNTU.md` | Ubuntu dev environment setup |
 
