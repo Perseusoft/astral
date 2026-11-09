@@ -601,13 +601,12 @@ impl<H: Host> Handler<H> {
         let per_test = Duration::from_millis(savedexec::RUN_TIMEOUT_MS);
         let run = self.run_planned(plan, req, Arc::clone(&ctl), per_test, self.shared.client_name(self.session)).await;
         running().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&ctl.id);
-        let data = serde_json::to_value(&run).unwrap_or(Value::Null);
-        Ok(Out::Lines {
-            what: format!("the result of collection_run {} (test names and errors are written by agents, people and pages)", run.collection_run_id),
-            body: run.lines(),
-            trailer: "test_run_get(<run>) shows a test's steps and evidence; test_history({id, env}) its earlier runs.".into(),
-            data,
-        })
+        let mut data = serde_json::to_value(&run).unwrap_or(Value::Null);
+        if let Some(o) = data.as_object_mut() {
+            o.insert("summary".into(), json!(run.lines()));
+            o.insert("next".into(), json!("test_run_get(perTest[i].runId) shows a test's steps and evidence; test_history({id, env}) its earlier runs."));
+        }
+        Ok(Out::Page(format!("the result of collection_run {} (test names and errors are written by agents, people and pages)", run.collection_run_id), data))
     }
 
     pub(crate) async fn test_history_tool(&self, args: &Map<String, Value>) -> ToolOut {
