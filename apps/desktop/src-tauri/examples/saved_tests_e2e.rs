@@ -110,7 +110,7 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     let base = std::env::var("SAVED_TESTS_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:4555".into());
     let bridge = std::env::var("SAVED_TESTS_E2E_BRIDGE").expect("SAVED_TESTS_E2E_BRIDGE");
     let root = make_project(&home, &base);
-    let data = home.join("Library/Application Support/astral");
+    let data = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::write(data.join("projects.json"), json!([{ "root": root.display().to_string(), "addedAt": 1 }]).to_string()).unwrap();
 
     astral_desktop::commands::browser::browser_tab_open(app.clone(), TAB.into(), Some(format!("{base}/")), 0.0, 40.0, 1000.0, 760.0, None)
@@ -183,7 +183,7 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
 
 fn main() {
     let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
-    let settings_dir = home.join("Library/Application Support/astral");
+    let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
     std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"script":true}}"#).unwrap();
 

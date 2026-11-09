@@ -17,7 +17,7 @@
 //! ```
 //!
 //! `HOME` is overridden so settings, the audit log and the test runs go to a
-//! scratch directory (`$HOME/Library/Application Support/astral/test-runs`).
+//! scratch directory (`<data_dir>/astral/test-runs`, under that `HOME`).
 //! The example resets DevLab first (`POST /__devlab/reset`). It opens
 //! nothing on its own: it prints the report paths. One line per check;
 //! exits 1 on the first failure.
@@ -117,7 +117,7 @@ fn check_run(label: &str, run: &Value, want: &str) -> (PathBuf, Value) {
     let dir = PathBuf::from(run["dir"].as_str().unwrap_or_default());
     let report: Value = serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap_or_default()).unwrap_or(Value::Null);
     let html = std::fs::read_to_string(dir.join("report.html")).unwrap_or_default();
-    check(&format!("{label}: report.json and report.html written"), report["id"] == run["id"] && html.contains("<html lang=\"es\""), &dir.display().to_string());
+    check(&format!("{label}: report.json and report.html written"), report["id"] == run["id"] && html.contains("<html lang=\"en\""), &dir.display().to_string());
     let bytes = all_bytes(&dir);
     for s in SECRETS {
         check(&format!("{label}: «{s}» appears nowhere in the run folder"), !bytes.windows(s.len()).any(|w| w == s.as_bytes()), "");
@@ -228,7 +228,12 @@ return await astral.test('Reset a forgotten password', async () => {{
     let video = &report["video"];
     check("forgot password: frames recorded", video["frames"].as_array().is_some_and(|f| f.len() >= 8), &video.to_string());
     check("forgot password: animated PNG written", video["file"] == "recording.png" && dir.join("recording.png").exists(), &video.to_string());
-    check("forgot password: H.264 mp4 written by AVFoundation", video["mp4"] == "recording.mp4" && std::fs::metadata(dir.join("recording.mp4")).is_ok_and(|m| m.len() > 1000), &video.to_string());
+    if cfg!(target_os = "macos") {
+        check("forgot password: H.264 mp4 written by AVFoundation", video["mp4"] == "recording.mp4" && std::fs::metadata(dir.join("recording.mp4")).is_ok_and(|m| m.len() > 1000), &video.to_string());
+    } else {
+        // No native encoder off macOS (`devmcp/video.rs`): the animated PNG is the video.
+        check("forgot password: no mp4 off macOS, the animated PNG stands in", video.get("mp4").is_none_or(Value::is_null) && !dir.join("recording.mp4").exists(), &video.to_string());
+    }
     println!("      report: {}", dir.join("report.html").display());
 
     // ── (c) Checkout fails: evidence of the failure. record: steps ──
@@ -279,8 +284,8 @@ return await astral.test('Pay in the store', async () => {{
 }
 
 fn main() {
-    let dir = std::env::var("HOME").expect("HOME");
-    let settings_dir = std::path::Path::new(&dir).join("Library/Application Support/astral");
+    assert!(std::env::var_os("HOME").is_some(), "run with a scratch HOME");
+    let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
     std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"script":true,"passwordFields":true}}"#).unwrap();
 

@@ -1,0 +1,331 @@
+//! End-to-end check of the page-engine calls the other examples leave out,
+//! against real tab webviews and DevLab, over MCP (the bridge binary):
+//!
+//! * an agent opens a tab (`open_tab`), sees it in `list_tabs` and snapshots it;
+//! * `page_performance` reports measured Navigation Timing and paint metrics;
+//! * `reload` keeps DevLab's cached `/assets/version.js`, `hard_reload`
+//!   fetches it again (the engine's cache bypass);
+//! * clearing site data (`browser_site_data::clear_webview`, the user action
+//!   behind the drawer's button) removes the session cookie and localStorage;
+//! * `screenshot` returns a PNG;
+//! * a saved test whose password is in the **OS keychain**
+//!   (`identity_broker::SecretStore`: Keychain on macOS, Credential Manager
+//!   on Windows, Secret Service on Linux) signs in, and its report has the
+//!   screenshot it took.
+//!
+//! Written for #34 phase 5 (WebKitGTK) but platform-neutral. Needs a window
+//! server (Xvfb on Linux), DevLab and, on Linux, an unlocked Secret Service:
+//!
+//! ```text
+//! node tools/devlab/server.mjs --port 4555 &
+//! cargo build -p astral-mcp
+//! HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d)/dev \
+//!   ENGINE_E2E_URL=http://127.0.0.1:4555 ENGINE_E2E_BRIDGE=target/debug/astral-mcp \
+//!   cargo run -p astral-desktop --example engine_e2e
+//! ```
+//!
+//! `ENGINE_E2E_OUT=<dir>` also writes the screenshot there. Prints one line
+//! per check; exits 1 on the first failure.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use astral_desktop::commands::browser_site_data::{clear_webview, SiteDataKind};
+use base64::Engine as _;
+use serde_json::{json, Value};
+use tauri::{Listener as _, Manager as _};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+const PASSWORD: &str = "Demo1234!";
+const KEYCHAIN_ID: &str = "devlab.kc.password";
+
+struct Mcp {
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    id: u64,
+    seen: String,
+}
+
+impl Mcp {
+    async fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let msg = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+        self.stdin.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(120), self.lines.next_line()).await.expect("timeout").unwrap().expect("bridge closed");
+            self.seen.push_str(&line);
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"] == json!(self.id) && v.get("method").is_none() {
+                return v;
+            }
+        }
+    }
+    async fn call(&mut self, tool: &str, args: Value) -> Value {
+        self.request("tools/call", json!({"name": tool, "arguments": args})).await["result"].clone()
+    }
+    async fn eval(&mut self, tab: &str, expression: &str) -> String {
+        text(&self.call("evaluate", json!({"tabId": tab, "expression": expression})).await)
+    }
+}
+
+fn text(r: &Value) -> String {
+    r["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+/// The JSON inside an untrusted-content wrapper.
+fn body(r: &Value) -> Value {
+    let t = text(r);
+    let start = t.find(">>>\n").map_or(0, |i| i + 4);
+    let end = t.rfind("\n<<<END").unwrap_or(t.len());
+    serde_json::from_str(&t[start..end]).unwrap_or_else(|e| json!({"unparsed": t, "error": e.to_string()}))
+}
+
+fn check(name: &str, ok: bool, detail: &str) {
+    println!("{} {name}{}", if ok { "PASS" } else { "FAIL" }, if ok { String::new() } else { format!(": {detail}") });
+    if !ok {
+        std::process::exit(1);
+    }
+}
+
+/// DevLab's asset version badge (from the cached `/assets/version.js`).
+async fn asset_version(mcp: &mut Mcp, tab: &str) -> String {
+    // The page's badge: the isolated world sees the DOM, not the page's globals.
+    let v = mcp.eval(tab, "document.getElementById('asset-version').textContent").await;
+    v.split(|c: char| c.is_whitespace() || c == '"').find(|s| s.starts_with("v-")).unwrap_or_default().to_owned()
+}
+
+fn make_project(home: &Path, base: &str) -> PathBuf {
+    let root = home.join("devlab-engine");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join(".astral")).unwrap();
+    let cfg = json!({
+        "project": "devlab",
+        "envs": { "local": { "baseUrl": base } },
+        "defaultEnv": "local",
+        "credentials": { "devlab.kc": { "username": "demo@devlab.test", "password": { "keychain": KEYCHAIN_ID } } }
+    });
+    std::fs::write(root.join(".astral/config.json"), serde_json::to_vec_pretty(&cfg).unwrap()).unwrap();
+    root
+}
+
+#[allow(clippy::too_many_lines)] // one scenario, one check per line
+async fn scenario(app: tauri::AppHandle, home: PathBuf) {
+    let base = std::env::var("ENGINE_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:4555".into());
+    let bridge = std::env::var("ENGINE_E2E_BRIDGE").expect("ENGINE_E2E_BRIDGE");
+    let out = std::env::var_os("ENGINE_E2E_OUT").map(PathBuf::from);
+    let root = make_project(&home, &base);
+    let data = dirs::data_dir().expect("a data directory under HOME").join("astral");
+    std::fs::write(data.join("projects.json"), json!([{ "root": root.display().to_string(), "addedAt": 1 }]).to_string()).unwrap();
+
+    // The keychain secret, written the way the Tests panel writes it.
+    let key = astral_mcp::project::keychain_key(&root, KEYCHAIN_ID);
+    let entry = serde_json::to_string(&astral_mcp::project::KeychainEntry { v: PASSWORD.into(), origins: vec![base.clone()] }).unwrap();
+    let stored = identity_broker::SecretStore::set(astral_mcp::project::KEYCHAIN_SCOPE, &key, &entry)
+        .and_then(|()| identity_broker::SecretStore::get(astral_mcp::project::KEYCHAIN_SCOPE, &key));
+    check("the OS keychain stores and returns the credential", stored.as_ref().is_ok_and(|v| v.as_deref() == Some(entry.as_str())), &format!("{stored:?}"));
+
+    let mut child = tokio::process::Command::new(&bridge).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bridge");
+    let mut mcp = Mcp { stdin: child.stdin.take().unwrap(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), id: 0, seen: String::new() };
+    let init = mcp.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "engine-e2e", "version": "1"}})).await;
+    check("initialize through the real bridge and socket", init["result"]["serverInfo"]["name"] == "astral", &init.to_string());
+    mcp.stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
+
+    // ── An agent's tab ──
+    let r = mcp.call("open_tab", json!({"url": format!("{base}/")})).await;
+    let tab = text(&r).split('"').find(|s| s.starts_with("panel-mcp-")).unwrap_or_default().to_owned();
+    check("open_tab opens a tab the agent can reach", r["isError"] != true && !tab.is_empty(), &text(&r));
+    let tabs = text(&mcp.call("list_tabs", json!({})).await);
+    check("list_tabs shows it with its title", tabs.contains(&tab) && tabs.contains("DevLab"), &tabs);
+    let snap = text(&mcp.call("snapshot", json!({"tabId": tab})).await);
+    check("snapshot of the agent's tab (isolated world)", snap.contains("[ref=e") && snap.contains("button \"Sign in\""), &snap);
+    let idle = text(&mcp.call("wait_for", json!({"tabId": tab, "networkIdle": true, "timeoutMs": 8000})).await);
+    check("wait_for networkIdle", idle.contains("\"met\":true"), &idle);
+
+    // ── Performance ──
+    let mut perf = String::new();
+    for _ in 0..20 {
+        perf = text(&mcp.call("page_performance", json!({"tabId": tab})).await);
+        if perf.contains("TTFB") && perf.contains("FCP") && !perf.contains("FCP pending") && perf.contains("load ") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let vitals = perf.lines().find(|l| l.starts_with("vitals:")).unwrap_or_default().to_owned();
+    let navigation = perf.lines().find(|l| l.starts_with("navigation:")).unwrap_or_default().to_owned();
+    check(
+        "page_performance: TTFB, FCP and LCP measured, Navigation Timing phases",
+        ["TTFB", "FCP", "LCP"].iter().all(|m| vitals.contains(&format!("{m} ")) && !vitals.contains(&format!("{m} pending")) && !vitals.contains(&format!("{m} unsupported")))
+            && navigation.contains("DOMContentLoaded")
+            && navigation.contains("load "),
+        &perf,
+    );
+    println!("      {vitals}");
+    println!("      {navigation}");
+
+    // ── Reload vs hard reload ──
+    let v1 = asset_version(&mut mcp, &tab).await;
+    check("DevLab's cached asset loaded", !v1.is_empty(), &v1);
+    let r = text(&mcp.call("reload", json!({"tabId": tab})).await);
+    check("reload", r.contains("\"navigated\":true"), &r);
+    let v2 = asset_version(&mut mcp, &tab).await;
+    println!("      asset after reload: {v2} (before: {v1}){}", if v1 == v2 { ", served from the cache" } else { ", revalidated" });
+    let r = text(&mcp.call("hard_reload", json!({"tabId": tab})).await);
+    check("hard_reload", r.contains("\"navigated\":true"), &r);
+    let v3 = asset_version(&mut mcp, &tab).await;
+    check("hard_reload bypassed the cache (a new copy of the asset)", !v3.is_empty() && v3 != v2, &format!("{v2} -> {v3}"));
+
+    // ── Clear site data ──
+    // Sign in through DevLab's own form: an HttpOnly session cookie,
+    // localStorage keys and IndexedDB, listed by the page's storage panel.
+    // (`evaluate` cannot touch storage or cookies itself: it is denied them.)
+    let snap = text(&mcp.call("snapshot", json!({"tabId": tab, "compact": false})).await);
+    let ref_of = |needle: &str| {
+        snap.lines().find(|l| l.contains(needle)).and_then(|l| l.split("[ref=").nth(1)).and_then(|r| r.split(']').next()).unwrap_or("e0").to_owned()
+    };
+    let (user, pass, submit) = (ref_of("textbox \"Username\""), ref_of("textbox \"Password\""), ref_of("button \"Sign in\""));
+    for (r, v) in [(&user, "demo"), (&pass, "demo")] {
+        let t = mcp.call("type", json!({"tabId": tab, "ref": r, "text": v})).await;
+        check("type into DevLab's sign-in form", t["isError"] != true, &text(&t));
+    }
+    let c = mcp.call("click", json!({"tabId": tab, "ref": submit})).await;
+    check("click Sign in", c["isError"] != true, &text(&c));
+    let storage = "document.querySelector('[data-testid=storage-local]').textContent";
+    let mut local = String::new();
+    for _ in 0..20 {
+        local = mcp.eval(&tab, storage).await;
+        if local.contains("devlab:user") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let profile = mcp.eval(&tab, "fetch('/api/profile').then(r => r.status)").await;
+    check("signed in: a session cookie and localStorage keys", local.contains("devlab:user") && profile.contains("200"), &format!("{local} / {profile}"));
+    let webview = app.webviews().into_iter().find(|(label, _)| label.ends_with(&tab)).map(|(_, w)| w).expect("the tab's webview");
+    let cleared = clear_webview(&webview, "127.0.0.1".into(), vec![SiteDataKind::All]).await;
+    check("clear site data removes the host's records", cleared.as_ref().is_ok_and(|c| c.iter().any(|n| n == "127.0.0.1")), &format!("{cleared:?}"));
+    println!("      cleared: {cleared:?}");
+    let r = text(&mcp.call("reload", json!({"tabId": tab})).await);
+    check("reload after clearing", r.contains("\"navigated\":true"), &r);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let profile = mcp.eval(&tab, "fetch('/api/profile').then(r => r.status)").await;
+    let local = mcp.eval(&tab, storage).await;
+    check("the session cookie and the localStorage keys are gone", profile.contains("401") && !local.contains("devlab:user"), &format!("{profile} / {local}"));
+
+    // ── Screenshot ──
+    let shot = mcp.call("screenshot", json!({"tabId": tab})).await;
+    let png = shot["content"][0]["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).unwrap_or_default();
+    check("screenshot is a PNG of the page", shot["content"][0]["mimeType"] == "image/png" && png.starts_with(b"\x89PNG") && png.len() > 2000, &format!("{} bytes", png.len()));
+    if let Some(dir) = &out {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(dir.join("engine_e2e-screenshot.png"), &png);
+    }
+
+    // ── A saved test with the keychain credential ──
+    let script = r"return await astral.test('Sign in with a keychain credential', async () => {
+  await astral.step('Open the login page', async () => {
+    await astral.navigate({url: astral.url('/login')});
+    if ((await astral.find({role: 'button', name: 'Sign out'})).count) await astral.click({locator: {role: 'button', name: 'Sign out'}});
+    await astral.expect.visible({role: 'heading', name: 'Sign in'});
+  });
+  await astral.step('Sign in as devlab.kc', async () => {
+    await astral.fill({locator: {role: 'textbox', name: 'Email'}, credential: 'devlab.kc', field: 'username'});
+    const r = await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'devlab.kc'});
+    if (!r.masked) throw new Error('expected a masked result');
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
+    await astral.expect.url(/\/account$/, {timeoutMs: 8000});
+    await astral.expect.text('Hi, Demo User');
+    await astral.screenshot({name: 'signed-in'});
+  });
+}, {record: 'actions'});";
+    let saved = mcp.call("test_save", json!({"name": "Sign in with a keychain credential", "script": script, "replace": true})).await;
+    let s: Value = serde_json::from_str(&text(&saved)).unwrap_or(Value::Null);
+    let id = s["id"].as_str().unwrap_or_default().to_owned();
+    check("test_save", !id.is_empty(), &text(&saved));
+    // DevLab's home page prints its public demo password, which the snapshot
+    // above read; what matters is that the run sends nothing of it.
+    let seen_before = mcp.seen.len();
+    let r = mcp.call("test_run", json!({"id": id, "tabId": tab, "timeoutMs": 90_000})).await;
+    let v = body(&r);
+    let run = v["testRuns"][0].clone();
+    check("test_run with the keychain password passed", run["status"] == "passed", &v.to_string());
+    let dir = PathBuf::from(run["dir"].as_str().unwrap_or_default());
+    let report: Value = serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap_or_default()).unwrap_or(Value::Null);
+    let shots: Vec<String> = report["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["evidence"]["screenshots"].as_array().cloned().unwrap_or_default())
+        .filter_map(|x| x["file"].as_str().map(str::to_owned))
+        .collect();
+    check("the report has the step's screenshot on disk", shots.iter().any(|f| f.contains("signed-in") && dir.join(f).is_file()), &format!("{shots:?} in {}", dir.display()));
+    let bytes = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|e| std::fs::read(e.path()).ok()).flatten().collect::<Vec<u8>>();
+    check("the keychain password is nowhere in the run folder", !bytes.windows(PASSWORD.len()).any(|w| w == PASSWORD.as_bytes()), "");
+    check("…nor in anything the agent received during the run", !mcp.seen[seen_before..].contains(PASSWORD), "");
+    println!("      report: {}", dir.join("report.html").display());
+
+    // ── ▶ Play, started by the agent (the Tests panel's run, in a visible tab) ──
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    app.listen_any("tests:finished", move |e| {
+        if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+            let _ = tx.send(v);
+        }
+    });
+    let o = mcp.call("test_open_in_astral", json!({"id": id, "play": true, "slowMoMs": 50})).await;
+    check("test_open_in_astral {play: true} starts a ▶ Play run", o["isError"] != true, &text(&o));
+    let finished = tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            match rx.recv().await {
+                Some(v) if v["testId"] == id.as_str() => return v,
+                Some(_) => {}
+                None => return Value::Null,
+            }
+        }
+    })
+    .await
+    .unwrap_or(Value::Null);
+    check("the ▶ Play run passed and wrote its report", finished["status"] == "passed" && finished["reportHtml"].as_str().is_some_and(|p| Path::new(p).is_file()), &finished.to_string());
+    println!("      play report: {}", finished["reportHtml"].as_str().unwrap_or_default());
+
+    let _ = identity_broker::SecretStore::delete(astral_mcp::project::KEYCHAIN_SCOPE, &key);
+    let _ = child.kill().await;
+    std::process::exit(0);
+}
+
+fn main() {
+    let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+    let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
+    std::fs::create_dir_all(&settings_dir).unwrap();
+    std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"evaluate":true,"script":true,"tests":true,"passwordFields":true}}"#).unwrap();
+
+    tauri::Builder::default()
+        .setup(move |app| {
+            astral_desktop::devmcp::init(app.handle());
+            // Stand in for the UI: open the tab an agent asked for.
+            let h = app.handle().clone();
+            app.handle().listen_any(astral_desktop::devmcp::EVENT_OPEN_TAB_REQUEST, move |e| {
+                let Ok(v) = serde_json::from_str::<Value>(e.payload()) else { return };
+                let (Some(tab), Some(url)) = (v["tabId"].as_str().map(str::to_owned), v["url"].as_str().map(str::to_owned)) else { return };
+                let h = h.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = astral_desktop::commands::browser::browser_tab_open(h, tab, Some(url), 0.0, 40.0, 1000.0, 760.0, None).await {
+                        println!("      (tab open failed: {err})");
+                    }
+                });
+            });
+            let (h, home) = (app.handle().clone(), home.clone());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                scenario(h, home).await;
+            });
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                println!("FAIL timeout");
+                astral_desktop::devmcp::shutdown();
+                std::process::exit(1);
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error running the e2e app");
+}

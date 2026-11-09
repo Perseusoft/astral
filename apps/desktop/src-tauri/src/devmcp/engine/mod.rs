@@ -4,7 +4,8 @@
 //! |---|---|---|
 //! | [`mac`] | macOS | `WKWebView`: `callAsyncJavaScript` in a `WKContentWorld`, `WKUserScript`s, `NSEvent`s to the view, `takeSnapshotWithConfiguration` |
 //! | `cdp` | Windows | WebView2's DevTools protocol (`CallDevToolsProtocolMethod`), driven by `astral_mcp::cdp` |
-//! | `stub` | Linux | "not supported yet" (WebKitGTK's script worlds are #34 phase 5) |
+//! | `gtk` | Linux | WebKitGTK: `call_async_javascript_function` in a named script world, `WebKitUserScript`s, `GdkEvent`s to the view, `webkit_web_view_get_snapshot` |
+//! | `stub` | other Unix (BSDs) | "not supported" |
 //!
 //! Callers use the free functions below; they dispatch to [`Current`]. Every
 //! function reaches the platform view through `with_webview` (the UI thread)
@@ -29,7 +30,10 @@ pub mod mac;
 #[cfg(windows)]
 pub mod cdp;
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+pub mod gtk;
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub mod stub;
 
 /// Which JS world a call runs in.
@@ -50,7 +54,21 @@ pub enum History {
 
 /// Does this build drive tab pages (Developer mode tools, the DevTools
 /// drawer's capture, trusted input)?
-pub const PLATFORM_SUPPORTED: bool = cfg!(any(target_os = "macos", windows));
+pub const PLATFORM_SUPPORTED: bool = cfg!(any(target_os = "macos", windows, target_os = "linux"));
+
+/// [`PLATFORM_SUPPORTED`], and on Linux also a WebKitGTK new enough to run
+/// the engine (2.40, checked at run time: see `gtk.rs`).
+#[must_use]
+pub fn platform_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        gtk::supported_at_runtime()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        PLATFORM_SUPPORTED
+    }
+}
 
 /// What every backend provides. Associated functions rather than methods: a
 /// backend is a set of calls on the platform view, with no state of its own
@@ -107,7 +125,9 @@ pub trait Engine {
 pub type Current = mac::Mac;
 #[cfg(windows)]
 pub type Current = cdp::Cdp;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+pub type Current = gtk::Gtk;
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub type Current = stub::Stub;
 
 /// See [`Engine::call_js`].

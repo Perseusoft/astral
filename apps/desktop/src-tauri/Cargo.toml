@@ -182,6 +182,21 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 webview2-com = "0.39"
 windows-core = "0.62"
 
+# Linux Developer mode engine (`devmcp/engine/gtk.rs`): the tab's
+# `WebKitWebView` reached through `with_webview`. Every crate here is already
+# compiled into the Linux binary by wry/tao, and the `=` pins are wry's own
+# (wry 0.57 pins webkit2gtk =2.0.2 and javascriptcore-rs =1.1.2), because
+# `PlatformWebview::inner()` hands back wry's types. `cairo-rs/png` encodes
+# screenshots (libcairo always has PNG support). `libc` for `dlsym`: the one
+# WebKitGTK 2.40 call is resolved at run time (see gtk.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+javascriptcore-rs = "=1.1.2"
+javascriptcore-rs-sys = "=1.1.1"
+gtk = "0.18"
+cairo-rs = { version = "0.18", features = ["png"] }
+libc = "0.2"
+
 [dev-dependencies]
 # `test` gives `tauri::test::mock_app`, which is the only way to obtain a real
 # `AppHandle` outside a running app — and therefore the only way to assert what

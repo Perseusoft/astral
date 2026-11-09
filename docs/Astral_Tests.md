@@ -42,7 +42,8 @@ Código: `crates/astral-mcp/src/{project,saved,savedexec,prompts}.rs` (motor) y
 | De proyecto | `<proyecto>/.astral/tests/<id>.astral.js` | Versionada con el repo |
 | Temporal | `<data_dir>/astral/tests/<id>.astral.js` | Caduca (`ttlDays`, por defecto 7, máx. 90); se borra al arrancar Astral |
 
-`<data_dir>` es `~/Library/Application Support` en macOS. El `id` es el slug del
+`<data_dir>` es `~/Library/Application Support` en macOS, `%APPDATA%` en
+Windows y `$XDG_DATA_HOME` (`~/.local/share`) en Linux. El `id` es el slug del
 nombre (`[a-z0-9-]`), único entre las pruebas del proyecto y las temporales.
 
 El archivo es un script normal con los metadatos en un comentario inicial:
@@ -465,9 +466,21 @@ su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
-| Canal MCP (puente `astral-mcp` ↔ app) | socket Unix | *named pipe* | socket Unix |
-| Motor de página (`devmcp/engine/`) | WebKit (`mac.rs`) | WebView2 por CDP (`cdp.rs`) | no todavía (`stub.rs`) |
+| Canal MCP (puente `astral-mcp` ↔ app) | socket Unix (`LOCAL_PEERCRED`) | *named pipe* | socket Unix (`SO_PEERCRED`) |
+| Motor de página (`devmcp/engine/`) | WebKit (`mac.rs`) | WebView2 por CDP (`cdp.rs`) | WebKitGTK (`gtk.rs`), ≥ 2.40 |
+| Herramientas MCP, feed de DevTools, Error Inbox | Sí | Sí | Sí |
+| Pruebas guardadas, ▶ Play, colecciones, entornos protegidos | Sí | Sí | Sí |
+| Capturas (`screenshot`, informes) | Sí | Sí | Sí |
+| Entrada de confianza (`isTrusted`) | `NSEvent` a la vista | `Input.dispatch*Event` | `GdkEvent` a la vista |
+| Credenciales del llavero | Llavero de macOS | Administrador de credenciales | Secret Service (GNOME Keyring, KWallet) |
+| Limpiar datos del sitio | Por dominio registrable | Por origen + cookies del host | Por dominio registrable |
+| Rendimiento (`page_performance`) | Sin CLS, tareas largas ni memoria | Completo | Sin CLS, tareas largas ni memoria |
+| Paneles ocultos fuera de pantalla | Sí | Sí | **No** (ver abajo) |
 | Vídeo de las pruebas | MP4 (AVFoundation) | PNG animado | PNG animado |
+
+Windows: compilado y con pruebas unitarias en CI; la verificación en una
+máquina real sigue pendiente (#34). macOS y Linux: verificados de extremo a
+extremo (ver «Verificación en Linux»).
 
 **Canal en Windows.** El pipe se llama `\\.\pipe\astral-dev-mcp-<hash>`,
 derivado de la carpeta `dev` (la misma que guarda el token), así que el
@@ -504,6 +517,73 @@ reutilizarla con un Chrome externo (fase 4):
   más las cookies que el navegador enviaría al host, no por dominio
   registrable como en WebKit. Cada perfil de pestaña es su propia carpeta de
   datos de WebView2, así que nunca toca otro perfil.
+
+**Motor WebKitGTK (Linux, #34 fase 5).** El mismo motor que WebKit en
+macOS, a través de la API nativa de webkit2gtk-4.1 que wry expone
+(`with_webview` → `webkit2gtk::WebView`), así que casi todo es uno a uno con
+`mac.rs`:
+
+- Mundo aislado `astral-devmcp`: `agent.js` se instala como
+  `WebKitUserScript` de ese mundo (`webkit_user_script_new_for_world`) en el
+  `WebKitUserContentManager` de la vista, y las llamadas usan
+  `webkit_web_view_call_async_javascript_function` con el nombre del mundo y
+  los argumentos por valor (`a{sv}`), que espera las promesas como
+  `callAsyncJavaScript`. La captura de red y consola va en el mundo de la
+  página, igual que en macOS. `WebKitUserContentManager` no lista sus
+  scripts, así que Astral guarda los suyos y los quita uno a uno
+  (`remove_script`), sin tocar los de wry y Tauri.
+- Esa llamada es de WebKitGTK **2.40**. Se resuelve en tiempo de ejecución
+  (`dlsym`) en lugar de enlazarse, así que Astral arranca con un WebKitGTK
+  más viejo y el modo Desarrollador dice qué falta (`platformSupported` es
+  falso y la tarjeta lo explica). Ubuntu 22.04 y Debian 12 reciben WebKitGTK
+  ≥ 2.40 con sus actualizaciones de seguridad.
+- Entrada de confianza: `GdkEventButton`/`GdkEventKey` reales entregados a la
+  vista con `gtk_widget_event` (el equivalente de `-[WKWebView mouseDown:]`),
+  sin activar la ventana. Los caracteres van por su *keysym* y los pasa el
+  método de entrada de GTK, así que funciona cualquier escritura (é, 日, 😀);
+  los textos largos usan el comando de edición `InsertText` de WebKit.
+- Capturas con `webkit_web_view_get_snapshot` (superficie cairo → PNG);
+  recarga forzada con `webkit_web_view_reload_bypass_cache`.
+- **Limpiar datos del sitio** con el `WebKitWebsiteDataManager` de la propia
+  vista: los registros son los de WebKit, por dominio registrable, igual que
+  en macOS. Un perfil de proyecto tiene su carpeta de datos, así que nunca
+  toca otro perfil.
+- Rendimiento: el mismo recolector de `agent.js`; WebKitGTK mide lo mismo que
+  WebKit en macOS (TTFB, FCP, LCP, INP, Navigation y Resource Timing; no CLS,
+  tareas largas ni memoria).
+- Credenciales `{ "keychain": … }`: `keyring` con Secret Service
+  (`linux-native-sync-persistent`). Hace falta un servicio de secretos
+  desbloqueado (GNOME Keyring o KWallet, lo normal en un escritorio); sin él,
+  `secrets.local.json` o `env` siguen funcionando.
+
+**Limitación en Linux: los paneles no se colocan.** Con
+`tauri-runtime-wry` 2.12, un webview hijo en Linux se mete en la `GtkBox` de
+la ventana (`WebviewKind::WindowChild` → `build_gtk(default_vbox)`), así que
+`set_position`/`set_size` no hacen nada: los paneles se apilan bajo la vista
+principal y «ocultar» no los saca de la pantalla. No afecta a las
+herramientas (la entrada nativa, las capturas y las pruebas funcionan, y el
+informe de entrada dice `onScreen` con la posición real), pero sí a la
+interfaz de pestañas en Linux; es un problema de la app, no del motor.
+
+### Verificación en Linux
+
+Contenedor `rust:1-trixie` (WebKitGTK 2.54, Chromium 156) con los paquetes
+del job de CI más `xvfb`, `dbus-x11` y `gnome-keyring`; los ejemplos de
+`apps/desktop/src-tauri/examples/` corren con pestañas WebKitGTK reales bajo
+`xvfb-run`, por el puente `astral-mcp` y su socket:
+
+| Ejemplo | Cubre | Resultado |
+|---|---|---|
+| `devmcp_e2e` | Herramientas MCP, mundo aislado, red, consola, capturas, entrada de confianza (también no ASCII), CSP estricta, navegación, Error Inbox | 77/77 |
+| `devtools_feed_e2e` | Feed de DevTools a través de recargas | 8/8 |
+| `saved_tests_e2e` | Prueba guardada con credencial de `secrets.local.json` | 13/13 |
+| `collections_e2e` | Colecciones, entorno protegido (rechazo), historial | 19/19 |
+| `test_runs_e2e` | Informes con capturas, vídeo (PNG animado), fallos con evidencia | 34/34 |
+| `engine_e2e` | `open_tab`, `page_performance`, recarga forzada, limpiar datos, `screenshot`, credencial del llavero (Secret Service), ▶ Play iniciado por un agente | 26/26 |
+
+`astral-test --engine cdp` corre en el mismo contenedor con el `chromium` de
+apt (`doctor --probe` completo; colección `smoke` de
+`crates/astral-test/fixtures/devlab-ci` 4/4).
 
 ## Fuera de la app: `astral-test` (#37)
 
