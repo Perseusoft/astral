@@ -13,6 +13,14 @@
   },
   "collections": {
     "smoke": { "name": "Smoke", "tests": ["account-requires-login", "forgot-password", "login-demo", "store-scenarios"] },
-    "known-failures": { "name": "Known failures (evidence of failure output)", "tests": ["checkout-no-errors", "wrong-greeting"] }
+    "known-failures": { "name": "Known failures (evidence of failure output)", "tests": ["checkout-no-errors", "wrong-greeting"] },
+    "layout": { "name": "Responsive layout", "tests": ["layout-clean", "layout-broken"], "viewports": ["mobile", "tablet", "desktop"] }
+  },
+  "tests": {
+    "layout-broken": { "layoutCheck": true }
+  },
+  "layout": {
+    "ignore": ["#devlab-toolbar"],
+    "thresholds": { "overlapPx": 1, "tapTargetMinPx": 24, "tapTargetWarnPx": 44, "minFontPx": 12 }
   }
 }
