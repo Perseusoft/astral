@@ -93,9 +93,13 @@ proyecto ya no está en esa lista no se ejecuta.
   "project": "devlab",
   "envs": {
     "local":   { "baseUrl": "http://127.0.0.1:4555" },
-    "staging": { "baseUrl": "https://staging.devlab.test" }
+    "staging": { "baseUrl": "https://staging.devlab.test" },
+    "prod":    { "baseUrl": "https://devlab.test", "protected": true }
   },
   "defaultEnv": "local",
+  "collections": {
+    "smoke": { "name": "Smoke", "tests": ["login-demo", "home-loads"] }
+  },
   "credentials": {
     "devlab.demo": {
       "username": "demo@devlab.test",
@@ -110,8 +114,9 @@ proyecto ya no está en esa lista no se ejecuta.
 | Clave | Tipo | Notas |
 |---|---|---|
 | `project` | string | Nombre visible (si falta, el de la carpeta) |
-| `envs` | `{ "<nombre>": { "baseUrl": "http(s)://…" } }` | Sin usuario ni contraseña en la URL |
+| `envs` | `{ "<nombre>": { "baseUrl": "http(s)://…", "protected"?: boolean } }` | Sin usuario ni contraseña en la URL. `protected` (por defecto `false`): sólo pruebas `readOnly` (ver «Colecciones y entornos protegidos») |
 | `defaultEnv` | string | Debe existir en `envs`; si falta se usa el primero (orden alfabético) |
+| `collections` | `{ "<id>": { "name": string, "tests": string[] } }` | Opcional. `tests` son ids de pruebas guardadas, en orden de ejecución; un id que no existe en `.astral/tests/` es un error |
 | `credentials` | `{ "<nombre>": Credencial }` | Nombres: letras, dígitos, `.`, `_`, `-` |
 
 **Credencial**: `username?: string`, `password?: SecretRef`,
@@ -178,17 +183,114 @@ credenciales configuradas.
 `run_script` acepta `project` y `env` para usar todo esto fuera de una prueba
 guardada (por defecto: el primer proyecto y su `defaultEnv`).
 
+## Colecciones y entornos protegidos (#36)
+
+Flujo al estilo Postman sobre las pruebas guardadas del repositorio.
+
+### Reglas (compartidas por todos los ejecutores)
+
+Viven en `crates/astral-mcp/src/project.rs` como funciones públicas, para que
+el ejecutor sin interfaz (CLI, #37) use exactamente las mismas:
+
+| Función | Qué hace |
+|---|---|
+| `parse_config` | Lee `collections` (ids `[A-Za-z0-9._-]`, `name` no vacío, `tests` ids de prueba sin repetir) y `envs.<n>.protected` (booleano) |
+| `validate_collections(cfg, ids)` / `check_collections(cfg, root)` | Error si una colección nombra una prueba que no está en `.astral/tests/` |
+| `load_config_checked(root)` | `load_config` + `check_collections` (la carga estricta) |
+| `check_protected(cfg, env, testId, readOnly)` | En un entorno protegido sólo pasan las pruebas `readOnly`; si no, error en inglés que nombra la prueba y el entorno |
+| `ProjectConfig::is_protected(env)` | Protegido por nombre **o por origen**: una URL suelta en el origen de un entorno protegido también lo está |
+| `save_envs(root, envs, defaultEnv)` | Reescribe `envs` (ver «Editor de entornos») |
+
+`load_config` sigue siendo tolerante (una prueba suelta se puede ejecutar
+aunque una colección esté rota); `astral_project_info` y el panel muestran el
+error de la colección.
+
+### `readOnly`
+
+La cabecera de la prueba gana `"readOnly": true|false` (por defecto `false`):
+la prueba no cambia nada en el servidor (no registra, no compra, no edita) y
+por eso puede ejecutarse en producción. Se marca con
+`test_save({…, readOnly: true})`.
+
+### Entorno protegido
+
+- **Agentes (MCP) y ejecutores sin interfaz**: `test_run` (y cualquier
+  reproducción, incluida ▶ Play y `test_open_in_astral({play: true})`) se
+  niega con un error claro si la prueba no es `readOnly`.
+- **Interfaz**: antes de ejecutar nada en un entorno protegido pide
+  confirmación (nombra el entorno y su URL); las pruebas que no son
+  `readOnly` quedan bloqueadas (Play desactivado, «se omitirá» en una
+  colección).
+- **Colecciones**: las pruebas que no son `readOnly` se **omiten**
+  (`skipped`, con el motivo); si no queda ninguna ejecutable, la colección no
+  arranca.
+
+### Ejecutar una colección
+
+`collection_run` (MCP) y ▶ Play de una colección en el panel ejecutan sus
+pruebas **en orden**, contra un único entorno (el pedido o `defaultEnv`), en
+**una pestaña visible**: se abre en el `baseUrl` para la primera prueba y se
+reutiliza (si el usuario la cierra, se abre otra). Detener la colección para
+la prueba en curso y omite el resto.
+
+Código: `crates/astral-mcp/src/collections.rs`. Cada ejecución deja
+`<data_dir>/astral/collection-runs/<id>/report.json` y `report.html` (en
+inglés, autocontenido) con el resumen (aprobadas / fallidas / omitidas,
+duración, entorno, si es protegido) y un enlace al informe de cada prueba
+(`../../test-runs/<runId>/report.html`). Se guardan las 50 más recientes.
+
+Resultado (`collection_run`, evento `tests:collection`, `report.json`):
+`{collectionRunId, reportId, collectionId, name, env, protected, status
+(running|passed|failed|stopped|skipped), passed, failed, skipped,
+perTest: [{id, name, readOnly, status, runId, replayId, reportPath,
+durationMs, reason?}], reportHtml, …}`. `runId` es la carpeta del informe
+(para `test_run_get`); `replayId`, el id de la reproducción (eventos
+`tests:progress` / `tests:finished` y controles).
+
+### Historial de ejecuciones
+
+Cada reproducción de una prueba guardada (`test_run`, `collection_run`,
+▶ Play) añade una línea a `<data_dir>/astral/test-history.jsonl` (JSON por
+línea, 0600, **sólo en esta máquina**, nunca en el repo): `testId`, `env`,
+`projectRoot`, `status` (passed / failed / stopped), `runId`, `reportId`,
+`at`, `durationMs`, `collectionRunId`. Sobrevive a la poda de las carpetas de
+ejecución; al pasar de 2 MB se compacta a las 5000 más recientes. Código:
+`crates/astral-mcp/src/history.rs`.
+
+El panel muestra las últimas ejecuciones de cada prueba en el entorno
+elegido como puntos verde / rojo; los agentes usan `test_history`.
+
+### Editor de entornos
+
+Desde el panel de Pruebas: añadir, editar y quitar entornos (`baseUrl`,
+`protected`, entorno por defecto). `astral_envs_save` reescribe sólo `envs`
+(y `defaultEnv` si se pide): conserva el resto de claves del archivo y las
+claves desconocidas de cada entorno que se mantiene, valida el resultado
+entero antes de escribir y escribe de forma atómica (archivo temporal +
+renombrado, con los permisos del original). Un `config.json` que no es un
+objeto JSON no se toca: hay que arreglarlo a mano. El orden de las claves del
+archivo pasa a ser alfabético.
+
+Recuerda: un secreto del llavero sólo se teclea en los orígenes que tenía el
+proyecto al guardarlo; tras añadir un entorno nuevo, vuelve a guardar el
+secreto en Astral para permitirlo allí.
+
 ## Herramientas MCP (grupo `tests`)
 
 | Herramienta | Qué hace |
 |---|---|
-| `test_save({name, script, ticket?, temporary?, ttlDays?, record?, env?, replace?, project?})` | Valida que el script compila y que sólo usa credenciales declaradas; guarda |
+| `test_save({name, script, ticket?, temporary?, ttlDays?, record?, env?, replace?, readOnly?, project?})` | Valida que el script compila y que sólo usa credenciales declaradas; guarda. `readOnly: true` la permite en entornos protegidos |
 | `test_list({ticket?, project?})` | Pruebas del proyecto y temporales, con `lastRun` |
 | `test_get({id, project?})` | Metadatos, código, pasos y últimas ejecuciones |
 | `test_run({id, env?, record?, tabId?, slowMoMs?, timeoutMs?, project?})` | La ejecuta (abre pestaña en `baseUrl` si no se da `tabId`) y devuelve el resumen |
 | `test_delete({id, confirm?, project?})` | Temporales directamente; de proyecto con `confirm: true` |
 | `test_open_in_astral({id, env?, project?, play?, slowMoMs?})` | Evento `tests:open`: la UI muestra la prueba en pausa; no la ejecuta. Con `play: true` (prueba de proyecto, grupo Pruebas) la arranca como ▶ Play y devuelve `playing: {runId, tabId, slowMoMs}` |
-| `astral_project_info({project?})` | Raíz, entornos, nombres de credenciales y si sus secretos están configurados |
+| `astral_project_info({project?})` | Raíz, entornos (y cuáles son protegidos), colecciones, nombres de credenciales y si sus secretos están configurados |
+| `collections_list({project?})` | Colecciones con sus pruebas en orden (`[readOnly]`, `[missing]`) y los entornos |
+| `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen y escribe el informe de la colección |
+| `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
+
+`test_run` y `collection_run` no se pueden llamar desde `run_script`.
 
 Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). Ayuda:
 `astral.help('tests')`. Las instrucciones del servidor piden a cualquier
@@ -210,6 +312,16 @@ Contrato TypeScript completo en `apps/desktop/src-tauri/src/devmcp/saved_tests.r
   que lanza un agente con `test_run`) y `tests:open`; con
   `play: {runId, tabId, slowMoMs, startedBy}` la ejecución ya está en marcha
   (la arrancó Rust para el agente) y el panel la sigue como una de ▶ Play.
+- Colecciones (#36): `tests_collection_run({projectRoot, collectionId, env?,
+  record?, slowMoMs? = 600}) → {collectionRunId}`, `tests_collection_stop`,
+  `tests_open_collection_report({reportId, reveal?})` y el evento
+  `tests:collection` (el estado completo en cada cambio; también para el
+  `collection_run` de un agente).
+- Historial: `tests_history({id, env?, projectRoot?, limit?})` y
+  `tests_history_recent({env?, projectRoot?, perTest?})` (los puntos del panel).
+- Entornos: `astral_envs_save({projectRoot, envs, defaultEnv?})` (ausente =
+  mantener, `''` = quitar) devuelve la misma vista que `astral_config_get`,
+  que ahora incluye `collections` y `protected` en cada entorno.
 - Proyectos y credenciales: `astral_projects_list/add/remove`,
   `astral_config_get(projectRoot)` (nombres y si cada secreto está puesto,
   nunca valores), `astral_secret_set({projectRoot, credential, field, value})`
