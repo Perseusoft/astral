@@ -26,9 +26,9 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 | Tier | Model | Agents | Does |
 |---|---|---|---|
 | Orchestrator | opus | the main session | Understands the requirement, asks the owner only decision-level questions, splits the work into briefs, picks the tier per task, reviews results, reports. Never writes production code. |
-| Builders | sonnet | `rust-engineer`, `typescript-pro`, `qa-tester` | Implementation, tests and docs changes (docs go to the builder of the area they describe). |
+| Builders | sonnet | `rust-engineer`, `typescript-pro`, `qa-tester`, `performance-engineer` | Implementation, tests and docs changes (docs go to the builder of the area they describe). |
 | Runners | haiku | `scout` (read-only), `runner` | Search and inventory; running a known command and summarising its output; renames, formatting; changelog and issue bookkeeping; watching a CI run. |
-| Reviewers / hard problems | opus | `code-reviewer`, `security-auditor`, `uadp-architect` (design), `ui-ux-designer` | Review, audit, protocol design, design critique. Also the escalation target. |
+| Reviewers / hard problems | opus | `code-reviewer`, `security-auditor`, `uadp-architect` (design), `ui-ux-designer`, `prompt-engineer` | Review, audit, protocol design, design critique. Also the escalation target. |
 | Deep sweep | fable | `code-reviewer-fable`, `security-auditor-fable` | Only on the owner's explicit request. Never auto-selected. |
 
 ### Brief template
