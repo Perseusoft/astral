@@ -173,6 +173,15 @@ Etiquetas visibles; en las páginas con dos campos de contraseña usa coincidenc
   preferencias pasa a `aria-busy="false"` al terminar de cargar); botón «Sign
   out» (`logout-submit`).
 
+## Páginas de layout (#39)
+
+`/layout/broken.html` tiene fallos responsive a propósito (un titular que
+desborda, una insignia encima del botón «Pay now», un botón de 16 px y texto de
+10 px); `/layout/clean.html` es su gemelo sin fallos en `mobile`, `tablet` y
+`desktop`. Las usan el validador de layout de Astral (`layout_check`,
+`astral.expect.layout`) y la colección `layout` de
+`crates/astral-test/fixtures/devlab-ci`.
+
 ## Escenarios de prueba de ejemplo
 
 Empieza siempre con `POST /__devlab/reset`.

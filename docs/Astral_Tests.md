@@ -121,7 +121,9 @@ proyecto ya no está en esa lista no se ejecuta.
 | `project` | string | Nombre visible (si falta, el de la carpeta) |
 | `envs` | `{ "<nombre>": { "baseUrl": "http(s)://…", "protected"?: boolean } }` | Sin usuario ni contraseña en la URL. `protected` (por defecto `false`): sólo pruebas `readOnly` (ver «Colecciones y entornos protegidos») |
 | `defaultEnv` | string | Debe existir en `envs`; si falta se usa el primero (orden alfabético) |
-| `collections` | `{ "<id>": { "name": string, "tests": string[] } }` | Opcional. `tests` son ids de pruebas guardadas, en orden de ejecución; un id que no existe en `.astral/tests/` es un error |
+| `collections` | `{ "<id>": { "name": string, "tests": string[], "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional. `tests` son ids de pruebas guardadas, en orden de ejecución; un id que no existe en `.astral/tests/` es un error. `viewports` y `layoutCheck`: ver «Viewports y validador de layout» |
+| `tests` | `{ "<id de prueba>": { "viewports"?: Viewport[], "layoutCheck"?: boolean } }` | Opcional (#39). Ajustes por prueba sin tocar su cabecera; el id debe existir en `.astral/tests/` |
+| `layout` | `{ "ignore"?: string[], "thresholds"?: {…} }` | Opcional (#39). Selectores que el validador ignora y umbrales del proyecto |
 | `credentials` | `{ "<nombre>": Credencial }` | Nombres: letras, dígitos, `.`, `_`, `-` |
 
 **Credencial**: `username?: string`, `password?: SecretRef`,
@@ -284,10 +286,10 @@ secreto en Astral para permitirlo allí.
 
 | Herramienta | Qué hace |
 |---|---|
-| `test_save({name, script, ticket?, temporary?, ttlDays?, record?, env?, replace?, readOnly?, project?})` | Valida que el script compila y que sólo usa credenciales declaradas; guarda. `readOnly: true` la permite en entornos protegidos |
+| `test_save({name, script, ticket?, temporary?, ttlDays?, record?, env?, replace?, readOnly?, viewports?, layoutCheck?, project?})` | Valida que el script compila y que sólo usa credenciales declaradas; guarda. `readOnly: true` la permite en entornos protegidos; `viewports` y `layoutCheck` van a la cabecera (#39) |
 | `test_list({ticket?, project?})` | Pruebas del proyecto y temporales, con `lastRun` |
 | `test_get({id, project?})` | Metadatos, código, pasos y últimas ejecuciones |
-| `test_run({id, env?, record?, tabId?, slowMoMs?, timeoutMs?, project?})` | La ejecuta (abre pestaña en `baseUrl` si no se da `tabId`) y devuelve el resumen |
+| `test_run({id, env?, record?, tabId?, slowMoMs?, timeoutMs?, viewport?, project?})` | La ejecuta (abre pestaña en `baseUrl` si no se da `tabId`) y devuelve el resumen. `viewport`: una sola ejecución a ese tamaño; sin él, el primero de los `viewports` de la prueba si los declara |
 | `test_delete({id, confirm?, project?})` | Temporales directamente; de proyecto con `confirm: true` |
 | `test_open_in_astral({id, env?, project?, play?, slowMoMs?})` | Evento `tests:open`: la UI muestra la prueba en pausa; no la ejecuta. Con `play: true` (prueba de proyecto, grupo Pruebas) la arranca como ▶ Play y devuelve `playing: {runId, tabId, slowMoMs}` |
 | `astral_project_info({project?})` | Raíz, entornos (y cuáles son protegidos), colecciones, nombres de credenciales y si sus secretos están configurados |
@@ -595,6 +597,115 @@ del job de CI más `xvfb`, `dbus-x11` y `gnome-keyring`; los ejemplos de
 apt (`doctor --probe` completo; colección `smoke` de
 `crates/astral-test/fixtures/devlab-ci` 4/4).
 
+## Viewports y validador de layout (#39)
+
+Casi nunca se prueba en tamaño móvil, y los fallos típicos (elementos que se
+montan, títulos que desbordan, texto ilegible, botones diminutos) llegan a
+producción. Una prueba o una colección puede pedir uno o varios **viewports**,
+y un **validador de layout** revisa la página tal como se ve en cada uno.
+
+### Viewports
+
+| Preset | Tamaño CSS | DPR | Táctil | User agent |
+|---|---|---|---|---|
+| `mobile` | 390×844 | 3 | sí | Safari de iPhone |
+| `tablet` | 820×1180 | 2 | sí | el del motor |
+| `desktop` | 1440×900 | 1 | no | el del motor |
+
+Custom: `{ "width": 360, "height": 640, "dpr"?: 2, "touch"?: true, "userAgent"?: "…", "name"?: "phone-s" }`
+(lados de 200 a 4096 px; DPR de 0,5 a 4; nombre por defecto `<ancho>x<alto>`).
+Una lista tiene de 1 a 8 viewports con nombres distintos.
+
+Dónde se declaran, de mayor a menor prioridad: `viewports` de la colección que
+se ejecuta, `tests.<id>.viewports` de `config.json`, y `viewports` de la
+cabecera de la prueba. Si no hay ninguno, todo funciona como antes: una
+ejecución al tamaño propio del motor o del panel.
+
+Los ejecutores expanden la **matriz prueba × viewport**: cada prueba en cada
+uno de sus viewports antes de pasar a la siguiente. En `astral-test` cada celda
+es un `test_start`/`test_end` con `viewport`, un `<testcase>` JUnit con sufijo
+`[mobile]` y una carpeta `<out>/<id>@<viewport>/`; en una colección dentro de
+Astral, cada celda es una fila de `perTest` con `viewport`. `test_run` hace una
+sola ejecución (el `viewport` que se le pase, o el primero que declare la
+prueba). El informe (`report.json`) guarda `viewport` con cómo se aplicó.
+
+Cómo se aplica, por motor, sin esconder lo que no se emula:
+
+| Motor | Tamaño | DPR | Táctil | User agent |
+|---|---|---|---|---|
+| `astral-test --engine cdp` (Chrome) | `emulated` (`Emulation.setDeviceMetricsOverride`) | `emulated` | `emulated` (`Emulation.setTouchEmulationEnabled`) | `emulated` (`Emulation.setUserAgentOverride`) |
+| App (WKWebView, WebView2, WebKitGTK) | `resized`: el panel se redimensiona al tamaño CSS y recupera el suyo al terminar | `notEmulated` | `notEmulated` | `notEmulated` |
+| `astral-test --engine lite` (Lightpanda) | lo que el motor acepte; lo que no, `notEmulated` | idem | idem | idem |
+
+Además `emulation.measured` dice qué `innerWidth`×`innerHeight` y
+`devicePixelRatio` vio la última página de la prueba (una página sin
+`<meta name="viewport">` en `mobile` se maqueta más ancha, como en un móvil
+real). En la app, mientras una ejecución tiene un panel redimensionado, el
+cambio de tamaño de la ventana no lo deshace.
+
+### El validador
+
+Un único script (`crates/astral-mcp/js/layout.js`), el mismo en todos los
+motores, mide la página como está renderizada y devuelve hallazgos:
+
+| Regla | Qué detecta | Severidad |
+|---|---|---|
+| `horizontal-overflow` | La página es más ancha que el viewport; nombra el elemento que se sale (su caja o una palabra que no parte) | error |
+| `overlap` | Texto o controles visibles que se tapan más de 1 px en ambos ejes (nunca ancestro/descendiente; respeta `layout.ignore`) | error |
+| `text-clipped` | Texto cortado por `overflow: hidden/clip` (`scrollWidth > clientWidth`), o una palabra larga que desborda su caja. `text-overflow: ellipsis` y los contenedores con scroll no cuentan | error |
+| `offscreen` | Un control interactivo parcial o totalmente fuera del viewport horizontal (no cuentan los que están dentro de un carrusel con scroll ni los «skip links» posicionados a la izquierda) | error |
+| `tap-target` | Un objetivo táctil menor de 24×24 px (WCAG 2.2 AA) es error; menor de 44×44, aviso. Sólo en viewports táctiles; los enlaces dentro de una frase no cuentan; una casilla cuenta con su `<label>` | error / aviso |
+| `small-text` | Texto con `font-size` calculado menor de 12 px, en pantallas de hasta 600 px de ancho | error |
+
+Cada hallazgo trae `rule`, `severity`, `selector`, `rect` (px CSS, en
+coordenadas del documento), `viewport`, un `message` corto en inglés y un
+`fix` sugerido (`overflow-wrap: anywhere`, `hyphens: auto` con `lang` en
+`<html>`, `min-width: 0` en el hijo flex/grid, `max-width: 100%`,
+`font-size: clamp(…)`, `min-width/min-height: 44px`…). Los avisos no hacen
+fallar. Con un motor que no maqueta (Lightpanda) el chequeo queda `skipped`
+con su motivo, **nunca** `passed`.
+
+Si el motor puede capturar, se guarda una captura de página completa con cada
+hallazgo recuadrado (rojo los errores, ámbar los avisos) y la regla encima.
+
+Tres formas de usarlo:
+
+- **Paso de prueba**: `await astral.expect.layout({rules?, ignore?, maxFindings?})`
+  (alias `astral.assertLayout`). Falla el paso con los errores; añade la
+  captura recuadrada al paso y el chequeo a `report.layout`. Devuelve
+  `{status, findings, errors, warnings, …}`; con `skipped` no lanza.
+- **`layoutCheck: true`** en la cabecera, en `tests.<id>` o en la colección:
+  al terminar la prueba con todos sus pasos en verde se añade un paso
+  `Layout check [<viewport>]`, en cada viewport. Una prueba que ya falló no se
+  revisa.
+- **Herramienta MCP `layout_check({tabId, viewport?, rules?, ignore?, screenshot?, maxFindings?, project?})`**
+  (grupo `read`; la captura necesita el grupo `screenshot`): para que un agente
+  detecte el problema, arregle el CSS y vuelva a comprobar. Con `viewport`, el
+  panel se dimensiona para el chequeo y después recupera su tamaño; el
+  resultado dice qué se emuló.
+
+`config.json`:
+
+```json
+{
+  "collections": { "rwd": { "name": "Responsive", "tests": ["home", "checkout"], "viewports": ["mobile", "tablet", "desktop"], "layoutCheck": true } },
+  "tests": { "pricing": { "viewports": ["mobile", { "name": "fold", "width": 280, "height": 653, "touch": true }] } },
+  "layout": {
+    "ignore": [".chat-widget", "#cookie-banner"],
+    "thresholds": { "overlapPx": 1, "tapTargetMinPx": 24, "tapTargetWarnPx": 44, "minFontPx": 12 }
+  }
+}
+```
+
+Fixture: `tools/devlab/public/layout/broken.html` (titular que desborda, una
+insignia sobre el botón, un botón de 16 px y texto de 10 px) y su gemelo
+`clean.html`, que pasa en los tres presets; las pruebas `layout-clean` y
+`layout-broken` y la colección `layout` de
+`crates/astral-test/fixtures/devlab-ci`.
+
+Fuera de alcance por ahora: comparación visual píxel a píxel contra una
+referencia.
+
 ## Fuera de la app: `astral-test` (#37)
 
 Las mismas pruebas se ejecutan sin Astral, en CI o en el bucle de un agente,
@@ -614,6 +725,11 @@ sitio (respuestas MCP, carpeta del informe, log de auditoría).
 DevLab, por MCP: el orden de una colección y su pestaña compartida, el
 informe de la colección y sus enlaces, que en un entorno protegido se omite
 la prueba que no es `readOnly` y se rechaza su `test_run` (también con una
-URL suelta en el origen protegido), y `test_history` por entorno. Se lanza
+URL suelta en el origen protegido), y `test_history` por entorno.
+`apps/desktop/src-tauri/examples/engine_e2e.rs` comprueba además (#39) que
+`layout_check` con `viewport: "mobile"` redimensiona el panel, informa DPR,
+táctil y user agent como `notEmulated`, encuentra los fallos de
+`/layout/broken.html`, devuelve el panel a su tamaño y que `clean.html` pasa en
+los tres presets. Se lanza
 igual que el anterior (con `HOME` y `ASTRAL_DEV_DIR` temporales; la ruta del
 socket debe ser corta).
