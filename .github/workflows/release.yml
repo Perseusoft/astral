@@ -396,6 +396,12 @@ jobs:
   # (`upload-astral-test` below), so it is built in its own matrix: a failure
   # here does not hold the desktop release, and the reverse.
   #
+  # Windows is informational until Windows is verified (#34): that leg is
+  # continue-on-error, and `upload-astral-test` publishes without
+  # `windows_x64` (with a warning) when its archive is missing. macOS and
+  # Linux stay required. The desktop Windows installer leg in `build` is
+  # unaffected: it has shipped since v0.1.x.
+  #
   # Linux is built on ubuntu-22.04 like the desktop .deb, so the binary needs
   # no newer glibc than 2.35. The binary is `--locked` to Cargo.lock: what is
   # published is what CI tested.
@@ -413,7 +419,9 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
+            optional: true
     runs-on: ${{ matrix.platform }}
+    continue-on-error: ${{ matrix.optional == true }}
     env:
       VERSION: ${{ github.ref_name }}
     steps:
@@ -558,6 +566,15 @@ jobs:
             put "$f" "astral-test/latest/${name}" "$(type_of "$name")" "public, max-age=300" "$name"
           done
           put "${PUB}/latest/SHA256SUMS" "astral-test/latest/SHA256SUMS" "text/plain" "public, max-age=300"
+
+          # An optional platform this release does not have must not keep an
+          # older release's archive under its stable name: the manifest and
+          # SHA256SUMS above no longer describe it. (Removing a missing key
+          # succeeds.)
+          if [ ! -f "${PUB}/latest/astral-test-x86_64-pc-windows-msvc.zip" ]; then
+            echo "::warning::No Windows archive in this release; removing the stable-name one."
+            aws s3 rm "s3://${R2_BUCKET}/astral-test/latest/astral-test-x86_64-pc-windows-msvc.zip" --endpoint-url "${R2_ENDPOINT}"
+          fi
 
           # 3. The manifest last: readers never see a version whose files are
           #    not all there yet.

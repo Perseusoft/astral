@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   ASTRAL_TEST_LATEST_BASE,
   ASTRAL_TEST_MANIFEST_URL,
+  ASTRAL_TEST_PUBLISHED,
   DESKTOP_MANIFEST_URL,
   DOWNLOADS,
   desktopDownloads,
@@ -80,9 +81,20 @@ describe("downloads data", () => {
       expect(asset, d.id).toBeDefined();
       expect(d.manifest?.fileName, d.id).toBe(asset.latest);
       expect(asset.file.endsWith(`-${asset.target}${asset.latest.slice(`astral-test-${asset.target}`.length)}`), d.id).toBe(true);
+      // Available exactly when its key is listed as published.
+      expect(d.available, d.id).toBe(ASTRAL_TEST_PUBLISHED.includes(d.manifest?.assetKey as never));
       if (d.available) {
         expect(d.url, d.id).toBe(`${ASTRAL_TEST_LATEST_BASE}/${asset.latest}`);
       }
+    }
+  });
+
+  it("only marks published the astral-test assets the manifest can list", () => {
+    // windows_x64 is optional in the manifest (#34): a release without it must
+    // leave the Windows row unavailable, so the list is a subset, never a flag
+    // that turns all four rows on at once.
+    for (const key of ASTRAL_TEST_PUBLISHED) {
+      expect(Object.keys(astralTestExample.assets)).toContain(key);
     }
   });
 });

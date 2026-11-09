@@ -109,6 +109,14 @@ puede ejecutarlo, también `astral-mcp --version`.
 `scripts/ci/package-astral-test.sh`: un `.tar.gz` (un `.zip` en Windows) con
 el binario en la raíz, más su `.sha256`.
 
+**Windows es opcional** hasta que se verifique (#34): la pata Windows de
+`build-astral-test` lleva `continue-on-error`, y si no deja su `.zip` el
+manifiesto se publica sin `windows_x64` (con un aviso en el log) y se borra
+`astral-test/latest/astral-test-x86_64-pc-windows-msvc.zip` para que el nombre
+estable no sirva un binario de otra versión. macOS y Linux siguen siendo
+obligatorios. El instalador de escritorio de Windows (job `build`) no cambia:
+se publica desde v0.1.x.
+
 `upload-astral-test` (depende sólo de `preflight` y de ese build: un fallo de
 astral-test no frena los instaladores, ni al revés) comprueba cada archivo
 contra la suma calculada en su runner, escribe y valida el manifiesto con
@@ -145,7 +153,7 @@ estos jobs.
                      "latest": "astral-test-aarch64-apple-darwin.tar.gz", "sha256": "<hex>", "size": 5242880 },
     "macos_intel": { "target": "x86_64-apple-darwin", "…": "…" },
     "linux_x64":   { "target": "x86_64-unknown-linux-gnu", "…": "…" },
-    "windows_x64": { "target": "x86_64-pc-windows-msvc", "file": "astral-test-v0.2.0-x86_64-pc-windows-msvc.zip", "…": "…" }
+    "windows_x64": { "target": "x86_64-pc-windows-msvc", "file": "astral-test-v0.2.0-x86_64-pc-windows-msvc.zip", "…": "…" }  // opcional
   }
 }
 ```
@@ -153,6 +161,10 @@ estos jobs.
 - URL de una versión: `${base_url}/${assets[k].file}`; la más reciente:
   `${latest_url}/${assets[k].latest}`. `file` y `latest` son nombres sin `/`.
 - `schema` sube si se renombra o quita un campo; añadir campos no lo cambia.
+- `macos_arm`, `macos_intel` y `linux_x64` siempre están; `windows_x64` puede
+  faltar. Un lector debe tratar una clave ausente como «no disponible en esta
+  versión». Las pruebas del script están en
+  `scripts/ci/astral-test-manifest.test.mjs` (corren en `pnpm test`).
 - La landing enlaza el nombre estable (`ASTRAL_TEST_LATEST_BASE` en
   `apps/landing/src/data/downloads.ts`), así que no necesita leer el
   manifiesto. CORS: la regla de `infra/r2/cors.json` es de todo el bucket, así
@@ -166,7 +178,10 @@ curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .versio
 curl -fsSI https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
 ```
 
-y poner `ASTRAL_TEST_PUBLISHED = true` en `apps/landing/src/data/downloads.ts`.
+y poner en `ASTRAL_TEST_PUBLISHED` (`apps/landing/src/data/downloads.ts`) las
+claves que tenga `assets` en ese manifiesto: sin `windows_x64` si faltó, y la
+fila de Windows sigue como «Coming soon». Las filas son HTML estático, así que
+no pueden leer el manifiesto en tiempo de ejecución; esta lista es su copia.
 
 ### Lo que CI comprueba en cada PR
 

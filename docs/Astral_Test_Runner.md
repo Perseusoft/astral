@@ -30,7 +30,11 @@ archivo:
 | macOS Apple Silicon | `astral-test/latest/astral-test-aarch64-apple-darwin.tar.gz` |
 | macOS Intel | `astral-test/latest/astral-test-x86_64-apple-darwin.tar.gz` |
 | Linux x64 (glibc ≥ 2.35) | `astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz` |
-| Windows x64 | `astral-test/latest/astral-test-x86_64-pc-windows-msvc.zip` |
+| Windows x64 (opcional, ver abajo) | `astral-test/latest/astral-test-x86_64-pc-windows-msvc.zip` |
+
+Windows aún no está verificado (#34): una release puede salir sin el binario
+de Windows. En ese caso `astral-test/latest.json` no tiene `windows_x64` y el
+archivo estable de Windows no existe (404); compilar desde el repo.
 
 ```bash
 # Linux / macOS

@@ -30,7 +30,12 @@
  *   astral-test/latest/astral-test-<triple>.{tar.gz,zip}   same bytes, stable name
  *
  * Its rows link the stable name, so this page needs no fetch for them; the
- * manifest is where a reader gets the version and checksum.
+ * manifest is where a reader gets the version and checksum. A row is
+ * available only when its key is in ASTRAL_TEST_PUBLISHED, a build-time copy
+ * of the manifest's `assets` keys: the tool rows are static HTML
+ * (Download.astro), so they cannot read the manifest at runtime. `windows_x64`
+ * is optional in the manifest (#34); if a release lacks it, leave it out of
+ * the list and the Windows row stays "Coming soon".
  *
  * The VS Code extension and the Claude Code plugin have no publishing pipeline
  * yet; their `url` is `null`.
@@ -61,8 +66,8 @@ export const ASTRAL_TEST_LATEST_BASE = `${RELEASE_HOST}/astral-test/latest`;
 /** Keys of `assets` in astral-test's `latest.json`. */
 export type AstralTestAssetKey = "macos_arm" | "macos_intel" | "linux_x64" | "windows_x64";
 
-// Flip to true once the v0.2.0 release has uploaded astral-test to R2 (astral-test/latest.json answers 200).
-const ASTRAL_TEST_PUBLISHED: boolean = false;
+// After the v0.2.0 release uploads astral-test to R2, list here the keys its astral-test/latest.json `assets` has (Windows is optional).
+export const ASTRAL_TEST_PUBLISHED: readonly AstralTestAssetKey[] = [];
 
 /** Keys of `assets` in `latest.json` (see `.github/release-manifest.example.json`). */
 export type ReleaseAssetKey =
@@ -144,7 +149,7 @@ function astralTest(
     format: fileName.endsWith(".zip") ? "ZIP" : "TAR.GZ",
     manifest: { url: ASTRAL_TEST_MANIFEST_URL, assetKey, fileName },
   };
-  return ASTRAL_TEST_PUBLISHED
+  return ASTRAL_TEST_PUBLISHED.includes(assetKey)
     ? { ...base, available: true, url: `${ASTRAL_TEST_LATEST_BASE}/${fileName}` }
     : { ...base, available: false, url: null };
 }
@@ -216,7 +221,7 @@ export const DOWNLOADS: readonly DownloadItem[] = [
   },
 
   // ── astral-test (headless runner, crates/astral-test) ────────────────────
-  // Unavailable until ASTRAL_TEST_PUBLISHED is flipped (see above).
+  // Each row unavailable until its key is in ASTRAL_TEST_PUBLISHED (see above).
   astralTest(
     "astral-test-macos-arm64",
     "astral-test · macOS Apple Silicon",

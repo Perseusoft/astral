@@ -6,7 +6,11 @@
 # Usage:
 #   scripts/ci/astral-test-manifest.sh <version vX.Y.Z> <dist dir> <publish dir>
 #
-# <dist dir> holds the four archives and their .sha256 files (any depth).
+# <dist dir> holds the archives and their .sha256 files (any depth). macOS
+# (arm64, x64) and Linux x64 are required. Windows x64 is optional until
+# Windows is verified (#34): when its archive is absent, `windows_x64` is left
+# out of the manifest and a warning is printed; when present it is checked
+# like the others.
 # <publish dir> is filled with exactly what goes to R2:
 #
 #   <version>/astral-test-<version>-<triple>.{tar.gz,zip}   immutable
@@ -31,7 +35,7 @@
 #                        "latest": "astral-test-aarch64-apple-darwin.tar.gz", "sha256": "<hex>", "size": 1234 },
 #       "macos_intel": { "target": "x86_64-apple-darwin", … },
 #       "linux_x64":   { "target": "x86_64-unknown-linux-gnu", … },
-#       "windows_x64": { "target": "x86_64-pc-windows-msvc", "file": "….zip", … }
+#       "windows_x64": { "target": "x86_64-pc-windows-msvc", "file": "….zip", … }   (optional)
 #     }
 #   }
 #
@@ -65,12 +69,16 @@ mkdir -p "$PUB/$VERSION" "$PUB/latest"
 : >"$PUB/latest/SHA256SUMS"
 echo '{}' >"$PUB/assets.json"
 
-# key  target  archive extension
-while read -r key triple ext; do
+# key  target  archive extension  required|optional
+while read -r key triple ext need; do
   file="astral-test-${VERSION}-${triple}.${ext}"
   latest="astral-test-${triple}.${ext}"
   src="$(find "$DIST" -type f -name "$file" | head -1)"
   if [[ -z "$src" ]]; then
+    if [[ "$need" == optional ]]; then
+      echo "::warning::$file is missing from $DIST: publishing without $key (the build-astral-test leg for $triple failed or was skipped)."
+      continue
+    fi
     echo "::error::$file is missing from $DIST: the build-astral-test leg for $triple did not produce it." >&2
     exit 1
   fi
@@ -97,10 +105,10 @@ while read -r key triple ext; do
      "$PUB/assets.json" >"$PUB/assets.next.json"
   mv "$PUB/assets.next.json" "$PUB/assets.json"
 done <<'EOF'
-macos_arm aarch64-apple-darwin tar.gz
-macos_intel x86_64-apple-darwin tar.gz
-linux_x64 x86_64-unknown-linux-gnu tar.gz
-windows_x64 x86_64-pc-windows-msvc zip
+macos_arm aarch64-apple-darwin tar.gz required
+macos_intel x86_64-apple-darwin tar.gz required
+linux_x64 x86_64-unknown-linux-gnu tar.gz required
+windows_x64 x86_64-pc-windows-msvc zip optional
 EOF
 
 jq -n -a \
@@ -143,17 +151,20 @@ REQUIRED = {
     "macos_arm": "aarch64-apple-darwin",
     "macos_intel": "x86_64-apple-darwin",
     "linux_x64": "x86_64-unknown-linux-gnu",
-    "windows_x64": "x86_64-pc-windows-msvc",
 }
+OPTIONAL = {"windows_x64": "x86_64-pc-windows-msvc"}
+ALL = {**REQUIRED, **OPTIONAL}
 assets = doc.get("assets") or {}
-if set(assets) != set(REQUIRED):
-    problems.append(f"assets are {sorted(assets)}, expected {sorted(REQUIRED)}")
+if not set(REQUIRED) <= set(assets) or not set(assets) <= set(ALL):
+    problems.append(f"assets are {sorted(assets)}: required {sorted(REQUIRED)}, optional {sorted(OPTIONAL)}")
 sums = {}
 for line in open(os.path.join(pub, version, "SHA256SUMS"), encoding="utf-8"):
     h, name = line.rstrip("\n").split("  ", 1)
     sums[name] = h
-for key, target in REQUIRED.items():
-    a = assets.get(key) or {}
+for key, target in ALL.items():
+    if key not in assets:
+        continue
+    a = assets[key]
     if a.get("target") != target:
         problems.append(f"{key}: target {a.get('target')!r}, expected {target}")
     for field in ("file", "latest"):
