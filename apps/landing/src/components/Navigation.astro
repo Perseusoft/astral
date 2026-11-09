@@ -17,6 +17,7 @@ const { currentPage = "home" } = Astro.props;
 
     <!-- Desktop nav -->
     <div class="hidden sm:flex items-center gap-6 text-sm">
+      <a href="/#developers" class="text-gray-400 hover:text-[#FFB84D] transition">Developers</a>
       <a href="/#features" class={`transition ${currentPage === "home" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}>Features</a>
       <a
         href="/agentic-browser"
@@ -30,7 +31,7 @@ const { currentPage = "home" } = Astro.props;
       >
         UADP
       </a>
-      <a href="/#download" class="text-gray-400 hover:text-[#FFB84D] transition">Download</a>
+      <a href="/#download" class="text-gray-400 hover:text-[#FFB84D] transition">Downloads</a>
       {currentPage === "playground" ? (
         <span class="rounded-lg border border-[#FF7A3D]/25 bg-[#FF7A3D]/10 px-4 py-1.5 font-medium text-[#FFB84D]">
           Playground
@@ -59,10 +60,11 @@ const { currentPage = "home" } = Astro.props;
 
   <!-- Mobile nav panel -->
   <div id="mobile-menu" class="hidden sm:hidden border-t border-white/[0.04] bg-[#0a0a14]/95 backdrop-blur-xl px-6 py-4 space-y-3">
+    <a href="/#developers" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Developers</a>
     <a href="/#features" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Features</a>
     <a href="/agentic-browser" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Why Astral</a>
     <a href="/uadp" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">UADP</a>
-    <a href="/#download" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Download</a>
+    <a href="/#download" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Downloads</a>
     <a href="/playground" class="block text-sm text-[#00C9DB] hover:text-[#00C9DB] transition py-1">Playground</a>
   </div>
 </nav>

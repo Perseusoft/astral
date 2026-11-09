@@ -1,0 +1,94 @@
+---
+/**
+ * Page performance in DevTools, MCP and reports (#33) and the agent-driven
+ * DevTools drawer (devtools_show). Source: docs/Astral_Tests.md, sections
+ * "Rendimiento de las páginas (#33)" and "Herramienta MCP devtools_show".
+ * Thresholds are the web-vitals ones the code uses (perf.rs). What WebKit
+ * cannot measure (CLS, long tasks, JS memory) is shown as not available,
+ * never as 0.
+ */
+const vitals = [
+  { name: "TTFB", good: "≤ 0.8 s", poor: "> 1.8 s" },
+  { name: "FCP", good: "≤ 1.8 s", poor: "> 3 s" },
+  { name: "LCP", good: "≤ 2.5 s", poor: "> 4 s" },
+  { name: "INP", good: "≤ 200 ms", poor: "> 500 ms" },
+  { name: "CLS", good: "≤ 0.1", poor: "> 0.25" },
+];
+
+const points = [
+  {
+    title: "Measured where the page cannot touch it",
+    body: "The collector runs in an isolated world, so the page cannot see or fake it. Load phases, FCP, LCP and its element, INP, and resources by type and weight, for every document a tab shows.",
+  },
+  {
+    title: "Honest gaps",
+    body: "What the engine cannot measure says not available, and what has not happened yet says waiting. Never a 0.",
+  },
+  {
+    title: "Did it get slower?",
+    body: "The last loads of each page are kept while Astral is open, with every metric compared against their median: better, same or worse.",
+  },
+  {
+    title: "Same numbers for the agent and the report",
+    body: "Agents call page_performance; test reports include a performance table for every navigation of the run.",
+  },
+  {
+    title: "The agent can show you",
+    body: "With devtools_show, an agent opens the DevTools drawer on Issues, Network, Console or Performance, or on one request's timings, while it explains what it found.",
+  },
+];
+---
+
+<section id="devtools" class="scroll-mt-24 px-6 py-24 lg:px-8" aria-labelledby="devtools-title">
+  <div class="mx-auto max-w-6xl">
+    <div class="grid gap-12 lg:grid-cols-2 lg:items-start">
+      <div class="reveal">
+        <div class="inline-flex items-center gap-2 rounded-full border border-[#C084FC]/20 bg-[#C084FC]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#C084FC] mb-5">
+          DevTools · performance
+        </div>
+        <h2 id="devtools-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+          Web Vitals you and your agent both read
+        </h2>
+        <p class="mt-4 text-lg text-gray-400">
+          The Performance tab of the DevTools drawer rates every load green, amber or red, explains the slow part in
+          a sentence, and draws the load timeline.
+        </p>
+
+        <div class="mt-8 overflow-x-auto rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+          <table class="w-full min-w-[300px] text-left text-sm">
+            <caption class="sr-only">Rating thresholds for each metric</caption>
+            <thead>
+              <tr class="border-b border-white/[0.06] text-xs uppercase tracking-wider">
+                <th scope="col" class="px-4 py-3 font-semibold text-gray-500">Metric</th>
+                <th scope="col" class="px-4 py-3 font-semibold text-[#34D399]">Good</th>
+                <th scope="col" class="px-4 py-3 font-semibold text-[#FF7A3D]">Poor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {vitals.map((v) => (
+                <tr class="border-b border-white/[0.04] last:border-0">
+                  <th scope="row" class="px-4 py-2.5 font-mono font-semibold text-white">{v.name}</th>
+                  <td class="px-4 py-2.5 text-gray-300">{v.good}</td>
+                  <td class="px-4 py-2.5 text-gray-400">{v.poor}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="mt-3 text-xs leading-relaxed text-gray-500">
+          The web-vitals thresholds. On macOS the WebKit engine does not report CLS, long tasks or JavaScript memory,
+          so those read "not available".
+        </p>
+      </div>
+
+      <ul class="space-y-4" role="list">
+        {points.map((p, i) => (
+          <li class={`reveal reveal-delay-${(i % 3) + 1} rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5`}>
+            <h3 class="text-base font-semibold text-white">{p.title}</h3>
+            <p class="mt-1.5 text-sm leading-relaxed text-gray-400">{p.body}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </div>
+</section>

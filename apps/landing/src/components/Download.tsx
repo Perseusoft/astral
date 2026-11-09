@@ -5,11 +5,17 @@ import {
   type DownloadClick,
   type LinkLocation,
 } from "../lib/download-analytics";
+import {
+  DESKTOP_MANIFEST_URL,
+  RELEASE_HOST,
+  desktopDownloads,
+  type ReleaseAssetKey,
+} from "../data/downloads";
 
 const FALLBACK_VERSION = "v0.1.0-alpha.1";
-const MANIFEST_URL = "https://downloads.perseusoft.tech/astral-releases/latest.json";
+const MANIFEST_URL = DESKTOP_MANIFEST_URL;
 
-type Os = "macos_arm" | "macos_intel" | "windows" | "linux_appimage" | "linux_deb" | "unknown";
+type Os = ReleaseAssetKey | "unknown";
 
 interface Manifest {
   version: string;
@@ -20,19 +26,34 @@ interface Manifest {
 }
 
 interface Platform {
-  key: Os;
+  key: ReleaseAssetKey;
   label: string;
   ext: string;
   fileSuffix: string;
+  /** From `src/data/downloads.ts`: false renders a disabled "Coming soon" chip. */
+  available: boolean;
+  /** Shown under the chips, e.g. which developer tools the platform lacks. */
+  note: string;
 }
 
-const PLATFORMS: Platform[] = [
-  { key: "macos_arm",     label: "macOS · Apple Silicon", ext: "DMG",      fileSuffix: "aarch64.dmg" },
-  { key: "macos_intel",   label: "macOS · Intel",         ext: "DMG",      fileSuffix: "x86_64.dmg" },
-  { key: "windows",       label: "Windows 10/11",         ext: "MSI",      fileSuffix: "windows.msi" },
-  { key: "linux_appimage",label: "Linux · AppImage",      ext: "APPIMAGE", fileSuffix: "linux.AppImage" },
-  { key: "linux_deb",     label: "Linux · Debian/Ubuntu", ext: "DEB",      fileSuffix: "linux.deb" },
-];
+/**
+ * The desktop rows of `src/data/downloads.ts`, the one list of downloads on
+ * this site. Order there is order here.
+ */
+const PLATFORMS: Platform[] = desktopDownloads().flatMap((d) =>
+  d.assetKey
+    ? [
+        {
+          key: d.assetKey,
+          label: d.label,
+          ext: d.format ?? "",
+          fileSuffix: d.fileSuffix ?? "",
+          available: d.available,
+          note: d.note,
+        },
+      ]
+    : [],
+);
 
 /**
  * What the OS does the first time you open each build, and the exact command
@@ -101,7 +122,7 @@ const INSTALL_NOTES: Record<Os, InstallNote> = {
 
 function fallbackManifest(): Manifest {
   const v = FALLBACK_VERSION;
-  const base = `https://downloads.perseusoft.tech/astral-releases/${v}`;
+  const base = `${RELEASE_HOST}/astral-releases/${v}`;
   return {
     version: v,
     base_url: base,
@@ -258,15 +279,30 @@ export default function Download() {
       });
   });
 
+  // A platform marked unavailable in the data file never gets the big button:
+  // it would be a link to nothing.
   const primary = createMemo<Platform | null>(() => {
     const detected = os();
     if (detected === "unknown") return null;
-    return PLATFORMS.find((p) => p.key === detected) ?? null;
+    return PLATFORMS.find((p) => p.key === detected && p.available) ?? null;
   });
 
   const others = createMemo<Platform[]>(() => {
     const p = primary();
     return PLATFORMS.filter((x) => x !== p);
+  });
+
+  /** Platform notes that say more than "unsigned", grouped so Linux appears once. */
+  const platformNotes = createMemo<{ label: string; note: string }[]>(() => {
+    const byNote = new Map<string, string[]>();
+    for (const p of PLATFORMS) {
+      if (/^Unsigned pre-alpha build\.$/.test(p.note)) continue;
+      const family = p.label.split(" · ")[0].replace(" 10/11", "");
+      const labels = byNote.get(p.note) ?? [];
+      if (!labels.includes(family)) labels.push(family);
+      byNote.set(p.note, labels);
+    }
+    return [...byNote].map(([note, labels]) => ({ label: labels.join(", "), note }));
   });
 
   const noteOs = createMemo<Os>(() => previewed() ?? os());
@@ -434,6 +470,20 @@ export default function Download() {
       >
         <For each={others()}>
           {(p) => (
+            <Show
+              when={p.available}
+              fallback={
+                <span
+                  class="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-dashed border-white/[0.08] px-5 py-2.5 text-sm font-medium text-gray-500"
+                  aria-disabled="true"
+                >
+                  <span>{p.label}</span>
+                  <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-gray-500">
+                    Coming soon
+                  </span>
+                </span>
+              }
+            >
             <a
               href={urlFor(p)}
               class="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-5 py-2.5 text-sm font-medium text-gray-300 transition-all duration-200 hover:border-[#00C9DB]/35 hover:bg-[#00C9DB]/[0.06] hover:text-[#00C9DB]"
@@ -445,9 +495,21 @@ export default function Download() {
               <span>{p.label}</span>
               <span class="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-gray-500">.{p.ext}</span>
             </a>
+            </Show>
           )}
         </For>
       </div>
+
+      {/* What each platform gets today. Same text as src/data/downloads.ts. */}
+      <ul class="w-full max-w-xl space-y-1 text-center text-xs leading-relaxed text-gray-500" role="list">
+        <For each={platformNotes()}>
+          {(n) => (
+            <li>
+              <span class="font-medium text-gray-400">{n.label}:</span> {n.note}
+            </li>
+          )}
+        </For>
+      </ul>
 
       {/* Version + date */}
       <div class="flex items-center gap-3 text-xs text-gray-500">

@@ -2,6 +2,16 @@
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
 import Hero from "../components/Hero.astro";
+import AgenticDev from "../components/AgenticDev.astro";
+import ProvenTests from "../components/ProvenTests.astro";
+import RunInCI from "../components/RunInCI.astro";
+import EditorIntegrations from "../components/EditorIntegrations.astro";
+import VsHeadless from "../components/VsHeadless.astro";
+import HowDifferent from "../components/HowDifferent.astro";
+import DevToolsPerf from "../components/DevToolsPerf.astro";
+import Bookmarks from "../components/Bookmarks.astro";
+import ChatBrowse from "../components/ChatBrowse.astro";
+import Plugins from "../components/Plugins.astro";
 import Features from "../components/Features.astro";
 import FeaturesShowcase from "../components/FeaturesShowcase.astro";
 import HowItWorks from "../components/HowItWorks.astro";
@@ -18,7 +28,7 @@ const faqJsonLd = {
       name: "What is Astral and how is it different from Chrome or Arc?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Astral is an agentic browser — instead of rendering web pages for you to navigate manually, it uses AI agents to access your data through UADP (Universal Agentic Data Protocol). You tell your agent what you need and it retrieves, summarises, or acts on your behalf. No tabs, no forms, no scrolling.",
+        text: "Astral is the agentic browser for the agentic era: AI agents and you work in the same real browser tabs. Coding agents connect over MCP to drive and test the pages you build while you watch, and Astral's own agents use UADP (Universal Agentic Data Protocol) to reach services through structured data instead of HTML.",
       },
     },
     {
@@ -27,6 +37,14 @@ const faqJsonLd = {
       acceptedAnswer: {
         "@type": "Answer",
         text: "UADP is an open protocol that lets AI agents access structured data from services — email, banking, shopping, social media — via signed JSON responses instead of HTML. It replaces web scraping with a consent-based, agent-native API layer.",
+      },
+    },
+    {
+      "@type": "Question",
+      name: "Can Claude Code, Cursor or other MCP clients use Astral?",
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: "Yes, on macOS first. Astral is an MCP server: connect Claude Code, Cursor, VS Code or any MCP client with one-click setup in Settings > Developer. Agents drive real tabs, run tests with step reports, screenshots and video, save reproducible tests in .astral/tests linked to tickets, and read network, console, errors and performance. Credentials come from the OS keychain and are never shown to the agent.",
       },
     },
     {
@@ -42,7 +60,7 @@ const faqJsonLd = {
       name: "How does Astral compare to Perplexity Comet or Dia browser?",
       acceptedAnswer: {
         "@type": "Answer",
-        text: "Unlike Comet or Dia, which layer AI on top of traditional tab-based browsing, Astral eliminates the browser tab model entirely. Agents communicate directly with services through UADP, returning structured data that Astral renders as adaptive UI components — no HTML parsing, no screen scraping.",
+        text: "Comet and Dia add an AI assistant to a traditional browser. Astral is built around agents: external coding agents connect over MCP and work in the same tabs you see, with permissions, consent and an audit log, and services that speak UADP return structured data that Astral renders as adaptive UI components instead of HTML.",
       },
     },
   ],
@@ -50,8 +68,8 @@ const faqJsonLd = {
 ---
 
 <BaseLayout
-  title="Astral — The Agentic Browser Powered by UADP"
-  description="Astral is an agentic browser powered by UADP (Universal Agentic Data Protocol). One AI-first browser that centralizes every service your agent touches — email, banking, shopping, and more. No tabs, no forms — just tell your agent what you need."
+  title="Astral — The Agentic Browser for the Agentic Era"
+  description="Astral is the agentic browser for the agentic era. AI agents and you work in the same real browser tabs: connect Claude Code, Cursor or any MCP client, watch every click, save reproducible tests, and keep credentials in the OS keychain."
   structuredData={faqJsonLd}
 >
   <Navigation currentPage="home" />
@@ -59,6 +77,16 @@ const faqJsonLd = {
   <main class="pt-20">
     <Hero />
 
+    <AgenticDev />
+    <ProvenTests />
+    <RunInCI />
+    <EditorIntegrations />
+    <VsHeadless />
+    <HowDifferent />
+    <DevToolsPerf />
+    <ChatBrowse />
+    <Bookmarks />
+    <Plugins />
     <HowItWorks />
     {/* TODO: re-enable FeaturesShowcase when at least one demo video exists */}
     {/* <FeaturesShowcase /> */}
