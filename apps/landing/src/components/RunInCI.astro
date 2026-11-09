@@ -1,0 +1,172 @@
+---
+/**
+ * "Run them in CI" — astral-test (#37). Sources: docs/Astral_Test_Runner.md
+ * (CLI, exit codes, engines, NDJSON schema v1, GitHub Actions example) and the
+ * #37 measurements on macOS with Chrome: ~13 MB release binary, engine start
+ * 0.4–0.7 s, 1–3 s per passing test, runner RSS 15–28 MB (browser not
+ * included). The NDJSON lines are trimmed from
+ * integrations/vscode/test/fixtures/devlab-all-cdp.ndjson, a real run against
+ * the DevLab demo app; only fields were elided, no value was changed.
+ */
+import { Code } from "astro:components";
+
+const stats = [
+  { value: "~13 MB", label: "one binary, no browser bundled" },
+  { value: "0.4–0.7 s", label: "engine start" },
+  { value: "1–3 s", label: "per test" },
+  { value: "15–28 MB", label: "runner memory, plus the browser" },
+];
+
+// Adapted from the GitHub Actions example in docs/Astral_Test_Runner.md: the
+// DevLab-specific start command and fixture path became placeholders.
+const workflow = `name: e2e
+on: [push, pull_request]
+jobs:
+  astral-test:
+    runs-on: ubuntu-latest          # ships with Google Chrome
+    steps:
+      - uses: actions/checkout@v4
+      # Put astral-test on the PATH (binaries: see Downloads)
+      - name: Start the app under test
+        run: npm start &            # your app
+      - name: Run saved tests
+        run: |
+          astral-test run . --collection smoke --engine cdp \\
+            --reporter pretty --reporter junit --out astral-test-results
+        env:
+          ASTRAL_TEST_SHOP_DEMO_PASSWORD: \${{ secrets.SHOP_DEMO_PASSWORD }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: astral-test-results, path: astral-test-results }
+      - if: always()
+        uses: mikepenz/action-junit-report@v4
+        with: { report_paths: astral-test-results/junit.xml }`;
+
+const ndjson = `{"schemaVersion":1,"type":"step_end","testId":"wrong-greeting","step":2,"name":"Greeting","status":"failed","durationMs":5134,"error":"expect.text heading nth 0 contains \\"Hi, Nobody\\" — got \\"Hi, Demo User\\", \\"Preferences\\", \\"Session\\""}
+{"schemaVersion":1,"type":"test_end","testId":"wrong-greeting","status":"failed","durationMs":6964,"failure":{"kind":"assertion","step":2,"stepName":"Greeting","expected":"Hi, Nobody","actual":"\\"Hi, Demo User\\", \\"Preferences\\", \\"Session\\"","url":"http://127.0.0.1:4555/account","domExcerpt":"…"},"reportHtml":"/out/wrong-greeting/report.html"}
+{"schemaVersion":1,"type":"run_end","status":"failed","exitCode":1,"totals":{"tests":6,"passed":4,"failed":2,"skipped":0,"errors":0},"durationMs":18896}`;
+
+const exitCodes = [
+  { code: "0", text: "every selected test passed" },
+  { code: "1", text: "a test failed: the app did not do what the test expects" },
+  { code: "2", text: "usage or config: unknown test, env or credential" },
+  { code: "3", text: "engine: no browser found, or it did not start" },
+];
+---
+
+<section id="ci" class="relative overflow-hidden scroll-mt-24 px-6 py-24 lg:px-8 particles" aria-labelledby="ci-title">
+  <div class="absolute inset-0 -z-10" aria-hidden="true">
+    <div class="absolute top-0 left-1/4 h-[420px] w-[620px] rounded-full bg-[#00C9DB]/[0.08] blur-[160px]"></div>
+  </div>
+
+  <div class="mx-auto max-w-6xl">
+    <div class="text-center mb-12 reveal">
+      <div class="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#00C9DB]/20 bg-[#00C9DB]/5 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-[#00C9DB] mb-5">
+        astral-test · headless runner
+      </div>
+      <h2 id="ci-title" class="text-3xl font-bold sm:text-4xl bg-gradient-to-r from-[#FFB84D] to-[#00C9DB] bg-clip-text text-transparent inline-block">
+        Run them in CI
+      </h2>
+      <p class="mt-4 text-lg text-gray-400 max-w-2xl mx-auto">
+        <code class="text-[#00C9DB]">astral-test</code> runs the same saved tests without opening Astral: in GitHub
+        Actions, in GitLab, or inside your agent's loop. Same collections, same protected-environment rules.
+      </p>
+    </div>
+
+    <dl class="reveal grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {stats.map((s) => (
+        <div class="flex flex-col rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-5 text-center">
+          <dt class="order-2 mt-1 text-xs leading-snug text-gray-500">{s.label}</dt>
+          <dd class="order-1 text-2xl font-bold text-white sm:text-3xl">{s.value}</dd>
+        </div>
+      ))}
+    </dl>
+    <p class="reveal mt-3 text-center text-xs text-gray-500">
+      Measured on macOS with Chrome against a demo app. The browser's own memory is not included.
+    </p>
+
+    <div class="mt-14 grid gap-6 lg:grid-cols-12">
+      <div class="reveal flex flex-col gap-4 min-w-0 lg:col-span-7">
+        <h3 class="text-xl font-semibold text-white">Drop it into a workflow</h3>
+        <figure class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80 overflow-hidden">
+          <div class="flex items-center gap-1.5 border-b border-white/[0.06] px-4 py-2.5" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-[#FF7A3D]/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-[#FFB84D]/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-[#34D399]/60"></span>
+            <span class="ml-2 text-[11px] text-gray-500">.github/workflows/e2e.yml</span>
+          </div>
+          <div class="astral-code overflow-x-auto p-4 text-xs leading-relaxed sm:text-[13px]">
+            <Code code={workflow} lang="yaml" theme="github-dark-dimmed" />
+          </div>
+          <figcaption class="border-t border-white/[0.06] px-4 py-3 text-xs leading-relaxed text-gray-500">
+            JUnit for your CI's test view, and a <code class="text-gray-400">report.html</code> per test as an artifact.
+            In CI, credentials come from <code class="text-gray-400">ASTRAL_TEST_*</code> secrets; the keychain stays in
+            the app, and every resolved secret is masked in the output.
+          </figcaption>
+        </figure>
+      </div>
+
+      <div class="reveal reveal-delay-2 flex flex-col gap-4 min-w-0 lg:col-span-5">
+        <h3 class="text-xl font-semibold text-white">Output an agent can act on</h3>
+        <p class="text-sm leading-relaxed text-gray-400">
+          With <code class="text-[#00C9DB]">--reporter json</code>, one JSON event per line: which step failed, what was
+          expected, what the page showed, the URL, an excerpt of the page tree around the target, failing requests and
+          console errors.
+        </p>
+        <figure class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80 overflow-hidden">
+          <div class="flex items-center gap-1.5 border-b border-white/[0.06] px-4 py-2.5" aria-hidden="true">
+            <span class="h-2.5 w-2.5 rounded-full bg-[#FF7A3D]/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-[#FFB84D]/60"></span>
+            <span class="h-2.5 w-2.5 rounded-full bg-[#34D399]/60"></span>
+            <span class="ml-2 text-[11px] text-gray-500">stdout · NDJSON</span>
+          </div>
+          <div class="space-y-2 p-4 font-mono text-[11px] leading-relaxed text-gray-300">
+            {ndjson.split("\n").map((line) => (
+              <code class="block whitespace-pre-wrap [overflow-wrap:anywhere] border-l-2 border-[#00C9DB]/25 pl-3">{line}</code>
+            ))}
+          </div>
+          <figcaption class="border-t border-white/[0.06] px-4 py-3 text-xs text-gray-500">
+            Trimmed from a real run (fields elided). Every line carries <code class="text-gray-400">type</code> and
+            <code class="text-gray-400">schemaVersion</code>; <code class="text-gray-400">run_end</code> is always last.
+          </figcaption>
+        </figure>
+
+        <ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2" role="list" aria-label="Exit codes">
+          {exitCodes.map((e) => (
+            <li class="flex items-start gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-xs leading-relaxed text-gray-400">
+              <span class="font-mono text-sm font-semibold text-[#FFB84D]">{e.code}</span>
+              <span>{e.text}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+
+    <div class="mt-10 grid gap-4 sm:grid-cols-2">
+      <div class="reveal rounded-2xl border border-white/[0.06] bg-white/[0.02] p-5">
+        <p class="font-mono text-sm font-semibold text-[#00C9DB]">--engine cdp</p>
+        <p class="mt-2 text-sm leading-relaxed text-gray-400">
+          Google Chrome, Chromium or Microsoft Edge already on the machine, or any browser you started with DevTools
+          (<code class="text-gray-300">--cdp-url</code>). Full rendering, screenshots and video. Nothing is downloaded.
+        </p>
+      </div>
+      <div class="reveal reveal-delay-2 rounded-2xl border border-dashed border-white/[0.08] p-5">
+        <p class="font-mono text-sm font-semibold text-[#FFB84D]">
+          --engine lite <span class="ml-1 rounded bg-[#FFB84D]/10 px-1.5 py-0.5 font-sans text-[10px] uppercase tracking-wider">experimental</span>
+        </p>
+        <p class="mt-2 text-sm leading-relaxed text-gray-400">
+          <a href="https://github.com/lightpanda-io/browser" target="_blank" rel="noopener noreferrer" class="text-gray-300 underline decoration-dotted underline-offset-2 hover:text-[#FFB84D]">Lightpanda<span class="sr-only"> (opens in a new tab)</span></a>,
+          if you installed it: DOM and JavaScript without rendering, page trees instead of screenshots. Not verified or
+          measured yet. Lightpanda is AGPL-3.0; astral-test only starts it as a separate process.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .astral-code :global(pre) {
+    background: transparent !important;
+    margin: 0;
+  }
+</style>
