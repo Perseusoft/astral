@@ -4,20 +4,25 @@
 //! claude mcp add astral -- /path/to/astral-mcp
 //! ```
 //!
-//! Options: `--dir <path>` (or `ASTRAL_DEV_DIR`) to point at a non-default
+//! `astral-mcp setup --client <name>` writes that config for you (see
+//! `setup/`). Options: `--dir <path>` (or `ASTRAL_DEV_DIR`) to point at a non-default
 //! socket directory; `--version`; `--help`. Everything else happens in Astral.
 
 use astral_mcp::bridge;
 use astral_mcp::transport::DevPaths;
 
 const HELP: &str = "astral-mcp — connect an MCP client (Claude Code, …) to the running Astral browser.\n\n\
-Usage: astral-mcp [--dir <socket dir>]\n\n\
+Usage: astral-mcp [--dir <socket dir>]\n       astral-mcp setup --client <name> [--project [DIR] | --global] [--print] [--dry-run] [--instructions]\n\n\
 Astral must be running with Settings → Developer → MCP enabled. Example:\n  \
 claude mcp add astral -- astral-mcp\n";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
-    let mut args = std::env::args().skip(1);
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("setup") {
+        return astral_mcp::setup::main(&argv[1..]);
+    }
+    let mut args = argv.into_iter();
     let mut dir: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {

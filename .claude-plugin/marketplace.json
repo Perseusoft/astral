@@ -1,0 +1,15 @@
+{
+  "name": "astral",
+  "description": "Claude Code plugins for the Astral browser",
+  "owner": {
+    "name": "PerseuSoft",
+    "email": "info@perseusoft.tech"
+  },
+  "plugins": [
+    {
+      "name": "astral",
+      "source": "./integrations/claude-code",
+      "description": "Write, save and run reproducible browser tests in Astral over MCP, and read their evidence"
+    }
+  ]
+}
