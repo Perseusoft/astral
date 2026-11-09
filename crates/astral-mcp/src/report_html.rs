@@ -37,6 +37,13 @@ fn file_href(name: &str) -> Option<String> {
     ok.then(|| name.to_owned())
 }
 
+/// A DOM snapshot kept in place of a screenshot (`NN-slug.dom.txt`, see
+/// `testrun::dom_file`) as a relative link, under the same rules.
+fn dom_href(name: &str) -> Option<String> {
+    let png = format!("{}.png", name.strip_suffix(".dom.txt")?);
+    file_href(&png).map(|_| name.to_owned())
+}
+
 fn status_label(s: Status) -> &'static str {
     match s {
         Status::Passed => "Passed",
@@ -237,7 +244,9 @@ fn step_card(h: &mut String, s: &Step) {
         h.push_str("<h3>Actions</h3><div class=\"tl\">");
         for a in &s.actions {
             h.push_str("<div class=\"act\">");
-            if let Some(f) = a.shot.as_deref().and_then(file_href) {
+            if let Some(f) = a.shot.as_deref().and_then(dom_href) {
+                let _ = write!(h, "<a class=\"thumb\" href=\"{f}\" target=\"_blank\">DOM snapshot</a>");
+            } else if let Some(f) = a.shot.as_deref().and_then(file_href) {
                 let _ = write!(h, "<a class=\"thumb\" href=\"{f}\" target=\"_blank\"><img src=\"{f}\" alt=\"\" loading=\"lazy\">");
                 // The marker again, from the recorded coordinates, in case the
                 // page's own marker did not make it into the frame.
@@ -365,11 +374,14 @@ fn evidence(h: &mut String, e: &Evidence) {
         h.push_str("<h3>Screenshots</h3><div class=\"shots\">");
         for s in &e.screenshots {
             let label = if s.auto { format!("{} (automatic)", s.name) } else { s.name.clone() };
-            match file_href(&s.file) {
-                Some(f) => {
+            match (file_href(&s.file), dom_href(&s.file)) {
+                (_, Some(f)) => {
+                    let _ = write!(h, "<a href=\"{f}\" target=\"_blank\"><span>{} (DOM snapshot)</span></a>", esc(&label));
+                }
+                (Some(f), None) => {
                     let _ = write!(h, "<a href=\"{f}\" target=\"_blank\"><img src=\"{f}\" alt=\"{}\" loading=\"lazy\"><span>{}</span></a>", esc(&label), esc(&label));
                 }
-                None => {
+                (None, None) => {
                     let _ = write!(h, "<span>{}</span>", esc(&label));
                 }
             }
@@ -533,6 +545,8 @@ mod tests {
                 screenshots: vec![
                     Shot { file: "01-pay.png".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 },
                     Shot { file: "../../evil.png".into(), name: "x".into(), auto: false, bytes: 1, ts: 0 },
+                    Shot { file: "03-step1-failure.dom.txt".into(), name: "failure".into(), auto: true, bytes: 1, ts: 0 },
+                    Shot { file: "../x.dom.txt".into(), name: "y".into(), auto: true, bytes: 1, ts: 0 },
                 ],
                 network: Some(NetEvidence { total: 3, failed: 1, lines: vec!["4 POST /api/pay 500 90ms".into()], failing: vec![json!({"method": "POST", "url": "/api/pay", "status": 500, "durationMs": 90, "responseBody": "{\"error\":\"card declined\"}"})], truncated: false }),
                 ..Evidence::default()
@@ -544,6 +558,8 @@ mod tests {
         assert!(!html.contains("<script>alert(1)</script>") && html.contains("&lt;script&gt;"));
         assert!(html.contains("Failed") && html.contains("Step 1 · Pay") && html.contains("Failed assertion") && html.contains("Actual: <code>500</code>"));
         assert!(html.contains("<img src=\"01-pay.png\"") && !html.contains("evil.png\""), "only our own file names become links");
+        assert!(html.contains("<a href=\"03-step1-failure.dom.txt\" target=\"_blank\"><span>failure (automatic) (DOM snapshot)</span></a>"), "a DOM snapshot is linked, never an image");
+        assert!(!html.contains("href=\"../x.dom.txt\""));
         assert!(html.contains("card declined") && html.contains("1 failed"));
         assert!(html.contains("2026-11-04 15:30:12 UTC"));
         assert!(!html.contains("<script"), "no scripts without a recording");

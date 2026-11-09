@@ -868,6 +868,13 @@ pub fn shot_file(n: usize, step: usize, name: Option<&str>) -> String {
     }
 }
 
+/// The DOM snapshot file kept in place of a screenshot on an engine that
+/// does not render: `NN-stepK-name.png` → `NN-stepK-name.dom.txt`.
+#[must_use]
+pub fn dom_file(shot_file: &str) -> String {
+    format!("{}.dom.txt", shot_file.strip_suffix(".png").unwrap_or(shot_file))
+}
+
 /// Write `report.json` (and `report.html` when `html`), sealed.
 ///
 /// # Errors
@@ -998,6 +1005,12 @@ mod tests {
             evidence: Evidence { screenshots: vec![Shot { file: "02-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0 }], ..Evidence::default() },
         });
         r
+    }
+
+    #[test]
+    fn dom_files_take_the_shot_name() {
+        assert_eq!(dom_file(&shot_file(3, 2, Some("failure"))), "03-step2-failure.dom.txt");
+        assert_eq!(dom_file("x"), "x.dom.txt");
     }
 
     #[test]

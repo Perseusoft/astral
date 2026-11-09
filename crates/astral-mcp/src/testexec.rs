@@ -758,6 +758,9 @@ impl<H: Host> Handler<H> {
         if r.shots >= testrun::MAX_SCREENSHOTS {
             return Err(format!("a test run saves at most {} screenshots", testrun::MAX_SCREENSHOTS));
         }
+        if !self.shared.host.renders() {
+            return self.save_dom(r, &tab, label, name, auto, run).await;
+        }
         self.allowed("screenshot", &tab).await?;
         let png = tokio::time::timeout(SHOT_TIMEOUT, self.shared.host.screenshot(&tab, full_page)).await.map_err(|_| "the screenshot timed out".to_owned())??;
         r.shots += 1;
@@ -768,6 +771,27 @@ impl<H: Host> Handler<H> {
         let bytes = png.len();
         tokio::task::spawn_blocking(move || testrun::write_private(&path, &png)).await.map_err(|e| e.to_string())?.map_err(|e| format!("could not save the screenshot: {e}"))?;
         self.record_via("run_script:screenshot", Some(tab), None, Some(&format!("run_script:{run}")));
+        Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms() })
+    }
+
+    /// On an engine that does not render: the page's accessibility tree,
+    /// saved where the screenshot would go (`NN-….dom.txt`), typed secrets
+    /// masked.
+    async fn save_dom(&self, r: &mut ActiveRun, tab: &str, label: usize, name: &str, auto: bool, run: &str) -> Result<Shot, String> {
+        self.allowed("snapshot", tab).await?;
+        let v = tokio::time::timeout(SHOT_TIMEOUT, self.page(tab, "snapshot", json!({ "compact": true, "interactive": false, "maxChars": 200_000 }), SHOT_TIMEOUT))
+            .await
+            .map_err(|_| "the DOM snapshot timed out".to_owned())??;
+        let tree = testrun::scrub(v.get("tree").and_then(Value::as_str).unwrap_or_default(), &r.secrets);
+        r.shots += 1;
+        let file = testrun::dom_file(&testrun::shot_file(r.shots, label, Some(&testrun::scrub(name, &r.secrets))));
+        let path = r.dir.join(&file);
+        let bytes = tree.len();
+        tokio::task::spawn_blocking(move || testrun::write_private(&path, tree.as_bytes()))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("could not save the DOM snapshot: {e}"))?;
+        self.record_via("run_script:dom_snapshot", Some(tab.to_owned()), None, Some(&format!("run_script:{run}")));
         Ok(Shot { file, name: name.to_owned(), auto, bytes, ts: now_ms() })
     }
 
@@ -1054,6 +1078,10 @@ impl<H: Host> Handler<H> {
             r.noted.push("video: no tab".into());
             return;
         };
+        if !self.shared.host.renders() {
+            r.report.video = Some(Video { fps: testrun::VIDEO_FPS, notes: vec!["no video: this engine does not render pages (each step keeps a DOM snapshot instead)".into()], ..Video::default() });
+            return;
+        }
         if let Err(e) = self.allowed("screenshot", &tab).await {
             r.report.video = Some(Video { fps: testrun::VIDEO_FPS, notes: vec![format!("no video: {e}")], ..Video::default() });
             return;

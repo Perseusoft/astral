@@ -167,6 +167,13 @@ pub trait Host: Send + Sync + 'static {
     /// the new tab id.
     fn open_tab(&self, url: Url) -> impl Future<Output = Result<String, String>> + Send;
     fn screenshot(&self, tab_id: &str, full_page: bool) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
+    /// Whether the engine renders pixels. A host whose engine does not
+    /// (Lightpanda in `astral-test`) keeps the default `screenshot` error and
+    /// says `false` here: test runs then save the page's accessibility tree
+    /// (`NN-….dom.txt`) wherever they would save a PNG, and record no video.
+    fn renders(&self) -> bool {
+        true
+    }
     /// The `WKWebView` URL and loading flag for a tab. Hosts that cannot tell keep
     /// the default (an error), and navigation detection then relies on the
     /// page's document id alone.
