@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use rmcp::model::{
-    GetPromptRequestParams, GetPromptResponse, ListPromptsResult,
+    GetPromptRequestParams, GetPromptResponse, InitializeRequestParams, InitializeResult, ListPromptsResult,
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListResourcesResult, ListToolsResult,
     PaginatedRequestParams, ProgressNotificationParam, ProgressToken, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
     ResourceContents, ResourceUpdatedNotificationParam, ServerCapabilities, ServerConfig, SubscribeRequestParams, Tool,
@@ -837,6 +837,21 @@ impl<H: Host> ServerHandler for Handler<H> {
     /// is a matter of widening this list once clients speak it.
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
         Cow::Borrowed(ProtocolVersion::known_up_to(&ProtocolVersion::V_2025_11_25))
+    }
+
+    /// Records, before the `initialize` response is sent, what a tool call
+    /// needs to ask this client for its roots: whether it can answer
+    /// `roots/list`, and its peer. rmcp dispatches `notifications/initialized`
+    /// and the requests after it as concurrent tasks, and only stores the peer
+    /// in `accept_loop` once `serve_with_ct` returns — so a first tool call
+    /// could otherwise run before either is known and see no client roots.
+    fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> impl Future<Output = Result<InitializeResult, McpError>> + Send + '_ {
+        context.peer.set_peer_info(request.clone());
+        if let Some(s) = self.shared.sessions.lock().get_mut(&self.session) {
+            s.roots_supported = request.capabilities.roots.is_some();
+            s.peer = Some(context.peer.clone());
+        }
+        std::future::ready(self.negotiate_initialize(&request))
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
