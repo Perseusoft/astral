@@ -15,7 +15,7 @@
 //! directory, never the user's. Keep `ASTRAL_DEV_DIR` short (`mktemp -d`):
 //! the socket path must fit in a Unix socket address (104 bytes on macOS).
 //! The second half (`phase_2a`) drives trusted input through the real
-//! `devmcp/webkit.rs` path: isTrusted seen by a page listener, an obscured
+//! `devmcp/engine/mac.rs` path: isTrusted seen by a page listener, an obscured
 //! target, non-ASCII typing, a click that navigates followed by
 //! `wait_for(networkIdle)`, a batch, compact snapshots of an HN-like page, the
 //! `read_page` fallback, and a click on a hidden (off-screen) panel.

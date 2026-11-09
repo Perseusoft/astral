@@ -39,6 +39,26 @@
 //!
 //! After that, the stream is newline-delimited JSON-RPC, i.e. exactly MCP's
 //! stdio transport, piped through unchanged.
+//!
+//! ## Windows: a named pipe (`transport/pipe.rs`)
+//!
+//! Same directory, same token file, same handshake; the socket is a named
+//! pipe whose name is derived from the directory ([`pipe_name_for`]), so the
+//! bridge finds it exactly the way it finds the socket (`--dir`,
+//! `ASTRAL_DEV_DIR`, or the default data directory). The checks mirror the
+//! Unix ones:
+//!
+//! 1. **ACLs.** The directory gets a protected DACL granting only our user
+//!    SID (inherited by the token file), after checking it is ours and not a
+//!    reparse point. The pipe is created with a protected DACL granting only
+//!    our SID, `PIPE_REJECT_REMOTE_CLIENTS`, and `FILE_FLAG_FIRST_PIPE_INSTANCE`
+//!    (if anyone already holds the name, we refuse instead of joining it).
+//! 2. **Peer user.** The client's process (`GetNamedPipeClientProcessId`) must
+//!    run as our user SID, or the connection is dropped before a byte is read.
+//!    The bridge checks the server's process the same way **before** sending
+//!    the token, since pipe names are machine-global and a pipe left by
+//!    another user must never receive it.
+//! 3. **Token**, as above.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -63,7 +83,7 @@ pub enum TransportError {
     Insecure(String),
     #[error("authentication failed: {0}")]
     Auth(String),
-    #[error("Developer mode MCP is not yet supported on this platform (Windows needs the named-pipe transport)")]
+    #[error("Developer mode MCP is not supported on this platform")]
     Unsupported,
 }
 
@@ -71,6 +91,8 @@ pub enum TransportError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevPaths {
     pub dir: PathBuf,
+    /// The Unix socket (`<dir>/mcp.sock`); on Windows the named pipe's name
+    /// (`\\.\pipe\astral-dev-mcp-<hash of dir>`, see [`pipe_name_for`]).
     pub socket: PathBuf,
     pub token: PathBuf,
 }
@@ -79,7 +101,8 @@ impl DevPaths {
     #[must_use]
     pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
-        Self { socket: dir.join("mcp.sock"), token: dir.join("token"), dir }
+        let socket = if cfg!(windows) { PathBuf::from(pipe_name_for(&dir)) } else { dir.join("mcp.sock") };
+        Self { socket, token: dir.join("token"), dir }
     }
 
     /// `$ASTRAL_DEV_DIR`, else `<data dir>/astral/dev` — the same base
@@ -130,6 +153,63 @@ pub fn tokens_match(a: &str, b: &str) -> bool {
 #[must_use]
 pub fn peer_uid_allowed(peer: u32, ours: u32) -> bool {
     peer == ours
+}
+
+/// The named pipe for a dev directory: `\\.\pipe\astral-dev-mcp-` and 24 hex
+/// characters of SHA-256 over the directory, normalised the way Windows
+/// compares paths (case-insensitive, `/` = `\`, no trailing separator). Pipe
+/// names are machine-global; the directory (under the user's profile) is what
+/// makes it per user, and the ACL and peer checks are what enforce that.
+#[must_use]
+pub fn pipe_name_for(dir: &Path) -> String {
+    let norm = dir.to_string_lossy().replace('/', "\\");
+    let norm = norm.trim_end_matches('\\').to_lowercase();
+    let digest = ring::digest::digest(&ring::digest::SHA256, norm.as_bytes());
+    format!(r"\\.\pipe\astral-dev-mcp-{}", hex(&digest.as_ref()[..12]))
+}
+
+/// SDDL for the pipe: protected DACL, generic-all for `sid` only.
+#[must_use]
+pub fn pipe_sddl(sid: &str) -> String {
+    format!("D:P(A;;GA;;;{sid})")
+}
+
+/// SDDL for the dev directory: protected DACL, full control for `sid` only,
+/// inherited by files and subfolders (the token file).
+#[must_use]
+pub fn dir_sddl(sid: &str) -> String {
+    format!("D:P(A;OICI;FA;;;{sid})")
+}
+
+/// Why opening the pipe failed, from the Win32 error code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PipeOpenFailure {
+    /// No such pipe (`ERROR_FILE_NOT_FOUND`): Astral is not listening.
+    NotRunning,
+    /// Every instance is busy (`ERROR_PIPE_BUSY`): retry shortly.
+    Busy,
+    Other,
+}
+
+/// Classify a pipe-open error code (`std::io::Error::raw_os_error`).
+#[must_use]
+pub fn classify_pipe_open(code: Option<i32>) -> PipeOpenFailure {
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    const ERROR_PATH_NOT_FOUND: i32 = 3;
+    const ERROR_PIPE_BUSY: i32 = 231;
+    match code {
+        Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => PipeOpenFailure::NotRunning,
+        Some(ERROR_PIPE_BUSY) => PipeOpenFailure::Busy,
+        _ => PipeOpenFailure::Other,
+    }
+}
+
+/// What [`accept`] hands back: an authenticated-by-OS peer, or why one was
+/// dropped (wrong user) before a byte was read.
+#[derive(Debug)]
+pub enum Accepted<S> {
+    Peer(S),
+    Refused(String),
 }
 
 #[cfg(unix)]
@@ -199,7 +279,9 @@ pub fn read_token(paths: &DevPaths) -> Result<String, TransportError> {
 }
 
 /// Remove the socket and the token (Developer mode turned off / app quit).
+/// A named pipe has no file: it goes away with its last handle.
 pub fn cleanup(paths: &DevPaths) {
+    #[cfg(not(windows))]
     let _ = std::fs::remove_file(&paths.socket);
     let _ = std::fs::remove_file(&paths.token);
 }
@@ -223,6 +305,47 @@ pub fn bind(paths: &DevPaths) -> Result<tokio::net::UnixListener, TransportError
     std::fs::set_permissions(&paths.socket, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
 }
+
+/// The listening end: a Unix socket, or (Windows) the named pipe.
+#[cfg(unix)]
+pub type Listener = tokio::net::UnixListener;
+#[cfg(windows)]
+pub use pipe::PipeListener as Listener;
+
+/// A connected peer's stream.
+#[cfg(unix)]
+pub type Stream = tokio::net::UnixStream;
+#[cfg(windows)]
+pub type Stream = tokio::net::windows::named_pipe::NamedPipeServer;
+
+/// Wait for the next connection and check the peer runs as our user.
+///
+/// # Errors
+///
+/// I/O errors of the listener (the caller backs off and retries).
+#[cfg(unix)]
+pub async fn accept(listener: &mut Listener) -> std::io::Result<Accepted<Stream>> {
+    let (stream, _) = listener.accept().await?;
+    Ok(match stream.peer_cred().map(|c| c.uid()) {
+        Ok(uid) if peer_uid_allowed(uid, our_uid()) => Accepted::Peer(stream),
+        other => Accepted::Refused(format!("peer uid {:?}", other.ok())),
+    })
+}
+
+/// Wait for the next connection and check the peer runs as our user.
+///
+/// # Errors
+///
+/// I/O errors of the pipe (the caller backs off and retries).
+#[cfg(windows)]
+pub async fn accept(listener: &mut Listener) -> std::io::Result<Accepted<Stream>> {
+    listener.accept().await
+}
+
+#[cfg(windows)]
+mod pipe;
+#[cfg(windows)]
+pub use pipe::{connect_pipe, prepare_dir, write_token, bind};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Hello {
@@ -343,6 +466,54 @@ where
 #[must_use]
 pub fn socket_present(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    fn pipe_names_follow_the_directory_the_way_windows_compares_paths() {
+        let a = pipe_name_for(Path::new(r"C:\Users\Ana\AppData\Roaming\astral\dev"));
+        assert!(a.starts_with(r"\\.\pipe\astral-dev-mcp-"), "{a}");
+        assert_eq!(a.len(), r"\\.\pipe\astral-dev-mcp-".len() + 24);
+        assert_eq!(a, pipe_name_for(Path::new(r"c:\users\ana\appdata\roaming\astral\dev\")));
+        assert_eq!(a, pipe_name_for(Path::new("C:/Users/Ana/AppData/Roaming/astral/dev")));
+        assert_ne!(a, pipe_name_for(Path::new(r"C:\Users\Bob\AppData\Roaming\astral\dev")));
+        assert!(!a[9..].contains('\\'), "a single name after the pipe prefix");
+    }
+
+    #[test]
+    fn dev_paths_name_a_pipe_on_windows_and_a_socket_elsewhere() {
+        let p = DevPaths::in_dir("/x/dev");
+        if cfg!(windows) {
+            assert_eq!(p.socket, PathBuf::from(pipe_name_for(Path::new("/x/dev"))));
+        } else {
+            assert_eq!(p.socket, PathBuf::from("/x/dev/mcp.sock"));
+        }
+        assert_eq!(p.token, PathBuf::from("/x/dev").join("token"));
+    }
+
+    #[test]
+    fn acls_grant_only_the_owner_and_are_protected() {
+        let sid = "S-1-5-21-1-2-3-1001";
+        assert_eq!(pipe_sddl(sid), "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)");
+        assert_eq!(dir_sddl(sid), "D:P(A;OICI;FA;;;S-1-5-21-1-2-3-1001)");
+        for s in [pipe_sddl(sid), dir_sddl(sid)] {
+            assert!(s.starts_with("D:P("), "protected: no inherited ACEs");
+            assert_eq!(s.matches("(A;").count(), 1, "exactly one allow ACE");
+            assert!(!s.contains(";WD)") && !s.contains(";AU)") && !s.contains(";BU)"));
+        }
+    }
+
+    #[test]
+    fn pipe_open_errors() {
+        assert_eq!(classify_pipe_open(Some(2)), PipeOpenFailure::NotRunning);
+        assert_eq!(classify_pipe_open(Some(3)), PipeOpenFailure::NotRunning);
+        assert_eq!(classify_pipe_open(Some(231)), PipeOpenFailure::Busy);
+        assert_eq!(classify_pipe_open(Some(5)), PipeOpenFailure::Other);
+        assert_eq!(classify_pipe_open(None), PipeOpenFailure::Other);
+    }
 }
 
 #[cfg(all(test, unix))]

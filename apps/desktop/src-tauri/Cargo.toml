@@ -112,13 +112,13 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSValue",
     "NSData",
     "NSObject",
-    # `devmcp/webkit.rs`: the error a failed `callAsyncJavaScript` hands back.
+    # `devmcp/engine/mac.rs`: the error a failed `callAsyncJavaScript` hands back.
     "NSError",
-    # `devmcp/webkit.rs`: native input timestamps (`systemUptime`) and the
+    # `devmcp/engine/mac.rs`: native input timestamps (`systemUptime`) and the
     # tab's URL for navigation detection. `commands/browser_profile.rs`: the
     # macOS 14 check that gates `dataStoreForIdentifier:`.
     "NSProcessInfo",
-    # `devmcp/webkit.rs`: native input timestamps; `commands/browser_profile.rs`:
+    # `devmcp/engine/mac.rs`: native input timestamps; `commands/browser_profile.rs`:
     # `NSDate.distantPast`, to wipe a deleted project's store.
     "NSDate",
     "NSURL",
@@ -137,7 +137,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
     "WKWebsiteDataStore",
     "WKWebsiteDataRecord",
     "WKHTTPCookieStore",
-    # `devmcp/webkit.rs`: Developer mode runs its agent library in an isolated
+    # `devmcp/engine/mac.rs`: Developer mode runs its agent library in an isolated
     # content world through `callAsyncJavaScript`, installs its scripts as
     # `WKUserScript`s, drives history and takes `WKSnapshotConfiguration`
     # screenshots. All of it is the same crate wry already compiles in.
@@ -168,10 +168,19 @@ objc2-media-player = { version = "0.3", default-features = false, features = [
     "MPRemoteCommandCenter",
     "MPRemoteCommandEvent",
 ] }
-# `NSEvent`/`NSWindow`/`NSGraphicsContext`/`NSApplication`: `devmcp/webkit.rs`
+# `NSEvent`/`NSWindow`/`NSGraphicsContext`/`NSApplication`: `devmcp/engine/mac.rs`
 # builds trusted mouse and key events and hands them to a tab's `WKWebView`.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSBitmapImageRep", "NSImageRep", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphicsContext", "NSApplication"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+
+# Windows Developer mode engine (`devmcp/engine/cdp.rs`): the tab's WebView2
+# reached through `with_webview` → `ICoreWebView2::CallDevToolsProtocolMethod`.
+# Both crates are already compiled into the Windows binary by wry (0.57 pins
+# webview2-com 0.39 and windows 0.62); the versions must stay in step with
+# wry's, because `PlatformWebview::controller()` hands back wry's types.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [dev-dependencies]
 # `test` gives `tauri::test::mock_app`, which is the only way to obtain a real

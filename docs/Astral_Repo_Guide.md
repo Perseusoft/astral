@@ -645,6 +645,25 @@ jobs:
       - run: cargo test --all
 ```
 ```
+```
+  # #34: Windows y macOS solo compilaban en release.yml. Este job hace
+  # `cargo check --workspace --all-targets` y clippy (mismas exclusiones que
+  # en Linux) en windows-latest y macos-latest, con caché por SO. Los tests
+  # siguen corriendo solo en Linux; los que necesitan socket Unix o AppKit
+  # están acotados con cfg en el código.
+  check-rust-platforms:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets
+      - run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
+```
+```
   test-ts:
     runs-on: ubuntu-latest
     steps:

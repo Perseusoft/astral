@@ -1603,7 +1603,7 @@ export default {
   'devmcp.enable.warning': 'A connected AI can read and act on every page it is allowed to reach: click, type, submit forms and see what the page shows, including your accounts on sites where you are logged in.',
   'devmcp.enable.on_hint': 'Turn Developer mode on',
   'devmcp.enable.off_hint': 'Turn Developer mode off and disconnect every agent',
-  'devmcp.unsupported': 'Developer mode is not available on this platform yet. It works on macOS only for now.',
+  'devmcp.unsupported': 'Developer mode is not available on this platform yet. It works on macOS and Windows for now.',
   'devmcp.disabled_note': 'Turn Developer mode on to change these.',
   'devmcp.save_failed': 'Could not save: {error}',
   'devmcp.risky': 'Risky',

@@ -1551,7 +1551,7 @@ export default {
   'devmcp.enable.warning': 'Una IA conectada puede leer y actuar en todas las páginas a las que le dejes llegar: hacer clic, escribir, enviar formularios y ver lo que muestra la página, incluidas tus cuentas en sitios donde tienes la sesión iniciada.',
   'devmcp.enable.on_hint': 'Activar el modo developer',
   'devmcp.enable.off_hint': 'Desactivar el modo developer y desconectar a todos los agentes',
-  'devmcp.unsupported': 'El modo developer aún no está disponible en esta plataforma. Por ahora solo funciona en macOS.',
+  'devmcp.unsupported': 'El modo developer aún no está disponible en esta plataforma. Por ahora funciona en macOS y Windows.',
   'devmcp.disabled_note': 'Activa el modo developer para cambiar esto.',
   'devmcp.save_failed': 'No se pudo guardar: {error}',
   'devmcp.risky': 'Riesgo',

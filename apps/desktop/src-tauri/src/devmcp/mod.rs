@@ -7,8 +7,8 @@
 //! bridge — is the `astral-mcp` crate. This module is the platform half: it
 //! owns the settings, the per-tab "shared with AI" flags and the capture
 //! scripts, implements [`astral_mcp::server::Host`] against Tauri webviews
-//! (`webkit.rs` on macOS), and exposes the commands and events the settings
-//! UI and the banner use.
+//! (`engine/`: WebKit on macOS, WebView2 over CDP on Windows), and exposes
+//! the commands and events the settings UI and the banner use.
 //!
 //! ## Contract for the frontend (main window only)
 //!
@@ -265,7 +265,7 @@
 pub mod clients;
 pub mod saved_tests;
 pub mod video;
-pub mod webkit;
+pub mod engine;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -449,7 +449,7 @@ impl DevMcp {
         DevMcpStatus {
             settings: *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner),
             listening: *lock(&self.listening),
-            platform_supported: cfg!(target_os = "macos"),
+            platform_supported: engine::PLATFORM_SUPPORTED,
             socket_path: self.paths.as_ref().map(|p| p.socket.display().to_string()),
             audit_log_path: self.audit.as_ref().map(|a| a.path().display().to_string()),
             bridge_path: bridge.map(|p| p.display().to_string()),
@@ -584,7 +584,7 @@ impl DevMcp {
                 (Some(w), Some(c)) if w == c => {}
                 (Some(w), _) => {
                     let capture = scripts::capture_source(&self.capture_key, &w);
-                    match webkit::install(&wv, &capture, scripts::AGENT_JS) {
+                    match engine::install(&wv, &capture, scripts::AGENT_JS) {
                         Ok(()) => {
                             lock(&self.installed).insert(id.clone(), w);
                             if current.is_some() && !self.agent_reachable(&id) {
@@ -599,9 +599,9 @@ impl DevMcp {
                             tauri::async_runtime::spawn(async move {
                                 if current.is_some() {
                                     let cfg = w.configure_json();
-                                    let _ = webkit::call_js(&wv2, webkit::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
+                                    let _ = engine::call_js(&wv2, engine::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
                                 } else {
-                                    let _ = webkit::call_js(&wv2, webkit::World::Page, format!("{capture}\nreturn null;"), vec![], Duration::from_secs(3)).await;
+                                    let _ = engine::call_js(&wv2, engine::World::Page, format!("{capture}\nreturn null;"), vec![], Duration::from_secs(3)).await;
                                 }
                             });
                         }
@@ -609,14 +609,14 @@ impl DevMcp {
                     }
                 }
                 (None, Some(_)) => {
-                    let _ = webkit::uninstall(&wv);
+                    let _ = engine::uninstall(&wv);
                     lock(&self.installed).remove(&id);
                     self.hub.forget(&id);
                     lock(&self.errors_throttle).remove(&id);
                     let key = self.capture_key.clone();
                     tauri::async_runtime::spawn(async move {
                         let cfg = serde_json::json!({ "enabled": false }).to_string();
-                        let _ = webkit::call_js(&wv, webkit::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
+                        let _ = engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_CONFIGURE_BODY.into(), vec![("key", key), ("cfg", cfg)], Duration::from_secs(3)).await;
                     });
                 }
                 (None, None) => {}
@@ -838,7 +838,7 @@ impl Host for DevMcp {
         let mut out = Vec::with_capacity(tabs.len());
         for (id, kind, wv) in tabs {
             let url = wv.url().map(|u| u.to_string()).unwrap_or_default();
-            let title = webkit::title(&wv).await.unwrap_or_default();
+            let title = engine::title(&wv).await.unwrap_or_default();
             let active = if id.starts_with(WINDOW_PREFIX) {
                 true
             } else {
@@ -860,14 +860,14 @@ impl Host for DevMcp {
 
     async fn call_isolated(&self, tab_id: &str, op: &str, args_json: String, timeout: Duration) -> Result<String, String> {
         let wv = self.webview(tab_id)?;
-        webkit::call_js(&wv, webkit::World::Isolated, scripts::agent_call_body(), vec![("op", op.to_owned()), ("args", args_json)], timeout)
+        engine::call_js(&wv, engine::World::Isolated, scripts::agent_call_body(), vec![("op", op.to_owned()), ("args", args_json)], timeout)
             .await?
             .ok_or_else(|| "the page returned nothing".to_owned())
     }
 
     async fn drain_page(&self, tab_id: &str) -> Result<Option<String>, String> {
         let wv = self.webview(tab_id)?;
-        webkit::call_js(&wv, webkit::World::Page, scripts::CAPTURE_DRAIN_BODY.into(), vec![("key", self.capture_key.clone())], Duration::from_secs(3)).await
+        engine::call_js(&wv, engine::World::Page, scripts::CAPTURE_DRAIN_BODY.into(), vec![("key", self.capture_key.clone())], Duration::from_secs(3)).await
     }
 
     async fn navigate(&self, tab_id: &str, action: NavAction) -> Result<(), String> {
@@ -879,9 +879,9 @@ impl Host for DevMcp {
                 }
                 wv.navigate(url).map_err(|e| format!("navigate: {e}"))
             }
-            NavAction::Back => webkit::history(&wv, webkit::History::Back).await,
-            NavAction::Forward => webkit::history(&wv, webkit::History::Forward).await,
-            NavAction::Reload => webkit::history(&wv, webkit::History::Reload).await,
+            NavAction::Back => engine::history(&wv, engine::History::Back).await,
+            NavAction::Forward => engine::history(&wv, engine::History::Forward).await,
+            NavAction::Reload => engine::history(&wv, engine::History::Reload).await,
             NavAction::HardReload => crate::commands::browser_site_data::hard_reload_webview(&wv).await,
         }
     }
@@ -893,9 +893,9 @@ impl Host for DevMcp {
     async fn screenshot(&self, tab_id: &str, full_page: bool) -> Result<Vec<u8>, String> {
         let wv = self.webview(tab_id)?;
         let height = if full_page {
-            let raw = webkit::call_js(
+            let raw = engine::call_js(
                 &wv,
-                webkit::World::Isolated,
+                engine::World::Isolated,
                 "return String(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));".into(),
                 vec![],
                 Duration::from_secs(3),
@@ -905,18 +905,18 @@ impl Host for DevMcp {
         } else {
             None
         };
-        webkit::snapshot(&wv, height).await
+        engine::snapshot(&wv, height).await
     }
 
     async fn page_state(&self, tab_id: &str) -> Result<PageState, String> {
         let wv = self.webview(tab_id)?;
-        let (url, loading) = webkit::page_state(&wv).await?;
+        let (url, loading) = engine::page_state(&wv).await?;
         Ok(PageState { url, loading })
     }
 
     async fn native_input(&self, tab_id: &str, input: NativeInput) -> Result<NativeReport, String> {
         let wv = self.webview(tab_id)?;
-        webkit::native_input(&wv, input).await
+        engine::native_input(&wv, input).await
     }
 
     fn on_client(&self, event: ClientEvent) {

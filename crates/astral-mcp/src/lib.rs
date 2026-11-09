@@ -11,6 +11,7 @@
 //! | [`sandbox`] | `run_script`'s QuickJS sandbox: limits, `astral.*`, console capture |
 //! | [`redact`] | which names and values are credentials |
 //! | [`capture`] | validation/redaction of everything drained from a page |
+//! | [`cdp`] | the page over the Chrome DevTools Protocol (WebView2 on Windows; external Chrome later): isolated world, scripts, history, screenshots, trusted input |
 //! | [`hub`] | `DevHub`: per-tab network/console ring buffers and the Error Inbox |
 //! | [`errors`] | Error Inbox: error events, grouping, redacted previews |
 //! | [`feed`] | `DevFeed`: the user's devtools drawer history (network, console, navigations, performance) |
@@ -42,6 +43,7 @@ pub mod apng;
 pub mod audit;
 pub mod bridge;
 pub mod capture;
+pub mod cdp;
 pub mod errors;
 pub mod feed;
 pub mod hub;
