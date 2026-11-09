@@ -79,6 +79,10 @@ pub struct Meta {
     /// credentials).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_root: Option<String>,
+    /// The test changes nothing on the server, so it may run on a
+    /// protected env (#36). Default false.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +114,8 @@ pub struct TestBrief {
     pub credentials: Vec<String>,
     pub record: RecordMode,
     pub author: Author,
+    /// May run on a protected env.
+    pub read_only: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub path: String,
@@ -146,6 +152,7 @@ impl SavedTest {
             credentials: m.credentials.clone(),
             record: m.record,
             author: m.author,
+            read_only: m.read_only,
             created_at: m.created_at,
             updated_at: m.updated_at,
             path: self.path.display().to_string(),
@@ -158,7 +165,7 @@ impl TestBrief {
     /// `id [tmp] name · ticket · env` — one line of `test_list`.
     #[must_use]
     pub fn line(&self) -> String {
-        let mut s = format!("{}{} {}", self.id, if self.temporary { " [temporary]" } else { "" }, self.name);
+        let mut s = format!("{}{}{} {}", self.id, if self.temporary { " [temporary]" } else { "" }, if self.read_only { " [readOnly]" } else { "" }, self.name);
         if let Some(t) = &self.ticket {
             s.push_str(" · ");
             s.push_str(t);
@@ -372,6 +379,7 @@ mod tests {
             temporary: false,
             expires_at: None,
             project_root: None,
+            read_only: false,
         }
     }
 
