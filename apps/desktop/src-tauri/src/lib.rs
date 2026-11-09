@@ -9,6 +9,8 @@ pub mod commands;
 pub mod devmcp;
 pub mod device;
 pub mod embed;
+#[cfg(target_os = "linux")]
+pub mod linux_panels;
 pub mod os_media;
 pub mod pip;
 pub mod sentinel;

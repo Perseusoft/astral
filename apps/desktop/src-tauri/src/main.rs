@@ -13,6 +13,8 @@ mod commands;
 mod devmcp;
 mod device;
 mod embed;
+#[cfg(target_os = "linux")]
+mod linux_panels;
 mod os_media;
 mod pip;
 mod sentinel;

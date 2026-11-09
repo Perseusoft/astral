@@ -1165,10 +1165,21 @@ pub async fn streaming_media_mini_enter(
         .ok_or_else(|| format!("{} is not mounted, so it cannot be shown as a popover", service.name))?;
 
     if !is_mini(&label) {
-        let position = webview.position().map_err(|e| format!("could not read the surface position: {e}"))?;
-        let size = webview.size().map_err(|e| format!("could not read the surface size: {e}"))?;
-        if let Ok(mut map) = minis().lock() {
-            map.insert(label.clone(), Restore { position: Position::Physical(position), size: Size::Physical(size) });
+        // On Linux Tauri reports (0, 0) for a child webview; the bounds Astral
+        // gave it are kept by `crate::linux_panels`.
+        #[cfg(target_os = "linux")]
+        let restore = crate::linux_panels::bounds(&label).map(|b| Restore {
+            position: Position::Logical(LogicalPosition::new(b.x, b.y)),
+            size: Size::Logical(LogicalSize::new(b.w, b.h)),
+        });
+        #[cfg(not(target_os = "linux"))]
+        let restore = {
+            let position = webview.position().map_err(|e| format!("could not read the surface position: {e}"))?;
+            let size = webview.size().map_err(|e| format!("could not read the surface size: {e}"))?;
+            Some(Restore { position: Position::Physical(position), size: Size::Physical(size) })
+        };
+        if let (Some(restore), Ok(mut map)) = (restore, minis().lock()) {
+            map.insert(label.clone(), restore);
         }
     }
     webview
@@ -1181,6 +1192,15 @@ pub async fn streaming_media_mini_enter(
     // rect). On macOS `reparent` is `addSubview` on the same content view,
     // which AppKit treats as "move to front". Not measured to be free of a
     // playback hiccup; failure is logged and not fatal.
+    //
+    // On Linux `reparent` would pack the view back into the window's GtkBox,
+    // undoing `crate::linux_panels`; there the panel's GdkWindow is raised.
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
+        crate::linux_panels::raise(&webview);
+    }
+    #[cfg(not(target_os = "linux"))]
     if let Some(main) = app.get_window(MAIN_WINDOW) {
         if let Err(e) = webview.reparent(&main) {
             tracing::warn!(label = %label, "could not raise the popover webview: {e}");
@@ -1221,6 +1241,10 @@ pub async fn streaming_media_mini_exit(app: AppHandle, service_id: String) -> Re
     webview
         .set_size(restore.size)
         .map_err(|e| format!("could not size the {} surface back: {e}", service.name))?;
+    #[cfg(target_os = "linux")]
+    if let (Position::Logical(p), Size::Logical(s)) = (restore.position, restore.size) {
+        crate::linux_panels::set_bounds(&webview, p.x, p.y, s.width, s.height);
+    }
     Ok(())
 }
 

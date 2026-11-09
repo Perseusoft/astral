@@ -744,6 +744,8 @@ pub async fn streaming_app_mount(
         existing
             .set_size(size)
             .map_err(|e| format!("could not resize the {} surface: {e}", service.name))?;
+        #[cfg(target_os = "linux")]
+        crate::linux_panels::set_bounds(&existing, x, y, size.width, size.height);
         // Re-registering is how a mount survives a `browser_tab_close` followed
         // by a mount of the same service: `close` removes the registry entry but
         // the webview may still be alive for a moment, and a surface missing
@@ -808,6 +810,10 @@ pub async fn streaming_app_mount(
     let webview = main_window
         .add_child(builder, position, size)
         .map_err(|e| format!("could not mount the {} surface: {e}", service.name))?;
+    // See `browser_tab_open`: a Linux child webview has to be moved out of the
+    // window's GtkBox to be placed (`crate::linux_panels`).
+    #[cfg(target_os = "linux")]
+    crate::linux_panels::adopt(&webview, x, y, size.width, size.height);
 
     verify_mount_knobs(&webview, &label);
 

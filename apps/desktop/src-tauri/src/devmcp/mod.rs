@@ -349,6 +349,20 @@ fn state() -> Result<&'static Arc<DevMcp>, String> {
     STATE.get().ok_or_else(|| "Developer mode is not initialised yet".to_owned())
 }
 
+/// Is this panel shown, i.e. not parked off-screen by `browser_tab_hide`?
+/// On Linux Tauri reports every child webview at (0, 0), so the bounds Astral
+/// gave it are read from `crate::linux_panels` instead.
+fn panel_shown(wv: &tauri::Webview) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_panels::bounds(wv.label()).is_none_or(|b| !b.parked())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        wv.position().is_ok_and(|p| p.x > -50_000 && p.y > -50_000)
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -843,7 +857,7 @@ impl Host for DevMcp {
             let active = if id.starts_with(WINDOW_PREFIX) {
                 true
             } else {
-                wv.position().is_ok_and(|p| p.x > -50_000 && p.y > -50_000)
+                panel_shown(&wv)
             };
             out.push(TabInfo {
                 shared: self.is_shared(&id),

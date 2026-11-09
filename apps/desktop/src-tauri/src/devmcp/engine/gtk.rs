@@ -63,9 +63,9 @@
 //! ## Not here
 //!
 //! * **Video** of test runs stays the animated PNG (`video.rs` is macOS-only).
-//! * **Hidden panels** are not off-screen on Linux: Tauri packs child webviews
-//!   into the window's `GtkBox`, where `set_position` does nothing (an app
-//!   layout limitation, not the engine's; see [`gtk_report`]).
+//!
+//! Panels are placed, sized and parked off-screen by `crate::linux_panels`
+//! (Tauri alone packs Linux child webviews into the window's `GtkBox`).
 
 // Product names (WebKitGTK, WebKit, GTK) are prose here.
 #![allow(clippy::doc_markdown)]
@@ -591,15 +591,14 @@ fn window_area(webview: &tauri::Webview) -> Option<Area> {
 /// What GTK knows about the view, for the native-input report (read on the
 /// main thread, at delivery).
 ///
-/// Where a Linux child webview lives depends on how it was built: Tauri 2.12
-/// packs it into the window's `GtkBox` (`build_gtk(default_vbox)`, so it is
-/// never moved off-screen at all), while wry's `build_as_child` gives it an
-/// X11 child window of its own, whose GTK toplevel is not Astral's. Either way
-/// the root-coordinate origin of the view's `GdkWindow` is where it really is,
-/// so "on screen" is that rectangle overlapping Astral's window (`window`,
-/// from Tauri), in a mapped, non-minimised window. Measured under Xvfb: a
-/// panel "hidden" with `browser_tab_hide` stays where the box put it, and is
-/// reported on screen, which it is.
+/// A panel lives in the pass-through `GtkFixed` of `crate::linux_panels`
+/// (Tauri alone would leave it in the window's `GtkBox`), and wry's
+/// `build_as_child` would give it an X11 child window whose GTK toplevel is
+/// not Astral's. Either way the root-coordinate origin of the view's
+/// `GdkWindow` is where it really is, so "on screen" is that rectangle
+/// overlapping Astral's window (`window`, from Tauri), in a mapped,
+/// non-minimised window. A panel hidden with `browser_tab_hide` is parked at
+/// (-100000, -100000) and reported off-screen.
 fn gtk_report(widget: &gtk::Widget, window: Option<Area>) -> NativeReport {
     let app_active = gtk::Window::list_toplevels().iter().filter_map(|w| w.downcast_ref::<gtk::Window>()).any(GtkWindowExt::is_active);
     let window_key = widget.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok()).is_some_and(|t| t.is_active() || t.has_toplevel_focus())

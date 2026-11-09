@@ -508,6 +508,9 @@ pub async fn browser_tab_open(
         webview
             .set_size(LogicalSize::new(w.max(1.0), h.max(1.0)))
             .map_err(|e| format!("set_size: {e}"))?;
+        // Tauri cannot move a Linux child webview (`crate::linux_panels`).
+        #[cfg(target_os = "linux")]
+        crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
         if url.is_some() {
             webview
                 .navigate(target_url)
@@ -574,6 +577,10 @@ pub async fn browser_tab_open(
             LogicalSize::new(w.max(1.0), h.max(1.0)),
         )
         .map_err(|e| format!("Failed to add child webview: {e}"))?;
+    // Tauri packs a Linux child webview into the window's GtkBox, where it
+    // cannot be placed; move it where it can (`crate::linux_panels`).
+    #[cfg(target_os = "linux")]
+    crate::linux_panels::adopt(&webview, x, y, w.max(1.0), h.max(1.0));
 
     // Read the playback knobs back off the live webview and say what they are.
     // `with_webview` lives on the built `Webview`, not on the builder, so this
@@ -656,6 +663,8 @@ pub async fn browser_tab_hide(app: AppHandle, tab_id: String) -> Result<(), Stri
         webview
             .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
             .map_err(|e| format!("set_position: {e}"))?;
+        #[cfg(target_os = "linux")]
+        crate::linux_panels::set_position(&webview, HIDDEN_X, HIDDEN_Y);
     }
     Ok(())
 }
@@ -675,6 +684,8 @@ pub async fn browser_tabs_hide_all(app: AppHandle) -> Result<(), String> {
             webview
                 .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
                 .map_err(|e| format!("set_position: {e}"))?;
+            #[cfg(target_os = "linux")]
+            crate::linux_panels::set_position(&webview, HIDDEN_X, HIDDEN_Y);
         }
     }
     Ok(())
@@ -703,6 +714,8 @@ pub async fn browser_tab_set_bounds(
         webview
             .set_size(LogicalSize::new(w.max(1.0), h.max(1.0)))
             .map_err(|e| format!("set_size: {e}"))?;
+        #[cfg(target_os = "linux")]
+        crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
     }
     Ok(())
 }
@@ -738,6 +751,8 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     if let Ok(mut reg) = registry().lock() {
         reg.remove(&tab_id);
     }
+    #[cfg(target_os = "linux")]
+    crate::linux_panels::forget(&label);
     super::streaming_app::forget_surface(&label);
     super::streaming_media::forget_mini(&label);
     super::streaming_media::forget(&app, &label);
