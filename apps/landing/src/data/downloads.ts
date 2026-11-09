@@ -66,7 +66,7 @@ export const ASTRAL_TEST_LATEST_BASE = `${RELEASE_HOST}/astral-test/latest`;
 /** Keys of `assets` in astral-test's `latest.json`. */
 export type AstralTestAssetKey = "macos_arm" | "macos_intel" | "linux_x64" | "windows_x64";
 
-// After the v0.2.0 release uploads astral-test to R2, list here the keys its astral-test/latest.json `assets` has (Windows is optional).
+// After the v0.2.1 release uploads astral-test to R2, list here the keys its astral-test/latest.json `assets` has (Windows is optional).
 export const ASTRAL_TEST_PUBLISHED: readonly AstralTestAssetKey[] = [];
 
 /** Keys of `assets` in `latest.json` (see `.github/release-manifest.example.json`). */

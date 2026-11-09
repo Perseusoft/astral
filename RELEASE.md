@@ -84,9 +84,9 @@ release. Never the other way round.
   literal after the gateway base. `` `${base}/v1/${kind}/action` `` would be
   invisible to it, and the contract would have to name that route by hand.
 
-## Herramientas de desarrollo en las tres plataformas (0.2.0)
+## Herramientas de desarrollo en las tres plataformas (0.2.1)
 
-Desde 0.2.0 la release publica, además de los instaladores, las herramientas de
+Desde 0.2.1 la release publica, además de los instaladores, las herramientas de
 desarrollo y pruebas para macOS, Windows y Linux:
 
 | Pieza | Cómo se publica | Dónde |
@@ -171,7 +171,7 @@ estos jobs.
   que `astral-test/latest.json` también se puede leer desde la landing sin
   cambiar nada.
 
-**Tras publicar v0.2.0**, comprobar y activar las descargas:
+**Tras publicar v0.2.1**, comprobar y activar las descargas:
 
 ```bash
 curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .version

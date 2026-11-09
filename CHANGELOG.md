@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-09
+
+0.2.0 was tagged but never published. 0.2.1 is the first release that ships the changes listed under 0.2.0 below.
+
+### Fixed
+
+- Release builds now use a committed `Cargo.lock` and Tauri npm packages aligned with the Tauri crates, so every platform build succeeds.
+
 ## [0.2.0] - 2026-11-09
 
 ### Added
@@ -183,7 +191,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Perseusoft/astral/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Perseusoft/astral/compare/v0.1.10...v0.2.0
 [0.1.10]: https://github.com/Perseusoft/astral/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/Perseusoft/astral/compare/v0.1.8...v0.1.9

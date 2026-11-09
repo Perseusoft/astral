@@ -12,7 +12,7 @@ import {
   type ReleaseAssetKey,
 } from "../data/downloads";
 
-const FALLBACK_VERSION = "v0.2.0";
+const FALLBACK_VERSION = "v0.2.1";
 const MANIFEST_URL = DESKTOP_MANIFEST_URL;
 
 type Os = ReleaseAssetKey | "unknown";

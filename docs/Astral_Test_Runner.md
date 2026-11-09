@@ -18,7 +18,7 @@ sin duplicar (ver [Arquitectura](#arquitectura-la-costura)).
 
 ## Instalación
 
-### Binario publicado (desde 0.2.0)
+### Binario publicado (desde 0.2.1)
 
 Cada release sube `astral-test` para macOS (Apple Silicon e Intel), Linux x64
 y Windows x64 a `downloads.perseusoft.tech` (formato y rutas en
@@ -55,7 +55,7 @@ Para fijar una versión, usar `astral-test/<versión>/astral-test-<versión>-<tr
 (nombres y sumas en `astral-test/latest.json`, campos `base_url` y
 `assets.<plataforma>.file` / `sha256`). En macOS, un archivo bajado con el
 navegador lleva cuarentena: `xattr -d com.apple.quarantine ./astral-test`
-(con `curl` no hace falta). Hasta que la release v0.2.0 esté subida, estas URL
+(con `curl` no hace falta). Hasta que la release v0.2.1 esté subida, estas URL
 dan 404: usar la instalación desde el repo.
 
 ### Desde el repo
