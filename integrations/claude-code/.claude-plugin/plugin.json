@@ -1,0 +1,15 @@
+{
+  "name": "astral",
+  "displayName": "Astral",
+  "version": "0.1.0",
+  "description": "Write, save and run reproducible browser tests in Astral over MCP, and read their evidence",
+  "author": {
+    "name": "PerseuSoft",
+    "email": "info@perseusoft.tech",
+    "url": "https://astral.perseusoft.tech"
+  },
+  "homepage": "https://github.com/Perseusoft/astral/blob/main/docs/Astral_Integrations.md",
+  "repository": "https://github.com/Perseusoft/astral",
+  "license": "MIT",
+  "keywords": ["testing", "browser", "mcp", "e2e", "astral"]
+}
