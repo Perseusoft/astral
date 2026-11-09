@@ -17,6 +17,13 @@ const { render } = await import('solid-js/web');
  * `play: true` already started it, which the panel then follows like a ▶ run
  * and labels with the client that started it.
  *
+ * Issue #36: collections are grouped first and ▶ as a whole, with a live
+ * per-test view, Stop, a summary and reports; a protected env is named as
+ * such, asks for an inline confirmation before any run, blocks Play on tests
+ * that are not readOnly and lists them as "will be skipped"; the history
+ * dots read the selected env; the env editor validates inline and shows
+ * Rust's refusal.
+ *
  * Runs only under `apps/desktop/vitest.solid.config.ts`.
  */
 
@@ -82,9 +89,13 @@ async function openTest(id: string) {
 }
 
 describe('the list', () => {
-  it('groups by ticket and project, with the temporary badge and last result', () => {
+  it('groups by collection first, then by ticket/project, with the temporary badge and last result', () => {
+    expect(qa('[data-tests-collection]').map((g) => g.dataset.testsCollection)).toEqual(['smoke']);
+    // Inside a collection: the config's run order.
+    expect(qa('[data-tests-collection="smoke"] [data-tests-row]').map((r) => r.dataset.testsRow)).toEqual(['t-smoke', 't-login']);
+    expect(q('[data-tests-other-heading]')?.textContent).toBe('Tests in no collection');
     const groups = qa('[data-tests-group]').map((g) => g.dataset.testsGroup);
-    expect(groups).toEqual(['ticket:Perseusoft/astral#32', `project:${fixtures.FIXTURE_PROJECT}`]);
+    expect(groups).toEqual(['ticket:Perseusoft/astral#32']);
     const cart = q('[data-tests-row="t-cart"]')!;
     expect(cart.querySelector('[data-tests-temporary]')?.textContent).toMatch(/Temporary/);
     expect(cart.querySelector('[data-tests-glyph="failed"]')?.getAttribute('aria-label')).toBe('Failed');
@@ -358,5 +369,210 @@ describe('tests:open', () => {
     expect(run.startedBy).toBe('cursor');
     expect(run.steps.length).toBeGreaterThan(0);
     expect(run.phase).toBe('running');
+  });
+});
+
+/* ── Issue #36 ─────────────────────────────────────────────────────────────── */
+
+const pickPanelEnv = async (name: string) => {
+  const sel = q<HTMLSelectElement>(`[data-tests-panel-env="${fixtures.FIXTURE_PROJECT}"]`)!;
+  sel.value = name;
+  sel.dispatchEvent(new Event('change'));
+  await settle();
+};
+const colStatuses = () => qa('[data-tests-col-test]').map((li) => `${li.dataset.testsColTest}:${li.dataset.status}`);
+
+describe('envs and history dots', () => {
+  it('names protected envs plainly and reads the dots of the selected env', async () => {
+    const sel = q<HTMLSelectElement>(`[data-tests-panel-env="${fixtures.FIXTURE_PROJECT}"]`)!;
+    expect(sel.value).toBe('local');
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['local (default)', '🔒 prod — protected', 'staging']);
+    expect(q('[data-tests-env-protected]')).toBeNull();
+    const dots = qa('[data-tests-row="t-login"] [data-tests-dot]');
+    expect(dots.map((d) => d.dataset.testsDot)).toEqual(['passed', 'failed']);
+    expect(dots[0].getAttribute('aria-label')).toMatch(/^Passed, /);
+    expect(q('[data-tests-row="t-login"] [data-tests-dots]')?.getAttribute('aria-label')).toBe('Recent runs on local');
+    expect(calls('tests_history_recent').at(-1)).toEqual({ projectRoot: fixtures.FIXTURE_PROJECT, env: 'local', perTest: 5 });
+
+    await pickPanelEnv('prod');
+    expect(q('[data-tests-env-protected="prod"]')?.textContent).toContain('Protected');
+    expect(calls('tests_history_recent').at(-1)).toEqual({ projectRoot: fixtures.FIXTURE_PROJECT, env: 'prod', perTest: 5 });
+    expect(qa('[data-tests-row="t-login"] [data-tests-dot]')).toHaveLength(0);
+    // Not readOnly on a protected env: listed as skipped; the readOnly one is not.
+    expect(q('[data-tests-row="t-login"] [data-tests-will-skip]')).not.toBeNull();
+    expect(q('[data-tests-row="t-smoke"] [data-tests-will-skip]')).toBeNull();
+  });
+
+  it('the detail shows the dots of its env', async () => {
+    await openTest('t-login');
+    expect(calls('tests_history').at(-1)).toEqual({ id: 't-login', env: 'local', projectRoot: fixtures.FIXTURE_PROJECT, limit: 10 });
+    expect(qa('[data-tests-detail-dots] [data-tests-dot]')).toHaveLength(2);
+  });
+});
+
+describe('protected env', () => {
+  it('blocks Play on a test that is not readOnly, with the reason', async () => {
+    await pickPanelEnv('prod');
+    await openTest('t-login');
+    expect(q<HTMLSelectElement>('[data-tests-env]')?.value).toBe('prod');
+    expect(q<HTMLButtonElement>('[data-tests-play]')?.disabled).toBe(true);
+    expect(q('[data-tests-blocked]')?.textContent).toContain('prod is protected');
+    await click('[data-tests-play]');
+    expect(calls('tests_run')).toHaveLength(0);
+  });
+
+  it('asks inline before running a readOnly test there, naming the env and its base URL', async () => {
+    await openTest('t-smoke');
+    const env = q<HTMLSelectElement>('[data-tests-env]')!;
+    env.value = 'prod';
+    env.dispatchEvent(new Event('change'));
+    await settle();
+    expect(q('[data-tests-env-protected="prod"]')).not.toBeNull();
+    await click('[data-tests-play]');
+    expect(calls('tests_run')).toHaveLength(0);
+    expect(q('[data-tests-confirm="test"]')?.textContent).toContain('prod');
+    expect(q('[data-tests-confirm-url]')?.textContent).toBe('https://devlab.example');
+    await click('[data-tests-confirm-cancel]');
+    expect(q('[data-tests-confirm]')).toBeNull();
+    expect(calls('tests_run')).toHaveLength(0);
+    await click('[data-tests-play]');
+    await click('[data-tests-confirm-run]');
+    expect(calls('tests_run')).toEqual([{ id: 't-smoke', env: 'prod', record: 'off', slowMoMs: 600, stepMode: false, projectRoot: fixtures.FIXTURE_PROJECT }]);
+  });
+});
+
+describe('collections', () => {
+  it('plays the whole collection: live per-test status, live steps, summary and reports', async () => {
+    const tab = dataStore.spawnBrowserPanel('https://example.com', { id: 'browser-collection-col-1' });
+    dataStore.hidePanel(tab);
+    expect(q('[data-tests-collection="smoke"]')?.textContent).toContain('2 tests');
+
+    await click('[data-tests-collection-play="smoke"]');
+    expect(calls('tests_collection_run')).toEqual([{ projectRoot: fixtures.FIXTURE_PROJECT, collectionId: 'smoke', env: 'local', record: 'off', slowMoMs: 600 }]);
+    expect(q('[data-tests-collection-run="col-1"]')?.dataset.status).toBe('running');
+    expect(dataStore.panels.find((p) => p.id === tab)?.hidden).toBeFalsy();
+    expect(colStatuses()).toEqual(['t-smoke:running', 't-login:pending']);
+    // The current test's live steps, with the run controls of its replay.
+    expect(q('[data-tests-run="run-1"]')).not.toBeNull();
+    expect(stepStatuses()).toEqual(['pending', 'pending']);
+
+    backend.advance();
+    await settle();
+    expect(currentStep()).toBe(0);
+    await click('[data-tests-pause]');
+    expect(calls('tests_pause')).toEqual([{ runId: 'run-1' }]);
+    backend.advance();
+    await settle();
+    await click('[data-tests-resume]');
+
+    for (let i = 0; i < 3; i++) backend.advance();
+    await settle();
+    expect(colStatuses()).toEqual(['t-smoke:passed', 't-login:running']);
+    expect(q('[data-tests-run="run-2"]')).not.toBeNull();
+
+    for (let i = 0; i < 6; i++) backend.advance();
+    await settle();
+    expect(q('[data-tests-collection-run="col-1"]')?.dataset.status).toBe('passed');
+    expect(q('[data-tests-collection-stop]')).toBeNull();
+    expect(q('[data-tests-collection-summary]')?.textContent).toContain('2 passed · 0 failed · 0 skipped');
+
+    await click('[data-tests-collection-report]');
+    expect(calls('tests_open_collection_report')).toEqual([{ reportId: 'col-report-col-1' }]);
+    await click('[data-tests-col-test-report="t-login"]');
+    expect(calls('tests_open_report')).toEqual([{ runId: fixtures.reportIdOf('run-2') }]);
+
+    // Back in the list, the collection offers its last run.
+    await click('[data-tests-back]');
+    expect(q('[data-tests-collection-view="col-1"]')?.textContent).toBe('Last run: passed');
+  });
+
+  it('on a protected env: confirms first, lists what is skipped, and skips it', async () => {
+    await pickPanelEnv('prod');
+    await click('[data-tests-collection-play="smoke"]');
+    expect(calls('tests_collection_run')).toHaveLength(0);
+    expect(q('[data-tests-confirm="collection"]')?.textContent).toContain('prod');
+    expect(q('[data-tests-confirm-runs]')?.textContent).toContain('Home page smoke test');
+    expect(q('[data-tests-confirm-skips]')?.textContent).toContain('Login with the demo account');
+    await click('[data-tests-confirm-run]');
+    expect(calls('tests_collection_run')[0]).toMatchObject({ collectionId: 'smoke', env: 'prod' });
+    expect(colStatuses()).toEqual(['t-smoke:running', 't-login:skipped']);
+    expect(q('[data-tests-col-test="t-login"] [data-tests-col-test-reason]')?.textContent).toContain('protected');
+  });
+
+  it('Stop ends the collection: the running test stops, the rest are skipped', async () => {
+    await click('[data-tests-collection-play="smoke"]');
+    backend.advance();
+    await settle();
+    await click('[data-tests-collection-stop]');
+    expect(calls('tests_collection_stop')).toEqual([{ collectionRunId: 'col-1' }]);
+    expect(q('[data-tests-collection-run="col-1"]')?.dataset.status).toBe('stopped');
+    expect(colStatuses()).toEqual(['t-smoke:stopped', 't-login:skipped']);
+  });
+
+  it('Developer mode off: the refusal offers Settings › Developer', async () => {
+    backend.setDeveloperMode(false);
+    await click('[data-tests-collection-play="smoke"]');
+    expect(q('[data-tests-collection-error]')?.textContent).toContain('Developer mode');
+    expect(q('[data-tests-open-developer]')).not.toBeNull();
+  });
+
+  it("an agent's collection_run shows up without being started here", async () => {
+    backend.runCollectionAsAgent('smoke', 'claude-code');
+    await settle();
+    expect(calls('tests_collection_run')).toHaveLength(0);
+    expect(q('[data-tests-collection-view="col-1"]')?.textContent).toBe('View live run');
+    await click('[data-tests-collection-view="col-1"]');
+    expect(q('[data-tests-started-by]')?.textContent).toBe('Started by claude-code');
+  });
+});
+
+describe('env editor', () => {
+  it('validates inline, saves the full list, and shows Rust refusals', async () => {
+    await click(`[data-tests-edit-envs="${fixtures.FIXTURE_PROJECT}"]`);
+    expect(q('[data-tests-env-editor]')).not.toBeNull();
+    expect(qa('[data-tests-env-row]')).toHaveLength(3);
+
+    await click('[data-tests-env-add]');
+    const rows = qa('[data-tests-env-row]');
+    const last = rows[rows.length - 1];
+    const name = last.querySelector<HTMLInputElement>('[data-tests-env-name]')!;
+    const url = last.querySelector<HTMLInputElement>('[data-tests-env-url]')!;
+    name.value = 'bad name';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    url.value = 'https://user:pw@qa.devlab.example';
+    url.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    expect(last.querySelector('[data-tests-env-error="name"]')?.textContent).toContain('1–64');
+    expect(last.querySelector('[data-tests-env-error="baseUrl"]')?.textContent).toContain('user or password');
+    await click('[data-tests-env-save]');
+    expect(calls('astral_envs_save')).toHaveLength(0);
+
+    name.value = 'qa';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    url.value = 'https://qa.devlab.example';
+    url.dispatchEvent(new Event('input', { bubbles: true }));
+    last.querySelector<HTMLInputElement>('[data-tests-env-protected-toggle]')!.click();
+    await settle();
+    expect(last.querySelector('[data-tests-env-error]')).toBeNull();
+
+    // Rust's own refusal is shown as it says it.
+    spy.mockImplementationOnce(() => Promise.reject(new Error('.astral/config.json is not a JSON object')));
+    await click('[data-tests-env-save]');
+    expect(q('[data-tests-env-save-error]')?.textContent).toContain('is not a JSON object');
+
+    await click('[data-tests-env-save]');
+    expect(calls('astral_envs_save').at(-1)).toEqual({
+      projectRoot: fixtures.FIXTURE_PROJECT,
+      envs: [
+        { name: 'local', baseUrl: 'http://localhost:3000' },
+        { name: 'prod', baseUrl: 'https://devlab.example', protected: true },
+        { name: 'staging', baseUrl: 'https://staging.devlab.example' },
+        { name: 'qa', baseUrl: 'https://qa.devlab.example', protected: true },
+      ],
+      defaultEnv: 'local',
+    });
+    expect(q('[data-tests-env-editor]')).toBeNull();
+    const sel = q<HTMLSelectElement>(`[data-tests-panel-env="${fixtures.FIXTURE_PROJECT}"]`)!;
+    expect([...sel.options].map((o) => o.value)).toEqual(['local', 'prod', 'qa', 'staging']);
   });
 });

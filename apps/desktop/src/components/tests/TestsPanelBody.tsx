@@ -9,42 +9,82 @@
  *
  * No popovers: the pickers are native `<select>`s and the slider a native
  * range input, so nothing here ever needs the native-webview occlusion dance.
+ * The same holds for #36: the protected-env confirmation is an inline box in
+ * the panel (never a dialog or overlay), and the env editor and a collection
+ * run are screens of the panel, like a test.
+ *
+ * Issue #36 adds collections (grouped first, each with ▶ for the whole
+ * collection and a live run screen), a per-project env picker that says
+ * plainly which envs are protected, history dots per test, and the editor
+ * of a project's envs.
  */
 
-import { type Component, For, Match, Show, Switch, createMemo, onMount } from 'solid-js';
+import { type Component, For, Index, Match, Show, Switch, createEffect, createMemo, createSignal, onMount, untrack } from 'solid-js';
 
 import { t } from '../../i18n';
 import { openSettingsTab } from '../../lib/connector-intents';
 import { OPEN_SETTINGS_EVENT } from '../../lib/tour-steps';
-import type { SavedTest, TestRecordMode, TestRunBrief } from '../../lib/commands';
+import type {
+  AstralEnv,
+  AstralProjectConfig,
+  CollectionRun,
+  CollectionTestResult,
+  SavedTest,
+  TestHistoryEntry,
+  TestRecordMode,
+  TestRunBrief,
+} from '../../lib/commands';
 import { formatDateTime } from '../../lib/format-locale';
 import {
   RECORD_MODES,
   SLOW_MO_MAX_MS,
   SLOW_MO_MIN_MS,
   SLOW_MO_STEP_MS,
+  currentCollectionTest,
+  envDraftsOf,
   folderName,
-  groupTests,
+  groupByCollection,
+  historyDots,
   hoursLeft,
+  isBlockedOn,
+  isCollectionRunActive,
+  isEnvProtected,
   isRunActive,
+  validateEnvDrafts,
   lastRunGlyph,
   parseTicketRef,
   runProgress,
+  sameRoot,
   toMs,
+  type CollectionGroup,
+  type EnvDraft,
   type RunView,
   type StepView,
+  type TestGroup,
 } from '../../lib/saved-tests';
 import {
+  cancelPending,
+  chooseEnv,
+  closeCollectionView,
+  closeEnvEditor,
+  confirmPending,
+  openCollectionReport,
+  openCollectionView,
+  openEnvEditor,
   openRunReport,
   openTicketUrl,
   pauseRun,
-  playSelected,
   refreshTests,
+  requestPlayCollection,
+  requestPlaySelected,
   resumeRun,
+  saveEnvs,
   savedTests,
   selectTest,
+  setPanelEnv,
   setRunOptions,
   stepRun,
+  stopCollection,
   stopRun,
 } from '../../store/saved-tests';
 
@@ -142,18 +182,312 @@ const TemporaryBadge: Component<{ test: SavedTest }> = (props) => {
   );
 };
 
+/* ── #36 bits ─────────────────────────────────────────────────────────────── */
+
+const WARN = 'var(--amber)';
+
+/** The env as an `<option>` label: protected envs say so in words and with a lock. */
+function envOptionLabel(env: AstralEnv, envs: readonly AstralEnv[], defaultEnv: string | undefined): string {
+  const base = env.name === defaultEnv ? t('tests.env_default', { name: env.name }) : env.name;
+  return isEnvProtected(env, envs) ? t('tests.env_option_protected', { name: base }) : base;
+}
+
+const ProtectedBadge: Component<{ env: AstralEnv }> = (props) => (
+  <span
+    data-tests-env-protected={props.env.name}
+    title={t('tests.protected_tip')}
+    style={{
+      display: 'inline-flex',
+      'align-items': 'center',
+      gap: '4px',
+      'font-size': '10px',
+      'font-weight': '700',
+      padding: '1px 7px',
+      'border-radius': '999px',
+      border: `1px solid ${WARN}`,
+      color: WARN,
+      'white-space': 'nowrap',
+    }}
+  >
+    <span aria-hidden="true">🔒</span>
+    {t('tests.protected')}
+  </span>
+);
+
+/** The last results, newest first: shape + colour, each with its date and status in words. */
+const HistoryDots: Component<{ entries: readonly TestHistoryEntry[]; env?: string }> = (props) => {
+  const dots = createMemo(() => historyDots(props.entries));
+  return (
+    <Show when={dots().length > 0}>
+      <span
+        role="list"
+        data-tests-dots
+        aria-label={props.env ? t('tests.recent_runs_on', { env: props.env }) : t('tests.recent_runs')}
+        style={{ display: 'inline-flex', gap: '3px', 'align-items': 'center', 'flex-shrink': '0' }}
+      >
+        <For each={dots()}>
+          {(dot) => {
+            const label = () => t('tests.dot_label', { status: statusLabel(dot.status), time: formatDateTime(dot.at, { dateStyle: 'short', timeStyle: 'short' }) });
+            return (
+              <span role="listitem" data-tests-dot={dot.status} aria-label={label()} title={label()} style={{ color: dot.color, 'font-size': '9px', 'line-height': '1' }}>
+                <span aria-hidden="true">{dot.glyph}</span>
+              </span>
+            );
+          }}
+        </For>
+      </span>
+    </Show>
+  );
+};
+
+/** The inline confirmation before a run on a protected env (no dialog: native webviews would hide it). */
+const ConfirmBox: Component = () => (
+  <Show when={savedTests.pendingConfirm()}>
+    {(p) => (
+      <section
+        data-tests-confirm={p().kind}
+        role="alert"
+        aria-labelledby="tests-confirm-title"
+        style={{ border: `1px solid ${WARN}`, 'border-radius': '10px', padding: '10px 12px', display: 'flex', 'flex-direction': 'column', gap: '6px', background: 'var(--surface-2)' }}
+      >
+        <h3 id="tests-confirm-title" style={{ margin: '0', 'font-size': 'var(--font-small)', color: WARN, 'font-weight': 'var(--font-weight-bold)' }}>
+          <span aria-hidden="true">🔒 </span>
+          {t('tests.confirm.title', { env: p().env.name })}
+        </h3>
+        <div class="mono" data-tests-confirm-url style={{ 'font-size': '10.5px', color: 'var(--text-secondary)', 'overflow-wrap': 'anywhere' }}>
+          {p().env.baseUrl}
+        </div>
+        <div style={HINT}>{t('tests.confirm.read_only')}</div>
+        <Show when={(() => { const v = p(); return v.kind === 'collection' ? v : null; })()}>
+          {(c) => (
+            <div style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', 'font-size': 'var(--font-caption)' }}>
+              <div data-tests-confirm-runs>{t('tests.confirm.will_run', { n: String(c().run.length), names: c().run.join(', ') || '—' })}</div>
+              <Show when={c().skip.length > 0}>
+                <div data-tests-confirm-skips style={{ color: WARN }}>{t('tests.confirm.will_skip', { n: String(c().skip.length), names: c().skip.join(', ') })}</div>
+              </Show>
+            </div>
+          )}
+        </Show>
+        <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
+          <button type="button" data-tests-confirm-run style={{ ...BTN, color: WARN, 'border-color': WARN }} onClick={() => void confirmPending()}>
+            {t('tests.confirm.run', { env: p().env.name })}
+          </button>
+          <button type="button" data-tests-confirm-cancel style={BTN} onClick={() => cancelPending()}>
+            {t('tests.confirm.cancel')}
+          </button>
+        </div>
+      </section>
+    )}
+  </Show>
+);
+
+/** Errors of the list and collection screens (a refused collection run, a report that would not open). */
+const CollectionError: Component = () => (
+  <Show when={savedTests.collectionError()}>
+    {(err) => (
+      <div role="alert" data-tests-collection-error style={{ display: 'flex', 'flex-direction': 'column', gap: '6px', 'align-items': 'flex-start', padding: '6px 12px' }}>
+        <span style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'overflow-wrap': 'anywhere' }}>{err()}</span>
+        <Show when={savedTests.needsDeveloperMode()}>
+          <button type="button" data-tests-open-developer style={BTN} onClick={() => openSettingsTab(OPEN_SETTINGS_EVENT, 'developer')}>
+            {t('tests.open_developer_settings')}
+          </button>
+        </Show>
+      </div>
+    )}
+  </Show>
+);
+
 /* ── List ─────────────────────────────────────────────────────────────────── */
 
+const TestRow: Component<{ test: SavedTest; willSkip?: boolean }> = (props) => {
+  const test = () => props.test;
+  return (
+    <li>
+      <button
+        type="button"
+        data-tests-row={test().id}
+        onClick={() => void selectTest(test().id)}
+        style={{
+          width: '100%',
+          display: 'flex',
+          'align-items': 'center',
+          gap: '8px',
+          padding: '6px 12px 6px 18px',
+          background: 'none',
+          border: 'none',
+          cursor: 'pointer',
+          'text-align': 'left',
+          'font-family': 'inherit',
+          color: 'var(--text-primary)',
+        }}
+      >
+        <span style={{ width: '16px', 'flex-shrink': '0', 'text-align': 'center', 'font-size': '11px' }}>
+          <Show when={savedTests.activeRun(test().id)} fallback={<StatusGlyph status={test().lastRun?.status} />}>
+            <StatusGlyph status="running" />
+          </Show>
+        </span>
+        <span style={{ flex: '1', 'min-width': '0' }}>
+          <span style={{ display: 'block', 'font-size': 'var(--font-small)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+            {test().name}
+          </span>
+          <span style={{ display: 'block', 'font-size': '10px', color: 'var(--text-ghost)' }}>
+            {t(test().author === 'agent' ? 'tests.author.agent' : 'tests.author.human')}
+            <Show when={test().readOnly}> · {t('tests.read_only')}</Show>
+            <Show when={toMs(test().lastRun?.at)}>
+              {(at) => <> · {t('tests.last_run_at', { time: formatDateTime(at(), { dateStyle: 'short', timeStyle: 'short' }) })}</>}
+            </Show>
+          </span>
+          <Show when={props.willSkip}>
+            <span data-tests-will-skip style={{ display: 'block', 'font-size': '10px', color: WARN }}>
+              {t('tests.will_skip')}
+            </span>
+          </Show>
+        </span>
+        <HistoryDots entries={savedTests.recentFor(test())} env={test().projectRoot ? savedTests.panelEnv(test().projectRoot!)?.name : undefined} />
+        <Show when={test().temporary}>
+          <TemporaryBadge test={test()} />
+        </Show>
+      </button>
+    </li>
+  );
+};
+
+/** A project's env picker for the list (collection runs and history dots), and its env editor. */
+const ProjectBar: Component<{ config: AstralProjectConfig }> = (props) => {
+  const root = () => props.config.projectRoot;
+  const env = () => savedTests.panelEnv(root());
+  const id = () => `tests-penv-${root().replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  return (
+    <div data-tests-project={root()} style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', padding: '8px 12px', 'border-bottom': '1px solid var(--border-subtle)' }}>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+        <label for={id()} style={{ ...LABEL, flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }} title={root()}>
+          {t('tests.project_env', { project: props.config.project || folderName(root()) })}
+        </label>
+        <button type="button" data-tests-edit-envs={root()} style={{ ...LINK_BTN, 'font-size': '10.5px' }} aria-label={t('tests.envs.edit_named', { project: props.config.project || folderName(root()) })} onClick={() => openEnvEditor(root())}>
+          {t('tests.envs.edit')}
+        </button>
+      </div>
+      <Show when={props.config.envs.length > 0} fallback={<div style={HINT}>{t('tests.envs.none')}</div>}>
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+          <select
+            id={id()}
+            data-tests-panel-env={root()}
+            style={{ ...FIELD, flex: '1', 'min-width': '0', ...(savedTests.isPanelEnvProtected(root()) ? { 'border-color': WARN, color: WARN } : {}) }}
+            value={env()?.name ?? ''}
+            onChange={(e) => setPanelEnv(root(), e.currentTarget.value)}
+          >
+            <For each={props.config.envs}>{(e) => <option value={e.name}>{envOptionLabel(e, props.config.envs, props.config.defaultEnv)}</option>}</For>
+          </select>
+          <Show when={savedTests.isPanelEnvProtected(root()) && env()}>{(e) => <ProtectedBadge env={e()} />}</Show>
+        </div>
+        <Show when={env()}>{(e) => <span class="mono" style={{ 'font-size': '10.5px', color: 'var(--text-ghost)', 'overflow-wrap': 'anywhere' }}>{e().baseUrl}</span>}</Show>
+      </Show>
+    </div>
+  );
+};
+
+const CollectionSection: Component<{ group: CollectionGroup }> = (props) => {
+  const g = () => props.group;
+  const cfg = () => savedTests.configFor(g().projectRoot);
+  const env = () => savedTests.panelEnv(g().projectRoot);
+  const envs = () => cfg()?.envs ?? [];
+  const willSkip = (test: SavedTest) => isBlockedOn(test, env(), envs());
+  const runnable = () => g().tests.filter((x) => !willSkip(x)).length;
+  const latest = () => savedTests.latestCollectionRun(g().projectRoot, g().collection.id);
+  const active = () => isCollectionRunActive(latest());
+  const headingId = () => `tests-col-${g().key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  const disabled = () => active() || savedTests.busy() || runnable() === 0;
+  return (
+    <section aria-labelledby={headingId()} data-tests-collection={g().collection.id} style={{ 'margin-bottom': '6px' }}>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '6px 12px 2px' }}>
+        <h3 id={headingId()} style={{ ...LABEL, margin: '0', flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+          {t('tests.group.collection', { name: g().collection.name })}
+          <span style={{ 'font-weight': '400', 'text-transform': 'none', 'letter-spacing': '0' }}> · {t('tests.collection_count', { n: String(g().tests.length) })}</span>
+        </h3>
+        <Show when={latest()}>
+          {(r) => (
+            <button type="button" data-tests-collection-view={r().collectionRunId} style={{ ...LINK_BTN, 'font-size': '10.5px' }} onClick={() => openCollectionView(r().collectionRunId)}>
+              {active() ? t('tests.collection_view_live') : t('tests.collection_view_last', { status: t(`tests.col_status.${r().status}`) })}
+            </button>
+          )}
+        </Show>
+        <button
+          type="button"
+          data-tests-collection-play={g().collection.id}
+          disabled={disabled()}
+          aria-label={t('tests.collection_play_named', { name: g().collection.name })}
+          title={runnable() === 0 && g().tests.length > 0 ? t('tests.collection_nothing_runnable') : undefined}
+          style={{ ...BTN, ...(disabled() ? { opacity: '0.5', cursor: 'not-allowed' } : { color: 'var(--accent-text)', 'border-color': 'var(--accent)' }) }}
+          onClick={() => void requestPlayCollection(g().projectRoot, g().collection.id)}
+        >
+          <span aria-hidden="true">▶</span> {active() ? t('tests.playing') : t('tests.play')}
+        </button>
+      </div>
+      <Show when={runnable() === 0 && g().tests.length > 0}>
+        <div data-tests-collection-blocked style={{ ...HINT, color: WARN, padding: '0 12px 0 18px' }}>{t('tests.collection_nothing_runnable')}</div>
+      </Show>
+      <Show when={g().missing.length > 0}>
+        <div data-tests-collection-missing style={{ ...HINT, color: 'var(--red)', padding: '0 12px 0 18px' }}>{t('tests.collection_missing', { ids: g().missing.join(', ') })}</div>
+      </Show>
+      <ul style={{ 'list-style': 'none', margin: '0', padding: '0' }}>
+        <For each={g().tests}>{(test) => <TestRow test={test} willSkip={willSkip(test)} />}</For>
+      </ul>
+    </section>
+  );
+};
+
+const GroupSection: Component<{ group: TestGroup }> = (props) => {
+  const group = () => props.group;
+  const headingId = () => `tests-group-${group().key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  return (
+    <section aria-labelledby={headingId()} data-tests-group={group().key} style={{ 'margin-bottom': '6px' }}>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '6px 12px 2px' }}>
+        <h3 id={headingId()} style={{ ...LABEL, margin: '0', flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+          {group().kind === 'ticket'
+            ? t('tests.group.ticket', { ticket: group().label })
+            : group().kind === 'project'
+              ? t('tests.group.project', { project: group().label })
+              : t('tests.group.other')}
+        </h3>
+        <Show when={group().ticket?.url}>
+          {(url) => (
+            <button
+              type="button"
+              data-tests-group-ticket={group().label}
+              style={{ ...LINK_BTN, 'font-size': '10.5px' }}
+              aria-label={t('tests.open_ticket_named', { ticket: group().label })}
+              onClick={() => void openTicketUrl(url())}
+            >
+              {t('tests.open_ticket')}
+            </button>
+          )}
+        </Show>
+      </div>
+      <ul style={{ 'list-style': 'none', margin: '0', padding: '0' }}>
+        <For each={group().tests}>{(test) => <TestRow test={test} />}</For>
+      </ul>
+    </section>
+  );
+};
+
 const TestList: Component = () => {
-  const groups = createMemo(() => groupTests(savedTests.list()));
+  const configs = createMemo(() => savedTests.configs().filter((c) => savedTests.list().some((x) => sameRoot(x.projectRoot, c.projectRoot))));
+  const grouped = createMemo(() => groupByCollection(savedTests.list(), configs().map((c) => ({ projectRoot: c.projectRoot, collections: c.collections ?? [] }))));
   return (
     <div data-tests-list style={{ display: 'flex', 'flex-direction': 'column', 'min-height': '0', flex: '1' }}>
       <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '8px 12px', 'border-bottom': '1px solid var(--border-subtle)' }}>
         <span style={{ ...HINT, flex: '1' }}>{t('tests.count', { n: String(savedTests.list().length) })}</span>
-        <button type="button" data-tests-refresh style={BTN} onClick={() => void refreshTests()}>
+        <button type="button" data-tests-refresh style={BTN} onClick={() => void refreshTests({ reloadConfigs: true })}>
           {t('tests.refresh')}
         </button>
       </div>
+      <For each={configs()}>{(cfg) => <ProjectBar config={cfg} />}</For>
+      <Show when={savedTests.pendingConfirm()?.kind === 'collection'}>
+        <div style={{ padding: '8px 12px 0' }}>
+          <ConfirmBox />
+        </div>
+      </Show>
+      <CollectionError />
       <div style={{ flex: '1', overflow: 'auto', padding: '6px 0' }}>
         <Switch>
           <Match when={savedTests.listError()}>
@@ -175,86 +509,11 @@ const TestList: Component = () => {
             </div>
           </Match>
           <Match when={true}>
-            <For each={groups()}>
-              {(group) => {
-                const headingId = `tests-group-${group.key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-                return (
-                  <section aria-labelledby={headingId} data-tests-group={group.key} style={{ 'margin-bottom': '6px' }}>
-                    <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '6px 12px 2px' }}>
-                      <h3 id={headingId} style={{ ...LABEL, margin: '0', flex: '1', 'min-width': '0', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
-                        {group.kind === 'ticket'
-                          ? t('tests.group.ticket', { ticket: group.label })
-                          : group.kind === 'project'
-                            ? t('tests.group.project', { project: group.label })
-                            : t('tests.group.other')}
-                      </h3>
-                      <Show when={group.ticket?.url}>
-                        {(url) => (
-                          <button
-                            type="button"
-                            data-tests-group-ticket={group.label}
-                            style={{ ...LINK_BTN, 'font-size': '10.5px' }}
-                            aria-label={t('tests.open_ticket_named', { ticket: group.label })}
-                            onClick={() => void openTicketUrl(url())}
-                          >
-                            {t('tests.open_ticket')}
-                          </button>
-                        )}
-                      </Show>
-                    </div>
-                    <ul style={{ 'list-style': 'none', margin: '0', padding: '0' }}>
-                      <For each={group.tests}>
-                        {(test) => (
-                          <li>
-                            <button
-                              type="button"
-                              data-tests-row={test.id}
-                              onClick={() => void selectTest(test.id)}
-                              style={{
-                                width: '100%',
-                                display: 'flex',
-                                'align-items': 'center',
-                                gap: '8px',
-                                padding: '6px 12px 6px 18px',
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                'text-align': 'left',
-                                'font-family': 'inherit',
-                                color: 'var(--text-primary)',
-                              }}
-                            >
-                              <span style={{ width: '16px', 'flex-shrink': '0', 'text-align': 'center', 'font-size': '11px' }}>
-                                <Show
-                                  when={savedTests.activeRun(test.id)}
-                                  fallback={<StatusGlyph status={test.lastRun?.status} />}
-                                >
-                                  <StatusGlyph status="running" />
-                                </Show>
-                              </span>
-                              <span style={{ flex: '1', 'min-width': '0' }}>
-                                <span style={{ display: 'block', 'font-size': 'var(--font-small)', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
-                                  {test.name}
-                                </span>
-                                <span style={{ display: 'block', 'font-size': '10px', color: 'var(--text-ghost)' }}>
-                                  {t(test.author === 'agent' ? 'tests.author.agent' : 'tests.author.human')}
-                                  <Show when={toMs(test.lastRun?.at)}>
-                                    {(at) => <> · {t('tests.last_run_at', { time: formatDateTime(at(), { dateStyle: 'short', timeStyle: 'short' }) })}</>}
-                                  </Show>
-                                </span>
-                              </span>
-                              <Show when={test.temporary}>
-                                <TemporaryBadge test={test} />
-                              </Show>
-                            </button>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </section>
-                );
-              }}
-            </For>
+            <For each={grouped().collections}>{(group) => <CollectionSection group={group} />}</For>
+            <Show when={grouped().collections.length > 0 && grouped().rest.length > 0}>
+              <div data-tests-other-heading style={{ ...LABEL, padding: '10px 12px 0', 'border-top': '1px solid var(--border-subtle)', 'margin-top': '4px' }}>{t('tests.not_in_collection')}</div>
+            </Show>
+            <For each={grouped().rest}>{(group) => <GroupSection group={group} />}</For>
           </Match>
         </Switch>
       </div>
@@ -473,7 +732,10 @@ const TestDetail: Component = () => {
   const running = () => isRunActive(run());
   const opts = () => savedTests.options();
   const envs = () => config()?.envs ?? [];
-  const baseUrl = () => envs().find((e) => e.name === (opts().env || config()?.defaultEnv))?.baseUrl ?? null;
+  const selectedEnv = () => savedTests.selectedEnv();
+  const baseUrl = () => selectedEnv()?.baseUrl ?? null;
+  const blocked = () => savedTests.selectedBlocked();
+  const playDisabled = () => running() || savedTests.busy() || blocked();
   let backRef: HTMLButtonElement | undefined;
   onMount(() => backRef?.focus({ preventScroll: true }));
 
@@ -529,14 +791,20 @@ const TestDetail: Component = () => {
                   <Show when={envs().length > 0}>
                     <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
                       {t('tests.env')}
-                      <select data-tests-env style={FIELD} value={opts().env || config()?.defaultEnv || ''} onChange={(e) => setRunOptions({ env: e.currentTarget.value })}>
-                        <For each={envs()}>
-                          {(env) => <option value={env.name}>{env.name === config()?.defaultEnv ? t('tests.env_default', { name: env.name }) : env.name}</option>}
-                        </For>
+                      <select
+                        data-tests-env
+                        style={{ ...FIELD, ...(savedTests.isSelectedEnvProtected() ? { 'border-color': WARN, color: WARN } : {}) }}
+                        value={selectedEnv()?.name ?? (opts().env || config()?.defaultEnv || '')}
+                        onChange={(e) => chooseEnv(e.currentTarget.value)}
+                      >
+                        <For each={envs()}>{(env) => <option value={env.name}>{envOptionLabel(env, envs(), config()?.defaultEnv)}</option>}</For>
                       </select>
-                      <Show when={baseUrl()}>
-                        {(url) => <span class="mono" style={{ 'font-size': '10.5px', color: 'var(--text-ghost)', 'overflow-wrap': 'anywhere' }}>{url()}</span>}
-                      </Show>
+                      <span style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap' }}>
+                        <Show when={savedTests.isSelectedEnvProtected() && selectedEnv()}>{(e) => <ProtectedBadge env={e()} />}</Show>
+                        <Show when={baseUrl()}>
+                          {(url) => <span class="mono" style={{ 'font-size': '10.5px', color: 'var(--text-ghost)', 'overflow-wrap': 'anywhere' }}>{url()}</span>}
+                        </Show>
+                      </span>
                     </label>
                   </Show>
                   <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
@@ -571,9 +839,9 @@ const TestDetail: Component = () => {
                 <button
                   type="button"
                   data-tests-play
-                  disabled={running() || savedTests.busy()}
-                  onClick={() => void playSelected()}
-                  aria-describedby="tests-play-hint"
+                  disabled={playDisabled()}
+                  onClick={() => void requestPlaySelected()}
+                  aria-describedby={blocked() ? 'tests-play-blocked tests-play-hint' : 'tests-play-hint'}
                   style={{
                     display: 'flex',
                     'align-items': 'center',
@@ -582,12 +850,12 @@ const TestDetail: Component = () => {
                     padding: '12px 16px',
                     'border-radius': '12px',
                     border: 'none',
-                    background: running() || savedTests.busy() ? 'var(--surface-2)' : 'var(--accent)',
-                    color: running() || savedTests.busy() ? 'var(--text-muted)' : '#fff',
+                    background: playDisabled() ? 'var(--surface-2)' : 'var(--accent)',
+                    color: playDisabled() ? 'var(--text-muted)' : '#fff',
                     'font-size': 'var(--font-body)',
                     'font-weight': 'var(--font-weight-bold)',
                     'font-family': 'inherit',
-                    cursor: running() || savedTests.busy() ? 'not-allowed' : 'pointer',
+                    cursor: playDisabled() ? 'not-allowed' : 'pointer',
                   }}
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -595,7 +863,15 @@ const TestDetail: Component = () => {
                   </svg>
                   {running() ? t('tests.playing') : t('tests.play')}
                 </button>
+                <Show when={blocked()}>
+                  <div id="tests-play-blocked" data-tests-blocked style={{ ...HINT, color: WARN, 'margin-top': '-8px' }}>
+                    {t('tests.blocked_protected', { env: selectedEnv()?.name ?? '' })}
+                  </div>
+                </Show>
                 <div id="tests-play-hint" style={{ ...HINT, 'margin-top': '-8px' }}>{t('tests.play_hint')}</div>
+                <Show when={savedTests.pendingConfirm()?.kind === 'test'}>
+                  <ConfirmBox />
+                </Show>
 
                 <Show when={savedTests.actionError()}>
                   {(err) => (
@@ -611,6 +887,13 @@ const TestDetail: Component = () => {
                 </Show>
 
                 <Show when={run()}>{(r) => <RunPanel run={r()} />}</Show>
+
+                <Show when={savedTests.detailHistory().length > 0}>
+                  <div data-tests-detail-dots style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
+                    <span>{t('tests.recent_runs_on', { env: selectedEnv()?.name ?? opts().env ?? '' })}</span>
+                    <HistoryDots entries={savedTests.detailHistory()} env={selectedEnv()?.name} />
+                  </div>
+                </Show>
 
                 <History runs={d()?.runs ?? []} />
 
@@ -629,17 +912,333 @@ const TestDetail: Component = () => {
   );
 };
 
+/* ── Collection run (#36) ─────────────────────────────────────────────────── */
+
+const COL_ICON: Record<CollectionTestResult['status'], string> = {
+  pending: '○',
+  running: '▶',
+  passed: '✓',
+  failed: '✕',
+  stopped: '⏹',
+  skipped: '⤼',
+};
+
+const COL_COLOR: Record<CollectionTestResult['status'], string> = {
+  pending: 'var(--text-ghost)',
+  running: 'var(--accent-text)',
+  passed: 'var(--green)',
+  failed: 'var(--red)',
+  stopped: 'var(--text-muted)',
+  skipped: WARN,
+};
+
+const CollectionRunView: Component<{ run: CollectionRun }> = (props) => {
+  const run = () => props.run;
+  const active = () => isCollectionRunActive(run());
+  const cur = () => currentCollectionTest(run());
+  const replay = () => {
+    const id = cur()?.replayId;
+    return id ? savedTests.run(id) : null;
+  };
+  const done = () => run().perTest.filter((p) => p.status !== 'pending' && p.status !== 'running').length;
+  let backRef: HTMLButtonElement | undefined;
+  onMount(() => backRef?.focus({ preventScroll: true }));
+  return (
+    <div data-tests-collection-run={run().collectionRunId} data-status={run().status} style={{ display: 'flex', 'flex-direction': 'column', flex: '1', 'min-height': '0' }}>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '8px 12px', 'border-bottom': '1px solid var(--border-subtle)' }}>
+        <button ref={backRef} type="button" data-tests-back style={BTN} onClick={() => closeCollectionView()}>
+          <span aria-hidden="true">←</span> {t('tests.back')}
+        </button>
+      </div>
+      <div style={{ flex: '1', overflow: 'auto', padding: '12px', display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
+        <header style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+          <h2 data-tests-collection-name style={{ margin: '0', 'font-size': 'var(--font-body)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>
+            {t('tests.group.collection', { name: run().name })}
+          </h2>
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap', 'font-size': 'var(--font-caption)', color: 'var(--text-muted)' }}>
+            <Show when={run().env}>{(e) => <span>{t('tests.env')}: {e()}</span>}</Show>
+            <Show when={run().protected && run().env}>
+              {(e) => <ProtectedBadge env={{ name: e(), baseUrl: run().baseUrl ?? '', origin: '', protected: true }} />}
+            </Show>
+            <Show when={run().baseUrl}>{(u) => <span class="mono" style={{ 'font-size': '10.5px', 'overflow-wrap': 'anywhere' }}>{u()}</span>}</Show>
+            <Show when={run().startedBy && run().startedBy !== 'Astral'}>
+              <span data-tests-started-by style={{ color: 'var(--accent-text)' }}>{t('tests.started_by', { client: run().startedBy! })}</span>
+            </Show>
+          </div>
+          <span role="status" aria-live="polite" data-tests-collection-phase style={{ 'font-size': 'var(--font-caption)', color: run().status === 'failed' ? 'var(--red)' : run().status === 'passed' ? 'var(--green)' : 'var(--text-secondary)' }}>
+            {t(`tests.col_phase.${run().status}`, { done: String(done()), total: String(run().total) })}
+          </span>
+        </header>
+
+        <Show when={active()}>
+          <button type="button" data-tests-collection-stop style={{ ...BTN, 'align-self': 'flex-start', color: 'var(--red)', 'border-color': 'var(--red)' }} onClick={() => void stopCollection(run().collectionRunId)}>
+            <span aria-hidden="true">⏹</span> {t('tests.collection_stop')}
+          </button>
+        </Show>
+
+        <CollectionError />
+        <Show when={savedTests.actionError()}>
+          {(err) => <div role="alert" style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'overflow-wrap': 'anywhere' }}>{err()}</div>}
+        </Show>
+
+        <ol data-tests-collection-tests aria-label={t('tests.collection_tests')} style={{ 'list-style': 'none', margin: '0', padding: '0', display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+          <For each={run().perTest}>
+            {(p, i) => {
+              const isCurrent = () => active() && p.status === 'running';
+              return (
+                <li
+                  data-tests-col-test={p.id}
+                  data-status={p.status}
+                  aria-current={isCurrent() ? 'step' : undefined}
+                  style={{
+                    display: 'flex',
+                    gap: '8px',
+                    'align-items': 'flex-start',
+                    padding: '4px 8px',
+                    'border-radius': '6px',
+                    background: isCurrent() ? 'var(--accent-bg)' : 'transparent',
+                    border: `1px solid ${isCurrent() ? 'var(--accent)' : 'transparent'}`,
+                  }}
+                >
+                  <span aria-hidden="true" style={{ width: '14px', 'flex-shrink': '0', 'text-align': 'center', color: COL_COLOR[p.status], 'font-weight': '700' }}>
+                    {COL_ICON[p.status]}
+                  </span>
+                  <span style={{ flex: '1', 'min-width': '0' }}>
+                    <span style={{ display: 'block', 'font-size': 'var(--font-small)', color: p.status === 'pending' || p.status === 'skipped' ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                      {i() + 1}. {p.name}
+                    </span>
+                    <span data-tests-col-test-status style={{ display: 'block', 'font-size': '10px', color: COL_COLOR[p.status] }}>
+                      {t(`tests.col_test_status.${p.status}`)}
+                      <Show when={p.durationMs > 0 && p.status !== 'running'}> · {t('tests.duration_s', { n: (p.durationMs / 1000).toFixed(1) })}</Show>
+                    </span>
+                    <Show when={p.reason}>
+                      <span data-tests-col-test-reason style={{ display: 'block', 'font-size': '10.5px', color: p.status === 'skipped' ? WARN : 'var(--red)', 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>
+                        {p.reason}
+                      </span>
+                    </Show>
+                  </span>
+                  <Show when={p.runId && p.status !== 'running'}>
+                    <button type="button" data-tests-col-test-report={p.id} style={LINK_BTN} aria-label={t('tests.view_report_of_test', { name: p.name })} onClick={() => void openRunReport(p.runId!, 'report')}>
+                      {t('tests.report_short')}
+                    </button>
+                  </Show>
+                </li>
+              );
+            }}
+          </For>
+        </ol>
+
+        <Show when={active() && replay()}>{(r) => <RunPanel run={r()} />}</Show>
+
+        <Show when={!active()}>
+          <div data-tests-collection-summary style={{ display: 'flex', 'flex-direction': 'column', gap: '8px', padding: '8px', background: 'var(--surface-2)', 'border-radius': '8px' }}>
+            <span style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
+              {t('tests.collection_summary', {
+                passed: String(run().passed),
+                failed: String(run().failed),
+                skipped: String(run().skipped),
+                duration: (run().durationMs / 1000).toFixed(1),
+              })}
+            </span>
+            <Show when={run().reportId} fallback={<div style={HINT}>{t('tests.no_report')}</div>}>
+              {(rid) => (
+                <div style={{ display: 'flex', gap: '6px', 'flex-wrap': 'wrap' }}>
+                  <button type="button" data-tests-collection-report style={{ ...BTN, color: 'var(--accent-text)', 'border-color': 'var(--accent)', background: 'var(--accent-bg)' }} onClick={() => void openCollectionReport(rid(), 'report')}>
+                    {t('tests.view_report')}
+                  </button>
+                  <button type="button" data-tests-collection-folder style={BTN} onClick={() => void openCollectionReport(rid(), 'folder')}>
+                    {t('tests.show_folder')}
+                  </button>
+                </div>
+              )}
+            </Show>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+};
+
+/* ── Env editor (#36) ─────────────────────────────────────────────────────── */
+
+const ENV_ERROR_STYLE = { 'font-size': '10.5px', color: 'var(--red)' } as const;
+
+const EnvEditor: Component<{ root: string }> = (props) => {
+  const cfg = () => savedTests.configFor(props.root);
+  const [drafts, setDrafts] = createSignal<EnvDraft[]>(envDraftsOf(cfg()?.envs ?? []));
+  const [defaultEnv, setDefaultEnv] = createSignal<string>(cfg()?.defaultEnv ?? '');
+  const [touched, setTouched] = createSignal(false);
+  const [tried, setTried] = createSignal(false);
+  /** The config may arrive after the editor opened: start from it once, unless the user typed. */
+  const [seeded, setSeeded] = createSignal(!!cfg());
+  createEffect(() => {
+    const c = cfg();
+    if (c && !untrack(seeded) && !untrack(touched)) {
+      setDrafts(envDraftsOf(c.envs));
+      setDefaultEnv(c.defaultEnv ?? '');
+      setSeeded(true);
+    }
+  });
+  const check = createMemo(() => validateEnvDrafts(drafts(), defaultEnv()));
+  const show = () => tried() || touched();
+  const patch = (i: number, p: Partial<EnvDraft>) => {
+    setTouched(true);
+    setDrafts(drafts().map((d, j) => (j === i ? { ...d, ...p } : d)));
+  };
+  const remove = (i: number) => {
+    setTouched(true);
+    const gone = drafts()[i]?.name.trim();
+    setDrafts(drafts().filter((_, j) => j !== i));
+    if (gone && gone === defaultEnv().trim()) setDefaultEnv('');
+  };
+  const add = () => {
+    setTouched(true);
+    setDrafts([...drafts(), { name: '', baseUrl: 'https://', protected: false }]);
+  };
+  const save = async () => {
+    setTried(true);
+    if (!check().ok) return;
+    if (await saveEnvs(props.root, drafts(), defaultEnv())) closeEnvEditor();
+  };
+  const name = () => cfg()?.project || folderName(props.root);
+  let backRef: HTMLButtonElement | undefined;
+  onMount(() => backRef?.focus({ preventScroll: true }));
+  return (
+    <div data-tests-env-editor={props.root} style={{ display: 'flex', 'flex-direction': 'column', flex: '1', 'min-height': '0' }}>
+      <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', padding: '8px 12px', 'border-bottom': '1px solid var(--border-subtle)' }}>
+        <button ref={backRef} type="button" data-tests-back style={BTN} onClick={() => closeEnvEditor()}>
+          <span aria-hidden="true">←</span> {t('tests.back')}
+        </button>
+      </div>
+      <form
+        style={{ flex: '1', overflow: 'auto', padding: '12px', display: 'flex', 'flex-direction': 'column', gap: '12px' }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <header style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+          <h2 style={{ margin: '0', 'font-size': 'var(--font-body)', 'font-weight': 'var(--font-weight-bold)', color: 'var(--text-primary)' }}>{t('tests.envs.title', { project: name() })}</h2>
+          <div style={HINT}>{t('tests.envs.hint')}</div>
+        </header>
+        <Show when={cfg()?.error}>{(e) => <div role="alert" style={{ ...HINT, color: 'var(--red)' }}>{e()}</div>}</Show>
+        <ul style={{ 'list-style': 'none', margin: '0', padding: '0', display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
+          <Index each={drafts()}>
+            {(d, idx) => {
+              const i = () => idx;
+              const errs = () => check().rows[i()] ?? {};
+              const nameId = () => `tests-envs-name-${i()}`;
+              const urlId = () => `tests-envs-url-${i()}`;
+              return (
+                <li data-tests-env-row={i()} style={{ border: `1px solid ${d().protected ? WARN : 'var(--border-subtle)'}`, 'border-radius': '10px', padding: '8px 10px', display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
+                  <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
+                    {t('tests.envs.name')}
+                    <input
+                      id={nameId()}
+                      data-tests-env-name
+                      style={FIELD}
+                      value={d().name}
+                      aria-invalid={show() && !!errs().name}
+                      aria-describedby={show() && errs().name ? `${nameId()}-err` : undefined}
+                      onInput={(e) => patch(i(), { name: e.currentTarget.value })}
+                    />
+                    <Show when={show() && errs().name}>
+                      {(code) => <span id={`${nameId()}-err`} data-tests-env-error="name" style={ENV_ERROR_STYLE}>{t(`tests.envs.error.${code()}`)}</span>}
+                    </Show>
+                  </label>
+                  <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
+                    {t('tests.envs.base_url')}
+                    <input
+                      id={urlId()}
+                      data-tests-env-url
+                      class="mono"
+                      style={FIELD}
+                      value={d().baseUrl}
+                      inputmode="url"
+                      aria-invalid={show() && !!errs().baseUrl}
+                      aria-describedby={show() && errs().baseUrl ? `${urlId()}-err` : undefined}
+                      onInput={(e) => patch(i(), { baseUrl: e.currentTarget.value })}
+                    />
+                    <Show when={show() && errs().baseUrl}>
+                      {(code) => <span id={`${urlId()}-err`} data-tests-env-error="baseUrl" style={ENV_ERROR_STYLE}>{t(`tests.envs.error.${code()}`)}</span>}
+                    </Show>
+                  </label>
+                  <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap' }}>
+                    <label style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': 'var(--font-caption)', color: d().protected ? WARN : 'var(--text-secondary)', cursor: 'pointer', flex: '1' }}>
+                      <input type="checkbox" data-tests-env-protected-toggle checked={d().protected} onChange={(e) => patch(i(), { protected: e.currentTarget.checked })} style={{ 'accent-color': WARN }} />
+                      <span aria-hidden="true">🔒</span> {t('tests.envs.protected_label')}
+                    </label>
+                    <button type="button" data-tests-env-remove style={{ ...BTN, color: 'var(--red)' }} aria-label={t('tests.envs.remove_named', { name: d().name || t('tests.envs.unnamed') })} onClick={() => remove(i())}>
+                      {t('tests.envs.remove')}
+                    </button>
+                  </div>
+                </li>
+              );
+            }}
+          </Index>
+        </ul>
+        <Show when={drafts().length === 0}>
+          <div style={HINT}>{t('tests.envs.none')}</div>
+        </Show>
+        <Show when={check().tooMany}>
+          <div role="alert" style={ENV_ERROR_STYLE}>{t('tests.envs.error.too_many')}</div>
+        </Show>
+        <button type="button" data-tests-env-add style={{ ...BTN, 'align-self': 'flex-start' }} onClick={add}>
+          + {t('tests.envs.add')}
+        </button>
+        <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': 'var(--font-caption)', color: 'var(--text-secondary)' }}>
+          {t('tests.envs.default')}
+          <select data-tests-env-default style={FIELD} value={defaultEnv()} onChange={(e) => { setTouched(true); setDefaultEnv(e.currentTarget.value); }}>
+            <option value="">{t('tests.envs.default_none')}</option>
+            <For each={drafts().filter((x) => x.name.trim())}>{(x) => <option value={x.name.trim()}>{x.name.trim()}</option>}</For>
+          </select>
+          <Show when={show() && check().defaultEnv}>
+            <span data-tests-env-error="default" style={ENV_ERROR_STYLE}>{t('tests.envs.error.default_missing')}</span>
+          </Show>
+        </label>
+        <div style={HINT}>{t('tests.envs.protected_hint')}</div>
+        <Show when={savedTests.envSaveError()}>
+          {(err) => (
+            <div role="alert" data-tests-env-save-error style={{ color: 'var(--red)', 'font-size': 'var(--font-caption)', 'overflow-wrap': 'anywhere' }}>
+              {err()}
+            </div>
+          )}
+        </Show>
+        <div style={{ display: 'flex', gap: '6px' }}>
+          <button type="submit" data-tests-env-save disabled={savedTests.envSaving()} style={{ ...BTN, color: 'var(--accent-text)', 'border-color': 'var(--accent)', background: 'var(--accent-bg)' }}>
+            {savedTests.envSaving() ? t('tests.envs.saving') : t('tests.envs.save')}
+          </button>
+          <button type="button" data-tests-env-cancel style={BTN} onClick={() => closeEnvEditor()}>
+            {t('tests.confirm.cancel')}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 /* ── Body ─────────────────────────────────────────────────────────────────── */
 
 export const TestsPanelBody: Component = () => {
   onMount(() => {
     if (!savedTests.loaded()) void refreshTests();
   });
+  const collectionRun = () => {
+    const id = savedTests.openCollectionId();
+    return id ? savedTests.collectionRun(id) : null;
+  };
   return (
     <div data-tests-panel style={{ display: 'flex', 'flex-direction': 'column', flex: '1', 'min-height': '0', background: 'var(--panel-bg)', color: 'var(--text-primary)' }}>
-      <Show when={savedTests.selectedId()} fallback={<TestList />}>
-        <TestDetail />
-      </Show>
+      <Switch fallback={<TestList />}>
+        <Match when={savedTests.envEditorRoot()}>{(root) => <EnvEditor root={root()} />}</Match>
+        <Match when={collectionRun()}>{(run) => <CollectionRunView run={run()} />}</Match>
+        <Match when={savedTests.openCollectionId()}>
+          <div style={{ ...HINT, padding: '12px' }}>{t('common.loading')}</div>
+        </Match>
+        <Match when={savedTests.selectedId()}>
+          <TestDetail />
+        </Match>
+      </Switch>
     </div>
   );
 };
