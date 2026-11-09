@@ -55,4 +55,4 @@ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); [print("  %-4s %
   done
 } 2>&1 | tee "$OUT/summary.txt"
 
-echo "Done: $OUT (expected: 4 passed, 2 failed — checkout-no-errors and wrong-greeting fail on purpose)."
+echo "Done: $OUT (expected with cdp: 6 passed, 3 failed — checkout-no-errors, wrong-greeting and layout-broken fail on purpose; with lite the layout cells are skipped)."

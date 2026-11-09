@@ -7,6 +7,7 @@
 //! | `call_isolated` / `drain_page` | `astral_mcp::cdp::Session::call_function` (isolated world, or the page world on a browser without isolated worlds) |
 //! | `navigate`, `page_state`, `screenshot`, `native_input` | `astral_mcp::cdp::Session` (`Target.getTargetInfo` for the browser's URL and title) |
 //! | `renders` | `false` on `lite`: evidence is DOM snapshots |
+//! | `set_viewport` | `Emulation.setDeviceMetricsOverride` + `setTouchEmulationEnabled` + `setUserAgentOverride` (#39) |
 //! | `secret_get` | always an error: there is no keychain in CI |
 //! | `test_runs_dir` | `--out` |
 //! | `on_test_progress` | the runner's step events |
@@ -23,6 +24,7 @@ use std::time::Duration;
 use astral_mcp::cdp::{self, Channel, Session, SessionState, World};
 use astral_mcp::hub::DevHub;
 use astral_mcp::input::{NativeInput, NativeReport};
+use astral_mcp::layout::{Applied, Emulation, Measured, Viewport};
 use astral_mcp::policy::{Settings, TabKind};
 use astral_mcp::scripts::{self, CaptureConfig};
 use astral_mcp::server::{Activity, ClientEvent, Host, NavAction, PageState, TabInfo, TabProfile};
@@ -301,6 +303,49 @@ impl Host for BrowserHost {
 
     fn renders(&self) -> bool {
         self.renders
+    }
+
+    /// `Emulation.setDeviceMetricsOverride` (size, DPR, `mobile`),
+    /// `Emulation.setTouchEmulationEnabled` and
+    /// `Emulation.setUserAgentOverride` on the tab's session. On `lite`
+    /// (Lightpanda) whatever the engine refuses is reported `notEmulated`
+    /// instead of failing the run: it does not lay out pages anyway, and its
+    /// layout checks are skipped.
+    async fn set_viewport(&self, tab_id: &str, viewport: Option<&Viewport>) -> Result<Emulation, String> {
+        let t = self.tab(tab_id)?;
+        let limit = Duration::from_secs(5);
+        let Some(vp) = viewport else {
+            for (m, p) in [("Emulation.clearDeviceMetricsOverride", json!({})), ("Emulation.setTouchEmulationEnabled", json!({ "enabled": false }))] {
+                let _ = within(limit, self.conn.call(m, p, Some(&t.session))).await;
+            }
+            return Ok(Emulation { size: Applied::Emulated, dpr: Applied::Emulated, touch: Applied::Emulated, user_agent: None, measured: None, notes: vec!["reset to the engine's own viewport".into()] });
+        };
+        let soft = !self.renders;
+        let mut e = Emulation::full(vp);
+        let metrics = json!({ "width": vp.width, "height": vp.height, "deviceScaleFactor": vp.dpr, "mobile": vp.mobile(), "screenWidth": vp.width, "screenHeight": vp.height });
+        if let Err(err) = within(limit, self.conn.call("Emulation.setDeviceMetricsOverride", metrics, Some(&t.session))).await {
+            if !(soft || is_unsupported(&err)) {
+                return Err(err);
+            }
+            e.size = Applied::NotEmulated;
+            e.dpr = Applied::NotEmulated;
+            e.notes.push(format!("this engine did not emulate the size and DPR ({err})"));
+        }
+        let touch = if vp.touch { json!({ "enabled": true, "maxTouchPoints": 5 }) } else { json!({ "enabled": false }) };
+        if let Err(err) = within(limit, self.conn.call("Emulation.setTouchEmulationEnabled", touch, Some(&t.session))).await {
+            e.touch = Applied::NotEmulated;
+            e.notes.push(format!("this engine did not emulate touch ({err})"));
+        }
+        if let Some(ua) = &vp.user_agent {
+            if let Err(err) = within(limit, self.conn.call("Emulation.setUserAgentOverride", json!({ "userAgent": ua }), Some(&t.session))).await {
+                e.user_agent = Some(Applied::NotEmulated);
+                e.notes.push(format!("this engine did not emulate the user agent ({err})"));
+            }
+        }
+        if let Ok(Some(raw)) = within(limit, self.call_agent_world(&t, astral_mcp::layout::MEASURE_BODY, &[])).await {
+            e.measured = serde_json::from_str::<Value>(&raw).ok().as_ref().and_then(Measured::of);
+        }
+        Ok(e)
     }
 
     async fn page_state(&self, tab_id: &str) -> Result<PageState, String> {

@@ -389,6 +389,13 @@ pub struct Report {
     /// first (`perf.rs`; empty when the network group is off).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub performance: Vec<crate::perf::PerfRecord>,
+    /// The viewport the run used and how it was applied (#39), when it set one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<crate::layout::ViewportRun>,
+    /// Layout checks made during the run (`astral.expect.layout`,
+    /// `layoutCheck`), in order (#39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout: Vec<crate::layout::LayoutCheck>,
 }
 
 impl Report {
@@ -420,6 +427,8 @@ impl Report {
             env: None,
             stopped: false,
             performance: Vec::new(),
+            viewport: None,
+            layout: Vec::new(),
         }
     }
 
@@ -527,6 +536,15 @@ impl Report {
         }
         if !self.performance.is_empty() {
             m.push_str(&perf_markdown(&self.performance));
+        }
+        if let Some(v) = &self.viewport {
+            let _ = writeln!(m, "- Viewport: {} ({})", cell(&v.viewport.label()), cell(&v.emulation.line()));
+        }
+        for c in &self.layout {
+            let _ = writeln!(m, "- {}", cell(&c.summary(0)));
+            for f in c.findings.iter().take(5) {
+                let _ = writeln!(m, "  - {}", cell(&f.line()));
+            }
         }
         let _ = writeln!(m, "- Report: `{}`", dir.join("report.html").display());
         if let Some(v) = &self.video {

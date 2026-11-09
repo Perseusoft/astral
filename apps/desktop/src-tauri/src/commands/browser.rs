@@ -691,6 +691,62 @@ pub async fn browser_tabs_hide_all(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Panels a test run sized to a viewport (#39), by webview label: the
+/// viewport's CSS size, and the size the layout last asked for (restored
+/// when the override ends).
+type Override = ((f64, f64), Option<(f64, f64)>);
+
+fn viewport_overrides() -> &'static Mutex<std::collections::HashMap<String, Override>> {
+    static M: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Override>>> = std::sync::OnceLock::new();
+    M.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The size `browser_tab_set_bounds` gives a panel: the viewport's while a
+/// run overrides it (the asked size is kept for later), else the asked one.
+fn viewport_override_bounds(label: &str, asked: (f64, f64)) -> (f64, f64) {
+    let mut m = viewport_overrides().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match m.get_mut(label) {
+        Some((size, own)) => {
+            *own = Some(asked);
+            *size
+        }
+        None => asked,
+    }
+}
+
+/// Size a browser panel to a viewport's CSS size (`Some`), or give it back
+/// the size the layout wants (`None`). Only the size changes: the panel keeps
+/// its position, and its device pixel ratio, touch and user agent stay the
+/// system's (the caller reports them as not emulated).
+pub(crate) fn set_viewport_override(app: &AppHandle, tab_id: &str, size: Option<(f64, f64)>) -> Result<(), String> {
+    let label = label_for(tab_id);
+    let webview = app.get_webview(&label).ok_or_else(|| format!("Tab {tab_id} not found"))?;
+    let scale = webview.window().scale_factor().unwrap_or(1.0);
+    let current = webview.size().ok().map(|s| {
+        let l = s.to_logical::<f64>(scale);
+        (l.width, l.height)
+    });
+    let target = {
+        let mut m = viewport_overrides().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match size {
+            Some(vp) => {
+                let own = m.get(&label).and_then(|(_, own)| *own).or(current);
+                m.insert(label.clone(), (vp, own));
+                Some(vp)
+            }
+            None => m.remove(&label).and_then(|(_, own)| own),
+        }
+    };
+    let Some((w, h)) = target else { return Ok(()) };
+    webview.set_size(LogicalSize::new(w.max(1.0), h.max(1.0))).map_err(|e| format!("set_size: {e}"))?;
+    #[cfg(target_os = "linux")]
+    {
+        let p = webview.position().map(|p| p.to_logical::<f64>(scale)).map_err(|e| format!("position: {e}"))?;
+        crate::linux_panels::set_bounds(&webview, p.x, p.y, w.max(1.0), h.max(1.0));
+    }
+    Ok(())
+}
+
 /// Resize / reposition the active tab to new bounds.
 ///
 /// Called on window resize or layout changes (e.g. sidebar open/close).
@@ -707,6 +763,9 @@ pub async fn browser_tab_set_bounds(
     if super::streaming_media::defer_if_mini(&label, super::streaming_media::Intent::Bounds { x, y, w, h }) {
         return Ok(());
     }
+    // A test run sized this panel to a viewport (#39): keep that size, and
+    // remember the layout's own for when the run gives the panel back.
+    let (w, h) = viewport_override_bounds(&label, (w, h));
     if let Some(webview) = app.get_webview(&label) {
         webview
             .set_position(LogicalPosition::new(x, y))
@@ -745,6 +804,7 @@ pub async fn browser_tab_navigate(app: AppHandle, tab_id: String, url: String) -
 #[tauri::command]
 pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), String> {
     let label = label_for(&tab_id);
+    viewport_overrides().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&label);
     if let Some(webview) = app.get_webview(&label) {
         let _ = webview.close();
     }

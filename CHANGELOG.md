@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Saved tests and collections can run at several screen sizes: `mobile`, `tablet`, `desktop` or a custom size, set per test or per collection in `.astral/config.json`. `astral-test` runs every test at each size and reports each one separately (`[mobile]` in JUnit and the terminal, `viewport` in the JSON output); Chrome emulates the size, pixel density, touch and user agent, and Astral resizes the tab and says what it could not emulate.
+- A responsive layout check finds pages wider than the screen, elements on top of each other, cut-off or overflowing text, controls off the screen, tap targets that are too small and text that is too small to read, each with the element, where it is and a suggested CSS fix, plus a screenshot with every problem outlined. Use it as a test step (`astral.expect.layout()`), after every test with `layoutCheck: true`, or from an AI agent with the new `layout_check` tool.
+
 ## [0.2.1] - 2026-11-09
 
 0.2.0 was tagged but never published, so 0.2.1 is the first release with everything below (the same features listed under 0.2.0, plus the release build fix).

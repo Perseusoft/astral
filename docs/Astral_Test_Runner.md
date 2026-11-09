@@ -130,6 +130,32 @@ la app:
 - Una prueba pedida por nombre con `--test` se rechaza: `status: "error"`,
   `failure.kind: "config"`, salida 2.
 
+### Viewports y layout (#39)
+
+Si una prueba o la colección declara `viewports` (presets `mobile`, `tablet`,
+`desktop` o tamaños custom; ver [Astral_Tests.md](Astral_Tests.md#viewports-y-validador-de-layout-39)),
+el ejecutor corre la **matriz prueba × viewport**: cada prueba en cada uno de
+sus viewports, en un contexto de navegador nuevo, antes de pasar a la
+siguiente. Los `viewports` de la colección (`--collection`) mandan sobre los
+de cada prueba. Un viewport inválido es un error de uso (salida 2) antes de
+arrancar el navegador. Sin viewports, nada cambia.
+
+- **`cdp`**: emulación completa (`Emulation.setDeviceMetricsOverride` con
+  tamaño, DPR y `mobile`, `Emulation.setTouchEmulationEnabled`,
+  `Emulation.setUserAgentOverride`) en cuanto se abre la pestaña, y la página
+  se recarga para que su primer documento ya la vea.
+- **`lite`**: lo que Lightpanda no acepte queda `notEmulated` en
+  `viewport.emulation` (no hace fallar la prueba). Lightpanda no maqueta: los
+  chequeos de layout quedan `skipped` con su motivo y una celda que por lo
+  demás pasaría se informa `skipped` («layout not checked at …»), nunca
+  `passed`.
+
+`layoutCheck: true` (cabecera, `tests.<id>` o colección) añade al final de
+cada celda un paso `Layout check [<viewport>]`; `astral.expect.layout()` hace
+lo mismo dentro de un paso. Los errores hacen fallar la prueba
+(`failure.kind: "assertion"`, `assertion: "layout: …"`, `actual` con regla y
+selector de cada error); los detalles van en `test_end.layout`.
+
 ## Credenciales en CI
 
 Las referencias de `config.json` se resuelven igual que en la app, **excepto
@@ -160,14 +186,17 @@ run_end                     (siempre la última línea, también tras un error d
 ```
 
 Cambios aditivos mantienen `schemaVersion`; renombrar o quitar un campo lo sube.
+Los viewports (#39) fueron aditivos: `schemaVersion` sigue en `1`. Con una
+matriz, cada celda prueba × viewport es su propio `test_start` … `test_end`
+(`index`/`total` cuentan celdas) y lleva `viewport`.
 
 | Evento | Campos |
 |---|---|
 | `run_start` | `runner {name, version}`, `project {root, name}`, `env? {name, baseUrl, protected}`, `engine {kind, product, launched, binary?, startMs, screenshots}`, `tests [ids]`, `out` |
-| `test_start` | `testId`, `name`, `file`, `ticket?`, `index` (1…), `total` |
-| `step_start` | `testId`, `step` (1…), `name` |
-| `step_end` | `testId`, `step`, `name`, `status` (`passed`\|`failed`), `durationMs`, `error?` |
-| `test_end` | `testId`, `name`, `status` (`passed`\|`failed`\|`skipped`\|`error`), `durationMs`, `steps [{step, name, status, durationMs, error?}]`, `failure?`, `skipReason?`, `reportDir?`, `reportJson?`, `reportHtml?`, `warnings []` |
+| `test_start` | `testId`, `name`, `file`, `ticket?`, `index` (1…), `total`, `viewport? {name, width, height, dpr, touch, userAgent?}` |
+| `step_start` | `testId`, `step` (1…), `name`, `viewport?` (nombre) |
+| `step_end` | `testId`, `step`, `name`, `status` (`passed`\|`failed`), `durationMs`, `error?`, `viewport?` (nombre) |
+| `test_end` | `testId`, `name`, `status` (`passed`\|`failed`\|`skipped`\|`error`), `durationMs`, `steps [{step, name, status, durationMs, error?}]`, `failure?`, `skipReason?`, `reportDir?`, `reportJson?`, `reportHtml?`, `warnings []`, `viewport? {…, emulation {size, dpr, touch, userAgent?: emulated\|resized\|notEmulated, measured? {width, height, dpr}, notes}}`, `layout? [{status: passed\|failed\|skipped, viewport, reason?, rules, errors, warnings, total, truncated, findings [{rule, severity, selector, rect {x,y,w,h}, viewport, message, fix, related?, text?}], measured?, url?, screenshot?, step}]` |
 | `run_end` | `status` (`passed`\|`failed`\|`error`), `exitCode`, `totals {tests, passed, failed, skipped, errors}`, `durationMs`, `out?`, `junit?`, `error? {kind: usage\|config\|engine, message, hint?}` |
 
 `failed` es un veredicto sobre la app; `error` significa que la prueba no se
@@ -211,10 +240,18 @@ astral-test-results/
   <testId>/report.html
   <testId>/NN-stepK-….png      capturas (cdp)  |  NN-stepK-….dom.txt (lite)
   <testId>/final.dom.txt       árbol completo al fallar
+  <testId>@<viewport>/…        lo mismo, por celda, cuando la prueba corre en viewports (#39);
+                               NN-stepK-layout-<viewport>.png es la captura con los hallazgos recuadrados
 ```
 
 Una carpeta `<testId>` de una ejecución anterior se sustituye sólo si contiene
 un `report.json` (nunca se borra otra cosa).
+
+En JUnit cada celda es un `<testcase>` con el viewport como sufijo del nombre
+(`home: Home [mobile]`) y, en `<system-out>`, el viewport con cómo se aplicó y
+el resumen de cada chequeo de layout (también los `skipped`, con su motivo).
+La salida `pretty` muestra `home [mobile]`, la emulación y cada hallazgo con
+su corrección sugerida.
 
 ## Motores
 
@@ -274,9 +311,17 @@ Compila en release, arranca DevLab si no está en `:4555`, ejecuta
 `doctor --engine lite --probe`, y las seis pruebas del fixture
 `crates/astral-test/fixtures/devlab-ci` con `lite` y con `cdp`; deja
 `probe-lite.json`, `run-lite.ndjson`, `run-cdp.ndjson` y `summary.txt` (estados
-lado a lado, tiempo, RSS máximo del árbol de procesos). Esperado: 4 pasan y 2
-fallan a propósito (`checkout-no-errors`, `wrong-greeting`). Las pruebas
-`#[ignore]` del motor: `cargo test -p astral-test --test live -- --ignored`.
+lado a lado, tiempo, RSS máximo del árbol de procesos). Las seis pruebas de
+#37: 4 pasan y 2 fallan a propósito (`checkout-no-errors`, `wrong-greeting`).
+Desde #39 el fixture tiene además `layout-clean` (viewports `mobile` y
+`desktop` en su cabecera) y `layout-broken` (falla a propósito con
+`layoutCheck`); con `cdp` se espera que las dos celdas de `layout-clean` pasen
+y `layout-broken` falle; con `lite`, que las tres celdas queden `skipped`
+(Lightpanda no maqueta; no verificado aún con Lightpanda instalado). Las
+pruebas `#[ignore]` del motor: `cargo test -p astral-test --test live -- --ignored`;
+`cdp_engine_runs_the_viewport_matrix_and_finds_the_layout_faults` corre la
+colección `layout` (2 pruebas × 3 viewports) contra las páginas de DevLab y
+comprueba cada hallazgo, la emulación y el JUnit.
 
 ## GitHub Actions
 

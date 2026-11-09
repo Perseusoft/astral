@@ -1769,7 +1769,18 @@ if (!globalThis.__astralDev) {
       snapshot, find, point, click, type, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
       markAction, clearMarks,
+      // The responsive layout probe (js/layout.js, appended to this library
+      // by scripts.rs): looked up at call time, so its load order is free.
+      layoutCheck: (a) => layout().check(a),
+      layoutMarks: (a) => layout().marks(a),
+      layoutClear: () => layout().clear(),
+      layoutMeasure: () => layout().measure(),
     };
+    function layout() {
+      const l = globalThis.__astralLayout;
+      if (!l) throw new Error('the layout probe is not loaded in this page');
+      return l;
+    }
 
     async function call(op, argsJson) {
       try {

@@ -168,6 +168,7 @@ pub fn render(r: &Report) -> String {
     }
 
     performance(&mut h, &r.performance);
+    layout(&mut h, r);
 
     if r.steps.is_empty() {
         h.push_str("<p class=\"muted\">This test recorded no steps (use astral.step(name, async () =&gt; {…})).</p>");
@@ -182,6 +183,63 @@ pub fn render(r: &Report) -> String {
         r.client.as_deref().map(|c| format!(" · client {}", esc(c))).unwrap_or_default()
     );
     h
+}
+
+/// The viewport and layout card (#39): how the viewport was applied, and
+/// one table of findings per layout check (the outlined screenshot is in
+/// its step's card).
+fn layout(h: &mut String, r: &Report) {
+    use crate::layout::{CheckStatus, Severity};
+    if r.viewport.is_none() && r.layout.is_empty() {
+        return;
+    }
+    h.push_str("<section class=\"card\"><div class=\"head\"><h2>Viewport and layout</h2></div>");
+    if let Some(v) = &r.viewport {
+        let _ = write!(h, "<p>Viewport <b>{}</b> · {}</p>", esc(&v.viewport.label()), esc(&v.emulation.line()));
+        for n in &v.emulation.notes {
+            let _ = write!(h, "<p class=\"muted\">{}</p>", esc(n));
+        }
+    }
+    for c in &r.layout {
+        let class = match c.status {
+            CheckStatus::Passed => "passed",
+            CheckStatus::Failed => "failed",
+            CheckStatus::Skipped => "running",
+        };
+        let _ = write!(
+            h,
+            "<p><span class=\"badge {class}\">{}</span> Layout at <b>{}</b>{} · {} errors, {} warnings</p>",
+            esc(c.status.as_str()),
+            esc(&c.viewport),
+            if c.step > 0 { format!(" (step {})", c.step) } else { String::new() },
+            c.errors,
+            c.warnings
+        );
+        if let Some(why) = &c.reason {
+            let _ = write!(h, "<p class=\"muted\">{}</p>", esc(why));
+        }
+        if c.findings.is_empty() {
+            continue;
+        }
+        h.push_str("<table><tr><th>Severity</th><th>Rule</th><th>Element</th><th>Box</th><th>What</th><th>Suggested fix</th></tr>");
+        for f in &c.findings {
+            let _ = write!(
+                h,
+                "<tr><td>{}</td><td>{}</td><td><code>{}</code></td><td>{},{} {}×{}</td><td>{}</td><td><code>{}</code></td></tr>",
+                if f.severity == Severity::Error { "error" } else { "warning" },
+                esc(&f.rule),
+                esc(&f.selector),
+                f.rect.x,
+                f.rect.y,
+                f.rect.w,
+                f.rect.h,
+                esc(&f.message),
+                esc(&f.fix)
+            );
+        }
+        h.push_str("</table>");
+    }
+    h.push_str("</section>");
 }
 
 /// The page-performance card: one row per document, vitals rated, then the
@@ -511,6 +569,26 @@ mod tests {
         assert!(md.contains("#### Performance per navigation") && md.contains("| 4 | `/login` | 950 ms (needs improvement) | 1.00 s (good) | 4.50 s (poor) | n/a | — | 2.10 s |"), "{md}");
         let back: Report = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(back.performance[0].vitals.lcp.value, Some(4500.0));
+    }
+
+    #[test]
+    fn the_layout_card_lists_findings_escaped_and_says_how_the_viewport_was_applied() {
+        use crate::layout::{parse_probe, Emulation, Viewport, ViewportRun};
+        let mut r = Report::new("20261109-101010-rwd".into(), "RWD".into(), 1_793_806_212_000, "abcd".into());
+        let vp = Viewport::preset("mobile").unwrap();
+        r.viewport = Some(ViewportRun { emulation: Emulation::resized(&vp), viewport: vp });
+        let raw = serde_json::json!({"findings": [{"rule": "overlap", "severity": "error", "selector": "#a<b>", "rect": {"x": 1, "y": 2, "w": 3, "h": 4}, "message": "overlaps #b", "fix": "gap"}], "errors": 1});
+        let mut c = parse_probe(&raw, Some("mobile")).unwrap();
+        c.step = 2;
+        r.layout.push(c);
+        r.layout.push(crate::layout::LayoutCheck::skipped("tablet", crate::layout::NO_LAYOUT));
+        let html = render(&r);
+        assert!(html.contains("<h2>Viewport and layout</h2>"));
+        assert!(html.contains("size resized, dpr notEmulated, touch notEmulated, userAgent notEmulated"), "{html}");
+        assert!(html.contains("<code>#a&lt;b&gt;</code>") && !html.contains("#a<b>"));
+        assert!(html.contains("Layout at <b>mobile</b> (step 2) · 1 errors") && html.contains(">skipped</span> Layout at <b>tablet</b>"));
+        let md = r.markdown(std::path::Path::new("/r"));
+        assert!(md.contains("- Viewport: mobile 390x844 @3x touch") && md.contains("layout [mobile]: failed"), "{md}");
     }
 
     #[test]

@@ -83,6 +83,14 @@ pub struct Meta {
     /// protected env (#36). Default false.
     #[serde(default)]
     pub read_only: bool,
+    /// Viewports to run at (#39): preset names or `{width, height, dpr?,
+    /// touch?, userAgent?, name?}`, checked by `layout::parse_viewports`
+    /// when the test runs. Empty: the engine's own size.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub viewports: Vec<serde_json::Value>,
+    /// Check the layout after the test, at each viewport (#39).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layout_check: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +129,11 @@ pub struct TestBrief {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run: Option<LastRun>,
+    /// The header's viewport names (#39), as `layout::parse_viewports` reads them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub viewports: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub layout_check: bool,
 }
 
 /// The newest run of a saved test.
@@ -157,6 +170,8 @@ impl SavedTest {
             updated_at: m.updated_at,
             path: self.path.display().to_string(),
             last_run: None,
+            viewports: m.viewports.iter().enumerate().map(|(i, v)| crate::layout::parse_viewport(v, "v").map_or_else(|_| format!("(invalid viewport {})", i + 1), |v| v.name)).collect(),
+            layout_check: m.layout_check,
         }
     }
 }
@@ -380,6 +395,8 @@ mod tests {
             expires_at: None,
             project_root: None,
             read_only: false,
+            viewports: vec![],
+            layout_check: false,
         }
     }
 

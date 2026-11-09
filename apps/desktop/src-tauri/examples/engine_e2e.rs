@@ -8,6 +8,10 @@
 //! * clearing site data (`browser_site_data::clear_webview`, the user action
 //!   behind the drawer's button) removes the session cookie and localStorage;
 //! * `screenshot` returns a PNG;
+//! * `layout_check` at a viewport resizes the panel (DPR, touch and user
+//!   agent reported `notEmulated`), finds every fault of DevLab's
+//!   `/layout/broken.html`, gives the panel its size back, and passes
+//!   `/layout/clean.html` at mobile, tablet and desktop (#39);
 //! * a saved test whose password is in the **OS keychain**
 //!   (`identity_broker::SecretStore`: Keychain on macOS, Credential Manager
 //!   on Windows, Secret Service on Linux) signs in, and its report has the
@@ -219,6 +223,38 @@ async fn scenario(app: tauri::AppHandle, home: PathBuf) {
     if let Some(dir) = &out {
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::write(dir.join("engine_e2e-screenshot.png"), &png);
+    }
+
+    // ── Layout check at a viewport (#39): the panel is resized, the rest is not emulated ──
+    let width_before = mcp.eval(&tab, "innerWidth").await;
+    let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/layout/broken.html")})).await);
+    check("open DevLab's broken layout page", nav.contains("\"navigated\":true"), &nav);
+    let r = mcp.call("layout_check", json!({"tabId": tab, "viewport": "mobile", "screenshot": true})).await;
+    let v = body(&r);
+    let rules: Vec<&str> = v["findings"].as_array().into_iter().flatten().filter_map(|f| f["rule"].as_str()).collect();
+    check(
+        "layout_check at mobile finds the overflow, overlap, clipped text, tiny button and small text",
+        v["status"] == "failed" && ["horizontal-overflow", "overlap", "text-clipped", "tap-target", "small-text"].iter().all(|x| rules.contains(x)),
+        &v.to_string(),
+    );
+    let applied = &v["emulation"]["applied"];
+    check(
+        "the panel was resized to 390 CSS px and DPR/touch/UA are reported not emulated",
+        applied["size"] == "resized" && applied["dpr"] == "notEmulated" && applied["touch"] == "notEmulated" && applied["userAgent"] == "notEmulated" && applied["measured"]["width"] == 390,
+        &applied.to_string(),
+    );
+    let png = r["content"].as_array().into_iter().flatten().find(|c| c["mimeType"] == "image/png").and_then(|c| c["data"].as_str()).and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).unwrap_or_default();
+    check("layout_check returns a screenshot with the findings outlined", png.starts_with(b"\x89PNG"), &format!("{} bytes", png.len()));
+    if let Some(dir) = &out {
+        let _ = std::fs::write(dir.join("engine_e2e-layout-mobile.png"), &png);
+    }
+    let width_after = mcp.eval(&tab, "innerWidth").await;
+    check("the panel gets its own size back after the check", width_after == width_before, &format!("{width_before} -> {width_after}"));
+    let nav = text(&mcp.call("navigate", json!({"tabId": tab, "url": format!("{base}/layout/clean.html")})).await);
+    check("open DevLab's clean layout page", nav.contains("\"navigated\":true"), &nav);
+    for vp in ["mobile", "tablet", "desktop"] {
+        let v = body(&mcp.call("layout_check", json!({"tabId": tab, "viewport": vp})).await);
+        check(&format!("the clean page passes layout_check at {vp}"), v["status"] == "passed" && v["errors"] == 0, &v.to_string());
     }
 
     // ── A saved test with the keychain credential ──

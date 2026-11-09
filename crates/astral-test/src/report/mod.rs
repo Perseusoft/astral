@@ -135,9 +135,9 @@ pub(crate) mod testkit {
         let bad_step = StepBrief { step: 1, name: "Sign in".into(), status: StepStatus::Failed, duration_ms: 900, error: Some("URL contains \"/account\" & <more>".into()) };
         vec![
             Event::RunStart(start),
-            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3 }),
-            Event::StepStart(StepStart { test_id: "home".into(), step: 1, name: "Open the home page".into() }),
-            Event::StepEnd(StepEnd { test_id: "home".into(), step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None }),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: None }),
+            Event::StepStart(StepStart { test_id: "home".into(), step: 1, name: "Open the home page".into(), viewport: None }),
+            Event::StepEnd(StepEnd { test_id: "home".into(), step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None, viewport: None }),
             Event::TestEnd(TestEnd {
                 test_id: "home".into(),
                 name: "Home".into(),
@@ -150,8 +150,10 @@ pub(crate) mod testkit {
                 report_json: Some("/out/home/report.json".into()),
                 report_html: Some("/out/home/report.html".into()),
                 warnings: vec![],
+                viewport: None,
+                layout: vec![],
             }),
-            Event::TestStart(TestStart { test_id: "login".into(), name: "Login".into(), file: "/p/devlab/.astral/tests/login.astral.js".into(), ticket: Some("Perseusoft/astral#31".into()), index: 2, total: 3 }),
+            Event::TestStart(TestStart { test_id: "login".into(), name: "Login".into(), file: "/p/devlab/.astral/tests/login.astral.js".into(), ticket: Some("Perseusoft/astral#31".into()), index: 2, total: 3, viewport: None }),
             Event::TestEnd(TestEnd {
                 test_id: "login".into(),
                 name: "Login".into(),
@@ -182,6 +184,8 @@ pub(crate) mod testkit {
                 report_json: Some("/out/login/report.json".into()),
                 report_html: Some("/out/login/report.html".into()),
                 warnings: vec![],
+                viewport: None,
+                layout: vec![],
             }),
             Event::TestEnd(TestEnd {
                 test_id: "prod-only".into(),
@@ -195,6 +199,8 @@ pub(crate) mod testkit {
                 report_json: None,
                 report_html: None,
                 warnings: vec![],
+                viewport: None,
+                layout: vec![],
             }),
             Event::RunEnd(RunEnd {
                 status: RunStatus::Failed,
@@ -205,6 +211,87 @@ pub(crate) mod testkit {
                 junit: Some("/out/junit.xml".into()),
                 error: None,
             }),
+        ]
+    }
+
+    /// One test at two viewports (#39): `mobile` failing its layout check,
+    /// `desktop` passing, then a `lite` run whose check was skipped.
+    pub fn matrix() -> Vec<Event> {
+        use astral_mcp::layout::{CheckStatus, Emulation, Finding, LayoutCheck, Rect, Severity, Viewport, NO_LAYOUT};
+        let vp = |n: &str, emulated: bool| {
+            let v = Viewport::preset(n).unwrap();
+            let emulation = emulated.then(|| Emulation::full(&v));
+            ViewportRef { viewport: v, emulation }
+        };
+        let start = run().into_iter().next().unwrap();
+        let finding = Finding {
+            rule: "small-text".into(),
+            severity: Severity::Error,
+            selector: "p.legal".into(),
+            rect: Rect { x: 16, y: 900, w: 300, h: 14 },
+            viewport: "mobile".into(),
+            message: "text is 10 px (computed), under 12 px on a small screen".into(),
+            fix: "font-size: clamp(12px, 0.75rem + 0.5vw, 1rem) on p.legal".into(),
+            related: None,
+            text: Some("Terms & <conditions>".into()),
+        };
+        let mut failed = LayoutCheck::skipped("mobile", "x");
+        failed.status = CheckStatus::Failed;
+        failed.reason = None;
+        failed.errors = 1;
+        failed.total = 1;
+        failed.findings = vec![finding];
+        failed.screenshot = Some("/out/home@mobile/04-step2-layout-mobile.png".into());
+        let mut passed = LayoutCheck::skipped("desktop", "x");
+        passed.status = CheckStatus::Passed;
+        passed.reason = None;
+        let end = |status: TestStatus, v: ViewportRef, layout: LayoutCheck, failure: Option<Failure>| {
+            TestEnd {
+                test_id: "home".into(),
+                name: "Home".into(),
+                status,
+                duration_ms: 900,
+                steps: vec![StepBrief { step: 1, name: "Open the home page".into(), status: StepStatus::Passed, duration_ms: 120, error: None }],
+                failure,
+                skip_reason: None,
+                report_dir: None,
+                report_json: None,
+                report_html: None,
+                warnings: vec![],
+                viewport: Some(v),
+                layout: vec![layout],
+            }
+        };
+        let fail = Failure {
+            kind: FailureKind::Assertion,
+            message: "layout at mobile has no errors (1 error, 0 warnings)".into(),
+            step: Some(2),
+            step_name: Some("Layout check [mobile]".into()),
+            assertion: Some("layout: layout at mobile has no errors (1 error, 0 warnings)".into()),
+            expected: None,
+            actual: Some("error small-text p.legal".into()),
+            target: None,
+            url: None,
+            title: None,
+            dom_excerpt: None,
+            console: vec![],
+            errors: vec![],
+            failing_requests: vec![],
+            screenshot: None,
+            dom_snapshot: None,
+            hint: None,
+        };
+        let mut lite = end(TestStatus::Passed, vp("tablet", false), LayoutCheck::skipped("tablet", NO_LAYOUT), None);
+        lite.warnings.push("layout not checked at tablet: the engine does not lay out pages".into());
+        vec![
+            start,
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 1, total: 3, viewport: Some(vp("mobile", false)) }),
+            Event::TestEnd(end(TestStatus::Failed, vp("mobile", true), failed, Some(fail))),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 2, total: 3, viewport: Some(vp("desktop", false)) }),
+            Event::TestEnd(end(TestStatus::Passed, vp("desktop", true), passed, None)),
+            Event::TestStart(TestStart { test_id: "home".into(), name: "Home".into(), file: "/p/devlab/.astral/tests/home.astral.js".into(), ticket: None, index: 3, total: 3, viewport: Some(vp("tablet", false)) }),
+            Event::TestEnd(lite),
+            Event::RunEnd(RunEnd { status: RunStatus::Failed, exit_code: 1, totals: Totals { tests: 3, passed: 2, failed: 1, skipped: 0, errors: 0 }, duration_ms: 2000, out: None, junit: None, error: None }),
         ]
     }
 }

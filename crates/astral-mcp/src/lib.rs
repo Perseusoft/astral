@@ -18,6 +18,7 @@
 //! | [`perf`] | page performance: the collector's snapshot, web-vitals ratings, per-tab records, per-page history |
 //! | [`sourcemaps`] | resolving local dev-server stack frames through source maps |
 //! | [`tools`] | what each tool does: reading, acting (native input, navigation settle), verifying, batches |
+//! | [`layout`] | viewports (presets, custom, how a host applied them) and the responsive layout validator: `js/layout.js` findings, `layout_check`, `astral.expect.layout` |
 //! | [`listing`] | `network_requests` / `console_messages`: filters and compact lines |
 //! | [`input`] | native (trusted) input: key strokes, text, clicks |
 //! | [`nav`] | did an action navigate? the settle state machine |
@@ -56,6 +57,7 @@ pub mod history;
 pub mod hub;
 pub mod inprocess;
 pub mod input;
+pub mod layout;
 pub mod listing;
 pub mod nav;
 pub mod perf;

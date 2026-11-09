@@ -60,9 +60,37 @@ impl Pretty {
             n => format!("{n} steps, "),
         };
         let time = if t.status == TestStatus::Skipped { String::new() } else { self.paint(DIM, &format!("  ({steps}{})", dur(t.duration_ms))) };
-        let _ = writeln!(s, "{} {}  {}{time}", self.paint(&format!("{BOLD};{code}"), label), self.paint(BOLD, &t.test_id), t.name);
+        let _ = writeln!(s, "{} {}  {}{time}", self.paint(&format!("{BOLD};{code}"), label), self.paint(BOLD, &t.label()), t.name);
         if let Some(r) = &t.skip_reason {
             let _ = writeln!(s, "        {}", self.paint(DIM, r));
+        }
+        if let Some(v) = &t.viewport {
+            if let Some(e) = &v.emulation {
+                let _ = writeln!(s, "        {}", self.paint(DIM, &format!("viewport {}: {}", v.viewport.label(), e.line())));
+            }
+        }
+        for c in &t.layout {
+            let (word, code) = match c.status {
+                astral_mcp::layout::CheckStatus::Passed => ("layout ok", GREEN),
+                astral_mcp::layout::CheckStatus::Failed => ("layout", RED),
+                astral_mcp::layout::CheckStatus::Skipped => ("layout skipped", YELLOW),
+            };
+            let detail = match c.status {
+                astral_mcp::layout::CheckStatus::Skipped => c.reason.clone().unwrap_or_default(),
+                _ => format!("{} error{}, {} warning{}", c.errors, if c.errors == 1 { "" } else { "s" }, c.warnings, if c.warnings == 1 { "" } else { "s" }),
+            };
+            let _ = writeln!(s, "        {} [{}]: {detail}", self.paint(code, word), c.viewport);
+            for f in c.findings.iter().take(8) {
+                let sev = if f.severity == astral_mcp::layout::Severity::Error { self.paint(RED, "error  ") } else { self.paint(YELLOW, "warning") };
+                let _ = writeln!(s, "          {sev} {} {} — {}", f.rule, f.selector, f.message);
+                let _ = writeln!(s, "                  {} {}", self.paint(DIM, "fix:"), f.fix);
+            }
+            if c.findings.len() > 8 {
+                let _ = writeln!(s, "          {}", self.paint(DIM, &format!("… {} findings in all (report.json)", c.total.max(c.findings.len()))));
+            }
+            if let Some(p) = &c.screenshot {
+                let _ = writeln!(s, "          {} {p}", self.paint(DIM, &format!("{:<10}", "outlined")));
+            }
         }
         for w in &t.warnings {
             let _ = writeln!(s, "        {} {w}", self.paint(YELLOW, "warning:"));
@@ -136,7 +164,7 @@ impl Reporter for Pretty {
                     self.paint(DIM, &format!("{n} test{}", if n == 1 { "" } else { "s" })),
                 )
             }
-            Event::TestStart(t) if self.live => self.paint(DIM, &format!("  … {} ({}/{})\n", t.test_id, t.index, t.total)),
+            Event::TestStart(t) if self.live => self.paint(DIM, &format!("  … {} ({}/{})\n", t.label(), t.index, t.total)),
             Event::StepEnd(s) if self.live => {
                 let mark = if s.status == StepStatus::Passed { self.paint(GREEN, "ok  ") } else { self.paint(RED, "fail") };
                 self.paint(DIM, &format!("    {mark} step {} {} ({})\n", s.step, s.name, dur(s.duration_ms)))
@@ -210,6 +238,24 @@ mod tests {
         assert!(t.contains(" SKIP  prod-only  Prod only\n        env \"prod\" is protected"));
         assert!(t.contains("3 tests: 1 passed, 1 failed, 1 skipped · 4.1 s · artifacts in /out · /out/junit.xml"));
         assert!(!t.contains("ok   step"), "no live step lines off a terminal");
+    }
+
+    #[test]
+    fn each_viewport_is_its_own_line_with_its_layout_findings() {
+        let buf = Buf::default();
+        let mut p = Pretty::new(Box::new(buf.clone()), false, false);
+        for e in crate::report::testkit::matrix() {
+            p.event(0, &e);
+        }
+        let t = buf.text();
+        assert!(t.contains(" FAIL  home [mobile]  Home"), "{t}");
+        assert!(t.contains(" PASS  home [desktop]  Home"), "{t}");
+        assert!(t.contains("viewport mobile 390x844 @3x touch: size emulated, dpr emulated, touch emulated, userAgent emulated"), "{t}");
+        assert!(t.contains("layout [mobile]: 1 error, 0 warnings") && t.contains("error   small-text p.legal — text is 10 px"), "{t}");
+        assert!(t.contains("fix: font-size: clamp(12px"), "{t}");
+        assert!(t.contains("layout ok [desktop]: 0 errors, 0 warnings"), "{t}");
+        assert!(t.contains("layout skipped [tablet]: this engine does not lay out pages"), "{t}");
+        assert!(t.contains("outlined   /out/home@mobile/04-step2-layout-mobile.png"), "{t}");
     }
 
     #[test]

@@ -66,6 +66,12 @@ pub struct HeadlessRequest {
     pub record: Option<String>,
     /// The whole run's time limit.
     pub timeout: Duration,
+    /// The viewport of this cell of the test × viewport matrix (#39);
+    /// `None`: the engine's own size.
+    pub viewport: Option<crate::layout::Viewport>,
+    /// Check the layout after the test (`layoutCheck` of the test, its
+    /// `tests.<id>` entry or the collection).
+    pub layout_check: bool,
 }
 
 /// Where a headless replay stopped short.
@@ -129,6 +135,8 @@ impl<H: Host> HeadlessRunner<H> {
             slow_mo_ms: None,
             step_mode: false,
             tab_id: None,
+            viewport: req.viewport.clone(),
+            layout_check: Some(req.layout_check),
         };
         let prepared = match handler.prepare(&play, Arc::clone(&control), req.timeout).await {
             Ok(p) => p,

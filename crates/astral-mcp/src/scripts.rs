@@ -2,7 +2,7 @@
 //!
 //! | script | world | installed | role |
 //! |---|---|---|---|
-//! | [`AGENT_JS`] | isolated `WKContentWorld` [`ISOLATED_WORLD`] | user script (document start, main frame) + prepended to every call | snapshot, refs, click/type/…, HTML for Prism, resource timing |
+//! | [`AGENT_JS`] | isolated `WKContentWorld` [`ISOLATED_WORLD`] | user script (document start, main frame) + prepended to every call | snapshot, refs, click/type/…, HTML for Prism, resource timing; with [`LAYOUT_JS`] appended, the responsive layout probe |
 //! | [`CAPTURE_JS`] | the page's own world | user script (document start, main frame) + evaluated once into an already-loaded document | fetch/XHR/console wrapping, drained by Rust |
 //!
 //! Both start with [`SCRIPT_MARKER`], which is how the host finds and removes
@@ -16,7 +16,12 @@
 
 use serde_json::Value;
 
-pub const AGENT_JS: &str = include_str!("../js/agent.js");
+/// The agent library and, appended, the layout probe ([`LAYOUT_JS`]): one
+/// script, so every engine that runs the library runs the probe.
+pub const AGENT_JS: &str = concat!(include_str!("../js/agent.js"), "\n", include_str!("../js/layout.js"));
+/// The responsive layout probe alone (#39): `globalThis.__astralLayout`,
+/// reached through the `layoutCheck` / `layoutMarks` / `layoutClear` ops.
+pub const LAYOUT_JS: &str = include_str!("../js/layout.js");
 pub const CAPTURE_JS: &str = include_str!("../js/capture.js");
 /// Name of the isolated content world.
 pub const ISOLATED_WORLD: &str = "astral-devmcp";
@@ -95,6 +100,7 @@ mod tests {
     #[test]
     fn both_scripts_carry_the_marker() {
         assert!(AGENT_JS.starts_with(SCRIPT_MARKER));
+        assert!(AGENT_JS.ends_with(LAYOUT_JS) && AGENT_JS.contains("layoutCheck:"), "the layout probe ships inside the agent library");
         assert!(capture_source("k", &CFG).starts_with(SCRIPT_MARKER));
     }
 
