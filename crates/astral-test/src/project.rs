@@ -305,7 +305,7 @@ mod tests {
             a.join("config.json"),
             r#"{"project":"Lab","envs":{"local":{"baseUrl":"http://127.0.0.1:4555"},"prod":{"baseUrl":"https://lab.test","protected":true}},"defaultEnv":"local",
                "credentials":{"demo":{"username":"u@x.test","password":{"keychain":"demo.pw"}},"ci":{"password":{"env":"ASTRAL_TEST_UNSET_FOR_TESTS_XYZ"}}},
-               "collections":{"smoke":{"name":"Smoke","tests":["b-home","a-login"]},"broken":{"tests":["missing"]}}}"#,
+               "collections":{"smoke":{"name":"Smoke","tests":["b-home","a-login"]}}}"#,
         )
         .unwrap();
         std::fs::write(a.join("tests/a-login.astral.js"), header("a-login", "") + "// astral.fill({credential: 'demo'})").unwrap();
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn a_collection_naming_a_missing_test_is_a_config_error() {
         let d = project_dir();
-        std::fs::write(d.path().join(".astral/config.json"), r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"}},"collections":{"broken":{"tests":["missing"]}}}"#).unwrap();
+        std::fs::write(d.path().join(".astral/config.json"), r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"}},"collections":{"broken":{"name":"Broken","tests":["missing"]}}}"#).unwrap();
         assert_eq!(load(d.path()).unwrap_err().exit, crate::Exit::Usage);
     }
 

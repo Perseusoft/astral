@@ -118,7 +118,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tests = dir.path().join(".astral/tests");
         std::fs::create_dir_all(&tests).unwrap();
-        std::fs::write(dir.path().join(".astral/config.json"), r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"}},"collections":{"smoke":{"tests":["home"]}}}"#).unwrap();
+        std::fs::write(dir.path().join(".astral/config.json"), r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"}},"collections":{"smoke":{"name":"Smoke","tests":["home"]}}}"#).unwrap();
         std::fs::write(tests.join("home.astral.js"), "/* astral-test {\"version\":1,\"id\":\"home\",\"name\":\"Home\",\"createdAt\":1,\"readOnly\":true} */\nawait astral.step('Open', async () => {});\n").unwrap();
         std::fs::write(tests.join("Bad.astral.js"), "x").unwrap();
         let p = project::load(dir.path()).unwrap();
