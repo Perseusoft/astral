@@ -3,7 +3,13 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
 import Hero from "../components/Hero.astro";
 import AgenticDev from "../components/AgenticDev.astro";
+import ProvenTests from "../components/ProvenTests.astro";
+import RunInCI from "../components/RunInCI.astro";
+import EditorIntegrations from "../components/EditorIntegrations.astro";
 import VsHeadless from "../components/VsHeadless.astro";
+import HowDifferent from "../components/HowDifferent.astro";
+import DevToolsPerf from "../components/DevToolsPerf.astro";
+import Bookmarks from "../components/Bookmarks.astro";
 import ChatBrowse from "../components/ChatBrowse.astro";
 import Plugins from "../components/Plugins.astro";
 import Features from "../components/Features.astro";
@@ -72,8 +78,14 @@ const faqJsonLd = {
     <Hero />
 
     <AgenticDev />
+    <ProvenTests />
+    <RunInCI />
+    <EditorIntegrations />
     <VsHeadless />
+    <HowDifferent />
+    <DevToolsPerf />
     <ChatBrowse />
+    <Bookmarks />
     <Plugins />
     <HowItWorks />
     {/* TODO: re-enable FeaturesShowcase when at least one demo video exists */}
