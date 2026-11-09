@@ -997,10 +997,17 @@ jobs:
           # Multi-line is expected now: `notes` is the CHANGELOG section. It must
           # still be a non-empty string — the updater hands it to the UI as-is —
           # and bounded, so a runaway extraction (a missing next heading) cannot
-          # put the whole file in every client's update check.
+          # put the whole file in every client's update check. The extraction
+          # stops at the next `## ` heading, so a second version heading inside
+          # `notes` is the runaway itself; the size bound is only a backstop.
+          # It was 8000 until 0.2.1, whose section (the unpublished 0.2.0's
+          # features plus its own fix) is about 9000 characters: a legitimate
+          # section must never fail the release.
           if not isinstance(notes, str) or not notes.strip():
               problems.append(f"notes is not a non-empty string: {notes!r}")
-          elif len(notes) > 8000:
+          elif any(line.startswith("## ") for line in notes.splitlines()):
+              problems.append("notes contains another version's `## ` heading; the CHANGELOG extraction ran past its section")
+          elif len(notes) > 32000:
               problems.append(f"notes is {len(notes)} characters; the CHANGELOG extraction ran past its section")
           assets = doc.get("assets")
           if not isinstance(assets, dict) or not assets:
