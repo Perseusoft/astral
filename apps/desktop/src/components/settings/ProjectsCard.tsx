@@ -92,9 +92,13 @@ export const CONFIG_EXAMPLE = `{
   "project": "devlab",
   "envs": {
     "local":   { "baseUrl": "http://127.0.0.1:4555" },
-    "staging": { "baseUrl": "https://staging.devlab.test" }
+    "staging": { "baseUrl": "https://staging.devlab.test" },
+    "prod":    { "baseUrl": "https://devlab.test", "protected": true }
   },
   "defaultEnv": "local",
+  "collections": {
+    "smoke": { "name": "Smoke", "tests": ["login-demo", "home-loads"] }
+  },
   "credentials": {
     "devlab.demo": {
       "username": "demo@devlab.test",

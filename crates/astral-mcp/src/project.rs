@@ -12,8 +12,10 @@
 //!
 //! ```json
 //! { "project": "devlab",
-//!   "envs": { "local": { "baseUrl": "http://127.0.0.1:4555" } },
+//!   "envs": { "local": { "baseUrl": "http://127.0.0.1:4555" },
+//!             "prod":  { "baseUrl": "https://devlab.test", "protected": true } },
 //!   "defaultEnv": "local",
+//!   "collections": { "smoke": { "name": "Smoke", "tests": ["login-demo", "home-loads"] } },
 //!   "credentials": {
 //!     "devlab.demo": { "username": "demo@devlab.test",
 //!                      "password": { "local": "devlab.demo.password" },
@@ -36,6 +38,14 @@
 //! * `{ "local": "<key>" }` — `.astral/secrets.local.json` (`{"<key>": "<value>"}`),
 //!   for development only. Astral refuses to create it unless git ignores it
 //!   ([`secrets_local_ignored`]) and warns when an existing one is not.
+//!
+//! ## Collections and protected envs (#36)
+//!
+//! `collections` groups saved tests (ids of `.astral/tests/`) to run in
+//! order; an id that names no saved test is an error ([`check_collections`]).
+//! An env with `"protected": true` (e.g. production) only runs tests whose
+//! header says `"readOnly": true` ([`check_protected`]): agents and headless
+//! runners are refused, the UI asks for confirmation and blocks the others.
 //!
 //! Secret values are resolved here, in Rust, typed natively into the page
 //! (`testexec.rs`) and never handed to the script, the agent, the audit log,
@@ -138,6 +148,8 @@ pub fn valid_name(s: &str) -> bool {
 pub struct EnvConfig {
     pub name: String,
     pub base_url: Url,
+    /// `envs.<name>.protected`: only `readOnly` tests may run here.
+    pub protected: bool,
 }
 
 impl EnvConfig {
@@ -268,12 +280,24 @@ impl Credential {
     }
 }
 
+/// `collections.<id>`: saved tests run in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    /// Saved test ids, in run order.
+    pub tests: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectConfig {
     pub project: Option<String>,
     pub envs: BTreeMap<String, EnvConfig>,
     pub default_env: Option<String>,
     pub credentials: BTreeMap<String, Credential>,
+    /// `collections`, by id.
+    pub collections: BTreeMap<String, Collection>,
     /// Things worth telling the user that do not stop the config from loading.
     pub warnings: Vec<String>,
 }
@@ -290,6 +314,93 @@ impl ProjectConfig {
             None => Ok(self.envs.values().next()),
         }
     }
+
+    /// A collection by id.
+    ///
+    /// # Errors
+    ///
+    /// An unknown id, listing the known ones.
+    pub fn collection(&self, id: &str) -> Result<&Collection, String> {
+        self.collections.get(id).ok_or_else(|| {
+            format!(
+                "no collection {id:?} in .astral/config.json (collections: {})",
+                if self.collections.is_empty() { "none".to_owned() } else { self.collections.keys().cloned().collect::<Vec<_>>().join(", ") }
+            )
+        })
+    }
+
+    /// Is `env` protected? A protected env of this config, or any env (e.g.
+    /// a bare URL) on the origin of one: protection follows the server, not
+    /// the name.
+    #[must_use]
+    pub fn is_protected(&self, env: &EnvConfig) -> bool {
+        env.protected || self.envs.values().any(|e| e.protected && e.origin() == env.origin())
+    }
+}
+
+// ── The protected-env rule ──────────────────────────────────────────────────
+
+/// On a protected env only `readOnly` tests may run. Agents (MCP) and
+/// headless runners call this and stop on the error; the UI asks the user
+/// to confirm a protected env and blocks the tests this refuses.
+///
+/// # Errors
+///
+/// A clear English message naming the test and the env.
+pub fn check_protected(cfg: &ProjectConfig, env: Option<&EnvConfig>, test_id: &str, read_only: bool) -> Result<(), String> {
+    match env {
+        Some(e) if !read_only && cfg.is_protected(e) => Err(protected_refusal(test_id, &e.name)),
+        _ => Ok(()),
+    }
+}
+
+/// The message of [`check_protected`].
+#[must_use]
+pub fn protected_refusal(test_id: &str, env: &str) -> String {
+    format!(
+        "test {test_id} is not marked readOnly and env {env:?} is protected: only tests with \"readOnly\": true in their header may run on a protected env. Run it on another env, or (if it really changes nothing) save it again with readOnly: true."
+    )
+}
+
+/// Every collection's tests exist among `known` (the saved test ids of the
+/// project's `.astral/tests/`).
+///
+/// # Errors
+///
+/// The first collection with unknown test ids, naming them.
+pub fn validate_collections<S: AsRef<str>>(cfg: &ProjectConfig, known: &[S]) -> Result<(), String> {
+    for c in cfg.collections.values() {
+        let missing: Vec<&str> = c.tests.iter().map(String::as_str).filter(|t| !known.iter().any(|k| k.as_ref() == *t)).collect();
+        if !missing.is_empty() {
+            return Err(format!("collections.{}.tests: no saved test {} in .astral/tests/ (test_list lists them)", c.id, missing.join(", ")));
+        }
+    }
+    Ok(())
+}
+
+/// [`validate_collections`] against the project's `.astral/tests/` folder.
+///
+/// # Errors
+///
+/// As [`validate_collections`].
+pub fn check_collections(cfg: &ProjectConfig, root: &Path) -> Result<(), String> {
+    if cfg.collections.is_empty() {
+        return Ok(());
+    }
+    let known: Vec<String> = crate::saved::list(&crate::saved::project_tests_dir(root)).into_iter().map(|t| t.meta.id).collect();
+    validate_collections(cfg, &known)
+}
+
+/// The project's config with its collections checked against its saved
+/// tests (the strict load a headless runner wants). `None` without a config.
+///
+/// # Errors
+///
+/// As [`load_config`] and [`check_collections`].
+pub fn load_config_checked(root: &Path) -> Result<Option<ProjectConfig>, String> {
+    let Some(cfg) = load_config(root)? else { return Ok(None) };
+    check_collections(&cfg, root).map_err(|e| format!(".astral/{CONFIG_FILE}: {e}"))?;
+    Ok(Some(cfg))
 }
 
 fn is_secret_name(k: &str) -> bool {
@@ -308,7 +419,7 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
     let Value::Object(top) = v else { return Err("must be a JSON object".into()) };
     let mut cfg = ProjectConfig::default();
     for k in top.keys() {
-        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "$schema") {
+        if !matches!(k.as_str(), "project" | "envs" | "defaultEnv" | "credentials" | "collections" | "$schema") {
             cfg.warnings.push(format!("unknown key {k:?} ignored"));
         }
     }
@@ -330,12 +441,17 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
             if !url.username().is_empty() || url.password().is_some() {
                 return Err(format!("envs.{name}.baseUrl must not carry a user or password: {PLAIN_TEXT_HELP}"));
             }
+            let protected = match e.get("protected") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(format!("envs.{name}.protected must be true or false")),
+            };
             if let Value::Object(o) = e {
-                for k in o.keys().filter(|k| k.as_str() != "baseUrl") {
+                for k in o.keys().filter(|k| !matches!(k.as_str(), "baseUrl" | "protected")) {
                     cfg.warnings.push(format!("envs.{name}: unknown key {k:?} ignored"));
                 }
             }
-            cfg.envs.insert(name.clone(), EnvConfig { name: name.clone(), base_url: url });
+            cfg.envs.insert(name.clone(), EnvConfig { name: name.clone(), base_url: url, protected });
         }
     }
     if let Some(d) = top.get("defaultEnv") {
@@ -395,7 +511,39 @@ pub fn parse_config(raw: &str) -> Result<ProjectConfig, String> {
             cfg.credentials.insert(name.clone(), cred);
         }
     }
+    if let Some(cols) = top.get("collections") {
+        cfg.collections = parse_collections(cols, &mut cfg.warnings)?;
+    }
     Ok(cfg)
+}
+
+/// `collections`: `{ "<id>": { "name": "…", "tests": ["<test id>", …] } }`.
+/// Test ids are checked for shape here and for existence by
+/// [`validate_collections`].
+fn parse_collections(v: &Value, warnings: &mut Vec<String>) -> Result<BTreeMap<String, Collection>, String> {
+    let Value::Object(cols) = v else { return Err("collections must be an object of {\"<id>\": {\"name\": …, \"tests\": [\"<test id>\", …]}}".into()) };
+    let mut out = BTreeMap::new();
+    for (id, c) in cols {
+        if !valid_name(id) {
+            return Err(format!("collections.{id:?}: collection ids are 1-64 letters, digits, . _ -"));
+        }
+        let Value::Object(o) = c else { return Err(format!("collections.{id} must be an object with name and tests")) };
+        let name = o.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| format!("collections.{id}.name must be a non-empty string"))?;
+        let Some(Value::Array(list)) = o.get("tests") else { return Err(format!("collections.{id}.tests must be an array of saved test ids")) };
+        let mut tests: Vec<String> = Vec::with_capacity(list.len());
+        for (i, t) in list.iter().enumerate() {
+            let t = t.as_str().filter(|t| crate::saved::valid_id(t)).ok_or_else(|| format!("collections.{id}.tests[{i}] must be a saved test id (lowercase letters, digits and dashes)"))?;
+            if tests.iter().any(|x| x == t) {
+                return Err(format!("collections.{id}.tests lists {t} twice"));
+            }
+            tests.push(t.to_owned());
+        }
+        for k in o.keys().filter(|k| !matches!(k.as_str(), "name" | "tests")) {
+            warnings.push(format!("collections.{id}: unknown key {k:?} ignored"));
+        }
+        out.insert(id.clone(), Collection { id: id.clone(), name: name.chars().take(120).collect(), tests });
+    }
+    Ok(out)
 }
 
 // ── Files inside a project ──────────────────────────────────────────────────
@@ -436,6 +584,117 @@ pub fn load_config(root: &Path) -> Result<Option<ProjectConfig>, String> {
     let Some(dir) = astral_dir(root)? else { return Ok(None) };
     let Some(raw) = read_small(&dir.join(CONFIG_FILE))? else { return Ok(None) };
     parse_config(&raw).map(Some).map_err(|e| format!(".astral/{CONFIG_FILE}: {e}"))
+}
+
+// ── Editing envs (the Tests panel) ──────────────────────────────────────────
+
+/// One env as the UI edits it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvEdit {
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub protected: bool,
+}
+
+/// What `defaultEnv` becomes when envs are saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultEnvEdit<'a> {
+    /// Keep it (dropped if its env is gone).
+    Keep,
+    /// Remove the key.
+    Clear,
+    Set(&'a str),
+}
+
+/// Replace `envs` (and maybe `defaultEnv`) in `.astral/config.json`,
+/// keeping every other key and each kept env's unknown keys. The result is
+/// validated as a whole before anything is written, then written
+/// atomically (temp file + rename, the file's permissions kept). Creates
+/// `.astral/` and the file when missing.
+///
+/// # Errors
+///
+/// Duplicate or invalid env names, a bad URL, a config that is not a JSON
+/// object (fix it by hand first), a symlinked `.astral` or config, I/O.
+pub fn save_envs(root: &Path, envs: &[EnvEdit], default_env: &DefaultEnvEdit<'_>) -> Result<ProjectConfig, String> {
+    let dir = if let Some(d) = astral_dir(root)? {
+        d
+    } else {
+        std::fs::create_dir_all(root.join(ASTRAL_DIR)).map_err(|e| format!("could not create .astral: {e}"))?;
+        root.join(ASTRAL_DIR)
+    };
+    let path = dir.join(CONFIG_FILE);
+    let mut top: Map<String, Value> = match read_small(&path)? {
+        None => Map::new(),
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(Value::Object(m)) => m,
+            _ => return Err(format!(".astral/{CONFIG_FILE} is not a JSON object: fix it by hand before editing envs in Astral")),
+        },
+    };
+    let old: Map<String, Value> = match top.get("envs") {
+        Some(Value::Object(m)) => m.clone(),
+        _ => Map::new(),
+    };
+    let mut next = Map::new();
+    for e in envs {
+        let name = e.name.trim();
+        if !valid_name(name) {
+            return Err(format!("env name {:?}: 1-64 letters, digits, . _ -", e.name.chars().take(64).collect::<String>()));
+        }
+        if next.contains_key(name) {
+            return Err(format!("env {name} is listed twice"));
+        }
+        let mut o = match old.get(name) {
+            Some(Value::Object(m)) => m.clone(),
+            _ => Map::new(),
+        };
+        o.insert("baseUrl".into(), Value::String(e.base_url.trim().to_owned()));
+        if e.protected {
+            o.insert("protected".into(), Value::Bool(true));
+        } else if o.contains_key("protected") {
+            o.insert("protected".into(), Value::Bool(false));
+        }
+        next.insert(name.to_owned(), Value::Object(o));
+    }
+    match default_env {
+        DefaultEnvEdit::Set(d) => {
+            top.insert("defaultEnv".into(), Value::String((*d).to_owned()));
+        }
+        DefaultEnvEdit::Clear => {
+            top.remove("defaultEnv");
+        }
+        DefaultEnvEdit::Keep => {
+            if top.get("defaultEnv").and_then(Value::as_str).is_some_and(|d| !next.contains_key(d)) {
+                top.remove("defaultEnv");
+            }
+        }
+    }
+    top.insert("envs".into(), Value::Object(next));
+    let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let cfg = parse_config(&text)?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("could not write .astral/{CONFIG_FILE}: {e}"))?;
+    Ok(cfg)
+}
+
+/// Write via a temp file in the same folder and rename over `path`, keeping
+/// `path`'s permissions when it exists (a repo file, not a private one).
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    if let Ok(m) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Is `.astral/secrets.local.json` ignored by git?
@@ -782,6 +1041,8 @@ pub struct EnvInfo {
     pub name: String,
     pub base_url: String,
     pub origin: String,
+    /// Protected by its own flag or by sharing the origin of a protected env.
+    pub protected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -835,6 +1096,7 @@ pub struct ProjectInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_env: Option<String>,
     pub credentials: Vec<CredentialInfo>,
+    pub collections: Vec<Collection>,
     pub secrets_local: SecretsLocalInfo,
     pub warnings: Vec<String>,
 }
@@ -843,10 +1105,13 @@ pub struct ProjectInfo {
 #[must_use]
 pub fn project_info(root: &Path, origin: &str, keychain: &dyn Fn(&str) -> Result<Option<String>, String>) -> ProjectInfo {
     let folder = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (cfg, error) = match load_config(root) {
+    let (cfg, mut error) = match load_config(root) {
         Ok(c) => (c, None),
         Err(e) => (None, Some(e)),
     };
+    if let Some(c) = &cfg {
+        error = check_collections(c, root).err().map(|e| format!(".astral/{CONFIG_FILE}: {e}"));
+    }
     let exists = secrets_local_exists(root);
     let ignored = exists && secrets_local_ignored(root) == Ignored::Yes;
     let mut warnings = cfg.as_ref().map(|c| c.warnings.clone()).unwrap_or_default();
@@ -884,9 +1149,10 @@ pub fn project_info(root: &Path, origin: &str, keychain: &dyn Fn(&str) -> Result
         origin: origin.to_owned(),
         has_config: cfg.is_some(),
         error,
-        envs: cfg.as_ref().map(|c| c.envs.values().map(|e| EnvInfo { name: e.name.clone(), base_url: e.base_url.to_string(), origin: e.origin() }).collect()).unwrap_or_default(),
+        envs: cfg.as_ref().map(|c| c.envs.values().map(|e| EnvInfo { name: e.name.clone(), base_url: e.base_url.to_string(), origin: e.origin(), protected: c.is_protected(e) }).collect()).unwrap_or_default(),
         default_env: cfg.as_ref().and_then(|c| c.default_env.clone()),
         credentials,
+        collections: cfg.as_ref().map(|c| c.collections.values().cloned().collect()).unwrap_or_default(),
         secrets_local: SecretsLocalInfo { exists, ignored },
         warnings,
     }
@@ -902,7 +1168,17 @@ pub fn info_text(p: &ProjectInfo) -> String {
         s.push_str("\nno .astral/config.json yet");
     }
     for e in &p.envs {
-        let _ = write!(s, "\nenv {}{}: {}", e.name, if p.default_env.as_deref() == Some(e.name.as_str()) { " (default)" } else { "" }, e.base_url);
+        let _ = write!(
+            s,
+            "\nenv {}{}{}: {}",
+            e.name,
+            if p.default_env.as_deref() == Some(e.name.as_str()) { " (default)" } else { "" },
+            if e.protected { " (protected: readOnly tests only)" } else { "" },
+            e.base_url
+        );
+    }
+    for c in &p.collections {
+        let _ = write!(s, "\ncollection {} «{}»: {}", c.id, c.name, if c.tests.is_empty() { "(empty)".to_owned() } else { c.tests.join(" → ") });
     }
     for c in &p.credentials {
         let fields: Vec<String> = c.fields.iter().map(|f| format!("{}{}", f.field, match f.set { Some(false) => " (not set)", _ => "" })).collect();
@@ -1040,6 +1316,145 @@ mod tests {
         // Another folder never shares the key.
         let other = tempfile::tempdir().unwrap();
         assert_ne!(keychain_key(other.path(), "kc"), keychain_key(root, "kc"));
+    }
+
+    #[test]
+    fn collections_and_protected_envs_parse() {
+        let c = parse_config(
+            r#"{"envs": {"local": {"baseUrl": "http://127.0.0.1:4555"}, "prod": {"baseUrl": "https://devlab.test", "protected": true}},
+                "collections": {"smoke": {"name": "Smoke", "tests": ["login-demo", "home"]}, "empty": {"name": "Empty", "tests": []}}}"#,
+        )
+        .unwrap();
+        assert!(!c.envs["local"].protected && c.envs["prod"].protected);
+        assert_eq!(c.collection("smoke").unwrap().tests, ["login-demo", "home"]);
+        assert_eq!(c.collection("smoke").unwrap().name, "Smoke");
+        assert!(c.collection("nope").unwrap_err().contains("empty, smoke"));
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        for (bad, msg) in [
+            (r#"{"envs": {"p": {"baseUrl": "https://p.test", "protected": "yes"}}}"#, "protected must be true or false"),
+            (r#"{"collections": []}"#, "collections must be an object"),
+            (r#"{"collections": {"a b": {"name": "x", "tests": []}}}"#, "collection ids"),
+            (r#"{"collections": {"a": {"tests": []}}}"#, "name must be a non-empty string"),
+            (r#"{"collections": {"a": {"name": "A"}}}"#, "tests must be an array"),
+            (r#"{"collections": {"a": {"name": "A", "tests": ["Bad Id"]}}}"#, "tests[0] must be a saved test id"),
+            (r#"{"collections": {"a": {"name": "A", "tests": ["x", "x"]}}}"#, "twice"),
+        ] {
+            assert!(parse_config(bad).unwrap_err().contains(msg), "{bad}");
+        }
+        let w = parse_config(r#"{"collections": {"a": {"name": "A", "tests": [], "color": "red"}}}"#).unwrap();
+        assert_eq!(w.warnings.len(), 1);
+    }
+
+    #[test]
+    fn unknown_test_ids_in_a_collection_are_an_error() {
+        let c = parse_config(r#"{"collections": {"smoke": {"name": "Smoke", "tests": ["login", "gone", "also-gone"]}}}"#).unwrap();
+        assert!(validate_collections(&c, &["login", "gone", "also-gone"]).is_ok());
+        let e = validate_collections(&c, &["login"]).unwrap_err();
+        assert!(e.contains("collections.smoke.tests") && e.contains("gone, also-gone"), "{e}");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".astral")).unwrap();
+        std::fs::write(root.join(".astral/config.json"), r#"{"collections": {"smoke": {"name": "Smoke", "tests": ["login"]}}}"#).unwrap();
+        assert!(load_config_checked(root).unwrap_err().contains("no saved test login"));
+        assert!(load_config(root).unwrap().is_some(), "the lenient load still works for single tests");
+        assert!(project_info(root, "user", &|_| Ok(None)).error.unwrap().contains("no saved test login"));
+        let meta = crate::saved::Meta {
+            version: 1,
+            id: "login".into(),
+            name: "Login".into(),
+            ticket: None,
+            env: None,
+            base_url: None,
+            credentials: vec![],
+            record: crate::testrun::RecordMode::Steps,
+            author: crate::saved::Author::Agent,
+            client: None,
+            created_at: 1,
+            updated_at: 1,
+            temporary: false,
+            expires_at: None,
+            project_root: None,
+            read_only: false,
+        };
+        crate::saved::write(&crate::saved::project_tests_dir(root), &meta, "1", false).unwrap();
+        assert_eq!(load_config_checked(root).unwrap().unwrap().collections["smoke"].tests, ["login"]);
+        let info = project_info(root, "user", &|_| Ok(None));
+        assert!(info.error.is_none() && info.collections.len() == 1 && info_text(&info).contains("collection smoke «Smoke»: login"));
+    }
+
+    #[test]
+    fn protected_envs_only_run_read_only_tests() {
+        let c = parse_config(r#"{"envs": {"local": {"baseUrl": "http://127.0.0.1:4555"}, "prod": {"baseUrl": "https://devlab.test/app", "protected": true}}}"#).unwrap();
+        let prod = c.env(Some("prod")).unwrap();
+        let local = c.env(Some("local")).unwrap();
+        assert!(check_protected(&c, prod, "login", true).is_ok());
+        let e = check_protected(&c, prod, "checkout", false).unwrap_err();
+        assert!(e.contains("checkout") && e.contains("\"prod\" is protected") && e.contains("readOnly"), "{e}");
+        assert!(check_protected(&c, local, "checkout", false).is_ok());
+        assert!(check_protected(&c, None, "checkout", false).is_ok());
+        // A bare URL on a protected origin is protected too.
+        let url = EnvConfig { name: "url".into(), base_url: Url::parse("https://devlab.test/other").unwrap(), protected: false };
+        assert!(check_protected(&c, Some(&url), "checkout", false).is_err());
+        let other = EnvConfig { name: "url".into(), base_url: Url::parse("https://staging.devlab.test").unwrap(), protected: false };
+        assert!(check_protected(&c, Some(&other), "checkout", false).is_ok());
+        let info = project_info(Path::new("/nonexistent-astral-root"), "user", &|_| Ok(None));
+        assert!(info.envs.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".astral")).unwrap();
+        std::fs::write(dir.path().join(".astral/config.json"), r#"{"envs": {"a": {"baseUrl": "https://devlab.test/x"}, "prod": {"baseUrl": "https://devlab.test", "protected": true}}}"#).unwrap();
+        let info = project_info(dir.path(), "user", &|_| Ok(None));
+        assert!(info.envs.iter().all(|e| e.protected), "an env on a protected origin is reported protected");
+    }
+
+    #[test]
+    fn envs_are_saved_keeping_everything_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let edit = |name: &str, url: &str, protected: bool| EnvEdit { name: name.into(), base_url: url.into(), protected };
+        // No .astral yet: created.
+        let c = save_envs(root, &[edit("local", "http://127.0.0.1:4555", false)], &DefaultEnvEdit::Set("local")).unwrap();
+        assert_eq!(c.default_env.as_deref(), Some("local"));
+        let cfg = root.join(".astral/config.json");
+        std::fs::write(
+            &cfg,
+            r#"{"project": "devlab", "x-team": {"a": 1}, "defaultEnv": "staging",
+                "envs": {"local": {"baseUrl": "http://127.0.0.1:4555", "note": "keep me"}, "staging": {"baseUrl": "https://s.test"}},
+                "credentials": {"demo": {"password": {"local": "pw"}}}, "collections": {"smoke": {"name": "Smoke", "tests": []}}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let c = save_envs(root, &[edit("local", "http://127.0.0.1:4556", false), edit("prod", "https://devlab.test", true)], &DefaultEnvEdit::Keep).unwrap();
+        assert!(c.envs["prod"].protected && c.default_env.is_none(), "defaultEnv dropped with its env");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(v["x-team"]["a"], 1, "unknown keys kept");
+        assert_eq!(v["envs"]["local"]["note"], "keep me", "an env's unknown keys kept");
+        assert_eq!(v["envs"]["local"]["baseUrl"], "http://127.0.0.1:4556");
+        assert!(v["envs"].get("staging").is_none() && v["credentials"]["demo"]["password"]["local"] == "pw" && v["collections"]["smoke"]["name"] == "Smoke");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o644, "a repo file keeps its permissions");
+        }
+        let before = std::fs::read_to_string(&cfg).unwrap();
+        for (envs, msg) in [
+            (vec![edit("bad name", "https://x.test", false)], "env name"),
+            (vec![edit("a", "https://x.test", false), edit("a", "https://y.test", false)], "twice"),
+            (vec![edit("a", "ftp://x.test", false)], "http(s)"),
+            (vec![edit("a", "https://u:p@x.test", false)], "user or password"),
+        ] {
+            assert!(save_envs(root, &envs, &DefaultEnvEdit::Keep).unwrap_err().contains(msg), "{msg}");
+        }
+        assert!(save_envs(root, &[edit("a", "https://x.test", false)], &DefaultEnvEdit::Set("zzz")).unwrap_err().contains("defaultEnv"));
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before, "nothing written when invalid");
+        assert!(!root.join(".astral/config.json.tmp").exists());
+        let c = save_envs(root, &[edit("a", "https://x.test", false)], &DefaultEnvEdit::Clear).unwrap();
+        assert!(c.default_env.is_none() && !c.envs["a"].protected);
+        std::fs::write(&cfg, "[1]").unwrap();
+        assert!(save_envs(root, &[], &DefaultEnvEdit::Keep).unwrap_err().contains("not a JSON object"));
     }
 
     #[test]

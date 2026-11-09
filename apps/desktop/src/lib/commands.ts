@@ -1439,6 +1439,11 @@ export interface SavedTest {
   /** Credential names the script uses (`devlab.demo`). Never values. */
   credentials: string[];
   author: 'agent' | 'human';
+  /**
+   * May run on a protected env (#36): the test only reads. On a protected env
+   * Rust refuses every other test (`tests_run`) and collections skip them.
+   */
+  readOnly: boolean;
   /** Epoch ms (or ISO). */
   createdAt: number | string;
   updatedAt?: number | string;
@@ -1571,6 +1576,27 @@ export interface AstralEnv {
   baseUrl: string;
   /** The base URL's origin (where keychain secrets may be typed). */
   origin: string;
+  /**
+   * Only `readOnly` tests may run here (#36). Rust also treats an env that
+   * shares a protected env's origin as protected: see `isEnvProtected` in
+   * `lib/saved-tests.ts`.
+   */
+  protected: boolean;
+}
+
+/** `collections.<id>` of `.astral/config.json`: saved tests run in order (#36). */
+export interface AstralCollection {
+  id: string;
+  name: string;
+  /** Saved test ids, in run order. */
+  tests: string[];
+}
+
+/** One env as `astral_envs_save` takes it. */
+export interface AstralEnvEdit {
+  name: string;
+  baseUrl: string;
+  protected?: boolean;
 }
 
 export interface SecretsLocalInfo {
@@ -1594,6 +1620,8 @@ export interface AstralProject {
   envs: AstralEnv[];
   defaultEnv?: string;
   credentials: AstralCredential[];
+  /** By id. An unknown test id in one is the config's `error`. */
+  collections: AstralCollection[];
   secretsLocal: SecretsLocalInfo;
   warnings: string[];
 }
@@ -1610,9 +1638,105 @@ export interface AstralProjectConfig {
   /** `''` when there is none. */
   defaultEnv: string;
   credentials: AstralCredential[];
+  /** By id. An unknown test id in one is the config's `error` (and first warning). */
+  collections: AstralCollection[];
   secretsLocal: SecretsLocalInfo;
   warnings: string[];
 }
+
+/* ── Collections and run history (issue #36) ── */
+
+export type CollectionTestStatus = 'pending' | 'running' | 'passed' | 'failed' | 'stopped' | 'skipped';
+
+/** One test of a collection run. */
+export interface CollectionTestResult {
+  id: string;
+  name: string;
+  readOnly: boolean;
+  status: CollectionTestStatus;
+  /** The run folder id, once its report exists (`tests_open_report` takes it). */
+  runId?: string;
+  /** The replay id: `tests:progress` / `tests:finished` and `tests_pause`/`step`/`resume`/`stop`. */
+  replayId?: string;
+  /** The test's report.html. */
+  reportPath?: string;
+  durationMs: number;
+  /** Why it was skipped or failed before running (English, from Rust). */
+  reason?: string;
+}
+
+/** `skipped` = nothing ran. */
+export type CollectionRunStatus = 'running' | 'passed' | 'failed' | 'stopped' | 'skipped';
+
+/**
+ * `tests:collection`: the whole state of a collection run on every change.
+ * Also emitted for an agent's MCP `collection_run`.
+ */
+export interface CollectionRun {
+  version: 1;
+  collectionRunId: string;
+  /** The collection report folder id, once written (`tests_open_collection_report`). */
+  reportId?: string;
+  collectionId: string;
+  name: string;
+  projectRoot: string;
+  env?: string;
+  baseUrl?: string;
+  protected: boolean;
+  status: CollectionRunStatus;
+  /** The tab the tests run in, once open. */
+  tabId?: string;
+  /** 0-based index of the test running now (or the last one). */
+  current: number;
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  perTest: CollectionTestResult[];
+  /** Epoch ms. */
+  startedAt: number;
+  endedAt?: number;
+  durationMs: number;
+  /** `Astral` (▶ Play) or the MCP client's name. */
+  startedBy?: string;
+  /** report.html of the collection run; `''` until it ends. */
+  reportHtml: string;
+  reportJson: string;
+  ts: number;
+}
+
+export interface TestsCollectionRunArgs {
+  projectRoot: string;
+  collectionId: string;
+  env?: string;
+  record?: TestRecordMode;
+  /** Rust's default is 600. */
+  slowMoMs?: number;
+}
+
+export interface TestsCollectionStarted {
+  collectionRunId: string;
+}
+
+/** One finished replay in the local run history (`test-history.jsonl`). */
+export interface TestHistoryEntry {
+  testId: string;
+  /** The env name it ran against (`url` for a bare base URL). */
+  env?: string;
+  projectRoot?: string;
+  status: 'passed' | 'failed' | 'stopped';
+  /** The replay id. */
+  runId: string;
+  /** The run folder id, when a report was written. */
+  reportId?: string;
+  /** When it started, epoch ms. */
+  at: number;
+  durationMs: number;
+  /** The collection run it was part of. */
+  collectionRunId?: string;
+}
+
+export const TESTS_COLLECTION_EVENT = 'tests:collection';
 
 /**
  * Where saved-test and project commands go: Tauri normally, the in-memory
@@ -1700,6 +1824,34 @@ export const astralSecretSet = (projectRoot: string, credential: string, field: 
 
 export const astralSecretClear = (projectRoot: string, credential: string, field: string): Promise<void> =>
   testsBackend.invoke('astral_secret_clear', { projectRoot, credential, field });
+
+/**
+ * Replace the project's envs in `.astral/config.json` (send the full list).
+ * Rust validates (names, http(s) base URLs without user/password, no
+ * duplicates) and keeps every other key. `defaultEnv`: `undefined` = keep
+ * (dropped if its env is gone), `''` = remove, a name = set.
+ */
+export const astralEnvsSave = (projectRoot: string, envs: AstralEnvEdit[], defaultEnv?: string): Promise<AstralProjectConfig> =>
+  testsBackend.invoke<AstralProjectConfig>('astral_envs_save', defined({ projectRoot, envs, defaultEnv }));
+
+/** ▶ a collection: its tests in order in one visible tab. Follow `tests:collection`. */
+export const testsCollectionRun = (args: TestsCollectionRunArgs): Promise<TestsCollectionStarted> =>
+  testsBackend.invoke<TestsCollectionStarted>('tests_collection_run', defined({ ...args }));
+
+/** Stop a collection run: the running test stops, the rest are skipped. */
+export const testsCollectionStop = (collectionRunId: string): Promise<void> => testsBackend.invoke('tests_collection_stop', { collectionRunId });
+
+/** Open a collection run's report.html, or (`folder`) show its folder. */
+export const testsOpenCollectionReport = (reportId: string, what: 'report' | 'folder' = 'report'): Promise<void> =>
+  testsBackend.invoke('tests_open_collection_report', defined({ reportId, reveal: what === 'folder' ? true : undefined }));
+
+/** A test's run history, newest first (`limit` 20 by default, at most 200). */
+export const testsHistory = (args: { id: string; env?: string; projectRoot?: string; limit?: number }): Promise<TestHistoryEntry[]> =>
+  testsBackend.invoke<TestHistoryEntry[]>('tests_history', defined({ ...args }));
+
+/** The newest runs of every test by test id, newest first (`perTest` 5 by default, at most 50). */
+export const testsHistoryRecent = (args: { env?: string; projectRoot?: string; perTest?: number } = {}): Promise<Record<string, TestHistoryEntry[]>> =>
+  testsBackend.invoke<Record<string, TestHistoryEntry[]>>('tests_history_recent', defined({ ...args }));
 
 // ── Chat browser mode (#17, `agent_runtime/browser_agent.rs`) ─────────────────
 //

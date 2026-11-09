@@ -14,15 +14,26 @@
  * Secrets are write-only here too: `astral_secret_set` records that a field
  * is set and keeps the value only in `secretWrites` for tests to inspect —
  * no command ever returns it.
+ *
+ * Issue #36: collections (`tests_collection_run` runs the tests in order, one
+ * sim run each, emitting `tests:collection` on every change), a protected env
+ * (`prod`: only `readOnly` tests run; `tests_run` refuses the others with
+ * Rust's message), the run history (`tests_history*`, appended on every
+ * finish) and `astral_envs_save` with Rust's checks.
  */
 
+import { checkBaseUrl, ENV_NAME_RE, isEnvProtected } from './saved-tests';
 import {
+  TESTS_COLLECTION_EVENT,
   TESTS_FINISHED_EVENT,
   TESTS_OPEN_EVENT,
   TESTS_PROGRESS_EVENT,
   type AstralProject,
   type AstralProjectConfig,
+  type AstralEnvEdit,
+  type CollectionRun,
   type SavedTest,
+  type TestHistoryEntry,
   type SavedTestDetail,
   type TestRunBrief,
   type TestsBackend,
@@ -76,6 +87,7 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         record: 'steps',
         credentials: ['devlab.demo'],
         author: 'agent',
+        readOnly: false,
         createdAt: now - 2 * HOUR,
         updatedAt: now - 2 * HOUR,
         path: `${FIXTURE_PROJECT}/.astral/tests/login-demo.astral.js`,
@@ -97,6 +109,7 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         record: 'off',
         credentials: [],
         author: 'agent',
+        readOnly: false,
         createdAt: now - HOUR,
         lastRun: { runId: 'r-old-2', status: 'failed', at: now - 30 * 60_000, durationMs: 5_100 },
       },
@@ -114,6 +127,7 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         record: 'off',
         credentials: [],
         author: 'human',
+        readOnly: true,
         createdAt: now - 48 * HOUR,
       },
       steps: smoke,
@@ -128,8 +142,9 @@ export function fixtureConfig(root = FIXTURE_PROJECT): AstralProjectConfig {
     project: 'devlab',
     hasConfig: true,
     envs: [
-      { name: 'local', baseUrl: 'http://localhost:3000', origin: 'http://localhost:3000' },
-      { name: 'staging', baseUrl: 'https://staging.devlab.example', origin: 'https://staging.devlab.example' },
+      { name: 'local', baseUrl: 'http://localhost:3000', origin: 'http://localhost:3000', protected: false },
+      { name: 'prod', baseUrl: 'https://devlab.example', origin: 'https://devlab.example', protected: true },
+      { name: 'staging', baseUrl: 'https://staging.devlab.example', origin: 'https://staging.devlab.example', protected: false },
     ],
     defaultEnv: 'local',
     credentials: [
@@ -144,6 +159,7 @@ export function fixtureConfig(root = FIXTURE_PROJECT): AstralProjectConfig {
         ready: false,
       },
     ],
+    collections: [{ id: 'smoke', name: 'Smoke', tests: ['t-smoke', 't-login'] }],
     secretsLocal: { exists: true, ignored: false },
     warnings: ['.astral/secrets.local.json exists but git does not ignore it: add it to .gitignore'],
   };
@@ -158,6 +174,7 @@ function projectInfo(root: string, name: string, origin: AstralProject['origin']
     envs: cfg?.envs ?? [],
     ...(cfg?.defaultEnv ? { defaultEnv: cfg.defaultEnv } : {}),
     credentials: cfg?.credentials ?? [],
+    collections: cfg?.collections ?? [],
     secretsLocal: cfg?.secretsLocal ?? { exists: false, ignored: false },
     warnings: cfg?.warnings ?? [],
   };
@@ -196,6 +213,11 @@ interface SimRun {
   stepMode: boolean;
   video: boolean;
   done: boolean;
+  env?: string;
+  projectRoot?: string;
+  /** The collection run it belongs to. */
+  collectionRunId?: string;
+  startedAt: number;
 }
 
 export interface TestsFixtureBackend extends TestsBackend {
@@ -209,6 +231,13 @@ export interface TestsFixtureBackend extends TestsBackend {
    * Returns the run id.
    */
   playTest(testId: string, startedBy: string, slowMoMs?: number): string;
+  /**
+   * An agent's MCP `collection_run`: start it as Rust does (no
+   * `tests_collection_run` from the UI). Returns the collection run id.
+   */
+  runCollectionAsAgent(collectionId: string, startedBy: string, env?: string): string;
+  /** Every collection run state emitted, in order. */
+  collectionEvents: CollectionRun[];
   /** Turn Developer mode (scripts, tests) off/on: off, `tests_run` refuses as Rust does. */
   setDeveloperMode(on: boolean): void;
   /** Every `invoke`, in order, with its arguments. */
@@ -232,10 +261,18 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
     ['t-cart', [brief('r-old-2', 'Cart total adds up', 'failed', FIXTURE_NOW - 30 * 60_000)]],
   ]);
   const runs = new Map<string, SimRun>();
+  const collectionRuns = new Map<string, CollectionRun>();
+  const collectionEvents: CollectionRun[] = [];
+  const historyLog: TestHistoryEntry[] = [
+    { testId: 't-login', env: 'local', projectRoot: FIXTURE_PROJECT, status: 'passed', runId: 'play-old-1', reportId: 'r-old-1', at: FIXTURE_NOW - HOUR, durationMs: 8_200 },
+    { testId: 't-login', env: 'local', projectRoot: FIXTURE_PROJECT, status: 'failed', runId: 'play-old-0', reportId: 'r-old-0', at: FIXTURE_NOW - 3 * HOUR, durationMs: 7_900 },
+    { testId: 't-cart', env: 'staging', projectRoot: FIXTURE_PROJECT, status: 'failed', runId: 'play-old-2', reportId: 'r-old-2', at: FIXTURE_NOW - 30 * 60_000, durationMs: 5_100 },
+  ];
   const handlers = new Set<(event: string, payload: unknown) => void>();
   const calls: TestsFixtureBackend['calls'] = [];
   const secretWrites: TestsFixtureBackend['secretWrites'] = [];
   let seq = 0;
+  let colSeq = 0;
   let developerMode = true;
 
   const emit = (event: string, payload: unknown) => handlers.forEach((h) => h(event, payload));
@@ -257,6 +294,17 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
     const s = scripts.find((x) => x.test.id === r.testId)!;
     const reportId = reportIdOf(r.runId);
     s.test.lastRun = { runId: reportId, status, at: now(), durationMs: 4_000 };
+    historyLog.unshift({
+      testId: r.testId,
+      ...(r.env ? { env: r.env } : {}),
+      ...(r.projectRoot ? { projectRoot: r.projectRoot } : {}),
+      status,
+      runId: r.runId,
+      reportId,
+      at: r.startedAt,
+      durationMs: 4_000,
+      ...(r.collectionRunId ? { collectionRunId: r.collectionRunId } : {}),
+    });
     const list = history.get(r.testId) ?? [];
     list.unshift(brief(reportId, s.test.name, status === 'stopped' ? 'failed' : status, now()));
     history.set(r.testId, list);
@@ -271,6 +319,7 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
       reportId,
       ts: now(),
     } satisfies TestsFinishedEvent);
+    if (r.collectionRunId) collectionTestDone(r.collectionRunId, r, status, reportId);
   }
 
   /** Start step `cursor + 1`, or hold before it in step mode. */
@@ -323,7 +372,12 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
   }
 
   /** A run as `tests_run` (or an agent's `play: true`) starts it. */
-  function startSim(s: FixtureScript, stepMode: boolean, video: boolean): { runId: string; tabId: string } {
+  function startSim(
+    s: FixtureScript,
+    stepMode: boolean,
+    video: boolean,
+    extra: { env?: string; collectionRunId?: string; tabId?: string } = {},
+  ): { runId: string; tabId: string } {
     const runId = `run-${++seq}`;
     runs.set(runId, {
       runId,
@@ -338,11 +392,181 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
       stepMode,
       video,
       done: false,
+      ...(extra.env ? { env: extra.env } : {}),
+      ...(s.test.projectRoot ? { projectRoot: s.test.projectRoot } : {}),
+      ...(extra.collectionRunId ? { collectionRunId: extra.collectionRunId } : {}),
+      startedAt: now(),
     });
-    return { runId, tabId: `browser-test-${runId}` };
+    return { runId, tabId: extra.tabId ?? `browser-test-${runId}` };
   }
 
-  const timer = opts.tickMs ? setInterval(() => runs.forEach(advanceRun), opts.tickMs) : null;
+  /* ── Collections ── */
+
+  const emitCollection = (c: CollectionRun) => {
+    c.ts = Math.max(c.ts + 1, now());
+    c.durationMs = Math.max(0, (c.endedAt ?? now()) - c.startedAt);
+    const copy = structuredCloneSafe(c);
+    collectionEvents.push(copy);
+    emit(TESTS_COLLECTION_EVENT, copy);
+  };
+
+  function envOf(root: string, asked: string | undefined, testEnv?: string) {
+    const cfg = configs.get(root);
+    const envs = cfg?.envs ?? [];
+    const name = asked || testEnv || cfg?.defaultEnv || '';
+    if (!name) return { env: envs[0] ?? null, envs };
+    const env = envs.find((e) => e.name === name);
+    if (!env) throw new Error(`no env ${JSON.stringify(name)} in .astral/config.json (envs: ${envs.map((e) => e.name).join(', ')})`);
+    return { env, envs };
+  }
+
+  const refusal = (testId: string, env: string) =>
+    `test ${testId} is not marked readOnly and env ${JSON.stringify(env)} is protected: only tests with "readOnly": true in their header may run on a protected env. Run it on another env, or (if it really changes nothing) save it again with readOnly: true.`;
+
+  function finishCollection(c: CollectionRun, status: CollectionRun['status']) {
+    c.status = status;
+    c.endedAt = now();
+    c.reportId = `col-report-${c.collectionRunId}`;
+    c.reportHtml = `/tmp/astral/test-runs/collections/${c.reportId}/report.html`;
+    c.reportJson = `/tmp/astral/test-runs/collections/${c.reportId}/report.json`;
+    emitCollection(c);
+  }
+
+  /** Start the next pending test of the collection, or end it. */
+  function nextCollectionTest(c: CollectionRun) {
+    const i = c.perTest.findIndex((p) => p.status === 'pending');
+    if (i < 0) {
+      finishCollection(c, c.failed > 0 ? 'failed' : c.passed > 0 ? 'passed' : 'skipped');
+      return;
+    }
+    const p = c.perTest[i];
+    const s = scripts.find((x) => x.test.id === p.id)!;
+    c.current = i;
+    c.tabId = c.tabId ?? `browser-collection-${c.collectionRunId}`;
+    const started = startSim(s, false, false, { env: c.env, collectionRunId: c.collectionRunId, tabId: c.tabId });
+    p.status = 'running';
+    p.replayId = started.runId;
+    emitCollection(c);
+  }
+
+  function collectionTestDone(id: string, r: SimRun, status: TestsFinishedEvent['status'], reportId: string) {
+    const c = collectionRuns.get(id);
+    if (!c) return;
+    const p = c.perTest.find((x) => x.replayId === r.runId);
+    if (!p) return;
+    p.status = status;
+    p.runId = reportId;
+    p.reportPath = `/tmp/astral/test-runs/${reportId}/report.html`;
+    p.durationMs = 4_000;
+    if (status === 'passed') c.passed++;
+    else if (status === 'failed') c.failed++;
+    if (status === 'stopped') {
+      for (const q of c.perTest) {
+        if (q.status === 'pending') {
+          q.status = 'skipped';
+          q.reason = 'the collection run was stopped';
+          c.skipped++;
+        }
+      }
+      finishCollection(c, 'stopped');
+      return;
+    }
+    nextCollectionTest(c);
+  }
+
+  function startCollection(args: Record<string, unknown>, startedBy: string): string {
+    if (!developerMode) throw new Error(DEVELOPER_OFF_ERROR);
+    const root = String(args.projectRoot ?? '');
+    const cfg = configs.get(root);
+    if (!cfg) throw new Error(`${root} is not one of Astral's projects`);
+    const col = cfg.collections.find((c) => c.id === args.collectionId);
+    if (!col) throw new Error(`no collection ${JSON.stringify(args.collectionId)} in .astral/config.json (collections: ${cfg.collections.map((c) => c.id).join(', ')})`);
+    const { env, envs } = envOf(root, typeof args.env === 'string' ? args.env : undefined);
+    const prot = isEnvProtected(env, envs);
+    const perTest: CollectionRun['perTest'] = col.tests.map((id) => {
+      const s = scripts.find((x) => x.test.id === id);
+      if (!s) throw new Error(`collection ${col.id}: no saved test ${id}`);
+      const skip = prot && !s.test.readOnly;
+      return {
+        id,
+        name: s.test.name,
+        readOnly: s.test.readOnly,
+        status: skip ? 'skipped' : 'pending',
+        durationMs: 0,
+        ...(skip ? { reason: refusal(id, env!.name) } : {}),
+      };
+    });
+    if (perTest.every((p) => p.status === 'skipped')) {
+      throw new Error(`nothing to run: env ${JSON.stringify(env?.name ?? '')} is protected and no test of collection ${col.id} is readOnly`);
+    }
+    const collectionRunId = `col-${++colSeq}`;
+    const c: CollectionRun = {
+      version: 1,
+      collectionRunId,
+      collectionId: col.id,
+      name: col.name,
+      projectRoot: root,
+      ...(env ? { env: env.name, baseUrl: env.baseUrl } : {}),
+      protected: prot,
+      status: 'running',
+      current: 0,
+      total: perTest.length,
+      passed: 0,
+      failed: 0,
+      skipped: perTest.filter((p) => p.status === 'skipped').length,
+      perTest,
+      startedAt: now(),
+      durationMs: 0,
+      startedBy,
+      reportHtml: '',
+      reportJson: '',
+      ts: 0,
+    };
+    collectionRuns.set(collectionRunId, c);
+    nextCollectionTest(c);
+    return collectionRunId;
+  }
+
+  function saveEnvs(args: Record<string, unknown>): AstralProjectConfig {
+    const root = String(args.projectRoot ?? '');
+    if (!userProjects.some((p) => p.root === root)) throw new Error(`${root} is not one of Astral's projects`);
+    const edits = (Array.isArray(args.envs) ? args.envs : []) as AstralEnvEdit[];
+    if (edits.length > 50) throw new Error('at most 50 envs');
+    const cfg = configs.get(root) ?? {
+      projectRoot: root,
+      hasConfig: true,
+      envs: [],
+      defaultEnv: '',
+      credentials: [],
+      collections: [],
+      secretsLocal: { exists: false, ignored: false },
+      warnings: [],
+    };
+    const next: AstralProjectConfig['envs'] = [];
+    for (const e of edits) {
+      const name = String(e.name ?? '').trim();
+      if (!ENV_NAME_RE.test(name)) throw new Error(`env name ${JSON.stringify(String(e.name ?? '').slice(0, 64))}: 1-64 letters, digits, . _ -`);
+      if (next.some((x) => x.name === name)) throw new Error(`env ${name} is listed twice`);
+      const baseUrl = String(e.baseUrl ?? '').trim();
+      const bad = checkBaseUrl(baseUrl);
+      if (bad === 'url_empty' || bad === 'url_invalid') throw new Error(`envs.${name}.baseUrl is not a URL: relative URL without a base`);
+      if (bad === 'url_scheme') throw new Error(`envs.${name}.baseUrl must be an http(s) URL`);
+      if (bad === 'url_credentials') throw new Error(`envs.${name}.baseUrl must not carry a user or password`);
+      next.push({ name, baseUrl, origin: new URL(baseUrl).origin, protected: e.protected === true });
+    }
+    next.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    let def = cfg.defaultEnv;
+    if (typeof args.defaultEnv === 'string') def = args.defaultEnv;
+    if (def && !next.some((e) => e.name === def)) {
+      if (typeof args.defaultEnv === 'string') throw new Error(`defaultEnv ${JSON.stringify(def)} is not one of envs (${next.map((e) => e.name).join(', ')})`);
+      def = '';
+    }
+    const saved: AstralProjectConfig = { ...cfg, hasConfig: true, envs: next, defaultEnv: def || (next[0]?.name ?? '') };
+    configs.set(root, saved);
+    return saved;
+  }
+
+  const timer = opts.tickMs ? setInterval(() => [...runs.values()].forEach(advanceRun), opts.tickMs) : null;
 
   const answer = <T,>(value: T): Promise<T> => Promise.resolve(structuredCloneSafe(value));
 
@@ -370,8 +594,51 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
         if (!developerMode) throw new Error(DEVELOPER_OFF_ERROR);
         const s = scripts.find((x) => x.test.id === args.id);
         if (!s) throw new Error(`no test ${String(args.id)}`);
-        return answer(startSim(s, args.stepMode === true, args.record === 'video')) as Promise<T>;
+        let envName: string | undefined;
+        if (s.test.projectRoot && configs.has(s.test.projectRoot)) {
+          const { env, envs } = envOf(s.test.projectRoot, typeof args.env === 'string' ? args.env : undefined, s.test.env);
+          if (env && isEnvProtected(env, envs) && !s.test.readOnly) throw new Error(refusal(s.test.id, env.name));
+          envName = env?.name;
+        }
+        return answer(startSim(s, args.stepMode === true, args.record === 'video', { env: envName })) as Promise<T>;
       }
+      case 'tests_collection_run':
+        return answer({ collectionRunId: startCollection(args, 'Astral') }) as Promise<T>;
+      case 'tests_collection_stop': {
+        const c = collectionRuns.get(String(args.collectionRunId));
+        if (!c || c.status !== 'running') throw new Error(`no running collection ${String(args.collectionRunId)}`);
+        const cur = c.perTest.find((p) => p.status === 'running');
+        const r = cur?.replayId ? runs.get(cur.replayId) : undefined;
+        if (r && !r.done) finish(r, 'stopped');
+        else finishCollection(c, 'stopped');
+        return answer(undefined) as Promise<T>;
+      }
+      case 'tests_open_collection_report': {
+        const ok = [...collectionRuns.values()].some((c) => c.reportId === args.reportId);
+        if (!ok) throw new Error(`no report for collection run ${String(args.reportId)}`);
+        return answer(undefined) as Promise<T>;
+      }
+      case 'tests_history': {
+        const limit = Math.min(200, typeof args.limit === 'number' ? args.limit : 20);
+        const list = historyLog
+          .filter((h) => h.testId === args.id && (args.env == null || h.env === args.env) && (args.projectRoot == null || h.projectRoot === args.projectRoot))
+          .sort((a, b) => b.at - a.at)
+          .slice(0, limit);
+        return answer(list) as Promise<T>;
+      }
+      case 'tests_history_recent': {
+        const per = Math.min(50, typeof args.perTest === 'number' ? args.perTest : 5);
+        const out: Record<string, TestHistoryEntry[]> = {};
+        for (const h of historyLog.slice().sort((a, b) => b.at - a.at)) {
+          if (args.env != null && h.env !== args.env) continue;
+          if (args.projectRoot != null && h.projectRoot !== args.projectRoot) continue;
+          const list = (out[h.testId] ??= []);
+          if (list.length < per) list.push(h);
+        }
+        return answer(out) as Promise<T>;
+      }
+      case 'astral_envs_save':
+        return answer(saveEnvs(args)) as Promise<T>;
       case 'tests_pause': {
         const r = runOf();
         if (!r.paused) r.pauseRequested = true;
@@ -421,6 +688,7 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
           envs: [],
           defaultEnv: '',
           credentials: [],
+          collections: [],
           secretsLocal: { exists: false, ignored: false },
           warnings: [],
         };
@@ -458,7 +726,7 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
       handlers.add(handler);
       return () => handlers.delete(handler);
     },
-    advance: () => runs.forEach(advanceRun),
+    advance: () => [...runs.values()].forEach(advanceRun),
     openTest: (testId, env) => {
       const s = scripts.find((x) => x.test.id === testId);
       emit(TESTS_OPEN_EVENT, {
@@ -482,6 +750,9 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
       } satisfies TestsOpenEvent);
       return started.runId;
     },
+    runCollectionAsAgent: (collectionId, startedBy, env) =>
+      startCollection({ projectRoot: FIXTURE_PROJECT, collectionId, ...(env ? { env } : {}) }, startedBy),
+    collectionEvents,
     setDeveloperMode: (on) => {
       developerMode = on;
     },

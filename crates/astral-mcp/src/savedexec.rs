@@ -80,6 +80,8 @@ pub(crate) struct SavedCtx {
     /// The record mode the user or agent asked for, over the script's own.
     pub(crate) record: Option<RecordMode>,
     pub(crate) control: Arc<RunControl>,
+    /// The collection run this replay is part of (#36).
+    pub(crate) collection_run: Option<String>,
 }
 
 // ── Run control ──────────────────────────────────────────────────────────────
@@ -507,7 +509,7 @@ fn pick_env(cfg: &ProjectConfig, asked: Option<&str>, meta: &Meta) -> Result<Opt
 /// An env made of a bare http(s) URL.
 fn env_from_url(s: &str) -> Option<EnvConfig> {
     let u = url::Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
-    Some(EnvConfig { name: "url".into(), base_url: u })
+    Some(EnvConfig { name: "url".into(), base_url: u, protected: false })
 }
 
 /// What a UI run is asked to do.
@@ -527,7 +529,7 @@ pub(crate) struct Prepared {
     code: String,
     pub(crate) tab: String,
     ctx: Arc<ProjectCtx>,
-    saved: SavedCtx,
+    pub(crate) saved: SavedCtx,
     timeout: Duration,
 }
 
@@ -685,6 +687,7 @@ impl<H: Host> Handler<H> {
             temporary,
             expires_at: temporary.then(|| saved::expiry(now, arg_u64(args, "ttlDays"))),
             project_root: if temporary { root.as_ref().map(|r| r.display().to_string()) } else { None },
+            read_only: arg_bool(args, "readOnly"),
         };
         let (d2, m2, s2) = (dir.clone(), meta.clone(), script.clone());
         let path = tokio::task::spawn_blocking(move || saved::write(&d2, &m2, &s2, replace)).await.map_err(|e| e.to_string())??;
@@ -704,6 +707,7 @@ impl<H: Host> Handler<H> {
             "temporary": temporary,
             "expiresAt": meta.expires_at,
             "credentials": credentials,
+            "readOnly": meta.read_only,
             "warnings": warnings,
             "next": format!("test_run({{id: \"{id}\"}}) replays it; test_open_in_astral({{id: \"{id}\"}}) opens it in Astral so the user can watch it with ▶ Play"),
         })))
@@ -855,6 +859,7 @@ impl<H: Host> Handler<H> {
             None => ProjectConfig::default(),
         };
         let env = pick_env(&cfg, req.env.as_deref(), &t.meta)?;
+        project::check_protected(&cfg, env.as_ref(), &t.meta.id, t.meta.read_only)?;
         for c in saved::credential_refs(&t.source) {
             if !cfg.credentials.contains_key(&c) {
                 return Err(format!("the test uses credential {c:?}, which the project's .astral/config.json does not declare"));
@@ -887,7 +892,7 @@ impl<H: Host> Handler<H> {
             format!("const __astralSaved = {opts}; let __astralValue; await astral.test(__astralSaved.name, async () => {{ __astralValue = await (async () => {{{}\n}})(); }}, __astralSaved); return __astralValue;", t.source)
         };
         let ctx = Arc::new(ProjectCtx { root, config: cfg, env: env.clone() });
-        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control };
+        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None };
         Ok(Prepared { code, tab, ctx, saved, timeout })
     }
 
@@ -928,7 +933,7 @@ impl<H: Host> Handler<H> {
 /// controls. Cheap to clone; usable without holding whatever lock guards
 /// the server.
 pub struct Player<H: Host> {
-    shared: Arc<crate::server::Shared<H>>,
+    pub(crate) shared: Arc<crate::server::Shared<H>>,
 }
 
 impl<H: Host> Clone for Player<H> {
@@ -1101,6 +1106,7 @@ mod tests {
             temporary,
             expires_at: None,
             project_root: project_root.map(|p| p.display().to_string()),
+            read_only: false,
         };
         saved::write(&saved::project_tests_dir(&root), &meta("login", "Perseusoft/astral#31", false, None), "await astral.step('Sign in', async () => {});\nawait astral.step(\"Pay\", () => 1);", false).unwrap();
         saved::write(&tmp, &meta("scratch", "Perseusoft/astral#32", true, Some(&root)), "1", false).unwrap();

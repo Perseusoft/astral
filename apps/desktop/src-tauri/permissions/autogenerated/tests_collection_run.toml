@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-collection-run"
+description = "Enables the tests_collection_run command without any pre-configured scope."
+commands.allow = ["tests_collection_run"]
+
+[[permission]]
+identifier = "deny-tests-collection-run"
+description = "Denies the tests_collection_run command without any pre-configured scope."
+commands.deny = ["tests_collection_run"]

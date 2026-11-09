@@ -14,18 +14,31 @@
  * `tests_run` would): the event then names the run, and the panel follows it
  * like a ▶ run, saying which client started it.
  *
+ * Issue #36 adds: collections (`tests:collection` folded per run id, ▶ on a
+ * whole collection, its stop), a panel-level env per project (the list's
+ * history dots and collection runs use it; the detail's env picker sets it),
+ * the protected-env confirmation (asked before any run on a protected env),
+ * the recent run history per project and env, and the env editor's save.
+ *
  * Plain signals with whole-value replacement, as in `store/plugins.ts`.
  */
 
 import { createSignal } from 'solid-js';
 
 import {
+  TESTS_COLLECTION_EVENT,
   TESTS_FINISHED_EVENT,
   TESTS_OPEN_EVENT,
   TESTS_PROGRESS_EVENT,
   astralConfigGet,
+  astralEnvsSave,
   currentTestsBackend,
+  testsCollectionRun,
+  testsCollectionStop,
   testsGet,
+  testsHistory,
+  testsHistoryRecent,
+  testsOpenCollectionReport,
   testsList,
   testsOpenReport,
   testsPause,
@@ -33,8 +46,12 @@ import {
   testsRun,
   testsStep,
   testsStop,
+  type AstralEnv,
   type AstralProjectConfig,
+  type CollectionRun,
+  type CollectionTestResult,
   type SavedTest,
+  type TestHistoryEntry,
   type SavedTestDetail,
   type TestRecordMode,
   type TestsFinishedEvent,
@@ -49,7 +66,18 @@ import {
   applyProgress,
   blankRun,
   clampSlowMo,
+  currentCollectionTest,
+  foldCollectionRun,
+  isBlockedOn,
+  isCollectionRunActive,
   isDeveloperModeError,
+  isEnvProtected,
+  latestCollectionRun,
+  resolveEnv,
+  sameRoot,
+  toEnvEdits,
+  validateEnvDrafts,
+  type EnvDraft,
   isRecordMode,
   isRunActive,
   releasePause,
@@ -57,6 +85,20 @@ import {
   startRun,
   type RunView,
 } from '../lib/saved-tests';
+
+/** A run on a protected env, waiting for the user's inline confirmation. */
+export type PendingConfirm =
+  | { kind: 'test'; testId: string; env: AstralEnv }
+  | { kind: 'collection'; projectRoot: string; collectionId: string; name: string; env: AstralEnv; run: string[]; skip: string[] };
+
+/** The recent runs of a project's tests on one env (`tests_history_recent`). */
+interface RecentHistory {
+  env: string;
+  byTest: Record<string, TestHistoryEntry[]>;
+}
+
+/** The `recent` key of tests that belong to no project. */
+const NO_PROJECT = '';
 import { t } from '../i18n';
 import { dataStore } from './data';
 
@@ -83,6 +125,25 @@ const [actionError, setActionError] = createSignal<string | null>(null);
 /** The last `tests_run` was refused because Developer mode (scripts, tests) is off. */
 const [needsDeveloperMode, setNeedsDeveloperMode] = createSignal(false);
 const [busy, setBusy] = createSignal(false);
+/* #36 */
+const [collectionRuns, setCollectionRuns] = createSignal<ReadonlyMap<string, CollectionRun>>(new Map());
+/** Env the user picked per project (`''`/absent = the project's default). */
+const [panelEnvs, setPanelEnvs] = createSignal<ReadonlyMap<string, string>>(new Map());
+const [recent, setRecent] = createSignal<ReadonlyMap<string, RecentHistory>>(new Map());
+const [detailHistory, setDetailHistory] = createSignal<TestHistoryEntry[]>([]);
+const [openCollectionId, setOpenCollectionId] = createSignal<string | null>(null);
+const [envEditorRoot, setEnvEditorRoot] = createSignal<string | null>(null);
+const [pendingConfirm, setPendingConfirm] = createSignal<PendingConfirm | null>(null);
+const [collectionError, setCollectionError] = createSignal<string | null>(null);
+const [envSaveError, setEnvSaveError] = createSignal<string | null>(null);
+const [envSaving, setEnvSaving] = createSignal(false);
+
+/** Collection runs ▶'d from this window (their tab is brought forward). */
+const startedHere = new Set<string>();
+/** Replays of collection tests already given their parsed steps. */
+const seededReplays = new Set<string>();
+const recentSeq = new Map<string, number>();
+let detailHistorySeq = 0;
 
 /** Only the newest answer to `selectTest` may land. */
 let selectSeq = 0;
@@ -114,6 +175,59 @@ export const savedTests = {
     const r = savedTests.latestRun(testId);
     return isRunActive(r) ? r : null;
   },
+  /* ── #36 ── */
+  configFor: (root: string | undefined | null): AstralProjectConfig | null => {
+    if (!root) return null;
+    for (const [k, v] of configs()) if (sameRoot(k, root)) return v;
+    return null;
+  },
+  /** Every project config read so far (the list's collections and env pickers). */
+  configs: (): AstralProjectConfig[] => [...configs().values()],
+  /** The env the user picked for a project's runs and dots; `''` = its default. */
+  panelEnvName: (root: string): string => panelEnvs().get(root) ?? '',
+  /** The env a project's collection runs and history dots use. */
+  panelEnv: (root: string): AstralEnv | null => {
+    const cfg = savedTests.configFor(root);
+    if (!cfg) return null;
+    return resolveEnv(cfg.envs, { asked: panelEnvs().get(root), defaultEnv: cfg.defaultEnv });
+  },
+  isPanelEnvProtected: (root: string): boolean => {
+    const cfg = savedTests.configFor(root);
+    return !!cfg && isEnvProtected(savedTests.panelEnv(root), cfg.envs);
+  },
+  /** The recent results of a test on its project's panel env, newest first. */
+  recentFor: (test: Pick<SavedTest, 'id' | 'projectRoot'>): TestHistoryEntry[] =>
+    recent().get(test.projectRoot ?? NO_PROJECT)?.byTest[test.id] ?? [],
+  /** The selected test's runs on the selected env, newest first. */
+  detailHistory,
+  /** The env the selected test would run on. */
+  selectedEnv: (): AstralEnv | null => {
+    const d = detail();
+    const cfg = savedTests.config();
+    if (!d || !cfg) return null;
+    return resolveEnv(cfg.envs, { asked: options().env, testEnv: d.test.env, defaultEnv: cfg.defaultEnv });
+  },
+  isSelectedEnvProtected: (): boolean => {
+    const cfg = savedTests.config();
+    return !!cfg && isEnvProtected(savedTests.selectedEnv(), cfg.envs);
+  },
+  /** The selected test may not run on the selected env (protected, not readOnly). */
+  selectedBlocked: (): boolean => {
+    const d = detail();
+    const cfg = savedTests.config();
+    return !!d && !!cfg && isBlockedOn(d.test, savedTests.selectedEnv(), cfg.envs);
+  },
+  collectionRuns: (): CollectionRun[] => [...collectionRuns().values()],
+  collectionRun: (id: string): CollectionRun | null => collectionRuns().get(id) ?? null,
+  latestCollectionRun: (root: string, collectionId: string): CollectionRun | null =>
+    latestCollectionRun(collectionRuns().values(), root, collectionId),
+  /** The collection run the panel shows, if any. */
+  openCollectionId,
+  envEditorRoot,
+  pendingConfirm,
+  collectionError,
+  envSaveError,
+  envSaving,
 };
 
 function message(error: unknown): string {
@@ -127,6 +241,12 @@ export function setRunOptions(patch: Partial<RunOptions>): void {
   setOptionsSignal(next);
 }
 
+function putMap<K, V>(get: () => ReadonlyMap<K, V>, set: (m: ReadonlyMap<K, V>) => void, k: K, v: V): void {
+  const next = new Map(get());
+  next.set(k, v);
+  set(next);
+}
+
 function putRun(run: RunView): void {
   const next = new Map(runs());
   next.set(run.runId, run);
@@ -135,7 +255,12 @@ function putRun(run: RunView): void {
 
 /* ── Loading ──────────────────────────────────────────────────────────────── */
 
-export async function refreshTests(): Promise<void> {
+/**
+ * Re-read the list, the configs of its projects (only the ones not read yet,
+ * unless `reloadConfigs`: they carry the collections and envs) and the
+ * recent history dots.
+ */
+export async function refreshTests(opts: { reloadConfigs?: boolean } = {}): Promise<void> {
   try {
     setTests(await testsList());
     setListError(null);
@@ -144,15 +269,97 @@ export async function refreshTests(): Promise<void> {
   } finally {
     setLoaded(true);
   }
+  const roots = projectRoots();
+  await Promise.all(roots.filter((r) => opts.reloadConfigs || !savedTests.configFor(r)).map((r) => loadConfig(r)));
+  await refreshRecent();
+}
+
+/** The distinct projects of the listed tests. */
+function projectRoots(): string[] {
+  const out: string[] = [];
+  for (const t of tests()) if (t.projectRoot && !out.some((r) => sameRoot(r, t.projectRoot))) out.push(t.projectRoot);
+  return out;
+}
+
+/** The env name a project's dots are for: the picked one, else its default. */
+function panelEnvQuery(root: string): string | undefined {
+  return savedTests.panelEnv(root)?.name || panelEnvs().get(root) || undefined;
+}
+
+/**
+ * Re-read the recent results (history dots) of every listed project on its
+ * panel env, or only `root`'s. Tests without a project are read unfiltered.
+ */
+export async function refreshRecent(root?: string): Promise<void> {
+  const roots = root != null ? [root] : [...projectRoots(), ...(tests().some((t) => !t.projectRoot) ? [NO_PROJECT] : [])];
+  await Promise.all(
+    roots.map(async (r) => {
+      const seq = (recentSeq.get(r) ?? 0) + 1;
+      recentSeq.set(r, seq);
+      const env = r === NO_PROJECT ? undefined : panelEnvQuery(r);
+      try {
+        const byTest = await testsHistoryRecent({ projectRoot: r === NO_PROJECT ? undefined : r, env, perTest: 5 });
+        if (recentSeq.get(r) !== seq) return;
+        putMap(recent, setRecent, r, { env: env ?? '', byTest: byTest && typeof byTest === 'object' ? byTest : {} });
+      } catch (error) {
+        console.warn('[tests] tests_history_recent failed:', error);
+      }
+    }),
+  );
+}
+
+/** Re-read the selected test's history on its selected env. */
+async function loadDetailHistory(): Promise<void> {
+  const d = detail();
+  const seq = ++detailHistorySeq;
+  if (!d) {
+    setDetailHistory([]);
+    return;
+  }
+  const env = savedTests.selectedEnv()?.name || options().env || undefined;
+  try {
+    const list = await testsHistory({ id: d.test.id, env, projectRoot: d.test.projectRoot, limit: 10 });
+    if (seq === detailHistorySeq) setDetailHistory(Array.isArray(list) ? list : []);
+  } catch (error) {
+    console.warn('[tests] tests_history failed:', error);
+    if (seq === detailHistorySeq) setDetailHistory([]);
+  }
+}
+
+/** The env picker of the list (per project): sets it and re-reads that project's dots. */
+export function setPanelEnv(root: string, env: string): void {
+  putMap(panelEnvs, setPanelEnvs, root, env);
+  setPendingConfirm(null);
+  void refreshRecent(root);
+}
+
+/**
+ * The detail's env picker: the run option, and the panel env of the test's
+ * project (one env choice per project across the panel).
+ */
+export function chooseEnv(env: string): void {
+  setRunOptions({ env });
+  setPendingConfirm(null);
+  const root = detail()?.test.projectRoot;
+  if (root) {
+    putMap(panelEnvs, setPanelEnvs, root, env);
+    void refreshRecent(root);
+  }
+  void loadDetailHistory();
+}
+
+function putConfig(root: string, cfg: AstralProjectConfig): void {
+  const next = new Map(configs());
+  for (const k of next.keys()) if (sameRoot(k, root)) next.delete(k);
+  next.set(root, { ...cfg, collections: Array.isArray(cfg.collections) ? cfg.collections : [] });
+  setConfigs(next);
 }
 
 async function loadConfig(root: string): Promise<AstralProjectConfig | null> {
   try {
     const cfg = await astralConfigGet(root);
-    const next = new Map(configs());
-    next.set(root, cfg);
-    setConfigs(next);
-    return cfg;
+    putConfig(root, cfg);
+    return savedTests.configFor(root);
   } catch (error) {
     console.warn('[tests] astral_config_get failed:', error);
     return null;
@@ -168,11 +375,15 @@ export async function selectTest(id: string | null, opts: { env?: string; projec
   setSelectedId(id);
   setActionError(null);
   setNeedsDeveloperMode(false);
+  setPendingConfirm(null);
+  setDetailHistory([]);
   if (id === null) {
     setDetail(null);
     setDetailError(null);
     return;
   }
+  setOpenCollectionId(null);
+  setEnvEditorRoot(null);
   if (detail()?.test.id !== id) setDetail(null);
   try {
     const d = await testsGet(id, opts.projectRoot);
@@ -181,11 +392,13 @@ export async function selectTest(id: string | null, opts: { env?: string; projec
     setDetailError(null);
     const cfg = d.test.projectRoot ? await loadConfig(d.test.projectRoot) : null;
     if (seq !== selectSeq) return;
+    const picked = d.test.projectRoot ? panelEnvs().get(d.test.projectRoot) : undefined;
     setRunOptions({
-      env: opts.env ?? d.test.env ?? cfg?.defaultEnv ?? '',
+      env: opts.env ?? (picked || undefined) ?? d.test.env ?? cfg?.defaultEnv ?? '',
       record: d.test.record,
       stepMode: false,
     });
+    void loadDetailHistory();
   } catch (error) {
     if (seq !== selectSeq) return;
     setDetailError(message(error));
@@ -202,6 +415,7 @@ async function reloadDetail(): Promise<void> {
   } catch (error) {
     console.warn('[tests] tests_get failed:', error);
   }
+  void loadDetailHistory();
 }
 
 /* ── Running ──────────────────────────────────────────────────────────────── */
@@ -236,11 +450,29 @@ export function focusRunTab(tabId: string, timeoutMs = FOCUS_TAB_TIMEOUT_MS): Pr
   });
 }
 
-/** ▶ — run the selected test with the chosen options. */
+/**
+ * ▶ on the selected test, as the button does: refused while it is blocked on
+ * a protected env; on a protected env (readOnly test) the inline
+ * confirmation is asked first (`confirmPending` then runs it).
+ */
+export async function requestPlaySelected(): Promise<RunView | null> {
+  const d = detail();
+  if (!d || busy() || savedTests.activeRun(d.test.id)) return null;
+  if (savedTests.selectedBlocked()) return null;
+  const env = savedTests.selectedEnv();
+  if (env && savedTests.isSelectedEnvProtected()) {
+    setPendingConfirm({ kind: 'test', testId: d.test.id, env });
+    return null;
+  }
+  return playSelected();
+}
+
+/** ▶ — run the selected test with the chosen options (no protected-env check: see `requestPlaySelected`). */
 export async function playSelected(): Promise<RunView | null> {
   const d = detail();
   if (!d || busy()) return null;
   if (savedTests.activeRun(d.test.id)) return null;
+  setPendingConfirm(null);
   const o = options();
   setBusy(true);
   setActionError(null);
@@ -319,6 +551,163 @@ export async function openTicketUrl(url: string): Promise<void> {
   }
 }
 
+/* ── Collections (#36) ────────────────────────────────────────────────────── */
+
+/**
+ * ▶ on a collection, as its button does: on a protected env the inline
+ * confirmation (naming what runs and what is skipped) comes first.
+ */
+export async function requestPlayCollection(projectRoot: string, collectionId: string): Promise<string | null> {
+  const cfg = savedTests.configFor(projectRoot);
+  const col = cfg?.collections.find((c) => c.id === collectionId);
+  if (!cfg || !col || busy()) return null;
+  const active = savedTests.latestCollectionRun(projectRoot, collectionId);
+  if (isCollectionRunActive(active)) return null;
+  const env = savedTests.panelEnv(projectRoot);
+  if (env && isEnvProtected(env, cfg.envs)) {
+    const byId = new Map(tests().filter((t) => sameRoot(t.projectRoot, projectRoot)).map((t) => [t.id, t]));
+    const run: string[] = [];
+    const skip: string[] = [];
+    for (const id of col.tests) {
+      const t = byId.get(id);
+      (t && t.readOnly === true ? run : skip).push(t?.name ?? id);
+    }
+    setPendingConfirm({ kind: 'collection', projectRoot, collectionId, name: col.name, env, run, skip });
+    return null;
+  }
+  return playCollection(projectRoot, collectionId);
+}
+
+/** Run a collection on its project's panel env (no protected-env check: see `requestPlayCollection`). */
+export async function playCollection(projectRoot: string, collectionId: string): Promise<string | null> {
+  if (busy()) return null;
+  setPendingConfirm(null);
+  setBusy(true);
+  setCollectionError(null);
+  setNeedsDeveloperMode(false);
+  const o = options();
+  try {
+    const { collectionRunId } = await testsCollectionRun({
+      projectRoot,
+      collectionId,
+      env: panelEnvQuery(projectRoot),
+      record: o.record,
+      slowMoMs: o.slowMoMs,
+    });
+    startedHere.add(collectionRunId);
+    setSelectedId(null);
+    setDetail(null);
+    setEnvEditorRoot(null);
+    setOpenCollectionId(collectionRunId);
+    // Events may have beaten the answer: bring the tab forward now.
+    const run = collectionRuns().get(collectionRunId);
+    if (run?.tabId && isCollectionRunActive(run)) void focusRunTab(run.tabId);
+    return collectionRunId;
+  } catch (error) {
+    const msg = message(error);
+    setNeedsDeveloperMode(isDeveloperModeError(msg));
+    setCollectionError(t('tests.error.collection_run', { error: msg }));
+    return null;
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** The user confirmed the run on a protected env. */
+export async function confirmPending(): Promise<void> {
+  const p = pendingConfirm();
+  if (!p) return;
+  setPendingConfirm(null);
+  if (p.kind === 'test') {
+    if (detail()?.test.id === p.testId) await playSelected();
+  } else {
+    await playCollection(p.projectRoot, p.collectionId);
+  }
+}
+
+export function cancelPending(): void {
+  setPendingConfirm(null);
+}
+
+export async function stopCollection(collectionRunId: string): Promise<void> {
+  setCollectionError(null);
+  try {
+    await testsCollectionStop(collectionRunId);
+  } catch (error) {
+    setCollectionError(t('tests.error.control', { error: message(error) }));
+  }
+}
+
+export async function openCollectionReport(reportId: string, what: 'report' | 'folder' = 'report'): Promise<void> {
+  setCollectionError(null);
+  try {
+    await testsOpenCollectionReport(reportId, what);
+  } catch (error) {
+    setCollectionError(t('tests.error.open', { error: message(error) }));
+  }
+}
+
+/** Show a collection run (live or done) in the panel. */
+export function openCollectionView(collectionRunId: string): void {
+  setSelectedId(null);
+  setDetail(null);
+  setEnvEditorRoot(null);
+  setPendingConfirm(null);
+  setOpenCollectionId(collectionRunId);
+}
+
+export function closeCollectionView(): void {
+  setOpenCollectionId(null);
+  setCollectionError(null);
+}
+
+/* ── Env editor (#36) ─────────────────────────────────────────────────────── */
+
+export function openEnvEditor(root: string): void {
+  setEnvSaveError(null);
+  setPendingConfirm(null);
+  setEnvEditorRoot(root);
+  void loadConfig(root);
+}
+
+export function closeEnvEditor(): void {
+  setEnvEditorRoot(null);
+  setEnvSaveError(null);
+}
+
+/**
+ * Save the editor's envs (the full list) through `astral_envs_save`. Checks
+ * them first like Rust does; Rust's own refusal is shown as it says it.
+ * `defaultEnv` `''` removes it. True when saved.
+ */
+export async function saveEnvs(root: string, drafts: readonly EnvDraft[], defaultEnv: string): Promise<boolean> {
+  if (envSaving()) return false;
+  const check = validateEnvDrafts(drafts, defaultEnv);
+  if (!check.ok) {
+    setEnvSaveError(t('tests.envs.fix_errors'));
+    return false;
+  }
+  setEnvSaving(true);
+  setEnvSaveError(null);
+  try {
+    const cfg = await astralEnvsSave(root, toEnvEdits(drafts), defaultEnv.trim());
+    putConfig(root, cfg);
+    const picked = panelEnvs().get(root);
+    if (picked && !cfg.envs.some((e) => e.name === picked)) putMap(panelEnvs, setPanelEnvs, root, '');
+    const d = detail();
+    if (d && sameRoot(d.test.projectRoot, root) && options().env && !cfg.envs.some((e) => e.name === options().env)) {
+      setRunOptions({ env: cfg.defaultEnv });
+    }
+    void refreshRecent(root);
+    return true;
+  } catch (error) {
+    setEnvSaveError(t('tests.envs.error.save', { error: message(error) }));
+    return false;
+  } finally {
+    setEnvSaving(false);
+  }
+}
+
 /* ── Events ───────────────────────────────────────────────────────────────── */
 
 export function applyTestsProgress(e: TestsProgressEvent): void {
@@ -333,6 +722,54 @@ export function applyTestsFinished(e: TestsFinishedEvent): void {
   putRun(applyFinished(run, e));
   void refreshTests();
   if (selectedId() === e.testId) void reloadDetail();
+}
+
+/**
+ * A collection test started: give its replay the test's parsed steps (as
+ * after ▶) so the live step list has names before the events do.
+ */
+async function seedReplay(col: CollectionRun, test: CollectionTestResult): Promise<void> {
+  const replayId = test.replayId;
+  if (!replayId || seededReplays.has(replayId)) return;
+  seededReplays.add(replayId);
+  const now = Date.now();
+  const existing = runs().get(replayId) ?? blankRun(replayId, test.id, now);
+  putRun({ ...existing, tabId: existing.tabId ?? col.tabId ?? null });
+  try {
+    const d = await testsGet(test.id, col.projectRoot);
+    const current = runs().get(replayId);
+    if (!current) return;
+    const fresh = startRun({ runId: replayId, tabId: current.tabId ?? col.tabId ?? '' }, { testId: test.id, steps: d.steps, stepMode: false, record: d.test.record, now: current.startedAt });
+    putRun(mergeEarly(current, fresh));
+  } catch (error) {
+    console.warn('[tests] tests_get for a collection test failed:', error);
+  }
+}
+
+/**
+ * `tests:collection`: the whole state of a collection run (also an agent's
+ * `collection_run`). Brings its tab forward when it appears or changes for a
+ * run the panel started or shows; refreshes the dots when it ends.
+ */
+export function applyTestsCollection(payload: unknown): void {
+  const before = collectionRuns();
+  const after = foldCollectionRun(before, payload);
+  if (after === before) return;
+  setCollectionRuns(after);
+  const id = (payload as CollectionRun).collectionRunId;
+  const run = after.get(id);
+  if (!run) return;
+  const prev = before.get(id);
+  const active = isCollectionRunActive(run);
+  if (active && run.tabId && run.tabId !== prev?.tabId && (startedHere.has(id) || openCollectionId() === id)) {
+    void focusRunTab(run.tabId);
+  }
+  const cur = currentCollectionTest(run);
+  if (cur) void seedReplay(run, cur);
+  if (!active && (!prev || isCollectionRunActive(prev))) {
+    void refreshRecent();
+    if (selectedId()) void loadDetailHistory();
+  }
 }
 
 function readPlay(p: unknown): TestsOpenPlay | null {
@@ -394,6 +831,7 @@ export function installTestsBridge(): () => void {
     if (event === TESTS_PROGRESS_EVENT) applyTestsProgress(payload as TestsProgressEvent);
     else if (event === TESTS_FINISHED_EVENT) applyTestsFinished(payload as TestsFinishedEvent);
     else if (event === TESTS_OPEN_EVENT) void applyTestsOpen(payload as TestsOpenEvent);
+    else if (event === TESTS_COLLECTION_EVENT) applyTestsCollection(payload);
   };
   if (backend.listen) {
     stops.push(backend.listen(onEvent));
@@ -402,7 +840,7 @@ export function installTestsBridge(): () => void {
       try {
         const { listen } = await import('@tauri-apps/api/event');
         const pair = await Promise.all(
-          [TESTS_PROGRESS_EVENT, TESTS_FINISHED_EVENT, TESTS_OPEN_EVENT].map((name) =>
+          [TESTS_PROGRESS_EVENT, TESTS_FINISHED_EVENT, TESTS_OPEN_EVENT, TESTS_COLLECTION_EVENT].map((name) =>
             listen<unknown>(name, (e) => onEvent(name, e.payload)),
           ),
         );
@@ -437,4 +875,18 @@ export function resetSavedTestsForTests(): void {
   setActionError(null);
   setNeedsDeveloperMode(false);
   setBusy(false);
+  setCollectionRuns(new Map());
+  setPanelEnvs(new Map());
+  setRecent(new Map());
+  setDetailHistory([]);
+  setOpenCollectionId(null);
+  setEnvEditorRoot(null);
+  setPendingConfirm(null);
+  setCollectionError(null);
+  setEnvSaveError(null);
+  setEnvSaving(false);
+  startedHere.clear();
+  seededReplays.clear();
+  recentSeq.clear();
+  detailHistorySeq++;
 }

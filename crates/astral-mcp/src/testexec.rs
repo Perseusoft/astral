@@ -564,6 +564,7 @@ impl<H: Host> Handler<H> {
         ));
         self.shared.notify_subscribed(&crate::server::test_run_resource_uri(&sealed.id));
         if let Some(sv) = &s.saved {
+            self.record_history(s, if sealed.stopped { "stopped" } else { sealed.status.as_str() }, Some(&sealed.id), sealed.started_at, sealed.duration_ms);
             self.shared.host.on_test_finished(TestFinished {
                 run_id: sv.control.run_id.clone(),
                 test_id: sv.test_id.clone(),
@@ -597,6 +598,25 @@ impl<H: Host> Handler<H> {
         out
     }
 
+    /// Add a finished replay to the local run history (#36). Best effort.
+    fn record_history(&self, s: &TestSession, status: &str, report_id: Option<&str>, at: i64, duration_ms: u64) {
+        let (Some(sv), Some(runs)) = (&s.saved, self.shared.host.test_runs_dir()) else { return };
+        let entry = crate::history::HistoryEntry {
+            test_id: sv.test_id.clone(),
+            env: sv.env_name.clone(),
+            project_root: s.project.as_ref().and_then(|p| p.root.as_ref()).map(|r| r.display().to_string()),
+            status: status.to_owned(),
+            run_id: sv.control.run_id.clone(),
+            report_id: report_id.map(str::to_owned),
+            at,
+            duration_ms,
+            collection_run_id: sv.collection_run.clone(),
+        };
+        if let Err(e) = crate::history::append(&crate::history::history_path(&runs), &entry) {
+            tracing::warn!(error = %e, "devmcp: could not add to the test run history");
+        }
+    }
+
     /// A replay that ended without recording a run (the script did not
     /// parse, a tab could not be reached…): tell the app it is over.
     pub(crate) fn finish_unstarted(&self, s: &TestSession, error: Option<String>) {
@@ -605,6 +625,8 @@ impl<H: Host> Handler<H> {
             return;
         }
         let stopped = sv.control.stopped();
+        let now = now_ms();
+        self.record_history(s, if stopped { "stopped" } else { "failed" }, None, now, 0);
         self.shared.host.on_test_finished(TestFinished {
             run_id: sv.control.run_id.clone(),
             test_id: sv.test_id.clone(),
