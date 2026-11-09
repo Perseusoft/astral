@@ -1,21 +1,21 @@
 ---
 name: uadp-schema
-description: Creates or validates UADP schema types, manifests, and scraping adapters. Use when user says "create UADP type", "add schema", "write adapter", "mock server", "validate manifest", or needs to define new UADP data structures for services.
+description: Creates or validates UADP schema types and autodiscovery manifests. Use when user says "create UADP type", "add schema", "new uadp: type", "validate manifest", or needs to define a new UADP data structure for a service. Not for rendering a type (solid-component), and not for Developer mode or MCP tools (mcp-tool), which are outside the protocol.
 ---
 
-# UADP Schema & Adapter Creator
+# UADP Schema & Manifest
 
 > **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit schema files, manifests, or adapter YAML yourself — delegate to the `uadp-architect` subagent (or `rust-engineer` / `typescript-pro` for language-specific parts) via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
 
-Creates UADP schema types (Rust + TypeScript), autodiscovery manifests, scraping adapter YAML, and mock servers.
+Adds a UADP schema type to the spec and to both implementations, or checks a manifest against the spec.
 
 ## Instructions
 
 ### Creating a New Schema Type
 
-#### Step 1: Define Base Fields
+#### Step 1: Base fields
 
-Every UADP object MUST include these base fields:
+Every UADP object includes:
 
 ```json
 {
@@ -28,99 +28,65 @@ Every UADP object MUST include these base fields:
 }
 ```
 
-Reference `docs/UADP_Schema_Registry.md` for the 52 existing types and which category they belong to.
+Check `docs/UADP_Schema_Registry.md` first: the type may exist, or an existing type may fit with fields in `ext.{service_slug}`.
 
-#### Step 2: Add Type-Specific Fields
+#### Step 2: Type-specific fields
 
-Add fields appropriate to the schema category. Keep them minimal — service-specific data goes in `ext.*`.
+Keep them minimal. Service-specific data goes in `ext.*` (`docs/UADP_Flexibility.md`). A field that installed builds cannot read is a breaking change: add fields, do not rename or remove them.
 
-#### Step 3: Create Rust Type
+#### Step 3: The spec (docs)
 
-File: `crates/uadp-client/src/types/{type_name}.rs`
+Add the type to `docs/UADP_Schema_Registry.md` in its category, with its fields. This is the design step and belongs to `uadp-architect`.
 
-```rust
-use serde::{Deserialize, Serialize};
+#### Step 4: TypeScript type and Zod schema
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub struct UadpTypeName {
-    pub uadp_type: String,
-    pub uadp_version: String,
-    pub id: String,
-    pub ts: i64,
-    pub label: String,
-    // type-specific fields
-    pub ext: serde_json::Value,
-}
-```
-
-#### Step 4: Create TypeScript Type + Zod Schema
-
-File: `packages/uadp-core/src/types/{type_name}.ts`
+File: `packages/uadp-core/src/types.ts`. All schemas are in this one file and extend `UadpObjectSchema`:
 
 ```typescript
-import { z } from 'zod';
-
-export const uadpTypeNameSchema = z.object({
+export const UadpTypeNameSchema = UadpObjectSchema.extend({
   uadp_type: z.literal('uadp:{type_name}'),
-  uadp_version: z.string(),
-  id: z.string(),
-  ts: z.number(),
-  label: z.string(),
   // type-specific fields
-  ext: z.record(z.unknown()).default({}),
 });
 
-export type UadpTypeName = z.infer<typeof uadpTypeNameSchema>;
+export type UadpTypeName = z.infer<typeof UadpTypeNameSchema>;
 ```
 
-### Creating a Scraping Adapter
+Follow `UadpPostSchema` in the same file. Add a test in `packages/uadp-core/tests/`.
 
-File: `adapters/{service}.yaml`
+#### Step 5: Rust
 
-```yaml
-service: service_name
-domain: service.com
-category: uadp:{category}
-schema_types:
-  - uadp:{type}
+`crates/uadp-client` carries responses generically (`UadpResponse` in `src/client_types.rs`); it has no struct per schema type. Only change Rust if the new type needs the client to treat it specially, and then read `crates/uadp-client/src/` and `crates/prism/src/types.rs` (types prism can derive from pages) before adding anything.
 
-rules:
-  - action: feed.get
-    url: "https://service.com/feed"
-    selectors:
-      container: ".feed-item"
-      fields:
-        id: { selector: "[data-id]", attr: "data-id" }
-        body: { selector: ".content", text: true }
-        author.handle: { selector: ".username", text: true }
-        ts: { selector: "time", attr: "datetime", parse: "iso8601" }
-    normalize_to: uadp:{type}
-```
+#### Step 6: Render it
 
-### Creating a Mock UADP Server
-
-For development, create Node.js mock servers that serve `/.well-known/uadp.json` and fake UADP endpoints.
-
-File: `mocks/{service}/server.js`
-
-Must serve:
-1. `GET /.well-known/uadp.json` — autodiscovery manifest
-2. `POST /uadp/v1/auth/challenge` — returns challenge bytes
-3. `GET /uadp/v1/{action}` — returns UADP+JSON with correct schema types
+A type with no component renders through the `Unknown` fallback. To give it its own component, use the `solid-component` skill.
 
 ### Validating a Manifest
 
-Check against `docs/UADP_Architecture.md` section 3:
-- Has `provider`, `category`, `schema_types`, `actions`, `endpoints`
-- `auth.type` is `uadp_token`
-- `pagination.strategy` is `cursor` or `offset`
+The authoritative shape is the Zod schema in `packages/uadp-core/src/manifest.ts`, mirrored in `crates/uadp-client/src/manifest.rs`; the prose is `docs/UADP_Architecture.md`. Check:
+
+- `provider`, `category`, `schema_types`, `actions`, `endpoints` are present
 - `security_tier` is `standard` or `elevated`
-- All referenced `schema_types` exist in the registry
+- every entry of `schema_types` exists in the registry
+- `ai_hints.language`, if present, equals `languages.default` (it is deprecated in favour of `languages`)
+
+`packages/uadp-anime-guide/src/manifest.ts` is a working manifest in this repo.
+
+### What this repo does not have
+
+There is no `adapters/` directory (YAML scraping adapters) and no `mocks/` directory (per-service mock servers); both were in the original plan. Pages that do not publish UADP are handled by `crates/prism`, which derives a marked UADP object from the page's own structured data.
+
+### Verify
+
+```bash
+pnpm vitest run packages/uadp-core
+pnpm type-check
+cargo test -p uadp-client      # if Rust changed
+```
 
 ## Reference
 
-Consult these docs for full details:
-- `docs/UADP_Schema_Registry.md` — all 52 types with field definitions
-- `docs/UADP_Flexibility.md` — extension namespace rules, ai_hints format
-- `docs/UADP_Architecture.md` — manifest spec, auth flow, pagination
+- `docs/UADP_Schema_Registry.md`: all types with field definitions
+- `docs/UADP_Flexibility.md`: extension namespace rules, `ai_hints`, rendering layouts
+- `docs/UADP_Architecture.md`: manifest spec, auth flow, pagination
+- `docs/UADP_Channel.md`: `uadp:channel`, `playback`, `uadp:schedule_entry`

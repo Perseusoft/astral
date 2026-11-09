@@ -1,134 +1,84 @@
 ---
 name: monorepo-setup
-description: Initializes or extends the Astral monorepo structure. Use when user says "initialize monorepo", "set up workspace", "add new crate", "add new package", "create M1 shell", "bootstrap project", or needs to configure Cargo workspace, pnpm workspace, or Tauri app scaffolding.
+description: Extends the Astral monorepo with a new Rust crate or TypeScript package and wires it into the workspace, CI and release tooling. Use when user says "add new crate", "add new package", "set up workspace", "new workspace member", or needs to change the Cargo or pnpm workspace configuration. Not for initializing the repo (it exists and ships), and not for adding code inside an existing crate or package.
 ---
 
 # Astral Monorepo Setup
 
 > **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit/Bash scaffolding yourself — delegate each implementation step to a Sonnet-backed subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`) via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
 
-Initializes and manages the monorepo structure: Cargo workspace (Rust) + pnpm workspace (TypeScript) + Tauri 2 apps.
+The monorepo is a Cargo workspace (root `Cargo.toml`) plus a pnpm workspace (`pnpm-workspace.yaml`: `apps/*`, `packages/*`, `integrations/vscode`). The current layout is in `CLAUDE.md` → "Architecture"; `docs/Astral_Repo_Guide.md` is the original plan and differs from the tree in places.
 
-## Instructions
+## Adding a Rust crate
 
-### Full Monorepo Init (M1)
+1. Create `crates/{name}/Cargo.toml`, inheriting the workspace metadata so `cargo xtask bump` versions it with everything else:
 
-Reference `docs/Astral_Repo_Guide.md` section 4 and `docs/TASKS.md` M1 for the complete structure.
+   ```toml
+   [package]
+   name = "{name}"
+   version.workspace = true
+   edition.workspace = true
+   license.workspace = true
+   authors.workspace = true
+   homepage.workspace = true
+   repository.workspace = true
+   description = "One line: what this crate is for"
 
-#### Step 1: Root Workspace Files
+   [dependencies]
+   serde.workspace = true
+   serde_json.workspace = true
+   tokio.workspace = true
+   thiserror.workspace = true
+   ```
 
-**Cargo.toml** (workspace root):
-```toml
-[workspace]
-resolver = "2"
-members = [
-    "apps/desktop/src-tauri",
-    "crates/identity-broker",
-    "crates/uadp-client",
-    "crates/agent-runtime",
-]
+   Never write a literal `version = "…"`: the release tooling sets the version in `[workspace.package]` only.
+2. Create `crates/{name}/src/lib.rs`.
+3. Add `"crates/{name}"` to `[workspace] members` in the root `Cargo.toml`.
+4. Depend on it where needed: `{name} = { path = "../../crates/{name}" }`.
+5. Use the shared versions in `[workspace.dependencies]` (`serde`, `serde_json`, `tokio`, `thiserror`, `reqwest`, `sqlx`) instead of pinning your own.
+6. Run `cargo build`, then **commit `Cargo.lock`**. It is tracked, and release builds use `--locked`.
 
-[workspace.dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["full"] }
-thiserror = "2"
-```
+## Adding a TypeScript package
 
-**package.json** (workspace root):
-```json
-{
-  "private": true,
-  "scripts": {
-    "dev": "cd apps/desktop && cargo tauri dev",
-    "build": "cd apps/desktop && cargo tauri build",
-    "test": "vitest",
-    "type-check": "tsc --noEmit"
-  }
-}
-```
+1. Create `packages/{name}/package.json` (follow `packages/astral-ui/package.json`):
 
-**pnpm-workspace.yaml**:
-```yaml
-packages:
-  - 'apps/*'
-  - 'packages/*'
-```
+   ```json
+   {
+     "name": "@astral/{name}",
+     "version": "0.1.0",
+     "type": "module",
+     "exports": { ".": "./src/index.ts" },
+     "files": ["src"]
+   }
+   ```
 
-#### Step 2: Shared Rust Crates
+2. Create `packages/{name}/src/index.ts` and a `tsconfig.json` like a sibling package's.
+3. pnpm picks it up from `packages/*`. Consumers add `"@astral/{name}": "workspace:*"`.
+4. Add `tsc --noEmit -p packages/{name}` to the `type-check` script in the root `package.json`. That script lists every project by hand; a package left out is never type-checked in CI.
+5. Tests: `*.test.ts` files are collected by the root Vitest config (`pnpm test`). A package that uses Bun's test runner must be excluded in `vitest.config.ts` and given its own CI job, as `packages/astral-gateway` is.
+6. Run `pnpm install` and **commit `pnpm-lock.yaml`**.
 
-For each crate in `crates/`:
+## Things that are easy to miss
 
-```toml
-# crates/{name}/Cargo.toml
-[package]
-name = "{name}"
-version = "0.1.0"
-edition = "2021"
+- **Tauri versions move together.** The Tauri crates and the `@tauri-apps/*` npm packages must agree in major.minor or `tauri build` refuses to bundle. Upgrade both sides in one change, with both lockfiles.
+- **Install scripts are opt-in.** `pnpm-workspace.yaml` → `allowBuilds` lists which dependencies may run build scripts. A new dependency that needs one must be added there deliberately.
+- **A new binary that ships to users** (like `astral-mcp` or `astral-test`) also needs the release workflow (`.github/workflows/release.yml`) and `RELEASE.md` updated; that is a release change and needs the owner's approval.
+- **CI on three OSes.** `check-rust` compiles the whole workspace on Windows and macOS with `cargo check --workspace --all-targets`. Gate platform-specific code and its tests with `cfg`.
 
-[dependencies]
-serde.workspace = true
-serde_json.workspace = true
-tokio.workspace = true
-thiserror.workspace = true
-```
-
-Create `crates/{name}/src/lib.rs` with module declarations.
-
-#### Step 3: Tauri Desktop App
+## Verify
 
 ```bash
-cd apps/desktop
-cargo tauri init
+cargo build
+cargo clippy --all -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
+cargo test --all
+pnpm install
+pnpm type-check
+pnpm test
+cargo xtask preflight        # the version sources still agree
 ```
-
-Configure `src-tauri/tauri.conf.json` with app name, window settings, and permissions.
-
-Add dependencies on workspace crates:
-```toml
-# apps/desktop/src-tauri/Cargo.toml
-[dependencies]
-identity-broker = { path = "../../crates/identity-broker" }
-uadp-client = { path = "../../crates/uadp-client" }
-agent-runtime = { path = "../../crates/agent-runtime" }
-```
-
-#### Step 4: Shared TypeScript Packages
-
-For each package in `packages/`:
-
-```json
-{
-  "name": "@astral/{package-name}",
-  "version": "0.1.0",
-  "type": "module",
-  "main": "src/index.ts",
-  "types": "src/index.ts"
-}
-```
-
-#### Step 5: Verify
-
-```bash
-cargo build            # all Rust crates compile
-pnpm install           # all TS packages resolve
-cd apps/desktop && cargo tauri dev   # app window opens
-```
-
-### Adding a New Crate
-
-1. Create `crates/{name}/Cargo.toml` and `src/lib.rs`
-2. Add to `[workspace.members]` in root `Cargo.toml`
-3. Add as dependency where needed
-
-### Adding a New TS Package
-
-1. Create `packages/{name}/package.json` and `src/index.ts`
-2. pnpm workspace resolves it automatically
-3. Reference via `@astral/{name}` in consumers
 
 ## Reference
 
-- `docs/Astral_Repo_Guide.md` — full repo structure, all dependencies with versions
-- `docs/TASKS.md` — M1 tasks for shell setup
-- `docs/SETUP_UBUNTU.md` — Linux dev environment prerequisites
+- `CLAUDE.md`: architecture tree, build and test commands
+- `RELEASE.md`: how versions are bumped and what the release builds
+- `docs/SETUP_UBUNTU.md`: Linux dev environment prerequisites

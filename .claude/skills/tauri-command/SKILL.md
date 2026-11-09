@@ -1,117 +1,86 @@
 ---
 name: tauri-command
-description: Scaffolds a new Tauri IPC command with Rust handler and TypeScript typed wrapper. Use when user says "create a tauri command", "add IPC command", "new command for", "expose to frontend", or needs to add a new Rust-to-TS bridge function.
+description: Adds a Tauri IPC command to the desktop app - the Rust handler, its registration in the three places the ACL needs, and the typed TypeScript wrapper. Use when user says "create a tauri command", "add IPC command", "new command for", "expose to frontend", or needs a new Rust-to-TS bridge function. Not for tools that AI agents call over MCP (use mcp-tool).
 ---
 
 # Tauri Command Scaffolder
 
 > **Execution model (from CLAUDE.md)**: Opus orchestrates, Sonnet builds. If the current session is Opus, do NOT Write/Edit the Rust handler or TS wrapper yourself — delegate Rust work to the `rust-engineer` subagent and TS work to the `typescript-pro` subagent via the `Agent` tool with `model: "sonnet"`. If the current session is already Sonnet, proceed directly.
 
-Creates a complete Tauri IPC command: Rust `#[tauri::command]` handler + TypeScript typed `invoke()` wrapper + hook.
+Creates a complete Tauri IPC command: Rust `#[tauri::command]` handler, registration, capability, and the TypeScript `invoke()` wrapper.
 
 ## Instructions
 
 ### Step 1: Gather Requirements
 
-Ask for:
-- **Command name** (snake_case for Rust, camelCase for TS)
-- **Parameters** and their types
-- **Return type**
-- **Which crate** provides the logic (identity-broker, uadp-client, agent-runtime)
-- **Error cases**
+- **Command name** (snake_case in Rust and on the wire, camelCase for the TS function)
+- **Parameters** and their types, **return type**, **error cases**
+- **Which window may call it**: the main window only, or also the PiP window or a streaming page (those have their own capability files and are deliberately narrow)
+- **Does it touch a secret?** Then it must not return it. Keys and credentials are write-only from TypeScript.
 
-### Step 2: Create Rust Command
+### Step 2: Write the Rust command
 
-File: `apps/desktop/src-tauri/src/commands/{domain}.rs`
+File: `apps/desktop/src-tauri/src/commands/{domain}.rs` (add `pub mod {domain};` to `commands/mod.rs` for a new file). Read a neighbouring command first and follow it; `commands/byok.rs` is a small, typical one.
 
 ```rust
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandResponse {
-    // fields matching what TS expects
+    // fields the frontend reads
 }
 
 #[tauri::command]
-pub async fn command_name(
-    param: ParamType,
-    state: State<'_, AppState>,
-) -> Result<CommandResponse, String> {
-    // Call into shared crate
-    state.inner().crate_instance
-        .method(param)
-        .await
-        .map_err(|e| e.to_string())
+pub async fn command_name(param: String) -> Result<CommandResponse, String> {
+    // validate the input first; convert errors with .map_err(|e| e.to_string())
 }
 ```
 
 Rules:
-- Return `Result<T, String>` — Tauri serializes errors as strings
-- Use `State<'_, AppState>` to access shared crate instances
-- Serde types use `#[serde(rename_all = "camelCase")]` for TS compatibility
-- Never expose private keys or raw crypto material in the response
+- Return `Result<T, String>`.
+- IPC structs here mostly use `#[serde(rename_all = "camelCase")]`; UADP objects stay snake_case. Match the neighbouring types.
+- Validate every argument in Rust. The webview is not trusted to send well-formed input.
+- A command that only the main window may call re-checks the caller's window label (see the commands in `commands/browser_profile.rs`).
+- Commands take `tauri::AppHandle` or `tauri::Window` when they need the app; there is no shared `AppState` struct.
 
-### Step 3: Register Command
+### Step 3: Register it in all three places
 
-Add to `apps/desktop/src-tauri/src/main.rs`:
+A command missing from any of these is refused at run time with "Command not found":
 
-```rust
-.invoke_handler(tauri::generate_handler![
-    commands::domain::command_name,  // add here
-])
-```
+1. `apps/desktop/src-tauri/src/main.rs`: add `commands::{domain}::command_name` to `tauri::generate_handler![...]`.
+2. `apps/desktop/src-tauri/build.rs`: add `"command_name"` to the `AppManifest::commands(&[...])` allowlist.
+3. `apps/desktop/src-tauri/capabilities/default.json`: add `"allow-command-name"` (kebab-case) to `permissions`.
 
-### Step 4: Create TypeScript Wrapper
+`tests/shipped_config.rs` fails if they disagree (`the_invoke_handler_and_the_command_allowlist_agree`, `the_capability_and_the_command_allowlist_agree`).
 
-File: `apps/desktop/src/lib/commands/{domain}.ts`
+### Step 4: TypeScript wrapper
+
+Add the wrapper to `apps/desktop/src/lib/commands.ts`, or to the store module that owns the feature (`apps/desktop/src/store/{feature}.ts`) when the result feeds a signal or store.
 
 ```typescript
 import { invoke } from '@tauri-apps/api/core';
 
 export interface CommandResponse {
-  // mirror Rust struct with camelCase
+  // mirror the Rust struct, camelCase
 }
 
-export async function commandName(param: ParamType): Promise<CommandResponse> {
-  return invoke<CommandResponse>('command_name', { param });
-}
+export const commandName = (param: string): Promise<CommandResponse> =>
+  invoke('command_name', { param });
 ```
 
-### Step 5: Create Hook (if needed)
+The frontend is Solid.js: state lives in signals and stores under `apps/desktop/src/store/`. There is no React, React Query or Zustand.
 
-File: `apps/desktop/src/hooks/use{Domain}.ts`
+### Step 5: Verify
 
-```typescript
-import { commandName } from '../lib/commands/{domain}';
-
-export function useDomain() {
-  // wrap in React Query or Zustand as appropriate
-}
+```bash
+cargo test -p astral-desktop          # includes tests/shipped_config.rs
+cargo clippy --all -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
+pnpm type-check
 ```
 
-### Step 6: Verify
+Then check that the TypeScript interface matches the Rust serde output field by field, and that both sides handle the error cases.
 
-- `cargo check` — Rust compiles
-- TypeScript types match Rust serde output exactly
-- Error cases handled on both sides
+## Example
 
-## Examples
-
-### Example: Add `uadp_fetch` command
-
-User says: "Create a command to fetch UADP data from a service"
-
-1. Rust: `commands/uadp.rs` with `uadp_fetch(service, action, params)`
-2. Returns `UadpResponse` with `items: Vec<UadpObject>`
-3. TS: `lib/commands/uadp.ts` with `uadpFetch()`
-4. Hook: `useUADPFetch` wrapping with React Query
-
-### Example: Add `passkey_register` command
-
-User says: "Add passkey registration command"
-
-1. Rust: `commands/identity.rs` with `passkey_register(service_domain)`
-2. Returns `CreationChallengeResponse` (from webauthn-rs)
-3. TS: `lib/commands/identity.ts` with `passkeyRegister()`
-4. Hook: `usePasskey` with register/authenticate methods
+"Add a command that reports whether a BYOK key is set": `byok_llm_has_key(provider: String) -> Result<bool, String>` in `commands/byok.rs`. It validates the provider string, answers a boolean, and never returns the key.
