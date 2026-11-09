@@ -258,6 +258,11 @@ pub trait Host: Send + Sync + 'static {
     fn on_test_finished(&self, event: crate::savedexec::TestFinished) {
         let _ = event;
     }
+    /// A collection run changed (`tests:collection`): started, a test began
+    /// or ended, or it finished with its report.
+    fn on_collection_progress(&self, event: crate::collections::CollectionRun) {
+        let _ = event;
+    }
     /// An agent asked Astral to show a saved test (`tests:open`). The app
     /// opens its Tests panel with it loaded; it never runs it.
     fn on_test_open(&self, event: crate::savedexec::TestOpen) {

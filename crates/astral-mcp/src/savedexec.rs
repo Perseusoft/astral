@@ -80,6 +80,8 @@ pub(crate) struct SavedCtx {
     /// The record mode the user or agent asked for, over the script's own.
     pub(crate) record: Option<RecordMode>,
     pub(crate) control: Arc<RunControl>,
+    /// The collection run this replay is part of (#36).
+    pub(crate) collection_run: Option<String>,
 }
 
 // ── Run control ──────────────────────────────────────────────────────────────
@@ -523,11 +525,11 @@ pub struct PlayRequest {
 }
 
 /// A replay ready to go: the tab exists, the code and context are built.
-struct Prepared {
+pub(crate) struct Prepared {
     code: String,
-    tab: String,
+    pub(crate) tab: String,
     ctx: Arc<ProjectCtx>,
-    saved: SavedCtx,
+    pub(crate) saved: SavedCtx,
     timeout: Duration,
 }
 
@@ -685,7 +687,7 @@ impl<H: Host> Handler<H> {
             temporary,
             expires_at: temporary.then(|| saved::expiry(now, arg_u64(args, "ttlDays"))),
             project_root: if temporary { root.as_ref().map(|r| r.display().to_string()) } else { None },
-            read_only: false,
+            read_only: arg_bool(args, "readOnly"),
         };
         let (d2, m2, s2) = (dir.clone(), meta.clone(), script.clone());
         let path = tokio::task::spawn_blocking(move || saved::write(&d2, &m2, &s2, replace)).await.map_err(|e| e.to_string())??;
@@ -705,6 +707,7 @@ impl<H: Host> Handler<H> {
             "temporary": temporary,
             "expiresAt": meta.expires_at,
             "credentials": credentials,
+            "readOnly": meta.read_only,
             "warnings": warnings,
             "next": format!("test_run({{id: \"{id}\"}}) replays it; test_open_in_astral({{id: \"{id}\"}}) opens it in Astral so the user can watch it with ▶ Play"),
         })))
@@ -843,7 +846,7 @@ impl<H: Host> Handler<H> {
 
     /// Find the test, its project and env, and the tab (opening one at the
     /// env's base URL when none is given).
-    async fn prepare(&self, req: &PlayRequest, control: Arc<RunControl>, timeout: Duration) -> Result<Prepared, String> {
+    pub(crate) async fn prepare(&self, req: &PlayRequest, control: Arc<RunControl>, timeout: Duration) -> Result<Prepared, String> {
         let projects = self.projects().await;
         let tmp = self.tests_dir();
         let (id, hint) = (req.id.clone(), req.project_root.clone());
@@ -889,11 +892,11 @@ impl<H: Host> Handler<H> {
             format!("const __astralSaved = {opts}; let __astralValue; await astral.test(__astralSaved.name, async () => {{ __astralValue = await (async () => {{{}\n}})(); }}, __astralSaved); return __astralValue;", t.source)
         };
         let ctx = Arc::new(ProjectCtx { root, config: cfg, env: env.clone() });
-        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control };
+        let saved = SavedCtx { test_id: t.meta.id.clone(), ticket: t.meta.ticket.clone(), env_name: env.map(|e| e.name), record, control, collection_run: None };
         Ok(Prepared { code, tab, ctx, saved, timeout })
     }
 
-    async fn execute(&self, p: Prepared) -> ToolOut {
+    pub(crate) async fn execute(&self, p: Prepared) -> ToolOut {
         let control = Arc::clone(&p.saved.control);
         let job = crate::script::ScriptJob {
             code: p.code,
@@ -930,7 +933,7 @@ impl<H: Host> Handler<H> {
 /// controls. Cheap to clone; usable without holding whatever lock guards
 /// the server.
 pub struct Player<H: Host> {
-    shared: Arc<crate::server::Shared<H>>,
+    pub(crate) shared: Arc<crate::server::Shared<H>>,
 }
 
 impl<H: Host> Clone for Player<H> {

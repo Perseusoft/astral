@@ -363,6 +363,9 @@ impl<H: Host> Handler<H> {
                 "test_delete" => self.test_delete(args).await,
                 "test_open_in_astral" => self.test_open_in_astral(args).await,
                 "astral_project_info" => self.astral_project_info(args).await,
+                "collections_list" => self.collections_list(args).await,
+                "collection_run" => self.collection_run_tool(args).await,
+                "test_history" => self.test_history_tool(args).await,
                 "network_requests" => {
                     refresh_capture(host, id).await;
                     let (q, detail, include_bodies) = listing::network_query(args)?;

@@ -112,7 +112,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
         s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
         let _ = write!(
             s,
-            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo mirror their tools (test_run is a tool only). astral.help('tests').",
+            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory mirror their tools (test_run and collection_run are tools only). astral.help('tests').",
             off(ToolGroup::Tests)
         );
         return s;
@@ -157,11 +157,11 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
 }
 
 /// Saved-test tools: one line in the overview instead of one each.
-const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info"];
+const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history"];
 
 /// `astral.help('tests')`: saved tests, projects and credentials (#32).
 pub const SAVED_HELP: &str = r#"Saved tests (tool group "tests"). A flow you tested can be kept as a reproducible test linked to its ticket, replayed by any agent (test_run) and watched by the user: test_open_in_astral({id}) opens Astral's Tests panel with the test loaded and paused, and the user presses ▶ Play (slow motion, pause, step by step); with play: true it also starts it as ▶ Play would, for demos and reviews the user asked you to drive (project tests only). Offer both to the user whenever you test a ticket's flow.
-- test_save({name, script, ticket: 'owner/repo#123', temporary, ttlDays, record, env, replace}) saves the script to <project>/.astral/tests/<id>.astral.js (versioned) or, with temporary: true, to Astral's data folder for ttlDays (default 7). The script must parse and use only credentials the project declares. test_list({ticket}), test_get({id}) (source, metadata, last runs), test_run({id, env, record, tabId}), test_delete({id, confirm}), astral_project_info().
+- test_save({name, script, ticket: 'owner/repo#123', temporary, ttlDays, record, env, replace}) saves the script to <project>/.astral/tests/<id>.astral.js (versioned) or, with temporary: true, to Astral's data folder for ttlDays (default 7). The script must parse and use only credentials the project declares. test_list({ticket}), test_get({id}) (source, metadata, last runs), test_run({id, env, record, tabId}), test_delete({id, confirm}), astral_project_info(). Collections (.astral/config.json collections) run several tests in order: collections_list(), collection_run({id, env}) → pass/fail summary and a report linking each test's; test_history({id, env}) lists earlier runs. On a protected env (envs.<name>.protected, e.g. production) only tests saved with readOnly: true run.
 - The project is your client's root that holds .astral/ or a git repo (MCP roots), or a folder the user added in Astral. Its .astral/config.json: {project, envs: {local: {baseUrl}}, defaultEnv, credentials: {"<name>": {username, password: SecretRef, otpSecret: SecretRef, fields: {"<field>": "text" | SecretRef}}}} with SecretRef = {keychain: "<id>"} (the user sets it in Astral) | {env: "ASTRAL_TEST_<NAME>"} | {local: "<key>"} (.astral/secrets.local.json, gitignored). Plain-text secrets are rejected. Never write a secret in a script, a test, a config or a message.
 - Language: write test names, step names, screenshot names and any expectation/assertion text in English, whatever language the user, the ticket or the page uses; only locators keep the page's own text (e.g. a Spanish button label).
 - In a script: astral.env() → {name, baseUrl}; astral.url('/login') → baseUrl + path (navigate there instead of hard-coding hosts); astral.credential('devlab.demo') → {name, username, fields} (never a secret); astral.fill({locator: {role: 'textbox', name: 'Password'}, credential: 'devlab.demo', field: 'password'}) (also astral.type; field defaults to 'password'; 'username', 'otp' for the current one-time code, or a fields key). Astral resolves the value itself and types it with real key strokes; you get {typed: true, masked: true}, never the value, and reports show ••••••. A secret is typed only into a sensitive field (password, one-time-code, cc-*) on the env's own origin, so it cannot be read back or sent to another site. run_script takes project and env for this outside a saved test.
@@ -432,8 +432,8 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
-        } else if tool == "test_run" {
-            Err("test_run cannot run inside a script: call the test_run tool directly".to_owned())
+        } else if tool == "test_run" || tool == "collection_run" {
+            Err(format!("{tool} cannot run inside a script: call the {tool} tool directly"))
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())
         } else {

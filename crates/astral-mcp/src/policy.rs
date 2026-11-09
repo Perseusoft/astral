@@ -609,7 +609,7 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "test_save",
         group: ToolGroup::Tests,
         needs_tab: false,
-        description: "Save a flow you tested as a reproducible test linked to a ticket, so the user (or any agent) can replay it later. Write name, step names and expectations in English regardless of the user's or the page's language (locators keep the page's text). script is a run_script source, ideally return await astral.test(name, async () => { await astral.step('…', async () => {…}); … }, {record: 'actions'}) — without astral.test the whole script becomes one test. Use astral.url('/path') instead of hard-coded hosts and astral.fill({locator, credential: '<name>', field: 'password'}) instead of typed secrets: the script must only reference credentials the project's .astral/config.json declares, and it must parse. Saved to <project>/.astral/tests/<id>.astral.js (versioned with the repo), or with temporary: true to Astral's data folder for ttlDays (default 7). Returns {id, path}. Then offer test_open_in_astral({id}) so the user can watch it with ▶ Play.",
+        description: "Save a flow you tested as a reproducible test linked to a ticket, so the user (or any agent) can replay it later. Write name, step names and expectations in English regardless of the user's or the page's language (locators keep the page's text). script is a run_script source, ideally return await astral.test(name, async () => { await astral.step('…', async () => {…}); … }, {record: 'actions'}) — without astral.test the whole script becomes one test. Use astral.url('/path') instead of hard-coded hosts and astral.fill({locator, credential: '<name>', field: 'password'}) instead of typed secrets: the script must only reference credentials the project's .astral/config.json declares, and it must parse. Saved to <project>/.astral/tests/<id>.astral.js (versioned with the repo), or with temporary: true to Astral's data folder for ttlDays (default 7). Pass readOnly: true only when the test changes nothing on the server: protected envs (e.g. production) run readOnly tests only. Returns {id, path}. Then offer test_open_in_astral({id}) so the user can watch it with ▶ Play.",
         args: &[
             ("name", r#"{"type":"string","description":"What the test checks, in English, e.g. \"Login with the demo account\"; the id is its slug"}"#, true),
             ("script", r#"{"type":"string","description":"The run_script source (body of an async function)"}"#, true),
@@ -619,6 +619,7 @@ pub const CATALOG: &[ToolSpec] = &[
             ("record", r#"{"type":"string","enum":["off","steps","actions","video"],"description":"Default record mode of its runs (default steps)"}"#, false),
             ("env", r#"{"type":"string","description":"The env it runs against by default (a name from .astral/config.json, or a base URL)"}"#, false),
             ("replace", r#"{"type":"boolean","description":"Overwrite the saved test with the same id"}"#, false),
+            ("readOnly", r#"{"type":"boolean","description":"The test changes nothing on the server (no sign-ups, orders, edits), so it may run on a protected env such as production (default false)"}"#, false),
             PROJECT,
         ],
     },
@@ -675,8 +676,40 @@ pub const CATALOG: &[ToolSpec] = &[
         name: "astral_project_info",
         group: ToolGroup::Tests,
         needs_tab: false,
-        description: "The project Astral uses for saved tests (your client's root with .astral/ or a git repo, or a folder the user added in Astral): its root, envs with base URLs, credential names with which fields they have and whether their secrets are set (never values), and warnings (e.g. .astral/secrets.local.json not gitignored). Use credential names with astral.fill({credential, field}).",
+        description: "The project Astral uses for saved tests (your client's root with .astral/ or a git repo, or a folder the user added in Astral): its root, envs with base URLs (and which are protected), collections, credential names with which fields they have and whether their secrets are set (never values), and warnings (e.g. .astral/secrets.local.json not gitignored). Use credential names with astral.fill({credential, field}).",
         args: &[PROJECT],
+    },
+    ToolSpec {
+        name: "collections_list",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "The project's test collections (.astral/config.json collections: named, ordered lists of saved test ids), one line each with its tests in run order ([readOnly] marks tests allowed on protected envs, [missing] an id with no saved test), plus the envs and which are protected. Run one with collection_run.",
+        args: &[PROJECT],
+    },
+    ToolSpec {
+        name: "collection_run",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Run a collection's saved tests in order against one env, in one visible tab opened at the env's base URL (Astral's Tests panel follows it live), and wait for all of them. On a protected env only readOnly tests run; the others are skipped with the reason. Unknown test ids in the collection are an error. Returns {status, passed, failed, skipped, perTest: [{id, status, runId, reportPath, reason?}], reportHtml}: a collection report (report.json + report.html) that links each test's own report; test_run_get(runId) shows a test's evidence.",
+        args: &[
+            ("id", r#"{"type":"string","description":"A collection id from collections_list, e.g. \"smoke\""}"#, true),
+            ("env", r#"{"type":"string","description":"An env of .astral/config.json (default: defaultEnv)"}"#, false),
+            PROJECT,
+            ("slowMoMs", r#"{"type":"integer","minimum":0,"maximum":5000,"description":"Delay before each action in ms (default 0)"}"#, false),
+            ("record", r#"{"type":"string","enum":["off","steps","actions","video"],"description":"Override every test's record mode"}"#, false),
+        ],
+    },
+    ToolSpec {
+        name: "test_history",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "A saved test's run history on this machine (every replay: test_run, collection_run, ▶ Play), newest first: when, status, env, duration and the run id for test_run_get. env filters to one env. Kept locally, never in the repo, and longer than the run folders themselves.",
+        args: &[
+            TEST_ID,
+            ("env", r#"{"type":"string","description":"Only runs against this env"}"#, false),
+            ("limit", r#"{"type":"integer","minimum":1,"maximum":200,"description":"Newest N runs (default 20)"}"#, false),
+            PROJECT,
+        ],
     },
 ];
 
