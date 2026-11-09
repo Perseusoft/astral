@@ -7,7 +7,8 @@
 //! bridge — is the `astral-mcp` crate. This module is the platform half: it
 //! owns the settings, the per-tab "shared with AI" flags and the capture
 //! scripts, implements [`astral_mcp::server::Host`] against Tauri webviews
-//! (`engine/`: WebKit on macOS, WebView2 over CDP on Windows), and exposes
+//! (`engine/`: WebKit on macOS, WebView2 over CDP on Windows, WebKitGTK on
+//! Linux), and exposes
 //! the commands and events the settings UI and the banner use.
 //!
 //! ## Contract for the frontend (main window only)
@@ -449,7 +450,7 @@ impl DevMcp {
         DevMcpStatus {
             settings: *self.settings.read().unwrap_or_else(std::sync::PoisonError::into_inner),
             listening: *lock(&self.listening),
-            platform_supported: engine::PLATFORM_SUPPORTED,
+            platform_supported: engine::platform_supported(),
             socket_path: self.paths.as_ref().map(|p| p.socket.display().to_string()),
             audit_log_path: self.audit.as_ref().map(|a| a.path().display().to_string()),
             bridge_path: bridge.map(|p| p.display().to_string()),
