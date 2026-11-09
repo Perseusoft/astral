@@ -1,7 +1,8 @@
 import { Elysia, t } from "elysia";
-import { eq, and, desc, lt } from "drizzle-orm";
+import { eq, and, desc, lt, inArray } from "drizzle-orm";
 import { v7 as uuidv7 } from "uuid";
 import { db, schema } from "../db/index.js";
+import { MAX_HISTORY_ROWS } from "../config.js";
 import { authMiddleware, requireScope } from "../middleware/auth.js";
 
 export const historyRoutes = new Elysia({ prefix: "/history" })
@@ -61,8 +62,8 @@ export const historyRoutes = new Elysia({ prefix: "/history" })
     },
     {
       query: t.Object({
-        limit: t.Optional(t.String()),
-        cursor: t.Optional(t.String()),
+        limit: t.Optional(t.String({ maxLength: 6 })),
+        cursor: t.Optional(t.String({ maxLength: 64 })),
       }),
     }
   )
@@ -85,6 +86,22 @@ export const historyRoutes = new Elysia({ prefix: "/history" })
         })
         .returning();
 
+      // Per-user row cap: prune the oldest rows beyond MAX_HISTORY_ROWS.
+      const stale = await db
+        .select({ id: schema.history.id })
+        .from(schema.history)
+        .where(eq(schema.history.userId, auth.user_id))
+        .orderBy(desc(schema.history.createdAt))
+        .offset(MAX_HISTORY_ROWS);
+      if (stale.length > 0) {
+        await db.delete(schema.history).where(
+          and(
+            eq(schema.history.userId, auth.user_id),
+            inArray(schema.history.id, stale.map((r) => r.id))
+          )
+        );
+      }
+
       set.status = 201;
       return {
         id: created.id,
@@ -98,10 +115,10 @@ export const historyRoutes = new Elysia({ prefix: "/history" })
     },
     {
       body: t.Object({
-        agent_id: t.Optional(t.Nullable(t.String())),
+        agent_id: t.Optional(t.Nullable(t.String({ maxLength: 64 }))),
         role: t.String({ maxLength: 20 }),
-        content: t.String(),
-        metadata: t.Optional(t.Nullable(t.Record(t.String(), t.Unknown()))),
+        content: t.String({ maxLength: 65_536 }),
+        metadata: t.Optional(t.Nullable(t.Record(t.String({ maxLength: 128 }), t.Unknown()))),
       }),
     }
   )

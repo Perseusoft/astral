@@ -9,6 +9,8 @@ import { configRoutes } from "./routes/config.js";
 import { agentRoutes } from "./routes/agents.js";
 import { shortcutRoutes } from "./routes/shortcuts.js";
 import { historyRoutes } from "./routes/history.js";
+import { ALLOWED_ORIGINS, MAX_BODY_BYTES } from "./config.js";
+import { publicErrorBody } from "./errors.js";
 
 const PORT = parseInt(process.env.SENTINEL_PORT ?? "4009", 10);
 
@@ -16,7 +18,7 @@ const app = new Elysia()
   // ─── Global middleware ──────────────────────────────────────────────────
   .use(
     cors({
-      origin: true,
+      origin: ALLOWED_ORIGINS,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: [
         "Content-Type",
@@ -29,18 +31,11 @@ const app = new Elysia()
   .use(rateLimitMiddleware)
 
   // ─── Global error handler ──────────────────────────────────────────────
-  .onError(({ error, set }) => {
-    const status = (error as any).status;
-    if (status) {
-      set.status = status;
-    }
-    if (!set.status || set.status === 200) {
-      set.status = 500;
-    }
-    const message = error instanceof Error ? error.message : (error as { message?: string }).message;
-    return {
-      error: message ?? "Internal Server Error",
-    };
+  .onError(({ error, code, set }) => {
+    const status = (error as { status?: number }).status;
+    const { status: out, body } = publicErrorBody(error, code, status, set.status);
+    set.status = out;
+    return body;
   })
 
   // ─── Public: UADP autodiscovery ────────────────────────────────────────
@@ -64,7 +59,7 @@ const app = new Elysia()
   .get("/health", () => ({ status: "ok", service: "astral-sentinel", version: "0.1.0" }))
 
   // ─── Start ─────────────────────────────────────────────────────────────
-  .listen(PORT);
+  .listen({ port: PORT, maxRequestBodySize: MAX_BODY_BYTES });
 
 console.log(`
   ╔══════════════════════════════════════════════╗
