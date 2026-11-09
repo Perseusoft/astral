@@ -586,6 +586,117 @@ pub fn load_config(root: &Path) -> Result<Option<ProjectConfig>, String> {
     parse_config(&raw).map(Some).map_err(|e| format!(".astral/{CONFIG_FILE}: {e}"))
 }
 
+// ── Editing envs (the Tests panel) ──────────────────────────────────────────
+
+/// One env as the UI edits it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvEdit {
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub protected: bool,
+}
+
+/// What `defaultEnv` becomes when envs are saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultEnvEdit<'a> {
+    /// Keep it (dropped if its env is gone).
+    Keep,
+    /// Remove the key.
+    Clear,
+    Set(&'a str),
+}
+
+/// Replace `envs` (and maybe `defaultEnv`) in `.astral/config.json`,
+/// keeping every other key and each kept env's unknown keys. The result is
+/// validated as a whole before anything is written, then written
+/// atomically (temp file + rename, the file's permissions kept). Creates
+/// `.astral/` and the file when missing.
+///
+/// # Errors
+///
+/// Duplicate or invalid env names, a bad URL, a config that is not a JSON
+/// object (fix it by hand first), a symlinked `.astral` or config, I/O.
+pub fn save_envs(root: &Path, envs: &[EnvEdit], default_env: &DefaultEnvEdit<'_>) -> Result<ProjectConfig, String> {
+    let dir = if let Some(d) = astral_dir(root)? {
+        d
+    } else {
+        std::fs::create_dir_all(root.join(ASTRAL_DIR)).map_err(|e| format!("could not create .astral: {e}"))?;
+        root.join(ASTRAL_DIR)
+    };
+    let path = dir.join(CONFIG_FILE);
+    let mut top: Map<String, Value> = match read_small(&path)? {
+        None => Map::new(),
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(Value::Object(m)) => m,
+            _ => return Err(format!(".astral/{CONFIG_FILE} is not a JSON object: fix it by hand before editing envs in Astral")),
+        },
+    };
+    let old: Map<String, Value> = match top.get("envs") {
+        Some(Value::Object(m)) => m.clone(),
+        _ => Map::new(),
+    };
+    let mut next = Map::new();
+    for e in envs {
+        let name = e.name.trim();
+        if !valid_name(name) {
+            return Err(format!("env name {:?}: 1-64 letters, digits, . _ -", e.name.chars().take(64).collect::<String>()));
+        }
+        if next.contains_key(name) {
+            return Err(format!("env {name} is listed twice"));
+        }
+        let mut o = match old.get(name) {
+            Some(Value::Object(m)) => m.clone(),
+            _ => Map::new(),
+        };
+        o.insert("baseUrl".into(), Value::String(e.base_url.trim().to_owned()));
+        if e.protected {
+            o.insert("protected".into(), Value::Bool(true));
+        } else if o.contains_key("protected") {
+            o.insert("protected".into(), Value::Bool(false));
+        }
+        next.insert(name.to_owned(), Value::Object(o));
+    }
+    match default_env {
+        DefaultEnvEdit::Set(d) => {
+            top.insert("defaultEnv".into(), Value::String((*d).to_owned()));
+        }
+        DefaultEnvEdit::Clear => {
+            top.remove("defaultEnv");
+        }
+        DefaultEnvEdit::Keep => {
+            if top.get("defaultEnv").and_then(Value::as_str).is_some_and(|d| !next.contains_key(d)) {
+                top.remove("defaultEnv");
+            }
+        }
+    }
+    top.insert("envs".into(), Value::Object(next));
+    let mut text = serde_json::to_string_pretty(&Value::Object(top)).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let cfg = parse_config(&text)?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("could not write .astral/{CONFIG_FILE}: {e}"))?;
+    Ok(cfg)
+}
+
+/// Write via a temp file in the same folder and rename over `path`, keeping
+/// `path`'s permissions when it exists (a repo file, not a private one).
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    if let Ok(m) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 /// Is `.astral/secrets.local.json` ignored by git?
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1287,6 +1398,57 @@ mod tests {
         assert!(check_protected(&c, Some(&other), "checkout", false).is_ok());
         let info = project_info(Path::new("/nonexistent-astral-root"), "user", &|_| Ok(None));
         assert!(info.envs.is_empty());
+    }
+
+    #[test]
+    fn envs_are_saved_keeping_everything_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let edit = |name: &str, url: &str, protected: bool| EnvEdit { name: name.into(), base_url: url.into(), protected };
+        // No .astral yet: created.
+        let c = save_envs(root, &[edit("local", "http://127.0.0.1:4555", false)], &DefaultEnvEdit::Set("local")).unwrap();
+        assert_eq!(c.default_env.as_deref(), Some("local"));
+        let cfg = root.join(".astral/config.json");
+        std::fs::write(
+            &cfg,
+            r#"{"project": "devlab", "x-team": {"a": 1}, "defaultEnv": "staging",
+                "envs": {"local": {"baseUrl": "http://127.0.0.1:4555", "note": "keep me"}, "staging": {"baseUrl": "https://s.test"}},
+                "credentials": {"demo": {"password": {"local": "pw"}}}, "collections": {"smoke": {"name": "Smoke", "tests": []}}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let c = save_envs(root, &[edit("local", "http://127.0.0.1:4556", false), edit("prod", "https://devlab.test", true)], &DefaultEnvEdit::Keep).unwrap();
+        assert!(c.envs["prod"].protected && c.default_env.is_none(), "defaultEnv dropped with its env");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(v["x-team"]["a"], 1, "unknown keys kept");
+        assert_eq!(v["envs"]["local"]["note"], "keep me", "an env's unknown keys kept");
+        assert_eq!(v["envs"]["local"]["baseUrl"], "http://127.0.0.1:4556");
+        assert!(v["envs"].get("staging").is_none() && v["credentials"]["demo"]["password"]["local"] == "pw" && v["collections"]["smoke"]["name"] == "Smoke");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o644, "a repo file keeps its permissions");
+        }
+        let before = std::fs::read_to_string(&cfg).unwrap();
+        for (envs, msg) in [
+            (vec![edit("bad name", "https://x.test", false)], "env name"),
+            (vec![edit("a", "https://x.test", false), edit("a", "https://y.test", false)], "twice"),
+            (vec![edit("a", "ftp://x.test", false)], "http(s)"),
+            (vec![edit("a", "https://u:p@x.test", false)], "user or password"),
+        ] {
+            assert!(save_envs(root, &envs, &DefaultEnvEdit::Keep).unwrap_err().contains(msg), "{msg}");
+        }
+        assert!(save_envs(root, &[edit("a", "https://x.test", false)], &DefaultEnvEdit::Set("zzz")).unwrap_err().contains("defaultEnv"));
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before, "nothing written when invalid");
+        assert!(!root.join(".astral/config.json.tmp").exists());
+        let c = save_envs(root, &[edit("a", "https://x.test", false)], &DefaultEnvEdit::Clear).unwrap();
+        assert!(c.default_env.is_none() && !c.envs["a"].protected);
+        std::fs::write(&cfg, "[1]").unwrap();
+        assert!(save_envs(root, &[], &DefaultEnvEdit::Keep).unwrap_err().contains("not a JSON object"));
     }
 
     #[test]
