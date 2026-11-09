@@ -271,7 +271,14 @@ async fn phase_2a(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
     astral_desktop::commands::browser::browser_tab_hide(app.clone(), T.into()).await.expect("browser_tab_hide");
     tokio::time::sleep(Duration::from_millis(500)).await;
     let r = text(&mcp.call("click", json!({"tabId": T, "locator": {"role": "button", "name": "Trust me"}})).await);
-    check("a hidden panel is clicked natively and the result says it is off-screen", r.contains("\"input\":\"native\"") && r.contains("\"onScreen\":false"), &r);
+    if cfg!(target_os = "linux") {
+        // tauri-runtime-wry packs a Linux child webview into the window's
+        // GtkBox, so `browser_tab_hide` cannot park it off-screen: the panel
+        // stays visible and the report says so.
+        check("a 'hidden' panel (still on screen on Linux) is clicked natively", r.contains("\"input\":\"native\"") && !r.contains("\"onScreen\":false"), &r);
+    } else {
+        check("a hidden panel is clicked natively and the result says it is off-screen", r.contains("\"input\":\"native\"") && r.contains("\"onScreen\":false"), &r);
+    }
     let v = text(&mcp.call("evaluate", json!({"tabId": T, "expression": "document.body.dataset.trust"})).await);
     check("the hidden page saw a trusted click", v.contains("click:true:trust"), &v);
 }
@@ -451,8 +458,8 @@ async fn phase_errors(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
 }
 
 fn main() {
-    let dir = std::env::var("HOME").expect("HOME");
-    let settings_dir = std::path::Path::new(&dir).join("Library/Application Support/astral");
+    assert!(std::env::var_os("HOME").is_some(), "run with a scratch HOME");
+    let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
     std::fs::write(
         settings_dir.join("devmcp-settings.json"),

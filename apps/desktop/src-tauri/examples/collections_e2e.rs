@@ -108,7 +108,7 @@ async fn scenario(home: PathBuf) {
     let base = std::env::var("SAVED_TESTS_E2E_URL").unwrap_or_else(|_| "http://127.0.0.1:4555".into());
     let bridge = std::env::var("SAVED_TESTS_E2E_BRIDGE").expect("SAVED_TESTS_E2E_BRIDGE");
     let root = make_project(&home, &base);
-    let data_dir = home.join("Library/Application Support/astral");
+    let data_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::write(data_dir.join("projects.json"), json!([{ "root": root.display().to_string(), "addedAt": 1 }]).to_string()).unwrap();
 
     let mut child = tokio::process::Command::new(&bridge).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bridge");
@@ -178,7 +178,7 @@ async fn scenario(home: PathBuf) {
 
 fn main() {
     let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
-    let settings_dir = home.join("Library/Application Support/astral");
+    let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
     std::fs::write(settings_dir.join("devmcp-settings.json"), r#"{"enabled":true,"scope":"browser","groups":{"script":true,"tests":true}}"#).unwrap();
 
