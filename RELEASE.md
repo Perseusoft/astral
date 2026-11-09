@@ -84,6 +84,111 @@ release. Never the other way round.
   literal after the gateway base. `` `${base}/v1/${kind}/action` `` would be
   invisible to it, and the contract would have to name that route by hand.
 
+## Herramientas de desarrollo en las tres plataformas (0.2.0)
+
+Desde 0.2.0 la release publica, además de los instaladores, las herramientas de
+desarrollo y pruebas para macOS, Windows y Linux:
+
+| Pieza | Cómo se publica | Dónde |
+|---|---|---|
+| `astral-mcp` (puente MCP) | Dentro de cada instalador, como `externalBin` de Tauri (`tauri.sidecar.conf.json`, sólo en el job `build`) | `Astral.app/Contents/MacOS/astral-mcp`, junto a `astral.exe` (MSI y NSIS), `/usr/bin/astral-mcp` (.deb y AppImage) |
+| `astral-test` (ejecutor headless) | Descarga propia, jobs `build-astral-test` + `upload-astral-test` | `astral-test/` en el mismo bucket (abajo) |
+
+El job `build` comprueba que el puente está dentro de **todos** los
+instaladores antes de subir nada: firmado en el `.app` (macOS), en el `.deb` y
+en el AppImage (`--appimage-extract`, Linux), y en el MSI (instalación
+administrativa `msiexec /a`) y el NSIS (`7z l`) en Windows; donde el runner
+puede ejecutarlo, también `astral-mcp --version`.
+
+### astral-test en R2
+
+`build-astral-test` compila `astral-test` (`--release --locked`) para
+`aarch64-apple-darwin`, `x86_64-apple-darwin` (cruzado en el runner arm64),
+`x86_64-unknown-linux-gnu` (en ubuntu-22.04: glibc ≥ 2.35) y
+`x86_64-pc-windows-msvc`, y lo empaqueta con
+`scripts/ci/package-astral-test.sh`: un `.tar.gz` (un `.zip` en Windows) con
+el binario en la raíz, más su `.sha256`.
+
+`upload-astral-test` (depende sólo de `preflight` y de ese build: un fallo de
+astral-test no frena los instaladores, ni al revés) comprueba cada archivo
+contra la suma calculada en su runner, escribe y valida el manifiesto con
+`scripts/ci/astral-test-manifest.sh` (jq escribe, python juzga) y sube, con los
+mismos secretos `R2_*` y el mismo bucket que `upload`:
+
+```text
+astral-test/<version>/astral-test-<version>-<triple>.{tar.gz,zip}   inmutable (max-age 1 año)
+astral-test/<version>/SHA256SUMS
+astral-test/<version>/latest.json                                  manifiesto de esa versión
+astral-test/latest/astral-test-<triple>.{tar.gz,zip}               nombre estable (max-age 300)
+astral-test/latest/SHA256SUMS
+astral-test/latest.json                                            el manifiesto; se sube el ÚLTIMO
+```
+
+`astral-releases/` (instaladores y manifiesto del updater) no se toca desde
+estos jobs.
+
+**Formato del manifiesto** (`schema: 1`, ejemplo completo en
+`.github/astral-test-manifest.example.json`, comprobado por
+`apps/landing/src/data/downloads.test.ts`):
+
+```json
+{
+  "schema": 1,
+  "name": "astral-test",
+  "version": "v0.2.0",
+  "date": "2026-11-09T12:00:00Z",
+  "base_url": "https://downloads.perseusoft.tech/astral-test/v0.2.0",
+  "latest_url": "https://downloads.perseusoft.tech/astral-test/latest",
+  "checksums": "SHA256SUMS",
+  "assets": {
+    "macos_arm":   { "target": "aarch64-apple-darwin", "file": "astral-test-v0.2.0-aarch64-apple-darwin.tar.gz",
+                     "latest": "astral-test-aarch64-apple-darwin.tar.gz", "sha256": "<hex>", "size": 5242880 },
+    "macos_intel": { "target": "x86_64-apple-darwin", "…": "…" },
+    "linux_x64":   { "target": "x86_64-unknown-linux-gnu", "…": "…" },
+    "windows_x64": { "target": "x86_64-pc-windows-msvc", "file": "astral-test-v0.2.0-x86_64-pc-windows-msvc.zip", "…": "…" }
+  }
+}
+```
+
+- URL de una versión: `${base_url}/${assets[k].file}`; la más reciente:
+  `${latest_url}/${assets[k].latest}`. `file` y `latest` son nombres sin `/`.
+- `schema` sube si se renombra o quita un campo; añadir campos no lo cambia.
+- La landing enlaza el nombre estable (`ASTRAL_TEST_LATEST_BASE` en
+  `apps/landing/src/data/downloads.ts`), así que no necesita leer el
+  manifiesto. CORS: la regla de `infra/r2/cors.json` es de todo el bucket, así
+  que `astral-test/latest.json` también se puede leer desde la landing sin
+  cambiar nada.
+
+**Tras publicar v0.2.0**, comprobar y activar las descargas:
+
+```bash
+curl -fsS https://downloads.perseusoft.tech/astral-test/latest.json | jq .version
+curl -fsSI https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz | head -1
+```
+
+y poner `ASTRAL_TEST_PUBLISHED = true` en `apps/landing/src/data/downloads.ts`.
+
+### Lo que CI comprueba en cada PR
+
+| Job (`ci.yml`) | SO | Qué demuestra |
+|---|---|---|
+| `test-rust` | ubuntu | clippy + `cargo test --all` |
+| `check-rust (…)` | windows, macos | `cargo check --all-targets`, clippy, `cargo test -p astral-mcp -p astral-test`, `cargo test -p astral-desktop` (en Windows se permite fallar hasta que pase una vez) |
+| `e2e-runner (…)` | ubuntu, windows, macos | `astral-test` en release + DevLab + el Chrome del runner: `doctor --probe` y la colección `smoke` del fixture (4/4); sube `junit.xml` y los informes |
+| `desktop-e2e (…)` | windows, macos, ubuntu | `collections_e2e`: la app Tauri real con pestañas WebView2/WKWebView/WebKitGTK, MCP por el puente, contra DevLab. Ubuntu bajo `xvfb-run` y `continue-on-error` hasta que llegue el motor de Linux (`feat/linux-gtk-engine`) |
+
+Los dos e2e son scripts que se ejecutan igual en local:
+
+```bash
+cargo build --release -p astral-test
+ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' scripts/ci/astral-test-e2e.sh target/release/astral-test
+scripts/ci/desktop-e2e.sh collections_e2e          # Linux: xvfb-run -a scripts/ci/desktop-e2e.sh
+```
+
+`Demo1234!` es la contraseña de la cuenta demo que DevLab siembra
+(`tools/devlab/server.mjs`): un valor público del fixture, no un secreto; por
+eso va en el `env:` del workflow y no en `secrets`.
+
 ## Unsigned builds — user bypass instructions
 
 Builds are currently unsigned. Users need a one-time bypass:
