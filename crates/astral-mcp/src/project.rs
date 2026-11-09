@@ -1041,6 +1041,7 @@ pub struct EnvInfo {
     pub name: String,
     pub base_url: String,
     pub origin: String,
+    /// Protected by its own flag or by sharing the origin of a protected env.
     pub protected: bool,
 }
 
@@ -1148,7 +1149,7 @@ pub fn project_info(root: &Path, origin: &str, keychain: &dyn Fn(&str) -> Result
         origin: origin.to_owned(),
         has_config: cfg.is_some(),
         error,
-        envs: cfg.as_ref().map(|c| c.envs.values().map(|e| EnvInfo { name: e.name.clone(), base_url: e.base_url.to_string(), origin: e.origin(), protected: e.protected }).collect()).unwrap_or_default(),
+        envs: cfg.as_ref().map(|c| c.envs.values().map(|e| EnvInfo { name: e.name.clone(), base_url: e.base_url.to_string(), origin: e.origin(), protected: c.is_protected(e) }).collect()).unwrap_or_default(),
         default_env: cfg.as_ref().and_then(|c| c.default_env.clone()),
         credentials,
         collections: cfg.as_ref().map(|c| c.collections.values().cloned().collect()).unwrap_or_default(),
@@ -1398,6 +1399,11 @@ mod tests {
         assert!(check_protected(&c, Some(&other), "checkout", false).is_ok());
         let info = project_info(Path::new("/nonexistent-astral-root"), "user", &|_| Ok(None));
         assert!(info.envs.is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".astral")).unwrap();
+        std::fs::write(dir.path().join(".astral/config.json"), r#"{"envs": {"a": {"baseUrl": "https://devlab.test/x"}, "prod": {"baseUrl": "https://devlab.test", "protected": true}}}"#).unwrap();
+        let info = project_info(dir.path(), "user", &|_| Ok(None));
+        assert!(info.envs.iter().all(|e| e.protected), "an env on a protected origin is reported protected");
     }
 
     #[test]

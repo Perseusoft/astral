@@ -38,7 +38,7 @@
 //!   // group on, a project test) Rust already started the run as tests_run does: follow runId like a ▶ Play run and
 //!   // say "started by <startedBy>".
 //!
-//! interface Env { name; baseUrl; origin; protected: boolean /* only readOnly tests run there (#36) */ }
+//! interface Env { name; baseUrl; origin; protected: boolean /* only readOnly tests run there (#36); also true for an env on a protected env's origin */ }
 //! interface Collection { id; name; tests: string[] /* test ids, run order */ }
 //! interface ProjectInfo { root; name; origin: 'user'|'mcp'; hasConfig: boolean; error?; envs: Env[];
 //!   defaultEnv?; credentials: …; collections: Collection[]; secretsLocal: { exists, ignored }; warnings: string[] }
