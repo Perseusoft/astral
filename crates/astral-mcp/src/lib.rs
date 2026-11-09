@@ -32,6 +32,7 @@
 //! | [`script`] | `run_script`: the bridge from the sandbox to permission-checked, audited tool calls; `astral.help` |
 //! | [`scripts`] | the isolated-world agent script and the page-world capture script |
 //! | [`untrusted`] | marking page text as untrusted for the agent |
+//! | [`setup`] | `astral-mcp setup`: registering the server with MCP clients (Claude Code, Codex, VS Code, …) |
 //! | [`ui`] | `devtools_show`: driving Astral's DevTools drawer for the user to watch |
 //! | [`urls`] | which URLs an agent may open |
 //! | [`audit`] | the append-only audit log |
@@ -61,6 +62,7 @@ pub mod sandbox;
 pub mod script;
 pub mod scripts;
 pub mod server;
+pub mod setup;
 pub mod snapdiff;
 pub mod sourcemaps;
 pub mod testexec;
