@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use astral_mcp::project::{self, ProjectConfig, SecretRef};
+use astral_mcp::project::{self, EnvConfig, ProjectConfig, SecretRef};
 use astral_mcp::saved::{self, SavedTest};
 
 use crate::contract::{self, Collection};
@@ -68,8 +68,9 @@ pub fn find_root(path: &Path) -> Result<PathBuf, Fatal> {
 ///
 /// An invalid `.astral/config.json` or `collections` (exit 2).
 pub fn load(root: &Path) -> Result<Project, Fatal> {
-    let config = project::load_config(root).map_err(|e| Fatal::usage(e).with_hint("fix .astral/config.json (see docs/Astral_Tests.md)"))?.unwrap_or_default();
-    let collections = contract::collections(root).map_err(|e| Fatal::usage(format!(".astral/config.json: {e}")))?;
+    // Strict, as a CLI should be: collections must name existing tests.
+    let config = project::load_config_checked(root).map_err(|e| Fatal::usage(e).with_hint("fix .astral/config.json (see docs/Astral_Tests.md)"))?.unwrap_or_default();
+    let collections = config.collections.clone();
     let name = config.project.clone().unwrap_or_else(|| root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()));
     let (tests, invalid) = scan_tests(&saved::project_tests_dir(root));
     Ok(Project { root: root.to_path_buf(), name, config, collections, tests, invalid })
@@ -94,7 +95,7 @@ pub fn scan_tests(dir: &Path) -> (Vec<TestEntry>, Vec<(PathBuf, String)>) {
         }
         match saved::read(dir, id) {
             Ok(test) => {
-                let read_only = std::fs::read_to_string(&test.path).is_ok_and(|t| contract::read_only(&t));
+                let read_only = test.meta.read_only;
                 ok.push(TestEntry { test, read_only });
             }
             Err(e) => bad.push((path, e)),
@@ -104,44 +105,62 @@ pub fn scan_tests(dir: &Path) -> (Vec<TestEntry>, Vec<(PathBuf, String)>) {
 }
 
 impl Project {
-    /// The tests to run: `ids`, else a collection's, else all (sorted by id).
+    /// The tests to run — `ids`, else a collection's (in its order), else
+    /// all (sorted by id) — each with the env it runs on and, on a protected
+    /// env, the refusal that keeps a non-`readOnly` test from running.
     ///
     /// # Errors
     ///
-    /// An unknown test or collection, a collection naming a missing test,
-    /// or a project without tests (exit 2).
-    pub fn select(&self, ids: &[String], collection: Option<&str>) -> Result<Vec<&TestEntry>, Fatal> {
-        let known = || self.tests.iter().map(TestEntry::id).collect::<Vec<_>>().join(", ");
-        let wanted: Vec<String> = if !ids.is_empty() {
-            ids.to_vec()
-        } else if let Some(c) = collection {
-            let col = self.collections.get(c).ok_or_else(|| {
-                Fatal::usage(format!(
-                    "no collection {c:?} in .astral/config.json (collections: {})",
-                    if self.collections.is_empty() { "none".to_owned() } else { self.collections.keys().cloned().collect::<Vec<_>>().join(", ") }
-                ))
+    /// An unknown test, collection or env, or a project without tests
+    /// (exit 2).
+    pub fn select(&self, ids: &[String], collection: Option<&str>, env: Option<&str>) -> Result<Vec<Selected<'_>>, Fatal> {
+        if let Some(c) = collection.filter(|_| ids.is_empty()) {
+            let plan = contract::collection_plan(&self.root, &self.config, c, env).map_err(|e| {
+                let known = if self.collections.is_empty() { "none".to_owned() } else { self.collections.keys().cloned().collect::<Vec<_>>().join(", ") };
+                Fatal::usage(format!("{e} (collections: {known})"))
             })?;
-            col.tests.clone()
-        } else {
+            let env_choice = plan.env.as_ref().map(|e| self.choice(e));
+            let mut out = Vec::with_capacity(plan.tests.len());
+            for (t, skip) in plan.tests {
+                let entry = self.tests.iter().find(|x| x.id() == t.meta.id).ok_or_else(|| Fatal::usage(format!("collection {c}: test {} is not a valid saved test", t.meta.id)))?;
+                out.push(Selected { entry, env: plan.env.as_ref().map(|e| e.name.clone()), env_choice: env_choice.clone(), skip, explicit: false });
+            }
+            return Ok(out);
+        }
+        let known = || self.tests.iter().map(TestEntry::id).collect::<Vec<_>>().join(", ");
+        let picked: Vec<&TestEntry> = if ids.is_empty() {
             if self.tests.is_empty() {
                 return Err(Fatal::usage(format!("no saved tests in {}", saved::project_tests_dir(&self.root).display())).with_hint("save one from Astral (test_save) first"));
             }
-            return Ok(self.tests.iter().collect());
-        };
-        let mut out = Vec::with_capacity(wanted.len());
-        for id in &wanted {
-            let t = self.tests.iter().find(|t| t.id() == id).ok_or_else(|| {
-                let why = self.invalid.iter().find(|(p, _)| p.file_name().is_some_and(|n| n.to_string_lossy() == format!("{id}{}", saved::FILE_SUFFIX))).map(|(_, e)| e.clone());
-                match why {
-                    Some(e) => Fatal::usage(format!("test {id} is not a valid saved test: {e}")),
-                    None => Fatal::usage(format!("no saved test {id} (tests: {})", known())),
+            self.tests.iter().collect()
+        } else {
+            let mut out: Vec<&TestEntry> = Vec::with_capacity(ids.len());
+            for id in ids {
+                let t = self.tests.iter().find(|t| t.id() == id).ok_or_else(|| {
+                    let why = self.invalid.iter().find(|(p, _)| p.file_name().is_some_and(|n| n.to_string_lossy() == format!("{id}{}", saved::FILE_SUFFIX))).map(|(_, e)| e.clone());
+                    match why {
+                        Some(e) => Fatal::usage(format!("test {id} is not a valid saved test: {e}")),
+                        None => Fatal::usage(format!("no saved test {id} (tests: {})", known())),
+                    }
+                })?;
+                if !out.iter().any(|x| x.id() == id) {
+                    out.push(t);
                 }
-            })?;
-            if !out.iter().any(|x: &&TestEntry| x.id() == id) {
-                out.push(t);
             }
-        }
-        Ok(out)
+            out
+        };
+        Ok(picked
+            .into_iter()
+            .map(|entry| {
+                let e = self.env_config_for(env, entry);
+                let skip = contract::may_run(&self.config, e.as_ref(), entry.id(), entry.read_only).err();
+                Selected { entry, env: env.map(str::to_owned), env_choice: e.as_ref().map(|e| self.choice(e)), skip, explicit: !ids.is_empty() }
+            })
+            .collect())
+    }
+
+    fn choice(&self, e: &EnvConfig) -> EnvChoice {
+        EnvChoice { name: e.name.clone(), base_url: e.base_url.to_string(), protected: contract::is_protected(&self.config, e) }
     }
 
     /// The env `--env` names (checked), for `run_start`.
@@ -150,42 +169,30 @@ impl Project {
     ///
     /// An env that is neither in the config nor an http(s) URL (exit 2).
     pub fn check_env(&self, env: Option<&str>) -> Result<Option<EnvChoice>, Fatal> {
-        match env {
-            Some(e) if is_url(e) => Ok(Some(EnvChoice { name: "url".into(), base_url: e.to_owned(), protected: false })),
-            _ => {
-                let picked = self.config.env(env).map_err(Fatal::usage)?;
-                Ok(picked.map(|p| EnvChoice {
-                    name: p.name.clone(),
-                    base_url: p.base_url.to_string(),
-                    protected: contract::env_protected(&self.root, &p.name).unwrap_or(false),
-                }))
-            }
+        match env.and_then(env_from_url) {
+            Some(u) => Ok(Some(self.choice(&u))),
+            None => Ok(self.config.env(env).map_err(Fatal::usage)?.map(|p| self.choice(p))),
         }
     }
 
     /// The env a test runs against, as `savedexec` picks it: `--env`, else
     /// the test's own, else its base URL, else the config's default.
     #[must_use]
-    pub fn env_for(&self, asked: Option<&str>, t: &TestEntry) -> Option<EnvChoice> {
+    pub fn env_config_for(&self, asked: Option<&str>, t: &TestEntry) -> Option<EnvConfig> {
         let m = &t.test.meta;
         if let Some(e) = asked.or(m.env.as_deref()) {
-            if is_url(e) {
-                return Some(EnvChoice { name: "url".into(), base_url: e.to_owned(), protected: false });
-            }
-            return self.config.env(Some(e)).ok().flatten().map(|p| EnvChoice {
-                name: p.name.clone(),
-                base_url: p.base_url.to_string(),
-                protected: contract::env_protected(&self.root, &p.name).unwrap_or(false),
-            });
+            return env_from_url(e).or_else(|| self.config.env(Some(e)).ok().flatten().cloned());
         }
-        if let Some(u) = m.base_url.as_deref().filter(|u| is_url(u)) {
-            return Some(EnvChoice { name: "url".into(), base_url: u.to_owned(), protected: false });
+        if let Some(u) = m.base_url.as_deref().and_then(env_from_url) {
+            return Some(u);
         }
-        self.config.env(None).ok().flatten().map(|p| EnvChoice {
-            name: p.name.clone(),
-            base_url: p.base_url.to_string(),
-            protected: contract::env_protected(&self.root, &p.name).unwrap_or(false),
-        })
+        self.config.env(None).ok().flatten().cloned()
+    }
+
+    /// [`Self::env_config_for`], as reported.
+    #[must_use]
+    pub fn env_for(&self, asked: Option<&str>, t: &TestEntry) -> Option<EnvChoice> {
+        self.env_config_for(asked, t).map(|e| self.choice(&e))
     }
 
     /// Every secret value the project's credentials resolve to here (env
@@ -255,8 +262,23 @@ pub fn suggested_env(credential: &str, field: &str) -> String {
     format!("{}{up}", project::ENV_PREFIX)
 }
 
-fn is_url(s: &str) -> bool {
-    url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+/// An env made of a bare http(s) URL (as `savedexec` makes one).
+fn env_from_url(s: &str) -> Option<EnvConfig> {
+    let u = url::Url::parse(s).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())?;
+    Some(EnvConfig { name: "url".into(), base_url: u, protected: false })
+}
+
+/// A test picked to run.
+#[derive(Debug, Clone)]
+pub struct Selected<'a> {
+    pub entry: &'a TestEntry,
+    /// The env name (or URL) to replay it on; `None`: the test's own.
+    pub env: Option<String>,
+    pub env_choice: Option<EnvChoice>,
+    /// Why it may not run here (protected env, not `readOnly`).
+    pub skip: Option<String>,
+    /// Named with `--test` (a refusal is then an error, not a skip).
+    pub explicit: bool,
 }
 
 /// The env a test (or the run) uses.
@@ -317,14 +339,35 @@ mod tests {
     fn selection_by_id_collection_or_all() {
         let d = project_dir();
         let p = load(d.path()).unwrap();
-        assert_eq!(p.select(&[], None).unwrap().len(), 2);
-        assert_eq!(p.select(&["b-home".into()], None).unwrap()[0].id(), "b-home");
-        let smoke: Vec<&str> = p.select(&[], Some("smoke")).unwrap().into_iter().map(TestEntry::id).collect();
-        assert_eq!(smoke, ["b-home", "a-login"], "a collection keeps its own order");
-        assert!(p.select(&["nope".into()], None).unwrap_err().message.contains("a-login, b-home"));
-        assert!(p.select(&["c-bad".into()], None).unwrap_err().message.contains("not a valid saved test"));
-        assert!(p.select(&[], Some("smok")).unwrap_err().message.contains("broken, smoke"));
-        assert!(p.select(&[], Some("broken")).is_err());
+        let ids = |v: Vec<Selected<'_>>| v.iter().map(|s| s.entry.id().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids(p.select(&[], None, None).unwrap()), ["a-login", "b-home"]);
+        assert_eq!(ids(p.select(&["b-home".into()], None, None).unwrap()), ["b-home"]);
+        assert_eq!(ids(p.select(&[], Some("smoke"), None).unwrap()), ["b-home", "a-login"], "a collection keeps its own order");
+        assert!(p.select(&["nope".into()], None, None).unwrap_err().message.contains("a-login, b-home"));
+        assert!(p.select(&["c-bad".into()], None, None).unwrap_err().message.contains("not a valid saved test"));
+        assert!(p.select(&[], Some("smok"), None).unwrap_err().message.contains("smoke"));
+    }
+
+    #[test]
+    fn protected_envs_skip_tests_that_are_not_read_only() {
+        let d = project_dir();
+        let p = load(d.path()).unwrap();
+        let col = p.select(&[], Some("smoke"), Some("prod")).unwrap();
+        assert!(col[0].skip.is_none() && !col[0].explicit, "b-home is readOnly");
+        assert!(col[1].skip.as_deref().unwrap().contains("not marked readOnly"), "the app's refusal");
+        assert_eq!(col[1].env.as_deref(), Some("prod"));
+        let named = p.select(&["a-login".into()], None, Some("prod")).unwrap();
+        assert!(named[0].skip.is_some() && named[0].explicit);
+        let url = p.select(&["a-login".into()], None, Some("https://lab.test/")).unwrap();
+        assert!(url[0].skip.is_some(), "a bare URL on a protected origin is protected");
+        assert!(p.select(&[], None, Some("local")).unwrap().iter().all(|s| s.skip.is_none()));
+    }
+
+    #[test]
+    fn a_collection_naming_a_missing_test_is_a_config_error() {
+        let d = project_dir();
+        std::fs::write(d.path().join(".astral/config.json"), r#"{"envs":{"local":{"baseUrl":"http://127.0.0.1:4555"}},"collections":{"broken":{"tests":["missing"]}}}"#).unwrap();
+        assert_eq!(load(d.path()).unwrap_err().exit, crate::Exit::Usage);
     }
 
     #[test]

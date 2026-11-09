@@ -15,7 +15,7 @@ pub fn to_json(p: &Project) -> Value {
         .config
         .envs
         .values()
-        .map(|e| json!({ "name": e.name, "baseUrl": e.base_url.as_str(), "protected": crate::contract::env_protected(&p.root, &e.name).unwrap_or(false) }))
+        .map(|e| json!({ "name": e.name, "baseUrl": e.base_url.as_str(), "protected": crate::contract::is_protected(&p.config, e) }))
         .collect();
     let tests: Vec<Value> = p
         .tests
@@ -62,7 +62,7 @@ pub fn to_text(p: &Project) -> String {
             .values()
             .map(|e| {
                 let def = if p.config.default_env.as_deref() == Some(e.name.as_str()) { ", default" } else { "" };
-                let prot = if crate::contract::env_protected(&p.root, &e.name).unwrap_or(false) { ", protected" } else { "" };
+                let prot = if crate::contract::is_protected(&p.config, e) { ", protected" } else { "" };
                 format!("{} {}{def}{prot}", e.name, e.base_url)
             })
             .collect();

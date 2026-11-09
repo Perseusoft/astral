@@ -140,7 +140,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     args.validate()?;
     let root = project::find_root(&args.path)?;
     let proj = project::load(&root)?;
-    let selected = proj.select(&args.tests, args.collection.as_deref())?;
+    let selected = proj.select(&args.tests, args.collection.as_deref(), args.env.as_deref())?;
     let run_env = proj.check_env(args.env.as_deref())?;
     std::fs::create_dir_all(out).map_err(|e| Fatal::usage(format!("could not create --out {}: {e}", out.display())))?;
     let found = discover::find(env);
@@ -167,7 +167,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
         project: ProjectRef { root: root.display().to_string(), name: proj.name.clone() },
         env: run_env.as_ref().map(|e| EnvRef { name: e.name.clone(), base_url: e.base_url.clone(), protected: e.protected }),
         engine: eng.info.clone(),
-        tests: selected.iter().map(|t| t.id().to_owned()).collect(),
+        tests: selected.iter().map(|s| s.entry.id().to_owned()).collect(),
         out: out.display().to_string(),
     }));
 
@@ -175,7 +175,8 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     let mut exit = Exit::Pass;
     let mut stop_reason: Option<String> = None;
     let total = selected.len();
-    for (i, t) in selected.iter().enumerate() {
+    for (i, sel) in selected.iter().enumerate() {
+        let t = sel.entry;
         if stop_reason.is_none() && interrupted.load(Ordering::SeqCst) {
             stop_reason = Some("interrupted (Ctrl-C)".into());
         }
@@ -194,26 +195,23 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
             emitter.emit(&Event::TestEnd(end));
             continue;
         }
-        let env_choice = proj.env_for(args.env.as_deref(), t);
-        if let Some(e) = env_choice.as_ref().filter(|e| e.protected) {
-            if let Err(why) = crate::contract::may_run(&e.name, true, t.read_only) {
-                emitter.emit(&Event::TestStart(start));
-                let explicit = args.tests.iter().any(|x| x == t.id());
-                let mut end = skipped(t, why.clone());
-                if explicit {
-                    // Asked for by name: refusing it is a usage error, not a quiet skip.
-                    end.status = TestStatus::Error;
-                    end.skip_reason = None;
-                    end.failure = Some(simple_failure(FailureKind::Config, why, None));
-                    exit = exit.worst(Exit::Usage);
-                }
-                totals.add(end.status);
-                emitter.emit(&Event::TestEnd(end));
-                continue;
+        if let Some(why) = &sel.skip {
+            // Protected env, test not readOnly: the app's refusal as the reason.
+            emitter.emit(&Event::TestStart(start));
+            let mut end = skipped(t, why.clone());
+            if sel.explicit {
+                // Asked for by name: refusing it is a usage error, not a quiet skip.
+                end.status = TestStatus::Error;
+                end.skip_reason = None;
+                end.failure = Some(simple_failure(FailureKind::Config, why.clone(), None));
+                exit = exit.worst(Exit::Usage);
             }
+            totals.add(end.status);
+            emitter.emit(&Event::TestEnd(end));
+            continue;
         }
         emitter.emit(&Event::TestStart(start));
-        let end = run_one(args, &proj, t, &eng, &host, &runner, &tracker, emitter, out).await;
+        let end = run_one(args, &proj, t, sel.env.clone(), &eng, &host, &runner, &tracker, emitter, out).await;
         let status = end.status;
         let kind = end.failure.as_ref().map(|f| f.kind);
         totals.add(status);
@@ -313,7 +311,7 @@ fn settle_dir(out: &Path, report_id: &str, test_id: &str) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one test, its context
-async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, eng: &Engine, host: &Arc<BrowserHost>, runner: &HeadlessRunner<BrowserHost>, tracker: &Mutex<Tracker>, emitter: &Emitter, out: &Path) -> TestEnd {
+async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, env: Option<String>, eng: &Engine, host: &Arc<BrowserHost>, runner: &HeadlessRunner<BrowserHost>, tracker: &Mutex<Tracker>, emitter: &Emitter, out: &Path) -> TestEnd {
     let t0 = Instant::now();
     let secrets = proj.known_secrets();
     {
@@ -325,7 +323,7 @@ async fn run_one(args: &RunArgs, proj: &Project, t: &TestEntry, eng: &Engine, ho
     let req = HeadlessRequest {
         id: t.id().to_owned(),
         project_root: proj.root.clone(),
-        env: args.env.clone(),
+        env,
         record: args.record.map(|r| r.as_str().to_owned()),
         timeout: Duration::from_millis(args.timeout_ms),
     };
