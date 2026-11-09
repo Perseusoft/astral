@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Developer mode on Linux: agents connect over MCP and drive WebKitGTK panels with the same tools as on macOS (DevTools feed, saved tests and ▶ Play, collections, screenshots, real clicks and keystrokes, keychain credentials through the Secret Service, clearing site data, page performance). It needs WebKitGTK 2.40 or later; on an older system Astral still starts and Developer mode says what is missing. Test videos are animated PNGs on Linux.
+
 ## [0.2.0] - 2026-11-09
 
 ### Added

@@ -3,9 +3,13 @@
 Punto de entrada para probar páginas con agentes de IA en Astral. Cada sección
 resume una pieza y enlaza a su documento o código de referencia.
 
-> **Plataforma**: el modo Desarrollador (servidor MCP, test runs, pruebas
-> guardadas) funciona hoy en **macOS** (`platformSupported` es falso en el
-> resto). La grabación en vídeo usa AVFoundation y también es sólo macOS.
+> **Plataforma**: el modo Desarrollador (servidor MCP, DevTools, test runs,
+> pruebas guardadas, colecciones) funciona en **macOS** (WebKit), **Linux**
+> (WebKitGTK 2.40 o posterior) y **Windows** (WebView2; pendiente de
+> verificar en una máquina real). `platformSupported` es falso en otros
+> sistemas y en Linux con un WebKitGTK anterior a 2.40. La grabación en MP4
+> usa AVFoundation y es sólo macOS; en el resto queda el PNG animado. Detalle
+> por sistema en [Astral_Tests.md](Astral_Tests.md#plataformas-34).
 
 ## 1. Conectar un agente
 
