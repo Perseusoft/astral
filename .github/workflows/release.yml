@@ -274,13 +274,46 @@ jobs:
             "${APP}/Contents/MacOS/astral-mcp" --version
           fi
 
-      - name: The bundled MCP bridge is inside the .deb (Linux)
+      - name: The bundled MCP bridge is inside the .deb and the AppImage (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         shell: bash
         run: |
           set -euo pipefail
           DEB=$(find target/release/bundle/deb -name "*.deb" | head -1)
           dpkg-deb -c "${DEB}" | grep -E "usr/bin/astral-mcp$"
+          # The AppImage is what the download page offers first on Linux.
+          # --appimage-extract needs no FUSE; it unpacks to ./squashfs-root.
+          APPIMAGE=$(find target/release/bundle/appimage -name "*.AppImage" | head -1)
+          WORK=$(mktemp -d)
+          cp "${APPIMAGE}" "${WORK}/a.AppImage"
+          chmod +x "${WORK}/a.AppImage"
+          (cd "${WORK}" && ./a.AppImage --appimage-extract >/dev/null)
+          test -x "${WORK}/squashfs-root/usr/bin/astral-mcp"
+          "${WORK}/squashfs-root/usr/bin/astral-mcp" --version
+
+      - name: The bundled MCP bridge is inside the .msi and the NSIS installer (Windows)
+        # The bundler copies every `externalBin` into both Windows installers,
+        # beside astral.exe — where devmcp::resolve_bridge looks for it. The MSI
+        # is unpacked with an administrative install (no system change), the
+        # NSIS installer is listed with 7-Zip (preinstalled on the runner).
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Get-ChildItem -Recurse target/release/bundle/msi -Filter *.msi | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'msi-admin'
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$dest`"")
+          if ($p.ExitCode -ne 0) { throw "msiexec /a exited $($p.ExitCode)" }
+          $bridge = Get-ChildItem -Recurse $dest -Filter astral-mcp.exe | Select-Object -First 1
+          if (-not $bridge) { throw "astral-mcp.exe is not in $($msi.Name)" }
+          $app = Get-ChildItem $bridge.DirectoryName -Filter *.exe | Where-Object Name -ne 'astral-mcp.exe'
+          Write-Host "MSI: $($bridge.FullName), beside: $($app.Name -join ', ')"
+          & $bridge.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "astral-mcp.exe --version exited $LASTEXITCODE" }
+          $nsis = Get-ChildItem -Recurse target/release/bundle/nsis -Filter *-setup.exe | Select-Object -First 1
+          $listing = & 7z l $nsis.FullName
+          if (-not ($listing | Select-String -SimpleMatch 'astral-mcp.exe')) { throw "astral-mcp.exe is not in $($nsis.Name)" }
+          Write-Host "NSIS: astral-mcp.exe listed in $($nsis.Name)"
 
       - name: List produced bundles (debug)
         shell: bash
@@ -353,6 +386,184 @@ jobs:
             target/*/release/bundle/**/*.app.tar.gz
             target/release/bundle/**/*-setup.exe
             target/*/release/bundle/**/*-setup.exe
+
+  # ── astral-test: the headless runner, as a download of its own ─────────
+  #
+  # crates/astral-test, one binary per platform, for people's CI and for AI
+  # agents (docs/Astral_Test_Runner.md). It shares no file with the desktop
+  # installers and is published under its own prefix with its own manifest
+  # (`upload-astral-test` below), so it is built in its own matrix: a failure
+  # here does not hold the desktop release, and the reverse.
+  #
+  # Linux is built on ubuntu-22.04 like the desktop .deb, so the binary needs
+  # no newer glibc than 2.35. The binary is `--locked` to Cargo.lock: what is
+  # published is what CI tested.
+  build-astral-test:
+    needs: [preflight]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.platform }}
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: astral-test-${{ matrix.target }}
+
+      - name: Build astral-test
+        run: cargo build --release --locked -p astral-test --target ${{ matrix.target }}
+
+      - name: The binary runs (where the runner can execute it)
+        # The x86_64 macOS leg cross-compiles on an arm64 runner; Rosetta may
+        # or may not be there, so that leg only checks the architecture.
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          EXE=""
+          case "$TARGET" in *windows*) EXE=".exe" ;; esac
+          BIN="target/${TARGET}/release/astral-test${EXE}"
+          if [ "$TARGET" = "x86_64-apple-darwin" ]; then
+            lipo -archs "$BIN" | grep -qx x86_64
+          else
+            "$BIN" --version | grep -F "${VERSION#v}"
+          fi
+
+      - name: Package (tar.gz, zip on Windows) with its checksum
+        shell: bash
+        run: bash scripts/ci/package-astral-test.sh "$VERSION" "${{ matrix.target }}" dist
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: astral-test-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Publishes astral-test to R2 next to the desktop installers, under its own
+  # prefix (the layout and the manifest are in scripts/ci/astral-test-manifest.sh
+  # and RELEASE.md, "astral-test en R2"):
+  #
+  #   astral-test/<version>/astral-test-<version>-<triple>.{tar.gz,zip}
+  #   astral-test/<version>/SHA256SUMS
+  #   astral-test/<version>/latest.json      this release's manifest, frozen
+  #   astral-test/latest/astral-test-<triple>.{tar.gz,zip}   stable names
+  #   astral-test/latest/SHA256SUMS
+  #   astral-test/latest.json                the manifest, written LAST
+  #
+  # Same secrets and same bucket as `upload`; `astral-releases/` is never
+  # touched from here.
+  upload-astral-test:
+    needs: [preflight, build-astral-test]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Check the release ref
+        shell: bash
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'${VERSION}' is not a release tag. Dispatch this workflow from a tag, not a branch."
+            exit 1
+          fi
+
+      # Before the download, for the same reason as in `upload`: checkout
+      # cleans the workspace.
+      - uses: actions/checkout@v4
+
+      - name: Download the astral-test packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: astral-test-*
+          path: astral-test-dist
+
+      - name: Build and check the publish tree and the manifest
+        # Verifies every archive against the checksum its build leg computed,
+        # writes SHA256SUMS and latest.json with jq, then re-reads them with
+        # python against the files (the writer is not the judge).
+        run: bash scripts/ci/astral-test-manifest.sh "$VERSION" astral-test-dist astral-test-publish
+
+      - name: Install AWS CLI v2
+        run: |
+          if command -v aws >/dev/null 2>&1; then
+            echo "aws already installed: $(aws --version)"
+            exit 0
+          fi
+          curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+          unzip -q /tmp/awscliv2.zip -d /tmp
+          sudo /tmp/aws/install --update
+          aws --version
+
+      - name: Upload astral-test to R2
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          set -euo pipefail
+          PUB=astral-test-publish
+
+          put() {  # put <local file> <key> <content-type> <cache-control> [disposition]
+            local args=(--endpoint-url "${R2_ENDPOINT}" --content-type "$3" --cache-control "$4")
+            if [ -n "${5:-}" ]; then args+=(--content-disposition "attachment; filename=\"$5\""); fi
+            echo "Uploading: $2"
+            aws s3 cp "$1" "s3://${R2_BUCKET}/$2" "${args[@]}"
+            # Same rule as the desktop updater artifacts: prove the object is
+            # there before a manifest names it.
+            aws s3api head-object --bucket "${R2_BUCKET}" --key "$2" --endpoint-url "${R2_ENDPOINT}" >/dev/null
+          }
+          type_of() {
+            case "$1" in
+              *.tar.gz) echo application/gzip ;;
+              *.zip)    echo application/zip ;;
+              *)        echo text/plain ;;
+            esac
+          }
+
+          # 1. The versioned folder: immutable once written.
+          for f in "${PUB}/${VERSION}"/astral-test-*; do
+            name=$(basename "$f")
+            put "$f" "astral-test/${VERSION}/${name}" "$(type_of "$name")" "public, max-age=31536000, immutable" "$name"
+          done
+          put "${PUB}/${VERSION}/SHA256SUMS" "astral-test/${VERSION}/SHA256SUMS" "text/plain" "public, max-age=31536000, immutable"
+          put "${PUB}/${VERSION}/latest.json" "astral-test/${VERSION}/latest.json" "application/json" "public, max-age=31536000, immutable"
+
+          # 2. Stable names: overwritten every release, so short-lived in caches.
+          for f in "${PUB}/latest"/astral-test-*; do
+            name=$(basename "$f")
+            put "$f" "astral-test/latest/${name}" "$(type_of "$name")" "public, max-age=300" "$name"
+          done
+          put "${PUB}/latest/SHA256SUMS" "astral-test/latest/SHA256SUMS" "text/plain" "public, max-age=300"
+
+          # 3. The manifest last: readers never see a version whose files are
+          #    not all there yet.
+          put "${PUB}/latest.json" "astral-test/latest.json" "application/json" "public, max-age=300"
+
+          echo "=== astral-test published ==="
+          echo "Manifest:  https://downloads.perseusoft.tech/astral-test/latest.json"
+          echo "Versioned: https://downloads.perseusoft.tech/astral-test/${VERSION}/"
 
   upload:
     needs: [gateway-contract, preflight, build]
