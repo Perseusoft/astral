@@ -66,7 +66,12 @@ impl Host for Fake {
 }
 
 fn fake(agent: bool) -> Fake {
-    let t = now();
+    fake_at(agent, now())
+}
+
+/// The fake page with its marks stamped relative to `t`, so a test can stamp
+/// a record with the same clock reading (a second `now()` may be later).
+fn fake_at(agent: bool, t: i64) -> Fake {
     // Popped from the end: the first document, then the reloaded one.
     let drains = vec![
         json!({"navs": [{"kind": "reload", "url": "http://localhost:4555/", "ts": t - 1000}],
@@ -166,8 +171,11 @@ async fn a_shared_tab_feeds_both_and_the_agent_never_sees_the_document_row() {
 #[tokio::test]
 async fn page_performance_reaches_the_agent_only_on_a_reachable_tab() {
     for agent in [false, true] {
-        let host = fake(agent);
+        // One clock reading for the reload mark and the record's timeOrigin:
+        // they must match within SAME_DOCUMENT_MS (2 ms) to link, and two
+        // separate now() calls drift past that when the machine is busy.
         let t = now();
+        let host = fake_at(agent, t);
         *host.resources.lock().unwrap() = vec![json!({"ok": true, "value": {"resources": [], "perf": {
             "doc": "abc", "url": "http://localhost:4555/", "timeOrigin": t - 1000, "phase": "loaded",
             "types": ["navigation", "paint", "largest-contentful-paint", "event"],
