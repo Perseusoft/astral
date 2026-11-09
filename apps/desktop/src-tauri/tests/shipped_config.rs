@@ -529,17 +529,42 @@ fn the_updater_reads_the_same_manifest_the_download_page_does() {
         "the updater endpoint must be the manifest the download page already reads"
     );
 
+    // The landing keeps every download URL in one typed module; the download
+    // component fetches its `DESKTOP_MANIFEST_URL`, built from `RELEASE_HOST`.
+    let downloads = std::fs::read_to_string(repo_root().join("apps/landing/src/data/downloads.ts"))
+        .expect("the landing downloads list must be readable");
+    let manifest_url = ts_const(&downloads, "DESKTOP_MANIFEST_URL").map(|v| {
+        let host = ts_const(&downloads, "RELEASE_HOST").unwrap_or_default();
+        v.replace("${RELEASE_HOST}", &host)
+    });
+    assert_eq!(
+        manifest_url.as_deref(),
+        Some(RELEASE_MANIFEST_URL),
+        "apps/landing/src/data/downloads.ts DESKTOP_MANIFEST_URL is no longer \
+         {RELEASE_MANIFEST_URL}. One manifest serves both; if the download page moved, the \
+         updater has to move with it — or the decision to split them has to be made \
+         deliberately, not by drift"
+    );
+
     let download_page = std::fs::read_to_string(
         repo_root().join("apps/landing/src/components/Download.tsx"),
     )
     .expect("the landing download component must be readable");
-
     assert!(
-        download_page.contains(RELEASE_MANIFEST_URL),
-        "apps/landing/src/components/Download.tsx no longer reads {RELEASE_MANIFEST_URL}. \
-         One manifest serves both; if the download page moved, the updater has to move with \
-         it — or the decision to split them has to be made deliberately, not by drift"
+        download_page.contains("DESKTOP_MANIFEST_URL"),
+        "apps/landing/src/components/Download.tsx no longer reads DESKTOP_MANIFEST_URL \
+         ({RELEASE_MANIFEST_URL}); the download page and the updater must read one manifest"
     );
+}
+
+/// The value of `export const NAME = "…"` or `` = `…` `` in a TypeScript
+/// source, without its quotes.
+fn ts_const(source: &str, name: &str) -> Option<String> {
+    let decl = format!("const {name} = ");
+    let rest = &source[source.find(&decl)? + decl.len()..];
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '`' | '\''))?;
+    let body = &rest[1..];
+    Some(body[..body.find(quote)?].to_owned())
 }
 
 /// **The break that made the signature pointless.** CI has supplied
