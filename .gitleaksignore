@@ -5,3 +5,10 @@
 # A unit-test JWT with a fake signature ("s3cr3t-s1gnatur3") in a test module
 # of a file that no longer exists.
 c0cb99bc119b8998d5e4845c2b2248b668ea7211:apps/desktop/src-tauri/src/credential.rs:jwt:48
+
+# Fake secrets in unit-test fixtures (not real credentials).
+22efbc66529057d2450b14d6f2c971fe38a831b5:crates/astral-mcp/src/feed.rs:generic-api-key:893
+e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:stripe-access-token:258
+e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:jwt:290
+e4807dca7f90c8f899678bf1d31317b56877eeb2:crates/astral-mcp/src/redact.rs:gcp-api-key:296
+720bc4fa29661146b81252fd77b2af9e98d187a6:crates/astral-mcp/src/errors.rs:jwt:918
