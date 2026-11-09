@@ -18,8 +18,50 @@ sin duplicar (ver [Arquitectura](#arquitectura-la-costura)).
 
 ## Instalación
 
+### Binario publicado (desde 0.2.0)
+
+Cada release sube `astral-test` para macOS (Apple Silicon e Intel), Linux x64
+y Windows x64 a `downloads.perseusoft.tech` (formato y rutas en
+[RELEASE.md](../RELEASE.md#astral-test-en-r2)). El binario va en la raíz del
+archivo:
+
+| Plataforma | Archivo estable (siempre la última versión) |
+|---|---|
+| macOS Apple Silicon | `astral-test/latest/astral-test-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `astral-test/latest/astral-test-x86_64-apple-darwin.tar.gz` |
+| Linux x64 (glibc ≥ 2.35) | `astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows x64 (opcional, ver abajo) | `astral-test/latest/astral-test-x86_64-pc-windows-msvc.zip` |
+
+Windows aún no está verificado (#34): una release puede salir sin el binario
+de Windows. En ese caso `astral-test/latest.json` no tiene `windows_x64` y el
+archivo estable de Windows no existe (404); compilar desde el repo.
+
 ```bash
-# Desde el repo (Rust estable)
+# Linux / macOS
+BASE=https://downloads.perseusoft.tech/astral-test/latest
+curl -fsSLO "$BASE/astral-test-x86_64-unknown-linux-gnu.tar.gz"
+curl -fsSL "$BASE/SHA256SUMS" | grep x86_64-unknown-linux-gnu | sha256sum -c -   # macOS: shasum -a 256 -c -
+tar xzf astral-test-x86_64-unknown-linux-gnu.tar.gz && ./astral-test --version
+```
+
+```powershell
+# Windows
+$base = "https://downloads.perseusoft.tech/astral-test/latest"
+Invoke-WebRequest "$base/astral-test-x86_64-pc-windows-msvc.zip" -OutFile astral-test.zip
+Expand-Archive astral-test.zip -DestinationPath . ; .\astral-test.exe --version
+```
+
+Para fijar una versión, usar `astral-test/<versión>/astral-test-<versión>-<triple>.…`
+(nombres y sumas en `astral-test/latest.json`, campos `base_url` y
+`assets.<plataforma>.file` / `sha256`). En macOS, un archivo bajado con el
+navegador lleva cuarentena: `xattr -d com.apple.quarantine ./astral-test`
+(con `curl` no hace falta). Hasta que la release v0.2.0 esté subida, estas URL
+dan 404: usar la instalación desde el repo.
+
+### Desde el repo
+
+```bash
+# Rust estable
 cargo install --path crates/astral-test
 # o sin instalar
 cargo build --release -p astral-test && ./target/release/astral-test --help
@@ -238,6 +280,12 @@ fallan a propósito (`checkout-no-errors`, `wrong-greeting`). Las pruebas
 
 ## GitHub Actions
 
+El repo ejecuta lo mismo (compilado desde el código) en su propio CI, en Ubuntu, Windows y macOS
+(job `e2e-runner` de `.github/workflows/ci.yml`, pasos en
+`scripts/ci/astral-test-e2e.sh`). Los tres runners de GitHub traen Chrome; en
+Ubuntu no hace falta `ASTRAL_CHROME_NO_SANDBOX` (el runner no es root ni un
+contenedor). Para un proyecto propio, con el binario publicado:
+
 ```yaml
 name: e2e
 on: [push, pull_request]
@@ -246,8 +294,10 @@ jobs:
     runs-on: ubuntu-latest          # trae Google Chrome instalado
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install --path crates/astral-test
+      - name: Install astral-test
+        run: |
+          curl -fsSL https://downloads.perseusoft.tech/astral-test/latest/astral-test-x86_64-unknown-linux-gnu.tar.gz \
+            | sudo tar xz -C /usr/local/bin astral-test
       - name: Start the app under test
         run: node tools/devlab/server.mjs &
       - name: Run saved tests

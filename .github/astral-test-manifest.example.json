@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "name": "astral-test",
+  "version": "v0.9.9",
+  "date": "2026-10-07T12:34:56Z",
+  "base_url": "https://downloads.perseusoft.tech/astral-test/v0.9.9",
+  "latest_url": "https://downloads.perseusoft.tech/astral-test/latest",
+  "checksums": "SHA256SUMS",
+  "assets": {
+    "macos_arm": {
+      "target": "aarch64-apple-darwin",
+      "file": "astral-test-v0.9.9-aarch64-apple-darwin.tar.gz",
+      "latest": "astral-test-aarch64-apple-darwin.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "size": 5242880
+    },
+    "macos_intel": {
+      "target": "x86_64-apple-darwin",
+      "file": "astral-test-v0.9.9-x86_64-apple-darwin.tar.gz",
+      "latest": "astral-test-x86_64-apple-darwin.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "size": 5242880
+    },
+    "linux_x64": {
+      "target": "x86_64-unknown-linux-gnu",
+      "file": "astral-test-v0.9.9-x86_64-unknown-linux-gnu.tar.gz",
+      "latest": "astral-test-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+      "size": 5242880
+    },
+    "windows_x64": {
+      "target": "x86_64-pc-windows-msvc",
+      "file": "astral-test-v0.9.9-x86_64-pc-windows-msvc.zip",
+      "latest": "astral-test-x86_64-pc-windows-msvc.zip",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+      "size": 5242880
+    }
+  }
+}

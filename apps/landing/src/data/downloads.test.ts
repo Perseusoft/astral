@@ -1,7 +1,15 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DESKTOP_MANIFEST_URL, DOWNLOADS, desktopDownloads, toolDownloads } from "./downloads";
+import {
+  ASTRAL_TEST_LATEST_BASE,
+  ASTRAL_TEST_MANIFEST_URL,
+  ASTRAL_TEST_PUBLISHED,
+  DESKTOP_MANIFEST_URL,
+  DOWNLOADS,
+  desktopDownloads,
+  toolDownloads,
+} from "./downloads";
 
 const manifestExample = JSON.parse(
   readFileSync(
@@ -9,6 +17,19 @@ const manifestExample = JSON.parse(
     "utf8",
   ),
 ) as { assets: Record<string, string>; base_url: string };
+
+// The shape release.yml's `upload-astral-test` publishes
+// (scripts/ci/astral-test-manifest.sh writes it and checks it).
+const astralTestExample = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL("../../../../.github/astral-test-manifest.example.json", import.meta.url)),
+    "utf8",
+  ),
+) as {
+  base_url: string;
+  latest_url: string;
+  assets: Record<string, { target: string; file: string; latest: string; sha256: string }>;
+};
 
 describe("downloads data", () => {
   it("has unique ids", () => {
@@ -45,5 +66,35 @@ describe("downloads data", () => {
   it("keeps tools out of the desktop list and vice versa", () => {
     expect(desktopDownloads().every((d) => d.group === "desktop")).toBe(true);
     expect(toolDownloads().every((d) => d.group !== "desktop")).toBe(true);
+  });
+
+  it("points every astral-test row at its manifest and a stable-name asset it lists", () => {
+    const rows = DOWNLOADS.filter((d) => d.id.startsWith("astral-test-"));
+    expect(rows.map((d) => d.platform).sort()).toEqual(["linux-x64", "macos-arm64", "macos-x64", "windows-x64"]);
+    expect(ASTRAL_TEST_MANIFEST_URL).toBe(`${astralTestExample.latest_url}.json`);
+    expect(ASTRAL_TEST_LATEST_BASE).toBe(astralTestExample.latest_url);
+    expect(astralTestExample.base_url.startsWith(ASTRAL_TEST_MANIFEST_URL.replace("/latest.json", "/"))).toBe(true);
+    for (const d of rows) {
+      expect(d.group, d.id).toBe("cli");
+      expect(d.manifest?.url, d.id).toBe(ASTRAL_TEST_MANIFEST_URL);
+      const asset = astralTestExample.assets[d.manifest?.assetKey ?? ""];
+      expect(asset, d.id).toBeDefined();
+      expect(d.manifest?.fileName, d.id).toBe(asset.latest);
+      expect(asset.file.endsWith(`-${asset.target}${asset.latest.slice(`astral-test-${asset.target}`.length)}`), d.id).toBe(true);
+      // Available exactly when its key is listed as published.
+      expect(d.available, d.id).toBe(ASTRAL_TEST_PUBLISHED.includes(d.manifest?.assetKey as never));
+      if (d.available) {
+        expect(d.url, d.id).toBe(`${ASTRAL_TEST_LATEST_BASE}/${asset.latest}`);
+      }
+    }
+  });
+
+  it("only marks published the astral-test assets the manifest can list", () => {
+    // windows_x64 is optional in the manifest (#34): a release without it must
+    // leave the Windows row unavailable, so the list is a subset, never a flag
+    // that turns all four rows on at once.
+    for (const key of ASTRAL_TEST_PUBLISHED) {
+      expect(Object.keys(astralTestExample.assets)).toContain(key);
+    }
   });
 });
