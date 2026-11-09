@@ -21,32 +21,39 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 
 ## Orchestration Model (MANDATORY)
 
-This project uses a two-tier model split. **Opus orchestrates and builds via subagents; Fable designs protocol/architecture.**
+**Opus analyses and orchestrates. Sonnet builds. Haiku runs the mechanical work. Fable only when the owner asks.** Each agent's `model:` frontmatter sets its tier; an `Agent` call inherits it unless it passes `model:`.
 
-### Opus (orchestrator only)
+| Tier | Model | Agents | Does |
+|---|---|---|---|
+| Orchestrator | opus | the main session | Understands the requirement, asks the owner only decision-level questions, splits the work into briefs, picks the tier per task, reviews results, reports. Never writes production code. |
+| Builders | sonnet | `rust-engineer`, `typescript-pro`, `qa-tester` | Implementation, tests and docs changes (docs go to the builder of the area they describe). |
+| Runners | haiku | `scout` (read-only), `runner` | Search and inventory; running a known command and summarising its output; renames, formatting; changelog and issue bookkeeping; watching a CI run. |
+| Reviewers / hard problems | opus | `code-reviewer`, `security-auditor`, `uadp-architect` (design), `ui-ux-designer` | Review, audit, protocol design, design critique. Also the escalation target. |
+| Deep sweep | fable | `code-reviewer-fable`, `security-auditor-fable` | Only on the owner's explicit request. Never auto-selected. |
 
-- Routes user intent, breaks work into tasks, spawns and coordinates subagents.
-- Reserved for **complex analysis**: cross-cutting architecture trade-offs, multi-system security reasoning, ambiguous requirement disambiguation, protocol design decisions.
-- **Never** writes, edits, or scaffolds production code directly. Never runs long build/test loops itself. Never does rote implementation.
+### Brief template
 
-### Subagents (workers — all building)
+A cheaper model succeeds only with a precise brief. Every delegation states:
 
-- Performs **every** implementation task: Rust code, TypeScript code, tests, schemas, adapters, components, commands, migrations, config, docs changes, refactors, bug fixes.
-- Runs build/lint/test commands and iterates on failures.
-- All project `.claude/agents/*.md` declare `model: opus` in their frontmatter, except `uadp-architect`, which declares `model: fable` (architecture/protocol design only), and the two `*-fable` analysis agents below.
-- A subagent spawned via the `Agent` tool inherits the model from the agent's own frontmatter unless explicitly overridden. Use `model: "sonnet"` only for wide, mechanical sweeps where cost dominates and reasoning depth does not.
+1. **Goal**: one sentence, the outcome, not the steps.
+2. **Where**: the worktree and the files or paths involved.
+3. **Known / ruled out**: what is already established, so it is not rediscovered.
+4. **Verify with**: the exact commands, copied from this file or the skill.
+5. **Done when**: the acceptance check, as observable output.
+6. **Do not touch**: files, branches and actions out of scope (push, tag, version bumps, the main checkout).
+7. **Report**: what to return: changed paths, the branch head, the verify commands with their output, what was not verified.
 
-### `*-fable` analysis agents
+### Rules
 
-`security-auditor-fable` and `code-reviewer-fable` are Fable variants for deep, whole-product analysis. Use them **only when the owner asks for a Fable-level analysis**; never pick them by default. They are read-only: they report findings and never edit, commit or push. The default routing above is unchanged: routine reviews and audits go to `code-reviewer` and `security-auditor` on Opus.
+- **Sizing.** A Sonnet task is one coherent change that a command can verify. If the orchestrator cannot write the "Done when" check, the task is not ready to delegate: design it first (orchestrator, or `uadp-architect` for protocol).
+- **Escalation.** If a builder fails the same check twice, or reports uncertainty about a design decision, re-run that task on opus: the same agent type with `model: "opus"`. No third attempt on the cheaper tier.
+- **Verification gate.** "Done" is not evidence: the builder's report must include the verify commands' output. Changes to security, IPC contracts, the release pipeline or the page engines get an opus `code-reviewer` pass (and `security-auditor` for security) before the owner is told the work is finished.
+- **Token discipline.** One well-briefed agent beats several. Parallelise only independent work. Lookup and bookkeeping go to `scout` or `runner`. The orchestrator does not read whole files when `scout` can return the answer.
+- **Skills** run in the session's model; their implementation steps are delegated per this table. A skill's "Execution model" line names its builder.
 
-### Skills
+### Fable (owner-requested only)
 
-Skills run in whatever model the user session is in, but their **implementation steps must be delegated** to a subagent (`rust-engineer`, `typescript-pro`, `uadp-architect`, `code-reviewer`, etc.). A skill invoked inside an Opus session should produce a plan + delegation, not a direct Write/Edit blast from Opus.
-
-### Rule of thumb
-
-If the action is "think, decide, delegate" → Opus is allowed. If the action is "touch files, run commands, ship code" → a subagent does it, never the orchestrating session directly.
+Fable is expensive. Use the `*-fable` agents only when the owner asks in this conversation: "Fable sweep", "limpieza con Fable", "revisión con Fable", "Fable-level analysis", or the `fable-sweep` skill (`.claude/skills/fable-sweep/SKILL.md`). Never pick them to "be thorough". They are read-only: they report, never edit, commit or push.
 
 ## Documentation
 
