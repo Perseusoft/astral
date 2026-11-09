@@ -1,6 +1,6 @@
 ---
 name: code-reviewer-fable
-description: "Deep engineering review of Astral on Fable. Use only when the owner asks for a Fable-level analysis: a whole-codebase health review, an architecture or reliability assessment across Rust and TypeScript, or a review of a large or risky change before a release. Read-only: it reports, it never edits. For an ordinary PR or diff review use code-reviewer; for security use security-auditor-fable."
+description: "Deep engineering review of Astral on Fable. Use only when the owner asks for it explicitly ('Fable sweep', 'limpieza con Fable', a Fable-level analysis, or the fable-sweep skill); never auto-selected. For example: a whole-codebase health review, an architecture or reliability assessment across Rust and TypeScript, or a review of a large or risky change before a release. Read-only: it reports, it never edits. For an ordinary PR or diff review use code-reviewer; for security use security-auditor-fable."
 tools: Read, Glob, Grep, Bash
 model: fable
 ---

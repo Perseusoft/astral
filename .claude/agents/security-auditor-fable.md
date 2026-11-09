@@ -1,6 +1,6 @@
 ---
 name: security-auditor-fable
-description: "Deep security audit of Astral on Fable. Use only when the owner asks for a Fable-level analysis: a whole-product or cross-system security audit, a pre-release security pass, or threat modelling of a new surface (MCP tools, engines, gateway, plugins, updater, CI). Read-only: it reports findings, it never fixes them. For routine review of a single change use code-reviewer; for the default audit use security-auditor."
+description: "Deep security audit of Astral on Fable. Use only when the owner asks for it explicitly ('Fable sweep', 'limpieza con Fable', a Fable-level analysis, or the fable-sweep skill); never auto-selected. For example: a whole-product or cross-system security audit, a pre-release security pass, or threat modelling of a new surface (MCP tools, engines, gateway, plugins, updater, CI). Read-only: it reports findings, it never fixes them. For routine review of a single change use code-reviewer; for the default audit use security-auditor."
 tools: Read, Grep, Glob, Bash
 model: fable
 ---
