@@ -170,6 +170,15 @@ fn main() {
                 "astral_config_get",
                 "astral_secret_set",
                 "astral_secret_clear",
+                // Collections, run history and the env editor (#36): run a
+                // collection, stop it, open its report, read the local run
+                // history, and write envs into .astral/config.json.
+                "astral_envs_save",
+                "tests_collection_run",
+                "tests_collection_stop",
+                "tests_open_collection_report",
+                "tests_history",
+                "tests_history_recent",
                 // `commands/resources.rs`: memory/CPU per web view and
                 // process. Main window only (default.json; each command also
                 // re-checks the caller's label).

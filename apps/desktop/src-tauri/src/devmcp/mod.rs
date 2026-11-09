@@ -982,6 +982,10 @@ impl Host for DevMcp {
         self.emit(saved_tests::EVENT_OPEN, event);
     }
 
+    fn on_collection_progress(&self, event: astral_mcp::collections::CollectionRun) {
+        self.emit(saved_tests::EVENT_COLLECTION, event);
+    }
+
     fn show_devtools(&self, event: astral_mcp::ui::DevtoolsShow) -> Result<(), String> {
         self.app.emit_to(EventTarget::webview(MAIN_WINDOW), EVENT_DEVTOOLS_SHOW, event).map_err(|e| format!("could not reach Astral's window: {e}"))
     }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-open-collection-report"
+description = "Enables the tests_open_collection_report command without any pre-configured scope."
+commands.allow = ["tests_open_collection_report"]
+
+[[permission]]
+identifier = "deny-tests-open-collection-report"
+description = "Denies the tests_open_collection_report command without any pre-configured scope."
+commands.deny = ["tests_open_collection_report"]

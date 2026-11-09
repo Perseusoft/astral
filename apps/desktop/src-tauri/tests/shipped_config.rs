@@ -1144,6 +1144,13 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
         "astral-config-get",
         "astral-secret-set",
         "astral-secret-clear",
+        // #36: collections, run history, the env editor.
+        "astral-envs-save",
+        "tests-collection-run",
+        "tests-collection-stop",
+        "tests-open-collection-report",
+        "tests-history",
+        "tests-history-recent",
     ];
     for cmd in commands {
         assert!(default.contains(cmd), "default.json must grant {cmd}");

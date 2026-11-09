@@ -302,6 +302,13 @@ fn main() {
             devmcp::saved_tests::astral_config_get,
             devmcp::saved_tests::astral_secret_set,
             devmcp::saved_tests::astral_secret_clear,
+            // Collections, run history and the env editor (#36).
+            devmcp::saved_tests::astral_envs_save,
+            devmcp::saved_tests::tests_collection_run,
+            devmcp::saved_tests::tests_collection_stop,
+            devmcp::saved_tests::tests_open_collection_report,
+            devmcp::saved_tests::tests_history,
+            devmcp::saved_tests::tests_history_recent,
             // Resource usage per web view and process (`commands/resources.rs`).
             // Main window only, like Developer mode.
             commands::resources::resources_snapshot,

@@ -16,6 +16,7 @@
 //!   id: string; slug: string /* = id */; name: string; ticket?: string;
 //!   temporary: boolean; expiresAt?: number; projectRoot?: string; env?: string;
 //!   credentials: string[]; record: RecordMode; author: 'agent'|'human';
+//!   readOnly: boolean /* may run on a protected env (#36) */;
 //!   createdAt: number; updatedAt: number; path: string; lastRun?: LastRun;
 //! }
 //! await invoke<SavedTest[]>('tests_list', { projectRoot?, ticket? });
@@ -37,23 +38,49 @@
 //!   // group on, a project test) Rust already started the run as tests_run does: follow runId like a ▶ Play run and
 //!   // say "started by <startedBy>".
 //!
-//! interface ProjectInfo { root; name; origin: 'user'|'mcp'; hasConfig: boolean; error?; envs: {name, baseUrl, origin}[];
-//!   defaultEnv?; credentials: …; secretsLocal: { exists, ignored }; warnings: string[] }
+//! interface Env { name; baseUrl; origin; protected: boolean /* only readOnly tests run there (#36) */ }
+//! interface Collection { id; name; tests: string[] /* test ids, run order */ }
+//! interface ProjectInfo { root; name; origin: 'user'|'mcp'; hasConfig: boolean; error?; envs: Env[];
+//!   defaultEnv?; credentials: …; collections: Collection[]; secretsLocal: { exists, ignored }; warnings: string[] }
 //! await invoke<ProjectInfo[]>('astral_projects_list');
 //! await invoke('astral_projects_add', { root /* absolute path of an existing folder */ });
 //! await invoke('astral_projects_remove', { root });
 //! interface CredentialField { field: string /* 'password' | 'otpSecret' | a fields key */; source: 'keychain'|'env'|'local';
 //!   reference: string; set: boolean; origins?: string[] /* keychain: where it may be typed */ }
-//! await invoke<{ projectRoot; project?; hasConfig; error?; envs: {name, baseUrl, origin}[]; defaultEnv: string /* '' if none */;
-//!   credentials: { name; username?; fields: CredentialField[]; ready: boolean }[]; secretsLocal: { exists, ignored }; warnings: string[] }>(
-//!   'astral_config_get', { projectRoot });
+//! type ConfigView = { projectRoot; project?; hasConfig; error?; envs: Env[]; defaultEnv: string /* '' if none */;
+//!   credentials: { name; username?; fields: CredentialField[]; ready: boolean }[]; collections: Collection[];
+//!   secretsLocal: { exists, ignored }; warnings: string[] };
+//! await invoke<ConfigView>('astral_config_get', { projectRoot });
+//! await invoke<ConfigView>('astral_envs_save', { projectRoot, envs: {name, baseUrl, protected?}[], defaultEnv? });
+//!   // Replaces envs in .astral/config.json: other keys and each kept env's unknown keys stay; the whole file is
+//!   // validated before an atomic write. defaultEnv: absent = keep (dropped if its env is gone), '' = remove.
+//!
+//! // Collections (#36). On a protected env, tests without readOnly are skipped (Rust also refuses them in tests_run);
+//! // the panel asks the user to confirm before running anything on a protected env.
+//! interface CollectionTestResult { id; name; readOnly: boolean; status: 'pending'|'running'|'passed'|'failed'|'stopped'|'skipped';
+//!   runId? /* run folder id */; replayId? /* play id: tests:progress / tests:finished / tests_pause… */; reportPath?; durationMs; reason? }
+//! interface CollectionRun { version: 1; collectionRunId; reportId?; collectionId; name; projectRoot; env?; baseUrl?; protected: boolean;
+//!   status: 'running'|'passed'|'failed'|'stopped'|'skipped'; tabId?; current /* 0-based */; total; passed; failed; skipped;
+//!   perTest: CollectionTestResult[]; startedAt; endedAt?; durationMs; startedBy?; reportHtml /* '' until done */; reportJson; ts }
+//! await invoke<{ collectionRunId: string }>('tests_collection_run', { projectRoot, collectionId, env?, record?, slowMoMs? /* default 600 */ });
+//! await invoke('tests_collection_stop', { collectionRunId });   // stops the running test, skips the rest
+//! await invoke('tests_open_collection_report', { reportId, reveal? });
+//! listen<CollectionRun>('tests:collection', …);   // the whole state on every change; also for an agent's collection_run
+//!
+//! // Run history (#36), local only: <data_dir>/astral/test-history.jsonl.
+//! interface HistoryEntry { testId; env?; projectRoot?; status: 'passed'|'failed'|'stopped'; runId /* play id */; reportId?;
+//!   at /* epoch ms */; durationMs; collectionRunId? }
+//! await invoke<HistoryEntry[]>('tests_history', { id, env?, projectRoot?, limit? /* 20, max 200 */ });   // newest first
+//! await invoke<Record<string, HistoryEntry[]>>('tests_history_recent', { env?, projectRoot?, perTest? /* 5, max 50 */ });
 //! await invoke('astral_secret_set', { projectRoot, credential, field, value });   // keychain or local; env refs are refused
 //! await invoke('astral_secret_clear', { projectRoot, credential, field });
 //! ```
 
 use std::path::{Path, PathBuf};
 
-use astral_mcp::project::{self, CredentialInfo, EnvInfo, FieldInfo, ProjectEntry, ProjectInfo, SecretRef, SecretsLocalInfo};
+use astral_mcp::collections::{self, CollectionRequest};
+use astral_mcp::history::{self, HistoryEntry};
+use astral_mcp::project::{self, Collection, CredentialInfo, DefaultEnvEdit, EnvEdit, EnvInfo, FieldInfo, ProjectEntry, ProjectInfo, SecretRef, SecretsLocalInfo};
 use astral_mcp::saved::TestBrief;
 use astral_mcp::savedexec::{self, PlayRequest};
 use serde::Serialize;
@@ -64,6 +91,7 @@ use super::{main_only, state, test_runs_dir};
 pub const EVENT_PROGRESS: &str = "tests:progress";
 pub const EVENT_FINISHED: &str = "tests:finished";
 pub const EVENT_OPEN: &str = "tests:open";
+pub const EVENT_COLLECTION: &str = "tests:collection";
 /// Longest secret value accepted from the UI.
 const MAX_SECRET_CHARS: usize = 4096;
 
@@ -449,6 +477,7 @@ pub struct ConfigView {
     /// The default env's name, `""` when there is none.
     pub default_env: String,
     pub credentials: Vec<CredentialView>,
+    pub collections: Vec<Collection>,
     pub secrets_local: SecretsLocalInfo,
     pub warnings: Vec<String>,
 }
@@ -472,6 +501,7 @@ fn config_view(info: ProjectInfo) -> ConfigView {
         envs: info.envs,
         default_env,
         credentials,
+        collections: info.collections,
         secrets_local: info.secrets_local,
         warnings,
     }
@@ -488,6 +518,165 @@ pub async fn astral_config_get(webview: tauri::Webview, project_root: String) ->
     main_only(&webview)?;
     let (root, origin) = checked_root(&known().await, &project_root)?;
     tokio::task::spawn_blocking(move || config_view(project::project_info(&root, origin, &keychain_get))).await.map_err(|e| e.to_string())
+}
+
+/// Replace the project's envs in `.astral/config.json` (the Tests panel's
+/// env editor). Every other key stays; the result is validated before an
+/// atomic write. `defaultEnv`: absent keeps it, `""` removes it.
+///
+/// # Errors
+///
+/// Not the main window; not a known project; an invalid env; a config
+/// that is not a JSON object; I/O.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub async fn astral_envs_save(webview: tauri::Webview, project_root: String, envs: Vec<EnvEdit>, default_env: Option<String>) -> Result<ConfigView, String> {
+    main_only(&webview)?;
+    if envs.len() > 50 {
+        return Err("at most 50 envs".into());
+    }
+    let (root, origin) = checked_root(&known().await, &project_root)?;
+    tokio::task::spawn_blocking(move || {
+        let d = match default_env.as_deref() {
+            None => DefaultEnvEdit::Keep,
+            Some("") => DefaultEnvEdit::Clear,
+            Some(n) => DefaultEnvEdit::Set(n),
+        };
+        project::save_envs(&root, &envs, &d)?;
+        Ok(config_view(project::project_info(&root, origin, &keychain_get)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ── Collections and history (#36) ───────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionStarted {
+    pub collection_run_id: String,
+}
+
+/// ▶ Play on a collection: its tests in order, in one visible tab, with
+/// slow motion (default 600 ms). Returns at once; follow `tests:collection`
+/// (and each test's `tests:progress` / `tests:finished`).
+///
+/// # Errors
+///
+/// Not the main window; Developer mode (scripts, tests) off; unknown
+/// project, collection, test or env; nothing runnable on a protected env.
+#[tauri::command]
+pub async fn tests_collection_run(
+    webview: tauri::Webview,
+    project_root: String,
+    collection_id: String,
+    env: Option<String>,
+    record: Option<String>,
+    slow_mo_ms: Option<u64>,
+) -> Result<CollectionStarted, String> {
+    main_only(&webview)?;
+    let (root, _) = checked_root(&known().await, &project_root)?;
+    if let Some(m) = record.as_deref() {
+        astral_mcp::testrun::RecordMode::parse(m).ok_or("record must be 'off', 'steps', 'actions' or 'video'")?;
+    }
+    let player = state()?
+        .server
+        .lock()
+        .await
+        .as_ref()
+        .map(astral_mcp::server::McpServer::player)
+        .ok_or("tests run through Developer mode: turn it on (with scripts and tests) in Settings → Developer")?;
+    let req = CollectionRequest {
+        project_root: root,
+        collection_id,
+        env: env.filter(|e| !e.is_empty()),
+        record,
+        slow_mo_ms: slow_mo_ms.unwrap_or(savedexec::UI_SLOW_MO_MS).min(savedexec::MAX_SLOW_MO_MS),
+    };
+    Ok(CollectionStarted { collection_run_id: player.play_collection(req).await? })
+}
+
+/// Stop a collection run: the running test stops, the rest are skipped.
+///
+/// # Errors
+///
+/// Not the main window; no such running collection.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn tests_collection_stop(webview: tauri::Webview, collection_run_id: String) -> Result<(), String> {
+    main_only(&webview)?;
+    collections::stop(&collection_run_id)
+}
+
+/// The `report.html` of a collection run folder.
+fn collection_report_target(runs: &Path, report_id: &str) -> Result<PathBuf, String> {
+    if !astral_mcp::testrun::valid_run_id(report_id) {
+        return Err("not a collection report id".into());
+    }
+    let html = collections::collection_runs_dir(runs).join(report_id).join("report.html");
+    if html.is_file() {
+        Ok(html)
+    } else {
+        Err(format!("no report for collection run {report_id}"))
+    }
+}
+
+/// Open a collection run's report with the system, or show its folder.
+///
+/// # Errors
+///
+/// Not the main window; unknown report.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri hands commands owned values
+pub fn tests_open_collection_report(webview: tauri::Webview, report_id: String, reveal: Option<bool>) -> Result<(), String> {
+    main_only(&webview)?;
+    let runs = test_runs_dir().ok_or("no data directory")?;
+    let path = collection_report_target(&runs, &report_id)?;
+    if reveal.unwrap_or(false) {
+        tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("could not show the report: {e}"))
+    } else {
+        tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| format!("could not open it: {e}"))
+    }
+}
+
+/// A saved test's run history (newest first), optionally for one env.
+///
+/// # Errors
+///
+/// Not the main window; an unknown `projectRoot`.
+#[tauri::command]
+pub async fn tests_history(webview: tauri::Webview, id: String, env: Option<String>, project_root: Option<String>, limit: Option<usize>) -> Result<Vec<HistoryEntry>, String> {
+    main_only(&webview)?;
+    let root = match project_root.as_deref() {
+        Some(r) => Some(checked_root(&known().await, r)?.0),
+        None => None,
+    };
+    let Some(path) = test_runs_dir().map(|r| history::history_path(&r)) else { return Ok(Vec::new()) };
+    tokio::task::spawn_blocking(move || history::query(&path, &history::Filter { test_id: Some(&id), env: env.as_deref(), project_root: root.as_deref() }, limit.unwrap_or(20))).await.map_err(|e| e.to_string())
+}
+
+/// The newest runs of every test (by test id), optionally for one env: the
+/// panel's pass/fail dots.
+///
+/// # Errors
+///
+/// Not the main window; an unknown `projectRoot`.
+#[tauri::command]
+pub async fn tests_history_recent(
+    webview: tauri::Webview,
+    env: Option<String>,
+    project_root: Option<String>,
+    per_test: Option<usize>,
+) -> Result<std::collections::BTreeMap<String, Vec<HistoryEntry>>, String> {
+    main_only(&webview)?;
+    let root = match project_root.as_deref() {
+        Some(r) => Some(checked_root(&known().await, r)?.0),
+        None => None,
+    };
+    let Some(path) = test_runs_dir().map(|r| history::history_path(&r)) else { return Ok(std::collections::BTreeMap::new()) };
+    tokio::task::spawn_blocking(move || history::recent_by_test(&path, &history::Filter { test_id: None, env: env.as_deref(), project_root: root.as_deref() }, per_test.unwrap_or(5)))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Where a credential field's secret goes, checked against the config.
@@ -685,6 +874,23 @@ mod tests {
         assert_eq!(origins, ["http://127.0.0.1:4555"]);
         assert!(secret_target(root, "demo", "company").is_err(), "a plain field is not a secret");
         assert!(secret_target(root, "nobody", "password").is_err());
+    }
+
+    #[test]
+    fn the_config_view_carries_collections_and_protected_envs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        project::save_envs(
+            root,
+            &[EnvEdit { name: "local".into(), base_url: "http://127.0.0.1:4555".into(), protected: false }, EnvEdit { name: "prod".into(), base_url: "https://devlab.test".into(), protected: true }],
+            &DefaultEnvEdit::Set("local"),
+        )
+        .unwrap();
+        let wire = serde_json::to_value(config_view(project::project_info(root, "user", &|_| Ok(None)))).unwrap();
+        assert_eq!(wire["envs"][1]["protected"], true);
+        assert_eq!(wire["collections"], serde_json::json!([]));
+        assert!(collection_report_target(root, "../x").is_err());
+        assert!(collection_report_target(root, "20261109-101010-smoke").unwrap_err().contains("no report"));
     }
 
     #[test]
