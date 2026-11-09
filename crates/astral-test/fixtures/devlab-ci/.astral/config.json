@@ -1,0 +1,18 @@
+{
+  "project": "DevLab CI",
+  "envs": {
+    "local": { "baseUrl": "http://127.0.0.1:4555" },
+    "prodlike": { "baseUrl": "http://localhost:4555", "protected": true }
+  },
+  "defaultEnv": "local",
+  "credentials": {
+    "devlab.demo": {
+      "username": "demo@devlab.test",
+      "password": { "env": "ASTRAL_TEST_DEVLAB_DEMO_PASSWORD" }
+    }
+  },
+  "collections": {
+    "smoke": { "name": "Smoke", "tests": ["account-requires-login", "forgot-password", "login-demo", "store-scenarios"] },
+    "known-failures": { "name": "Known failures (evidence of failure output)", "tests": ["checkout-no-errors", "wrong-greeting"] }
+  }
+}
