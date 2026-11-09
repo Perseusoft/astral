@@ -55,6 +55,8 @@ See `docs/` for full documentation.
 | [Render Layer](docs/Astral_RenderLayer.md) | ComponentConfig, Solid.js engine, UserProfile sync |
 | [Developer Mode & Testing](docs/Astral_Developer.md) | Connect an agent over MCP, DevTools, test runs, saved tests, performance, chat Browse mode |
 | [Saved Tests](docs/Astral_Tests.md) | Reproducible tests, `.astral/config.json`, credentials, page performance |
+| [Test Runner](docs/Astral_Test_Runner.md) | `astral-test`: run saved tests headless in CI or locally, no bundled browser |
+| [Integrations](docs/Astral_Integrations.md) | `astral-mcp setup` for each MCP client, AGENTS.md section, Claude Code plugin, VS Code extension |
 | [Local Plugins](docs/Astral_Plugins.md) | Local app plugins: discovery, pairing, plugin types, broker and UI |
 | [Plugins SDK](docs/Astral_Plugins_SDK.md) | Plugin author guide: the `astral-plugin/1` HTTP + SSE contract, profiles, conformance suite |
 | [Tasks](docs/TASKS.md) | Milestone task board (M1-M11) |
@@ -62,4 +64,6 @@ See `docs/` for full documentation.
 
 ## License
 
-MIT
+Proprietary. Copyright © PerseuSoft. All rights reserved. The repository is private;
+the UADP protocol specification is published separately at
+[github.com/joseespana/uadp-protocol](https://github.com/joseespana/uadp-protocol).

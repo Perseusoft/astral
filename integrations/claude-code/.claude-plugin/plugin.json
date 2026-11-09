@@ -10,6 +10,5 @@
   },
   "homepage": "https://github.com/Perseusoft/astral/blob/main/docs/Astral_Integrations.md",
   "repository": "https://github.com/Perseusoft/astral",
-  "license": "MIT",
   "keywords": ["testing", "browser", "mcp", "e2e", "astral"]
 }
