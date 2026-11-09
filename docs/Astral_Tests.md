@@ -287,7 +287,7 @@ secreto en Astral para permitirlo allí.
 | `test_open_in_astral({id, env?, project?, play?, slowMoMs?})` | Evento `tests:open`: la UI muestra la prueba en pausa; no la ejecuta. Con `play: true` (prueba de proyecto, grupo Pruebas) la arranca como ▶ Play y devuelve `playing: {runId, tabId, slowMoMs}` |
 | `astral_project_info({project?})` | Raíz, entornos (y cuáles son protegidos), colecciones, nombres de credenciales y si sus secretos están configurados |
 | `collections_list({project?})` | Colecciones con sus pruebas en orden (`[readOnly]`, `[missing]`) y los entornos |
-| `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen y escribe el informe de la colección |
+| `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen en JSON (`perTest` con `runId` y `reportPath`) y escribe el informe de la colección |
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
 
 `test_run` y `collection_run` no se pueden llamar desde `run_script`.
@@ -463,3 +463,11 @@ su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
 credencial `{ "local": … }` para `demo@devlab.test`, la ejecuta contra DevLab
 con `test_run` y comprueba que la contraseña llega a la página y a ningún otro
 sitio (respuestas MCP, carpeta del informe, log de auditoría).
+
+`apps/desktop/src-tauri/examples/collections_e2e.rs` (#36) comprueba sobre
+DevLab, por MCP: el orden de una colección y su pestaña compartida, el
+informe de la colección y sus enlaces, que en un entorno protegido se omite
+la prueba que no es `readOnly` y se rechaza su `test_run` (también con una
+URL suelta en el origen protegido), y `test_history` por entorno. Se lanza
+igual que el anterior (con `HOME` y `ASTRAL_DEV_DIR` temporales; la ruta del
+socket debe ser corta).
