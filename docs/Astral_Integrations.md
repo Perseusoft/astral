@@ -6,8 +6,8 @@ llega ese servidor a cada cliente MCP (Claude Code, Codex, VS Code, …) y qué
 instrucciones reciben los agentes para usarlo bien.
 
 Fase P1 del ticket: `astral-mcp setup`, el plugin de Claude Code y la sección
-de `AGENTS.md`. P2 (extensión de VS Code / Open VSX) y P3 (plugin de
-JetBrains) vendrán después.
+de `AGENTS.md`. Fase P2: la [extensión de VS Code / Open VSX](#extensión-de-vs-code--open-vsx-p2).
+P3 (plugin de JetBrains) vendrá después.
 
 ## `astral-mcp setup`
 
@@ -172,3 +172,104 @@ lo que llega con #36 y #37, con estos nombres:
 
 Si al cerrar #36/#37 cambian esos nombres, hay que actualizar
 `integrations/agents-md/ASTRAL.md`, la skill y esta sección.
+
+## Extensión de VS Code / Open VSX (P2)
+
+Código: `integrations/vscode/` (paquete `astral-tests` del workspace pnpm,
+publisher `perseusoft`). Una sola extensión para VS Code y para los editores
+que instalan desde Open VSX (Cursor, Windsurf, Antigravity, VSCodium…):
+`engines.vscode` es `^1.85.0` y lo más nuevo (la API de MCP) se detecta en
+tiempo de ejecución. Sin dependencias en tiempo de ejecución: un único
+`dist/extension.js` generado con esbuild.
+
+### Qué hace
+
+| Pieza | Cómo |
+|---|---|
+| Explorador de pruebas | API de Testing. Cada carpeta con `.astral/config.json` es un proyecto; debajo, sus colecciones (en su orden de ejecución) y las pruebas que no están en ninguna bajo *Ungrouped* (*Sin colección*). Una prueba en dos colecciones aparece en ambas. El árbol sale de `astral-test list --json` y se refresca con *watchers* sobre `config.json` y `.astral/tests/*.astral.js`. Los archivos de prueba inválidos y los avisos de configuración se muestran como error del nodo. |
+| Perfiles | **Run** (motor del ajuste `astral.engine`) y **Run with screenshots** (`--engine cdp`). Lanzan `astral-test run <proyecto> --reporter json --out <carpeta>` y traducen el NDJSON: `test_start` → *started*, `step_end` → una línea por paso en la salida de la prueba (situada en su `astral.step`), `test_end` → *passed* / *failed* / *errored* / *skipped* con su duración. Un proyecto entero → sin filtro; una colección → `--collection`; pruebas sueltas → `--test` repetido. |
+| Fallos | Un `TestMessage` con `expected`/`actual` como diff cuando el fallo los trae, situado en el `astral.expect.<x>(` del paso que falló (o en la línea que nombra el objetivo de la acción, o en el `astral.step`), más un segundo mensaje con el paso, la expectativa, el objetivo, la URL y el título, la pista, las peticiones fallidas, los errores (Error Inbox), la consola, el extracto del DOM y las rutas de captura / árbol / informe. Todo ese texto viene de la página y de la prueba: se muestra como Markdown no confiable (sin enlaces de comando ni HTML, escapado). |
+| Omitidas | `skipped` con el motivo del CLI (`skipReason`, el rechazo del entorno protegido) en la salida de la prueba. `failure.kind: "stopped"` (cancelar) también es *skipped*. `error` (config, motor) es *errored*, no *failed*. Si el proceso muere sin `run_end`, las pendientes se marcan *errored* con el final de su stderr. |
+| Entorno | Barra de estado: el entorno del proyecto del archivo activo (con un candado y fondo de aviso si es protegido). Al pulsarlo: «El entorno de cada prueba» (sin `--env`) o uno de `config.json`, los protegidos con candado. Se guarda por proyecto en el estado del workspace; si no se eligió, `astral.defaultEnv`. |
+| Entornos protegidos (#36) | Una prueba sin `readOnly` **nunca** se envía a un entorno protegido: se marca *skipped* con el mismo texto de rechazo que el CLI y, si no queda nada que ejecutar, no se arranca el navegador. Si van a correr pruebas `readOnly` en un entorno protegido, antes aparece un diálogo modal que las enumera. En una colección o en «todas» el CLI informa él mismo de las omitidas. La protección se resuelve igual que el CLI: entorno con nombre o URL con el origen de uno protegido. |
+| CodeLens | En `.astral/tests/*.astral.js` (línea de la cabecera): **▶ Run** (la misma ejecución que el explorador, con notificación cancelable) y **▶ Open in Astral**. |
+| Open in Astral | No hay *deep link* para pruebas en la app. Se usa lo que ya existe para los agentes: la extensión arranca `astral-mcp` (stdio), hace el *handshake* MCP anunciando `roots` (contesta `roots/list` con la raíz del proyecto) y llama a la herramienta `test_open_in_astral({id, project, env})`. Astral abre su panel de pruebas con la prueba cargada y en pausa; no se ejecuta nada hasta que el usuario pulsa Play. Requiere la app abierta con Developer → MCP y el grupo de pruebas activo; si no, se muestra el error del puente. |
+| Informe | **Astral: Open Report** abre el `report.html` de la última ejecución de la prueba (de esta sesión o el que haya en la carpeta de resultados) en un *webview*: `localResourceRoots` = la carpeta de esa prueba, CSP propia (`default-src 'none'`, imágenes y vídeo sólo del *webview*, estilos *inline*, scripts sólo con *nonce*, sin red, sin formularios). Los enlaces del informe (árbol `.dom.txt`, capturas) se abren como archivos sólo si están dentro de esa carpeta. **Open Report in Browser** lo pasa al navegador por defecto. |
+| MCP | En VS Code ≥ 1.101 con `vscode.lm.registerMcpServerDefinitionProvider` y `McpStdioServerDefinition` disponibles (se comprueban versión **y** funciones), registra el servidor «Astral» (`astral-mcp` sin argumentos ni variables: el puente se autentica con el token del socket local). Si no, **Astral: Set Up MCP for This Workspace** ejecuta `astral-mcp setup --client <vscode\|cursor\|windsurf\|antigravity> --project <carpeta>` según `vscode.env.appName`. |
+| Doctor | **Astral: Run Doctor** ejecuta `astral-test doctor <proyecto>` y lo muestra en la salida «Astral». Si falta un binario, el error dice dónde se buscó y cómo instalarlo, con botones a los ajustes y a la guía. |
+
+### Ajustes
+
+| Ajuste | Por defecto | |
+|---|---|---|
+| `astral.testBinary` | vacío | Ruta de `astral-test`. Vacío: `PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin` (un editor lanzado desde el Dock no hereda el `PATH` del terminal) |
+| `astral.mcpBinary` | vacío | Ruta de `astral-mcp`. Vacío: lo anterior y la copia de la app (`/Applications/Astral.app/Contents/MacOS/astral-mcp`, `~/Applications/…`; en Windows `%LOCALAPPDATA%\Astral`, sin verificar) |
+| `astral.engine` | `auto` | `auto` (lo que decida el CLI), `lite` o `cdp` para **Run** |
+| `astral.defaultEnv` | vacío | Entorno cuando no se ha elegido ninguno en la barra de estado |
+
+### Secretos
+
+Los argumentos son sólo rutas, ids de prueba y nombres de entorno
+(`buildRunArgs`, con test). Las credenciales llegan a `astral-test` como en un
+terminal: variables `ASTRAL_TEST_*` heredadas del entorno del editor o
+`.astral/secrets.local.json`. La extensión registra la línea de órdenes en la
+salida «Astral», nunca el entorno; los eventos del CLI ya vienen redactados.
+
+### Resultados
+
+`--out` es `<almacenamiento del workspace>/runs/<proyecto>-<hash>`: fuera del
+repositorio, una carpeta por prueba que la siguiente ejecución de esa prueba
+sustituye (regla del CLI: sólo si contiene un `report.json`).
+
+### Desarrollo y empaquetado
+
+```bash
+pnpm install --filter ./integrations/vscode
+cd integrations/vscode
+pnpm build        # dist/extension.js
+pnpm test         # vitest: NDJSON → resultados, descubrimiento, entornos, plan, ubicación, informe, binarios, cliente MCP, l10n
+pnpm type-check
+pnpm package      # astral-tests.vsix (vsce --no-dependencies); no publica nada
+# Publicar (sólo mantenedores, con los tokens del publisher perseusoft):
+pnpm publish:vsce # Visual Studio Marketplace (VSCE_PAT)
+pnpm publish:ovsx # Open VSX (OVSX_PAT)
+```
+
+Las cadenas de la interfaz están en inglés; las traducciones al español están
+en `package.nls.es.json` (contribuciones) y `l10n/bundle.l10n.es.json`
+(`vscode.l10n.t`). Un test comprueba que no falte ninguna y que coincidan los
+marcadores `{0}`.
+
+Las pruebas unitarias cubren la capa sin `vscode` (`src/cli`, `src/model`,
+`src/mcp/client.ts`) usando como *fixtures* el NDJSON real de `astral-test`
+contra DevLab (`test/fixtures/devlab-*.ndjson`). No hay test de integración
+con `@vscode/test-electron`: necesita descargar una build de VS Code (en
+macOS además abre una ventana; no es headless).
+
+### Verificación (DevLab en :4555, Chrome 156, binario release)
+
+La capa de ejecución de la extensión (los mismos módulos que usa el
+controlador, con un *sink* que imprime en lugar de `vscode.TestRun`) contra el
+fixture `crates/astral-test/fixtures/devlab-ci` con `--engine cdp`:
+
+- Proyecto entero: 4 *passed*, 2 *failed* a propósito; `checkout-no-errors`
+  situado en `checkout-no-errors.astral.js:6` (`expect.noErrors`), con la
+  petición `POST /api/checkout → 500` y el `TypeError`; `wrong-greeting` como
+  diff `Hi, Nobody` / `"Hi, Demo User", …` en `wrong-greeting.astral.js:11`
+  (`expect.text`). Cero líneas NDJSON no reconocidas, 6 informes.
+- `prodlike` (protegido), colección `smoke` + `checkout-no-errors` por id:
+  `checkout-no-errors` no se envía (rechazo local), se pide confirmación para
+  `account-requires-login` (readOnly), que pasa; las otras tres, *skipped* con
+  el rechazo del CLI.
+- `astral-mcp`: *handshake* y `tools/list` con la app abierta lista
+  `test_open_in_astral` (no se llamó para no tocar la app en uso).
+- El `.vsix` se instala en Cursor 3.21 (VS Code 1.128) con un perfil aislado.
+
+### Pendiente
+
+- Selector de colección en la barra de estado (el ticket lo menciona; hoy se
+  elige la colección en el árbol).
+- Probar a mano en VS Code ≥ 1.101 el registro MCP y la vista del informe (no
+  hay VS Code instalado en la máquina donde se hizo).
+- La ruta de `astral-mcp` de la app en Windows y Linux.
+- Publicar en los dos *marketplaces* (cuentas y tokens del publisher).
