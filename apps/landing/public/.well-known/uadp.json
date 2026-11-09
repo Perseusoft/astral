@@ -254,7 +254,7 @@
       },
       {
         "id": "vs/dia",
-        "label": "Astral vs Dia: An Open Agentic Browser Alternative",
+        "label": "Astral vs Dia: An Open-Protocol Agentic Browser Alternative",
         "short_label": "vs Dia",
         "description": "Side-by-side table, the three architectural decisions that set Astral apart, and a FAQ (open source, local-first, non-UADP services).",
         "endpoint": "/uadp/v1/pages/vs/dia",

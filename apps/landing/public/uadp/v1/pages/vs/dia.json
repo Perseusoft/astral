@@ -23,8 +23,8 @@
       "uadp_version": "1.0",
       "id": "vsd_intro",
       "ts": 1790380800,
-      "label": "Astral vs Dia: An Open Agentic Browser Alternative",
-      "heading": "Astral vs Dia: An Open Agentic Browser Alternative",
+      "label": "Astral vs Dia: An Open-Protocol Agentic Browser Alternative",
+      "heading": "Astral vs Dia: An Open-Protocol Agentic Browser Alternative",
       "level": 1,
       "body_md": "Dia is The Browser Company's answer to the AI browser moment — and it is an interesting one. Taking the heritage of Arc and layering an AI-native experience on top of a browser engine is a reasonable approach. We respect the ambition.\n\nAstral starts from a different premise: an open protocol called [UADP](/uadp) that gives AI agents structured access to your data — without rendering HTML, without a browser engine, and without your private keys ever touching a server. Local-first, passkey-signed, and built for the [agentic web](/agentic-browser).",
       "links": [
@@ -69,7 +69,7 @@
           "order": 0,
           "kind": "intro",
           "accent": "#00C9DB",
-          "eyebrow": "Comparison · Open Agentic Alternative to Dia"
+          "eyebrow": "Comparison · Open-Protocol Agentic Alternative to Dia"
         }
       }
     },
@@ -81,7 +81,7 @@
       "label": "Astral vs Dia: open protocol meets AI browser",
       "heading": "Astral vs Dia: open protocol meets AI browser",
       "level": 2,
-      "body_md": "| Feature | Astral | Dia |\n| --- | --- | --- |\n| Model | Agent-native — no browser engine; AI is the full interface | AI-augmented browser — browser engine with an AI layer on top |\n| Protocol | Open UADP — structured JSON, autodiscovery via /.well-known/uadp.json | Proprietary AI layer over standard HTTP / HTML |\n| Privacy / local-first | Private keys never leave device; local SQLite store; encrypted sync | Cloud-backed AI features; data processed server-side |\n| Passkey auth | WebAuthn backed by Secure Enclave, TPM, or StrongBox — zero passwords | Standard browser credential handling |\n| Scraping fallback | YAML adapters normalise HTML into UADP schema for non-native services | Browser renders HTML natively; no normalisation layer |\n| Customizable UI | ComponentConfig — serializable JSON layout, editable by voice, synced | Standard browser chrome; AI sidebar |\n| Cross-device sync | Passkey-signed encrypted payload; no third-party cloud dependency | Cloud sync via The Browser Company infrastructure |\n| Open source ambitions | UADP spec open on GitHub; application open-source as project matures | Proprietary product; no published protocol spec |",
+      "body_md": "| Feature | Astral | Dia |\n| --- | --- | --- |\n| Model | Agent-native — no browser engine; AI is the full interface | AI-augmented browser — browser engine with an AI layer on top |\n| Protocol | Open UADP — structured JSON, autodiscovery via /.well-known/uadp.json | Proprietary AI layer over standard HTTP / HTML |\n| Privacy / local-first | Private keys never leave device; local SQLite store; encrypted sync | Cloud-backed AI features; data processed server-side |\n| Passkey auth | WebAuthn backed by Secure Enclave, TPM, or StrongBox — zero passwords | Standard browser credential handling |\n| Scraping fallback | YAML adapters normalise HTML into UADP schema for non-native services | Browser renders HTML natively; no normalisation layer |\n| Customizable UI | ComponentConfig — serializable JSON layout, editable by voice, synced | Standard browser chrome; AI sidebar |\n| Cross-device sync | Passkey-signed encrypted payload; no third-party cloud dependency | Cloud sync via The Browser Company infrastructure |\n| Open protocol | UADP spec published on GitHub (MIT); the Astral app is a free download | Proprietary product; no published protocol spec |",
       "links": [
         {
           "rel": "up",
@@ -210,7 +210,7 @@
       "label": "Is Astral open source?",
       "heading": "Is Astral open source?",
       "level": 2,
-      "body_md": "Astral is in pre-alpha. The UADP protocol specification is open and available on GitHub. The Astral application codebase is developed in the open with open-source ambitions as the project matures. We believe open protocols are essential for an agentic web.",
+      "body_md": "No. Astral is a free download, but its source code is not public. What is open is the protocol: the UADP specification is published on GitHub under the MIT license, so any service can implement it and any agent can consume it. We believe open protocols are essential for an agentic web.",
       "links": [
         {
           "rel": "up",
