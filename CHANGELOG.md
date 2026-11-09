@@ -40,12 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Plugins (preview): Settings > Plugins pairs an app running on your computer with a one-time code and keeps its token in the OS keychain; a paired music player gets its own panel and a now-playing pill in the top bar.
 - A plugin author guide, a conformance suite and a mock music player plugin for building plugins.
 - Browse mode in the chat (preview): turn on "Browse" in the composer and the chat drives one browser tab on your computer, with every step shown live and a Stop button. It needs your own OpenRouter key and is limited to 25 actions or 5 minutes per message.
+- Test collections: group saved tests into ordered collections and run them against an environment from `.astral/config.json`, in one visible tab, with a summary report that links to each test.
+- Protected environments: on an environment marked protected only tests saved as read-only may run; agents get a clear refusal, a collection skips the rest with the reason, and Astral asks before it runs anything there.
+- Run history: every replay is kept in a local history on your computer, never in the repository. The Tests panel shows the latest runs per environment and can edit environments; agents read the same history with `test_history`.
+- For a demo, an agent can start ▶ Play itself: the run is labelled with the agent's name, the Tests panel follows it, and you keep Pause, Step and Stop. With `devtools_show` an agent can open the DevTools drawer on the view it wants to show you.
+- `astral-test`, a headless runner for saved tests in CI or on your machine: one small binary that uses a Chrome, Chromium or Edge you already have (no browser bundled), with readable, JSON (NDJSON) and JUnit output, HTML reports and stable exit codes. It is not distributed yet.
+- `astral-mcp setup --client <name>` registers Astral's MCP server with Claude Code, Codex, VS Code / GitHub Copilot, Cursor, Windsurf, Antigravity or Gemini CLI. It keeps every other server in the file, backs it up first and writes no secrets; `--print` shows the configuration for JetBrains AI Assistant and other clients, and `--instructions` adds a short Astral testing section to `AGENTS.md`.
+- A Claude Code plugin with an Astral testing skill, and a VS Code / Open VSX extension that shows saved tests in the Test Explorer and runs them with `astral-test`. Neither is published yet.
+- Bookmarks that stay on your computer: ☆ in the address bar or ⌘D / Ctrl+D saves a page, a Bookmarks section in the Workspace sidebar has folders and search, bookmarks import from Chrome, Edge, Brave, Arc, Firefox, Safari or an HTML file, and everything exports to a standard bookmarks HTML file.
 
 ### Changed
 
 - The browser `</>` button now opens Astral's DevTools drawer; the system Web Inspector is still available from inside the drawer.
 - The browser's Developer menu uses a gear icon so it is not confused with DevTools.
 - Test names, steps, reports and everything Astral tells an agent about a test run are always in English, whatever the page's language.
+- Developer mode is coming to Windows: the MCP bridge connects over a named pipe there and agents will drive pages through WebView2. It is still in progress.
 
 ### Fixed
 
