@@ -532,8 +532,9 @@ describe("the request that reaches the translator", () => {
 
     // And it does carry the prose, which is the other half of the claim.
     expect(sent).toContain("Astral for macOS · Apple Silicon (.dmg)");
-    expect(sent).toContain("ASTRAL : The Agentic Browser");
-    expect(sent).toContain("Your AI window to the digital world"); // $.facts[*].value
+    expect(sent).toContain("Unsigned pre-alpha build."); // the download's note, $.description
+    expect(sent).toContain("ASTRAL — The agentic browser for the agentic era");
+    expect(sent).toContain("The agentic browser for the agentic era"); // $.facts[*].value
     expect(sent).toContain("Tagline"); // $.facts[*].label
     expect(sent.some((t) => t.startsWith("- Every service publishes a manifest"))).toBe(true);
 
@@ -554,7 +555,7 @@ describe("the request that reaches the translator", () => {
       languages: landingLanguages.languages,
     });
     expect(candidates).toHaveLength(1);
-    expect(candidates[0]!.fields.map((f) => f.path)).toEqual(["$.label"]);
+    expect(candidates[0]!.fields.map((f) => f.path).sort()).toEqual(["$.description", "$.label"]);
   });
 
   it("never sends an object that is already a translation", () => {

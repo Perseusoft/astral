@@ -12,6 +12,7 @@
  * `site.json.ts` concatenates all eleven for `/uadp/v1/search`.
  */
 import overview from "../../../../public/uadp/v1/overview.json";
+import developers from "../../../../public/uadp/v1/developers.json";
 import flow from "../../../../public/uadp/v1/flow.json";
 import features from "../../../../public/uadp/v1/features.json";
 import protocol from "../../../../public/uadp/v1/protocol.json";
@@ -23,7 +24,7 @@ interface UadpFeedFile {
 }
 
 // Page order — the same top-to-bottom order as index.astro.
-const sections: UadpFeedFile[] = [overview, flow, features, protocol, downloads];
+const sections: UadpFeedFile[] = [overview, developers, flow, features, protocol, downloads];
 
 export function GET() {
   const items = sections.flatMap((s) => s.items);

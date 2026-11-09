@@ -1,11 +1,11 @@
 {
-  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. It deliberately embeds NO version and NO installer URL: the landing page itself (Download.tsx) reads https://downloads.perseusoft.tech/astral-releases/latest.json at runtime, and so must any consumer of these objects — see release_manifest and ext.astral.resolve. Platform labels, formats, asset keys and install hints are the landing page's own (Download.tsx, Download.astro).",
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. It deliberately embeds NO version and NO installer URL: the landing page itself (Download.tsx) reads https://downloads.perseusoft.tech/astral-releases/latest.json at runtime, and so must any consumer of these objects — see release_manifest and ext.astral.resolve. Platform labels, formats, asset keys, notes and install hints are the landing page's own (src/data/downloads.ts, Download.tsx, Download.astro). The developer tools (section developer_tools) mirror the non-desktop entries of src/data/downloads.ts: ext.astral.available false means not published, and such an item carries no link.",
   "type": "uadp:feed",
   "uadp_version": "1.0",
   "service_id": "astral",
   "node": "index",
   "lang": "en",
-  "total": 5,
+  "total": 10,
   "release_manifest": {
     "url": "https://downloads.perseusoft.tech/astral-releases/latest.json",
     "shape": {
@@ -40,6 +40,7 @@
       "platform": "macos",
       "arch": "aarch64",
       "format": "dmg",
+      "description": "Unsigned pre-alpha build.",
       "links": [
         {
           "rel": "up",
@@ -75,6 +76,7 @@
       "platform": "macos",
       "arch": "x86_64",
       "format": "dmg",
+      "description": "Unsigned pre-alpha build.",
       "links": [
         {
           "rel": "up",
@@ -109,6 +111,7 @@
       "name": "Windows 10/11",
       "platform": "windows",
       "format": "msi",
+      "description": "Agent and test tools are coming to Windows: WebView2 support is in progress.",
       "links": [
         {
           "rel": "up",
@@ -143,6 +146,7 @@
       "name": "Linux · AppImage",
       "platform": "linux",
       "format": "AppImage",
+      "description": "Agent and test tools are not available on Linux yet.",
       "links": [
         {
           "rel": "up",
@@ -177,6 +181,7 @@
       "name": "Linux · Debian/Ubuntu",
       "platform": "linux",
       "format": "deb",
+      "description": "Agent and test tools are not available on Linux yet.",
       "links": [
         {
           "rel": "up",
@@ -199,6 +204,146 @@
           "unsigned": true,
           "os_warning": "none",
           "install_hint": "sudo dpkg -i Astral_*.deb"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_astral_test",
+      "ts": 1790380800,
+      "label": "astral-test · CI runner",
+      "heading": "astral-test · CI runner",
+      "level": 3,
+      "body_md": "Coming soon, for macOS (Apple Silicon and Intel), Linux x64 and Windows x64.\n\n- Single binary. Uses a Chrome, Chromium or Edge you already have.\n- On Linux, made for CI runners such as GitHub Actions `ubuntu-latest`, which ship Chrome.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developer_tools",
+          "order": 0,
+          "accent": "#C084FC",
+          "icon": "devices",
+          "available": false
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_astral_mcp",
+      "ts": 1790380800,
+      "label": "astral-mcp · MCP bridge",
+      "heading": "astral-mcp · MCP bridge",
+      "level": 3,
+      "body_md": "No separate download: it ships inside the Astral desktop installer, starting with the release that brings the MCP server.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developer_tools",
+          "order": 1,
+          "accent": "#C084FC",
+          "icon": "link",
+          "available": false
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_vscode",
+      "ts": 1790380800,
+      "label": "VS Code extension",
+      "heading": "VS Code extension",
+      "level": 3,
+      "body_md": "Coming soon on the Visual Studio Marketplace (Astral Tests, `perseusoft.astral-tests`) and on Open VSX for Cursor, Windsurf, Antigravity and VSCodium.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developer_tools",
+          "order": 2,
+          "accent": "#C084FC",
+          "icon": "panels",
+          "available": false
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_claude_code_plugin",
+      "ts": 1790380800,
+      "label": "Claude Code plugin",
+      "heading": "Claude Code plugin",
+      "level": 3,
+      "body_md": "Coming soon. The astral-testing skill: when to use Astral and how to save, run and read tests. Once it is published, two commands install it:",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developer_tools",
+          "order": 3,
+          "accent": "#C084FC",
+          "icon": "sparkles",
+          "available": false,
+          "code": [
+            "/plugin marketplace add Perseusoft/astral",
+            "/plugin install astral@astral"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_lightpanda",
+      "ts": 1790380800,
+      "label": "Lightpanda (optional engine)",
+      "heading": "Lightpanda (optional engine)",
+      "level": 3,
+      "body_md": "Experimental lite engine for astral-test: DOM and JavaScript without rendering. AGPL-3.0, installed by you; Astral never bundles or downloads it. Official repository: [github.com/lightpanda-io/browser](https://github.com/lightpanda-io/browser).",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developer_tools",
+          "order": 4,
+          "accent": "#C084FC",
+          "icon": "globe",
+          "available": true,
+          "external_url": "https://github.com/lightpanda-io/browser"
         }
       }
     }

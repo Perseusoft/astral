@@ -1,0 +1,447 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/. The developer sections of the index page, in page order: AgenticDev.astro (section developers), ProvenTests.astro (tests), RunInCI.astro (ci), EditorIntegrations.astro (integrations), VsHeadless.astro and HowDifferent.astro (compare), DevToolsPerf.astro (devtools), ChatBrowse.astro (chat), Bookmarks.astro (bookmarks), Plugins.astro (plugins). Copy is the landing page's own, shortened where a section is a table or a code sample.",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "index",
+  "lang": "en",
+  "total": 16,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/"
+    },
+    {
+      "rel": "collection",
+      "node": "index",
+      "href": "/uadp/v1/page",
+      "label": "The whole index page as one feed"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "dev_your_tabs",
+      "ts": 1790380800,
+      "label": "Your agent, your tabs",
+      "title": "Your agent, your tabs",
+      "body": "Connect Claude Code, Cursor, VS Code or any MCP client in one click. Agents read compact page snapshots and click, type and navigate in the real tabs you see — on macOS, as trusted native input.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 0,
+          "accent": "#FFB84D",
+          "icon": "panels"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "dev_test_runs",
+      "ts": 1790380800,
+      "label": "Test runs with evidence",
+      "title": "Test runs with evidence",
+      "body": "astral.test, step and expect produce a report per step: screenshots with the click drawn on them, network and console evidence, page performance and an optional video of the run.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 1,
+          "accent": "#00C9DB",
+          "icon": "sparkles"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "dev_saved_tests",
+      "ts": 1790380800,
+      "label": "Saved, reproducible tests",
+      "title": "Saved, reproducible tests",
+      "body": "Tests live in .astral/tests in your repo, linked to the ticket they verify. The agent opens one in Astral; you press ▶ Play and watch it in slow motion, pause or go step by step.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 2,
+          "accent": "#FF7A3D",
+          "icon": "download"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "dev_keychain",
+      "ts": 1790380800,
+      "label": "Credentials stay in the keychain",
+      "title": "Credentials stay in the keychain",
+      "body": "Scripts refer to a credential by name. Astral types the secret itself, only on the project's own origins, and masks it in every result, report and log. The agent never sees it.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 3,
+          "accent": "#34D399",
+          "icon": "key"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "dev_devtools",
+      "ts": 1790380800,
+      "label": "DevTools shared with your agent",
+      "title": "DevTools shared with your agent",
+      "body": "Network, console, an Error Inbox that groups failures and links them to the click that caused them, and page performance with web vitals. It persists across reloads, and agents read the same data.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 4,
+          "accent": "#C084FC",
+          "icon": "globe-alt"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:feature",
+      "uadp_version": "1.0",
+      "id": "dev_control",
+      "ts": 1790380800,
+      "label": "You stay in control",
+      "title": "You stay in control",
+      "body": "Choose which panels an agent may see, switch tool groups on and off, and follow every call in a live activity feed and an audit log.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 5,
+          "accent": "#FFB84D",
+          "icon": "fingerprint"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_connect",
+      "ts": 1790380800,
+      "label": "Connect in one line",
+      "heading": "Connect in one line",
+      "level": 3,
+      "body_md": "Turn on Developer mode, then use the one-click setup in Settings → Developer, or paste the command it shows into your terminal:\n\n```\nclaude mcp add --scope user astral -- \"/Applications/Astral.app/Contents/MacOS/astral-mcp\"\n```\n\nThe path is where macOS installs Astral; Settings shows the exact command for your install. Cursor, VS Code, Claude Desktop and Windsurf get the same one-click setup.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "developers",
+          "order": 6,
+          "accent": "#00C9DB",
+          "icon": "link",
+          "code": [
+            "astral-mcp"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_tests",
+      "ts": 1790380800,
+      "label": "Tests your agents can prove",
+      "heading": "Tests your agents can prove",
+      "level": 2,
+      "body_md": "When an agent says a flow works, it hands you the run: what it did at every step, what the page answered, and a test you can replay yourself.\n\n- **A report, not a claim.** Every run writes report.html and report.json: a screenshot per step with the click drawn on it, the network requests, console errors and Error Inbox groups of that step, performance per navigation, and an optional video.\n- **▶ Play replays without tokens.** A saved test is a script in .astral/tests, versioned with your repo and linked to its ticket. ▶ Play, test_run and the CI runner execute that script, not the model.\n- **Collections and environments.** Group tests into ordered collections and run them against local, staging or prod from .astral/config.json.\n- **Production stays protected.** Mark an environment protected and only tests saved as readOnly may run there.\n- **History at a glance.** Each replay is added to a local run history, kept on this machine and never in the repo; agents read it with test_history.\n- **Watch it, or let the agent press Play.** By default the agent opens the test paused and you press ▶ Play. For demos it can start Play itself and open DevTools on the view it wants to show you; you keep Pause, Step and Stop.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "tests",
+          "order": 0,
+          "accent": "#FF7A3D",
+          "icon": "sparkles"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_ci",
+      "ts": 1790380800,
+      "label": "Run them in CI",
+      "heading": "Run them in CI",
+      "level": 2,
+      "body_md": "astral-test runs the same saved tests without opening Astral: in GitHub Actions, in GitLab, or inside your agent's loop. Same collections, same protected-environment rules. It is not published yet (see Developer tools under Download).\n\n- ~13 MB: one binary, no browser bundled\n- 0.4–0.7 s engine start, 1–3 s per test\n- 15–28 MB runner memory, plus the browser\n\nExit codes: `0` every selected test passed · `1` a test failed · `2` usage or config: unknown test, env or credential · `3` engine: no browser found, or it did not start.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "ci",
+          "order": 0,
+          "accent": "#00C9DB",
+          "icon": "devices",
+          "code": [
+            "astral-test"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_integrations",
+      "ts": 1790380800,
+      "label": "Works with your editor and agent",
+      "heading": "Works with your editor and agent",
+      "level": 2,
+      "body_md": "One command registers Astral's MCP server with the client you already use, and your agent gets a short guide on how to test with it: `astral-mcp setup --client <x>`. It merges into the existing file and keeps every other server, backs the file up first, writes only the binary path (no tokens, no secrets), and `--instructions` adds Astral's section to AGENTS.md.\n\n- **VS Code extension** (coming soon): saved tests and collections in the Test Explorer, run through astral-test, on the Visual Studio Marketplace and Open VSX.\n- **Claude Code plugin** (coming soon): the astral-testing skill.\n- **Any agent that reads AGENTS.md**: Codex, Cursor, Antigravity; GEMINI.md for Gemini CLI.\n- **JetBrains** (plugin coming): today `--client jetbrains --print` gives the JSON for AI Assistant's MCP settings.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "integrations",
+          "order": 0,
+          "accent": "#C084FC",
+          "icon": "panels",
+          "code": [
+            "astral-mcp setup",
+            "AGENTS.md"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_vs_headless",
+      "ts": 1790380800,
+      "label": "The same tab, not a hidden one",
+      "heading": "The same tab, not a hidden one",
+      "level": 2,
+      "body_md": "How Astral compares with classic headless automation.\n\n| | Astral | Classic headless |\n| --- | --- | --- |\n| Where it runs | In the tab you are looking at, with a separate profile per project | In a separate browser, usually headless, started for each run |\n| Seeing it | Watch it live, or press ▶ Play to replay in slow motion, step by step | Traces, logs and videos you open after the run |\n| Credentials | OS keychain; Astral types them and the agent never sees them | Often environment variables or .env files the test process can read |\n| Debugging | Network, console, Error Inbox and performance, shared with the agent | Whatever the test collects, read after the fact |\n| Best for | The daily loop: you and your agent building and checking a flow together | Large suites in CI, run in parallel across several browser engines |",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "compare",
+          "order": 0,
+          "accent": "#FFB84D",
+          "icon": "globe"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_how_different",
+      "ts": 1790380800,
+      "label": "How is Astral different from Playwright MCP or a browser extension?",
+      "heading": "How is Astral different from Playwright MCP or a browser extension?",
+      "level": 3,
+      "body_md": "Both are good tools, and you can use them alongside Astral. Playwright MCP is a mature way to let an agent drive Chromium, Firefox or WebKit, and scales to large parallel suites; a browser extension puts an agent inside the browser you already use. What Astral adds: evidence reports per step, token-free replay of saved tests, protected environments, the same DevTools data you see, and keychain credentials the agent never receives.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "compare",
+          "order": 1,
+          "accent": "#FFB84D",
+          "icon": "globe"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_web_vitals",
+      "ts": 1790380800,
+      "label": "Web Vitals you and your agent both read",
+      "heading": "Web Vitals you and your agent both read",
+      "level": 2,
+      "body_md": "The Performance tab of the DevTools drawer rates every load green, amber or red, explains the slow part in a sentence, and draws the load timeline.\n\n- **Measured where the page cannot touch it**: load phases, FCP, LCP and its element, INP, and resources by type and weight.\n- **Honest gaps**: what the engine cannot measure says not available, never a 0.\n- **Did it get slower?** Every metric is compared against the median of the last loads.\n- **Same numbers for the agent and the report**: agents call page_performance, and with devtools_show an agent opens the drawer on the view it wants to show you.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "devtools",
+          "order": 0,
+          "accent": "#C084FC",
+          "icon": "sparkles",
+          "code": [
+            "page_performance",
+            "devtools_show"
+          ]
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_chat_browse",
+      "ts": 1790380800,
+      "label": "A chat that can use the browser",
+      "heading": "A chat that can use the browser",
+      "level": 2,
+      "body_md": "No coding agent needed. Ask Astral's chat to look something up or try a flow on a site, and it works in a real tab while you watch.\n\n- Turn on Browse in the chat composer and the chat can open, read and click through a tab.\n- Every step shows live in the conversation, and Stop is always one click away.\n- It asks before it submits, pays or deletes anything. Saved passwords never reach the model.\n- Runs with your own model key: page content goes only to the provider you choose.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "chat",
+          "order": 0,
+          "accent": "#00C9DB",
+          "icon": "speech"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_bookmarks",
+      "ts": 1790380800,
+      "label": "Bookmarks that stay on your device",
+      "heading": "Bookmarks that stay on your device",
+      "level": 2,
+      "body_md": "Bring your bookmarks with you in one click. They are stored in a local database on your machine: no account, no server, nothing leaves the device. Import from Chrome, Edge, Brave, Arc, Firefox, Safari or an HTML file — complete on macOS, best effort on Windows and Linux.\n\n- ☆ in the address bar, or ⌘D / Ctrl+D, saves the page; ★ lets you rename it or move it to a folder.\n- A Bookmarks section in the Workspace sidebar, with folders and search that ignores case and accents.\n- Imports keep the folder structure, skip what you already have, and never write to the other browser's files.\n- Export everything as a standard bookmarks HTML file whenever you want.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "bookmarks",
+          "order": 0,
+          "accent": "#00C9DB",
+          "icon": "feather"
+        }
+      }
+    },
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "dev_plugins",
+      "ts": 1790380800,
+      "label": "Your local apps, inside Astral",
+      "heading": "Your local apps, inside Astral",
+      "level": 2,
+      "body_md": "Plugins let the apps already running on your computer — a music player, a task list, your notes — show up in Astral while they're open.\n\n- **Pick a type, get the UI**: a music player gets a now-playing pill and a player panel with its queue and library.\n- **Control it without switching apps**: each plugin only gets the scopes you approved when pairing.\n- **Paired, local, scoped**: 127.0.0.1 only, a 6-digit pairing code, the token in the OS keychain, every action in an audit log.\n- **No SDK to install**: the contract is HTTP, JSON and server-sent events, with a mock plugin and a conformance suite.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "index",
+          "href": "/uadp/v1/page"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "index",
+          "section": "plugins",
+          "order": 0,
+          "accent": "#FF7A3D",
+          "icon": "link"
+        }
+      }
+    }
+  ]
+}

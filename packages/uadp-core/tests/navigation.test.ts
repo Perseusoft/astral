@@ -83,7 +83,7 @@ describe('Navigation — reference manifest', () => {
         total += 1;
       }
     }
-    for (const name of ['overview', 'flow', 'features', 'protocol', 'downloads']) {
+    for (const name of ['overview', 'developers', 'flow', 'features', 'protocol', 'downloads']) {
       const feed = JSON.parse(readFileSync(landing(`uadp/v1/${name}.json`), 'utf8'));
       expect(feed.node).toBe('index');
       for (const item of feed.items as { uadp_type: string; links: { rel: string; node?: string }[] }[]) {
@@ -300,7 +300,7 @@ describe('Base object and response envelope carry navigation and language', () =
 // ---------------------------------------------------------------------------
 
 describe('Menu — reference manifest (§21)', () => {
-  /** The site's own menu, read from the component that draws it: the mobile panel lists the same five entries, one anchor per line. */
+  /** The site's own menu, read from the component that draws it: the mobile panel lists the same six entries, one anchor per line. */
   const siteMenu = (): { label: string; href: string }[] => {
     const astro = readFileSync(landing('../src/components/Navigation.astro'), 'utf8');
     const panel = astro.slice(astro.indexOf('id="mobile-menu"'));
@@ -323,15 +323,16 @@ describe('Menu — reference manifest (§21)', () => {
     }));
   };
 
-  it('declares the menu the site actually draws: five entries, the site order, the site words', () => {
+  it('declares the menu the site actually draws: six entries, the site order, the site words', () => {
     const site = siteMenu();
-    expect(site.map((e) => e.label)).toEqual(['Features', 'Why Astral', 'UADP', 'Download', 'Playground']);
+    expect(site.map((e) => e.label)).toEqual(['Developers', 'Features', 'Why Astral', 'UADP', 'Downloads', 'Playground']);
 
     const menu = primaryMenu(nav());
     expect(menu.declared).toBe(true);
     expect(menu.entries.map((e) => e.label)).toEqual(site.map((e) => e.label));
-    // Two of the five are sections of the home page (the web's `/#features`, `/#download`), not pages.
+    // Three of the six are sections of the home page (the web's `/#developers`, `/#features`, `/#download`), not pages.
     expect(menu.entries.map((e) => (e.section ? `${e.node.id}#${e.section.id}` : e.node.id))).toEqual([
+      'index#developers',
       'index#features',
       'agentic-browser',
       'uadp',
@@ -355,7 +356,7 @@ describe('Menu — reference manifest (§21)', () => {
 
     const menu = primaryMenu(nav());
     expect(menu.entries.map((e) => e.emphasis)).toEqual(shape.map((e) => (e.button ? 'call_to_action' : 'plain')));
-    // The four plain entries declare nothing: `plain` is the rule's default, and the manifest relies on it.
+    // The five plain entries declare nothing: `plain` is the rule's default, and the manifest relies on it.
     const declared = nav().primary!;
     expect(declared.filter((p) => p.emphasis !== undefined)).toEqual([{ node: 'playground', emphasis: 'call_to_action' }]);
   });
@@ -385,7 +386,7 @@ describe('Menu — reference manifest (§21)', () => {
   it('translates the menu through the existing i18n overlay, and the overlay validates', () => {
     const es = I18nOverlayLangSchema.parse(manifest.i18n.es);
     const menu = primaryMenu(nav(), es.navigation as Record<string, NodeTranslation>);
-    expect(menu.entries.map((e) => e.label)).toEqual(['Características', 'Por qué Astral', 'UADP', 'Descargar', 'Playground']);
+    expect(menu.entries.map((e) => e.label)).toEqual(['Desarrolladores', 'Características', 'Por qué Astral', 'UADP', 'Descargas', 'Playground']);
     // A tab or a breadcrumb for a non-primary node gets the translated short word, never the title.
     const byId = new Map(nav().nodes.map((n) => [n.id, n] as const));
     expect(nodeShortLabel(byId.get('use-cases/banking')!, es.navigation?.['use-cases/banking'])).toBe('Banca');
