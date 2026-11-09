@@ -1,0 +1,19 @@
+{
+  "displayName": "Astral Tests",
+  "description": "Run Astral's saved browser tests from the Test Explorer, with failures at the failing step, an env picker with protected envs, reports and the Astral MCP server.",
+  "command.refresh": "Refresh Tests",
+  "command.pickEnv": "Pick Test Env",
+  "command.openReport": "Open Report",
+  "command.openReportExternal": "Open Report in Browser",
+  "command.openInAstral": "Open in Astral",
+  "command.runFile": "Run This Test",
+  "command.doctor": "Run Doctor",
+  "command.setupMcp": "Set Up MCP for This Workspace",
+  "config.testBinary": "Path to the `astral-test` binary. Empty: look it up on the `PATH`, then in `~/.cargo/bin` and the usual install folders.",
+  "config.mcpBinary": "Path to the `astral-mcp` binary (the stdio bridge to the running Astral app). Empty: the `PATH`, `~/.cargo/bin`, then the Astral app's own copy.",
+  "config.engine": "Browser engine for **Run** (`Run with screenshots` always uses `cdp`). See `astral-test doctor`.",
+  "config.engine.auto": "Lightpanda if installed, else Chrome/Chromium/Edge (the CLI's default).",
+  "config.engine.lite": "Lightpanda: DOM + JS, no rendering; DOM snapshots instead of screenshots.",
+  "config.engine.cdp": "An installed Chrome, Chromium or Edge, headless: full fidelity and screenshots.",
+  "config.defaultEnv": "Env to run against when none is picked in the status bar (a name from `.astral/config.json`). Empty: each test's own env, else the project's `defaultEnv`."
+}

@@ -1,0 +1,19 @@
+{
+  "displayName": "Astral Tests",
+  "description": "Ejecuta las pruebas de navegador guardadas de Astral desde el Explorador de pruebas, con los fallos en el paso que falla, selector de entorno con entornos protegidos, informes y el servidor MCP de Astral.",
+  "command.refresh": "Actualizar pruebas",
+  "command.pickEnv": "Elegir entorno de pruebas",
+  "command.openReport": "Abrir informe",
+  "command.openReportExternal": "Abrir informe en el navegador",
+  "command.openInAstral": "Abrir en Astral",
+  "command.runFile": "Ejecutar esta prueba",
+  "command.doctor": "Ejecutar diagnóstico (doctor)",
+  "command.setupMcp": "Configurar MCP para este espacio de trabajo",
+  "config.testBinary": "Ruta del binario `astral-test`. Vacío: se busca en el `PATH`, luego en `~/.cargo/bin` y en las carpetas de instalación habituales.",
+  "config.mcpBinary": "Ruta del binario `astral-mcp` (el puente stdio con la app Astral en ejecución). Vacío: el `PATH`, `~/.cargo/bin` y luego la copia de la propia app.",
+  "config.engine": "Motor de navegador para **Ejecutar** (`Ejecutar con capturas` usa siempre `cdp`). Ver `astral-test doctor`.",
+  "config.engine.auto": "Lightpanda si está instalado; si no, Chrome/Chromium/Edge (lo que hace la CLI por defecto).",
+  "config.engine.lite": "Lightpanda: DOM + JS, sin renderizado; instantáneas del DOM en lugar de capturas.",
+  "config.engine.cdp": "Un Chrome, Chromium o Edge instalado, headless: fidelidad total y capturas.",
+  "config.defaultEnv": "Entorno a usar cuando no se elige ninguno en la barra de estado (un nombre de `.astral/config.json`). Vacío: el entorno de cada prueba o, si no, el `defaultEnv` del proyecto."
+}
