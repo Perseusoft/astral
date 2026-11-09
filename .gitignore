@@ -1,6 +1,8 @@
 # Rust
 target/
-Cargo.lock
+# Cargo.lock is committed: the release workflow builds with --locked, and the
+# Tauri CLI refuses to bundle when the resolved tauri crates and the
+# @tauri-apps npm packages differ in major.minor.
 # The astral-mcp sidecar, built per target triple by the release workflow
 # (see apps/desktop/src-tauri/tauri.sidecar.conf.json). Never committed.
 apps/desktop/src-tauri/binaries/

@@ -9,8 +9,9 @@
 //! | `apps/desktop/src-tauri/tauri.conf.json` | `"version": "X"` — what the updater compares |
 //! | `crates/prism/tests/snapshots/*.json` | `"engine": "prism/X"` — `prism::Mark::ENGINE` is `concat!("prism/", CARGO_PKG_VERSION)` |
 //!
-//! plus `CHANGELOG.md` (`[Unreleased]` → `[X] - date`) and, when present, the
-//! git-ignored `Cargo.lock`, whose workspace entries carry the version too.
+//! plus `CHANGELOG.md` (`[Unreleased]` → `[X] - date`) and `Cargo.lock`, whose
+//! workspace entries carry the version too. The lockfile is committed: the
+//! release workflow builds with `--locked`, so a stale one fails the release.
 //!
 //! Every new file content is computed first and validated; nothing is written
 //! unless all of them succeed.
@@ -241,7 +242,7 @@ pub fn describe(plan: &Plan, lockfile: bool) -> String {
         let _ = writeln!(s, "  {:<55} {}", edit.path.display(), edit.summary);
     }
     if lockfile {
-        let _ = writeln!(s, "  {:<55} cargo update --workspace --offline (git-ignored)", "Cargo.lock");
+        let _ = writeln!(s, "  {:<55} cargo update --workspace --offline", "Cargo.lock");
     }
     let _ = writeln!(s, "\n{} tracked file(s) would change.", plan.edits.len());
     s
@@ -251,8 +252,9 @@ pub fn describe(plan: &Plan, lockfile: bool) -> String {
 ///
 /// # Errors
 ///
-/// When a file cannot be written. Cargo.lock failures only warn: the file is
-/// git-ignored and the next `cargo build` rewrites it anyway.
+/// When a file cannot be written, or when `Cargo.lock` cannot be refreshed: it
+/// is committed and the release builds with `--locked`, so a lockfile that
+/// still names the old version would fail the release instead of this command.
 pub fn apply(root: &Path, plan: &Plan) -> Result<(), String> {
     for edit in &plan.edits {
         std::fs::write(root.join(&edit.path), &edit.after)
@@ -266,8 +268,12 @@ pub fn apply(root: &Path, plan: &Plan) -> Result<(), String> {
             .status();
         match status {
             Ok(s) if s.success() => {}
-            Ok(s) => eprintln!("warning: `cargo update --workspace --offline` exited with {s}; Cargo.lock will be refreshed by the next build"),
-            Err(e) => eprintln!("warning: could not run cargo to refresh Cargo.lock: {e}"),
+            Ok(s) => {
+                return Err(format!(
+                    "`cargo update --workspace --offline` exited with {s}; Cargo.lock still names the old version (the release builds with --locked)"
+                ))
+            }
+            Err(e) => return Err(format!("could not run cargo to refresh Cargo.lock: {e}")),
         }
     }
     Ok(())
