@@ -8,6 +8,17 @@ Astral is an AI-agent-driven browser — not a traditional web browser. It uses 
 
 **Language convention**: Documentation is in Spanish, all code and commit messages are in English.
 
+## Working Rules (MANDATORY, every session and every subagent)
+
+- **Work in a git worktree, never in the main checkout.** The owner's dev app runs from the main checkout; switching branches or editing files there breaks it.
+- **Never push, tag, merge or publish without the owner's explicit approval** in the current conversation. Commit locally and report the branch head.
+- **Language**: docs in Spanish. Code, commits, test names, test steps, reports, results and MCP output in English.
+- **Track work in GitHub Issues** on `Perseusoft/astral` (no Jira/Asana). State labels: `estado: propuesto` → `estado: en rama` → `estado: hecho`. Area labels: `area: developer`, `area: release`, `area: seguridad`, `area: streaming`, `area: plugins`.
+- **The repository is private.** Do not write "open source", "MIT" or similar claims in public copy (landing, README, store listings, release notes).
+- **Report unverified platforms honestly.** There is no Windows runtime environment: Windows code is compiled and unit-tested in CI only (#34), and its CI jobs are `continue-on-error`. Say "not verified on Windows" instead of implying it works.
+- **Never write a secret** into code, tests, configs, logs, issues or messages. Never bypass gitleaks (`.gitleaks.toml`, `.gitleaksignore`), `--no-verify`, or any hook or CI gate.
+- **Desktop e2e examples need a temporary `HOME`** (and a short `ASTRAL_DEV_DIR`). Without it they write into the real `~/Library/Application Support/astral`. `scripts/ci/desktop-e2e.sh` sets both for `collections_e2e` and `saved_tests_e2e`; for `engine_e2e` and the others see "Saved tests and end-to-end" below.
+
 ## Orchestration Model (MANDATORY)
 
 This project uses a two-tier model split. **Opus orchestrates and builds via subagents; Fable designs protocol/architecture.**
@@ -22,8 +33,12 @@ This project uses a two-tier model split. **Opus orchestrates and builds via sub
 
 - Performs **every** implementation task: Rust code, TypeScript code, tests, schemas, adapters, components, commands, migrations, config, docs changes, refactors, bug fixes.
 - Runs build/lint/test commands and iterates on failures.
-- All project `.claude/agents/*.md` declare `model: opus` in their frontmatter, except `uadp-architect`, which declares `model: fable` (architecture/protocol design only).
+- All project `.claude/agents/*.md` declare `model: opus` in their frontmatter, except `uadp-architect`, which declares `model: fable` (architecture/protocol design only), and the two `*-fable` analysis agents below.
 - A subagent spawned via the `Agent` tool inherits the model from the agent's own frontmatter unless explicitly overridden. Use `model: "sonnet"` only for wide, mechanical sweeps where cost dominates and reasoning depth does not.
+
+### `*-fable` analysis agents
+
+`security-auditor-fable` and `code-reviewer-fable` are Fable variants for deep, whole-product analysis. Use them **only when the owner asks for a Fable-level analysis**; never pick them by default. They are read-only: they report findings and never edit, commit or push. The default routing above is unchanged: routine reviews and audits go to `code-reviewer` and `security-auditor` on Opus.
 
 ### Skills
 
@@ -35,7 +50,7 @@ If the action is "think, decide, delegate" → Opus is allowed. If the action is
 
 ## Documentation
 
-All project specs live in `docs/`:
+All project specs live in `docs/`. The release procedure is `RELEASE.md` at the repo root.
 
 | File | Contents |
 |------|----------|
@@ -72,12 +87,12 @@ All project specs live in `docs/`:
 | Agent Runtime | `packages/astral-gateway` (TS) — Vercel AI SDK (@ai-sdk/*), provider chain: Groq → Cerebras → Gemini → Ollama | TypeScript |
 | Auth Service | `packages/astral-sentinel` — JWT issuer (HS256, 32+ char shared secret) | TypeScript |
 | Render Engine | Solid.js + ComponentConfig | TypeScript |
-| App Shell | React 19 (routing, chat UI) | TypeScript |
-| State | Zustand 5 | TypeScript |
+| App Shell | Solid.js (the desktop frontend has no React) | TypeScript |
+| State | Solid signals and stores (`apps/desktop/src/store/`) | TypeScript |
 | Styling | Tailwind CSS 4 | CSS |
 | Bundler | Vite 6 | — |
 | Database | SQLite via sqlx (local only) | Rust |
-| Testing | cargo test, Vitest, Playwright | Rust + TS |
+| Testing | cargo test, Vitest (root config, plus `apps/desktop/vitest.solid.config.ts` for `*.client-spec.tsx` component tests), `bun test` (gateway), `astral-test` and the desktop e2e examples | Rust + TS |
 | Package manager | pnpm (TS), Cargo workspaces (Rust) | — |
 
 > **Note on architecture drift**: the original spec placed the agent runtime
@@ -115,10 +130,56 @@ cargo test --all                          # all crates
 cargo test -p identity-broker             # single crate
 cargo test -p uadp-client -- test_name    # single test
 
+# Lint, exactly as CI runs it (.github/workflows/ci.yml)
+cargo clippy --all -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
+
 # TypeScript
-pnpm vitest                               # all TS tests
+pnpm test                                 # vitest run (excludes gateway/sentinel)
 pnpm vitest run path/to/file              # single file
+pnpm type-check                           # tsc --noEmit for every TS project
+cd packages/astral-gateway && bun test    # gateway tests use Bun, not Vitest
+node --test tools/mock-plugins/test/*.test.mjs   # plugin mock conformance
 ```
+
+### Saved tests and end-to-end
+
+```bash
+# DevLab: the local app under test (plain Node, no dependencies)
+node tools/devlab/server.mjs              # http://127.0.0.1:4555
+
+# astral-test: headless runner for .astral/tests (docs/Astral_Test_Runner.md)
+cargo build --release -p astral-test
+ASTRAL_TEST_DEVLAB_DEMO_PASSWORD='Demo1234!' scripts/ci/astral-test-e2e.sh target/release/astral-test
+
+# Desktop e2e examples (apps/desktop/src-tauri/examples/*_e2e.rs): a real Tauri
+# app driven over MCP through the astral-mcp bridge. Each needs a temporary HOME
+# and a short ASTRAL_DEV_DIR: run bare, it writes into the real
+# ~/Library/Application Support/astral. The script sets both for
+# collections_e2e and saved_tests_e2e (the examples that read SAVED_TESTS_E2E_*):
+scripts/ci/desktop-e2e.sh collections_e2e                 # macOS
+xvfb-run -a scripts/ci/desktop-e2e.sh collections_e2e     # Linux
+
+# The other examples (engine_e2e, devmcp_e2e, test_runs_e2e, devtools_feed_e2e)
+# read their own variables; the exact command is in each file's header. Build
+# first, then run the binary under the temporary HOME:
+node tools/devlab/server.mjs --port 4555 &
+cargo build -p astral-mcp && cargo build -p astral-desktop --example engine_e2e
+HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev \
+  ENGINE_E2E_URL=http://127.0.0.1:4555 ENGINE_E2E_BRIDGE=$PWD/target/debug/astral-mcp \
+  target/debug/examples/engine_e2e
+```
+
+`Demo1234!` is DevLab's seeded demo password (`tools/devlab/server.mjs`), a public fixture value, not a secret.
+
+### Release tooling
+
+```bash
+cargo xtask preflight            # version sources agree + gitleaks
+cargo xtask bump X.Y.Z --check   # dry run of the version bump
+cargo xtask release-notes X.Y.Z  # that version's CHANGELOG section
+```
+
+Full procedure in `RELEASE.md`. `Cargo.lock` is committed and release builds use `--locked`. The Tauri crates and the `@tauri-apps/*` npm packages must agree in major.minor, so they are upgraded together.
 
 ## Architecture
 
@@ -127,21 +188,41 @@ pnpm vitest run path/to/file              # single file
 ```
 apps/
   desktop/          Tauri desktop app (Win/Mac/Linux)
-    src-tauri/      Rust backend: commands/, identity/, uadp/, agent/, db/
-    src/            Frontend: React shell + Solid.js renderer
+    src-tauri/      Rust backend: commands/, agent_runtime/, bookmarks/, sentinel/,
+                    devmcp/ (Developer mode: MCP host, engine/{mac,cdp,gtk,stub}.rs),
+                    linux_panels.rs, examples/*_e2e.rs, tests/shipped_config.rs
+    src/            Frontend: Solid.js shell (components/, store/, lib/) + UADP renderer
   mobile/           Tauri mobile (Android/iOS), shares ~90% frontend with desktop
+  android/, ios/    Native apps on top of crates/mobile-core
+  landing/          Public site and download page (src/data/downloads.ts)
 
 crates/             Shared Rust crates
-  identity-broker   WebAuthn passkeys, per-platform key storage, UADP token signing
-  uadp-client       HTTP client for UADP endpoints, token injection, scraping adapter
-  agent-runtime     LLM client (Anthropic), intent detection, action planning
+  identity-broker   Passkeys, OS keychain storage (SecretStore), UADP token signing
+  uadp-client       HTTP client for UADP endpoints, manifests, scraping
+  agent-runtime     Stub (see the architecture-drift note above)
+  llm-client        OpenAI-compatible HTTP client used by BYOK
+  prism             Derives typed, marked UADP objects from pages without UADP
+  prism-service     Prism as a service (fetch once, cache through Valkey)
+  mobile-core       Shared core for the native iOS and Android apps
+  astral-mcp        Developer mode engine: MCP server (rmcp), the stdio bridge
+                    binary, saved tests in a QuickJS sandbox, reports
+  astral-test       Headless runner for saved tests (CI and local)
+  astral-plugins    Local app plugins: discovery, pairing, loopback client
+
+xtask/              Release tooling: cargo xtask preflight | bump | release-notes
 
 packages/           Shared TypeScript packages
   uadp-core         UADP types, schema registry, manifest parser, ComponentConfig schema
   uadp-renderer     Solid.js component library (one per UADP schema type)
   astral-ui         Design system tokens and primitives
+  astral-gateway    Agent runtime and LLM proxy (Bun)
+  astral-sentinel   Identity, account and sync service (JWT issuer)
+  astral-mind       Agent types and the Tauri IPC bridge used by the frontends
+  uadp-anime-guide  A UADP channel for anime (catalog and schedule)
 
-adapters/           YAML scraping adapters per service (Twitter, Amazon, etc.)
+integrations/       vscode/ (extension), claude-code/ (plugin), agents-md/ (AGENTS.md section)
+tools/              devlab/ (local app under test), mock-plugins/ (plugin conformance)
+scripts/            gateway-contract checks; ci/ (the e2e jobs as local scripts)
 ```
 
 **Data flow**: User speaks/types → Agent Runtime (Tauri IPC) → UADP Client → Service (signed token) → UADP+JSON → Render Engine (ComponentConfig) → UI
@@ -176,7 +257,7 @@ Users can supply their own LLM provider keys, which are stored in the OS keychai
 
 ## Current State
 
-Pre-alpha / architecture phase. Specs are complete. Development starts at M1 (basic shell). See `docs/TASKS.md` for the full milestone board.
+Released: v0.2.1, with installers for macOS (arm64, x86_64), Windows and Linux published by `.github/workflows/release.yml`, an in-app updater, and the developer tools (`astral-mcp` inside each installer, `astral-test` as its own download). Windows builds are compiled and unit-tested in CI but not verified on a real machine (#34). Work is tracked in GitHub Issues; `docs/TASKS.md` is the original milestone board and `CHANGELOG.md` is what shipped.
 
 ## Agent Design Principles
 
