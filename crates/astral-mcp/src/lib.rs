@@ -24,6 +24,7 @@
 //! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
 //! | [`project`] | saved tests' projects: roots, `.astral/config.json`, secret references, gitignore check, TOTP |
 //! | [`saved`] | saved tests on disk: `.astral/tests/<id>.astral.js` and temporary ones, metadata, expiry |
+//! | [`headless`] | replaying saved tests outside the app (`astral-test`): a detached server on any [`server::Host`] |
 //! | [`savedexec`] | the `test_*` tools, replaying a saved test, slow motion / pause / step / stop, live events |
 //! | [`prompts`] | MCP prompts (`create-test-for-ticket`) |
 //! | [`testrun`] | test runs: the report model, redaction of typed secrets, folders, listing, retention |
@@ -46,6 +47,7 @@ pub mod capture;
 pub mod cdp;
 pub mod errors;
 pub mod feed;
+pub mod headless;
 pub mod hub;
 pub mod inprocess;
 pub mod input;

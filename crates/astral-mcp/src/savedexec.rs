@@ -356,7 +356,7 @@ pub fn report_of_run(id: &str) -> Option<String> {
     run_reports().lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().rev().find(|(r, _)| r == id).map(|(_, rep)| rep.clone())
 }
 
-fn new_run_id() -> String {
+pub(crate) fn new_run_id() -> String {
     use ring::rand::SecureRandom as _;
     let mut b = [0u8; 6];
     let _ = ring::rand::SystemRandom::new().fill(&mut b);
@@ -523,9 +523,9 @@ pub struct PlayRequest {
 }
 
 /// A replay ready to go: the tab exists, the code and context are built.
-struct Prepared {
+pub(crate) struct Prepared {
     code: String,
-    tab: String,
+    pub(crate) tab: String,
     ctx: Arc<ProjectCtx>,
     saved: SavedCtx,
     timeout: Duration,
@@ -842,7 +842,7 @@ impl<H: Host> Handler<H> {
 
     /// Find the test, its project and env, and the tab (opening one at the
     /// env's base URL when none is given).
-    async fn prepare(&self, req: &PlayRequest, control: Arc<RunControl>, timeout: Duration) -> Result<Prepared, String> {
+    pub(crate) async fn prepare(&self, req: &PlayRequest, control: Arc<RunControl>, timeout: Duration) -> Result<Prepared, String> {
         let projects = self.projects().await;
         let tmp = self.tests_dir();
         let (id, hint) = (req.id.clone(), req.project_root.clone());
@@ -891,7 +891,7 @@ impl<H: Host> Handler<H> {
         Ok(Prepared { code, tab, ctx, saved, timeout })
     }
 
-    async fn execute(&self, p: Prepared) -> ToolOut {
+    pub(crate) async fn execute(&self, p: Prepared) -> ToolOut {
         let control = Arc::clone(&p.saved.control);
         let job = crate::script::ScriptJob {
             code: p.code,

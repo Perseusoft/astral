@@ -353,6 +353,25 @@ pub fn screenshot(full: Option<(f64, f64)>) -> Command {
     Command::new("Page.captureScreenshot", p)
 }
 
+/// `Page.navigate` to `url`.
+#[must_use]
+pub fn navigate(url: &str) -> Command {
+    Command::new("Page.navigate", json!({ "url": url }))
+}
+
+/// The outcome of `Page.navigate`: a reply with `errorText` is a load the
+/// browser refused or could not make.
+///
+/// # Errors
+///
+/// `errorText`, e.g. `could not load http://…: net::ERR_CONNECTION_REFUSED`.
+pub fn navigate_result(v: &Value) -> Result<(), String> {
+    match v.get("errorText").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+        Some(t) => Err(format!("the page could not be loaded: {}", t.chars().take(300).collect::<String>())),
+        None => Ok(()),
+    }
+}
+
 /// `Storage.clearDataForOrigin` for `types` (CDP storage type names).
 #[must_use]
 pub fn clear_data_for_origin(origin: &str, types: &[&str]) -> Command {
@@ -653,6 +672,19 @@ impl<C: Channel> Session<C> {
             History::Forward => history_target(&self.navigation_history().await?, false)?,
         };
         self.send(Command::new("Page.navigateToHistoryEntry", json!({ "entryId": entry }))).await.map(|_| ())
+    }
+
+    /// Load `url` in the page (an external browser's tab; WebView2 navigates
+    /// through the webview itself). Returns once the browser has started
+    /// the navigation, not when it has loaded.
+    ///
+    /// # Errors
+    ///
+    /// The protocol error, or the browser's own reason the load failed
+    /// (`errorText`, e.g. `net::ERR_CONNECTION_REFUSED`).
+    pub async fn navigate(&self, url: &str) -> Result<(), String> {
+        let r = self.send(navigate(url)).await?;
+        navigate_result(&r)
     }
 
     /// Reload bypassing the cache.
@@ -1004,6 +1036,19 @@ mod tests {
             _ => Err(format!("unexpected {m}")),
         });
         assert_eq!(session(&f).history(History::Back).await.unwrap_err(), "there is no page to go to");
+    }
+
+    #[tokio::test]
+    async fn navigate_reports_the_browsers_load_error() {
+        let f = Fake::new(|m, p, _| match (m, p["url"].as_str()) {
+            ("Page.navigate", Some("http://ok.test/")) => Ok(json!({ "frameId": "F", "loaderId": "L" })),
+            ("Page.navigate", _) => Ok(json!({ "frameId": "F", "errorText": "net::ERR_CONNECTION_REFUSED" })),
+            _ => Err(format!("unexpected {m}")),
+        });
+        let s = session(&f);
+        s.navigate("http://ok.test/").await.unwrap();
+        assert!(s.navigate("http://down.test/").await.unwrap_err().contains("net::ERR_CONNECTION_REFUSED"));
+        assert_eq!(navigate("http://a.test/x").params, json!({ "url": "http://a.test/x" }));
     }
 
     #[tokio::test]
