@@ -97,6 +97,9 @@ const extensionPoints = [
           When to reach for Astral, how to save, run and read tests, and the credential rules: never ask for or print a
           secret.
         </p>
+        {!pluginAvailable && (
+          <p class="mt-4 text-xs leading-relaxed text-gray-500">Not published yet. Once it is, two commands install it:</p>
+        )}
         <pre class="mt-4 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14]/80 px-3 py-2 text-[11px] leading-relaxed text-gray-400"><code>/plugin marketplace add Perseusoft/astral
 /plugin install astral@astral</code></pre>
         <p class="mt-3 text-xs leading-relaxed text-gray-500">

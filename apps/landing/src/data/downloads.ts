@@ -244,6 +244,8 @@ export const DOWNLOADS: readonly DownloadItem[] = [
     available: false,
     url: null,
     command: "/plugin marketplace add Perseusoft/astral\n/plugin install astral@astral",
+    // The command needs the marketplace repository to be public, which it is
+    // not yet: both landing sections label it as what to run once published.
     note: "The astral-testing skill: when to use Astral and how to save, run and read tests.",
   },
 

@@ -143,6 +143,9 @@ const tools = toolDownloads();
             <p class="text-[11px] font-semibold uppercase tracking-wider text-gray-500">{GROUP_LABELS[d.group]}</p>
             <p class={`mt-1 text-sm font-semibold ${d.available ? "text-white" : "text-gray-300"}`}>{d.label}</p>
             <p class="mt-1.5 flex-1 text-xs leading-relaxed text-gray-500">{d.note}</p>
+            {d.command && !d.available && (
+              <p class="mt-3 text-[11px] font-semibold uppercase tracking-wider text-gray-600">Once it is published</p>
+            )}
             {d.command && (
               <pre class="mt-3 overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0a0a14]/80 px-3 py-2 text-[11px] leading-relaxed text-gray-500"><code>{d.command}</code></pre>
             )}
