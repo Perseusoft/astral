@@ -322,10 +322,9 @@ jobs:
   #   windows-latest  WebView2 is preinstalled; tabs are driven over CDP.
   #                   Informational until Windows is verified, see #34.
   #   macos-latest    WKWebView, the engine developer mode was built on.
-  #   ubuntu-latest   under xvfb-run. Allowed to fail: Linux has no page
-  #                   engine for developer mode yet.
-  #                   TODO(feat/linux-gtk-engine): drop `experimental` for
-  #                   ubuntu once the WebKitGTK engine lands.
+  #   ubuntu-latest   WebKitGTK (devmcp/engine/gtk.rs) under xvfb-run; the
+  #                   script starts a D-Bus session and an unlocked
+  #                   gnome-keyring (Secret Service) for the keychain.
   desktop-e2e:
     name: desktop-e2e (${{ matrix.os }})
     strategy:
@@ -338,7 +337,7 @@ jobs:
           - os: macos-latest
             experimental: false
           - os: ubuntu-latest
-            experimental: true
+            experimental: false
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental }}
     timeout-minutes: 60
@@ -364,7 +363,11 @@ jobs:
             libsoup-3.0-dev \
             libjavascriptcoregtk-4.1-dev \
             xvfb \
-            xauth
+            xauth \
+            dbus \
+            dbus-x11 \
+            gnome-keyring \
+            libsecret-tools
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
@@ -380,7 +383,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a bash scripts/ci/desktop-e2e.sh collections_e2e desktop-e2e
+            xvfb-run -a -s "-screen 0 1440x900x24" bash scripts/ci/desktop-e2e.sh collections_e2e desktop-e2e
           else
             bash scripts/ci/desktop-e2e.sh collections_e2e desktop-e2e
           fi

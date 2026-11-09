@@ -6,14 +6,15 @@
 #
 # Usage (from the repo root):
 #   scripts/ci/desktop-e2e.sh [EXAMPLE=collections_e2e] [OUT_DIR=./desktop-e2e]
-# On Linux, wrap it in a display: `xvfb-run -a scripts/ci/desktop-e2e.sh`.
+# On Linux, wrap it in a display:
+#   xvfb-run -a -s "-screen 0 1440x900x24" scripts/ci/desktop-e2e.sh
 #
 # What the examples need, and how it is provided here:
 #
 # * An isolated HOME. The example writes devmcp-settings.json and
-#   projects.json to `$HOME/Library/Application Support/astral`, which is the
-#   data directory `dirs::data_dir()` gives the app on macOS. On the other two
-#   OSes the app reads elsewhere, so that same folder is made the data dir:
+#   projects.json to `dirs::data_dir()/astral`, the data directory the app
+#   reads. That is `$HOME/Library/Application Support` on macOS; on the other
+#   two OSes the same folder under the scratch HOME is made the data dir:
 #     Linux    XDG_DATA_HOME="$HOME/Library/Application Support"
 #     Windows  `dirs` asks the shell for FOLDERID_RoamingAppData and ignores
 #              %APPDATA%, so the folder is a junction to the real %APPDATA%.
@@ -26,6 +27,13 @@
 #   derived from the dir, so any path works.
 # * The bridge: SAVED_TESTS_E2E_BRIDGE points at a debug astral-mcp built here.
 # * DevLab on :4555 (SAVED_TESTS_E2E_URL).
+# * Linux only (WebKitGTK engine, verified in a Debian trixie container):
+#   - a display: the caller's xvfb-run (DISPLAY must be set);
+#   - a D-Bus session bus, started here with dbus-launch when there is none:
+#     WebKitGTK and the keyring crate both talk to it;
+#   - an unlocked Secret Service (gnome-keyring-daemon) when one is
+#     installed, so credentials stored in "the keychain" work as on a desktop;
+#   - software GL and no DMA-BUF renderer (Xvfb has no GPU), no AT-SPI bridge.
 set -euo pipefail
 
 EXAMPLE="${1:-collections_e2e}"
@@ -76,6 +84,38 @@ else
   mkdir -p "$E2E_HOME/Library/Application Support"
   if [[ $OS == linux ]]; then
     export XDG_DATA_HOME="$E2E_HOME/Library/Application Support"
+  fi
+fi
+
+if [[ $OS == linux ]]; then
+  if [[ -z "${DISPLAY:-}" ]]; then
+    echo "::error::No DISPLAY. Run this under xvfb-run (see the header)."
+    exit 2
+  fi
+  export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+    eval "$(dbus-launch --sh-syntax)"
+    export DBUS_SESSION_BUS_ADDRESS
+    # shellcheck disable=SC2154 # set by dbus-launch
+    trap 'kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true; devlab_stop' EXIT
+  fi
+  if command -v gnome-keyring-daemon >/dev/null; then
+    # Started unlocked: it creates the default "login" keyring with this
+    # throwaway password. Then a store/lookup round trip, so nothing races it.
+    eval "$(printf astral-ci | gnome-keyring-daemon --daemonize --unlock --components=secrets 2>/dev/null | sed 's/^/export /')"
+    if command -v secret-tool >/dev/null; then
+      for n in $(seq 1 50); do
+        if printf probe | secret-tool store --label=astral-probe astral probe >/dev/null 2>&1 \
+          && [[ "$(secret-tool lookup astral probe 2>/dev/null)" == probe ]]; then
+          secret-tool clear astral probe
+          echo "Secret Service ready (attempt $n)."
+          break
+        fi
+        sleep 0.2
+      done
+    fi
+  else
+    echo "gnome-keyring-daemon not installed: tests that use the keychain will fail."
   fi
 fi
 
