@@ -981,7 +981,7 @@ impl<H: Host> ServerHandler for Handler<H> {
         Ok(match result {
             Ok(out @ Out::PageError { .. }) => CallToolResult::error(out.into_content()),
             Ok(out) => CallToolResult::success(out.into_content()),
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+            Err(e) => CallToolResult::error(vec![text_block(e)]),
         }
         .into())
     }
@@ -1115,22 +1115,28 @@ pub(crate) enum Out {
     PageImage { what: String, value: Value, png: Vec<u8> },
 }
 
+/// A text block with the host's registered literal secrets masked
+/// ([`crate::redact::set_literal_secrets`]).
+fn text_block(s: impl AsRef<str>) -> ContentBlock {
+    ContentBlock::text(crate::redact::scrub_literals(s.as_ref()))
+}
+
 impl Out {
     fn into_content(self) -> Vec<ContentBlock> {
         match self {
-            Out::Page(what, v) | Out::PageError { what, value: v, .. } => vec![ContentBlock::text(untrusted::wrap(&what, &capped(&json_compact(&v))))],
+            Out::Page(what, v) | Out::PageError { what, value: v, .. } => vec![text_block(untrusted::wrap(&what, &capped(&json_compact(&v))))],
             Out::PageText { what, body, trailer } | Out::Lines { what, body, trailer, .. } => {
                 let mut s = untrusted::wrap(&what, &capped(&body));
                 if !trailer.is_empty() {
                     s.push('\n');
                     s.push_str(&trailer);
                 }
-                vec![ContentBlock::text(s)]
+                vec![text_block(s)]
             }
-            Out::Plain(v) => vec![ContentBlock::text(json_compact(&v))],
+            Out::Plain(v) => vec![text_block(json_compact(&v))],
             Out::Image(png) => vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")],
             Out::PageImage { what, value, png } => vec![
-                ContentBlock::text(untrusted::wrap(&what, &capped(&json_compact(&value)))),
+                text_block(untrusted::wrap(&what, &capped(&json_compact(&value)))),
                 ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png"),
             ],
         }

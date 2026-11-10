@@ -60,6 +60,7 @@ use url::Url;
 
 use crate::audit::AuditLog;
 use crate::capture::clean_text;
+use crate::redact::scrub_literals;
 use crate::policy::{self, Groups, Scope, Settings, TabFacts, TabKind, ToolSpec};
 use crate::server::{capped, json_compact, now_ms, require, Handler, Host, Out, Shared, TabInfo, PAGE_CALL_TIMEOUT};
 use crate::tools::StepGuard;
@@ -494,12 +495,12 @@ impl<H: InProcessHost> InProcess<H> {
         };
         entry.handler.record_via(tool, tab_id, audit_err.as_deref(), Some(&caller.via()));
         match outcome {
-            Ok(out @ Out::PageError { .. }) => CallOutcome::Done(ToolResult { ok: false, text: out_text(out), error_code: Some(codes::TOOL_ERROR) }),
-            Ok(out) => CallOutcome::Done(ToolResult { ok: true, text: out_text(out), error_code: None }),
+            Ok(out @ Out::PageError { .. }) => CallOutcome::Done(ToolResult { ok: false, text: scrub_literals(&out_text(out)), error_code: Some(codes::TOOL_ERROR) }),
+            Ok(out) => CallOutcome::Done(ToolResult { ok: true, text: scrub_literals(&out_text(out)), error_code: None }),
             Err(Failure { code, message, confirmation: Some(confirmation) }) => {
                 CallOutcome::NeedsConfirmation { result: ToolResult { ok: false, text: message, error_code: Some(code) }, confirmation }
             }
-            Err(f) => CallOutcome::Done(ToolResult { ok: false, text: f.message, error_code: Some(f.code) }),
+            Err(f) => CallOutcome::Done(ToolResult { ok: false, text: scrub_literals(&f.message), error_code: Some(f.code) }),
         }
     }
 
