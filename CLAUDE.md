@@ -315,6 +315,22 @@ production host (systemd unit / container env / hosting panel), never commit the
 | `GATEWAY_MAX_HISTORY` | `20` | Sliding window of user/assistant turns kept per agent call. |
 | `GATEWAY_LLM_MAX_TOKENS` | `2000` | |
 | `GATEWAY_LLM_TEMPERATURE` | `0.3` | |
+| `GATEWAY_TRUSTED_USER_IDS` | empty | Comma-separated Sentinel user ids treated as paid/trusted. A valid Sentinel JWT alone does not lift the free-tier limits (registration is free); only listed ids do. |
+| `GATEWAY_BROWSER_FALLBACK` | `true` | `false` switches off the headless-Chromium fallback that renders caller-named pages inside the gateway container. |
+| `GATEWAY_LLM_ALLOWED_MODELS` | empty | `provider:model,provider:model`. A caller-supplied model is honoured only if it is the provider's configured model or listed here; otherwise the configured model is used. |
+| `JWT_ISSUER` | `astral-sentinel` | Expected `iss`. Must match `astral-sentinel`. |
+| `JWT_AUDIENCE` | `astral` | Expected `aud`. Must match `astral-sentinel`. |
+| `JWT_REQUIRE_ISS_AUD` | `false` | `true` rejects tokens without `iss`/`aud`. Off by default so tokens issued before the claims existed (1 h TTL) stay valid; set it once they have expired. Claims that are present are always checked. |
+
+### Sentinel (`packages/astral-sentinel`)
+
+| Variable | Default | Notes |
+|----------|---------|-------|
+| `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_REQUIRE_ISS_AUD` | see above | Same values as the gateway. |
+| `SENTINEL_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:4321` | CORS allowlist, comma-separated. `tauri://localhost` and `http(s)://tauri.localhost` are always allowed. |
+| `SENTINEL_MAX_BODY_BYTES` | `1048576` | Server-wide request body cap (1 MB). |
+| `SENTINEL_MAX_HISTORY_ROWS` | `5000` | Per-user cap on stored history rows; the oldest are pruned past it. |
+| `SENTINEL_STRICT_REGISTRATION` | `false` | `true` requires full WebAuthn attestation verification on `/auth/register`. |
 
 ### Optional / anti-bot
 

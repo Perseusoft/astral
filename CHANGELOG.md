@@ -11,6 +11,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Saved tests and collections can run at several screen sizes: `mobile`, `tablet`, `desktop` or a custom size, set per test or per collection in `.astral/config.json`. `astral-test` runs every test at each size and reports each one separately (`[mobile]` in JUnit and the terminal, `viewport` in the JSON output); Chrome emulates the size, pixel density, touch and user agent, and Astral resizes the tab and says what it could not emulate.
 - A responsive layout check finds pages wider than the screen, elements on top of each other, cut-off or overflowing text, controls off the screen, tap targets that are too small and text that is too small to read, each with the element, where it is and a suggested CSS fix, plus a screenshot with every problem outlined. Use it as a test step (`astral.expect.layout()`), after every test with `layoutCheck: true`, or from an AI agent with the new `layout_check` tool.
+- Saved tests that declare `readOnly` show **Approve as read-only** in the Tests panel, with **Remove approval** once approved.
+- The in-app chat shows an inline prompt, with Decline focused first, before it submits a form for you.
+
+### Changed
+
+- Startup is lighter: discovery and sign-in run in the background and the startup bundle is smaller, because the Tests panel, the DevTools drawer, dialogs and settings tabs load when first opened.
+- Chat browser tabs are ephemeral: they use a throwaway profile and share nothing with your sign-ins.
+- Gateway and Sentinel hardening: per-address rate limits (IPv6 included), request body limits, a CORS allowlist, `iss` and `aud` claims on session tokens, and a non-root container image. New environment variables: gateway `GATEWAY_TRUSTED_USER_IDS`, `GATEWAY_BROWSER_FALLBACK`, `GATEWAY_LLM_ALLOWED_MODELS`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_REQUIRE_ISS_AUD`; Sentinel `SENTINEL_ALLOWED_ORIGINS`, `SENTINEL_MAX_BODY_BYTES`, `SENTINEL_MAX_HISTORY_ROWS`, `SENTINEL_STRICT_REGISTRATION`.
+
+### Fixed
+
+- Reader articles, the Mini TV player, browser panel navigation errors and the first-run wording were corrected, and panels that are hidden no longer keep working in the background.
+
+### Security
+
+- **Breaking for hand-written tests:** a saved test's own `readOnly` claim no longer lets it run on a protected environment. Approve it in the Tests panel (**Approve as read-only**); until then it is refused or skipped there.
+- The in-app chat asks before it submits a form, and does not send it until you allow it.
+- Replacing or deleting a stored API key asks in a native dialog.
+- The UADP session token is sent only to Astral's own services.
+- Page fetches are pinned to the addresses that were checked, which stops DNS rebinding.
+- Article HTML is sanitised before it is shown.
+- Stored provider keys are masked in developer-mode tool results.
+- Release builds no longer read a `.env` file, and no default personal account ships in the app: each install gets its own identity.
 
 ## [0.2.1] - 2026-11-09
 

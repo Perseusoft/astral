@@ -219,11 +219,27 @@ la prueba no cambia nada en el servidor (no registra, no compra, no edita) y
 por eso puede ejecutarse en producción. Se marca con
 `test_save({…, readOnly: true})`.
 
-Una prueba guardada por un agente no puede marcarse a sí misma `readOnly` para
-pasar un entorno protegido: `readOnly` es una decisión del usuario (comportamiento
-previsto; lo implementa otra rama, pendiente de confirmar en la integración).
+La marca de la cabecera es sólo una **declaración**: no basta para pasar un
+entorno protegido. `SavedTest` (`tests_list`) trae `readOnlyDeclared` (la
+cabecera la declara), `readOnlyApproved` (una persona la aprobó) y `readOnly`,
+que es verdadero sólo si ambas se cumplen y es lo que Rust comprueba al ejecutar.
+**Cambio incompatible**: una prueba escrita a mano con `readOnly: true` deja de
+correr en un entorno protegido hasta que se apruebe.
+
+En el panel de Pruebas, una prueba que declara `readOnly` sin aprobar ofrece
+**Aprobar como solo lectura** (`tests_approve_read_only`: Rust muestra un
+diálogo nativo con el nombre de la prueba; cancelar no cambia nada y no
+muestra error). Una aprobada muestra «Aprobada como solo lectura» y **Quitar
+aprobación** (`tests_revoke_read_only`, sin diálogo porque sólo quita un
+permiso). La fila se actualiza con el `SavedTest` que devuelve el comando.
+Un agente por MCP no puede aprobar.
+
 El chat de la app (modo Browse) pide confirmación al usuario antes de enviar
-un formulario.
+un formulario: evento `chat:confirm-request`, aviso en línea con el resumen
+como texto plano (nunca HTML), el sitio y **Rechazar** (enfocado por defecto) y
+**Permitir** (`chat_confirm_respond`). `chat:confirm-resolved` lo cierra y deja
+«Permitida», «Rechazada» o «Tiempo agotado»; si el id ya caducó, «Caducada».
+Rust rechaza por su cuenta a los 120 s y admite 8 pendientes como máximo.
 
 ### Entorno protegido
 
