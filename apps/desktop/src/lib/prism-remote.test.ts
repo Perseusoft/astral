@@ -22,7 +22,6 @@ function options(over: Partial<RemoteOptions> = {}): RemoteOptions {
     gatewayUrl: 'http://gw.test/',
     language: 'es-ES',
     shareable: async () => true,
-    signHeaders: async () => ({ 'x-gateway-sig': 'sig' }),
     ...over,
   };
 }
@@ -31,7 +30,7 @@ const answering = (status: number, body: unknown) => async () =>
   new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
 
 describe('refractViaGateway', () => {
-  it('asks the gateway with the URL, the language and the signature, and reports a hit', async () => {
+  it('asks the gateway with the URL, and the language, and reports a hit', async () => {
     let seen: { input: string; init: RequestInit } | null = null;
     const out = await refractViaGateway(
       'https://news.example/s',
@@ -45,7 +44,6 @@ describe('refractViaGateway', () => {
     expect(out).toEqual({ status: 'hit', object: gatewayObject });
     expect(seen!.input).toBe('http://gw.test/v1/prism/refract');
     expect(JSON.parse(String(seen!.init.body))).toEqual({ url: 'https://news.example/s', language: 'es-ES' });
-    expect((seen!.init.headers as Record<string, string>)['x-gateway-sig']).toBe('sig');
   });
 
   it('reports a fresh derivation as such', async () => {
