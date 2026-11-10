@@ -190,36 +190,52 @@ pub async fn secret_delete(
 /// launch and none sits in this process's memory.
 pub(crate) struct LazyLiterals {
     registered: tokio::sync::OnceCell<()>,
+    /// Set when the first `ensure` begins, so a write that lands while the
+    /// first load is still running (`OnceCell::initialized` is false until it
+    /// ends) is not mistaken for "never used".
+    started: std::sync::atomic::AtomicBool,
+    /// Serialises loads: two refreshes cannot apply their reads out of order.
+    load_lock: tokio::sync::Mutex<()>,
 }
 
 impl LazyLiterals {
     pub(crate) const fn new() -> Self {
-        Self { registered: tokio::sync::OnceCell::const_new() }
+        Self { registered: tokio::sync::OnceCell::const_new(), started: std::sync::atomic::AtomicBool::new(false), load_lock: tokio::sync::Mutex::const_new(()) }
     }
 
-    /// Has the first registration happened (or is it running)?
-    pub(crate) fn is_registered(&self) -> bool {
-        self.registered.initialized()
+    /// Has the first registration begun (it may still be running)?
+    #[cfg(test)]
+    pub(crate) fn is_started(&self) -> bool {
+        self.started.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Register on first use, once. Concurrent first callers wait for the same
     /// registration, so no output is produced before it finished.
     pub(crate) async fn ensure<F, Fut>(&self, load: F)
     where
-        F: FnOnce() -> Fut,
+        F: Fn() -> Fut,
         Fut: std::future::Future<Output = ()>,
     {
-        self.registered.get_or_init(load).await;
+        self.started.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.registered
+            .get_or_init(|| async {
+                let _g = self.load_lock.lock().await;
+                load().await;
+            })
+            .await;
     }
 
-    /// After a write to the keys: re-register only if already registered. If
-    /// not, the first use will read the current values anyway.
+    /// After a write to the keys: if the first registration has begun, wait for
+    /// it and load again (its read may predate the write). If it has not, the
+    /// first use will read the current values anyway.
     pub(crate) async fn refresh<F, Fut>(&self, load: F)
     where
-        F: FnOnce() -> Fut,
+        F: Fn() -> Fut,
         Fut: std::future::Future<Output = ()>,
     {
-        if self.is_registered() {
+        if self.started.load(std::sync::atomic::Ordering::SeqCst) {
+            self.ensure(&load).await;
+            let _g = self.load_lock.lock().await;
             load().await;
         }
     }
@@ -327,17 +343,49 @@ mod tests {
         };
         // A write before any use reads nothing: the first use will.
         lazy.refresh(load).await;
-        assert!(!lazy.is_registered());
+        assert!(!lazy.is_started());
         assert_eq!(reads.load(Ordering::SeqCst), 0, "no keychain read at launch or on a write before first use");
         // First use registers once, however many callers ask at the same time.
         tokio::join!(lazy.ensure(load), lazy.ensure(load), lazy.ensure(load));
-        assert!(lazy.is_registered());
+        assert!(lazy.is_started());
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         lazy.ensure(load).await;
         assert_eq!(reads.load(Ordering::SeqCst), 1, "registered once");
         // Now a write refreshes.
         lazy.refresh(load).await;
         assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_key_written_while_the_first_load_runs_is_registered() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        let lazy = Arc::new(LazyLiterals::new());
+        let keychain = Arc::new(Mutex::new("old".to_owned()));
+        let applied = Arc::new(Mutex::new(String::new()));
+        // A slow loader: it reads the keychain, then takes a while to apply.
+        let load = {
+            let (keychain, applied) = (Arc::clone(&keychain), Arc::clone(&applied));
+            move || {
+                let (keychain, applied) = (Arc::clone(&keychain), Arc::clone(&applied));
+                async move {
+                    let read = keychain.lock().unwrap().clone();
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    *applied.lock().unwrap() = read;
+                }
+            }
+        };
+        let first = tokio::spawn({
+            let (lazy, load) = (Arc::clone(&lazy), load.clone());
+            async move { lazy.ensure(load).await }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(lazy.is_started(), "the first load is running");
+        // secret_set during the first load: write, then refresh.
+        *keychain.lock().unwrap() = "new".to_owned();
+        lazy.refresh(load).await;
+        first.await.unwrap();
+        assert_eq!(*applied.lock().unwrap(), "new", "the new key must not stay unredacted");
     }
 
     #[test]

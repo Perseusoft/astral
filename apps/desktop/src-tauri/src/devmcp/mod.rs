@@ -526,6 +526,13 @@ impl DevMcp {
     /// their tool list may have changed.
     async fn apply_server(self: &Arc<Self>) {
         let enabled = self.settings.read().is_ok_and(|s| s.enabled);
+        if enabled && self.paths.is_some() {
+            // Tool output can now reach an external agent: mask the BYOK key values in it.
+            // Done before taking the server lock: a pending keychain consent dialog must
+            // not stall everything that locks the server. The socket still starts only
+            // after the registration, because `McpServer::start` is below.
+            crate::commands::secret::ensure_byok_literals().await;
+        }
         let mut guard = self.server.lock().await;
         match (enabled, guard.is_some()) {
             (true, false) => {
@@ -533,8 +540,6 @@ impl DevMcp {
                     *lock(&self.last_error) = Some("no data directory for the MCP socket".into());
                     return;
                 };
-                // Tool output can now reach an external agent: mask the BYOK key values in it.
-                crate::commands::secret::ensure_byok_literals().await;
                 match McpServer::start(Arc::clone(self), paths, self.audit.clone()) {
                     Ok(s) => {
                         *guard = Some(s);
