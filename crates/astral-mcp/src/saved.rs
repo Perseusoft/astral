@@ -160,6 +160,10 @@ pub struct TestBrief {
     pub viewports: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub layout_check: bool,
+    /// [`crate::approvals::content_hash`] of the test as read now: what an
+    /// approval is bound to. The UI sends it back so a person approves only
+    /// the version they looked at.
+    pub content_hash: String,
 }
 
 /// The newest run of a saved test.
@@ -202,6 +206,7 @@ impl SavedTest {
             last_run: None,
             viewports: m.viewports.iter().enumerate().map(|(i, v)| crate::layout::parse_viewport(v, "v").map_or_else(|_| format!("(invalid viewport {})", i + 1), |v| v.name)).collect(),
             layout_check: m.layout_check,
+            content_hash: crate::approvals::content_hash(self),
         }
     }
 }
@@ -343,7 +348,23 @@ pub fn write(dir: &Path, meta: &Meta, source: &str, replace: bool) -> Result<Pat
 ///
 /// A bad id, no such test, approving a test that does not claim `readOnly`, I/O.
 pub fn set_read_only_approval(dir: &Path, id: &str, approved: bool) -> Result<SavedTest, String> {
+    set_read_only_approval_if(dir, id, approved, None)
+}
+
+/// [`set_read_only_approval`] that, given `only_if_hash`, stamps the header only
+/// when the file as read now still has that [`crate::approvals::content_hash`]
+/// (the content a person approved), so a test swapped in between is not stamped.
+///
+/// # Errors
+///
+/// As [`set_read_only_approval`]; the file no longer has the hash.
+pub fn set_read_only_approval_if(dir: &Path, id: &str, approved: bool, only_if_hash: Option<&str>) -> Result<SavedTest, String> {
     let mut t = read(dir, id)?;
+    if let Some(h) = only_if_hash {
+        if crate::approvals::content_hash(&t) != h {
+            return Err(format!("the test {id} changed after it was approved: the header was not stamped. Review it again and approve the new version"));
+        }
+    }
     if approved && !t.meta.read_only {
         return Err(format!("{id} does not declare readOnly: only a test that changes nothing on the server can be approved"));
     }

@@ -200,29 +200,34 @@ pub async fn tests_get(webview: tauri::Webview, id: String, project_root: Option
 
 /// Mark a test's `readOnly` claim as approved by a person, so a protected env
 /// (production) runs it. Asks through a native dialog Rust draws (the webview
-/// cannot answer it) that names the test. The approval is recorded outside the
-/// project, bound to the test's content (`astral_mcp::approvals`): the test is
-/// read and hashed before the dialog, read again after it, and refused if it
-/// changed meanwhile. The MCP side cannot do this: `test_save` always writes the
-/// header flag as false, the flag unlocks nothing by itself, and replacing a
-/// test makes the approval stale.
+/// cannot answer it) that names the test and shows the start of its content
+/// hash and its size. The approval is recorded outside the project, bound to the
+/// test's content (`astral_mcp::approvals`): `seen_hash` is the `contentHash`
+/// the UI showed, and the test is refused if it no longer has it, before the
+/// dialog and again after it. The MCP side cannot do this: `test_save` always
+/// writes the header flag as false, the flag unlocks nothing by itself, and
+/// replacing a test makes the approval stale.
 ///
 /// # Errors
 ///
 /// Not the main window; unknown test; the test does not declare `readOnly`;
-/// "cancelled by the user"; the test changed while deciding.
+/// the test changed since the UI read it; "cancelled by the user"; the test
+/// changed while deciding.
 #[tauri::command]
-pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHandle, id: String, project_root: Option<String>) -> Result<TestBrief, String> {
+pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHandle, id: String, project_root: Option<String>, seen_hash: String) -> Result<TestBrief, String> {
     main_only(&webview)?;
     let store = approval_store().ok_or("Astral has no data folder to keep the approval in")?;
     let (t, root) = locate(&id, project_root.as_deref()).await?;
     if !t.meta.read_only {
         return Err(format!("{id} does not declare readOnly: only a test that changes nothing on the server can be approved"));
     }
-    let seen = astral_mcp::approvals::content_hash(&t);
+    astral_mcp::approvals::ApprovalStore::check_seen(&seen_hash, &t)?;
     let name = astral_mcp::capture::clean_text(&t.meta.name, 80, false);
+    let steps = savedexec::step_names(&t.source).len();
+    let lines = t.source.lines().count();
+    let short: String = seen_hash.chars().take(8).collect();
     let message = format!(
-        "Approve \"{name}\" ({id}) as read-only?\n\nProtected environments, such as production, will run this test. Approve it only if it changes nothing on the server."
+        "Approve \"{name}\" ({id}) as read-only?\n\nVersion {short}: {steps} steps, {lines} lines of script.\n\nProtected environments, such as production, will run this test. Approve it only if it changes nothing on the server."
     );
     if !crate::commands::secret::confirm(&app, "Approve read-only test", message).await {
         return Err("cancelled by the user".into());
@@ -234,8 +239,9 @@ pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHan
     }
     let r2 = root.clone();
     let now2 = now.clone();
+    let seen = seen_hash.clone();
     tokio::task::spawn_blocking(move || store.approve_if_unchanged(r2.as_deref(), &seen, &now2)).await.map_err(|e| e.to_string())??;
-    set_approval(&now, root, true).await
+    set_approval(&now, root, true, Some(seen_hash)).await
 }
 
 /// Withdraw the approval: the test no longer runs on protected envs.
@@ -247,7 +253,7 @@ pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHan
 pub async fn tests_revoke_read_only(webview: tauri::Webview, id: String, project_root: Option<String>) -> Result<TestBrief, String> {
     main_only(&webview)?;
     let (t, root) = locate(&id, project_root.as_deref()).await?;
-    set_approval(&t, root, false).await
+    set_approval(&t, root, false, None).await
 }
 
 async fn locate(id: &str, project_root: Option<&str>) -> Result<(astral_mcp::saved::SavedTest, Option<PathBuf>), String> {
@@ -260,7 +266,11 @@ async fn locate(id: &str, project_root: Option<&str>) -> Result<(astral_mcp::sav
 /// Record (or withdraw) the approval in the store, then mirror it in the
 /// header (`readOnlyApproved`, which `astral-test` reads). The store is the
 /// source of truth in the app: the header flag alone unlocks nothing here.
-async fn set_approval(t: &astral_mcp::saved::SavedTest, root: Option<PathBuf>, approved: bool) -> Result<TestBrief, String> {
+///
+/// When approving, `approved_hash` is the content the person approved: the header
+/// is stamped only if the file still has it, and the store entry just written is
+/// removed otherwise, so the store and the header stay consistent.
+async fn set_approval(t: &astral_mcp::saved::SavedTest, root: Option<PathBuf>, approved: bool, approved_hash: Option<String>) -> Result<TestBrief, String> {
     let (dir, id) = (t.path.parent().map(Path::to_path_buf).ok_or("the test has no folder")?, t.meta.id.clone());
     let r2 = root.clone();
     let updated = tokio::task::spawn_blocking(move || -> Result<_, String> {
@@ -269,7 +279,17 @@ async fn set_approval(t: &astral_mcp::saved::SavedTest, root: Option<PathBuf>, a
                 store.revoke(r2.as_deref(), &id)?;
             }
         }
-        astral_mcp::saved::set_read_only_approval(&dir, &id, approved)
+        match astral_mcp::saved::set_read_only_approval_if(&dir, &id, approved, approved_hash.as_deref()) {
+            Ok(t) => Ok(t),
+            Err(e) => {
+                if approved {
+                    if let Some(store) = approval_store() {
+                        let _ = store.revoke(r2.as_deref(), &id);
+                    }
+                }
+                Err(e)
+            }
+        }
     })
     .await
     .map_err(|e| e.to_string())??;

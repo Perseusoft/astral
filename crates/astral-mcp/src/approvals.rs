@@ -209,6 +209,20 @@ impl ApprovalStore {
         self.approve(root, &now.meta.id, seen)
     }
 
+    /// Refuse an approval of a test that is no longer what the person had open:
+    /// `seen` is the [`content_hash`] the UI showed them.
+    ///
+    /// # Errors
+    ///
+    /// The test's content is not `seen`.
+    pub fn check_seen(seen: &str, now: &SavedTest) -> Result<(), String> {
+        if content_hash(now) == seen {
+            Ok(())
+        } else {
+            Err(format!("the test {} changed since you opened it: review it again", now.meta.id))
+        }
+    }
+
     /// Remove the approval of `(root, id)` (none is fine).
     ///
     /// # Errors
@@ -449,6 +463,34 @@ mod tests {
         approve_now(&f, "login");
         let plan = crate::collections::plan(&ReadOnlyTrust::Store(f.store.clone()), &f.root, &cfg, "smoke", Some("prod")).unwrap();
         assert!(plan.tests[0].1.is_none());
+    }
+
+    #[test]
+    fn a_stale_seen_hash_is_refused_before_anything_is_asked() {
+        let f = fx();
+        saved::write(&f.tests, &meta("home"), "return 1", false).unwrap();
+        let seen = content_hash(&saved::read(&f.tests, "home").unwrap());
+        assert!(ApprovalStore::check_seen(&seen, &saved::read(&f.tests, "home").unwrap()).is_ok());
+        saved::write(&f.tests, &meta("home"), "await astral.click({ref: 'pay'})", true).unwrap();
+        let err = ApprovalStore::check_seen(&seen, &saved::read(&f.tests, "home").unwrap()).unwrap_err();
+        assert!(err.contains("changed since you opened it: review it again"), "{err}");
+        assert_eq!(saved::read(&f.tests, "home").unwrap().brief(false, false).content_hash.len(), 64);
+    }
+
+    #[test]
+    fn the_header_is_not_stamped_on_a_test_swapped_after_the_approval() {
+        let f = fx();
+        saved::write(&f.tests, &meta("home"), "return 1", false).unwrap();
+        let approved = content_hash(&saved::read(&f.tests, "home").unwrap());
+        // Swapped between approve_if_unchanged and the header write.
+        saved::write(&f.tests, &meta("home"), "await astral.click({ref: 'pay'})", true).unwrap();
+        let err = saved::set_read_only_approval_if(&f.tests, "home", true, Some(&approved)).unwrap_err();
+        assert!(err.contains("changed after it was approved"), "{err}");
+        assert!(!saved::read(&f.tests, "home").unwrap().meta.read_only_approved, "not stamped");
+        // Unchanged: stamped.
+        let now = content_hash(&saved::read(&f.tests, "home").unwrap());
+        assert!(saved::set_read_only_approval_if(&f.tests, "home", true, Some(&now)).unwrap().meta.read_only_approved);
+        assert!(saved::read(&f.tests, "home").unwrap().meta.read_only_approved);
     }
 
     #[cfg(unix)]
