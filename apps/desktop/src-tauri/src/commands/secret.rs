@@ -176,20 +176,73 @@ pub async fn secret_delete(
     result
 }
 
+/// When the BYOK key values are held for literal redaction: never until
+/// something that can emit MCP output starts, then once, then refreshed on
+/// writes. Until the first use no key value is read from the keychain at
+/// launch and none sits in this process's memory.
+pub(crate) struct LazyLiterals {
+    registered: tokio::sync::OnceCell<()>,
+}
+
+impl LazyLiterals {
+    pub(crate) const fn new() -> Self {
+        Self { registered: tokio::sync::OnceCell::const_new() }
+    }
+
+    /// Has the first registration happened (or is it running)?
+    pub(crate) fn is_registered(&self) -> bool {
+        self.registered.initialized()
+    }
+
+    /// Register on first use, once. Concurrent first callers wait for the same
+    /// registration, so no output is produced before it finished.
+    pub(crate) async fn ensure<F, Fut>(&self, load: F)
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        self.registered.get_or_init(load).await;
+    }
+
+    /// After a write to the keys: re-register only if already registered. If
+    /// not, the first use will read the current values anyway.
+    pub(crate) async fn refresh<F, Fut>(&self, load: F)
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        if self.is_registered() {
+            load().await;
+        }
+    }
+}
+
+static BYOK_LITERALS: LazyLiterals = LazyLiterals::new();
+
+/// Register the BYOK key values for literal redaction the first time something
+/// that can emit MCP output starts (the Developer-mode server, or the chat
+/// agent's first tool call). Later calls return at once.
+pub async fn ensure_byok_literals() {
+    BYOK_LITERALS.ensure(register_byok_literals).await;
+}
+
 /// After a write to the `byok` scope, re-register the stored key values for
-/// literal redaction in MCP output. Other scopes are not registered.
+/// literal redaction in MCP output, if they were registered already. Other
+/// scopes are not registered.
 async fn refresh_literals(scope: &str) {
     if scope == "byok" {
-        register_byok_literals().await;
+        BYOK_LITERALS.refresh(register_byok_literals).await;
     }
 }
 
 /// Read every stored BYOK key (off the async workers) and register the values
 /// with `astral_mcp::redact::set_literal_secrets("byok", ..)`, so a key that a
 /// page, a tool result or a log line echoes back is masked even though it has
-/// no recognisable shape. The values stay in memory inside `astral-mcp`; they
-/// are never logged or returned. A keychain failure leaves the set empty.
-pub async fn register_byok_literals() {
+/// no recognisable shape. The values stay in memory inside `astral-mcp` for the
+/// rest of the process once registered (see [`LazyLiterals`]: not before first
+/// use); they are never logged or returned. A keychain failure leaves the set
+/// empty.
+async fn register_byok_literals() {
     let read = tokio::task::spawn_blocking(|| -> Result<Vec<String>, String> {
         let names = SecretStore::list("byok").map_err(|e| e.to_string())?;
         let mut values = Vec::with_capacity(names.len());
@@ -254,5 +307,35 @@ mod tests {
         // Only the exact reserved name is refused, not names that merely contain it.
         assert!(check_key("__index2").is_ok());
         assert!(check_key("my__index").is_ok());
+    }
+
+    #[tokio::test]
+    async fn byok_literals_are_not_read_until_first_use_and_refresh_only_when_registered() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let lazy = LazyLiterals::new();
+        let reads = AtomicUsize::new(0);
+        let load = || async {
+            reads.fetch_add(1, Ordering::SeqCst);
+        };
+        // A write before any use reads nothing: the first use will.
+        lazy.refresh(load).await;
+        assert!(!lazy.is_registered());
+        assert_eq!(reads.load(Ordering::SeqCst), 0, "no keychain read at launch or on a write before first use");
+        // First use registers once, however many callers ask at the same time.
+        tokio::join!(lazy.ensure(load), lazy.ensure(load), lazy.ensure(load));
+        assert!(lazy.is_registered());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        lazy.ensure(load).await;
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "registered once");
+        // Now a write refreshes.
+        lazy.refresh(load).await;
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn startup_does_not_register_the_byok_literals() {
+        let main = include_str!("../main.rs");
+        assert!(!main.contains("register_byok_literals"), "main.rs must not read the keys at launch");
+        assert!(!main.contains("ensure_byok_literals"), "main.rs must not register at launch");
     }
 }

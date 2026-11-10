@@ -214,6 +214,8 @@ impl<H: astral_mcp::inprocess::InProcessHost> ChatTools<'_, H> {
     /// `MAX_CONFIRMATIONS_PER_CALL` prompts per call). The result the model
     /// reads says truthfully which steps ran.
     async fn call_confirmed(&self, tool: &str, args: Map<String, Value>) -> ToolResult {
+        // The first tool call of a chat can emit page text to the model: mask the BYOK key values in it.
+        crate::commands::secret::ensure_byok_literals().await;
         self.ip.call_confirming(&self.caller, tool, args, |c| self.ask_user(c)).await
     }
 }

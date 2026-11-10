@@ -242,9 +242,14 @@ impl LlmClient {
     /// Send a non-streaming chat-completions request.
     ///
     /// The API key is read from the OS keychain immediately before the request
-    /// and is never stored in memory beyond this call frame.
+    /// and is not kept by this crate beyond this call frame.
     ///
-    /// "Never stored beyond this frame" now means it too. The key is held in a
+    /// That is about this crate only. The desktop app separately registers the
+    /// key values with `astral-mcp` for literal redaction of MCP output, once,
+    /// the first time Developer mode's server or the chat agent's first tool
+    /// call starts (never at launch), and holds those copies in memory for the
+    /// rest of the process (see `commands::secret::LazyLiterals`). Within this
+    /// crate the key is held in a
     /// [`Zeroizing`] buffer, so the heap allocation is overwritten when this
     /// function returns rather than being handed back to the allocator with the
     /// user's credential still in it — where a core dump, a page written to

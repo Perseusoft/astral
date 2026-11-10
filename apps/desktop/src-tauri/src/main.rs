@@ -229,8 +229,9 @@ fn main() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = tokio::task::spawn_blocking(device::device_id).await;
-                // BYOK key values: registered for literal redaction in MCP output.
-                commands::secret::register_byok_literals().await;
+                // BYOK key values are NOT read here: they are registered for literal
+                // redaction lazily, the first time something that can emit MCP output
+                // starts (see commands/secret.rs).
                 use tauri::Manager;
                 handle.state::<AgentState>().mind.warm_up().await;
             });

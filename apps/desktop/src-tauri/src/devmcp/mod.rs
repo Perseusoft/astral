@@ -533,6 +533,8 @@ impl DevMcp {
                     *lock(&self.last_error) = Some("no data directory for the MCP socket".into());
                     return;
                 };
+                // Tool output can now reach an external agent: mask the BYOK key values in it.
+                crate::commands::secret::ensure_byok_literals().await;
                 match McpServer::start(Arc::clone(self), paths, self.audit.clone()) {
                     Ok(s) => {
                         *guard = Some(s);
