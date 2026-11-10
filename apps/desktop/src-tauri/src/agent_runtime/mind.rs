@@ -1148,6 +1148,10 @@ enum WebSearchFailure {
     QuotaExhausted(String),
     /// 429 — too many requests, briefly. Waiting is exactly what helps.
     RateLimited,
+    /// 401 — the gateway will not serve this install (revoked, or its proofs
+    /// were refused). Carries the gateway's own sentence, which says what to do
+    /// (use your own key); "unreachable" would send the user to retry in vain.
+    Refused(String),
 }
 
 impl WebSearchFailure {
@@ -1161,7 +1165,7 @@ impl WebSearchFailure {
             Self::Unreachable => {
                 std::borrow::Cow::Borrowed(language.web_search_unavailable_reply())
             }
-            Self::QuotaExhausted(sentence) => std::borrow::Cow::Owned(sentence),
+            Self::QuotaExhausted(sentence) | Self::Refused(sentence) => std::borrow::Cow::Owned(sentence),
             Self::RateLimited => std::borrow::Cow::Borrowed(AstralMind::RATE_LIMITED_MSG),
         }
     }
@@ -4351,11 +4355,9 @@ impl AstralMind {
         // 401 after the signer's own retries: an install the gateway will not
         // serve (revoked) or an enrolment it refused. Its sentence names what to
         // do (use your own key); say that rather than "unreachable".
-        if status == 401 {
-            if let Some(message) = response.refusal_message() {
-                tracing::warn!("[mind] astral gateway refused this install: {}", message.chars().take(200).collect::<String>());
-                return (message, None);
-            }
+        if let Some(message) = response.install_refusal_message() {
+            tracing::warn!("[mind] astral gateway refused this install: {}", message.chars().take(200).collect::<String>());
+            return (message, None);
         }
 
         if !(200..300).contains(&status) {
@@ -4894,6 +4896,12 @@ impl AstralMind {
             return Err(WebSearchFailure::RateLimited);
         }
 
+        // 401 after the signer's own retries: the same reading `/v1/llm` gets.
+        if let Some(message) = response.install_refusal_message() {
+            tracing::warn!("[mind:web] gateway refused this install, nothing searched: {}", message.chars().take(200).collect::<String>());
+            return Err(WebSearchFailure::Refused(message));
+        }
+
         if !(200..300).contains(&status) {
             let detail = response.text();
             tracing::error!(
@@ -5185,6 +5193,12 @@ impl AstralMind {
         if status == 429 {
             tracing::warn!("[mind:web] gateway rate-limited, nothing searched");
             return Err(WebSearchFailure::RateLimited);
+        }
+
+        // 401 after the signer's own retries: the same reading `/v1/llm` gets.
+        if let Some(message) = response.install_refusal_message() {
+            tracing::warn!("[mind:web] gateway refused this install, nothing searched: {}", message.chars().take(200).collect::<String>());
+            return Err(WebSearchFailure::Refused(message));
         }
 
         if !(200..300).contains(&status) {
@@ -10207,6 +10221,39 @@ mod web_search_tests {
             "said in the user's language, and not in the empty-results words"
         );
         assert_ne!(payload.message, ReplyLanguage::Spanish.web_search_empty_reply());
+    }
+
+    /// A gateway that refuses the install is not an unreachable one (#46): both
+    /// halves of web mode and `/v1/llm` report the gateway's own sentence, read by
+    /// the one `install_refusal_message`.
+    #[tokio::test]
+    async fn an_install_refusal_reaches_the_user_in_the_gateways_words_on_every_gateway_route() {
+        for error in ["install_required", "install_invalid", "bad_signature"] {
+            let sentence = format!("Refused ({error}): use your own key in Settings.");
+            let body = serde_json::json!({ "error": error, "retry": "never", "message": sentence });
+            let (gateway, _) = gateway_answering(401, body).await;
+            let mind = a_mind_talking_to(&gateway);
+
+            let chat = mind.ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English).await.expect_err("401 is not an answer");
+            assert_eq!(chat, WebSearchFailure::Refused(sentence.clone()), "{error}: /v1/chat");
+            let results = mind.ask_gateway_for_results("macbook pro").await.expect_err("401 is not an answer");
+            assert_eq!(results, WebSearchFailure::Refused(sentence.clone()), "{error}: /v1/web/search");
+            assert_eq!(chat.message(ReplyLanguage::Spanish), sentence, "the gateway's own sentence, not the unreachable copy");
+            let (reply, usage) = mind.call_astral_gateway("system", "hello", None).await;
+            assert_eq!((reply.as_str(), usage), (sentence.as_str(), None), "{error}: /v1/llm");
+        }
+
+        // A 401 that is not an install refusal, or names nothing, stays "unreachable".
+        for body in [
+            serde_json::json!({ "error": "unauthorized", "message": "Bearer token missing" }),
+            serde_json::json!({ "error": "install_invalid" }),
+            serde_json::json!({}),
+        ] {
+            let (gateway, _) = gateway_answering(401, body.clone()).await;
+            let mind = a_mind_talking_to(&gateway);
+            assert_eq!(mind.ask_gateway_to_search("q", ReplyLanguage::English).await.expect_err("401"), WebSearchFailure::Unreachable, "{body}");
+            assert_eq!(mind.ask_gateway_for_results("q").await.expect_err("401"), WebSearchFailure::Unreachable, "{body}");
+        }
     }
 
     /// Four ways of not getting a search, each with the sentence the user can act

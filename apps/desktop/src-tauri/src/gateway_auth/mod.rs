@@ -237,6 +237,16 @@ impl GatewayResponse {
         self.value()["message"].as_str().map(str::to_owned).filter(|m| !m.is_empty())
     }
 
+    /// The gateway's own sentence when it refused the request's install proofs:
+    /// a 401 whose `error` is `install_required`, `install_invalid` or
+    /// `bad_signature` and that carries a `message`. Every caller that reports a
+    /// gateway answer to the user uses this one reading, so an install the gateway
+    /// will not serve is never reported as "unreachable".
+    pub fn install_refusal_message(&self) -> Option<String> {
+        let refused = self.status == 401 && matches!(self.value()["error"].as_str(), Some("install_required" | "install_invalid" | "bad_signature"));
+        refused.then(|| self.refusal_message()).flatten()
+    }
+
     /// `server_time` (unix ms) of a `clock_skew` refusal.
     fn clock_skew(&self) -> Option<f64> {
         let v = self.value();
