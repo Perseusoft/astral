@@ -81,7 +81,7 @@ use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use astral_mcp::inprocess::{codes, CallOutcome, Caller, Confirmation, InProcess, ToolResult};
+use astral_mcp::inprocess::{Caller, Confirmation, InProcess, ToolResult};
 use llm_client::{LlmClient, LlmError, Provider};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -194,55 +194,27 @@ pub struct ChatTools<'a, H: astral_mcp::inprocess::InProcessHost> {
     pub app: tauri::AppHandle,
 }
 
-/// Drops a confirmation's token when the call ends any way (answered,
-/// declined, timed out, or the turn was stopped and the call dropped).
-struct DeclineOnDrop<'a, H: astral_mcp::inprocess::InProcessHost> {
-    ip: &'a InProcess<H>,
-    caller: &'a Caller,
-    token: String,
-}
-
-impl<H: astral_mcp::inprocess::InProcessHost> Drop for DeclineOnDrop<'_, H> {
-    fn drop(&mut self) {
-        // `None` once the token was used or expired: nothing left to drop.
-        let _ = self.ip.decline(self.caller, &self.token);
-    }
-}
-
-fn declined_result() -> ToolResult {
-    ToolResult {
-        ok: false,
-        text: "The user declined. Nothing was submitted. Do not try again or look for another way: ask the user what they want to do instead.".into(),
-        error_code: Some(codes::DENIED),
-    }
-}
-
 impl<H: astral_mcp::inprocess::InProcessHost> ChatTools<'_, H> {
-    /// `call_checked`, asking the user when the action needs it. The token
-    /// stays here: the model reads a tool result, the window an opaque id.
-    async fn call_confirmed(&self, tool: &str, args: Map<String, Value>) -> ToolResult {
-        let first = self.ip.call_checked(&self.caller, tool, args.clone(), None).await;
-        let (result, Confirmation { token, description, tool: ctool, .. }) = match first {
-            CallOutcome::Done(r) => return r,
-            CallOutcome::NeedsConfirmation { result, confirmation } => (result, confirmation),
-        };
-        let _drop_token = DeclineOnDrop { ip: self.ip, caller: &self.caller, token: token.clone() };
+    /// Ask the user about one action, in the main window. The token stays in
+    /// `InProcess::call_confirming`: the model reads a tool result, the window
+    /// an opaque summary.
+    async fn ask_user(&self, c: Confirmation) -> bool {
         let grant = self.ip.grant(&self.caller);
         let origin = (grant.origins.len() == 1).then(|| grant.origins.iter().next().cloned()).flatten();
-        let summary = super::chat_confirm::summarize(&ctool, &description);
-        let outcome = super::chat_confirm::ask_main_window(&self.app, &ctool, &summary, origin.as_deref()).await;
+        let summary = super::chat_confirm::summarize(&c.tool, &c.description);
+        let outcome = super::chat_confirm::ask_main_window(&self.app, &c.tool, &summary, origin.as_deref()).await;
         if outcome != super::chat_confirm::Outcome::Allowed {
-            tracing::info!(tool = %ctool, ?outcome, "chat confirmation not given");
-            return self.ip.decline(&self.caller, &token).unwrap_or_else(declined_result);
+            tracing::info!(tool = %c.tool, ?outcome, "chat confirmation not given");
         }
-        match self.ip.call_checked(&self.caller, tool, args, Some(&token)).await {
-            CallOutcome::Done(r) => r,
-            // The page changed under the prompt: a new action needs a new answer. Do not chain prompts.
-            CallOutcome::NeedsConfirmation { result: again, confirmation } => {
-                let _ = self.ip.decline(&self.caller, &confirmation.token);
-                ToolResult { text: format!("{} The page changed after the user agreed, so nothing was done.", again.text), ..result }
-            }
-        }
+        outcome == super::chat_confirm::Outcome::Allowed
+    }
+
+    /// `call_checked`, asking the user when the action needs it (again for a
+    /// later submitting step or a changed page, up to
+    /// `MAX_CONFIRMATIONS_PER_CALL` prompts per call). The result the model
+    /// reads says truthfully which steps ran.
+    async fn call_confirmed(&self, tool: &str, args: Map<String, Value>) -> ToolResult {
+        self.ip.call_confirming(&self.caller, tool, args, |c| self.ask_user(c)).await
     }
 }
 

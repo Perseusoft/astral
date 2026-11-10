@@ -54,11 +54,15 @@
 //!
 //! A gated call ends with code `needs_confirmation` and a [`Confirmation`] (a
 //! human-readable description, with no field values, plus a one-time token).
-//! Use [`InProcess::call_checked`] to get it.
-//! The host asks the user, then either re-issues the *same* call with the
-//! token (`call_checked(.., Some(token))`) or calls [`InProcess::decline`].
-//! The token is bound to this caller, this action and what the user was shown,
-//! works once, and expires after five minutes. The model never sees it.
+//! Use [`InProcess::call_checked`] to get it. The host asks the user, then
+//! either re-issues the *same* call with the token (`call_checked(..,
+//! Some(token))`) or calls [`InProcess::decline`]; [`InProcess::call_confirming`]
+//! does that loop, allowing up to [`MAX_CONFIRMATIONS_PER_CALL`] prompts for one
+//! tool call (a batch with several submitting steps, or a page that changed under
+//! the prompt, asks again for the new action). The token is bound to this caller,
+//! this action and what the user was shown, works once, and expires after five
+//! minutes. The model never sees it. The page-built description reaches the
+//! model only inside an untrusted wrapper.
 //! A `batch` is re-checked step by step: the origin scope before each step
 //! (`origin_not_allowed`), the gate on each submitting step. Resuming a
 //! confirmed batch skips the steps that already ran.
@@ -329,6 +333,22 @@ pub enum CallOutcome {
     NeedsConfirmation { result: ToolResult, confirmation: Confirmation },
 }
 
+/// Drops a confirmation's token when [`InProcess::call_confirming`] ends any
+/// way (answered, declined, timed out, or the turn was stopped and the call
+/// dropped).
+struct DeclineOnDrop<'a, H: InProcessHost> {
+    ip: &'a InProcess<H>,
+    caller: &'a Caller,
+    token: String,
+}
+
+impl<H: InProcessHost> Drop for DeclineOnDrop<'_, H> {
+    fn drop(&mut self) {
+        // `None` once the token was used or expired: nothing left to drop.
+        let _ = self.ip.decline(self.caller, &self.token);
+    }
+}
+
 /// What the wrapped description is, for the model.
 const DESCRIPTION_WHAT: &str = "the description of an action, built from text on the web page";
 
@@ -344,6 +364,9 @@ struct Pending {
     expires: i64,
 }
 
+/// How many times the user is asked about one tool call (a batch may have
+/// several submitting steps; the page may change under a prompt).
+pub const MAX_CONFIRMATIONS_PER_CALL: usize = 3;
 /// How long the user has to answer.
 const CONFIRM_TTL_MS: i64 = 300_000;
 /// Unanswered confirmations kept per caller.
@@ -498,14 +521,64 @@ impl<H: InProcessHost> InProcess<H> {
     pub fn decline(&self, caller: &Caller, token: &str) -> Option<ToolResult> {
         let entry = self.entry(caller);
         let p = entry.pending().remove(token)?;
+        // A batch step after the first: the steps before it already ran.
+        let ran = if p.tool == "batch" && p.step > 0 {
+            format!("The first {} step(s) of the batch already ran; the declined step and every step after it did not run.", p.step)
+        } else {
+            "Nothing was submitted.".to_owned()
+        };
         Some(ToolResult {
             ok: false,
             text: scrub_literals(&format!(
-                "The user declined this action:\n{}\nNothing was submitted. Do not try again or look for another way: ask the user what they want to do instead.",
+                "The user declined this action:\n{}\n{ran} Do not try again or look for another way: ask the user what they want to do instead.",
                 untrusted::wrap(DESCRIPTION_WHAT, &p.description)
             )),
             error_code: Some(codes::DENIED),
         })
+    }
+
+    /// [`Self::call_checked`], asking the user through `ask` whenever the
+    /// action needs it and carrying on once they allow it. `ask` gets the
+    /// [`Confirmation`] (the token stays here: the model reads a tool result,
+    /// the window an opaque description) and says whether the user agreed.
+    ///
+    /// A later step or a changed page can need a *new* answer after an earlier
+    /// confirmed step ran: it is a different action, so `ask` is called again, at
+    /// most [`MAX_CONFIRMATIONS_PER_CALL`] times for the call. Whatever the
+    /// outcome, the result says which steps ran and which did not. A token is
+    /// dropped when the call ends in any way (also when this future is dropped).
+    pub async fn call_confirming<F, Fut>(&self, caller: &Caller, tool: &str, args: Map<String, Value>, mut ask: F) -> ToolResult
+    where
+        F: FnMut(Confirmation) -> Fut + Send,
+        Fut: Future<Output = bool> + Send,
+    {
+        let mut outcome = self.call_checked(caller, tool, args.clone(), None).await;
+        let mut prompts = 0usize;
+        loop {
+            let (result, confirmation) = match outcome {
+                CallOutcome::Done(r) => return r,
+                CallOutcome::NeedsConfirmation { result, confirmation } => (result, confirmation),
+            };
+            let token = confirmation.token.clone();
+            let _drop_token = DeclineOnDrop { ip: self, caller, token: token.clone() };
+            if prompts >= MAX_CONFIRMATIONS_PER_CALL {
+                // `result.text` says what ran before and that this step did not.
+                return ToolResult {
+                    ok: false,
+                    text: format!("{} The user was already asked {MAX_CONFIRMATIONS_PER_CALL} times for this one call, so Astral stopped asking: the action above did not run. Tell the user what happened and ask what they want to do.", result.text),
+                    error_code: Some(codes::DENIED),
+                };
+            }
+            prompts += 1;
+            if !ask(confirmation).await {
+                return self.decline(caller, &token).unwrap_or_else(|| ToolResult {
+                    ok: false,
+                    text: format!("The user declined or the confirmation expired, so the action below did not run. Do not try again or look for another way: ask the user what they want to do instead.\n{}", result.text),
+                    error_code: Some(codes::DENIED),
+                });
+            }
+            outcome = self.call_checked(caller, tool, args.clone(), Some(&token)).await;
+        }
     }
 
     /// [`Self::call`] that hands the host the [`Confirmation`] when the action
@@ -877,6 +950,8 @@ mod tests {
         submit: Mutex<Option<String>>,
         /// Where the next `scroll` takes the tab (a page that redirects).
         scroll_goes_to: Mutex<Option<String>>,
+        /// `point` and `click` succeed (a click really lands), instead of stopping the test.
+        clicks_work: Mutex<bool>,
     }
 
     impl Fake {
@@ -894,6 +969,7 @@ mod tests {
                 opened_for: Mutex::new(Vec::new()),
                 submit: Mutex::new(None),
                 scroll_goes_to: Mutex::new(None),
+                clicks_work: Mutex::new(false),
             })
         }
         fn url_of(&self, id: &str) -> Option<(String, u32)> {
@@ -944,6 +1020,8 @@ mod tests {
                     }
                     json!({"ok": true, "value": {"scrollY": 0}})
                 }
+                "point" if *self.clicks_work.lock().unwrap() => json!({"ok": true, "value": {"ref": "e1", "x": 1.0, "y": 1.0, "fingerprint": {}}}),
+                "click" if *self.clicks_work.lock().unwrap() => json!({"ok": true, "value": {"clicked": true}}),
                 "point" => json!({"ok": false, "error": "stop here: the gate let the click through"}),
                 "info" => json!({"ok": true, "value": {"url": url, "doc": format!("d{doc}"), "readyState": "complete"}}),
                 _ => json!({"ok": false, "error": "unsupported in the fake"}),
@@ -1288,6 +1366,84 @@ mod tests {
         assert_eq!(ip.call(&c, "snapshot", args(json!({"tabId": "panel-a"}))).await.error_code, Some(codes::EXPIRED));
         ip.forget(&c);
         assert!(ip.grant(&c).tabs.is_empty(), "forgotten: a fresh default grant");
+    }
+
+    /// What a confirmation prompt answered, in order (then `true`).
+    fn asker(answers: Vec<bool>, asked: Arc<Mutex<Vec<String>>>) -> impl FnMut(Confirmation) -> std::future::Ready<bool> + Send {
+        let mut answers = answers.into_iter();
+        move |c: Confirmation| {
+            asked.lock().unwrap().push(c.description);
+            std::future::ready(answers.next().unwrap_or(true))
+        }
+    }
+
+    fn two_submits() -> Map<String, Value> {
+        args(json!({"tabId": "panel-a", "steps": [
+            {"tool": "click", "args": {"ref": "e1"}},
+            {"tool": "click", "args": {"ref": "e2"}}
+        ]}))
+    }
+
+    #[tokio::test]
+    async fn a_batch_with_two_submitting_steps_asks_again_and_runs_both_when_allowed() {
+        let (host, ip, _d) = setup();
+        let c = Caller::chat("c1");
+        ip.bind_tab(&c, "panel-a").await.unwrap();
+        *host.clicks_work.lock().unwrap() = true;
+        *host.submit.lock().unwrap() = Some("Click \"Pay\" to submit the form (POST https://app.example/pay)".into());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let r = ip.call_confirming(&c, "batch", two_submits(), asker(vec![true, true], Arc::clone(&asked))).await;
+        assert!(r.ok, "{}", r.text);
+        assert_eq!(asked.lock().unwrap().len(), 2, "each submitting step is its own action");
+        let points = host.ops_on("panel-a").iter().filter(|o| o.starts_with("point")).count();
+        assert_eq!(points, 2, "both clicks ran");
+        assert!(r.text.contains("\"resumedFromStep\":1") && r.text.contains("\"ok\":true"), "the second run says it resumed after the first step: {}", r.text);
+    }
+
+    #[tokio::test]
+    async fn declining_the_second_submitting_step_says_the_first_ran() {
+        let (host, ip, _d) = setup();
+        let c = Caller::chat("c1");
+        ip.bind_tab(&c, "panel-a").await.unwrap();
+        *host.clicks_work.lock().unwrap() = true;
+        *host.submit.lock().unwrap() = Some("Click \"Pay\" to submit the form (POST https://app.example/pay)".into());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let r = ip.call_confirming(&c, "batch", two_submits(), asker(vec![true, false], Arc::clone(&asked))).await;
+        assert!(!r.ok && r.error_code == Some(codes::DENIED), "{r:?}");
+        assert_eq!(host.ops_on("panel-a").iter().filter(|o| o.starts_with("point")).count(), 1, "only the first click ran");
+        assert!(r.text.contains("first 1 step(s) of the batch already ran"), "{}", r.text);
+        assert!(!r.text.contains("Nothing was submitted") && !r.text.contains("nothing was done"), "{}", r.text);
+        // Declining the first one: nothing ran, and it says so.
+        let r = ip.call_confirming(&c, "batch", two_submits(), asker(vec![false], Arc::clone(&asked))).await;
+        assert!(r.text.contains("Nothing was submitted"), "{}", r.text);
+        assert_eq!(host.ops_on("panel-a").iter().filter(|o| o.starts_with("point")).count(), 1, "still only one");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_changing_is_asked_about_at_most_three_times() {
+        let (host, ip, _d) = setup();
+        let c = Caller::chat("c1");
+        ip.bind_tab(&c, "panel-a").await.unwrap();
+        *host.clicks_work.lock().unwrap() = true;
+        *host.submit.lock().unwrap() = Some("Click \"Pay 1\"".into());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let h = Arc::clone(&host);
+        let a2 = Arc::clone(&asked);
+        // Every answer is "yes", and the page has a new description by the time the call is re-issued.
+        let ask = move |c: Confirmation| {
+            let n = {
+                let mut v = a2.lock().unwrap();
+                v.push(c.description);
+                v.len()
+            };
+            *h.submit.lock().unwrap() = Some(format!("Click \"Pay {}\"", n + 1));
+            std::future::ready(true)
+        };
+        let r = ip.call_confirming(&c, "click", args(json!({"tabId": "panel-a", "ref": "e1"})), ask).await;
+        assert_eq!(asked.lock().unwrap().len(), MAX_CONFIRMATIONS_PER_CALL);
+        assert!(!r.ok && r.text.contains("already asked 3 times") && r.text.contains("did not run"), "{}", r.text);
+        assert_eq!(host.ops_on("panel-a").iter().filter(|o| o.starts_with("point")).count(), 0, "the click never ran");
+        assert!(ip.entry(&c).pending().is_empty(), "no token is left behind");
     }
 
     #[tokio::test]
