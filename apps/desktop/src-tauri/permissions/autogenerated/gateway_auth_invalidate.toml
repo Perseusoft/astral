@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gateway-auth-invalidate"
+description = "Enables the gateway_auth_invalidate command without any pre-configured scope."
+commands.allow = ["gateway_auth_invalidate"]
+
+[[permission]]
+identifier = "deny-gateway-auth-invalidate"
+description = "Denies the gateway_auth_invalidate command without any pre-configured scope."
+commands.deny = ["gateway_auth_invalidate"]

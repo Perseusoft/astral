@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Astral now identifies itself to the Astral gateway and to Sentinel: each request is signed with an app key built into the release and, for the gateway, with a key that never leaves your device (kept in the OS keychain next to the install token). The gateway can then refuse anything that is not an Astral install. Nothing is shown or asked; if the gateway turns an install away, Astral says so and BYOK keeps working. `GATEWAY_API_KEY` in the desktop `.env` is replaced by `ASTRAL_GATEWAY_APP_KEY` and `ASTRAL_GATEWAY_APP_KID` (build time; debug builds also read them from the environment). The `gateway_sign` command is removed in favour of `gateway_auth_headers`, `gateway_auth_invalidate` and `gateway_auth_clock`, which the main window only may call.
 - Startup is lighter: discovery and sign-in run in the background and the startup bundle is smaller, because the Tests panel, the DevTools drawer, dialogs and settings tabs load when first opened.
 - Chat browser tabs are ephemeral: they use a throwaway profile and share nothing with your sign-ins.
 - Sentinel limits pending login challenges per client (`SENTINEL_MAX_CHALLENGES_PER_CLIENT`, default 5): at the limit a client replaces its own oldest challenge, never another client's.

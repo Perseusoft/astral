@@ -1196,6 +1196,10 @@ pub struct AstralMind {
     #[allow(dead_code)]
     config: MindConfig,
     http: reqwest::Client,
+    /// The one signer for every gateway call (`crate::gateway_auth`): app proof,
+    /// install enrolment and proof, the 401 retries. Inert under `cfg(test)`
+    /// unless a test builds a real one.
+    gateway_auth: Arc<crate::gateway_auth::GatewayAuth>,
     registry: Arc<RwLock<ServiceRegistry>>,
     /// What discovery has concluded, behind a `Mutex` rather than an `RwLock`
     /// because the interesting operation is "decide whether to probe, then
@@ -1281,9 +1285,15 @@ impl AstralMind {
                 reqwest::Client::new()
             });
 
+        #[cfg(not(test))]
+        let gateway_auth = crate::gateway_auth::global();
+        #[cfg(test)]
+        let gateway_auth = Arc::new(crate::gateway_auth::GatewayAuth::inert());
+
         Self {
             config,
             http,
+            gateway_auth,
             auth_flight: Arc::new(tokio::sync::Mutex::new(())),
             registry: Arc::new(RwLock::new(ServiceRegistry::default())),
             discovery: Arc::new(tokio::sync::Mutex::new(DiscoveryState::default())),
@@ -4284,8 +4294,6 @@ impl AstralMind {
         // they were not, which left the router — the one path that matters most
         // here — unaddressable by the loopback stub every other gateway call
         // already honours.
-        let url = format!("{}/v1/llm", self.gateway_url());
-
         let mut body = serde_json::json!({
             "system": system,
             "user": user_msg,
@@ -4304,21 +4312,14 @@ impl AstralMind {
 
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
-        let mut request = self
-            .http
-            .post(&url)
-            .header(DEVICE_ID_HEADER, device_id);
 
-        // Cost-bearing route: attach the HMAC challenge when the operator has
-        // configured GATEWAY_API_KEY. Same signing logic the `gateway_sign`
-        // command hands the frontend, called in-process so the key never
-        // leaves Rust. No key -> no header, which the gateway treats as a
-        // no-op (see middleware/gateway-sig.ts).
-        if let Some(signature) = crate::commands::gateway::sign() {
-            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
-        }
-
-        let response = request.json(&body).send().await;
+        // Signed and metered by the one signer (`crate::gateway_auth`): app
+        // proof, install token and install proof, enrolling on first use and
+        // handling the gateway's 401 refusals once.
+        let response = self
+            .gateway_auth
+            .post_json(&self.http, &self.gateway_url(), "/v1/llm", body.to_string().into_bytes(), &[(DEVICE_ID_HEADER, device_id)], None)
+            .await;
 
         let response = match response {
             Ok(r) => r,
@@ -4333,7 +4334,7 @@ impl AstralMind {
         // 402 — the free allowance is spent. Distinct from 429: waiting does
         // not help, the user needs their own key (or a new allowance window).
         if status == 402 {
-            let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+            let payload = response.json::<serde_json::Value>().unwrap_or_default();
             tracing::warn!(
                 "[mind] astral gateway quota exhausted (scope: {})",
                 payload["scope"].as_str().unwrap_or("unknown")
@@ -4347,8 +4348,18 @@ impl AstralMind {
             return (Self::RATE_LIMITED_MSG.to_string(), None);
         }
 
+        // 401 after the signer's own retries: an install the gateway will not
+        // serve (revoked) or an enrolment it refused. Its sentence names what to
+        // do (use your own key); say that rather than "unreachable".
+        if status == 401 {
+            if let Some(message) = response.refusal_message() {
+                tracing::warn!("[mind] astral gateway refused this install: {}", message.chars().take(200).collect::<String>());
+                return (message, None);
+            }
+        }
+
         if !(200..300).contains(&status) {
-            let detail = response.text().await.unwrap_or_default();
+            let detail = response.text();
             tracing::error!(
                 "[mind] astral gateway HTTP {}: {}",
                 status,
@@ -4357,7 +4368,7 @@ impl AstralMind {
             return (Self::GATEWAY_UNREACHABLE_MSG.to_string(), None);
         }
 
-        let raw = match response.json::<serde_json::Value>().await {
+        let raw = match response.json::<serde_json::Value>() {
             Ok(v) => v,
             Err(e) => {
                 tracing::error!("[mind] astral gateway sent an unreadable body: {}", e);
@@ -4403,7 +4414,7 @@ impl AstralMind {
     /// Single source of truth: `ASTRAL_GATEWAY_URL` (documented in
     /// `apps/desktop/src-tauri/.env.example`), falling back to the public
     /// production deployment when unset.
-    fn gateway_base_url() -> String {
+    pub(crate) fn gateway_base_url() -> String {
         std::env::var("ASTRAL_GATEWAY_URL")
             .ok()
             .map(|v| v.trim().trim_end_matches('/').to_string())
@@ -4506,33 +4517,26 @@ impl AstralMind {
         let base = self.gateway_url();
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
-        let mut request = self
-            .http
-            .post(format!("{base}{}", Self::MARK_RESOLVE_PATH))
-            .timeout(Self::MARK_RESOLVE_TIMEOUT)
-            .header(DEVICE_ID_HEADER, device_id);
 
-        // The route is signed on the gateway (`validateSignature`, the same
-        // guard `/v1/agent/readability` carries) because it spends the
-        // gateway's network position rather than its tokens. Signed here by
-        // the one implementation, in-process, so the key never leaves Rust.
-        //
-        // The header is attached even though the guard is a no-op wherever
-        // `GATEWAY_API_KEY` is unset — which is production today. A caller that
-        // works because a check is switched off is a caller that breaks on the
-        // day someone switches it on, and nobody will connect the two.
-        if let Some(signature) = crate::commands::gateway::sign() {
-            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
-        }
-
-        let response = request
-            .json(&serde_json::json!({
-                "service_id": svc.id,
-                "base_url": svc.base_url,
-                "mark_path": declared.path,
-                "hints_version": declared.hints_version,
-            }))
-            .send()
+        // The route is signed on the gateway because it spends the gateway's
+        // network position rather than its tokens. Signed and metered by the
+        // one signer, in-process, so neither key leaves Rust.
+        let body = serde_json::json!({
+            "service_id": svc.id,
+            "base_url": svc.base_url,
+            "mark_path": declared.path,
+            "hints_version": declared.hints_version,
+        });
+        let response = self
+            .gateway_auth
+            .post_json(
+                &self.http,
+                &base,
+                Self::MARK_RESOLVE_PATH,
+                body.to_string().into_bytes(),
+                &[(DEVICE_ID_HEADER, device_id)],
+                Some(Self::MARK_RESOLVE_TIMEOUT),
+            )
             .await;
 
         let response = match response {
@@ -4548,7 +4552,7 @@ impl AstralMind {
             return None;
         }
 
-        let body = match response.json::<MarkResolveResponse>().await {
+        let body = match response.json::<MarkResolveResponse>() {
             Ok(body) => body,
             Err(e) => {
                 tracing::debug!("[mark] {} — unreadable resolve body: {}", svc.id, e);
@@ -4837,23 +4841,12 @@ impl AstralMind {
         message: &str,
         language: ReplyLanguage,
     ) -> Result<WebAnswer, WebSearchFailure> {
-        let url = format!("{}{}", self.gateway_url(), Self::WEB_SEARCH_PATH);
+        let base = self.gateway_url();
+        let url = format!("{}{}", base, Self::WEB_SEARCH_PATH);
         let body = Self::web_search_request(message, language);
 
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
-        let mut request = self
-            .http
-            .post(&url)
-            .header(DEVICE_ID_HEADER, device_id);
-
-        // Attached for the same reason the mark path attaches it: the guard is a
-        // no-op wherever `GATEWAY_API_KEY` is unset — which is production today —
-        // and a caller that works because a check is switched off is a caller that
-        // breaks on the day someone switches it on.
-        if let Some(signature) = crate::commands::gateway::sign() {
-            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
-        }
 
         tracing::info!(
             "[mind:web] → {} (mode=web): {}...",
@@ -4861,7 +4854,11 @@ impl AstralMind {
             message.chars().take(80).collect::<String>()
         );
 
-        let response = match request.json(&body).send().await {
+        let response = match self
+            .gateway_auth
+            .post_json(&self.http, &base, Self::WEB_SEARCH_PATH, body.to_string().into_bytes(), &[(DEVICE_ID_HEADER, device_id)], None)
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 tracing::error!("[mind:web] gateway unreachable, nothing searched: {}", e);
@@ -4874,7 +4871,7 @@ impl AstralMind {
         // 402 — the operator-funded allowance is spent. Waiting does not help, so
         // the gateway's own sentence (which names what does) is what travels.
         if status == 402 {
-            let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+            let payload = response.json::<serde_json::Value>().unwrap_or_default();
             tracing::warn!(
                 "[mind:web] gateway quota exhausted (scope: {}), nothing searched",
                 payload["scope"].as_str().unwrap_or("unknown")
@@ -4888,7 +4885,7 @@ impl AstralMind {
         }
 
         if !(200..300).contains(&status) {
-            let detail = response.text().await.unwrap_or_default();
+            let detail = response.text();
             tracing::error!(
                 "[mind:web] gateway HTTP {}, nothing searched: {}",
                 status,
@@ -4897,7 +4894,7 @@ impl AstralMind {
             return Err(WebSearchFailure::Unreachable);
         }
 
-        let raw = match response.json::<serde_json::Value>().await {
+        let raw = match response.json::<serde_json::Value>() {
             Ok(v) => v,
             Err(e) => {
                 tracing::error!("[mind:web] gateway sent an unreadable body: {}", e);
@@ -5132,7 +5129,8 @@ impl AstralMind {
     /// so a quota or rate-limit answer reaches the user in the same words
     /// whichever half of web mode hit it.
     async fn ask_gateway_for_results(&self, query: &str) -> Result<WebResults, WebSearchFailure> {
-        let url = format!("{}{}", self.gateway_url(), Self::WEB_RESULTS_PATH);
+        let base = self.gateway_url();
+        let url = format!("{}{}", base, Self::WEB_RESULTS_PATH);
         let query: String = query
             .trim()
             .chars()
@@ -5141,23 +5139,21 @@ impl AstralMind {
 
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
-        let mut request = self
-            .http
-            .post(&url)
-            .header(DEVICE_ID_HEADER, device_id);
-
-        // Attached for the same reason every other gateway call attaches it: the
-        // guard is a no-op wherever `GATEWAY_API_KEY` is unset — which is
-        // production today — and a caller that works because a check is
-        // switched off is a caller that breaks on the day someone switches it
-        // on, with nobody connecting the two.
-        if let Some(signature) = crate::commands::gateway::sign() {
-            request = request.header(crate::commands::gateway::GATEWAY_SIG_HEADER, signature);
-        }
 
         tracing::info!("[mind:web] → {} (search only): {}", url, query);
 
-        let response = match request.json(&serde_json::json!({ "query": query })).send().await {
+        let response = match self
+            .gateway_auth
+            .post_json(
+                &self.http,
+                &base,
+                Self::WEB_RESULTS_PATH,
+                serde_json::json!({ "query": query }).to_string().into_bytes(),
+                &[(DEVICE_ID_HEADER, device_id)],
+                None,
+            )
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 tracing::error!("[mind:web] gateway unreachable, nothing searched: {}", e);
@@ -5168,7 +5164,7 @@ impl AstralMind {
         let status = response.status().as_u16();
 
         if status == 402 {
-            let payload = response.json::<serde_json::Value>().await.unwrap_or_default();
+            let payload = response.json::<serde_json::Value>().unwrap_or_default();
             tracing::warn!(
                 "[mind:web] gateway quota exhausted (scope: {}), nothing searched",
                 payload["scope"].as_str().unwrap_or("unknown")
@@ -5182,7 +5178,7 @@ impl AstralMind {
         }
 
         if !(200..300).contains(&status) {
-            let detail = response.text().await.unwrap_or_default();
+            let detail = response.text();
             tracing::error!(
                 "[mind:web] gateway HTTP {} on the search route, nothing searched: {}",
                 status,
@@ -5191,7 +5187,7 @@ impl AstralMind {
             return Err(WebSearchFailure::Unreachable);
         }
 
-        let raw = match response.json::<serde_json::Value>().await {
+        let raw = match response.json::<serde_json::Value>() {
             Ok(v) => v,
             Err(e) => {
                 tracing::error!("[mind:web] gateway sent an unreadable search body: {}", e);
@@ -8638,6 +8634,43 @@ mod discovery_tests {
             2,
             "a new hints_version is a new mark, and a new question"
         );
+    }
+
+    /// Every gateway call the mind makes goes through the one signer (#46): the
+    /// first call enrols, and each of the four routes then carries the app proof,
+    /// the install token and the install proof. A call that bypassed the signer
+    /// would reach a gated gateway with none of them.
+    #[tokio::test]
+    async fn every_gateway_route_the_mind_calls_carries_the_install_proofs() {
+        use crate::gateway_auth::testkit::{issued, Mock, MemStore, FAR};
+        use crate::gateway_auth::{AppKey, GatewayAuth};
+
+        let gateway = Mock::start(|req, nth| match req.path.as_str() {
+            "/v1/install/enroll" => (200, issued(nth, FAR)),
+            _ => (200, serde_json::json!({ "content": "ok", "mark_url": "https://gw.test/v1/mark/1", "results": [] }).to_string()),
+        })
+        .await;
+        let app = AppKey::new("t1", &"routing-test-app-key-".repeat(2)).expect("a valid key");
+        let mind = AstralMind {
+            gateway_auth: Arc::new(GatewayAuth::for_test(Some(app), Arc::new(MemStore::default()))),
+            ..a_mind_talking_to(&gateway.base)
+        };
+
+        let _ = mind.call_astral_gateway("system", "hello", None).await;
+        let _ = mind.mark_url(&entry_with_mark("/logo.png", "1.0.0")).await;
+        let _ = mind.ask_gateway_to_search("videos about macbook pro", ReplyLanguage::English).await;
+        let _ = mind.ask_gateway_for_results("macbook pro").await;
+
+        assert_eq!(gateway.seen("/v1/install/enroll").len(), 1, "one enrolment shared by every route");
+        for path in ["/v1/llm", "/v1/mark/resolve", "/v1/chat", "/v1/web/search"] {
+            let seen = gateway.seen(path);
+            assert_eq!(seen.len(), 1, "{path} was called once");
+            let req = &seen[0];
+            assert!(req.header("x-gateway-sig").is_some_and(|s| s.starts_with("v2.t1.")), "{path}: app proof");
+            assert_eq!(req.header("x-astral-install"), Some("token-1"), "{path}: install token");
+            assert!(req.header("x-astral-install-sig").is_some_and(|s| s.starts_with("v1.")), "{path}: install proof");
+            assert!(req.header("x-astral-device-id").is_some(), "{path}: the device id header is kept");
+        }
     }
 
     /// The gateway being unreachable costs the logo and nothing else. The turn

@@ -257,6 +257,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The gateway app key, compiled into the desktop binary by
+          # apps/desktop/src-tauri/build.rs (stored masked, never printed).
+          # Only this step compiles the desktop app; the astral-mcp sidecar and
+          # astral-test builds do not need it. The gateway rejects an unsigned
+          # client, so a release without the key would be locked out of it:
+          # ASTRAL_GATEWAY_REQUIRE_KEY makes build.rs FAIL the build when the
+          # secret or the variable is empty. The release-dry-run job and
+          # ordinary CI set neither, so they build keyless, as before.
+          # Rotation: RELEASE.md, "Gateway app key".
+          ASTRAL_GATEWAY_APP_KEY: ${{ secrets.ASTRAL_GATEWAY_APP_KEY }}
+          ASTRAL_GATEWAY_APP_KID: ${{ vars.ASTRAL_GATEWAY_APP_KID }}
+          ASTRAL_GATEWAY_REQUIRE_KEY: "1"
         with:
           projectPath: apps/desktop
           # The sidecar config is merged here and nowhere else (see the step

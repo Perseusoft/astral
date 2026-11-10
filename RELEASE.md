@@ -88,6 +88,44 @@ The deploy scripts (`deploy.sh` and the `deploy-gateway` workflow) fix the owner
   literal after the gateway base. `` `${base}/v1/${kind}/action` `` would be
   invisible to it, and the contract would have to name that route by hand.
 
+## La clave de app del gateway
+
+El gateway solo atiende a instalaciones de Astral. Cada petición del escritorio
+lleva `X-Gateway-Sig` (HMAC con una **clave de app** compilada en el binario) y,
+además, la prueba de la instalación (`X-Astral-Install-Sig`, Ed25519). Contrato:
+`docs/Astral_Repo_Guide.md`, sección «Acceso del escritorio al gateway».
+
+Un instalador sin la clave no puede firmar y el gateway lo rechazaría: quedaría
+fuera. Por eso el release **falla** si falta.
+
+| Pieza | Dónde |
+|---|---|
+| Secreto del repositorio | `ASTRAL_GATEWAY_APP_KEY` (>= 32 caracteres, sin espacios ni saltos de línea) |
+| Variable del repositorio | `ASTRAL_GATEWAY_APP_KID` (`[A-Za-z0-9_-]{1,16}`): el id con el que el gateway conoce esa clave |
+| Quién la lee | `apps/desktop/src-tauri/build.rs`, solo en el paso `Build Tauri app` de `release.yml` |
+| Cómo se exige | ese paso fija `ASTRAL_GATEWAY_REQUIRE_KEY: "1"`; con el secreto o la variable vacíos, `build.rs` aborta con un mensaje claro |
+| Quién no la exige | `release-dry-run.yml`, `ci.yml` y las compilaciones locales: no fijan nada y compilan sin clave (el cliente no envía `X-Gateway-Sig`) |
+
+La clave queda en el binario enmascarada (XOR con una máscara aleatoria por
+compilación), de modo que `strings` no la muestra. Es una barrera contra la
+extracción casual, no una caja fuerte: quien ejecuta la app puede leerla de la
+memoria. Nunca se imprime ni se registra, y se registra en `astral_mcp::redact`
+para que no salga por MCP.
+
+**Rotación (un `kid` nuevo por release que cambie la clave):**
+
+1. Genera una clave nueva: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+2. En el gateway y en Sentinel, **añade** la clave nueva con un `kid` nuevo
+   (`GATEWAY_API_KEYS=viejo:...,nuevo:...`, `SENTINEL_APP_KEYS` igual) y
+   despliega. El servidor sigue aceptando el `kid` anterior.
+3. En GitHub, actualiza el secreto `ASTRAL_GATEWAY_APP_KEY` y la variable
+   `ASTRAL_GATEWAY_APP_KID` y publica el release.
+4. Retira el `kid` anterior del servidor solo cuando las versiones antiguas ya se
+   hayan actualizado (mira las versiones que siguen llamando). Retirarlo antes
+   deja fuera a quien no haya actualizado.
+
+El gateway se despliega antes que el escritorio, como siempre (sección anterior).
+
 ## Herramientas de desarrollo en las tres plataformas (0.2.1)
 
 Desde 0.2.1 la release publica, además de los instaladores, las herramientas de

@@ -106,3 +106,19 @@ Put the public key in `apps/desktop/src-tauri/tauri.conf.json`:
 | `TAURI_KEY_PASSWORD` | Key password (leave empty if none) |
 
 `tauri-action` picks these up automatically and signs `latest.json` during the release build.
+
+## Gateway app key
+
+No es una firma de código, pero se gestiona igual que los secretos de arriba: el
+escritorio firma sus peticiones al gateway y a Sentinel con una clave de app
+compilada en el binario.
+
+| Qué | Dónde |
+|---|---|
+| `ASTRAL_GATEWAY_APP_KEY` | secreto del repositorio de GitHub (>= 32 caracteres) |
+| `ASTRAL_GATEWAY_APP_KID` | variable del repositorio (`[A-Za-z0-9_-]{1,16}`) |
+| `ASTRAL_GATEWAY_REQUIRE_KEY=1` | lo fija solo el paso `Build Tauri app` de `release.yml`: sin clave, el release falla |
+
+Rotación y detalles: `RELEASE.md`, «La clave de app del gateway». Para una
+compilación local de desarrollo basta con poner las mismas variables en el
+entorno (o en `apps/desktop/src-tauri/.env`, solo en builds de depuración).

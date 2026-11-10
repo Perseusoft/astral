@@ -111,7 +111,7 @@ Atacantes que importan: (a) **una página web** abierta en cualquier navegador d
 | **Revocación** | Desde Astral (llavero + `DELETE /uadp/v1/pair` best-effort) o desde el plugin (olvida el hash → Astral recibe 401 → "Volver a conectar"). Ambas definitivas. | Token filtrado |
 | **Límites** | Cuerpos ≤ 1 MB, listas por cursor (≤ 200 ítems), 20 acciones/s por cliente, reconexión del stream con backoff (1 s → 30 s). | DoS accidental, plugin colgado |
 
-Por qué **no** HMAC por petición en v1: en loopback, quien puede interceptar el token ya puede leer el fichero de hashes del plugin o el llavero; una firma añade complejidad sin cerrar una amenaza real. Queda reservado `auth.type: "astral_plugin_sig"` (Astral ya tiene el patrón en `gateway_sign`).
+Por qué **no** HMAC por petición en v1: en loopback, quien puede interceptar el token ya puede leer el fichero de hashes del plugin o el llavero; una firma añade complejidad sin cerrar una amenaza real. Queda reservado `auth.type: "astral_plugin_sig"` (Astral ya tiene el patrón en `gateway_auth_headers`).
 
 ### 4.3 Emparejamiento
 

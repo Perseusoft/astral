@@ -57,6 +57,9 @@ pub type Result<T> = std::result::Result<T, SentinelError>;
 /// deserialization for every sentinel endpoint.
 pub struct SentinelClient {
     http: reqwest::Client,
+    /// Signs the three `/auth/*` calls with the app key (`X-Gateway-Sig`, empty
+    /// install id): the same signer the gateway calls use.
+    signer: std::sync::Arc<crate::gateway_auth::GatewayAuth>,
     base_url: String,
     jwt: Option<String>,
     device_id: String,
@@ -67,10 +70,17 @@ impl SentinelClient {
     pub fn new(base_url: &str, device_id: &str) -> Self {
         Self {
             http: reqwest::Client::new(),
+            signer: crate::gateway_auth::global(),
             base_url: base_url.trim_end_matches('/').to_string(),
             jwt: None,
             device_id: device_id.to_string(),
         }
+    }
+
+    #[cfg(test)]
+    fn with_signer(mut self, signer: std::sync::Arc<crate::gateway_auth::GatewayAuth>) -> Self {
+        self.signer = signer;
+        self
     }
 
     /// Store the JWT obtained after a successful auth verification.
@@ -83,40 +93,17 @@ impl SentinelClient {
     /// Request a new WebAuthn challenge from the server.
     pub async fn request_challenge(&self) -> Result<AuthChallenge> {
         // Challenge endpoint does not require a JWT.
-        let url = format!("{}/auth/challenge", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .headers(self.base_headers())
-            .send()
-            .await?;
-        Self::handle_response(resp).await
+        self.signed_post("/auth/challenge", Vec::new()).await
     }
 
     /// Verify a WebAuthn assertion and obtain a JWT.
     pub async fn verify(&self, req: AuthVerifyRequest) -> Result<AuthVerifyResponse> {
-        let url = format!("{}/auth/verify", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .headers(self.base_headers())
-            .json(&req)
-            .send()
-            .await?;
-        Self::handle_response(resp).await
+        self.signed_post("/auth/verify", Self::json_bytes(&req)?).await
     }
 
     /// Register a new user with a passkey attestation.
     pub async fn register(&self, req: AuthRegisterRequest) -> Result<AuthRegisterResponse> {
-        let url = format!("{}/auth/register", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .headers(self.base_headers())
-            .json(&req)
-            .send()
-            .await?;
-        Self::handle_response(resp).await
+        self.signed_post("/auth/register", Self::json_bytes(&req)?).await
     }
 
     // -- Profile ------------------------------------------------------------
@@ -300,6 +287,58 @@ impl SentinelClient {
         }
     }
 
+    fn json_bytes<B: Serialize>(body: &B) -> Result<Vec<u8>> {
+        serde_json::to_vec(body).map_err(|e| SentinelError::ServerError(format!("cannot encode the request: {e}")))
+    }
+
+    /// POST to one of Sentinel's three app-gated `/auth/*` routes.
+    ///
+    /// The body is serialised once and those exact bytes are both signed and
+    /// sent. The signed path is the path as sent (`base_url` carries its own
+    /// `/v1`). A `clock_skew` refusal is retried once, signing with the
+    /// server's clock; every other 401 is `Unauthorized`.
+    async fn signed_post<T: DeserializeOwned>(&self, path: &str, body: Vec<u8>) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        let signed_path = url::Url::parse(&url)
+            .map(|u| match u.query() {
+                Some(q) => format!("{}?{q}", u.path()),
+                None => u.path().to_owned(),
+            })
+            .unwrap_or_else(|_| format!("/v1{path}"));
+        for attempt in 0..2 {
+            let mut request = self.http.post(&url).headers(self.base_headers());
+            if let Some(sig) = self.signer.app_signature_for("POST", &signed_path, &body) {
+                request = request.header("X-Gateway-Sig", sig);
+            }
+            if !body.is_empty() {
+                request = request.header(CONTENT_TYPE, "application/json").body(body.clone());
+            }
+            let resp = request.send().await?;
+            let status = resp.status();
+            let bytes = resp.bytes().await?;
+            if status.as_u16() == 401 && attempt == 0 {
+                let refusal: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                if refusal["error"] == "bad_signature" && refusal["reason"] == "clock_skew" {
+                    if let Some(server_time) = refusal["server_time"].as_f64() {
+                        if self.signer.set_clock(server_time).is_ok() {
+                            continue;
+                        }
+                    }
+                }
+            }
+            return if status.is_success() {
+                serde_json::from_slice(&bytes).map_err(|e| SentinelError::ServerError(format!("unreadable response: {e}")))
+            } else if status.as_u16() == 401 {
+                Err(SentinelError::Unauthorized)
+            } else if status.as_u16() == 404 {
+                Err(SentinelError::NotFound)
+            } else {
+                Err(SentinelError::ServerError(format!("{status}: {}", String::from_utf8_lossy(&bytes))))
+            };
+        }
+        Err(SentinelError::Unauthorized)
+    }
+
     /// Map an HTTP response to either a deserialized value or a typed error.
     async fn handle_response<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
         let status = resp.status();
@@ -314,5 +353,63 @@ impl SentinelClient {
             let body = resp.text().await.unwrap_or_default();
             Err(SentinelError::ServerError(format!("{status}: {body}")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway_auth::testkit::{Mock, MemStore};
+    use crate::gateway_auth::{AppKey, GatewayAuth};
+    use std::sync::Arc;
+
+    fn signed_client(base: &str, key: Option<AppKey>) -> SentinelClient {
+        SentinelClient::new(&format!("{base}/v1"), "dev").with_signer(Arc::new(GatewayAuth::for_test(key, Arc::new(MemStore::default()))))
+    }
+
+    /// The three `/auth/*` calls carry `X-Gateway-Sig`, signed over the path as
+    /// sent (`/v1/auth/...`, the base URL's own `/v1` included), the exact body
+    /// bytes and an empty install id, and never an install header.
+    #[tokio::test]
+    async fn the_auth_routes_are_signed_with_the_app_key_and_nothing_else() {
+        let key = "sentinel-test-app-key-".repeat(2);
+        let sentinel = Mock::start(|_, _| (200, "{}".into())).await;
+        let client = signed_client(&sentinel.base, AppKey::new("t1", &key));
+
+        let _ = client.request_challenge().await;
+        let _ = client.register(serde_json::from_value(serde_json::json!({ "display_name": "Ada", "credential": {} })).expect("a register request")).await;
+
+        for path in ["/v1/auth/challenge", "/v1/auth/register"] {
+            let seen = sentinel.seen(path);
+            assert_eq!(seen.len(), 1, "{path}");
+            let sig = seen[0].header("x-gateway-sig").unwrap_or_else(|| panic!("{path}: no X-Gateway-Sig"));
+            let ts: u64 = sig.split('.').nth(2).and_then(|t| t.parse().ok()).expect("a timestamp");
+            let verify = AppKey::new("t1", &key).expect("valid");
+            let canonical = crate::gateway_auth::canonical("POST", path, ts, seen[0].body.as_bytes(), "");
+            assert_eq!(sig, crate::gateway_auth::app_signature(&verify, &canonical, ts), "{path}: signature over the path as sent and the body as sent");
+            assert!(seen[0].header("x-astral-install").is_none() && seen[0].header("x-astral-install-sig").is_none(), "{path}: no install proof to Sentinel");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_build_without_the_app_key_sends_sentinel_no_signature() {
+        let sentinel = Mock::start(|_, _| (200, "{}".into())).await;
+        let _ = signed_client(&sentinel.base, None).request_challenge().await;
+        assert!(sentinel.seen("/v1/auth/challenge")[0].header("x-gateway-sig").is_none());
+    }
+
+    /// A `clock_skew` refusal is retried once with the server's clock.
+    #[tokio::test]
+    async fn a_clock_skew_refusal_is_retried_once() {
+        let skew = r#"{"error":"bad_signature","reason":"clock_skew","server_time":1794300000000}"#;
+        let sentinel = Mock::start(move |_, nth| if nth == 1 { (401, skew.into()) } else { (200, "{}".into()) }).await;
+        let client = signed_client(&sentinel.base, AppKey::new("t1", &"sentinel-test-app-key-".repeat(2)));
+        let _ = client.request_challenge().await;
+        assert_eq!(sentinel.seen("/v1/auth/challenge").len(), 2);
+
+        let always = Mock::start(move |_, _| (401, skew.into())).await;
+        let out = signed_client(&always.base, AppKey::new("t1", &"sentinel-test-app-key-".repeat(2))).request_challenge().await;
+        assert!(matches!(out, Err(SentinelError::Unauthorized)));
+        assert_eq!(always.seen("/v1/auth/challenge").len(), 2, "once, never twice");
     }
 }

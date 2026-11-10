@@ -1,66 +1,106 @@
-//! Gateway request signing.
+//! The webview's door to the gateway signer.
 //!
-//! The Astral Gateway's cost-bearing routes (/v1/llm, /v1/agent/action,
-//! /v1/tts) require an `X-Gateway-Sig: <unix_ms>.<hmac_hex>` header signed
-//! with GATEWAY_API_KEY. The key must never reach the TS layer, so this
-//! command hands the frontend a *signature* instead — it expires in 30s on
-//! the gateway side, so capturing it in DevTools is useless.
+//! The signer itself, the app key and the per-install private key live in
+//! `crate::gateway_auth` and never cross IPC. These three commands hand the
+//! frontend only what it must put on a request: the per-request proof headers
+//! and the install token. Main window only (the ACL grants them to `main`; each
+//! command also re-checks the caller's label, as `secret_set` does).
 
-/// Name of the signature header the gateway validates.
-/// See `packages/astral-gateway/src/middleware/gateway-sig.ts`.
-pub const GATEWAY_SIG_HEADER: &str = "X-Gateway-Sig";
+use std::collections::HashMap;
 
-/// Mint a fresh `<unix_ms>.<hmac_hex>` gateway signature.
+/// Largest body the webview may have signed. The gateway caps request bodies
+/// well below this (`GATEWAY_MAX_UADP_BYTES` is 10 MB for responses, JSON
+/// requests are small).
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Validate what the webview asks to have signed; returns the method upper-cased.
 ///
-/// Returns `None` when GATEWAY_API_KEY is not configured — the gateway skips
-/// verification in that case too, so callers should then send no header at all.
-///
-/// This is the single implementation: Rust callers (e.g. the mind's free-tier
-/// gateway fallback) use it directly instead of hopping through IPC, and the
-/// `gateway_sign` command below is a thin wrapper for the frontend.
-pub fn sign() -> Option<String> {
-    let key = std::env::var("GATEWAY_API_KEY").unwrap_or_default();
-    if key.is_empty() {
-        return None;
+/// The path must be a gateway route (`/v1/...`) made of plain URL characters, so
+/// the webview cannot obtain a signature over an arbitrary string, and nothing
+/// in it can add a line to the canonical string (which is newline-separated).
+/// `/v1/install/` is the signer's own: enrolment and refresh happen in Rust.
+fn check_request(method: &str, path: &str, body: &str) -> Result<String, String> {
+    let method = method.to_ascii_uppercase();
+    if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err("unsupported method".into());
     }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default()
-        .to_string();
-    let hmac_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
-    let sig = ring::hmac::sign(&hmac_key, ts.as_bytes());
-    let hex: String = sig.as_ref().iter().map(|b| format!("{:02x}", b)).collect();
-    Some(format!("{}.{}", ts, hex))
+    if !path.starts_with("/v1/") || path.starts_with("/v1/install/") {
+        return Err("path must be a gateway route under /v1/".into());
+    }
+    if path.len() > 2048 || path.chars().any(|c| c.is_control() || c.is_whitespace() || !c.is_ascii()) {
+        return Err("path must be plain ASCII without whitespace".into());
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return Err("body is too large".into());
+    }
+    Ok(method)
 }
 
-/// Produce a fresh `<timestamp>.<hmac_hex>` gateway signature.
-/// Returns an empty string when GATEWAY_API_KEY is not configured
-/// (the gateway skips verification in that case too).
+/// Every header to add to one gateway request: `X-Gateway-Sig` (when this build
+/// carries the app key), `X-Astral-Install` and `X-Astral-Install-Sig` (those
+/// available; the first call enrols the install). `body` is the exact string the
+/// frontend will send, empty for none.
 #[tauri::command]
-pub async fn gateway_sign() -> String {
-    sign().unwrap_or_default()
+pub async fn gateway_auth_headers(
+    webview: tauri::Webview,
+    method: String,
+    path: String,
+    body: String,
+) -> Result<HashMap<String, String>, String> {
+    crate::devmcp::main_only(&webview)?;
+    let method = check_request(&method, &path, &body)?;
+    let base = crate::agent_runtime::mind::AstralMind::gateway_base_url();
+    let headers = crate::gateway_auth::global().headers_for(&base, &method, &path, body.as_bytes()).await;
+    Ok(headers.into_iter().collect())
+}
+
+/// The webview got a 401 with `error: "install_required" | "install_invalid"`;
+/// `reason` is that body's `retry`. `"enrol"` drops the stored token (the key
+/// stays) and returns `true` (a retry is worthwhile); `"never"` marks the
+/// install revoked and returns `false`.
+#[tauri::command]
+pub async fn gateway_auth_invalidate(webview: tauri::Webview, reason: String) -> Result<bool, String> {
+    crate::devmcp::main_only(&webview)?;
+    crate::gateway_auth::global().invalidate(&reason).await
+}
+
+/// The webview got a `clock_skew` refusal; `server_time` is its `server_time`
+/// (unix ms). Recorded as an offset in memory for later signatures.
+#[tauri::command]
+pub async fn gateway_auth_clock(webview: tauri::Webview, server_time: f64) -> Result<(), String> {
+    crate::devmcp::main_only(&webview)?;
+    crate::gateway_auth::global().set_clock(server_time)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // One test, because both halves mutate the same process-wide env var and
-    // Rust runs tests in parallel threads.
     #[test]
-    fn sign_returns_none_without_a_key_and_a_signature_with_one() {
-        std::env::remove_var("GATEWAY_API_KEY");
-        assert!(sign().is_none(), "no key configured must mean no header");
+    fn a_path_outside_v1_is_refused() {
+        for path in ["", "/", "/health", "/v2/llm", "v1/llm", "http://evil.example/v1/llm", "//v1/llm", "/auth/verify", "/V1/llm", "/x/v1/llm"] {
+            assert!(check_request("POST", path, "{}").is_err(), "{path:?} must be refused");
+        }
+    }
 
-        std::env::set_var("GATEWAY_API_KEY", "x".repeat(32));
-        let sig = sign().expect("a key is configured");
-        std::env::remove_var("GATEWAY_API_KEY");
+    #[test]
+    fn a_path_cannot_smuggle_a_new_canonical_line() {
+        for path in ["/v1/llm\n1\n", "/v1/llm\r\nX: y", "/v1/llm with space", "/v1/llm\0", "/v1/\u{e9}"] {
+            assert!(check_request("POST", path, "").is_err(), "{path:?} must be refused");
+        }
+    }
 
-        let (ts, hex) = sig.split_once('.').expect("format is <unix_ms>.<hmac_hex>");
-        assert!(ts.parse::<u64>().is_ok(), "timestamp must be numeric: {ts}");
-        // HMAC-SHA256 hex digest is 64 characters.
-        assert_eq!(hex.len(), 64);
-        assert!(hex.chars().all(|c| c.is_ascii_hexdigit()));
+    #[test]
+    fn the_signers_own_routes_are_not_signable_from_the_webview() {
+        assert!(check_request("POST", "/v1/install/enroll", "{}").is_err());
+        assert!(check_request("POST", "/v1/install/refresh", "{}").is_err());
+    }
+
+    #[test]
+    fn gateway_routes_pass_and_the_method_is_normalised() {
+        assert_eq!(check_request("post", "/v1/llm", "{}").as_deref(), Ok("POST"));
+        assert_eq!(check_request("GET", "/v1/quota?scope=device", "").as_deref(), Ok("GET"));
+        assert!(check_request("TRACE", "/v1/llm", "").is_err());
+        assert!(check_request("POST", "/v1/llm", &"x".repeat(MAX_BODY_BYTES + 1)).is_err());
     }
 }

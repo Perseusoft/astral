@@ -42,7 +42,7 @@ Status as of v0.2.x, checked against the tree. Rows marked "plan" are not implem
 | Secret storage | `crates/identity-broker` `SecretStore` over the `keyring` crate (OS keychain) | Rust | Real. Holds BYOK keys and test credentials. They are write-only from TypeScript. |
 | Passkey / WebAuthn signing | `crates/identity-broker` `IdentityBroker` | Rust | **Stub.** `sign_uadp_token` returns a placeholder signature and `register_complete` does not verify attestation. No `webauthn-rs` or `passkey-rs` dependency yet (plan). |
 | UADP Client | `crates/uadp-client` | Rust | HTTP client for UADP endpoints, manifest handling, scraping module (`scraping.rs`). |
-| AI Agent Runtime | `packages/astral-gateway` (Vercel AI SDK, provider chain Groq, Cerebras, Gemini, Ollama) | TypeScript | The desktop proxies LLM calls through the gateway. With BYOK it calls the chosen provider directly via `crates/llm-client` (`byok_llm_complete`). `crates/agent-runtime` is a stub for future mobile routing. |
+| AI Agent Runtime | `packages/astral-gateway` (Vercel AI SDK, provider chain Groq, Cerebras, Gemini, Ollama) | TypeScript | The desktop proxies LLM calls through the gateway, signed as an Astral install (see «Acceso del escritorio al gateway»). With BYOK it calls the chosen provider directly via `crates/llm-client` (`byok_llm_complete`). `crates/agent-runtime` is a stub for future mobile routing. |
 | Render Engine | Solid.js + Vite 6 (`packages/uadp-renderer`) | TypeScript | Renders UADP+JSON as ComponentConfig into UI components. No third-party HTML. |
 | App shell | Solid.js (`apps/desktop/src`) | TypeScript | Chat, panels, DevTools, Tests. There is no React in the desktop app. |
 | State Management | Solid signals and stores, one module per concern in `apps/desktop/src/store/` | TypeScript | Rust owns state; stores mirror it from Tauri events. There is no Zustand. |
@@ -560,6 +560,40 @@ export function useAgent() {
   return { send };
 }
 ```
+
+## Acceso del escritorio al gateway
+
+El gateway no atiende a quien solo conozca su URL: cada ruta que cuesta dinero o
+hace de proxy exige que la petición venga de una instalación de Astral. El
+contrato de red (`astral-gw/2`) lo comparten el gateway, Sentinel y el escritorio:
+
+- **Cadena canónica**: seis campos separados por LF: `astral-gw/2`, método en
+  mayúsculas, ruta y query tal como se envían, `unix_ms`, SHA-256 hex del cuerpo y
+  el id de instalación (vacío al inscribirse y con Sentinel).
+- **`X-Gateway-Sig`**: `v2.<kid>.<unix_ms>.<hex HMAC-SHA256(clave de app, canónica)>`.
+  Prueba que el cliente es una compilación de Astral.
+- **`X-Astral-Install-Sig`**: `v1.<unix_ms>.<base64url Ed25519(canónica)>`. Prueba
+  que el cliente tiene la clave privada de esa instalación.
+- **`X-Astral-Install`**: el token que emite el gateway al inscribir la instalación.
+- Frescura de 120 s: fuera de ella el gateway responde `bad_signature` /
+  `clock_skew` con su hora y el cliente reintenta una vez con ese desfase.
+
+En el escritorio (`apps/desktop/src-tauri/src/gateway_auth/`):
+
+| Pieza | Qué hace |
+|---|---|
+| `appkey.rs` + `build.rs` | La clave de app sale de `ASTRAL_GATEWAY_APP_KEY` / `_KID` en tiempo de compilación, enmascarada en `OUT_DIR`. Sin las variables, la compilación funciona y no se envía `X-Gateway-Sig`. En builds de depuración se aceptan los mismos nombres del entorno. `ASTRAL_GATEWAY_REQUIRE_KEY=1` convierte la ausencia en error (lo fija el release). |
+| `sign.rs` | Cadena canónica y las dos firmas. Reproducen `src/gateway_auth/vectors.json` byte a byte. |
+| `mod.rs` | La clave Ed25519 por instalación (llavero, ámbito `session`, `install_key`, junto a `install_id`, `install_token`, `install_renew_after`), la inscripción en la primera llamada (un solo vuelo), el refresco al pasar `renew_after`, el reintento único ante `install_invalid`/`install_required` con `retry:"enrol"`, el alto ante `retry:"never"` y la memoria en proceso si el llavero no responde. |
+| `commands/gateway.rs` | Tres comandos IPC solo para la ventana principal: `gateway_auth_headers`, `gateway_auth_invalidate`, `gateway_auth_clock`. Devuelven cabeceras y estado, nunca la clave de app ni la privada. `gateway_sign` ya no existe. |
+
+Todas las llamadas de Rust al gateway (`agent_runtime/mind.rs`: `/v1/llm`,
+`/v1/chat`, `/v1/web/search`, `/v1/mark/resolve`) y las tres de Sentinel
+(`/auth/challenge`, `/auth/verify`, `/auth/register`, solo prueba de app) pasan
+por ese único firmante. El webview pide las cabeceras de cada petición con
+`gateway_auth_headers(method, path, body)`; la ruta debe empezar por `/v1/`.
+
+La clave de app y su rotación: `RELEASE.md`, «La clave de app del gateway».
 
 ## 12.  CI/CD and tests
 

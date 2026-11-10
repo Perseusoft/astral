@@ -13,6 +13,7 @@ mod commands;
 mod devmcp;
 mod device;
 mod embed;
+mod gateway_auth;
 #[cfg(target_os = "linux")]
 mod linux_panels;
 mod os_media;
@@ -277,7 +278,9 @@ fn main() {
             commands::streaming_media::streaming_media_mini_enter,
             commands::streaming_media::streaming_media_mini_exit,
             commands::streaming_media::media_local_state,
-            commands::gateway::gateway_sign,
+            commands::gateway::gateway_auth_headers,
+            commands::gateway::gateway_auth_invalidate,
+            commands::gateway::gateway_auth_clock,
             commands::secret::secret_set,
             commands::secret::secret_delete,
             commands::byok::byok_llm_complete,
