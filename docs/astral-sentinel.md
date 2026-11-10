@@ -297,9 +297,11 @@ X-Astral-Client-Version: <semver>
 
 Toda petición que cambia estado (cualquier método salvo GET, HEAD y OPTIONS)
 exige una firma, salvo una lista explícita de rutas que ya autentican con el JWT
-de la cuenta (`OPEN_ROUTES` en `src/middleware/app-sig.ts`); en la práctica,
-`POST /v1/auth/register`, `/v1/auth/challenge` y `/v1/auth/verify`. Una ruta
-nueva queda con puerta por defecto. La decisión se toma con la ruta que el
+de la cuenta (`OPEN_ROUTES` en `src/middleware/app-sig.ts`: perfil, conectores,
+configuración, agentes, atajos, historial y cierre de sesión). Las rutas con
+puerta son, en la práctica, `POST /v1/auth/register`, `/v1/auth/challenge` y
+`/v1/auth/verify`, y son las únicas que firma el escritorio; no son la lista
+abierta. Una ruta nueva queda con puerta por defecto. La decisión se toma con la ruta que el
 framework resolvió, no con la ruta en bruto, y una petición sin cabecera se
 rechaza sin leer su cuerpo (el tope es `SENTINEL_MAX_BODY_BYTES`). La firma que demuestra que la petición viene de un build de Astral, y no de
 cualquiera que conozca la URL:
@@ -321,8 +323,10 @@ para que el cliente reintente una vez con el reloj corregido. Otros motivos:
 
 Límite, dicho sin adornos: una clave compilada en un binario de escritorio se
 puede extraer. Lo que da esta firma es que la URL sola no sirve para crear
-cuentas ni retos, que cada instalación queda medida y revocable en el gateway, y
-que las claves rotan en cada release (se aceptan varios `kid` a la vez durante el
+cuentas ni retos, que cada instalación queda medida en el gateway (el operador puede
+revocarla, y una instalación revocada no puede volver a inscribirse con la misma
+clave; reinstalar genera otra clave y cuenta como instalación nueva, acotada por
+los topes de inscripción) y que las claves rotan en cada release (se aceptan varios `kid` a la vez durante el
 solape). No es autenticación del usuario: eso lo hace el JWT.
 
 ---
