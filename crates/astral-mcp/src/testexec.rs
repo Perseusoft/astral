@@ -80,9 +80,25 @@ struct ActiveRun {
     noted: Vec<String>,
     recorder: Option<Recorder>,
     started: Instant,
+    /// When `report.json` was last rewritten for an action in progress
+    /// ([`LIVE_WRITE_EVERY`]).
+    last_live_write: Option<Instant>,
 }
 
+/// The live `report.json` of a step in progress is rewritten at most this
+/// often. A step's end and the run's end always write.
+const LIVE_WRITE_EVERY: Duration = Duration::from_millis(500);
+
 impl ActiveRun {
+    /// Is a live rewrite due? Marks it as done when so.
+    fn live_write_due(&mut self) -> bool {
+        let due = self.last_live_write.is_none_or(|t| t.elapsed() >= LIVE_WRITE_EVERY);
+        if due {
+            self.last_live_write = Some(Instant::now());
+        }
+        due
+    }
+
     fn note_once(&mut self, ev: &mut Evidence, note: String) {
         if !self.noted.contains(&note) {
             self.noted.push(note.clone());
@@ -384,6 +400,7 @@ impl<H: Host> Handler<H> {
             noted: Vec::new(),
             recorder: None,
             started: Instant::now(),
+            last_live_write: None,
         };
         if record == RecordMode::Video {
             self.start_recorder(&mut active, run).await;
@@ -975,11 +992,14 @@ impl<H: Host> Handler<H> {
             }
         }
         // The live report shows the step in progress with its actions.
-        let mut live = r.report.clone();
-        if let Some(o) = r.step.as_ref() {
-            live.steps.push(o.step.clone());
+        // At most twice a second: each write seals (scrubs) the whole report.
+        if r.live_write_due() {
+            let mut live = r.report.clone();
+            if let Some(o) = r.step.as_ref() {
+                live.steps.push(o.step.clone());
+            }
+            write_report_now(&r.dir, live, &r.secrets).await;
         }
-        write_report_now(&r.dir, live, &r.secrets).await;
         self.live(r, &msg);
         if let Some(sv) = &s.saved {
             if let Some(r) = s.active.as_ref() {
@@ -1537,22 +1557,53 @@ fn push_assertion(r: &mut ActiveRun, a: Assertion) {
     }
 }
 
-/// Rewrite `report.json` from a snapshot of the report, best effort.
+/// Rewrite `report.json` from a snapshot of the report while a step runs,
+/// best effort, without rebuilding the markdown summary.
 async fn write_report_now(dir: &std::path::Path, report: Report, secrets: &[String]) {
     let (dir, secrets) = (dir.to_path_buf(), secrets.to_vec());
-    let _ = tokio::task::spawn_blocking(move || testrun::write_report(&dir, &report, &secrets, false)).await;
+    let _ = tokio::task::spawn_blocking(move || testrun::write_report_live(&dir, &report, &secrets)).await;
 }
 
 /// Rewrite `report.json` (and the HTML when `html`) now, best effort.
 async fn write_now(r: &ActiveRun, html: bool) {
     let (dir, mut report, secrets) = (r.dir.clone(), r.report.clone(), r.secrets.clone());
     report.duration_ms = ms_since(r.started);
-    let _ = tokio::task::spawn_blocking(move || testrun::write_report(&dir, &report, &secrets, html)).await;
+    // Only the run's end (html) rebuilds the markdown summary.
+    let _ = tokio::task::spawn_blocking(move || {
+        if html {
+            testrun::write_report(&dir, &report, &secrets, true).map(|_| ())
+        } else {
+            testrun::write_report_live(&dir, &report, &secrets)
+        }
+    })
+    .await;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_report_writes_are_throttled_to_twice_a_second() {
+        let mut r = ActiveRun {
+            report: Report::new("20261104-153012-x".into(), "X".into(), 1, "abcd1234".into()),
+            dir: PathBuf::new(),
+            root: PathBuf::new(),
+            secrets: Vec::new(),
+            tab: None,
+            cursors: Cursors::default(),
+            step: None,
+            shots: 0,
+            noted: Vec::new(),
+            recorder: None,
+            started: Instant::now(),
+            last_live_write: None,
+        };
+        assert!(r.live_write_due(), "the first one is due");
+        assert!((0..50).all(|_| !r.live_write_due()), "a burst of actions writes once");
+        r.last_live_write = Instant::now().checked_sub(LIVE_WRITE_EVERY);
+        assert!(r.live_write_due(), "due again after the interval");
+    }
 
     #[test]
     fn captions_and_targets() {

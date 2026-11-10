@@ -833,11 +833,8 @@ pub fn create_run_dir(root: &Path, started_at: i64, name: &str) -> std::io::Resu
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
-    }
+    // The root may be a folder the user chose (`--out`): its mode is theirs.
+    // Only the run's own folder, below, is private (0700).
     let base = run_id_for(started_at, name);
     for n in 1..100 {
         let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
@@ -908,6 +905,19 @@ pub fn write_report(dir: &Path, report: &Report, secrets: &[String], html: bool)
         write_private(&dir.join("report.html"), crate::report_html::render(&sealed).as_bytes())?;
     }
     Ok(sealed)
+}
+
+/// Rewrite `report.json` of a run in progress: sealed like [`write_report`],
+/// but the markdown `summary` is not rebuilt (it is for finished runs) and no
+/// HTML is written. Call it at most a couple of times a second.
+///
+/// # Errors
+///
+/// I/O errors.
+pub fn write_report_live(dir: &Path, report: &Report, secrets: &[String]) -> std::io::Result<()> {
+    let sealed = report.sealed(secrets);
+    let json = serde_json::to_vec_pretty(&sealed).map_err(std::io::Error::other)?;
+    write_private(&dir.join("report.json"), &json)
 }
 
 /// Read one run's report.
@@ -1084,6 +1094,20 @@ mod tests {
         assert_eq!(shot_file(4, 1, Some("después")), "04-step1-despues.png");
         assert_eq!(shot_file(5, 0, Some("failure")), "05-test-failure.png");
         assert_eq!(shot_file(6, 3, Some("••••••")), "06-step3.png");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_users_out_folder_keeps_its_mode_and_only_the_run_folder_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("artifacts");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (_, dir) = create_run_dir(&root, 1_793_806_212_000, "Login").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&root), 0o755, "the root is the user's");
+        assert_eq!(mode(&dir), 0o700);
     }
 
     #[test]
