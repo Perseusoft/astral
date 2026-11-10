@@ -18,16 +18,14 @@ COPY crates/prism/ crates/prism/
 COPY crates/uadp-client/ crates/uadp-client/
 COPY crates/prism-service/ crates/prism-service/
 
-# Keep only the members present in this context. The `[workspace.dependencies]`
-# table stays intact, which is what the crates' `.workspace = true` entries read.
-RUN sed -i \
-    -e '/"apps\/desktop\/src-tauri",/d' \
-    -e '/"apps\/mobile\/src-tauri",/d' \
-    -e '/"crates\/identity-broker",/d' \
-    -e '/"crates\/agent-runtime",/d' \
-    -e '/"crates\/llm-client",/d' \
-    -e '/"crates\/mobile-core",/d' \
-    Cargo.toml
+# Keep only the members present in this context: every member line except
+# the three crates above is dropped, so a crate added to the workspace later
+# cannot break this build. The `[workspace.dependencies]` table stays intact,
+# which is what the crates' `.workspace = true` entries read.
+RUN sed -i -E \
+    -e '/^[[:space:]]*"(apps|crates|xtask)[^"]*",[[:space:]]*$/{/"crates\/(prism|prism-service|uadp-client)",/!d}' \
+    Cargo.toml \
+    && sed -n '/^members/,/^]/p' Cargo.toml
 
 RUN cargo build --release -p prism-service
 
