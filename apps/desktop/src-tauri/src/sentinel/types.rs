@@ -242,13 +242,19 @@ pub struct AuthChallenge {
     pub session_id: String,
 }
 
-/// Request body sent to verify a WebAuthn assertion.
+/// Request body sent to verify a WebAuthn assertion: the flat shape of
+/// Sentinel's `POST /auth/verify` (`routes/auth.ts`), which answers anything else
+/// with a 422.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthVerifyRequest {
     /// Session id from the challenge step.
     pub session_id: String,
-    /// The authenticator response payload.
-    pub credential: serde_json::Value,
+    pub credential_id: String,
+    pub authenticator_data: String,
+    pub client_data_json: String,
+    pub signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
 }
 
 /// Successful verification response containing a JWT.
@@ -260,13 +266,22 @@ pub struct AuthVerifyResponse {
     pub expires_at: i64,
 }
 
-/// Request body for first-time registration.
+/// Request body for first-time registration: the flat shape of Sentinel's
+/// `POST /auth/register` (`routes/auth.ts`), which answers anything else with a 422.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRegisterRequest {
+    /// Session id from the challenge step.
+    pub session_id: String,
     /// Desired display name.
     pub display_name: String,
-    /// The authenticator attestation payload.
-    pub credential: serde_json::Value,
+    pub credential_id: String,
+    pub public_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_data_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation_object: Option<String>,
 }
 
 /// Successful registration response.

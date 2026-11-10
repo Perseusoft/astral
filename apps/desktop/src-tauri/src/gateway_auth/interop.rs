@@ -101,7 +101,7 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
     // only by the gateway's design (OPEN_PATHS in middleware/quota.ts).
     // A caller with the app key but no install signs with an empty install id.
     let llm_url = format!("{gw}/v1/llm");
-    let app_only = vec![("X-Gateway-Sig".to_owned(), a.app_signature_for("POST", "/v1/llm", LLM_BODY.as_bytes()).expect("app key"))];
+    let app_only = vec![("X-Gateway-Sig".to_owned(), a.app_signature_for(Service::Gateway, "POST", "/v1/llm", LLM_BODY.as_bytes()).expect("app key"))];
     let (status, body) = send("POST", &llm_url, &app_only, LLM_BODY).await;
     assert_eq!(status, 401, "{body}");
     assert!(body["error"].as_str().is_some_and(|e| e.starts_with("install_")), "install refusal expected: {body}");

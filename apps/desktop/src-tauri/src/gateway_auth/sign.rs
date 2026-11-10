@@ -1,4 +1,5 @@
-//! The `astral-gw/2` wire format: the canonical string and the two proofs.
+//! The `astral-gw/2` wire format (and its `astral-sentinel/2` twin): the
+//! canonical string and the two proofs.
 //!
 //! Pure functions, no I/O and no clock. The contract is fixed; the vectors in
 //! `vectors.json` are the shared test fixtures every implementation (this one,
@@ -29,11 +30,31 @@ pub fn hex(bytes: &[u8]) -> String {
     })
 }
 
+/// Which service a signature is for. It is the first line of the canonical
+/// string, so a signature made for one service does not verify at the other even
+/// though the same app key signs both. An enum, not a string: a caller cannot
+/// misspell the label or sign for a service it did not name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    Gateway,
+    Sentinel,
+}
+
+impl Service {
+    /// The canonical string's first line.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Gateway => "astral-gw/2",
+            Self::Sentinel => "astral-sentinel/2",
+        }
+    }
+}
+
 /// The six-field canonical string. `path` is the path and query exactly as sent;
 /// `install_id` is empty before the install has one (enrolment, Sentinel).
-pub fn canonical(method: &str, path: &str, ts_ms: u64, body: &[u8], install_id: &str) -> String {
+pub fn canonical(service: Service, method: &str, path: &str, ts_ms: u64, body: &[u8], install_id: &str) -> String {
     let body_hash = hex(ring::digest::digest(&ring::digest::SHA256, body).as_ref());
-    format!("astral-gw/2\n{}\n{path}\n{ts_ms}\n{body_hash}\n{install_id}", method.to_ascii_uppercase())
+    format!("{}\n{}\n{path}\n{ts_ms}\n{body_hash}\n{install_id}", service.label(), method.to_ascii_uppercase())
 }
 
 /// `X-Gateway-Sig` value.
@@ -90,7 +111,7 @@ mod tests {
             let name = case["name"].as_str().expect("name");
             let ts = case["ts"].as_u64().expect("ts");
             let body = case["body"].as_str().expect("body");
-            let c = canonical(case["method"].as_str().expect("method"), case["path"].as_str().expect("path"), ts, body.as_bytes(), case["installId"].as_str().expect("id"));
+            let c = canonical(Service::Gateway, case["method"].as_str().expect("method"), case["path"].as_str().expect("path"), ts, body.as_bytes(), case["installId"].as_str().expect("id"));
             assert_eq!(c, case["canonical"].as_str().expect("canonical"), "canonical: {name}");
             assert_eq!(
                 hex(ring::digest::digest(&ring::digest::SHA256, body.as_bytes()).as_ref()),
@@ -115,12 +136,41 @@ mod tests {
         assert_eq!(embedded.kid(), v["kid"].as_str().expect("kid"));
         let case = &v["cases"][0];
         let ts = case["ts"].as_u64().expect("ts");
-        let c = canonical("POST", "/v1/llm", ts, case["body"].as_str().expect("body").as_bytes(), case["installId"].as_str().expect("id"));
+        let c = canonical(Service::Gateway, "POST", "/v1/llm", ts, case["body"].as_str().expect("body").as_bytes(), case["installId"].as_str().expect("id"));
         assert_eq!(app_signature(&embedded, &c, ts), case["headers"][APP_SIG_HEADER].as_str().expect("sig"));
+    }
+
+    /// The shared Sentinel vectors (the server's own file): the label is
+    /// `astral-sentinel/2`, the install id is empty, the app signature matches.
+    #[test]
+    fn every_sentinel_vector_reproduces_byte_for_byte() {
+        let v = vectors();
+        let app = AppKey::new(v["kid"].as_str().expect("kid"), v["appKey"].as_str().expect("key")).expect("a valid fixture key");
+        let cases = v["sentinelCases"].as_array().expect("sentinelCases");
+        assert!(cases.len() >= 2);
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let ts = case["ts"].as_u64().expect("ts");
+            let c = canonical(Service::Sentinel, case["method"].as_str().expect("method"), case["path"].as_str().expect("path"), ts, case["body"].as_str().expect("body").as_bytes(), case["installId"].as_str().expect("id"));
+            assert_eq!(c, case["canonical"].as_str().expect("canonical"), "canonical: {name}");
+            assert_eq!(app_signature(&app, &c, ts), case["headers"][APP_SIG_HEADER].as_str().expect("app sig"), "X-Gateway-Sig: {name}");
+        }
+    }
+
+    /// A signature for one service must not verify for the other: the label is
+    /// the only thing that differs, and it changes the proof.
+    #[test]
+    fn a_gateway_signature_is_not_a_sentinel_signature() {
+        let app = AppKey::new("t1", "label-test-app-key-label-test-app-key-").expect("valid");
+        let gw = canonical(Service::Gateway, "POST", "/v1/auth/challenge", 1, b"{}", "");
+        let st = canonical(Service::Sentinel, "POST", "/v1/auth/challenge", 1, b"{}", "");
+        assert_ne!(gw, st);
+        assert!(gw.starts_with("astral-gw/2\n") && st.starts_with("astral-sentinel/2\n"));
+        assert_ne!(app_signature(&app, &gw, 1), app_signature(&app, &st, 1));
     }
 
     #[test]
     fn the_method_is_upper_cased_in_the_canonical_string() {
-        assert_eq!(canonical("post", "/v1/x", 1, b"", ""), canonical("POST", "/v1/x", 1, b"", ""));
+        assert_eq!(canonical(Service::Gateway, "post", "/v1/x", 1, b"", ""), canonical(Service::Gateway, "POST", "/v1/x", 1, b"", ""));
     }
 }

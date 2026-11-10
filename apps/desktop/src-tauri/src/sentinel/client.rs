@@ -310,7 +310,7 @@ impl SentinelClient {
             .unwrap_or_else(|_| format!("/v1{path}"));
         for attempt in 0..2 {
             let mut request = self.http.post(&url).headers(self.base_headers());
-            if let Some(sig) = self.signer.app_signature_for("POST", &signed_path, &body) {
+            if let Some(sig) = self.signer.app_signature_for(crate::gateway_auth::Service::Sentinel, "POST", &signed_path, &body) {
                 request = request.header("X-Gateway-Sig", sig);
             }
             if !body.is_empty() {
@@ -380,7 +380,7 @@ mod tests {
         let client = signed_client(&sentinel.base, AppKey::new("t1", &key));
 
         let _ = client.request_challenge().await;
-        let _ = client.register(serde_json::from_value(serde_json::json!({ "display_name": "Ada", "credential": {} })).expect("a register request")).await;
+        let _ = client.register(serde_json::from_value(serde_json::json!({ "session_id": "s", "display_name": "Ada", "credential_id": "c", "public_key": "k" })).expect("a register request")).await;
 
         for path in ["/v1/auth/challenge", "/v1/auth/register"] {
             let seen = sentinel.seen(path);
@@ -388,10 +388,43 @@ mod tests {
             let sig = seen[0].header("x-gateway-sig").unwrap_or_else(|| panic!("{path}: no X-Gateway-Sig"));
             let ts: u64 = sig.split('.').nth(2).and_then(|t| t.parse().ok()).expect("a timestamp");
             let verify = AppKey::new("t1", &key).expect("valid");
-            let canonical = crate::gateway_auth::canonical("POST", path, ts, seen[0].body.as_bytes(), "");
+            let canonical = crate::gateway_auth::canonical(crate::gateway_auth::Service::Sentinel, "POST", path, ts, seen[0].body.as_bytes(), "");
             assert_eq!(sig, crate::gateway_auth::app_signature(&verify, &canonical, ts), "{path}: signature over the path as sent and the body as sent");
             assert!(seen[0].header("x-astral-install").is_none() && seen[0].header("x-astral-install-sig").is_none(), "{path}: no install proof to Sentinel");
         }
+    }
+
+    /// The bodies of `/auth/register` and `/auth/verify` are the flat objects
+    /// Sentinel's schemas (`packages/astral-sentinel/src/routes/auth.ts`) declare:
+    /// every required field present at the top level, no nested `credential`.
+    #[test]
+    fn the_register_and_verify_bodies_match_sentinels_schemas() {
+        let register = serde_json::to_value(AuthRegisterRequest {
+            session_id: "s".into(),
+            display_name: "Ada".into(),
+            credential_id: "c".into(),
+            public_key: "k".into(),
+            locale: None,
+            client_data_json: None,
+            attestation_object: None,
+        })
+        .expect("json");
+        let verify = serde_json::to_value(AuthVerifyRequest {
+            session_id: "s".into(),
+            credential_id: "c".into(),
+            authenticator_data: "a".into(),
+            client_data_json: "d".into(),
+            signature: "g".into(),
+            device_id: None,
+        })
+        .expect("json");
+        let keys = |v: &serde_json::Value| {
+            let mut k: Vec<_> = v.as_object().expect("an object").keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&register), ["credential_id", "display_name", "public_key", "session_id"], "the required fields, and no optional one as null");
+        assert_eq!(keys(&verify), ["authenticator_data", "client_data_json", "credential_id", "session_id", "signature"]);
     }
 
     /// Sentinel's `/auth/challenge` declares an object body, so an empty one is a

@@ -25,7 +25,7 @@ fn install_proof_verifies(req: &Req, public_key_b64: &str, install_id: &str) -> 
     assert_eq!(parts.next(), Some("v1"));
     let ts: u64 = parts.next().expect("ts").parse().expect("numeric ts");
     let sig = URL_SAFE_NO_PAD.decode(parts.next().expect("signature")).expect("base64url");
-    let canonical = sign::canonical("POST", &req.path, ts, req.body.as_bytes(), install_id);
+    let canonical = sign::canonical(Service::Gateway, "POST", &req.path, ts, req.body.as_bytes(), install_id);
     let public = URL_SAFE_NO_PAD.decode(public_key_b64).expect("public key");
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public).verify(canonical.as_bytes(), &sig).is_ok()
 }
@@ -33,7 +33,7 @@ fn install_proof_verifies(req: &Req, public_key_b64: &str, install_id: &str) -> 
 fn app_proof_verifies(req: &Req, install_id: &str) -> bool {
     let sig = req.header("x-gateway-sig").expect("app proof");
     let ts: u64 = sig.split('.').nth(2).expect("ts").parse().expect("numeric ts");
-    let canonical = sign::canonical("POST", &req.path, ts, req.body.as_bytes(), install_id);
+    let canonical = sign::canonical(Service::Gateway, "POST", &req.path, ts, req.body.as_bytes(), install_id);
     let app = AppKey::new("t1", FIXTURE_KEY).expect("valid");
     sig == sign::app_signature(&app, &canonical, ts)
 }

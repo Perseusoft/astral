@@ -35,7 +35,7 @@ use ring::signature::Ed25519KeyPair;
 use serde::Deserialize;
 
 pub use appkey::AppKey;
-pub use sign::{INSTALL_SIG_HEADER, INSTALL_TOKEN_HEADER};
+pub use sign::{Service, INSTALL_SIG_HEADER, INSTALL_TOKEN_HEADER};
 #[cfg(test)]
 pub(crate) use sign::{app_signature, canonical};
 
@@ -347,10 +347,10 @@ impl GatewayAuth {
     // -- headers --------------------------------------------------------------
 
     /// Every proof header for one request, signed at one `unix_ms`.
-    fn build_headers(&self, method: &str, path: &str, body: &[u8], who: &SignAs) -> Vec<(String, String)> {
+    fn build_headers(&self, service: Service, method: &str, path: &str, body: &[u8], who: &SignAs) -> Vec<(String, String)> {
         let ts = self.now_ms();
         let install_id = who.install.as_ref().map_or("", |(id, _)| id.as_str());
-        let canonical = sign::canonical(method, path, ts, body, install_id);
+        let canonical = sign::canonical(service, method, path, ts, body, install_id);
         let mut out = Vec::with_capacity(3);
         if let Some(app) = &self.app {
             out.push((sign::APP_SIG_HEADER.to_owned(), sign::app_signature(app, &canonical, ts)));
@@ -364,10 +364,11 @@ impl GatewayAuth {
         out
     }
 
-    /// `X-Gateway-Sig` alone, for a caller that has no install (Sentinel).
-    pub fn app_signature_for(&self, method: &str, path: &str, body: &[u8]) -> Option<String> {
+    /// `X-Gateway-Sig` alone, for a caller that has no install (Sentinel). The
+    /// service is part of what is signed, so it is named by the caller.
+    pub fn app_signature_for(&self, service: Service, method: &str, path: &str, body: &[u8]) -> Option<String> {
         self.app.as_ref()?;
-        self.build_headers(method, path, body, &SignAs::default()).into_iter().find(|(n, _)| n == sign::APP_SIG_HEADER).map(|(_, v)| v)
+        self.build_headers(service, method, path, body, &SignAs::default()).into_iter().find(|(n, _)| n == sign::APP_SIG_HEADER).map(|(_, v)| v)
     }
 
     /// Every header to add to one gateway request, enrolling first if needed.
@@ -385,7 +386,7 @@ impl GatewayAuth {
         if who.install.is_none() || who.key.is_none() {
             return Err(self.no_credential_message().await);
         }
-        Ok(self.build_headers(method, path, body, &who))
+        Ok(self.build_headers(Service::Gateway, method, path, body, &who))
     }
 
     async fn no_credential_message(&self) -> String {
@@ -407,7 +408,7 @@ impl GatewayAuth {
             for (name, value) in extra {
                 request = request.header(*name, value);
             }
-            for (name, value) in self.build_headers("POST", path, body, who) {
+            for (name, value) in self.build_headers(Service::Gateway, "POST", path, body, who) {
                 request = request.header(name, value);
             }
             if let Some(t) = timeout {
