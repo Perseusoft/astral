@@ -40,6 +40,22 @@
 //! * [`ReadOnlyTrust::Nobody`]: the default, fail closed. A host with no
 //!   store approves nothing.
 //!
+//! ## Writes and their limits
+//!
+//! Every write is a read-modify-write under an in-process lock that re-reads
+//! the file from disk (never a cached copy), and saves through a temp file
+//! named with the pid and random bytes, then an atomic rename. Two Astral
+//! instances therefore never share a temp file, and the last rename wins whole.
+//! Two instances writing at the very same instant can still lose one entry (no
+//! cross-process file lock, on purpose: no new dependency); the person sees the
+//! test as not approved and approves it again, which fails closed.
+//!
+//! **Remaining limit**: the file is writable by any process of the user, so an
+//! agent with file access outside the project could forge an entry for a hash it
+//! computes itself. Binding entries with a key held in the keychain is tracked
+//! separately; until then this store defends against a project's own files and
+//! the MCP tools, not against code running as the user.
+//!
 //! Nothing here is reachable from an MCP tool or a saved-test host function:
 //! they only ever ask [`ReadOnlyTrust::runs_on_protected`]. Only the app's own
 //! UI (behind a native dialog) calls [`ApprovalStore::approve`] and
@@ -152,6 +168,21 @@ fn root_key(root: Option<&Path>) -> String {
     root.map_or_else(|| NO_PROJECT.to_owned(), |r| std::fs::canonicalize(r).unwrap_or_else(|_| r.to_path_buf()).display().to_string())
 }
 
+/// Create `path` (which must not exist), mode 0600 on Unix, and write `bytes`.
+fn write_new_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(bytes)?;
+    f.flush()
+}
+
 impl ApprovalStore {
     #[must_use]
     pub fn new(path: PathBuf) -> Self {
@@ -173,7 +204,23 @@ impl ApprovalStore {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(f).map_err(|e| e.to_string())?;
-        crate::testrun::write_private(&self.path, text.as_bytes()).map_err(|e| format!("could not save the approvals: {e}"))
+        // A temp file no other writer shares (pid + random), so two Astral
+        // instances saving at once never write into, or rename away, each
+        // other's half-written file. The rename is atomic: a reader sees the
+        // old or the new file, never a mix.
+        let mut salt = [0u8; 8];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt).map_err(|_| "could not get random bytes for a temp file name".to_owned())?;
+        let mut tag = String::new();
+        for b in salt {
+            let _ = write!(tag, "{b:02x}");
+        }
+        let name = self.path.file_name().map_or_else(|| "approvals".into(), |n| n.to_string_lossy().into_owned());
+        let tmp = self.path.with_file_name(format!("{name}.{}.{tag}.tmp", std::process::id()));
+        let result = write_new_private(&tmp, text.as_bytes()).and_then(|()| std::fs::rename(&tmp, &self.path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result.map_err(|e| format!("could not save the approvals: {e}"))
     }
 
     /// Does the store hold an approval of exactly this content?
@@ -491,6 +538,35 @@ mod tests {
         let now = content_hash(&saved::read(&f.tests, "home").unwrap());
         assert!(saved::set_read_only_approval_if(&f.tests, "home", true, Some(&now)).unwrap().meta.read_only_approved);
         assert!(saved::read(&f.tests, "home").unwrap().meta.read_only_approved);
+    }
+
+    #[test]
+    fn concurrent_writers_never_lose_an_entry_or_leave_a_temp_file() {
+        let f = fx();
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let (store, root) = (f.store.clone(), f.root.clone());
+                std::thread::spawn(move || store.approve(Some(&root), &format!("t{i}"), "00").unwrap())
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let n = f.store.load().approvals.values().map(BTreeMap::len).sum::<usize>();
+        assert_eq!(n, 8, "each write re-reads the file before changing it");
+        let leftovers: Vec<_> = std::fs::read_dir(f.store.path().parent().unwrap()).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn a_write_by_another_instance_is_not_overwritten_by_a_stale_copy() {
+        let f = fx();
+        let other = ApprovalStore::new(f.store.path().to_path_buf());
+        f.store.approve(Some(&f.root), "a", "00").unwrap();
+        other.approve(Some(&f.root), "b", "11").unwrap();
+        f.store.approve(Some(&f.root), "c", "22").unwrap();
+        let ids: Vec<String> = f.store.load().approvals.values().flat_map(|m| m.keys().cloned()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
     }
 
     #[cfg(unix)]
