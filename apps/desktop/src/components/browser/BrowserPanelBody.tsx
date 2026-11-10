@@ -1,4 +1,4 @@
-import { type Component, Show, onMount, onCleanup, createEffect, createSignal } from 'solid-js';
+import { type Component, Show, Suspense, lazy, onMount, onCleanup, createEffect, createSignal } from 'solid-js';
 import { t } from '../../i18n';
 import { browserStore, browserOverlays } from '../../store/browser';
 import { draggingPanelId, resizingPanelId } from '../../store/selection';
@@ -6,9 +6,12 @@ import { dataStore } from '../../store/data';
 import { nativeOcclusion } from '../../store/native-occlusion';
 import type { TabProfile } from '../../lib/commands';
 import { followPanelMotion, isPanelTransformAnimating, panelFrameOf, type PanelMotion } from '../../lib/panel-motion';
-import { DevtoolsButton, DevtoolsDrawer } from '../dev/DevtoolsDrawer';
-import { forgetTab, isDrawerOpen } from '../../store/devtools-activity';
+import { DevtoolsButton } from '../dev/DevtoolsButton';
+import { drawerHeight, forgetTab, isDrawerOpen } from '../../store/devtools-activity';
 import { BookmarkStar } from '../bookmarks/BookmarkStar';
+
+// The drawer (Network, Console, Performance) loads when first opened.
+const DevtoolsDrawer = lazy(() => import('../dev/DevtoolsDrawer'));
 
 interface Props {
   panelId: string;
@@ -558,7 +561,10 @@ export const BrowserPanelBody: Component<Props> = (props) => {
       {/* DevTools drawer: a flex sibling of the page wrapper, so opening or
           resizing it shrinks the placeholder and the native webview with it. */}
       <Show when={!props.minimized && isDrawerOpen(props.panelId)}>
-        <DevtoolsDrawer tabId={props.panelId} />
+        {/* Reserve the drawer's height while it loads, so the page does not jump. */}
+        <Suspense fallback={<div aria-busy="true" style={{ height: `${drawerHeight()}px`, 'flex-shrink': '0' }} />}>
+          <DevtoolsDrawer tabId={props.panelId} />
+        </Suspense>
       </Show>
     </div>
   );

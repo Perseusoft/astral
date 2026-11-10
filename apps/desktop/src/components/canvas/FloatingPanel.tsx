@@ -1,4 +1,4 @@
-import { type Component, type JSX, Show, For, createSignal, createMemo, createEffect, createUniqueId, onCleanup, onMount } from 'solid-js';
+import { type Component, type JSX, Show, For, Suspense, lazy, createSignal, createMemo, createEffect, createUniqueId, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { FloatingPanel as PanelType, DataItem } from '../../store/data';
@@ -68,11 +68,12 @@ import { parseComparisonTable } from '../../lib/comparison-table';
 import { BrowserPanelBody } from '../browser/BrowserPanelBody';
 import { StreamingPanelBody } from '../streaming/StreamingPanelBody';
 import { PluginPanelBody } from '../plugins/PluginPanelBody';
-import { TestsPanelBody } from '../tests/TestsPanelBody';
+// Loaded when first shown, so they stay out of the startup bundle (as the dialogs in App.tsx).
+const TestsPanelBody = lazy(() => import('../tests/TestsPanelBody'));
 import { DevActivityBanner, DevAgentDot, DevShareToggle } from '../dev/DevMcpPanelChrome';
 import { ProfileBadge, ResourceChip } from '../dev/PanelResourceChrome';
 import BrowserDevMenu from '../dev/BrowserDevMenu';
-import { ErrorBadge } from '../dev/ErrorInbox';
+const ErrorBadge = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default: m.ErrorBadge })));
 import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
 import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
@@ -842,7 +843,9 @@ const FloatingPanel: Component<Props> = (props) => {
           {/* Error Inbox: unseen errors on this tab (store/devtools-errors.ts).
               Hidden at zero and while Developer mode is off. */}
           <Show when={props.panel.kind === 'browser' && !props.panel.minimized}>
-            <ErrorBadge tabId={devTabId()} />
+            <Suspense>
+              <ErrorBadge tabId={devTabId()} />
+            </Suspense>
           </Show>
           {/* The tab's memory, live (store/resources.ts); opens Resources. */}
           <Show when={(props.panel.kind === 'browser' || props.panel.kind === 'streaming') && !props.panel.minimized}>
@@ -1187,7 +1190,10 @@ const FloatingPanel: Component<Props> = (props) => {
 
       {/* The saved-tests panel (issue #32). */}
       <Show when={props.panel.kind === 'tests' && !props.panel.minimized}>
-        <TestsPanelBody />
+        {/* The placeholder fills the body so nothing shifts when the panel arrives. */}
+        <Suspense fallback={<div aria-busy="true" style={{ flex: '1', 'min-height': '0' }} />}>
+          <TestsPanelBody />
+        </Suspense>
       </Show>
 
       {/* Body — auto-renders based on content type */}
