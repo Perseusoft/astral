@@ -103,6 +103,45 @@ jobs:
             echo "::warning::CHANGELOG.md has no [${TAG_VERSION}] section; latest.json will fall back to the release commit subject for its notes."
           fi
 
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: 1.99.1
+
+      - name: Static release checks (cargo xtask preflight)
+        # What fails here fails before any build: the version sources agree, the
+        # CHANGELOG notes extract cleanly (no stray `## ` heading, within the size
+        # backstop), the Tauri crates and @tauri-apps packages agree in
+        # major.minor (v0.2.0 failed in `tauri build`, after the tag, on this),
+        # and the workflows install the toolchain rust-toolchain.toml pins. The
+        # secret scan is the step below, over this tag's commit range.
+        run: cargo xtask preflight --checks-only
+
+      - name: Extract the release notes for latest.json
+        # `cargo xtask release-notes` extracts the CHANGELOG section and judges
+        # it with the same rules `preflight` applies, so a runaway extraction
+        # fails here and not after four platform builds. No section at all is
+        # only a warning (see the first step): the manifest then falls back to
+        # the release commit subject.
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-notes
+          TAG_VERSION="${VERSION#v}"
+          if grep -q "^## \[${TAG_VERSION}\]" CHANGELOG.md; then
+            cargo xtask release-notes "${TAG_VERSION}" > release-notes/release-notes.md
+          else
+            : > release-notes/release-notes.md
+          fi
+          echo "=== release notes ($(wc -c < release-notes/release-notes.md) bytes) ==="
+          cat release-notes/release-notes.md
+
+      - name: Keep the release notes for the upload job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-notes
+          path: release-notes/release-notes.md
+          if-no-files-found: error
+
       - name: Install gitleaks (pinned binary)
         # The binary, not gitleaks/gitleaks-action: the action requires a paid
         # license key for organization-owned repositories. Pinned by version
@@ -163,9 +202,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # The pnpm version is package.json's `packageManager` (action-setup reads it).
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 10
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -174,7 +212,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           targets: ${{ matrix.rust_target }}
 
       - name: Install Linux dependencies
@@ -199,45 +237,20 @@ jobs:
         with:
           workspaces: ". -> target"
 
-      - name: Use production env
-        shell: bash
-        run: |
-          if [ -f apps/desktop/.env.production ]; then
-            cp apps/desktop/.env.production apps/desktop/.env
-          else
-            echo "WARNING: .env.production not found, using defaults"
-          fi
-
       - name: Build the astral-mcp sidecar
-        # Developer mode's stdio bridge (crates/astral-mcp), shipped inside the
-        # installers as a Tauri `externalBin` so `devmcp_status.bridgePath` and
-        # the one-click client setup can point MCP clients at an absolute path
-        # that exists: Astral.app/Contents/MacOS/astral-mcp, beside astral.exe,
-        # /usr/bin/astral-mcp in the .deb.
-        #
-        # The bundler looks for `binaries/astral-mcp-<target triple>[.exe]` and
-        # strips the triple when it copies it in. Built for exactly the triple
-        # the app is built for — the host's when the leg passes no --target.
-        #
-        # `externalBin` lives in tauri.sidecar.conf.json and is merged with
-        # `--config` below, ONLY here: in tauri.conf.json it would make every
-        # `cargo build`/`cargo test` of the desktop crate fail until this file
-        # existed (tauri-build checks it), and `cargo tauri dev` gets the bridge
-        # from `beforeDevCommand` instead.
+        # Developer mode's stdio bridge, shipped inside the installers as a
+        # Tauri `externalBin`. Why, where it lands and why the config that names
+        # it is merged only at bundle time: scripts/ci/build-sidecar.sh, which
+        # the `release-dry-run` job in ci.yml runs too.
         shell: bash
         env:
           RUST_TARGET: ${{ matrix.rust_target }}
-        run: |
-          set -euo pipefail
-          TRIPLE="${RUST_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
-          cargo build --release -p astral-mcp --target "$TRIPLE"
-          EXT=""
-          case "$TRIPLE" in *windows*) EXT=".exe" ;; esac
-          mkdir -p apps/desktop/src-tauri/binaries
-          cp "target/${TRIPLE}/release/astral-mcp${EXT}" "apps/desktop/src-tauri/binaries/astral-mcp-${TRIPLE}${EXT}"
-          ls -la apps/desktop/src-tauri/binaries
+        run: bash scripts/ci/build-sidecar.sh
 
       - name: Build Tauri app
+        # KEEP IN STEP with the `release-dry-run` job in ci.yml, which runs this
+        # same build (ubuntu leg) without signing secrets or uploads, so a
+        # packaging failure shows up on the pull request, not after the tag.
         id: tauri
         uses: tauri-apps/tauri-action@51a9f1156b33df106d827c3a78f8f894946c5faa # v0.5
         env:
@@ -247,8 +260,10 @@ jobs:
         with:
           projectPath: apps/desktop
           # The sidecar config is merged here and nowhere else (see the step
-          # above). Absolute, so it does not depend on the action's cwd.
-          args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json
+          # above). Absolute, so it does not depend on the action's cwd. Anything
+          # after `--` goes to cargo: `--locked` makes the shipped desktop binary
+          # the one Cargo.lock describes (release builds never rewrite the lock).
+          args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json -- --locked
 
       - name: The bundled MCP bridge is inside the app and signed (macOS)
         # The bundler signs every `externalBin` with the app's identity before
@@ -278,19 +293,7 @@ jobs:
       - name: The bundled MCP bridge is inside the .deb and the AppImage (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         shell: bash
-        run: |
-          set -euo pipefail
-          DEB=$(find target/release/bundle/deb -name "*.deb" | head -1)
-          dpkg-deb -c "${DEB}" | grep -E "usr/bin/astral-mcp$"
-          # The AppImage is what the download page offers first on Linux.
-          # --appimage-extract needs no FUSE; it unpacks to ./squashfs-root.
-          APPIMAGE=$(find target/release/bundle/appimage -name "*.AppImage" | head -1)
-          WORK=$(mktemp -d)
-          cp "${APPIMAGE}" "${WORK}/a.AppImage"
-          chmod +x "${WORK}/a.AppImage"
-          (cd "${WORK}" && ./a.AppImage --appimage-extract >/dev/null)
-          test -x "${WORK}/squashfs-root/usr/bin/astral-mcp"
-          "${WORK}/squashfs-root/usr/bin/astral-mcp" --version
+        run: bash scripts/ci/check-linux-bundles.sh
 
       - name: The bundled MCP bridge is inside the .msi and the NSIS installer (Windows)
         # The bundler copies every `externalBin` into both Windows installers,
@@ -429,7 +432,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           targets: ${{ matrix.target }}
 
       - name: Cache Cargo
@@ -512,15 +515,16 @@ jobs:
         # python against the files (the writer is not the judge).
         run: bash scripts/ci/astral-test-manifest.sh "$VERSION" astral-test-dist astral-test-publish
 
-      - name: Install AWS CLI v2
+      - name: The runner's AWS CLI
+        # GitHub's ubuntu images ship AWS CLI v2 (R2 speaks the S3 API, so the
+        # upload steps use it with --endpoint-url). It used to be downloaded here
+        # when missing, unverified; a binary fetched without a checksum on the job
+        # that holds the R2 credentials is worse than a clear failure.
         run: |
-          if command -v aws >/dev/null 2>&1; then
-            echo "aws already installed: $(aws --version)"
-            exit 0
+          if ! command -v aws >/dev/null 2>&1; then
+            echo "::error::The runner image has no AWS CLI. Pin a runner image that ships it, or add an install step that verifies the download (AWS publishes a signature, not a stable checksum)."
+            exit 1
           fi
-          curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
-          unzip -q /tmp/awscliv2.zip -d /tmp
-          sudo /tmp/aws/install --update
           aws --version
 
       - name: Upload astral-test to R2
@@ -630,19 +634,22 @@ jobs:
         with:
           path: artifacts
 
-      - name: Install AWS CLI v2
-        # Ubuntu 24.04 (noble) dropped the `awscli` apt package. We use the
-        # official AWS CLI v2 installer and point it at R2 via --endpoint-url.
-        # awscli is still required because R2 implements the S3 API.
+      - name: The runner's AWS CLI
+        # See the same step in `upload-astral-test`: the preinstalled AWS CLI v2,
+        # pointed at R2 via --endpoint-url; no unverified download.
         run: |
-          if command -v aws >/dev/null 2>&1; then
-            echo "aws already installed: $(aws --version)"
-            exit 0
+          if ! command -v aws >/dev/null 2>&1; then
+            echo "::error::The runner image has no AWS CLI. Pin a runner image that ships it, or add an install step that verifies the download."
+            exit 1
           fi
-          curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
-          unzip -q /tmp/awscliv2.zip -d /tmp
-          sudo /tmp/aws/install --update
           aws --version
+
+      - name: Download the release notes
+        # Extracted and validated by the `preflight` job, before any build.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes
+          path: release-notes
 
       - name: The gateway must still serve what this build calls
         # The same check the `gateway-contract` job ran before the matrix
@@ -680,6 +687,7 @@ jobs:
           # All binaries live under astral-releases/<version>/ — keep this
           # invariant so each release has its own folder.
           DEST="astral-releases/${VERSION}"
+          : > /tmp/installers.sha256
 
           # Upload all installers with public-read, organized by version.
           # -print0 / read -d '' rather than `for f in $(find ...)`: unquoted
@@ -708,11 +716,29 @@ jobs:
             aws s3 cp "$f" "s3://${R2_BUCKET}/${DEST}/${dest_name}" \
               --endpoint-url "${R2_ENDPOINT}" \
               --content-disposition "attachment; filename=\"${dest_name}\""
+
+            # The checksum of exactly what was uploaded, under the name it was
+            # uploaded as, for SHA256SUMS below.
+            echo "$(sha256sum "$f" | cut -d' ' -f1)  ${dest_name}" >> /tmp/installers.sha256
           done < <(find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*.AppImage" -o -name "*.deb" \) -print0)
 
           echo "=== Installers uploaded ==="
 
+          # SHA256SUMS next to the installers (`sha256sum -c SHA256SUMS` after
+          # downloading them), as astral-test publishes. Sorted by name so the
+          # file does not depend on the order `find` happened to return.
+          sort -k2 /tmp/installers.sha256 > /tmp/SHA256SUMS
+          cat /tmp/SHA256SUMS
+          aws s3 cp /tmp/SHA256SUMS "s3://${R2_BUCKET}/${DEST}/SHA256SUMS" \
+            --endpoint-url "${R2_ENDPOINT}" \
+            --content-type "text/plain"
+
       - name: Upload updater artifacts to R2 and resolve the platforms block
+        # The updater's half of the release. The classification of every signed
+        # artifact, the target keys and the "no signature, no entry" rule are in
+        # scripts/ci/release-platforms.sh, shared with the `release-dry-run` job
+        # in ci.yml; UPLOAD=1 is what makes it also put each artifact in R2 and
+        # prove it is there before the manifest may name it.
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -720,421 +746,27 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
-        run: |
-          # The updater's half of the release.
-          #
-          # ## What Tauri 2 actually hands us
-          #
-          # `bundle.createUpdaterArtifacts: true` **signs the installers in
-          # place**. It is not the `"v1Compatible"` mode, which wraps each one
-          # in a `.tar.gz`/`.zip` first; that mode exists to migrate off Tauri 1
-          # and this project has never been on it. So:
-          #
-          #   macOS    Astral.app.tar.gz            + .sig   (the one archive)
-          #   Linux    Astral_X_amd64.AppImage      + .sig
-          #            Astral_X_amd64.deb           + .sig
-          #            Astral-X.x86_64.rpm          + .sig   (signed, not shipped)
-          #   Windows  Astral_X_x64_en-US.msi       + .sig
-          #            Astral_X_x64-setup.exe       + .sig
-          #
-          # The plugin accepts every one of those. It sniffs the bytes rather
-          # than trusting a name: `Update::extract` on Windows tries
-          # `infer::archive::is_zip`, then `is_exe`/`is_msi`;
-          # `install_appimage` on Linux tries `infer::archive::is_gz` and
-          # otherwise writes the bytes straight over the running AppImage. The
-          # archive branches are the compatibility ones.
-          #
-          # ## Why the loop reads signatures, not archives
-          #
-          # "No signature, no entry" was a check before and is now structural:
-          # the iteration is over `*.sig`, so an unsigned artifact cannot
-          # produce a `platforms` entry at all. The validator's required-target
-          # list is what turns that absence into a failed release.
-          DEST="astral-releases/${VERSION}"
-          BASE="https://downloads.perseusoft.tech/${DEST}"
-
-          echo '{}' > /tmp/platforms.json
-
-          while IFS= read -r -d '' sig; do
-            f="${sig%.sig}"
-
-            # Which build matrix leg produced it. `artifacts/<name>/...`, so
-            # field 2 — the same derivation as the installer loop above.
-            parent_dir=$(echo "$sig" | cut -d'/' -f2)
-
-            # Classified before the artifact is required to exist, because the
-            # `.rpm.sig` arrives on its own by design: `*.sig` is collected
-            # unfiltered and `*.rpm` is not collected at all, so the signature
-            # for a package we do not distribute has nothing beside it. Checking
-            # existence first would fail every release on it.
-            case "$f" in
-              *.app.tar.gz) kind="app" ;;
-              *.AppImage)   kind="appimage" ;;
-              *.deb)        kind="deb" ;;
-              *.msi)        kind="msi" ;;
-              *-setup.exe)  kind="nsis" ;;
-              *.rpm)
-                # Signed because `bundle.targets` is "all", but the installer
-                # loop does not upload it and `assets` has no key for it, so no
-                # user can have an RPM install of Astral. A `platforms` entry
-                # for it would be an offer nobody can take.
-                echo "Skipping ${f}: .rpm is built and signed but not distributed."
-                continue
-                ;;
-              *)
-                echo "::warning::ignoring unrecognised signed artifact ${f}"
-                continue
-                ;;
-            esac
-
-            # Now that it is an artifact we mean to publish, it has to be here.
-            # A signature that outlived the file it signs would otherwise become
-            # a `platforms` entry pointing at nothing we hold.
-            if [ ! -f "$f" ]; then
-              echo "::error::${sig} has no artifact beside it at ${f}. The upload-artifact patterns in the build job collected the signature and not the file it signs."
-              exit 1
-            fi
-
-            # The updater target keys this artifact answers to, and the name it
-            # is published under.
-            #
-            # `Updater::get_urls` tries `{os}-{arch}-{bundle_type}` and then
-            # `{os}-{arch}`. `bundle_type()` reads a string the bundler patches
-            # into each bundle's own copy of the executable — the Linux leg logs
-            # three separate "Patching ... with bundle type information" lines,
-            # one per package — so a .deb install really does report `deb` and
-            # resolve `linux-x86_64-deb`.
-            #
-            # There is still deliberately no bare `linux-x86_64`. Every Linux
-            # install we ship now resolves its own specific key, so the fallback
-            # is only ever reached by something we did not publish (an RPM, an
-            # unknown arch). If it existed and named the AppImage, the plugin
-            # would hand those bytes to `install_appimage`, which writes them
-            # over `self.extract_path` — `/usr/bin/astral` for a package
-            # install, which is root-owned. Absent, it fails before downloading.
-            case "${parent_dir}:${kind}" in
-              astral-macos-aarch64*:app)  dest_name="Astral_${VERSION}_aarch64.app.tar.gz"; targets="darwin-aarch64" ;;
-              astral-macos-x86_64*:app)   dest_name="Astral_${VERSION}_x86_64.app.tar.gz";  targets="darwin-x86_64" ;;
-              astral-linux*:appimage)     dest_name="Astral_${VERSION}_linux.AppImage";     targets="linux-x86_64-appimage" ;;
-              astral-linux*:deb)          dest_name="Astral_${VERSION}_linux.deb";          targets="linux-x86_64-deb" ;;
-              astral-windows*:msi)        dest_name="Astral_${VERSION}_windows.msi";        targets="windows-x86_64 windows-x86_64-msi" ;;
-              astral-windows*:nsis)       dest_name="Astral_${VERSION}_windows-setup.exe";  targets="windows-x86_64-nsis" ;;
-              *)
-                echo "::warning::ignoring ${f}: no updater target for ${parent_dir}:${kind}"
-                continue
-                ;;
-            esac
-
-            # Uploaded unconditionally, even though the installer loop above
-            # already placed the .msi, .AppImage and .deb under these exact
-            # names. Re-putting identical bytes is idempotent and costs a few
-            # seconds; the alternative is this step trusting the other one's
-            # naming, and a `platforms` URL that is wrong in that way is a 404
-            # delivered to every client at once.
-            echo "Uploading updater artifact: ${dest_name}"
-            aws s3 cp "$f" "s3://${R2_BUCKET}/${DEST}/${dest_name}" \
-              --endpoint-url "${R2_ENDPOINT}" \
-              --content-type "application/octet-stream"
-
-            # The `.sig` is published too. The manifest carries the signature
-            # inline, so the updater never fetches this — it is there so a
-            # release can be verified by hand by someone who does not trust the
-            # manifest.
-            aws s3 cp "${sig}" "s3://${R2_BUCKET}/${DEST}/${dest_name}.sig" \
-              --endpoint-url "${R2_ENDPOINT}" \
-              --content-type "text/plain"
-
-            # Prove the object is really there before naming it in a manifest
-            # every installed copy will trust. `aws s3 cp` has been known to
-            # exit 0 through a proxy that dropped the body, and the symptom of
-            # that is indistinguishable from a wrong name.
-            if ! aws s3api head-object \
-                 --bucket "${R2_BUCKET}" --key "${DEST}/${dest_name}" \
-                 --endpoint-url "${R2_ENDPOINT}" >/dev/null; then
-              echo "::error::${DEST}/${dest_name} is not in the bucket after upload. Refusing to put it in the manifest."
-              exit 1
-            fi
-
-            for target in $targets; do
-              # --rawfile, not $(cat): the signature goes into the JSON as data
-              # that jq escapes, never as shell text that bash might expand.
-              jq --arg t "$target" \
-                 --arg url "${BASE}/${dest_name}" \
-                 --rawfile sig "${sig}" \
-                 '.[$t] = { url: $url, signature: ($sig | gsub("\\s"; "")) }' \
-                 /tmp/platforms.json > /tmp/platforms.next.json
-              mv /tmp/platforms.next.json /tmp/platforms.json
-            done
-          done < <(find artifacts -type f -name "*.sig" -print0)
-
-          echo "=== platforms block ==="
-          jq 'to_entries | map({ (.key): .value.url }) | add' /tmp/platforms.json
-
-      - name: Release notes from CHANGELOG.md
-        shell: bash
-        run: |
-          # This version's CHANGELOG section, verbatim Markdown (`### Added`,
-          # `- item`), for latest.json `notes`. The same extraction as
-          # `cargo xtask release-notes X.Y.Z` — from the heading
-          # `## [X.Y.Z]` to the next `## ` heading or the link-definition
-          # block — done in awk so this job needs no Rust toolchain.
-          # Empty file when there is no section; the manifest step then falls
-          # back to the release commit subject.
-          awk -v ver="${VERSION#v}" '
-            /^## / { if (found) exit; if (index($0, "## [" ver "]") == 1) { found = 1; next } }
-            found && /^\[[^]]+\]: / { exit }
-            found { print }
-          ' CHANGELOG.md > /tmp/release-notes.md || true
-          echo "=== release notes ($(wc -c < /tmp/release-notes.md) bytes) ==="
-          cat /tmp/release-notes.md
+          UPLOAD: '1'
+        run: bash scripts/ci/release-platforms.sh artifacts "$VERSION" /tmp/platforms.json
 
       - name: Build the release manifest
+        # scripts/ci/build-release-manifest.sh (shared with the `release-dry-run`
+        # job in ci.yml) explains the shape: one manifest, two consumers.
+        # `notes` is the CHANGELOG section the preflight job extracted and
+        # validated; RELEASE_NOTES_RAW (job env) is only the fallback subject.
         shell: bash
-        run: |
-          # Built with jq, not with a heredoc. A heredoc concatenates strings
-          # into something that only looks like JSON: the v0.1.3 manifest was
-          # written that way and a multi-line commit message made the published
-          # file unparseable for every client. Every value here goes in through
-          # --arg or is interpolated inside the jq program, so jq is the one
-          # deciding how it is escaped.
-          #
-          # ONE manifest, TWO consumers. The download page reads `version`,
-          # `date`, `notes`, `base_url` and `assets`; the Tauri updater reads
-          # `version`, `pub_date`, `notes` and `platforms`. Neither parser is
-          # strict about the other's keys — `tauri-plugin-updater`'s
-          # `InnerRemoteRelease` is not `deny_unknown_fields`, and
-          # `release-manifest.ts` copies only the fields it names — so one
-          # document serves both and cannot describe two different releases.
-          # A second file would have been simpler to write and impossible to
-          # keep honest. `.github/release-manifest.example.json` is the shape
-          # this produces, and it is parsed by both readers in CI tests.
-          #
-          # `pub_date` duplicates `date` because the two readers disagree about
-          # the key name and only one of them is ours to change. The updater
-          # rejects the whole document if `pub_date` is not RFC 3339, which is
-          # why it is `date -u` output and never anything hand-formatted.
-          #
-          # `notes` is this version's CHANGELOG.md section (previous step):
-          # Markdown, several lines, written for users — the in-app updater
-          # shows it in Settings as "what you are about to install". Only when
-          # the CHANGELOG has no section for this version does it fall back to
-          # the subject line of the release commit, as it always was: a full
-          # commit body neither fits nor informs, and the commit messages for
-          # this project run to paragraphs. jq slices by codepoint, so a long
-          # subject cannot be cut through the middle of a multi-byte character.
-          # The download page's reader (release-manifest.ts) keeps `notes` as
-          # an opaque string and renders none of it today.
-          #
-          # -a keeps the output pure ASCII: the em dashes and emoji this project
-          # writes in prose become \uXXXX escapes. That is the same string once
-          # parsed, and it survives any hop that is unsure about the encoding.
-          jq -n -a \
-            --arg version "$VERSION" \
-            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg notes_raw "$RELEASE_NOTES_RAW" \
-            --rawfile changelog_notes /tmp/release-notes.md \
-            --slurpfile platforms /tmp/platforms.json \
-            '(($notes_raw | split("\n") | (.[0] // "") | sub("\r$"; "")
-                          | .[0:160] | sub("^\\s+"; "") | sub("\\s+$"; ""))) as $subject
-             | ($changelog_notes | gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $section
-             | {
-                 version: $version,
-                 date: $date,
-                 pub_date: $date,
-                 notes: (if $section != "" then $section
-                         elif $subject == "" then $version
-                         else $subject end),
-                 base_url: "https://downloads.perseusoft.tech/astral-releases/\($version)",
-                 assets: {
-                   macos_arm: "Astral_\($version)_aarch64.dmg",
-                   macos_intel: "Astral_\($version)_x86_64.dmg",
-                   windows: "Astral_\($version)_windows.msi",
-                   linux_appimage: "Astral_\($version)_linux.AppImage",
-                   linux_deb: "Astral_\($version)_linux.deb"
-                 },
-                 platforms: $platforms[0]
-               }' > /tmp/latest.json
-
-          echo "=== latest.json as written ==="
-          cat /tmp/latest.json
+        run: bash scripts/ci/build-release-manifest.sh "$VERSION" release-notes/release-notes.md /tmp/platforms.json /tmp/latest.json
 
       - name: Verify the release manifest parses
+        # The gate: a manifest that does not parse fails the job instead of
+        # reaching R2. Checking the written file, rather than trusting the code
+        # that wrote it, is the only check that still holds when someone later
+        # changes how it is written, which is exactly how v0.1.3 shipped a broken
+        # file. Parsed by python3 and not by jq on purpose: the writer should not
+        # also be the judge. The validator is scripts/ci/validate-release-manifest.py,
+        # the same file the `release-dry-run` job in ci.yml runs.
         shell: bash
-        run: |
-          # The gate: a manifest that does not parse fails the job instead of
-          # reaching R2. Checking the written file — rather than trusting the
-          # code that wrote it — is the only check that still holds when someone
-          # later changes how it is written, which is exactly how v0.1.3 shipped
-          # a broken file. Parsed by python3 and not by jq on purpose: the writer
-          # should not also be the judge. Inline, and staying inline: the job
-          # does check the repository out now (for the gateway contract
-          # checker), but a validator that lives in the workflow beside the
-          # writer is reviewed in the same diff as the writer, which is the
-          # property that matters here.
-          python3 - /tmp/latest.json <<'PY'
-          import datetime
-          import json
-          import sys
-
-          raw = open(sys.argv[1], "rb").read()
-          try:
-              doc = json.loads(raw.decode("utf-8"))
-          except Exception as exc:
-              print(f"::error::release manifest is not valid JSON: {exc}")
-              print(raw.decode("utf-8", "replace"))
-              sys.exit(1)
-
-          problems = []
-          version = doc.get("version")
-          if not isinstance(version, str) or not version.strip():
-              problems.append("version is missing or empty")
-          base_url = doc.get("base_url")
-          if not isinstance(base_url, str) or not base_url.startswith("https://"):
-              problems.append(f"base_url is not an https URL: {base_url!r}")
-          base_url_str = base_url if isinstance(base_url, str) else ""
-          base_url_str = base_url_str.rstrip("/")
-          notes = doc.get("notes")
-          # Multi-line is expected now: `notes` is the CHANGELOG section. It must
-          # still be a non-empty string — the updater hands it to the UI as-is —
-          # and bounded, so a runaway extraction (a missing next heading) cannot
-          # put the whole file in every client's update check. The extraction
-          # stops at the next `## ` heading, so a second version heading inside
-          # `notes` is the runaway itself; the size bound is only a backstop.
-          # It was 8000 until 0.2.1, whose section (the unpublished 0.2.0's
-          # features plus its own fix) is about 9000 characters: a legitimate
-          # section must never fail the release.
-          if not isinstance(notes, str) or not notes.strip():
-              problems.append(f"notes is not a non-empty string: {notes!r}")
-          elif any(line.startswith("## ") for line in notes.splitlines()):
-              problems.append("notes contains another version's `## ` heading; the CHANGELOG extraction ran past its section")
-          elif len(notes) > 32000:
-              problems.append(f"notes is {len(notes)} characters; the CHANGELOG extraction ran past its section")
-          assets = doc.get("assets")
-          if not isinstance(assets, dict) or not assets:
-              problems.append("assets is missing or empty")
-          else:
-              for key, value in assets.items():
-                  # The client builds `base_url + "/" + assets[key]`, so an asset
-                  # has to be a bare filename or the URL it builds is wrong.
-                  if not isinstance(value, str) or not value.strip() or "/" in value:
-                      problems.append(f"asset {key!r} is not a bare filename: {value!r}")
-
-          # ── The updater's half of the same document ──────────────────────
-          #
-          # This is the gate that keeps ONE manifest honest. Without it the
-          # download half can keep passing while the updater half is missing,
-          # empty, or pointing at an artifact the upload step never produced —
-          # and the symptom on a user's machine is silence: an updater that
-          # errors on the endpoint reports nothing and never updates again.
-          #
-          # Strict on purpose. A release that cannot be updated *from* is worse
-          # than a release that is a day late, because every copy installed from
-          # it is stranded until the next one.
-
-          # The targets `Updater::get_urls` resolves for the installers we
-          # actually distribute, and the artifact each one must name.
-          #
-          # The suffixes are the new thing, and they close a hole this release
-          # opened. Tauri 2 signs installers in place, so `platforms` now points
-          # at the installers themselves rather than at per-platform archives —
-          # which means two entries can be swapped and still look plausible. The
-          # plugin sniffs the bytes, so a .deb URL sitting under
-          # `linux-x86_64-appimage` would reach `install_appimage`, fail
-          # `is_gz`, and write a Debian package over the user's running
-          # AppImage. Nothing downstream would catch it.
-          REQUIRED_TARGETS = {
-              "darwin-aarch64": ".app.tar.gz",
-              "darwin-x86_64": ".app.tar.gz",
-              # MSI installs resolve `windows-x86_64-msi` first and fall back to
-              # the bare key; both are published and both name the MSI.
-              "windows-x86_64": ".msi",
-              "windows-x86_64-msi": ".msi",
-              "linux-x86_64-appimage": ".AppImage",
-              # A .deb install reports `deb` from the bundle-type string the
-              # bundler patches into its own copy of the binary, resolves this
-              # key, and installs through `dpkg -i` behind a polkit prompt.
-              "linux-x86_64-deb": ".deb",
-          }
-          # Published when the Windows build produced an NSIS installer. Not
-          # required: we distribute the MSI, and a missing NSIS entry only means
-          # a hand-installed NSIS build cannot self-update.
-          OPTIONAL_TARGETS = {"windows-x86_64-nsis": "-setup.exe"}
-          ALL_TARGETS = {**REQUIRED_TARGETS, **OPTIONAL_TARGETS}
-
-          pub_date = doc.get("pub_date")
-          if pub_date != doc.get("date"):
-              problems.append(
-                  f"pub_date {pub_date!r} and date {doc.get('date')!r} must name the same instant"
-              )
-          try:
-              # What the updater does with it. A `pub_date` it cannot parse makes
-              # it reject the entire manifest, not just the date.
-              datetime.datetime.fromisoformat(str(pub_date).replace("Z", "+00:00"))
-          except Exception:
-              problems.append(f"pub_date is not RFC 3339: {pub_date!r}")
-
-          platforms = doc.get("platforms")
-          if not isinstance(platforms, dict) or not platforms:
-              problems.append(
-                  "platforms is missing or empty — the in-app updater cannot parse this "
-                  "manifest at all. It falls through to the single-platform shape and "
-                  "errors with 'the `url` field was not set on the updater response'."
-              )
-          else:
-              missing = sorted(set(REQUIRED_TARGETS) - set(platforms))
-              if missing:
-                  problems.append(
-                      f"platforms is missing {missing} — those platforms would be stranded "
-                      "on their current version until the next release"
-                  )
-              # Checked before the generic unknown-target message, which would
-              # otherwise swallow the one case that has a specific explanation.
-              if "linux-x86_64" in platforms:
-                  problems.append(
-                      "platforms must not carry a bare `linux-x86_64`: it is the fallback for "
-                      "installs we do not publish (an RPM, an unknown arch), and whatever it "
-                      "names gets written over the executable path — root-owned for a package "
-                      "install. Every Linux install we ship resolves its own specific key."
-                  )
-              unknown = sorted(set(platforms) - set(ALL_TARGETS) - {"linux-x86_64"})
-              if unknown:
-                  problems.append(f"platforms carries unrecognised target(s) {unknown}")
-              for target, entry in platforms.items():
-                  if not isinstance(entry, dict):
-                      problems.append(f"platform {target!r} is not an object: {entry!r}")
-                      continue
-                  url = entry.get("url")
-                  if not isinstance(url, str) or not url.startswith(base_url_str + "/"):
-                      problems.append(
-                          f"platform {target!r} url must sit under {base_url_str!r}: {url!r}"
-                      )
-                  elif target in ALL_TARGETS and not url.endswith(ALL_TARGETS[target]):
-                      # The plugin decides how to install by sniffing the bytes,
-                      # not by reading this name — so a swapped pair installs
-                      # the wrong package type instead of failing.
-                      problems.append(
-                          f"platform {target!r} must name a {ALL_TARGETS[target]} artifact, "
-                          f"not {url.rsplit('/', 1)[-1]!r}"
-                      )
-                  signature = entry.get("signature")
-                  if not isinstance(signature, str) or not signature.strip():
-                      problems.append(
-                          f"platform {target!r} has no signature — every client would download "
-                          "the update and then refuse it"
-                      )
-                  elif any(c.isspace() for c in signature):
-                      # The signature is the base64 of a .sig file. Whitespace in
-                      # it means the file was spliced in rather than read.
-                      problems.append(f"platform {target!r} signature contains whitespace")
-
-          if problems:
-              for problem in problems:
-                  print(f"::error::release manifest: {problem}")
-              sys.exit(1)
-
-          print("release manifest parses and carries every field the client needs:")
-          print(json.dumps(doc, indent=2, ensure_ascii=False))
-          PY
+        run: python3 scripts/ci/validate-release-manifest.py /tmp/latest.json
 
       - name: Upload the release manifest to R2
         shell: bash

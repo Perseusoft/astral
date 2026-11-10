@@ -192,6 +192,28 @@ no pueden leer el manifiesto en tiempo de ejecución; esta lista es su copia.
 | `e2e-runner (…)` | ubuntu, windows, macos | `astral-test` en release + DevLab + el Chrome del runner: `doctor --probe` y la colección `smoke` del fixture (4/4); sube `junit.xml` y los informes |
 | `desktop-e2e (…)` | windows, macos, ubuntu | `collections_e2e`: la app Tauri real con pestañas WebView2/WKWebView/WebKitGTK, MCP por el puente, contra DevLab. Ubuntu bajo `xvfb-run` hasta que llegue el motor de Linux (`feat/linux-gtk-engine`) |
 
+Además, el workflow `release-dry-run.yml` hace en la rama ubuntu lo mismo que la
+release (sidecar, `tauri build --config …/tauri.sidecar.conf.json`, comprobación
+del puente en `.deb` y AppImage, `latest.json` y su validador con
+`--partial linux`) sin secretos de firma ni subidas: usa una clave de firma
+desechable generada en el job. Corre en los PR que tocan `Cargo.toml`,
+`Cargo.lock`, `**/package.json`, `pnpm-lock.yaml`, `tauri*.conf.json`,
+`CHANGELOG.md` o `release.yml`, y en cada push a `main`. Los pasos compartidos
+viven en `scripts/ci/` (`build-sidecar.sh`, `check-linux-bundles.sh`,
+`release-platforms.sh`, `build-release-manifest.sh`,
+`validate-release-manifest.py`) y los llaman los dos workflows, para que no se
+desvíen.
+
+`cargo xtask preflight` (y el job `preflight` de la release, con
+`--checks-only`) comprueba antes de cualquier build: versiones, notas del
+CHANGELOG (sin `## ` dentro, tope de tamaño), mismo major.minor entre los crates
+`tauri*` de `Cargo.lock` y los `@tauri-apps/*` de `pnpm-lock.yaml`, y que los
+workflows instalen el Rust que fija `rust-toolchain.toml`.
+
+Las pruebas del gateway (`packages/astral-gateway`) usan `bun test` y corren en
+el job `test-gateway`; no están en los scripts de pnpm. `pnpm test:all` ejecuta
+vitest y las pruebas de componentes Solid.
+
 **Windows es informativo** hasta que se verifique (#34): no hay entorno Windows
 antes de 0.2.0, así que los tres jobs de Windows (`check-rust`, `e2e-runner`,
 `desktop-e2e`) llevan `continue-on-error`. Se ejecutan y dan señal real, pero

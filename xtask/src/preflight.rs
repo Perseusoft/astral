@@ -2,7 +2,12 @@
 //!
 //! 1. Every version source agrees (Cargo.toml, tauri.conf.json, prism
 //!    snapshots), and CHANGELOG.md has the sections a release needs.
-//! 2. gitleaks finds nothing in what is about to be committed (`--staged`) and
+//! 2. The release notes that would go into `latest.json` extract cleanly (no
+//!    stray `## ` heading, within the size backstop).
+//! 3. The Tauri crates in `Cargo.lock` and the `@tauri-apps/*` packages in
+//!    `pnpm-lock.yaml` agree in major.minor (`tauri build` refuses otherwise,
+//!    which is how v0.2.0 failed after the tag).
+//! 4. (not with `--checks-only`) gitleaks finds nothing in what is about to be committed (`--staged`) and
 //!    in the commits since the last tag — the same range the release workflow
 //!    scans. Whole history is deliberately not scanned: it holds old,
 //!    known-fake findings that `.gitleaks.toml` / `.gitleaksignore` document.
@@ -18,6 +23,8 @@ use crate::{bump, changelog};
 pub enum Scope {
     /// Staged changes plus commits since the last tag.
     Default,
+    /// No secret scan: only the static checks (CI runs gitleaks itself).
+    ChecksOnly,
     /// Staged changes only (pre-commit).
     Staged,
     /// A `git log` range, e.g. `v0.1.10..HEAD`.
@@ -31,7 +38,14 @@ pub fn run(root: &Path, scope: &Scope) -> Result<(), String> {
     check_versions(root)?;
     println!("ok  version sources agree");
 
+    check_release_notes(root)?;
+    check_tauri_versions(root)?;
+    println!("ok  tauri crates and @tauri-apps packages agree in major.minor");
+    check_toolchain_pin(root)?;
+    println!("ok  workflows install the toolchain rust-toolchain.toml pins");
+
     match scope {
+        Scope::ChecksOnly => println!("--  --checks-only: gitleaks skipped"),
         Scope::Staged => gitleaks_staged(root)?,
         Scope::Range(range) => gitleaks_range(root, range)?,
         Scope::Default => {
@@ -81,6 +95,166 @@ pub fn check_versions(root: &Path) -> Result<(), String> {
         return Err("CHANGELOG.md has no `## [Unreleased]` section".into());
     }
     Ok(())
+}
+
+/// The notes `latest.json` would carry for the version in the tree: that
+/// version's CHANGELOG section if it has one (a tagged release), otherwise
+/// `[Unreleased]` (work in progress). Validated with
+/// [`changelog::validate_notes`]; a missing section is not an error here (the
+/// release workflow falls back to the commit subject), but a malformed one is.
+///
+/// # Errors
+///
+/// When the section is malformed.
+pub fn check_release_notes(root: &Path) -> Result<(), String> {
+    let current = bump::current_version(root)?.to_string();
+    let log = std::fs::read_to_string(root.join(bump::CHANGELOG))
+        .map_err(|e| format!("cannot read {}: {e}", bump::CHANGELOG))?;
+    let (label, body) = match changelog::section(&log, &current) {
+        Some(body) => (current, body),
+        None => ("Unreleased".to_owned(), changelog::section(&log, "Unreleased").unwrap_or_default()),
+    };
+    changelog::validate_notes(&body).map_err(|e| format!("CHANGELOG [{label}] notes {e}"))?;
+    println!("ok  release notes ([{label}], {} characters)", body.chars().count());
+    Ok(())
+}
+
+/// `rust-toolchain.toml` pins the channel, and every workflow installs exactly
+/// that version (`toolchain: X` inputs). rustup does not install a missing
+/// toolchain on its own, so a drift would make CI fail at the first `cargo`.
+///
+/// # Errors
+///
+/// Naming the workflow and line that disagree.
+pub fn check_toolchain_pin(root: &Path) -> Result<(), String> {
+    let pin = std::fs::read_to_string(root.join("rust-toolchain.toml"))
+        .map_err(|e| format!("cannot read rust-toolchain.toml: {e}"))?;
+    let dir = root.join(".github/workflows");
+    let mut workflows = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| format!("cannot list .github/workflows: {e}"))?.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().is_none_or(|x| x != "yml") {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {name}: {e}"))?;
+        workflows.push((name, text));
+    }
+    toolchain_drift(&pin, &workflows)
+}
+
+fn toolchain_drift(pin: &str, workflows: &[(String, String)]) -> Result<(), String> {
+    let channel = pin
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("channel").and_then(|r| r.trim_start().strip_prefix('=')))
+        .map(|v| v.trim().trim_matches('"').to_owned())
+        .filter(|c| !c.is_empty())
+        .ok_or("rust-toolchain.toml has no `channel = \"X.Y.Z\"`")?;
+    let mut problems = Vec::new();
+    for (name, text) in workflows {
+        for (n, line) in text.lines().enumerate() {
+            let Some(value) = line.trim().strip_prefix("toolchain:") else { continue };
+            let value = value.split('#').next().unwrap_or_default().trim();
+            if value != channel {
+                problems.push(format!("  {name}:{} installs `{value}`", n + 1));
+            }
+        }
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "rust-toolchain.toml pins `{channel}` but these workflow steps install something else:\n{}\n\
+         Change them together.",
+        problems.join("\n")
+    ))
+}
+
+/// Compare the major.minor of `tauri` and every `tauri-plugin-*` crate in
+/// `Cargo.lock` with the matching `@tauri-apps/api` / `@tauri-apps/plugin-*`
+/// package in `pnpm-lock.yaml`. Only pairs present on both sides are compared.
+///
+/// # Errors
+///
+/// Listing every mismatch, with the fix.
+pub fn check_tauri_versions(root: &Path) -> Result<(), String> {
+    let cargo = std::fs::read_to_string(root.join("Cargo.lock")).map_err(|e| format!("cannot read Cargo.lock: {e}"))?;
+    let pnpm = std::fs::read_to_string(root.join("pnpm-lock.yaml"))
+        .map_err(|e| format!("cannot read pnpm-lock.yaml: {e}"))?;
+    tauri_version_mismatches(&cargo, &pnpm)
+}
+
+/// `(major, minor)` of a version string such as `2.12.5` or `2.8.4-rc.1`.
+fn major_minor(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+/// `(crate name, version)` of every `tauri` and `tauri-plugin-*` package in a
+/// `Cargo.lock`.
+fn tauri_crates(cargo_lock: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut name: Option<&str> = None;
+    for line in cargo_lock.lines() {
+        if let Some(n) = line.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')) {
+            name = Some(n);
+        } else if let (Some(n), Some(v)) = (name, line.strip_prefix("version = \"").and_then(|r| r.strip_suffix('"'))) {
+            if n == "tauri" || n.starts_with("tauri-plugin-") {
+                out.push((n.to_owned(), v.to_owned()));
+            }
+            name = None;
+        }
+    }
+    out
+}
+
+/// `(npm package, version)` of every `@tauri-apps/api` and
+/// `@tauri-apps/plugin-*` entry in the `packages:` section of a pnpm lockfile
+/// (two-space indent, `'@scope/name@version':`).
+fn tauri_npm_packages(pnpm_lock: &str) -> Vec<(String, String)> {
+    pnpm_lock
+        .lines()
+        .filter_map(|line| {
+            let entry = line.strip_prefix("  '")?.strip_suffix("':")?;
+            // The version follows the last `@`; the scope's `@` is at index 0.
+            let (name, version) = entry.rsplit_once('@')?;
+            let keep = name == "@tauri-apps/api" || name.starts_with("@tauri-apps/plugin-");
+            // Drop a peer suffix such as `2.7.2(...)` down to the version.
+            let version = version.split('(').next().unwrap_or(version);
+            keep.then(|| (name.to_owned(), version.to_owned()))
+        })
+        .collect()
+}
+
+fn tauri_version_mismatches(cargo_lock: &str, pnpm_lock: &str) -> Result<(), String> {
+    let crates = tauri_crates(cargo_lock);
+    let npm = tauri_npm_packages(pnpm_lock);
+    let mut problems = Vec::new();
+    for (krate, krate_version) in &crates {
+        let npm_name = match krate.strip_prefix("tauri-plugin-") {
+            Some(plugin) => format!("@tauri-apps/plugin-{plugin}"),
+            None => "@tauri-apps/api".to_owned(),
+        };
+        for (_, npm_version) in npm.iter().filter(|(n, _)| *n == npm_name) {
+            let (a, b) = (major_minor(krate_version), major_minor(npm_version));
+            if a.is_none() || b.is_none() || a != b {
+                problems.push(format!(
+                    "  {krate} {krate_version} (Cargo.lock) vs {npm_name} {npm_version} (pnpm-lock.yaml)"
+                ));
+            }
+        }
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the Tauri crates and the @tauri-apps npm packages disagree in major.minor; `tauri build` refuses to bundle like this:\n{}\n\
+         Upgrade them together (Cargo.toml / `cargo update -p <crate>` and package.json / `pnpm update`), \
+         and commit Cargo.lock and pnpm-lock.yaml.",
+        problems.join("\n")
+    ))
 }
 
 fn last_tag(root: &Path) -> Option<String> {
@@ -138,5 +312,98 @@ mod tests {
     fn the_repository_version_sources_agree() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         check_versions(root).unwrap();
+    }
+
+    #[test]
+    fn the_repository_release_notes_and_tauri_versions_pass() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        check_release_notes(root).unwrap();
+        check_tauri_versions(root).unwrap();
+        check_toolchain_pin(root).unwrap();
+    }
+
+    #[test]
+    fn a_workflow_on_another_toolchain_is_named() {
+        let pin = "[toolchain]\nchannel = \"1.99.1\"\n";
+        let ok = ("a.yml".to_owned(), "        with:\n          toolchain: 1.99.1\n".to_owned());
+        let bad = ("b.yml".to_owned(), "x:\n  toolchain: stable # was\n".to_owned());
+        assert!(toolchain_drift(pin, &[ok.clone()]).is_ok());
+        let err = toolchain_drift(pin, &[ok, bad]).unwrap_err();
+        assert!(err.contains("b.yml:2 installs `stable`") && !err.contains("a.yml"), "{err}");
+        assert!(toolchain_drift("[toolchain]\n", &[]).is_err());
+    }
+
+    const CARGO_LOCK: &str = "\
+[[package]]
+name = \"serde\"
+version = \"1.0.0\"
+
+[[package]]
+name = \"tauri\"
+version = \"2.12.5\"
+dependencies = [\"x\"]
+
+[[package]]
+name = \"tauri-plugin-dialog\"
+version = \"2.8.4\"
+
+[[package]]
+name = \"tauri-plugin-fs\"
+version = \"2.7.1\"
+";
+
+    const PNPM_LOCK: &str = "\
+importers:
+  .:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: ^2
+        version: 2.12.4
+
+packages:
+
+  '@tauri-apps/api@2.12.4':
+    resolution: {integrity: x}
+
+  '@tauri-apps/cli@2.12.4':
+    resolution: {integrity: x}
+
+  '@tauri-apps/plugin-dialog@2.8.4':
+    resolution: {integrity: x}
+";
+
+    #[test]
+    fn matching_major_minor_passes_and_unpaired_crates_are_ignored() {
+        // tauri 2.12.5 vs api 2.12.4: the patch differs, which is fine.
+        // plugin-fs has no npm side.
+        tauri_version_mismatches(CARGO_LOCK, PNPM_LOCK).unwrap();
+    }
+
+    #[test]
+    fn a_minor_mismatch_names_both_sides() {
+        let pnpm = PNPM_LOCK.replace("@tauri-apps/api@2.12.4", "@tauri-apps/api@2.11.0");
+        let err = tauri_version_mismatches(CARGO_LOCK, &pnpm).unwrap_err();
+        assert!(err.contains("tauri 2.12.5 (Cargo.lock) vs @tauri-apps/api 2.11.0"), "{err}");
+        assert!(!err.contains("plugin-dialog"), "{err}");
+    }
+
+    #[test]
+    fn a_plugin_mismatch_is_caught_too() {
+        let pnpm = PNPM_LOCK.replace("plugin-dialog@2.8.4", "plugin-dialog@2.9.0");
+        let err = tauri_version_mismatches(CARGO_LOCK, &pnpm).unwrap_err();
+        assert!(err.contains("tauri-plugin-dialog 2.8.4"), "{err}");
+    }
+
+    #[test]
+    fn a_major_mismatch_is_caught() {
+        let cargo = CARGO_LOCK.replace("2.12.5", "3.0.0");
+        assert!(tauri_version_mismatches(&cargo, PNPM_LOCK).is_err());
+    }
+
+    #[test]
+    fn major_minor_reads_prereleases() {
+        assert_eq!(major_minor("2.8.4-rc.1"), Some((2, 8)));
+        assert_eq!(major_minor("2.0.0-beta.3"), Some((2, 0)));
+        assert_eq!(major_minor("nonsense"), None);
     }
 }

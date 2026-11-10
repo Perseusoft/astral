@@ -1,0 +1,14 @@
+# The Rust toolchain every build uses, locally and in CI.
+#
+# This is the stable release CI resolved to when it was pinned (the workflows
+# install exactly this version, so a new stable cannot break a release on its
+# own). `cargo xtask preflight` fails if a workflow's `toolchain:` drifts from
+# this file. To move to a newer stable: change it here and in every workflow,
+# and run the full verify list in CLAUDE.md.
+#
+# rustup does not install a missing toolchain by itself: `rustup toolchain
+# install` (no arguments) in this directory fetches it.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
