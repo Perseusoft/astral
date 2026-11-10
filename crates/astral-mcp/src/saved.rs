@@ -121,6 +121,7 @@ pub struct SavedTest {
 /// A test in a list (`test_list`, `tests_list`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // the header's own flags, as the panel reads them
 pub struct TestBrief {
     pub id: String,
     /// The same as `id` (the file name without `.astral.js`).
@@ -142,6 +143,10 @@ pub struct TestBrief {
     /// May run on a protected env: declared `readOnly` and approved by a person
     /// ([`Meta::runs_on_protected`]).
     pub read_only: bool,
+    /// The header says `readOnly` (the author's claim), approved or not.
+    pub read_only_declared: bool,
+    /// A person approved the `readOnly` claim ([`set_read_only_approval`]).
+    pub read_only_approved: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub path: String,
@@ -184,6 +189,8 @@ impl SavedTest {
             record: m.record,
             author: m.author,
             read_only: m.runs_on_protected(),
+            read_only_declared: m.read_only,
+            read_only_approved: m.read_only_approved,
             created_at: m.created_at,
             updated_at: m.updated_at,
             path: self.path.display().to_string(),
@@ -322,6 +329,27 @@ pub fn write(dir: &Path, meta: &Meta, source: &str, replace: bool) -> Result<Pat
     Ok(path)
 }
 
+/// Record (or withdraw) a person's approval of a test's `readOnly` claim, the
+/// only way `readOnlyApproved` gets set. It is host code for the app's own
+/// UI behind a native dialog: no MCP tool or script function reaches it
+/// (`test_save` always writes `false`). Approving needs `readOnly: true`.
+///
+/// # Errors
+///
+/// A bad id, no such test, approving a test that does not claim `readOnly`, I/O.
+pub fn set_read_only_approval(dir: &Path, id: &str, approved: bool) -> Result<SavedTest, String> {
+    let mut t = read(dir, id)?;
+    if approved && !t.meta.read_only {
+        return Err(format!("{id} does not declare readOnly: only a test that changes nothing on the server can be approved"));
+    }
+    if t.meta.read_only_approved == approved {
+        return Ok(t);
+    }
+    t.meta.read_only_approved = approved;
+    write(dir, &t.meta, &t.source, true)?;
+    Ok(t)
+}
+
 /// Delete a test.
 ///
 /// # Errors
@@ -441,6 +469,53 @@ mod tests {
         assert!(text.contains("\"readOnlyApproved\":true"), "{text}");
         assert_eq!(parse_file(&text).unwrap().0, a);
         assert!(!render(&meta("c"), "1").contains("readOnlyApproved"));
+    }
+
+    #[test]
+    fn the_approval_round_trips_through_the_file_and_needs_a_read_only_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("tests");
+        write(&d, &meta("plain"), "1", false).unwrap();
+        let mut m = meta("claim");
+        m.read_only = true;
+        write(&d, &m, "return 1", false).unwrap();
+        assert!(set_read_only_approval(&d, "plain", true).unwrap_err().contains("does not declare readOnly"));
+        assert!(!read(&d, "plain").unwrap().meta.read_only_approved);
+
+        let t = set_read_only_approval(&d, "claim", true).unwrap();
+        assert!(t.meta.read_only_approved && t.brief().read_only && t.brief().read_only_declared && t.brief().read_only_approved);
+        let on_disk = read(&d, "claim").unwrap();
+        assert!(on_disk.meta.runs_on_protected() && on_disk.source.trim() == "return 1");
+        assert_eq!(on_disk.meta.updated_at, 1000, "approving is not an edit");
+
+        let t = set_read_only_approval(&d, "claim", false).unwrap();
+        assert!(!t.brief().read_only && t.brief().read_only_declared);
+        assert!(!read(&d, "claim").unwrap().meta.runs_on_protected());
+        // Saving again (an agent's replace) clears it.
+        set_read_only_approval(&d, "claim", true).unwrap();
+        write(&d, &m, "return 2", true).unwrap();
+        assert!(!read(&d, "claim").unwrap().meta.read_only_approved);
+        assert!(set_read_only_approval(&d, "../x", true).is_err());
+    }
+
+    #[test]
+    fn no_mcp_or_script_code_can_set_the_approval() {
+        // The MCP side (tools, the script host functions, saved-test execution) never
+        // names the approval function and only ever writes `read_only_approved: false`.
+        for (file, src) in [
+            ("tools.rs", include_str!("tools.rs")),
+            ("script.rs", include_str!("script.rs")),
+            ("sandbox.rs", include_str!("sandbox.rs")),
+            ("savedexec.rs", include_str!("savedexec.rs")),
+            ("testexec.rs", include_str!("testexec.rs")),
+            ("server.rs", include_str!("server.rs")),
+            ("policy.rs", include_str!("policy.rs")),
+            ("inprocess.rs", include_str!("inprocess.rs")),
+        ] {
+            assert!(!src.contains("set_read_only_approval"), "{file} reaches the approval");
+            assert!(!src.contains("read_only_approved: true"), "{file} writes an approval");
+            assert!(!src.contains("read_only_approved = "), "{file} assigns an approval");
+        }
     }
 
     impl Meta {
