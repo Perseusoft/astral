@@ -65,3 +65,17 @@ export const STRICT_REGISTRATION = process.env.SENTINEL_STRICT_REGISTRATION === 
 /** WebAuthn relying-party settings (shared by /auth routes). */
 export const WEBAUTHN_RP_ID = process.env.WEBAUTHN_RP_ID ?? "localhost";
 export const WEBAUTHN_ORIGIN = process.env.WEBAUTHN_ORIGIN ?? "http://localhost:1420";
+
+/**
+ * Max pending (unused, unexpired) WebAuthn challenges per client key. At the
+ * cap a client evicts its own oldest challenge, never another client's.
+ */
+export const MAX_CHALLENGES_PER_CLIENT = parsePositiveInt(
+  process.env.SENTINEL_MAX_CHALLENGES_PER_CLIENT,
+  5
+);
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  const n = parseInt(raw ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}

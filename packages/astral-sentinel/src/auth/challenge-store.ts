@@ -2,6 +2,7 @@ export interface ChallengeEntry {
   challenge: string;
   userId?: string;
   expiresAt: number;
+  clientKey?: string;
 }
 
 /**
@@ -14,21 +15,43 @@ export class ChallengeStore {
 
   constructor(
     private readonly maxEntries = 10_000,
-    private readonly ttlMs = 5 * 60 * 1000
+    private readonly ttlMs = 5 * 60 * 1000,
+    private readonly maxPerClient = 5
   ) {}
 
   get size(): number {
     return this.map.size;
   }
 
-  put(id: string, challenge: string, userId?: string, now = Date.now()): ChallengeEntry {
+  /**
+   * `clientKey` is the rate limiter's client key. A client already at
+   * `maxPerClient` pending challenges loses its own oldest one, so it cannot
+   * push other clients' challenges out through the global bound.
+   */
+  put(
+    id: string,
+    challenge: string,
+    userId?: string,
+    now = Date.now(),
+    clientKey?: string
+  ): ChallengeEntry {
+    if (clientKey !== undefined) {
+      const mine: string[] = [];
+      for (const [key, e] of this.map) {
+        if (e.clientKey !== clientKey) continue;
+        if (now >= e.expiresAt) this.map.delete(key);
+        else mine.push(key);
+      }
+      // Map iteration is insertion order, so `mine` is oldest first.
+      while (mine.length >= this.maxPerClient) this.map.delete(mine.shift() as string);
+    }
     if (this.map.size >= this.maxEntries) this.sweep(now);
     while (this.map.size >= this.maxEntries) {
       const oldest = this.map.keys().next().value;
       if (oldest === undefined) break;
       this.map.delete(oldest);
     }
-    const entry = { challenge, userId, expiresAt: now + this.ttlMs };
+    const entry = { challenge, userId, expiresAt: now + this.ttlMs, clientKey };
     this.map.set(id, entry);
     return entry;
   }

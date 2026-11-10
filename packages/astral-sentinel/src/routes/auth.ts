@@ -15,17 +15,20 @@ import {
   JWT_ISSUER,
   JWT_AUDIENCE,
   STRICT_REGISTRATION,
+  MAX_CHALLENGES_PER_CLIENT,
   WEBAUTHN_RP_ID,
   WEBAUTHN_ORIGIN,
 } from "../config.js";
 import { hashJwt } from "../middleware/claims.js";
+import { clientIp } from "../middleware/ratelimit.js";
 import { ChallengeStore, checkClientData } from "../auth/challenge-store.js";
 
 const JWT_TTL = parseInt(process.env.JWT_TTL ?? "3600", 10);
 const WEBAUTHN_RP_NAME = process.env.WEBAUTHN_RP_NAME ?? "Astral Sentinel (dev)";
 
-// In-memory challenge store, bounded by size (10k) and TTL (5 min).
-const challengeStore = new ChallengeStore();
+// In-memory challenge store, bounded by size (10k), TTL (5 min) and a
+// per-client cap (SENTINEL_MAX_CHALLENGES_PER_CLIENT, default 5).
+const challengeStore = new ChallengeStore(10_000, 5 * 60 * 1000, MAX_CHALLENGES_PER_CLIENT);
 
 function generateChallenge(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -36,11 +39,11 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
   // ─── Generate Challenge ─────────────────────────────────────────────────
   .post(
     "/challenge",
-    async ({ body }) => {
+    async ({ body, request }) => {
       const sessionId = uuidv7();
       const challenge = generateChallenge();
 
-      challengeStore.put(sessionId, challenge, body.user_id);
+      challengeStore.put(sessionId, challenge, body.user_id, Date.now(), clientIp(request));
 
       return {
         challenge,
