@@ -567,16 +567,19 @@ El gateway no atiende a quien solo conozca su URL: cada ruta que cuesta dinero o
 hace de proxy exige que la petición venga de una instalación de Astral. El
 contrato de red (`astral-gw/2`) lo comparten el gateway, Sentinel y el escritorio:
 
-- **Cadena canónica**: seis campos separados por LF: `astral-gw/2`, método en
-  mayúsculas, ruta y query tal como se envían, `unix_ms`, SHA-256 hex del cuerpo y
-  el id de instalación (vacío al inscribirse y con Sentinel).
+- **Cadena canónica**: seis campos separados por LF: la etiqueta del servicio
+  (`astral-gw/2` para el gateway, `astral-sentinel/2` para Sentinel: la misma clave
+  de app firma a ambos y la etiqueta impide que una firma de uno valga en el otro),
+  método en mayúsculas, ruta y query tal como se envían, `unix_ms`, SHA-256 hex del
+  cuerpo y el id de instalación (vacío al inscribirse y con Sentinel).
 - **`X-Gateway-Sig`**: `v2.<kid>.<unix_ms>.<hex HMAC-SHA256(clave de app, canónica)>`.
   Prueba que el cliente es una compilación de Astral.
 - **`X-Astral-Install-Sig`**: `v1.<unix_ms>.<base64url Ed25519(canónica)>`. Prueba
   que el cliente tiene la clave privada de esa instalación.
 - **`X-Astral-Install`**: el token que emite el gateway al inscribir la instalación.
 - Frescura de 120 s: fuera de ella el gateway responde `bad_signature` /
-  `clock_skew` con su hora y el cliente reintenta una vez con ese desfase.
+  `clock_skew` con su hora y el cliente reintenta una vez con ese desfase. El
+  desfase se acepta solo hasta ±24 h; más allá se ignora y se registra un aviso.
 
 En el escritorio (`apps/desktop/src-tauri/src/gateway_auth/`):
 
@@ -585,13 +588,17 @@ En el escritorio (`apps/desktop/src-tauri/src/gateway_auth/`):
 | `appkey.rs` + `build.rs` | La clave de app sale de `ASTRAL_GATEWAY_APP_KEY` / `_KID` en tiempo de compilación, enmascarada en `OUT_DIR`. Sin las variables, la compilación funciona y no se envía `X-Gateway-Sig`. En builds de depuración se aceptan los mismos nombres del entorno. `ASTRAL_GATEWAY_REQUIRE_KEY=1` convierte la ausencia en error (lo fija el release). |
 | `sign.rs` | Cadena canónica y las dos firmas. Reproducen `src/gateway_auth/vectors.json` byte a byte. |
 | `mod.rs` | La clave Ed25519 por instalación (llavero, ámbito `session`, `install_key`, junto a `install_id`, `install_token`, `install_renew_after`), la inscripción en la primera llamada (un solo vuelo), el refresco al pasar `renew_after`, el reintento único ante `install_invalid`/`install_required` con `retry:"enrol"`, el alto ante `retry:"never"` y la memoria en proceso si el llavero no responde. |
-| `commands/gateway.rs` | Tres comandos IPC solo para la ventana principal: `gateway_auth_headers`, `gateway_auth_invalidate`, `gateway_auth_clock`. Devuelven cabeceras y estado, nunca la clave de app ni la privada. `gateway_sign` ya no existe. |
+| `commands/gateway.rs` | Tres comandos IPC solo para la ventana principal: `gateway_auth_headers`, `gateway_auth_invalidate`, `gateway_auth_clock`. Devuelven cabeceras y estado, nunca la clave de app ni la privada. `gateway_sign` ya no existe. `gateway_auth_clock` no recibe ninguna hora: Rust lee la del gateway (cabecera `Date` de `GET /health`), como mucho una vez cada 30 s, para que una página no pueda fechar firmas en el futuro. `gateway_auth_headers` devuelve error, y ninguna cabecera, si la instalación no tiene credencial (nunca una firma de app sin instalación), y rechaza `/v1/install/` y `/v1/auth/`. Un `"never"` pedido desde el webview solo vale en memoria hasta el siguiente arranque. |
 
 Todas las llamadas de Rust al gateway (`agent_runtime/mind.rs`: `/v1/llm`,
 `/v1/chat`, `/v1/web/search`, `/v1/mark/resolve`) y las tres de Sentinel
 (`/auth/challenge`, `/auth/verify`, `/auth/register`, solo prueba de app) pasan
 por ese único firmante. El webview pide las cabeceras de cada petición con
 `gateway_auth_headers(method, path, body)`; la ruta debe empezar por `/v1/`.
+
+`secret_set` y `secret_delete` rechazan las entradas del firmante en el llavero
+(`install_key`, `install_id`, `install_token`, `install_renew_after`), igual que
+`__index`: una página no puede plantar ni borrar la clave de la instalación.
 
 La clave de app y su rotación: `RELEASE.md`, «La clave de app del gateway».
 
