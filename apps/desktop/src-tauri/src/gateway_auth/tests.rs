@@ -280,11 +280,56 @@ async fn a_build_without_the_app_key_sends_no_gateway_sig_but_still_the_install_
 async fn headers_for_returns_the_three_headers_and_nothing_else() {
     let mock = Mock::start(well_behaved()).await;
     let auth = signer(Arc::new(MemStore::default()), true);
-    let headers = auth.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await;
+    let headers = auth.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.expect("headers");
     let mut names: Vec<_> = headers.iter().map(|(n, _)| n.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["X-Astral-Install", "X-Astral-Install-Sig", "X-Gateway-Sig"]);
     assert!(headers.iter().all(|(_, v)| !v.contains(FIXTURE_KEY)));
+}
+
+/// After the webview says "never", it gets an error and no header: not an
+/// app-only signature with an empty install id.
+#[tokio::test]
+async fn after_invalidate_never_the_webview_gets_no_headers_at_all() {
+    let mock = Mock::start(well_behaved()).await;
+    let auth = signer(Arc::new(MemStore::default()), true);
+    auth.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.expect("an enrolled install gets headers");
+
+    assert_eq!(auth.invalidate("never").await, Ok(false));
+    for path in ["/v1/llm", "/v1/quota", "/v1/mark/resolve"] {
+        assert!(auth.headers_for(&mock.base, "POST", path, b"{}").await.is_err(), "{path}: no headers without an install credential");
+    }
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "a revoked install is not enrolled again");
+}
+
+/// Enrolment failed (the gateway refuses it): still no app-only signature.
+#[tokio::test]
+async fn when_enrolment_fails_the_webview_gets_an_error_not_an_app_only_signature() {
+    let mock = Mock::start(|_, _| (403, r#"{"error":"forbidden"}"#.into())).await;
+    let auth = signer(Arc::new(MemStore::default()), true);
+    assert!(auth.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.is_err());
+    // And with the keychain unusable and the gateway down, too.
+    let down = signer(Arc::new(MemStore { broken: true, ..Default::default() }), true);
+    assert!(down.headers_for("http://127.0.0.1:1", "POST", "/v1/llm", b"{}").await.is_err());
+}
+
+/// A webview-initiated "never" is in memory only: the keychain still holds the
+/// whole credential, and the next launch signs again.
+#[tokio::test]
+async fn a_webview_initiated_never_is_not_persisted() {
+    let mock = Mock::start(well_behaved()).await;
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+    auth.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.expect("enrolled");
+    let before = store.map.lock().expect("lock").clone();
+    assert!(before.contains_key("install_token"));
+
+    assert_eq!(auth.invalidate("never").await, Ok(false));
+    assert_eq!(*store.map.lock().expect("lock"), before, "the keychain is untouched");
+
+    let next_launch = signer(store.clone(), true);
+    next_launch.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.expect("the stored credential still works");
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "no new enrolment either");
 }
 
 #[tokio::test]

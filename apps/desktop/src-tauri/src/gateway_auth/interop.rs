@@ -68,7 +68,7 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
     // 1. Enrolment (public key + proof of possession) and a token.
     let store = Arc::new(MemStore::default());
     let a = signer(&store);
-    let headers = a.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await;
+    let headers = a.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await.expect("headers");
     let names: Vec<String> = headers.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
     for want in ["x-gateway-sig", "x-astral-install", "x-astral-install-sig"] {
         assert!(names.iter().any(|n| n == want), "missing {want} in {names:?}: enrolment was refused");
@@ -84,7 +84,7 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
     let llm = a.post_json(&http, &gw, "/v1/llm", br#"{"system":"s","user":"u"}"#.to_vec(), &[], None).await.expect("reply");
     assert_ne!(llm.status().as_u16(), 401, "signed /v1/llm must pass the gate: {}", llm.text());
     pass(&format!("2b signed POST /v1/llm passes the gate (HTTP {}, no provider is configured)", llm.status().as_u16()));
-    let get_headers = a.headers_for(&gw, "GET", "/v1/llm/providers", b"").await;
+    let get_headers = a.headers_for(&gw, "GET", "/v1/llm/providers", b"").await.expect("headers");
     let (status, _) = send("GET", &format!("{gw}/v1/llm/providers"), &get_headers, "").await;
     assert_eq!(status, 200, "signed GET /v1/llm/providers");
     let (status, body) = send("GET", &format!("{gw}/v1/llm/providers"), &[], "").await;
@@ -93,7 +93,7 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
 
     // 3. The refusals.
     let url = format!("{gw}{MARK_PATH}");
-    let signed = a.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await;
+    let signed = a.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await.expect("headers");
     let (status, body) = send("POST", &url, &[], MARK_BODY).await;
     assert_eq!((status, body["error"].as_str(), body["reason"].as_str()), (401, Some("bad_signature"), Some("missing")), "{body}");
     pass("3a no headers: 401 bad_signature/missing");
@@ -110,7 +110,7 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
     let (status, body) = send("POST", &url, &signed, &changed).await;
     assert_eq!((status, body["error"].as_str(), body["reason"].as_str()), (401, Some("bad_signature"), Some("mismatch")), "{body}");
     pass("3c body changed after signing: 401 bad_signature/mismatch");
-    let llm_signed = a.headers_for(&gw, "POST", "/v1/llm", LLM_BODY.as_bytes()).await;
+    let llm_signed = a.headers_for(&gw, "POST", "/v1/llm", LLM_BODY.as_bytes()).await.expect("headers");
     let no_proof = without(&llm_signed, &["x-astral-install-sig"]);
     let (status, body) = send("POST", &llm_url, &no_proof, LLM_BODY).await;
     assert_eq!((status, body["error"].as_str(), body["reason"].as_str()), (401, Some("install_invalid"), Some("proof_missing")), "{body}");
@@ -145,7 +145,7 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
         }
     }
     let b = signer(&stolen);
-    let theirs = b.headers_for(&gw, "POST", "/v1/llm", LLM_BODY.as_bytes()).await;
+    let theirs = b.headers_for(&gw, "POST", "/v1/llm", LLM_BODY.as_bytes()).await.expect("headers");
     assert!(theirs.iter().any(|(n, v)| n.eq_ignore_ascii_case("x-astral-install") && *v == token2), "B presents A's token");
     let (status, body) = send("POST", &llm_url, &theirs, LLM_BODY).await;
     assert_eq!((status, body["error"].as_str(), body["reason"].as_str()), (401, Some("install_invalid"), Some("proof_mismatch")), "{body}");
@@ -163,11 +163,11 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
     // The explicit shape, as the webview sees it: refusal, gateway_auth_clock
     // (no argument: Rust reads the gateway's own clock from /health), retry.
     c.set_clock(local_ms() - 600_000.0).expect("clock");
-    let slow = c.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await;
+    let slow = c.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await.expect("headers");
     let (status, body) = send("POST", &url, &slow, MARK_BODY).await;
     assert_eq!((status, body["error"].as_str(), body["reason"].as_str()), (401, Some("bad_signature"), Some("clock_skew")), "{body}");
     c.resync_clock(&gw).await.expect("the gateway's /health carries a Date header");
-    let fixed = c.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await;
+    let fixed = c.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await.expect("headers");
     let (status, body) = send("POST", &url, &fixed, MARK_BODY).await;
     assert_eq!(status, 200, "{body}");
     pass("6b webview flow: clock_skew, resync from /health Date, retry is 200");

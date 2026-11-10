@@ -19,12 +19,15 @@ const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// the webview cannot obtain a signature over an arbitrary string, and nothing
 /// in it can add a line to the canonical string (which is newline-separated).
 /// `/v1/install/` is the signer's own: enrolment and refresh happen in Rust.
+/// `/v1/auth/` is Sentinel's: the webview never calls Sentinel (Rust does, with
+/// the app signature only), and the same app key would make a gateway signature
+/// usable there.
 fn check_request(method: &str, path: &str, body: &str) -> Result<String, String> {
     let method = method.to_ascii_uppercase();
     if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
         return Err("unsupported method".into());
     }
-    if !path.starts_with("/v1/") || path.starts_with("/v1/install/") {
+    if !path.starts_with("/v1/") || path.starts_with("/v1/install/") || path.starts_with("/v1/auth/") {
         return Err("path must be a gateway route under /v1/".into());
     }
     if path.len() > 2048 || path.chars().any(|c| c.is_control() || c.is_whitespace() || !c.is_ascii()) {
@@ -50,14 +53,15 @@ pub async fn gateway_auth_headers(
     crate::devmcp::main_only(&webview)?;
     let method = check_request(&method, &path, &body)?;
     let base = crate::agent_runtime::mind::AstralMind::gateway_base_url();
-    let headers = crate::gateway_auth::global().headers_for(&base, &method, &path, body.as_bytes()).await;
+    let headers = crate::gateway_auth::global().headers_for(&base, &method, &path, body.as_bytes()).await?;
     Ok(headers.into_iter().collect())
 }
 
 /// The webview got a 401 with `error: "install_required" | "install_invalid"`;
 /// `reason` is that body's `retry`. `"enrol"` drops the stored token (the key
 /// stays) and returns `true` (a retry is worthwhile); `"never"` marks the
-/// install revoked and returns `false`.
+/// install revoked for this launch only (memory, never the keychain) and
+/// returns `false`.
 #[tauri::command]
 pub async fn gateway_auth_invalidate(webview: tauri::Webview, reason: String) -> Result<bool, String> {
     crate::devmcp::main_only(&webview)?;
@@ -97,6 +101,14 @@ mod tests {
     fn the_signers_own_routes_are_not_signable_from_the_webview() {
         assert!(check_request("POST", "/v1/install/enroll", "{}").is_err());
         assert!(check_request("POST", "/v1/install/refresh", "{}").is_err());
+    }
+
+    #[test]
+    fn sentinels_routes_are_not_signable_from_the_webview() {
+        for path in ["/v1/auth/challenge", "/v1/auth/register", "/v1/auth/verify", "/v1/auth/"] {
+            assert!(check_request("POST", path, "{}").is_err(), "{path} must be refused");
+        }
+        assert!(check_request("POST", "/v1/authority", "{}").is_ok(), "only the /v1/auth/ prefix is Sentinel's");
     }
 
     #[test]

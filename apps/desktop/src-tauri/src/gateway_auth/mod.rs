@@ -366,12 +366,27 @@ impl GatewayAuth {
 
     /// Every header to add to one gateway request, enrolling first if needed.
     /// This is what `gateway_auth_headers` hands the webview.
-    pub async fn headers_for(&self, base: &str, method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
+    ///
+    /// The webview never gets a signature that is not bound to this install: with
+    /// no install credential (revoked, or enrolment failed or is backing off) this
+    /// is an error and no header, not an app-only signature over an empty install
+    /// id (which is what enrolment uses, and must not leave Rust).
+    pub async fn headers_for(&self, base: &str, method: &str, path: &str, body: &[u8]) -> Result<Vec<(String, String)>, String> {
         if !self.enabled {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let who = self.ensure_credential(base).await;
-        self.build_headers(method, path, body, &who)
+        if who.install.is_none() || who.key.is_none() {
+            return Err(self.no_credential_message().await);
+        }
+        Ok(self.build_headers(method, path, body, &who))
+    }
+
+    async fn no_credential_message(&self) -> String {
+        match &self.state.lock().await.revoked {
+            Some(why) => why.clone(),
+            None => "this install has no gateway credential right now".into(),
+        }
     }
 
     // -- sending --------------------------------------------------------------
@@ -451,7 +466,9 @@ impl GatewayAuth {
 
     /// `gateway_auth_invalidate`: `reason` is the 401 body's `retry`. `"enrol"`
     /// drops the stored token (the key stays) and says a retry is worthwhile;
-    /// `"never"` marks the install revoked.
+    /// `"never"` marks the install revoked **in memory only**: the keychain is
+    /// not touched, so a page that lies about a refusal costs the free tier until
+    /// the next launch and cannot revoke the install for good.
     pub async fn invalidate(&self, reason: &str) -> Result<bool, String> {
         match reason {
             "enrol" => Ok(self.drop_credential().await),
