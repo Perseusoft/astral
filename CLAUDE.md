@@ -89,8 +89,8 @@ All project specs live in `docs/`. The release procedure is `RELEASE.md` at the 
 | Layer | Technology | Language |
 |-------|-----------|----------|
 | Shell / OS bridge | Tauri 2.x | Rust |
-| Identity Broker | webauthn-rs + passkey-rs (**STUB** — behind `stub` feature) | Rust |
-| UADP Client | Custom crate (HTTP + scraping fallback) | Rust |
+| Identity Broker | `crates/identity-broker`: OS-keychain secret storage via `keyring` (**real**, `SecretStore`); WebAuthn/passkey registration and UADP token signing (**STUB**: placeholder signature, attestation not verified, no `webauthn-rs`/`passkey-rs` dependency yet) | Rust |
+| UADP Client | Custom crate (HTTP, manifests, a scraping module; no `adapters/` directory exists yet) | Rust |
 | Agent Runtime | `packages/astral-gateway` (TS) — Vercel AI SDK (@ai-sdk/*), provider chain: Groq → Cerebras → Gemini → Ollama | TypeScript |
 | Auth Service | `packages/astral-sentinel` — JWT issuer (HS256, 32+ char shared secret) | TypeScript |
 | Render Engine | Solid.js + ComponentConfig | TypeScript |
@@ -105,9 +105,12 @@ All project specs live in `docs/`. The release procedure is `RELEASE.md` at the 
 > **Note on architecture drift**: the original spec placed the agent runtime
 > in `crates/agent-runtime` (Rust, Anthropic API). In reality the agentic
 > loop and tool-calling live in `packages/astral-gateway` (TypeScript) and
-> use a Gemini/NVIDIA/Ollama provider chain. The Rust crate is a stub for
-> future mobile-side routing. The desktop client (`apps/desktop/src-tauri`)
-> proxies all LLM calls through the gateway — no API keys on-device.
+> use the provider chain Groq → Cerebras → Gemini → Ollama (the table above).
+> The Rust crate is a stub for future mobile-side routing. By default the
+> desktop client (`apps/desktop/src-tauri`) sends LLM calls through the gateway
+> and holds no gateway provider keys. With BYOK the user's own provider key is
+> stored in the OS keychain and sent only to the provider the user chose, never
+> to the gateway.
 
 ## Build & Run Commands
 
@@ -141,6 +144,7 @@ cargo test -p uadp-client -- test_name    # single test
 cargo clippy --all -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
 
 # TypeScript
+pnpm test:all                             # one command for the whole suite (being added; see package.json once merged)
 pnpm test                                 # vitest run (excludes gateway/sentinel)
 pnpm vitest run path/to/file              # single file
 pnpm type-check                           # tsc --noEmit for every TS project
@@ -232,12 +236,12 @@ tools/              devlab/ (local app under test), mock-plugins/ (plugin confor
 scripts/            gateway-contract checks; ci/ (the e2e jobs as local scripts)
 ```
 
-**Data flow**: User speaks/types → Agent Runtime (Tauri IPC) → UADP Client → Service (signed token) → UADP+JSON → Render Engine (ComponentConfig) → UI
+**Data flow**: User types → desktop agent runtime (`apps/desktop/src-tauri/src/agent_runtime`, via Tauri IPC) → LLM (gateway free tier, or the user's own provider with BYOK) and UADP Client (`crates/uadp-client`, discovery through `/.well-known/uadp.json`) → UADP+JSON → Render Engine (ComponentConfig) → UI. Not wired: signing each request with a passkey token (the Identity Broker signing is a stub).
 
 **Key design decisions**:
-- Private keys never leave the device (Secure Enclave / TPM / StrongBox / libfido2)
+- Private keys never leave the device. Today this holds for BYOK keys and test credentials (OS keychain). Hardware-backed passkeys (Secure Enclave / TPM / StrongBox / libfido2) are the design target, not implemented
 - ComponentConfig is serializable JSON — user-customizable via voice, syncs across devices
-- Non-UADP services accessed via scraping adapters that normalize HTML into UADP schema
+- Non-UADP services: `crates/prism` derives typed UADP objects from ordinary pages; YAML scraping adapters (`adapters/`) are planned and do not exist in the tree
 - UADP autodiscovery via `/.well-known/uadp.json` manifests
 - Every UADP object has guaranteed base fields (`uadp_type`, `id`, `ts`, `label`, `ext`) plus service extensions in `ext.*`
 

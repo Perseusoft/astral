@@ -70,15 +70,23 @@ client must be set up (`astral-mcp setup --client <name>`).
   a reference (`{"keychain": "<id>"}` set in Astral, `{"env": "ASTRAL_TEST_…"}`,
   or `{"local": "<key>"}` in a gitignored `.astral/secrets.local.json`).
 
-### Collections, protected envs and CI (requires Astral ≥ next release)
-
-In progress (Perseusoft/astral#36, #37); use them only if the tools exist.
+### Collections, protected envs and CI
 
 - `.astral/config.json` `collections` group tests; `collections_list()` and
-  `collection_run({collection, env?})` run a group; `test_history({id})` shows
-  a test's past runs.
+  `collection_run({id, env?})` run a group; `test_history({id})` shows a
+  test's past runs.
 - An env with `envs.<name>.protected: true` (production-like) only runs tests
   whose header has `readOnly: true`. Never remove `protected` or mark a test
   `readOnly` to get past the check: ask the user.
 - CI and terminals: `astral-test run --env <name> --collection <name>
   --reporter json|junit`.
+
+### Viewports and layout
+
+- `viewports` (`mobile`, `tablet`, `desktop` or `{width, height, ...}`) in a
+  test header, in `tests.<id>` or in a collection run a test at each size;
+  `layoutCheck: true` adds a layout step per size. In a test:
+  `astral.expect.layout()` (alias `astral.assertLayout`).
+- `layout_check({tabId, viewport?})` lists layout bugs (overflow, overlap,
+  clipped text, tiny tap targets) with a suggested CSS fix; fix and call it
+  again. `skipped` is not a pass.

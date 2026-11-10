@@ -10,7 +10,7 @@ Agentic Browser
 Repository Setup, Architecture & Development Guide  —  v0.1
 
 
-Tauri 2  ·  Rust  ·  React  ·  TypeScript  ·  Windows · macOS · Linux · Android · iOS
+Tauri 2  ·  Rust  ·  Solid.js  ·  TypeScript  ·  Windows · macOS · Linux · Android · iOS
 
 
 ## 1.  Stack Decision — Why Not a Chromium Fork
@@ -23,8 +23,8 @@ The first question when building a browser: do we fork Chromium, like Brave, Arc
 | --- | --- | --- |
 | Fork Chromium | Clone Google's 35M-line C++ codebase and modify it | Requires 50+ engineers to maintain upstream merges. Build times of 6-8 hours. Months before first working prototype. Astral is not a browser — it is a window. |
 | Electron | Node.js + bundled Chromium instance | Ships a full copy of Chromium per install (~150MB). High RAM. Great ecosystem but wrong size for Astral's model. |
-| Tauri 2  ✓ | Rust backend + system native webview + any JS frontend | Ships at ~5-10MB. Uses OS webview (WebKit on Apple, WebView2 on Windows, Blink on Linux). Supports all 5 targets from one codebase. Rust is ideal for passkey/crypto layer. |
-| Flutter | Dart + own rendering engine | Great for mobile-first. But Astral's UI is web-component-heavy and the team will write React. Dart adds language overhead. |
+| Tauri 2  ✓ | Rust backend + system native webview + any JS frontend | Ships at ~5-10MB. Uses the OS webview (WebKit on Apple, WebView2 on Windows, WebKitGTK on Linux). Supports all 5 targets from one codebase. Rust is ideal for passkey/crypto layer. |
+| Flutter | Dart + own rendering engine | Great for mobile-first. But Astral's UI is web-component-heavy and the team writes web-stack TypeScript (Solid.js). Dart adds language overhead. |
 
 
 Astral is not a browser. It is an AI agent with a rendering window. The webview renders UADP-generated UI components, not arbitrary web pages. This distinction changes everything about the architecture — we do not need Chromium's full engine, we need a fast, secure shell.
@@ -33,18 +33,23 @@ Astral is not a browser. It is an AI agent with a rendering window. The webview 
 ## 2.  Technology Stack
 
 
-| Layer | Technology | Language | Why |
+Status as of v0.2.x, checked against the tree. Rows marked "plan" are not implemented yet.
+
+
+| Layer | Technology | Language | Why / state |
 | --- | --- | --- | --- |
-| Shell / OS bridge | Tauri 2.x | Rust | Handles window, OS APIs, passkey/WebAuthn, file system, IPC. Memory-safe. Compiles native on all targets. |
-| Identity Broker | Tauri + passkey-rs | Rust | WebAuthn assertions, key storage, UADP token signing. The private key never leaves this layer. |
-| UADP Client | Custom Rust crate | Rust | HTTP client for UADP endpoints. Token injection. Response normalization. Scraping adapter. |
-| AI Agent Runtime | Anthropic API / local | Rust + TypeScript | Calls LLM APIs. Manages context. Interprets user intent. Calls UADP actions. |
-| Render Engine | React 19 + Vite | TypeScript | Renders UADP+JSON into UI components. User-configurable layouts. No third-party HTML. |
-| Audio Layer | Tauri audio plugin | Rust + TypeScript | Text-to-speech output. Speech-to-text input. Wake word detection. |
-| State Management | Zustand | TypeScript | Lightweight. Works perfectly with Tauri's event IPC model. |
-| Styling | Tailwind CSS 4 | CSS | Utility-first. Dark mode native. Consistent across platforms. |
-| Database (local) | SQLite via sqlx | Rust | Stores user preferences, cached manifests, session history. Local only by default. |
-| Testing | Vitest + Playwright + cargo test | TS + Rust | Unit, integration, and E2E across all platforms. |
+| Shell / OS bridge | Tauri 2.x | Rust | Window, OS APIs, file system, IPC. Compiles native on all targets. |
+| Secret storage | `crates/identity-broker` `SecretStore` over the `keyring` crate (OS keychain) | Rust | Real. Holds BYOK keys and test credentials. They are write-only from TypeScript. |
+| Passkey / WebAuthn signing | `crates/identity-broker` `IdentityBroker` | Rust | **Stub.** `sign_uadp_token` returns a placeholder signature and `register_complete` does not verify attestation. No `webauthn-rs` or `passkey-rs` dependency yet (plan). |
+| UADP Client | `crates/uadp-client` | Rust | HTTP client for UADP endpoints, manifest handling, scraping module (`scraping.rs`). |
+| AI Agent Runtime | `packages/astral-gateway` (Vercel AI SDK, provider chain Groq, Cerebras, Gemini, Ollama) | TypeScript | The desktop proxies LLM calls through the gateway. With BYOK it calls the chosen provider directly via `crates/llm-client` (`byok_llm_complete`). `crates/agent-runtime` is a stub for future mobile routing. |
+| Render Engine | Solid.js + Vite 6 (`packages/uadp-renderer`) | TypeScript | Renders UADP+JSON as ComponentConfig into UI components. No third-party HTML. |
+| App shell | Solid.js (`apps/desktop/src`) | TypeScript | Chat, panels, DevTools, Tests. There is no React in the desktop app. |
+| State Management | Solid signals and stores, one module per concern in `apps/desktop/src/store/` | TypeScript | Rust owns state; stores mirror it from Tauri events. There is no Zustand. |
+| Styling | Tailwind CSS 4 | CSS | Utility-first, dark mode. |
+| Database (local) | SQLite via sqlx | Rust | Bookmarks and local state. Local only by default. |
+| Testing | `cargo test`, Vitest (two configs), `bun test`, `astral-test`, desktop e2e examples | Rust + TS | See section 12. |
+| Audio Layer | Tauri audio plugin | Rust + TypeScript | Plan: wake word detection is not built. |
 
 
 ## 3.  Platform Support Matrix
@@ -54,12 +59,12 @@ Astral is not a browser. It is an AI agent with a rendering window. The webview 
 | --- | --- | --- | --- | --- |
 | Windows 10/11 | WebView2 (Chromium-based, pre-installed Win11) | Windows Hello (TPM 2.0) | x86_64-pc-windows-msvc | Microsoft Store / direct .msi |
 | macOS 12+ | WKWebView (WebKit, system) | Secure Enclave (Touch/Face ID) | x86_64 + aarch64-apple-darwin | Mac App Store / .dmg |
-| Linux (Ubuntu, Fedora, Arch) | WebKitGTK (Blink-based) | libfido2 / YubiKey / TPM | x86_64-unknown-linux-gnu | Flatpak + AppImage + .deb/.rpm |
+| Linux (Ubuntu, Fedora, Arch) | WebKitGTK (WebKit-based, not Blink) | libfido2 / YubiKey / TPM | x86_64-unknown-linux-gnu | Flatpak + AppImage + .deb/.rpm |
 | Android 9+ | System WebView (Chromium-based) | BiometricPrompt (StrongBox) | aarch64-linux-android | Google Play / APK sideload |
 | iOS 16+ | WKWebView (WebKit) | Secure Enclave (Face/Touch ID) | aarch64-apple-ios | App Store |
 
 
-WebView2 is pre-installed on Windows 11 and automatically installed on Windows 10 via Windows Update. On Linux, WebKitGTK is a system dependency (apt install libwebkit2gtk-4.1-dev). On Android and iOS, the system webview is always available. No Chromium bundling needed.
+WebView2 is pre-installed on Windows 11 and automatically installed on Windows 10 via Windows Update. On Linux, support is verified on X11; Wayland is not verified. WebKitGTK is a system dependency (apt install libwebkit2gtk-4.1-dev). On Android and iOS, the system webview is always available. No Chromium bundling needed.
 
 
 ## 4.  Repository Structure
@@ -68,133 +73,65 @@ WebView2 is pre-installed on Windows 11 and automatically installed on Windows 1
 Astral uses a monorepo layout. All packages live in one Git repository. Shared types and utilities are published as internal crates (Rust) and packages (TypeScript).
 
 
-Full repository structure
+Repository structure (abridged; checked against the tree at v0.2.x)
 
 ```
 astral/
 ├── apps/
 │   ├── desktop/                    # Tauri app — Windows, macOS, Linux
-│   │   ├── src-tauri/              # Rust: Tauri commands, OS bridge, build config
-│   │   │   ├── src/
-│   │   │   │   ├── main.rs         # Tauri entry point
-│   │   │   │   ├── commands/       # IPC commands exposed to frontend
-│   │   │   │   ├── identity/       # Identity Broker (passkeys, token signing)
-│   │   │   │   ├── uadp/           # UADP client (fetch, scraping adapter)
-│   │   │   │   ├── agent/          # AI agent runtime (LLM calls, intent)
-│   │   │   │   └── db/             # SQLite via sqlx (local state)
-│   │   │   ├── tauri.conf.json     # App config, permissions, window settings
-│   │   │   └── Cargo.toml
-│   │   ├── src/                    # React frontend (desktop)
-│   │   │   ├── main.tsx            # React entry
-│   │   │   ├── App.tsx             # Root component, router
-│   │   │   ├── components/         # Shared UI components
-│   │   │   │   ├── chat/           # Agent chat interface
-│   │   │   │   ├── renderer/       # UADP component renderer
-│   │   │   │   ├── audio/          # Voice input/output controls
-│   │   │   │   └── layout/         # User-configurable layout engine
-│   │   │   ├── hooks/              # React hooks (useAgent, useUADP, usePasskey)
-│   │   │   ├── store/              # Zustand state slices
-│   │   │   └── lib/                # Tauri IPC wrappers, typed invoke()
-│   │   ├── package.json
+│   │   ├── src-tauri/              # Rust: Tauri commands, OS bridge
+│   │   │   ├── src/                # main.rs, lib.rs, commands/, devmcp/, agent_runtime/,
+│   │   │   │                       #   bookmarks/, sentinel/, pip.rs, embed.rs ...
+│   │   │   ├── examples/           # MCP end-to-end examples (*_e2e.rs) run by the desktop-e2e CI job
+│   │   │   ├── tests/              # release_manifest.rs, shipped_config.rs, live_turn.rs
+│   │   │   ├── capabilities/       # Tauri ACL (default.json)
+│   │   │   └── tauri.conf.json
+│   │   ├── src/                    # Solid.js frontend
+│   │   │   ├── index.tsx, App.tsx
+│   │   │   ├── components/         # agent, bookmarks, browser, canvas, chat, dev, tests, settings ...
+│   │   │   ├── store/              # Solid signals/stores, one module per concern
+│   │   │   ├── hooks/, lib/        # lib/ is pure logic with colocated *.test.ts
+│   │   │   └── i18n/               # en.ts, es.ts
+│   │   ├── vitest.solid.config.ts  # *.client-spec.tsx component tests
 │   │   └── vite.config.ts
-│   │
-│   └── mobile/                     # Tauri mobile app — Android + iOS
-│       ├── src-tauri/              # Rust: mobile-specific Tauri config
-│       │   ├── gen/android/        # Android project (auto-generated by Tauri)
-│       │   ├── gen/apple/          # Xcode project (auto-generated by Tauri)
-│       │   └── src/
-│       │       ├── lib.rs          # Mobile entry point
-│       │       └── mobile.rs       # Mobile-specific OS APIs
-│       └── src/                    # React frontend (mobile — shared 90% with desktop)
-│           ├── main.tsx
-│           └── components/
-│               └── mobile/         # Mobile-specific layout overrides
+│   ├── mobile/                     # Tauri mobile (android/ios); scaffolding, not shipped
+│   └── landing/                    # Astro landing page
 │
 ├── packages/
-│   ├── uadp-core/                  # Shared TypeScript: UADP types, schema registry
-│   │   ├── src/
-│   │   │   ├── types.ts            # All UADP schema types (uadp:post, uadp:transaction...)
-│   │   │   ├── manifest.ts         # Autodiscovery manifest parser + validator
-│   │   │   ├── ai-hints.ts         # AI hints parser and version checker
-│   │   │   └── actions.ts          # Action definitions and scope validator
-│   │   └── package.json
-│   │
-│   ├── uadp-renderer/              # React component library for UADP types
-│   │   ├── src/
-│   │   │   ├── components/         # One component per schema type
-│   │   │   │   ├── Post.tsx        # Renders uadp:post
-│   │   │   │   ├── Transaction.tsx # Renders uadp:transaction
-│   │   │   │   ├── Product.tsx     # Renders uadp:product
-│   │   │   │   ├── Article.tsx     # Renders uadp:article
-│   │   │   │   └── Unknown.tsx     # Fallback: renders label + raw ext
-│   │   │   └── index.ts            # Auto-dispatches type → component
-│   │   └── package.json
-│   │
-│   └── astral-ui/                  # Design system: tokens, primitives
-│       ├── src/
-│       │   ├── tokens.ts           # Colors, spacing, typography
-│       │   └── primitives/         # Button, Input, Card, etc.
-│       └── package.json
+│   ├── uadp-core/                  # UADP types, manifest, ComponentConfig (Zod schemas)
+│   ├── uadp-renderer/              # Solid.js components, one per schema type, plus defaults
+│   ├── astral-ui/                  # Design tokens and primitives
+│   ├── astral-gateway/             # Bun: LLM chain, agent loop, routes (bun test)
+│   ├── astral-sentinel/            # Bun: identity, account and sync service
+│   ├── astral-mind/
+│   └── uadp-anime-guide/
 │
-├── crates/                         # Rust shared crates
-│   ├── uadp-client/                # Core UADP HTTP client (shared desktop+mobile)
-│   ├── prism/                      # HTML → typed, marked UADP objects (JSON-LD / OpenGraph / structure), rayon-parallel
-│   ├── prism-service/              # prism as a service: fetch (shared SSRF guard) + derive + Valkey shared cache, behind gateway /v1/prism/refract
-│   │   ├── src/
-│   │   │   ├── lib.rs
-│   │   │   ├── client.rs           # HTTP client, token injection
-│   │   │   ├── manifest.rs         # Manifest fetch + parse
-│   │   │   ├── token.rs            # UADP token builder
-│   │   │   └── scraping.rs         # Scraping adapter (pre-adoption fallback)
-│   │   └── Cargo.toml
-│   │
-│   ├── identity-broker/            # WebAuthn / passkey implementation
-│   │   ├── src/
-│   │   │   ├── lib.rs
-│   │   │   ├── webauthn.rs         # WebAuthn registration + assertion
-│   │   │   ├── keystore.rs         # Per-platform key storage
-│   │   │   ├── token.rs            # UADP token signing
-│   │   │   └── platforms/
-│   │   │       ├── macos.rs        # Secure Enclave via Security.framework
-│   │   │       ├── windows.rs      # Windows Hello via WinRT
-│   │   │       ├── linux.rs        # libfido2 / TPM2 via tpm2-tss
-│   │   │       ├── android.rs      # BiometricPrompt via JNI
-│   │   │       └── ios.rs          # LAContext / Secure Enclave
-│   │   └── Cargo.toml
-│   │
-│   └── agent-runtime/              # AI agent core logic
-│       ├── src/
-│       │   ├── lib.rs
-│       │   ├── intent.rs           # Intent detection from user message
-│       │   ├── planner.rs          # Decides which UADP actions to call
-│       │   ├── llm.rs              # LLM API client (Anthropic + local models)
-│       │   └── context.rs          # Context window management
-│       └── Cargo.toml
+├── crates/                         # Rust workspace members
+│   ├── uadp-client/                # UADP HTTP client, manifest, scraping module
+│   ├── identity-broker/            # OS-keychain SecretStore (real); passkey signing (stub)
+│   ├── llm-client/                 # OpenAI-compatible client used by BYOK
+│   ├── agent-runtime/              # stub for future mobile-side routing
+│   ├── astral-mcp/                 # MCP bridge binary and tool definitions
+│   ├── astral-test/                # headless runner for saved tests
+│   ├── astral-plugins/             # local app plugins
+│   ├── prism/, prism-service/      # HTML to typed UADP objects, and the service behind the gateway
+│   └── mobile-core/
 │
-├── adapters/                       # Scraping adapters per service
-│   ├── twitter.yaml                # Extraction rules for Twitter/X
-│   ├── amazon.yaml                 # Extraction rules for Amazon
-│   ├── allegro.yaml                # Extraction rules for Allegro
-│   └── README.md                   # How to write a new adapter
+├── tools/
+│   ├── devlab/                     # plain-Node test site, no dependencies
+│   └── mock-plugins/               # plugin conformance and mocks
 │
+├── scripts/                        # gateway contract check; ci/ holds the e2e scripts
+├── xtask/                          # cargo xtask (release notes ...)
+├── integrations/                   # VS Code extension, Claude Code plugin, AGENTS.md section
 ├── docs/
-│   ├── UADP_Architecture_v0.1.docx
-│   ├── UADP_Schema_Registry_v0.1.docx
-│   ├── UADP_Flexibility_v0.1.docx
-│   └── Astral_Repo_Guide_v0.1.docx  ← this document
-│
-├── .github/
-│   ├── workflows/
-│   │   ├── ci.yml                  # Build + test on all platforms
-│   │   ├── release.yml             # Build installers for all targets
-│   │   └── adapters.yml            # Validate adapter YAML files
-│   └── CODEOWNERS
-│
-├── Cargo.toml                      # Workspace root (all Rust crates)
-├── package.json                    # Workspace root (all TS packages, pnpm)
-├── pnpm-workspace.yaml
+├── .github/workflows/              # ci.yml, release.yml, deploy-*.yml
+├── Cargo.toml, package.json, pnpm-workspace.yaml
 └── README.md
 ```
+
+Plan, not in the tree: the `adapters/` directory of YAML scraping adapters (Twitter, Amazon, Allegro) and its `adapters.yml` workflow, and per-platform key stores under `crates/identity-broker/src/platforms/`.
+
 
 ## 5.  Prerequisites — Install These First
 
@@ -351,7 +288,7 @@ cargo tauri dev
 ```
 ```
 # The app opens. Hot reload is active:
-#   - React changes: instant (Vite HMR)
+#   - TypeScript/Solid changes: instant (Vite HMR)
 #   - Rust changes: automatic recompile (~15s)
 ```
 
@@ -394,42 +331,40 @@ cargo tauri ios build            # build for device (requires Apple Developer ac
 | tauri-plugin-biometric | 2.x | Biometric auth (Face ID, fingerprint, Windows Hello) on all platforms |
 | tauri-plugin-sql | 2.x | SQLite via sqlx — local user data, manifest cache |
 | tauri-plugin-store | 2.x | Key-value store — user preferences, settings |
-| webauthn-rs | 0.5.x | WebAuthn library — passkey registration and assertion |
-| passkey-rs | 0.2.x | Higher-level passkey abstraction over webauthn-rs |
+| webauthn-rs | 0.5.x | Plan, not a dependency yet: WebAuthn registration and assertion |
+| passkey-rs | 0.2.x | Plan, not a dependency yet: higher-level passkey abstraction |
 | reqwest | 0.12.x | HTTP client for LLM API calls (Anthropic) |
 | serde + serde_json | 1.x | JSON serialization for UADP responses |
 | sqlx | 0.8.x | Async SQLite — type-safe queries, migrations |
 | tokio | 1.x | Async runtime — all UADP requests are async |
 | scraper | 0.20.x | HTML parsing for scraping adapter |
-| keyring | 3.x | OS keychain access — fallback key storage |
+| keyring | 3.x | OS keychain access: used today by `identity-broker` `SecretStore` (feature `real-keystore`, on by default) |
 | ring | 0.17.x | Cryptography — token signing, HMAC |
 
 
-## 8.  Key TypeScript / React Packages
+## 8.  Key TypeScript Packages
 
 
 | Package | Version | Purpose |
 | --- | --- | --- |
-| react | 19.x | UI framework |
-| vite | 6.x | Dev server + bundler (replaces webpack, much faster) |
-| @tauri-apps/api | 2.x | TypeScript bindings for all Tauri Rust commands |
+| solid-js | 1.9.x | UI framework (desktop frontend and renderer) |
+| vite / vite-plugin-solid | 6.x / 2.x | Dev server + bundler |
+| @tauri-apps/api | 2.x | TypeScript bindings for Tauri commands (must agree in major.minor with the Tauri crates) |
 | @tauri-apps/plugin-http | 2.x | HTTP plugin TS bindings |
-| zustand | 5.x | State management — simple, no boilerplate |
 | tailwindcss | 4.x | Utility CSS — consistent design across platforms |
-| @tanstack/react-query | 5.x | Data fetching, caching, background refresh for UADP data |
-| react-router-dom | 7.x | Navigation between service views |
-| zod | 3.x | Runtime schema validation for UADP responses |
+| zod | | Runtime schema validation in `packages/uadp-core` |
 | date-fns | 4.x | Date formatting (respects locale from ai_hints) |
 | fuse.js | 7.x | Client-side fuzzy search for local data |
-| @radix-ui/react-* | 2.x | Headless accessible UI primitives |
-| vitest | 2.x | Unit testing — fast, Vite-native |
-| @playwright/test | 1.4x | E2E testing across all desktop platforms |
+| vitest | 2.x | Unit tests (root config, pure logic) and Solid component tests (`apps/desktop/vitest.solid.config.ts`) |
 
 
-## 9.  Identity Broker — Passkey Implementation
+## 9.  Identity Broker — Passkey Implementation (plan)
 
 
-The Identity Broker is the most security-critical component. It lives entirely in Rust and is never exposed to the JavaScript/React layer directly. The frontend calls it via typed Tauri commands (IPC). The private key never crosses the IPC boundary.
+**Status.** Only secret storage is real today: `SecretStore` uses the OS keychain through the `keyring` crate. The passkey flow below is the design and is a stub in code: `sign_uadp_token` returns a placeholder signature and `register_complete` does not verify attestation (see `crates/identity-broker/src/lib.rs`). The snippet is illustrative, not the current implementation.
+
+
+The Identity Broker is the most security-critical component. It lives entirely in Rust and is never exposed to the JavaScript layer directly. The frontend calls it via typed Tauri commands (IPC). The private key never crosses the IPC boundary.
 
 
 Identity Broker — simplified WebAuthn flow
@@ -492,7 +427,10 @@ impl IdentityBroker {
 }
 ```
 
-## 10.  UADP Client — Fetch Flow
+## 10.  UADP Client — Fetch Flow (design sketch)
+
+
+Simplified. The scraping branch is a design target: there is no `adapters/` directory in the repo yet.
 
 
 UADP Client — fetch flow (simplified)
@@ -573,13 +511,16 @@ impl UadpClient {
 }
 ```
 
-## 11.  Agent Runtime — TypeScript Side
+## 11.  Agent Runtime — TypeScript Side (design sketch)
+
+
+The snippet below is a React-style sketch from the first design and does not exist in the tree. The real desktop agent flow is `apps/desktop/src/hooks/useAgent.ts` with the Solid stores in `apps/desktop/src/store/` (`chat.ts`, `agent-status.ts`), and the LLM loop is in `packages/astral-gateway` (see `docs/Astral_Agentic_Models.md`).
 
 
 Agent hook — TypeScript IPC layer
 
 ```
-// apps/desktop/src/hooks/useAgent.ts
+// (historical sketch; not the current useAgent.ts)
 ```
 ```
 import { invoke } from '@tauri-apps/api/core';
@@ -620,79 +561,36 @@ export function useAgent() {
 }
 ```
 
-## 12.  CI/CD — GitHub Actions
+## 12.  CI/CD and tests
 
 
-Every push to main triggers builds for all platforms. Releases are created automatically when a version tag is pushed.
+Workflows live in `.github/workflows/`: `ci.yml` (push and pull request), `release.yml` (on a `v*` tag), and `deploy-*.yml`.
 
 
-CI workflow
+`ci.yml` jobs: `gitleaks`, `test-rust` (clippy and `cargo test --all`), `check-rust-platforms` (`cargo check` and clippy on Windows and macOS, `cargo test -p astral-mcp -p astral-test` and `-p astral-desktop`), `test-ts` (`pnpm type-check`, `pnpm test`, mock-plugin conformance), `test-gateway` (`bun test`), `build-landing`, plus the `astral-test` saved-test run against DevLab and the desktop e2e job.
 
-```
-# .github/workflows/ci.yml
-```
-```
-name: CI
-on: [push, pull_request]
-```
-```
-jobs:
-  test-rust:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --all
-```
-```
-```
-  # #34: Windows y macOS solo compilaban en release.yml. Este job hace
-  # `cargo check --workspace --all-targets` y clippy (mismas exclusiones que
-  # en Linux) en windows-latest y macos-latest, con caché por SO. Los tests
-  # siguen corriendo solo en Linux; los que necesitan socket Unix o AppKit
-  # están acotados con cfg en el código.
-  check-rust-platforms:
-    strategy:
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --all-targets
-      - run: cargo clippy --workspace -- -D warnings -A dead_code -A unused_imports -A clippy::enum_variant_names
-```
-```
-  test-ts:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - run: pnpm install && pnpm test
-```
-```
-  build-desktop:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: pnpm/action-setup@v4
-      - run: pnpm install
-      - name: Install Linux deps
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt install -y libwebkit2gtk-4.1-dev libfido2-dev
-      - run: cd apps/desktop && cargo tauri build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: astral-${{ matrix.os }}
-          path: apps/desktop/src-tauri/target/release/bundle/
-```
 
-## 13.  Phase 1 — Demo Milestones
+Tests by layer:
+
+
+| What | Command |
+| --- | --- |
+| Rust | `cargo test --all` |
+| TypeScript pure logic | `pnpm test` (Vitest, root config: no Solid plugin, so no component mounting) |
+| Solid components (`*.client-spec.tsx`) | `npx vitest run --config apps/desktop/vitest.solid.config.ts` (not run by CI) |
+| Gateway and sentinel | `cd packages/astral-gateway && bun test` |
+| Saved tests, headless | `astral-test` (`docs/Astral_Test_Runner.md`; CI script `scripts/ci/astral-test-e2e.sh`) |
+| Desktop MCP end-to-end | examples in `apps/desktop/src-tauri/examples/`, run by `scripts/ci/desktop-e2e.sh` |
+| DevLab | `node --test tools/devlab/test/*.test.mjs` |
+
+
+Releases: see `RELEASE.md`. Installers are built for macOS, Linux and Windows and uploaded to Cloudflare R2. Windows has no runtime environment for verification (#34).
+
+
+## 13.  Phase 1 — Demo Milestones (historical plan)
+
+
+This is the original plan. Current status is in `docs/TASKS.md` and `CHANGELOG.md`. M4 and M7 (scraping adapters) are not built.
 
 
 The goal of Phase 1 is a working demo: one user, two services (Twitter + one bank), scraping layer, passkey auth, agent interface with text and audio.
@@ -700,7 +598,7 @@ The goal of Phase 1 is a working demo: one user, two services (Twitter + one ban
 
 | Milestone | What to build | Est. effort |
 | --- | --- | --- |
-| M1 — Shell | Tauri app opens. React UI renders. Tauri IPC works. Basic chat window visible. | 1 week |
+| M1 — Shell | Tauri app opens. Solid UI renders. Tauri IPC works. Basic chat window visible. | 1 week |
 | M2 — Identity | Passkey registration and sign-in working on macOS + Windows. UADP token generated and logged. | 1-2 weeks |
 | M3 — Manifest | App fetches /.well-known/uadp.json (mock server). Parses ai_hints. Logs capabilities. | 3 days |
 | M4 — Scraping | Twitter scraping adapter: user says 'show my feed', adapter returns uadp:post list. | 1-2 weeks |
@@ -710,4 +608,4 @@ The goal of Phase 1 is a working demo: one user, two services (Twitter + one ban
 | M8 — Demo video | Record 3-minute demo. Clean UI. Two services. Voice in, voice out. Passkey login. | 3 days |
 
 
-— End of Astral Repository Guide v0.1 —
+— End of Astral Repository Guide (revised for v0.2.x) —

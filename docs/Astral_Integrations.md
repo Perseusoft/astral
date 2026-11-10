@@ -160,17 +160,20 @@ no se toca. El texto va embebido en el binario (`include_str!`) y un test
 comprueba que las herramientas MCP principales que cita existen en el catálogo
 (`policy::spec`).
 
-### Lo que está en curso
+### Colecciones, entornos protegidos, viewports y layout
 
-Las dos guías ya describen, marcado como **requiere Astral ≥ próxima versión**,
-lo que llega con #36 y #37, con estos nombres:
+Las dos guías describen, sin reservas de versión, lo que entregaron #36 y #37
+(en 0.2.0) y los viewports y el validador de layout (#39), con estos nombres:
 
 - `.astral/config.json`: `collections`, `envs.<n>.protected`; cabecera de
   prueba `readOnly` (en un env protegido sólo corren pruebas `readOnly`).
 - MCP: `collections_list`, `collection_run`, `test_history`.
 - CLI: `astral-test run --env <n> --collection <n> --reporter json|junit`.
+- Viewports y layout (#39): `viewports` y `layoutCheck` en config, cabecera o
+  colección; `astral.expect.layout` (alias `astral.assertLayout`); MCP
+  `layout_check`. Ver [Astral_Tests.md](Astral_Tests.md#viewports-y-validador-de-layout-39).
 
-Si al cerrar #36/#37 cambian esos nombres, hay que actualizar
+Si cambian esos nombres, hay que actualizar
 `integrations/agents-md/ASTRAL.md`, la skill y esta sección.
 
 ## Extensión de VS Code / Open VSX (P2)
@@ -202,8 +205,8 @@ tiempo de ejecución. Sin dependencias en tiempo de ejecución: un único
 
 | Ajuste | Por defecto | |
 |---|---|---|
-| `astral.testBinary` | vacío | Ruta de `astral-test`. Vacío: `PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin` (un editor lanzado desde el Dock no hereda el `PATH` del terminal) |
-| `astral.mcpBinary` | vacío | Ruta de `astral-mcp`. Vacío: lo anterior y la copia de la app (`/Applications/Astral.app/Contents/MacOS/astral-mcp`, `~/Applications/…`; en Windows `%LOCALAPPDATA%\Astral`, sin verificar) |
+| `astral.testBinary` | vacío | Ruta de `astral-test` (ámbito `machine`: sólo en los ajustes de usuario; un workspace no puede elegir el binario). Vacío: `PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, `/usr/local/bin` (un editor lanzado desde el Dock no hereda el `PATH` del terminal) |
+| `astral.mcpBinary` | vacío | Ruta de `astral-mcp` (ámbito `machine`, igual que la anterior). Vacío: lo anterior y la copia de la app (`/Applications/Astral.app/Contents/MacOS/astral-mcp`, `~/Applications/…`; en Windows `%LOCALAPPDATA%\Astral`, sin verificar) |
 | `astral.engine` | `auto` | `auto` (lo que decida el CLI), `lite` o `cdp` para **Run** |
 | `astral.defaultEnv` | vacío | Entorno cuando no se ha elegido ninguno en la barra de estado |
 

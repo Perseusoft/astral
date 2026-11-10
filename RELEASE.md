@@ -25,9 +25,11 @@ same text the workflow puts in `latest.json`. gitleaks is required locally
 (`brew install gitleaks`); its config is `.gitleaks.toml`, and historical false
 positives are listed by fingerprint in `.gitleaksignore`.
 
-The CI workflow (`.github/workflows/release.yml`) detects any `v*` tag, builds `.dmg` / `.msi` / `.AppImage` / `.deb` across macOS (arm64 + x86_64), Ubuntu 22.04, and Windows, uploads them to Cloudflare R2, and publishes a GitHub Release. The workflow can also be triggered manually via `workflow_dispatch` for testing.
+The CI workflow (`.github/workflows/release.yml`) detects any `v*` tag, builds `.dmg` / `.msi` / `.AppImage` / `.deb` across macOS (arm64 + x86_64), Ubuntu 22.04, and Windows, and uploads them to Cloudflare R2 under `astral-releases/<version>/`, together with `latest.json` (the updater manifest) at that path and at `astral-releases/latest.json`. It also publishes `astral-test` to R2 under `astral-test/`. The workflow can also be triggered manually via `workflow_dispatch` for testing; it must be dispatched from a tag, not a branch.
 
-Pre-release versions (tags containing a hyphen, e.g. `v0.2.0-beta.1`) are automatically marked as pre-release on GitHub.
+The workflow does not create a GitHub Release: `tauri-action` runs without `tagName` or `releaseId`, and no other step publishes one. Downloads come from R2 (`downloads.perseusoft.tech`). If a GitHub Release page is wanted, it is created by hand.
+
+The workflow does not mark pre-releases. A tag with a hyphen (e.g. `v0.2.0-beta.1`) passes the tag check, but is built and uploaded the same way, and the unconditional upload step overwrites `astral-releases/latest.json`, which is the manifest the updater reads. Do not tag a pre-release unless you want it to become the advertised latest.
 
 ## The gateway ships before the desktop, and the release checks it
 
