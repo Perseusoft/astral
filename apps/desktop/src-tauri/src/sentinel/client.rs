@@ -78,7 +78,7 @@ impl SentinelClient {
     }
 
     #[cfg(test)]
-    fn with_signer(mut self, signer: std::sync::Arc<crate::gateway_auth::GatewayAuth>) -> Self {
+    pub(crate) fn with_signer(mut self, signer: std::sync::Arc<crate::gateway_auth::GatewayAuth>) -> Self {
         self.signer = signer;
         self
     }
@@ -93,7 +93,10 @@ impl SentinelClient {
     /// Request a new WebAuthn challenge from the server.
     pub async fn request_challenge(&self) -> Result<AuthChallenge> {
         // Challenge endpoint does not require a JWT.
-        self.signed_post("/auth/challenge", Vec::new()).await
+        // `{}`, not an empty body: Sentinel's route declares a JSON object body
+        // (`user_id` optional) and answers an empty one with 422. Found by
+        // `scripts/ci/gateway-gate-interop.sh`.
+        self.signed_post("/auth/challenge", b"{}".to_vec()).await
     }
 
     /// Verify a WebAuthn assertion and obtain a JWT.
@@ -389,6 +392,17 @@ mod tests {
             assert_eq!(sig, crate::gateway_auth::app_signature(&verify, &canonical, ts), "{path}: signature over the path as sent and the body as sent");
             assert!(seen[0].header("x-astral-install").is_none() && seen[0].header("x-astral-install-sig").is_none(), "{path}: no install proof to Sentinel");
         }
+    }
+
+    /// Sentinel's `/auth/challenge` declares an object body, so an empty one is a
+    /// 422 from the real server; the client sends `{}` (signed as sent).
+    #[tokio::test]
+    async fn the_challenge_request_carries_a_json_object_body() {
+        let sentinel = Mock::start(|_, _| (200, "{}".into())).await;
+        let _ = signed_client(&sentinel.base, AppKey::new("t1", &"sentinel-test-app-key-".repeat(2))).request_challenge().await;
+        let seen = sentinel.seen("/v1/auth/challenge");
+        assert_eq!(seen[0].body, "{}");
+        assert_eq!(seen[0].header("content-type"), Some("application/json"));
     }
 
     #[tokio::test]

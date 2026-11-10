@@ -639,3 +639,5 @@ fn unix_secs(ms: u64) -> u64 {
 pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod interop;
