@@ -69,6 +69,10 @@
  * `??=`, never `=`: a file that pins its own value must keep it, and the real
  * environment (CI) must win over a test default.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 process.env.JWT_SECRET ??= "test-secret-at-least-thirty-two-characters-long";
 
 const CLEARED = [
@@ -84,3 +88,25 @@ const CLEARED = [
 ] as const;
 
 for (const name of CLEARED) delete process.env[name];
+
+/**
+ * The shared quota baseline, pinned for the whole process.
+ *
+ * `src/config.ts` freezes at the first import, and the order Bun visits test
+ * files in is the file system's, not ours: alphabetical on a developer's Mac,
+ * different on the CI runner. When `backend-hardening.test.ts` (which pins
+ * neither the budget nor the daily limit) came first, config froze at the
+ * defaults (limit 20, budget 40) and 13 quota and readability tests failed with
+ * a 200 where they expected the 402. So the values every quota assertion reads
+ * are set here, before any file runs, and a file that pins the same values
+ * again is a no-op. They are ASSIGNED, not `??=`, so a stray `.env` cannot win.
+ * A file that needs different values must own a process of its own.
+ */
+process.env.GATEWAY_MONTHLY_BUDGET_USD = "1000";
+process.env.GATEWAY_DEVICE_DAILY_LIMIT = "3";
+process.env.GATEWAY_FREE_MAX_TOKENS = "800";
+process.env.GATEWAY_FALLBACK_COST_PER_MTOK = "1.00";
+process.env.LLM_PROVIDER_CHAIN = "";
+const meteringDir = mkdtempSync(join(tmpdir(), "astral-gateway-test-"));
+process.env.GATEWAY_METERING_DB = join(meteringDir, "metering.sqlite");
+process.on("exit", () => rmSync(meteringDir, { recursive: true, force: true }));
