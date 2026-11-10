@@ -119,8 +119,8 @@ jobs:
       # Bun processes on loopback in their strictest posture (#46). No secret: the
       # script generates a throwaway app key per run.
       #
-      # Cost, stated plainly: the script sets ASTRAL_GATEWAY_APP_KEY and
-      # ASTRAL_GATEWAY_APP_KID, which are build-time variables (build.rs), so cargo
+      # Cost, stated plainly: the script sets the gateway app key and key id
+      # itself, and those are build-time variables (build.rs), so cargo
       # recompiles `astral-desktop` (its lib test target) on top of the dependency
       # cache; it does NOT reuse the binary the Tests step built. The JS side
       # installs only the two services and what they depend on, not the whole
