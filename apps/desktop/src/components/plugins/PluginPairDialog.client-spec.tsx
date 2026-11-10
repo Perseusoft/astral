@@ -44,6 +44,11 @@ function typeCode(value: string) {
 }
 
 beforeEach(() => {
+  // Freeze only the clock. The countdown text ("Expires in 120 s") is computed
+  // from Date.now(), so a real clock made it 119/121 on a slow run. Timers stay
+  // real because settle() waits on setTimeout.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
   setLanguage('en');
   invoke.mockReset();
   onClose.mockReset();
@@ -55,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   dispose?.();
   dispose = undefined;
   host.remove();
