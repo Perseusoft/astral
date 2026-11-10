@@ -251,6 +251,18 @@ impl ReadOnlyTrust {
         }
     }
 
+    /// How to word the refusal of a test this trust does not let run on a
+    /// protected env.
+    #[must_use]
+    pub fn claim(&self, t: &SavedTest) -> crate::project::ReadOnlyClaim {
+        use crate::project::ReadOnlyClaim;
+        match self {
+            _ if !t.meta.read_only => ReadOnlyClaim::Undeclared,
+            Self::Header => ReadOnlyClaim::NeedsHeaderApproval,
+            _ => ReadOnlyClaim::NeedsAppApproval,
+        }
+    }
+
     /// The store, when this trust has one.
     #[must_use]
     pub fn store(&self) -> Option<&ApprovalStore> {
@@ -420,6 +432,23 @@ mod tests {
         let seen = content_hash(&now);
         f.store.approve_if_unchanged(Some(&f.root), &seen, &now).unwrap();
         assert!(trust.runs_on_protected(Some(&f.root), &now));
+    }
+
+    #[test]
+    fn a_read_only_test_without_an_approval_is_refused_with_the_true_reason() {
+        let f = fx();
+        saved::write(&f.tests, &meta("login"), "return 1", false).unwrap();
+        let mut writes = meta("pay");
+        writes.read_only = false;
+        saved::write(&f.tests, &writes, "return 1", false).unwrap();
+        let cfg = crate::project::parse_config(r#"{"envs":{"prod":{"baseUrl":"https://devlab.test","protected":true}},"collections":{"smoke":{"name":"Smoke","tests":["login","pay"]}}}"#).unwrap();
+        let plan = crate::collections::plan(&ReadOnlyTrust::Store(f.store.clone()), &f.root, &cfg, "smoke", Some("prod")).unwrap();
+        let login = plan.tests[0].1.as_deref().unwrap();
+        assert!(login.contains("login is marked readOnly but has no current approval") && login.contains("approve it in Astral → Tests"), "{login}");
+        assert!(plan.tests[1].1.as_deref().unwrap().contains("pay is not marked readOnly"));
+        approve_now(&f, "login");
+        let plan = crate::collections::plan(&ReadOnlyTrust::Store(f.store.clone()), &f.root, &cfg, "smoke", Some("prod")).unwrap();
+        assert!(plan.tests[0].1.is_none());
     }
 
     #[cfg(unix)]

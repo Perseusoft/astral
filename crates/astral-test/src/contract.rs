@@ -16,15 +16,15 @@ use std::path::Path;
 use astral_mcp::collections::{self, Plan};
 use astral_mcp::project::{self, EnvConfig, ProjectConfig};
 
-pub use astral_mcp::project::Collection;
+pub use astral_mcp::project::{Collection, ReadOnlyClaim};
 
 /// May this test run on this env? The app's rule and wording.
 ///
 /// # Errors
 ///
 /// The refusal (`project::protected_refusal`).
-pub fn may_run(cfg: &ProjectConfig, env: Option<&EnvConfig>, test_id: &str, read_only: bool) -> Result<(), String> {
-    project::check_protected(cfg, env, test_id, read_only)
+pub fn may_run(cfg: &ProjectConfig, env: Option<&EnvConfig>, test_id: &str, read_only: bool, claim: project::ReadOnlyClaim) -> Result<(), String> {
+    project::check_protected_claim(cfg, env, test_id, read_only, claim)
 }
 
 /// Is this env protected (by its flag or its origin)?
@@ -56,9 +56,9 @@ mod tests {
         let c = cfg();
         let prod = c.envs["prod"].clone();
         let local = c.envs["local"].clone();
-        assert!(may_run(&c, Some(&prod), "a", true).is_ok());
-        assert!(may_run(&c, Some(&prod), "a", false).unwrap_err().contains("readOnly"));
-        assert!(may_run(&c, Some(&local), "a", false).is_ok());
+        assert!(may_run(&c, Some(&prod), "a", true, ReadOnlyClaim::Undeclared).is_ok());
+        assert!(may_run(&c, Some(&prod), "a", false, ReadOnlyClaim::Undeclared).unwrap_err().contains("readOnly"));
+        assert!(may_run(&c, Some(&local), "a", false, ReadOnlyClaim::Undeclared).is_ok());
         let bare = EnvConfig { name: "url".into(), base_url: url::Url::parse("https://lab.test/x").unwrap(), protected: false };
         assert!(is_protected(&c, &bare), "a bare URL on a protected origin is protected");
     }

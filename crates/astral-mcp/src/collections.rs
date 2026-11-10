@@ -296,7 +296,7 @@ pub fn plan(trust: &ReadOnlyTrust, root: &Path, cfg: &ProjectConfig, collection_
     for id in &c.tests {
         let t = saved::read(&dir, id)?;
         let ro = trust.runs_on_protected(Some(root), &t);
-        let skip = project::check_protected(cfg, env.as_ref(), &t.meta.id, ro).err();
+        let skip = project::check_protected_claim(cfg, env.as_ref(), &t.meta.id, ro, trust.claim(&t)).err();
         read_only.push(ro);
         viewports.push(crate::layout::plan_for(cfg, &t.meta, Some(&c))?);
         tests.push((t, skip));

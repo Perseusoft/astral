@@ -893,7 +893,8 @@ impl<H: Host> Handler<H> {
             None => ProjectConfig::default(),
         };
         let env = pick_env(&cfg, req.env.as_deref(), &t.meta)?;
-        project::check_protected(&cfg, env.as_ref(), &t.meta.id, self.shared.host.read_only_trust().runs_on_protected(root.as_deref(), &t))?;
+        let trust = self.shared.host.read_only_trust();
+        project::check_protected_claim(&cfg, env.as_ref(), &t.meta.id, trust.runs_on_protected(root.as_deref(), &t), trust.claim(&t))?;
         for c in saved::credential_refs(&t.source) {
             if !cfg.credentials.contains_key(&c) {
                 return Err(format!("the test uses credential {c:?}, which the project's .astral/config.json does not declare"));

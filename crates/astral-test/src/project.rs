@@ -161,7 +161,7 @@ impl Project {
             .into_iter()
             .map(|entry| {
                 let e = self.env_config_for(env, entry);
-                let skip = contract::may_run(&self.config, e.as_ref(), entry.id(), entry.read_only).err();
+                let skip = contract::may_run(&self.config, e.as_ref(), entry.id(), entry.read_only, astral_mcp::approvals::ReadOnlyTrust::Header.claim(&entry.test)).err();
                 Selected { entry, env: env.map(str::to_owned), env_choice: e.as_ref().map(|e| self.choice(e)), skip, explicit: !ids.is_empty() }
             })
             .collect())
@@ -365,6 +365,8 @@ mod tests {
         let p = load(d.path()).unwrap();
         let sel = p.select(&["d-claim".into(), "e-human".into()], None, Some("prod")).unwrap();
         assert!(sel[0].skip.as_deref().unwrap().contains("readOnly"), "an agent's own readOnly claim is refused");
+        let why = sel[0].skip.as_deref().unwrap();
+        assert!(why.contains("marked readOnly") && why.contains("readOnlyApproved") && !why.contains("Tests panel"), "{why}");
         assert!(sel[1].skip.is_none(), "a human-authored readOnly test runs");
     }
 

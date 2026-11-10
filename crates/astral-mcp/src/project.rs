@@ -381,18 +381,54 @@ impl ProjectConfig {
 ///
 /// A clear English message naming the test and the env.
 pub fn check_protected(cfg: &ProjectConfig, env: Option<&EnvConfig>, test_id: &str, read_only: bool) -> Result<(), String> {
+    check_protected_claim(cfg, env, test_id, read_only, ReadOnlyClaim::Undeclared)
+}
+
+/// What a test that may not run on a protected env says about itself, so the
+/// refusal can tell the truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOnlyClaim {
+    /// The header does not say `readOnly`.
+    Undeclared,
+    /// `readOnly`, and the host wants the app's approval store to vouch for it.
+    NeedsAppApproval,
+    /// `readOnly`, and the host (the headless runner) reads the header's
+    /// `readOnlyApproved` or a human author.
+    NeedsHeaderApproval,
+}
+
+/// [`check_protected`] that words the refusal by what the test declares.
+///
+/// # Errors
+///
+/// A clear English message naming the test and the env.
+pub fn check_protected_claim(cfg: &ProjectConfig, env: Option<&EnvConfig>, test_id: &str, read_only: bool, claim: ReadOnlyClaim) -> Result<(), String> {
     match env {
-        Some(e) if !read_only && cfg.is_protected(e) => Err(protected_refusal(test_id, &e.name)),
+        Some(e) if !read_only && cfg.is_protected(e) => Err(protected_refusal_claim(test_id, &e.name, claim)),
         _ => Ok(()),
     }
 }
 
-/// The message of [`check_protected`].
+/// The message of [`check_protected`] for a test that does not declare `readOnly`.
 #[must_use]
 pub fn protected_refusal(test_id: &str, env: &str) -> String {
-    format!(
-        "test {test_id} is not marked readOnly and env {env:?} is protected: only tests marked readOnly and approved as read-only by a person (in Astral's Tests panel) may run on a protected env. A readOnly flag an agent saved does not count. Run it on another env, or ask the user to review the test and approve it as read-only."
-    )
+    protected_refusal_claim(test_id, env, ReadOnlyClaim::Undeclared)
+}
+
+/// The message of [`check_protected_claim`].
+#[must_use]
+pub fn protected_refusal_claim(test_id: &str, env: &str, claim: ReadOnlyClaim) -> String {
+    match claim {
+        ReadOnlyClaim::Undeclared => format!(
+            "test {test_id} is not marked readOnly and env {env:?} is protected: only tests marked readOnly and approved as read-only by a person (in Astral's Tests panel) may run on a protected env. A readOnly flag an agent saved does not count. Run it on another env, or ask the user to review the test and approve it as read-only."
+        ),
+        ReadOnlyClaim::NeedsAppApproval => format!(
+            "test {test_id} is marked readOnly but has no current approval (never approved in this Astral, or it changed since it was approved): approve it in Astral → Tests. Env {env:?} is protected."
+        ),
+        ReadOnlyClaim::NeedsHeaderApproval => format!(
+            "test {test_id} is marked readOnly but is not approved, and env {env:?} is protected: this runner trusts the header, so it needs readOnlyApproved: true or a human author (review the change in code review)."
+        ),
+    }
 }
 
 /// Every collection's tests exist among `known` (the saved test ids of the
@@ -1500,6 +1536,20 @@ mod tests {
         assert_eq!(load_config_checked(root).unwrap().unwrap().collections["smoke"].tests, ["login"]);
         let info = project_info(root, "user", &|_| Ok(None));
         assert!(info.error.is_none() && info.collections.len() == 1 && info_text(&info).contains("collection smoke «Smoke»: login"));
+    }
+
+    #[test]
+    fn the_refusal_says_what_is_true_about_a_read_only_test() {
+        let c = parse_config(r#"{"envs": {"prod": {"baseUrl": "https://devlab.test/app", "protected": true}}}"#).unwrap();
+        let prod = c.env(Some("prod")).unwrap();
+        let plain = check_protected_claim(&c, prod, "pay", false, ReadOnlyClaim::Undeclared).unwrap_err();
+        assert!(plain.contains("test pay is not marked readOnly"), "{plain}");
+        let app = check_protected_claim(&c, prod, "pay", false, ReadOnlyClaim::NeedsAppApproval).unwrap_err();
+        assert!(app.contains("test pay is marked readOnly but has no current approval (never approved in this Astral, or it changed since it was approved): approve it in Astral → Tests"), "{app}");
+        assert!(!app.contains("not marked readOnly"), "{app}");
+        let hdr = check_protected_claim(&c, prod, "pay", false, ReadOnlyClaim::NeedsHeaderApproval).unwrap_err();
+        assert!(hdr.contains("marked readOnly") && hdr.contains("readOnlyApproved") && hdr.contains("human author") && !hdr.contains("Tests"), "{hdr}");
+        assert!(check_protected_claim(&c, prod, "pay", true, ReadOnlyClaim::NeedsAppApproval).is_ok());
     }
 
     #[test]
