@@ -125,6 +125,9 @@ docker run -d \
   -e VALKEY_URL=redis://astral-valkey:6379/0 \
   astral-prism
 
+# The gateway runs as uid 10001 (not root) and the image sets
+# PLAYWRIGHT_BROWSERS_PATH=/ms-playwright, so the host cache is mounted there.
+# (The metering volume must be owned by 10001: see packages/astral-gateway/Dockerfile.)
 docker run -d \
   --name astral-gateway \
   --restart unless-stopped \
@@ -136,7 +139,7 @@ docker run -d \
   -p 127.0.0.1:47893:47893 \
   --add-host=host.docker.internal:host-gateway \
   -v astral-gateway-metering:/var/lib/astral-gateway \
-  -v "${PW_CACHE}:/root/.cache/ms-playwright:ro" \
+  -v "${PW_CACHE}:/ms-playwright:ro" \
   astral-gateway
 
 docker run -d \
