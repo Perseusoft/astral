@@ -27,7 +27,7 @@ import { clientIp } from "../metering/identity.js";
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
 import { providerCatalog } from "../llm/model-catalog.js";
-import { validateSignature } from "../middleware/gateway-sig.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
 import { quotaGuard } from "../middleware/quota.js";
 import { clampMaxTokens } from "../metering/meter.js";
 import { OPERATOR_TIER } from "../metering/tier.js";
@@ -79,6 +79,8 @@ const llmBody = t.Object({
 });
 
 export const llmRoutes = new Elysia({ prefix: "/v1" })
+  // Unsigned callers are refused before rate limiting, quota or a provider.
+  .use(gatewayGate)
   // ─── Spend quota ──────────────────────────────────────────────────────
   // This is the desktop client's main free-tier path: with no BYOK key it
   // sends every LLM call here, not to /v1/chat. Neither of this route's
@@ -101,7 +103,6 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
     async ({ body, headers, request }) => {
       const h = headers as Record<string, string | undefined>;
       enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
-      await validateSignature(h);
 
       const result = await llmComplete({
         system: body.system,
@@ -196,7 +197,6 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
     async ({ headers, request }) => {
       const h = headers as Record<string, string | undefined>;
       enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
-      await validateSignature(h);
       return getProviders();
     },
     {
@@ -236,7 +236,6 @@ export const llmRoutes = new Elysia({ prefix: "/v1" })
     async ({ query, headers, request }) => {
       const h = headers as Record<string, string | undefined>;
       enforceLlmRateLimit(clientIp(h, new URL(request.url).hostname));
-      await validateSignature(h);
       return providerCatalog(query.provider);
     },
     {

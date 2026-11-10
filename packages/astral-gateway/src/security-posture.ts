@@ -1,3 +1,5 @@
+import { resolveSigSettings } from "./middleware/gateway-sig.js";
+
 /**
  * Boot-time security posture warnings.
  *
@@ -9,11 +11,23 @@ export function postureWarnings(env: Record<string, string | undefined>): string
   if (env.NODE_ENV !== "production") return [];
   const out: string[] = [];
 
-  const key = env.GATEWAY_API_KEY ?? "";
-  if (key.length < 32) {
+  let sig;
+  try {
+    sig = resolveSigSettings(env);
+  } catch (e) {
+    out.push(`${(e as Error).message}: the gateway will not start with it.`);
+    sig = { keys: [], mode: "off" as const };
+  }
+  if (sig.keys.length === 0) {
     out.push(
-      "GATEWAY_API_KEY is unset: /v1/llm, /v1/tts and the other signed routes accept unsigned requests. " +
-        "Anyone who finds the URL is limited only by rate limits and the quota."
+      "GATEWAY_API_KEYS is unset: POST /v1/llm, /v1/chat, /v1/tts and every other gated route accept " +
+        "requests that are not from an Astral build. Anyone who finds the URL is limited only by rate " +
+        "limits and the quota."
+    );
+  } else if (sig.mode !== "required") {
+    out.push(
+      `GATEWAY_SIG_MODE=${sig.mode}: a request with no X-Gateway-Sig header is still served. ` +
+        "Set GATEWAY_SIG_MODE=required once every supported desktop build signs."
     );
   }
 
@@ -22,6 +36,14 @@ export function postureWarnings(env: Record<string, string | undefined>): string
     out.push(
       `GATEWAY_INSTALL_MODE=${mode}: paid paths accept requests with no install credential ` +
         "(device/IP keying only). Move to 'required' once every supported desktop build enrols."
+    );
+  }
+
+  const pop = (env.GATEWAY_INSTALL_POP ?? "optional").trim().toLowerCase();
+  if (pop !== "required") {
+    out.push(
+      `GATEWAY_INSTALL_POP=${pop}: installs enrolled without a public key keep working and ` +
+        "enrolment does not need one. Set 'required' once every supported desktop build holds an install key."
     );
   }
 
@@ -39,6 +61,13 @@ export function postureWarnings(env: Record<string, string | undefined>): string
     );
   }
   return out;
+}
+
+/** Boot line for the app-signature settings. Throws on a malformed key list. */
+export function sigBootLine(env: Record<string, string | undefined> = process.env): string {
+  const sig = resolveSigSettings(env);
+  if (sig.mode === "off") return "[sig] app signature OFF (no GATEWAY_API_KEYS) — gated routes accept unsigned requests";
+  return `[sig] app signature ${sig.mode} · kids: ${sig.keys.map((k) => k.kid).join(",")}`;
 }
 
 export function logPostureWarnings(env: Record<string, string | undefined> = process.env): void {

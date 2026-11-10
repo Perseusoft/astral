@@ -44,7 +44,7 @@ const JWT_SECRET = new TextEncoder().encode(config.jwtSecret);
 
 /**
  * Optional auth middleware: extracts JWT if present, but does not reject
- * unauthenticated requests (playground uses anonymous access).
+ * unauthenticated requests (an anonymous caller is served on the free tier).
  */
 export const authMiddleware = new Elysia({ name: "gateway-auth" }).derive(
   { as: "scoped" },

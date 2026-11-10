@@ -28,11 +28,12 @@
  *     host. Routes that need it answer 404 when none is configured.
  *   - `userJwt` is real authentication, and it is OPTIONAL on every route that
  *     accepts it. A request without it is served anonymously.
- *   - `gatewaySignature` is NOT authentication. It is an HMAC over a timestamp
- *     with a secret that ships inside every distributed Tauri binary, so
- *     anyone holding the client holds the key. It raises the cost of writing a
- *     bot; it does not establish who is calling. It is also a no-op whenever
- *     `GATEWAY_API_KEY` is unset, which is the state of the deployed gateway.
+ *   - `gatewaySignature` is NOT authentication. It is an HMAC over the request
+ *     (method, path, time, body hash) with a secret that ships inside every
+ *     distributed Tauri binary, so anyone who extracts it from the client holds
+ *     the key. It makes a bare URL useless and lets keys rotate per release; it
+ *     does not establish who is calling. It is a no-op whenever neither
+ *     `GATEWAY_API_KEYS` nor `GATEWAY_API_KEY` is set.
  *   - `deviceId` is a client-supplied identifier used for quota accounting. It
  *     is forgeable by construction and nothing trusts it beyond counting.
  *
@@ -139,15 +140,21 @@ const securitySchemes: Record<string, OpenAPIV3.SecuritySchemeObject> = {
     in: "header",
     name: "X-Gateway-Sig",
     description:
-      "`<unix_ms>.<hmac_sha256_hex(GATEWAY_API_KEY, unix_ms)>`, valid for 30 " +
-      "seconds.\n\n" +
+      "`v2.<kid>.<unix_ms>.<hex hmac_sha256(app key for kid, canonical)>`, where " +
+      "`canonical` is six LF-joined fields: `astral-gw/2`, the upper-case method, " +
+      "the path and query as sent, `unix_ms`, the lower-case hex SHA-256 of the raw " +
+      "body bytes, and the install id (empty when the caller has none yet). Accepted " +
+      "within 120 seconds of the server clock either way; outside that the answer is " +
+      "`401 { error: \"bad_signature\", reason: \"clock_skew\", server_time }`.\n\n" +
       "**This is not authentication.** The signing secret ships inside every " +
-      "distributed Tauri binary, so possession of the client is possession of " +
-      "the key, and the header says nothing about who is calling. Treat it as " +
-      "friction that makes a naive bot do some work.\n\n" +
-      "It is also conditional: `validateSignature` returns immediately when " +
-      "`GATEWAY_API_KEY` is unset, so on a gateway without that variable the " +
-      "routes below accept requests with no header at all.",
+      "distributed Tauri binary, so a determined attacker can extract it, and the " +
+      "header says nothing about who is calling. What it gives: a bare URL is " +
+      "useless, every install is metered and revocable, and the keys rotate per " +
+      "release (several `kid`s are accepted at once).\n\n" +
+      "It is conditional: with neither `GATEWAY_API_KEYS` nor `GATEWAY_API_KEY` set " +
+      "the check is off. With keys it defaults to `required` " +
+      "(`GATEWAY_SIG_MODE=optional` lets an absent header pass; a present one must " +
+      "always verify).",
   },
   installCredential: {
     type: "apiKey",
@@ -231,8 +238,8 @@ export const OPTIONAL_JWT = {
 } as const;
 
 /**
- * Carries the HMAC header — which is friction, not authentication, and is a
- * no-op when the operator set no `GATEWAY_API_KEY` — and, on the paid routes,
+ * Carries the app signature — a gate, not authentication, and off when the
+ * operator configured no app key — and, on the paid routes,
  * the install credential. The leading `{}` is accurate only in the default
  * `optional` mode.
  */
@@ -243,15 +250,6 @@ export const SIGNED = {
     { installCredential: [] },
     { gatewaySignature: [], installCredential: [] },
   ] as OpenAPIV3.SecurityRequirementObject[],
-} as const;
-
-/**
- * Paid, and carries the install credential but NOT the HMAC — the posture of
- * `/v1/agent/chart-modify`, which never called `validateSignature` and still
- * does not. The leading `{}` is accurate only in the default `optional` mode.
- */
-export const INSTALL_ONLY = {
-  security: [{}, { installCredential: [] }] as OpenAPIV3.SecurityRequirementObject[],
 } as const;
 
 /** Operator-only. There is no anonymous alternative, so no `{}` entry. */
@@ -360,15 +358,15 @@ export const INSTALL_REFUSED: OpenAPIV3.ResponseObject = {
  *
  * One entry rather than two because HTTP gives a route one 401: the install
  * refusals from `middleware/quota.ts` and the signature refusal from
- * `validateSignature` arrive under the same status and a client has to read
+ * app-signature gate arrive under the same status and a client has to read
  * `error` to tell them apart.
  */
 export const PAID_UNAUTHORIZED: OpenAPIV3.ResponseObject = {
   description:
     "Either no usable install credential (`install_required` / `install_invalid`, " +
     "see the `X-Astral-Install` scheme — these carry `retry` and `enroll`), or a " +
-    "bad `X-Gateway-Sig` on a gateway that has `GATEWAY_API_KEY` set (a bare " +
-    "`{ error }`). Read `error` to tell them apart; only the install refusals are " +
+    "bad `X-Gateway-Sig` on a gateway that has app keys configured (" +
+    "`{ error: \"bad_signature\", reason }`; `clock_skew` also carries `server_time`). Read `error` to tell them apart; only the install refusals are " +
     "actionable, by enrolling.",
   content: {
     "application/json": {
@@ -419,14 +417,23 @@ export const ENROLL_LIMITED: OpenAPIV3.ResponseObject = {
   },
 };
 
-/** 401 from `validateSignature`, reachable only when `GATEWAY_API_KEY` is set. */
+/** 401 from the app-signature gate, reachable only when app keys are configured. */
 export const BAD_SIGNATURE: OpenAPIV3.ResponseObject = {
   description:
-    "`X-Gateway-Sig` missing, malformed, older than 30s, or not matching. " +
-    "Unreachable on a gateway with no `GATEWAY_API_KEY`.",
+    "`X-Gateway-Sig` missing, malformed, from an unknown `kid`, outside the " +
+    "120 s clock window (`reason: clock_skew`, with `server_time` in unix ms so the " +
+    "client can retry once on a corrected clock) or not matching. Unreachable on a " +
+    "gateway with no app key configured.",
   content: {
     "application/json": {
-      schema: { type: "object", properties: { error: { type: "string" } } },
+      schema: {
+        type: "object",
+        properties: {
+          error: { type: "string" },
+          reason: { type: "string", enum: ["missing", "malformed", "unknown_kid", "mismatch", "clock_skew"] },
+          server_time: { type: "integer" },
+        },
+      },
     },
   },
 };
@@ -464,7 +471,7 @@ route, not a gap in the document.
 
 ## Read the auth posture per route, not once
 
-There is no single answer. Five mechanisms appear, and they are worth very
+There is no single answer. Six mechanisms appear, and they are worth very
 different amounts:
 
 | Mechanism | What it is | Where |
@@ -472,7 +479,8 @@ different amounts:
 | \`X-Astral-Install\` | A credential **this gateway issued** at \`/v1/install/enroll\`. Identifies which install to charge and which one to revoke. Does **not** prove the caller is Astral — enrolment is open | every paid path, enforced per \`GATEWAY_INSTALL_MODE\` |
 | \`Authorization: Bearer <jwt>\` | Real user auth, and **optional** — no token means anonymous, not rejected | the \`/v1/chat\` surface |
 | \`X-Astral-Admin-Token\` | The operator's own secret, never shipped in a client — real auth | revoke, restore, recent, and the money figures in \`/v1/quota\` |
-| \`X-Gateway-Sig\` | HMAC friction, **not auth** — the secret ships in the client binary, and the check is skipped entirely when \`GATEWAY_API_KEY\` is unset | the cost- and fetch-bearing POSTs, and enrolment |
+| \`X-Gateway-Sig\` | A signature over method, path, time and body hash with an app key compiled into Astral builds. A gate, **not auth** — a key in a binary can be extracted; it makes a bare URL useless and rotates per release. Skipped entirely when no app key is configured | the cost- and fetch-bearing POSTs, and enrolment |
+| \`X-Astral-Install-Sig\` | Ed25519 proof that the caller holds the private key of the install its token names (enrolled as \`public_key\`). Enforced for any install that has a key, and for all paid calls under \`GATEWAY_INSTALL_POP=required\` | the paid paths and \`/v1/install/refresh\` |
 | nothing | genuinely anonymous | \`/health\`, \`/v1/quota\` (redacted), the listing GETs, \`GET /v1/mark/{key}\`, \`/v1/agent/readability\`, \`/v1/mark/resolve\`, \`/v1/web/search\` |
 
 ## What limits spend, and what identity did and did not buy

@@ -45,8 +45,19 @@ export type InstallMode =
   /** Paid paths refuse anything without a valid credential. */
   | "required";
 
+/**
+ * Whether a paid call must prove it holds the install's private key.
+ *
+ * `optional`: an install that enrolled a public key MUST still present a valid
+ * `X-Astral-Install-Sig` (a keyed install is never tolerated without proof);
+ * installs enrolled before keys existed pass as before. `required`: enrolment
+ * without a `public_key` is refused and every paid call needs a valid proof.
+ */
+export type InstallPop = "optional" | "required";
+
 export interface InstallSettings {
   mode: InstallMode;
+  pop: InstallPop;
   /** Lifetime of an issued token, in seconds. */
   ttlSeconds: number;
   /** Clients should refresh once past this age; 80% of the TTL. */
@@ -86,6 +97,11 @@ export function resolveInstallSettings(
     );
   }
 
+  const rawPop = (env.GATEWAY_INSTALL_POP ?? "optional").trim().toLowerCase();
+  if (rawPop !== "optional" && rawPop !== "required") {
+    throw new Error(`GATEWAY_INSTALL_POP must be one of optional|required (got "${rawPop}")`);
+  }
+
   const ttlDays = intFrom(env, "GATEWAY_INSTALL_TTL_DAYS", 30, 1);
   const ttlSeconds = ttlDays * 86_400;
 
@@ -96,6 +112,7 @@ export function resolveInstallSettings(
 
   return {
     mode: rawMode as InstallMode,
+    pop: rawPop as InstallPop,
     ttlSeconds,
     // 80% of the lifetime. A client that refreshes here has a fifth of the TTL
     // of slack before anything breaks, which is what makes the refresh path
@@ -117,7 +134,9 @@ export function installBootLine(settings: InstallSettings = installSettings()): 
   const admin = settings.adminToken
     ? "admin routes on"
     : "admin routes off (use scripts/install-admin.ts)";
-  const enrol = `enrol ${settings.enrollPerIpDay}/ip/day, ${settings.enrollGlobalDay}/day global`;
+  const enrol =
+    `enrol ${settings.enrollPerIpDay}/ip/day, ${settings.enrollGlobalDay}/day global, ` +
+    `proof of possession ${settings.pop}`;
 
   switch (settings.mode) {
     case "off":

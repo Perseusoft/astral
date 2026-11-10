@@ -157,27 +157,50 @@ describe("error shaping", () => {
 describe("boot posture warnings", () => {
   it("warns loudly in production on the permissive defaults", () => {
     const w = postureWarnings({ NODE_ENV: "production" }).join("\n");
-    expect(w).toContain("GATEWAY_API_KEY");
+    expect(w).toContain("GATEWAY_API_KEYS is unset");
     expect(w).toContain("GATEWAY_INSTALL_MODE=optional");
+    expect(w).toContain("GATEWAY_INSTALL_POP=optional");
     expect(w).toContain("JWT_REQUIRE_ISS_AUD");
     expect(w).toContain("GATEWAY_BROWSER_FALLBACK");
   });
   it("warns when the install mode is anything but required", () => {
     const base = {
       NODE_ENV: "production",
-      GATEWAY_API_KEY: "k".repeat(32),
+      GATEWAY_API_KEYS: `a:${"k".repeat(32)}`,
+      GATEWAY_INSTALL_POP: "required",
       JWT_REQUIRE_ISS_AUD: "true",
       GATEWAY_BROWSER_FALLBACK: "false",
     };
     expect(postureWarnings({ ...base, GATEWAY_INSTALL_MODE: "bogus" }).join()).toContain("GATEWAY_INSTALL_MODE=bogus");
     expect(postureWarnings({ ...base, GATEWAY_INSTALL_MODE: "required" })).toEqual([]);
   });
+  it("warns for each setting weaker than the target posture", () => {
+    const hardened = {
+      NODE_ENV: "production",
+      GATEWAY_API_KEYS: `a:${"k".repeat(32)}`,
+      GATEWAY_SIG_MODE: "required",
+      GATEWAY_INSTALL_MODE: "required",
+      GATEWAY_INSTALL_POP: "required",
+      JWT_REQUIRE_ISS_AUD: "true",
+      GATEWAY_BROWSER_FALLBACK: "false",
+    };
+    expect(postureWarnings(hardened)).toEqual([]);
+    expect(postureWarnings({ ...hardened, GATEWAY_API_KEYS: "" }).join()).toContain("GATEWAY_API_KEYS is unset");
+    // The legacy single key counts as a key, and says so only through the mode.
+    expect(postureWarnings({ ...hardened, GATEWAY_API_KEYS: "", GATEWAY_API_KEY: "k".repeat(32) })).toEqual([]);
+    expect(postureWarnings({ ...hardened, GATEWAY_SIG_MODE: "optional" }).join()).toContain("GATEWAY_SIG_MODE=optional");
+    expect(postureWarnings({ ...hardened, GATEWAY_INSTALL_MODE: "optional" }).join()).toContain("GATEWAY_INSTALL_MODE=optional");
+    expect(postureWarnings({ ...hardened, GATEWAY_INSTALL_POP: "optional" }).join()).toContain("GATEWAY_INSTALL_POP=optional");
+    expect(postureWarnings({ ...hardened, GATEWAY_API_KEYS: "short" }).join()).toContain("will not start");
+  });
   it("is quiet outside production and when hardened", () => {
     expect(postureWarnings({})).toEqual([]);
     expect(
       postureWarnings({
         NODE_ENV: "production",
-        GATEWAY_API_KEY: "k".repeat(32),
+        GATEWAY_API_KEYS: `a:${"k".repeat(32)}`,
+        GATEWAY_SIG_MODE: "required",
+        GATEWAY_INSTALL_POP: "required",
         GATEWAY_INSTALL_MODE: "required",
         JWT_REQUIRE_ISS_AUD: "true",
         GATEWAY_BROWSER_FALLBACK: "false",

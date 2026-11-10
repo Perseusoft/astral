@@ -31,6 +31,16 @@
 import { getMeteringStore } from "../metering/meter.js";
 import { installSettings } from "./settings.js";
 import {
+  INSTALL_SIG_HEADER,
+  canonicalString,
+  isFresh,
+  parseInstallSigHeader,
+  pathAndQueryOf,
+  readRawBody,
+  sha256Hex,
+  verifyEd25519,
+} from "../middleware/gateway-sig.js";
+import {
   ADMIN_TOKEN_HEADER,
   readInstallHeader,
   verifyInstallToken,
@@ -49,7 +59,9 @@ export type InstallOutcome =
   /** No credential was presented at all. */
   | { kind: "absent" }
   /** Minted here, unexpired, and not revoked. */
-  | { kind: "valid"; installId: string; expiresAt: number }
+  | { kind: "valid"; installId: string; expiresAt: number; publicKey: string | null }
+  /** The proof's timestamp is outside the accepted window. Carries the server clock. */
+  | { kind: "skew"; serverTime: number }
   /** Something was presented and it is not usable. */
   | { kind: "invalid"; reason: InstallRefusalReason };
 
@@ -82,7 +94,52 @@ export async function resolveInstallCredential(
   if (!row) return { kind: "invalid", reason: "unknown" };
   if (row.revoked_at !== null) return { kind: "invalid", reason: "revoked" };
 
-  return { kind: "valid", installId: checked.installId, expiresAt: checked.expiresAt };
+  return {
+    kind: "valid",
+    installId: checked.installId,
+    expiresAt: checked.expiresAt,
+    publicKey: row.public_key ?? null,
+  };
+}
+
+/**
+ * Hold a valid credential to the install-proof rule (`GATEWAY_INSTALL_POP`).
+ *
+ * A bearer token alone is only a claim to be an install; the proof shows the
+ * caller also holds the private key that install enrolled. A keyed install is
+ * ALWAYS held to it, in every mode, because tolerating a missing proof for an
+ * install that has a key would let a stolen token stand in for the install.
+ * An install enrolled before keys existed passes unless the operator made the
+ * proof `required`, which is what moves those installs to re-enrol.
+ *
+ * The proof's canonical string names the token's install id, so a token
+ * presented with another install's proof cannot verify.
+ */
+export async function requireInstallProof(
+  outcome: InstallOutcome,
+  request: Request,
+  nowMs: number = Date.now()
+): Promise<InstallOutcome> {
+  if (outcome.kind !== "valid") return outcome;
+  const key = outcome.publicKey;
+  if (!key && installSettings().pop !== "required") return outcome;
+
+  const header = request.headers.get(INSTALL_SIG_HEADER);
+  if (!header || !key) return { kind: "invalid", reason: "proof_missing" };
+  const parsed = parseInstallSigHeader(header);
+  if (!parsed) return { kind: "invalid", reason: "proof_mismatch" };
+  if (!isFresh(parsed.tsMs, nowMs)) return { kind: "skew", serverTime: nowMs };
+
+  const canonical = canonicalString({
+    method: request.method,
+    pathAndQuery: pathAndQueryOf(request),
+    tsMs: parsed.tsMs,
+    bodySha256: sha256Hex(await readRawBody(request)),
+    installId: outcome.installId,
+  });
+  return verifyEd25519(key, canonical, parsed.signature)
+    ? outcome
+    : { kind: "invalid", reason: "proof_mismatch" };
 }
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -126,6 +183,8 @@ const REASON_MESSAGE: Record<InstallRefusalReason, string> = {
   revoked:
     "This install has been blocked by the operator. Add your own provider key in " +
     "Settings to keep working — it goes straight to the provider and never reaches us.",
+  proof_missing: "This install must sign its requests with its own key. Enrol again.",
+  proof_mismatch: "That install proof did not verify. Enrol again.",
 };
 
 export function installInvalidBody(reason: InstallRefusalReason): InstallInvalidBody {

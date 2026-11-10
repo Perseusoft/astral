@@ -7,6 +7,7 @@ import { ttsRoutes } from "./routes/tts.js";
 import { quotaRoutes } from "./routes/quota.js";
 import { installRoutes } from "./routes/install.js";
 import { installBootLine } from "./install/settings.js";
+import { sigBootLine } from "./security-posture.js";
 import { markRoutes } from "./routes/mark.js";
 import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
@@ -23,8 +24,9 @@ const app = new Elysia()
       methods: ["GET", "POST", "OPTIONS"],
       // Must list every header our own clients send, or the browser blocks the
       // request at preflight before it ever leaves. Both of these are ours:
-      //   x-gateway-sig       — anti-bot HMAC, sent when GATEWAY_API_KEY is
-      //                         baked into the desktop build (see gateway-sig.ts)
+      //   x-gateway-sig       — the app signature (astral-gw/2), sent by every
+      //                         Astral build (see middleware/gateway-sig.ts)
+      //   x-astral-install-sig — the install's proof of possession (Ed25519)
       //   x-astral-device-id  — free-tier quota identity (see metering/identity.ts)
       // Omitting x-gateway-sig broke every browser-side call from a build that
       // had the key: "Request header field x-gateway-sig is not allowed by
@@ -39,6 +41,7 @@ const app = new Elysia()
         "Content-Type",
         "Authorization",
         "x-gateway-sig",
+        "x-astral-install-sig",
         "x-astral-device-id",
         "x-astral-install",
         "x-astral-admin-token",
@@ -59,6 +62,14 @@ const app = new Elysia()
     if (quota) {
       set.status = 402;
       return quota;
+    }
+
+    // The app-signature gate refuses with an exact body (reason, server_time)
+    // that clients act on; pass it through untouched.
+    const gate = (error as { gateBody?: unknown }).gateBody;
+    if (gate) {
+      set.status = 401;
+      return gate;
     }
 
     // Fixed messages for 5xx and validation failures; detail goes to the log.
@@ -124,6 +135,8 @@ console.log(
 console.log(
   `${installBootLine()} · ${installCounts.total} enrolled, ${installCounts.revoked} revoked`
 );
+// Parses GATEWAY_API_KEYS / GATEWAY_SIG_MODE, so a malformed key is a boot failure.
+console.log(sigBootLine());
 console.log(referenceBootLine());
 logPostureWarnings();
 

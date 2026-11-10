@@ -78,10 +78,13 @@ import {
 import {
   installInvalidBody,
   installRequiredBody,
+  requireInstallProof,
   resolveInstallCredential,
   type InstallOutcome,
 } from "../install/credential.js";
 import { installSettings } from "../install/settings.js";
+import { badSignatureBody } from "./gateway-sig.js";
+import { gatewayGate } from "./gateway-gate.js";
 
 /**
  * Live reservations, so they can be refunded when the request finishes.
@@ -227,13 +230,17 @@ export const requiresInstallCredential = isMeteredRequest;
 const installOutcomes = new WeakMap<Request, InstallOutcome>();
 
 export const quotaGuard = new Elysia({ name: "gateway-quota" })
+  // The app signature is checked first, so an unsigned caller never touches the
+  // quota, the rate limiter's bookkeeping or a provider.
+  .use(gatewayGate)
   // ─── Identity (async; before routing) ─────────────────────────────────
   // See the header note: this cannot live in the admission hook because that
   // hook must stay synchronous all the way down to `enterMeter`.
   .onRequest(async ({ request }: { request: Request }) => {
     if (!isMeteredRequest(request)) return;
     if (installSettings().mode === "off") return;
-    installOutcomes.set(request, await resolveInstallCredential(headerBag(request)));
+    const resolved = await resolveInstallCredential(headerBag(request));
+    installOutcomes.set(request, await requireInstallProof(resolved, request));
   })
 
   // ─── Admission ────────────────────────────────────────────────────────
@@ -270,10 +277,18 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
         set.status = 401;
         return installInvalidBody(outcome.reason);
       }
+      // The proof's timestamp is outside the window: same answer as the app
+      // signature gives, so one client code path handles both.
+      if (outcome.kind === "skew") {
+        set.status = 401;
+        return badSignatureBody("clock_skew", outcome.serverTime);
+      }
 
       // Nothing presented. `required` refuses; `optional` is the staging state
-      // that keeps the shipped desktop working until it learns to enrol.
-      if (outcome.kind === "absent" && settings.mode === "required") {
+      // that keeps the shipped desktop working until it learns to enrol. With
+      // proof of possession required, a caller with no install is refused too:
+      // there is nobody to hold a key.
+      if (outcome.kind === "absent" && (settings.mode === "required" || settings.pop === "required")) {
         set.status = 401;
         return installRequiredBody();
       }

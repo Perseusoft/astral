@@ -52,7 +52,7 @@
 
 import { Elysia, t } from "elysia";
 import { resolveMarkForClient, storedMark } from "../agent/mark-proxy.js";
-import { validateSignature } from "../middleware/gateway-sig.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
 import { config } from "../config.js";
 import { THEME_FLOOR } from "@astral/uadp-core";
 import {
@@ -85,6 +85,7 @@ function gatewayOrigin(request: Request): string {
 }
 
 export const markRoutes = new Elysia({ prefix: "/v1" })
+  .use(gatewayGate)
   .get("/mark/:key", ({ params }: { params: { key: string } }) => {
     const key = typeof params.key === "string" ? params.key : "";
     const mark = /^[a-f0-9]{32}$/.test(key) ? storedMark(key) : null;
@@ -149,7 +150,6 @@ export const markRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/mark/resolve",
     async ({ body, headers, request }) => {
-      await validateSignature(headers);
 
       const resolution = await resolveMarkForClient({
         serviceId: body.service_id,

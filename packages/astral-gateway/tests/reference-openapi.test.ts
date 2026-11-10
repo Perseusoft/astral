@@ -351,8 +351,8 @@ describe("the auth posture, stated per route", () => {
   });
 
   it("documents the HMAC header as optional too, because it is", async () => {
-    // `validateSignature` returns immediately when GATEWAY_API_KEY is unset,
-    // which is the state of the deployed gateway. Listing the scheme alone would
+    // The gate is off when no app key is configured, which is the state of the
+    // deployed gateway until the operator sets GATEWAY_API_KEYS. Listing the scheme alone would
     // claim these routes reject unsigned callers; they do not.
     const { paths } = await spec();
     const signed: [string, string][] = [

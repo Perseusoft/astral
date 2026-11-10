@@ -287,7 +287,7 @@ export const config = {
 
   /** CORS allowed origins. Tauri origins are only appended outside production. */
   allowedOrigins: (() => {
-    const base = (process.env.GATEWAY_ALLOWED_ORIGINS ?? "http://localhost:1420,http://localhost:4321")
+    const base = (process.env.GATEWAY_ALLOWED_ORIGINS ?? "http://localhost:1420")
       .split(",")
       .map((o) => o.trim())
       .filter(Boolean);
