@@ -137,9 +137,22 @@ fn is_public_ipv6(v6: Ipv6Addr) -> bool {
     if let Some(v4) = v6.to_ipv4() {
         return is_public_ipv4(v4);
     }
-    let head = v6.segments()[0];
-    // fc00::/7 unique-local, fe80::/10 link-local
-    !((head & 0xfe00) == 0xfc00 || (head & 0xffc0) == 0xfe80)
+    let seg = v6.segments();
+    let head = seg[0];
+    // 64:ff9b::/96 NAT64 and 2002::/16 6to4 embed an IPv4 address: judge that.
+    if head == 0x0064 && seg[1] == 0xff9b && seg[2..6].iter().all(|s| *s == 0) {
+        let [_, _, _, _, _, _, hi, lo] = seg;
+        return is_public_ipv4(Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8));
+    }
+    if head == 0x2002 {
+        return is_public_ipv4(Ipv4Addr::new((seg[1] >> 8) as u8, seg[1] as u8, (seg[2] >> 8) as u8, seg[2] as u8));
+    }
+    // fc00::/7 unique-local, fe80::/10 link-local, fec0::/10 site-local
+    // (deprecated), 2001:db8::/32 documentation.
+    !((head & 0xfe00) == 0xfc00
+        || (head & 0xffc0) == 0xfe80
+        || (head & 0xffc0) == 0xfec0
+        || (head == 0x2001 && seg[1] == 0x0db8))
 }
 
 /// Reject anything that is not a public http(s) destination.
@@ -152,7 +165,8 @@ fn is_public_ipv6(v6: Ipv6Addr) -> bool {
 ///
 /// Caveat: this inspects the URL only. A public hostname that *resolves* to a
 /// private address (DNS rebinding) is not caught here — blocking that needs a
-/// resolver-level hook in the connector.
+/// resolver-level hook in the connector, which the desktop `fetch_url` installs
+/// (`PublicOnlyResolver`) using [`is_public_ip`].
 ///
 /// # Errors
 ///
@@ -234,6 +248,27 @@ mod tests {
             "http://[::ffff:127.0.0.1]/",
         ] {
             assert!(validate_public_url(&url(s)).is_err(), "should refuse {s}");
+        }
+    }
+
+    #[test]
+    fn the_address_classifier_covers_every_non_public_class() {
+        let ip = |s: &str| s.parse::<IpAddr>().expect("test ip parses");
+        for private in [
+            "127.0.0.1", "10.0.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254",
+            "100.64.0.1", "100.127.255.254", "0.0.0.0", "0.1.2.3", "224.0.0.1",
+            "255.255.255.255", "198.18.0.1", "::1", "::", "fc00::1", "fdff::1", "fe80::1",
+            "fec0::1", "2001:db8::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:192.168.0.1",
+            "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::1", "2002:c0a8:101::1",
+        ] {
+            assert!(!is_public_ip(ip(private)), "classified as public: {private}");
+        }
+        for public in [
+            "93.184.216.34", "8.8.8.8", "100.63.255.255", "100.128.0.1",
+            "2606:2800:220:1:248:1893:25c8:1946", "::ffff:8.8.8.8", "64:ff9b::808:808",
+            "2002:808:808::1",
+        ] {
+            assert!(is_public_ip(ip(public)), "classified as private: {public}");
         }
     }
 

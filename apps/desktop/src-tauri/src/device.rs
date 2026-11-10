@@ -90,6 +90,24 @@ pub fn device_id() -> String {
         .clone()
 }
 
+/// The per-install account identity used with the UADP register/login pair:
+/// `device-<id>@install.astral.local`.
+///
+/// Derived from the device id, so it names this installation and nobody else.
+/// The id is lowercased and reduced to `[a-z0-9-]` so an overridden
+/// `ASTRAL_DEVICE_ID` cannot produce a malformed address; an empty id yields
+/// `device-unknown@...`.
+pub fn install_email(device_id: &str) -> String {
+    let id: String = device_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let id = if id.is_empty() { "unknown".to_owned() } else { id };
+    format!("device-{id}@install.astral.local")
+}
+
 /// Load the persisted id, or generate and persist a new one.
 fn resolve(store: &impl DeviceIdStore) -> String {
     if let Some(existing) = store.load() {
@@ -224,6 +242,26 @@ mod tests {
             matches!(groups[3].chars().next(), Some('8' | '9' | 'a' | 'b')),
             "RFC 4122 variant expected: {id}"
         );
+    }
+
+    #[test]
+    fn install_identity_is_derived_from_the_device_id() {
+        assert_eq!(
+            install_email("11111111-2222-4333-8444-555555555555"),
+            "device-11111111-2222-4333-8444-555555555555@install.astral.local"
+        );
+        // Distinct installs, distinct identities.
+        assert_ne!(install_email("aaaa"), install_email("bbbb"));
+    }
+
+    #[test]
+    fn install_identity_is_always_a_well_formed_local_part() {
+        assert_eq!(install_email(""), "device-unknown@install.astral.local");
+        assert_eq!(
+            install_email(" A@b c/D\n"),
+            "device-abcd@install.astral.local"
+        );
+        assert!(!install_email("x").contains("perseusoft"));
     }
 
     #[test]
