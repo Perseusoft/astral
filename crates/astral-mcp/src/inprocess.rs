@@ -36,21 +36,32 @@
 //! * a `click` on a `<label>` (wrapping or `for=`) resolves to its control first;
 //! * a native submit: a `click` on a submit `button` or `input[type=submit|image]`
 //!   inside a form, Enter in a form's text field, Enter or Space on that button;
-//! * a `click` (or Enter or Space) on a `button` (any type), `[role=button]`,
-//!   link or `input[type=button]` whose visible label or `aria-label` starts
-//!   with send, submit, pay, buy, purchase, order, place order, checkout, delete,
-//!   remove, confirm, transfer, publish, post, sign, accept, unsubscribe or
-//!   cancel subscription, or enviar, pagar, comprar, pedir, eliminar, borrar,
-//!   confirmar, transferir, publicar, firmar, aceptar;
-//! * Enter (without Shift) in a `<textarea>` or `[contenteditable]` outside a form;
+//! * a `click` (or Enter or Space) on a pressable control (`button` of any
+//!   type, `[role=button]`, `[role=menuitem]`, `[role=menuitemradio]`,
+//!   `[role=menuitemcheckbox]`, link, `input[type=button]`, or anything with
+//!   `onclick` or `tabindex`; when none encloses the target, the target's own
+//!   text) whose visible label, `aria-label`, value or title has one of these
+//!   words as a whole word among its first 6 words: send, submit, pay, buy,
+//!   purchase, order, place order, checkout, check out, delete, remove,
+//!   confirm, transfer, publish, post, sign, accept, unsubscribe, cancel
+//!   subscription, enviar, pagar, comprar, pedir, eliminar, borrar, confirmar,
+//!   transferir, publicar, firmar, aceptar (so "Yes, delete it", "Proceed to
+//!   checkout" and "Place your order" ask). The label is normalised first: NFKC,
+//!   format characters such as zero-width spaces removed, leading symbols and
+//!   emoji dropped. A word at the start of the first word also counts ("Payments");
+//! * Enter without Shift, and Ctrl/Meta+Enter, in a `<textarea>` or
+//!   `[contenteditable]`, inside a form or not;
 //! * `type` with `submit` (or a newline in the text), which presses Enter;
 //! * the same steps inside a `batch`.
 //!
 //! **Not gated**: a page script that calls `fetch` or `XMLHttpRequest` by
 //! itself, a `<select>` `onchange`, navigating to a GET URL (a link whose label
 //! is not in the list above, or the `navigate` tool, which is only fenced by
-//! origin), and any control whose label is not in the list. A false positive
-//! only costs a prompt, so the list errs toward asking.
+//! origin), Enter in an `<input>` that is **outside** a form (a search box would
+//! ask on every search; inside a form it is a native submit and is gated), and
+//! any control whose label is not in the list. A false positive only costs a
+//! prompt ("Sign in", "Posts", "Accept cookies" and "Order history" ask), so the
+//! list errs toward asking.
 //!
 //! A gated call ends with code `needs_confirmation` and a [`Confirmation`] (a
 //! human-readable description, with no field values, plus a one-time token).

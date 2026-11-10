@@ -1420,20 +1420,48 @@ if (!globalThis.__astralDev) {
     //   1. a click on a <label> that resolves to a submit control (the control);
     //   2. a native submit: a submit button / <input type=submit|image> with a
     //      form, Enter in a form's text field, Enter or Space on that button;
-    //   3. a button, [role=button], link or <input type=button> whose visible
-    //      label or aria-label starts with a RISKY word (send, pay, delete, ...);
-    //   4. Enter (without Shift) in a <textarea> or [contenteditable] that is
-    //      not inside a form.
+    //   3. a pressable control (button, [role=button|menuitem|menuitemradio|
+    //      menuitemcheckbox], link, input type=button, anything with onclick or
+    //      tabindex; or, when none encloses the target, the target's own text)
+    //      whose visible label, aria-label, value or title has a RISKY word as a
+    //      whole word among its first 6 words (send, pay, delete, checkout, ...),
+    //      after NFKC, dropping format characters (zero-width) and leading
+    //      symbols or emoji;
+    //   4. Enter (without Shift) or Ctrl/Meta+Enter in a <textarea> or
+    //      [contenteditable], inside a form or not.
     // NOT gated: a page script that calls fetch on its own, a <select>
     // onchange, navigating to a GET URL (a link whose label is not risky, the
-    // navigate tool). A false positive only costs a prompt, so it asks.
+    // navigate tool), Enter in an <input> that is outside a form (a search box).
+    // A false positive only costs a prompt, so it asks.
     // args: {ref|locator, key?}. A target that does not resolve is reported as
     // not submitting: the action itself then fails with its own error.
     const RISKY_WORDS = [
-      'send', 'submit', 'pay', 'buy', 'purchase', 'order', 'place order', 'checkout', 'delete', 'remove', 'confirm', 'transfer', 'publish', 'post', 'sign', 'accept', 'unsubscribe', 'cancel subscription',
+      'send', 'submit', 'pay', 'buy', 'purchase', 'order', 'place order', 'checkout', 'check out', 'delete', 'remove', 'confirm', 'transfer', 'publish', 'post', 'sign', 'accept', 'unsubscribe', 'cancel subscription',
       'enviar', 'pagar', 'comprar', 'pedir', 'eliminar', 'borrar', 'confirmar', 'transferir', 'publicar', 'firmar', 'aceptar',
     ];
-    const PRESSABLE = 'button, [role=button], a, input[type=button], input[type=submit], input[type=image]';
+    const RISKY_SINGLE = new Set(RISKY_WORDS.filter((w) => w.indexOf(' ') < 0));
+    const RISKY_PHRASES = RISKY_WORDS.filter((w) => w.indexOf(' ') >= 0);
+    const PRESSABLE = 'button, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], a, input[type=button], input[type=submit], input[type=image], [onclick], [tabindex]';
+    // A label as a person reads it: NFKC, no format characters (zero-width
+    // space, joiners, bidi marks), one space between words, no leading
+    // symbols, emoji or punctuation, lower case.
+    function normLabel(t) {
+      let s = String(t == null ? '' : t);
+      try { s = s.normalize('NFKC'); } catch (_) {}
+      return s.replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+/u, '').toLowerCase();
+    }
+    // A RISKY word as a whole word among the first 6 words (or at the start of
+    // the first word, so "Payments" still asks), or a risky phrase there.
+    function labelIsRisky(t) {
+      const l = normLabel(t);
+      if (!l) return false;
+      const words = l.split(/[^\p{L}\p{N}']+/u).filter(Boolean).slice(0, 6);
+      if (!words.length) return false;
+      if (words.some((w) => RISKY_SINGLE.has(w))) return true;
+      for (const w of RISKY_SINGLE) if (words[0].startsWith(w)) return true;
+      const head = ' ' + words.join(' ') + ' ';
+      return RISKY_PHRASES.some((p) => head.indexOf(' ' + p + ' ') >= 0);
+    }
     function submitCheck(args) {
       const keyed = typeof args.key === 'string' && args.key !== '';
       let el = null;
@@ -1457,16 +1485,24 @@ if (!globalThis.__astralDev) {
         if (c.localName === 'button') return c.type === 'submit' ? c : null;
         return (c.type === 'submit' || c.type === 'image') ? c : null;
       };
-      const labelsOf = (c) => {
+      const labelsOf = (c, own) => {
         let visible = '';
         try { visible = textOf(c, 0); } catch (_) {}
-        return [c.getAttribute && c.getAttribute('aria-label'), visible, c.value, c.title].map((t) => clean(t, 80)).filter(Boolean);
+        const attr = c.getAttribute && c.getAttribute('aria-label');
+        // An element that merely holds the click shows its text, not a field value or title.
+        return (own ? [attr, visible] : [attr, visible, c.value, c.title]).map((t) => clean(t, 80)).filter(Boolean);
       };
       const riskyControl = (e) => {
-        const c = e.closest ? e.closest(PRESSABLE) : null;
-        if (!c || c.disabled) return null;
-        const labels = labelsOf(c);
-        const hit = labels.find((t) => { const l = t.toLowerCase(); return RISKY_WORDS.some((w) => l.startsWith(w)); });
+        let c = e.closest ? e.closest(PRESSABLE) : null;
+        let own = false;
+        if (!c) {
+          // Nothing pressable around it: the clicked element's own text (not a field's).
+          if (['input', 'textarea', 'select'].indexOf(e.localName) >= 0) return null;
+          c = e;
+          own = true;
+        }
+        if (c.disabled) return null;
+        const hit = labelsOf(c, own).find(labelIsRisky);
         return hit ? { control: c, label: hit } : null;
       };
       const NON_TEXT = new Set(['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden']);
@@ -1491,11 +1527,12 @@ if (!globalThis.__astralDev) {
             return { submits: true, description: how + ' "' + clean(r.label, 60) + '" (a control whose label suggests it sends, pays, deletes or otherwise changes something)' };
           }
         }
-        // Enter (no Shift) in a text area or editable region that is not in a form.
-        if (isEnter && !/shift\+/i.test(args.key)) {
+        // Enter (no Shift), or Ctrl/Meta+Enter, in a text area or editable region,
+        // in a form or not (chat boxes and comment boxes send on Enter).
+        // Enter in an <input> outside a form is not gated: a search box would ask every time.
+        if (isEnter && (!/shift\+/i.test(args.key) || /(control|ctrl|meta|cmd)\+/i.test(args.key))) {
           const editable = el.localName === 'textarea' || el.isContentEditable === true;
-          const inForm = el.form || (el.closest ? el.closest('form') : null);
-          if (editable && !inForm) return { submits: true, description: 'Press ' + clean(args.key, 20) + ' in a text box that is not part of a form (it may send or post what is typed)' };
+          if (editable) return { submits: true, description: 'Press ' + clean(args.key, 20) + ' in a text box (it may send or post what is typed)' };
         }
         return { submits: false };
       }

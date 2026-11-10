@@ -223,8 +223,9 @@ function fakeEl(localName, type, form, extra = {}) {
     if (tag && tag !== localName) return false;
     if (!attr) return true;
     if (attr === 'type') return type === val;
-    if (attr === 'role') return (rest.attrs && rest.attrs.role) === val;
-    return false;
+    const attrs = rest.attrs || {};
+    if (val === undefined) return attrs[attr] !== undefined;
+    return attrs[attr] === val;
   };
   el.closest = (sel) => (rest.closestMap && rest.closestMap[sel]) || (sel.split(',').some(matches) ? el : null);
   return el;
@@ -243,7 +244,6 @@ test('submitCheck: Enter in a form field and a submit button submit; type=button
   assert.match(r.description, /Press Enter in "card" to submit the form "checkout" \(POST https:\/\/shop\.example\/pay\)/);
   assert.equal(check(fakeEl('input', 'text', null), 'Enter').submits, false, 'a field outside a form');
   assert.equal(check(fakeEl('input', 'checkbox', f), 'Enter').submits, false);
-  assert.equal(check(fakeEl('textarea', 'textarea', f), 'Enter').submits, false);
   const pay = fakeEl('button', 'submit', f, { value: 'Pay now' });
   assert.equal(check(pay, 'Enter').submits, true);
   assert.equal(check(pay, ' ').submits, true);
@@ -291,13 +291,60 @@ test('submitCheck: Enter in a textarea or editable region outside a form is gate
   const area = fakeEl('textarea', 'textarea', null);
   const r = check(area, 'Enter');
   assert.equal(r.submits, true);
-  assert.match(r.description, /Press Enter in a text box that is not part of a form/);
+  assert.match(r.description, /Press Enter in a text box \(it may send or post/);
   assert.equal(check(area, 'Shift+Enter').submits, false, 'Shift+Enter is a newline');
-  assert.equal(check(fakeEl('textarea', 'textarea', fakeForm()), 'Enter').submits, false, 'inside a form Enter is a newline');
+  assert.equal(check(fakeEl('textarea', 'textarea', fakeForm()), 'Enter').submits, true, 'inside a form too: comment boxes send on Enter');
+  assert.equal(check(fakeEl('textarea', 'textarea', fakeForm()), 'Shift+Enter').submits, false);
   assert.equal(check(fakeEl('div', '', null, { isContentEditable: true }), 'Enter').submits, true);
-  assert.equal(check(fakeEl('div', '', null, { isContentEditable: true, closestMap: { form: fakeForm() } }), 'Enter').submits, false);
+  assert.equal(check(fakeEl('div', '', null, { isContentEditable: true, closestMap: { form: fakeForm() } }), 'Enter').submits, true);
   assert.equal(check(fakeEl('div', '', null, { isContentEditable: false }), 'Enter').submits, false);
   assert.equal(check(area, 'a').submits, false, 'only Enter');
+});
+
+test('submitCheck: Ctrl/Meta+Enter in a textarea is gated; Enter in an input outside a form is not', () => {
+  for (const k of ['Control+Enter', 'Meta+Enter', 'Cmd+Enter']) {
+    assert.equal(check(fakeEl('textarea', 'textarea', null), k).submits, true, k);
+    assert.equal(check(fakeEl('textarea', 'textarea', fakeForm()), k).submits, true, `${k} in a form`);
+    assert.equal(check(fakeEl('div', '', null, { isContentEditable: true }), k).submits, true, `${k} contenteditable`);
+  }
+  assert.equal(check(fakeEl('input', 'text', null), 'Enter').submits, false, 'a search box outside a form is left alone');
+  assert.equal(check(fakeEl('input', 'search', null), 'Enter').submits, false);
+});
+
+test('submitCheck: disguised or unusual risky labels and controls are gated', () => {
+  const cases = [
+    ['zero-width space first', 'button', 'button', { text: '\u200bDelete account' }],
+    ['zero-width joiner inside the lead', 'button', 'button', { text: '\u2060\u200dPay now' }],
+    ['emoji first', 'button', 'button', { text: '\u{1F6D2} Checkout' }],
+    ['full-width letters (NFKC)', 'button', 'button', { text: '\uFF24\uFF45\uFF4C\uFF45\uFF54\uFF45' }],
+    ['risky word later in the label', 'button', 'button', { text: 'Yes, delete it' }],
+    ['proceed to checkout', 'a', '', { text: 'Proceed to checkout' }],
+    ['place your order', 'button', 'button', { text: 'Place your order' }],
+    ['menuitem', 'div', '', { text: 'Delete', attrs: { role: 'menuitem' } }],
+    ['menuitemradio', 'div', '', { text: 'Delete', attrs: { role: 'menuitemradio' } }],
+    ['menuitemcheckbox', 'div', '', { text: 'Delete', attrs: { role: 'menuitemcheckbox' } }],
+    ['div with onclick', 'div', '', { text: 'Pay now', attrs: { onclick: 'go()' } }],
+    ['div with tabindex', 'div', '', { text: 'Pay now', attrs: { tabindex: '0' } }],
+    ['bare span, own text', 'span', '', { text: 'Pay now' }],
+  ];
+  for (const [name, tag, type, extra] of cases) {
+    const el = fakeEl(tag, type, null, extra);
+    const c = click(el);
+    assert.equal(c.submits, true, `click: ${name}`);
+    assert.equal(check(el, 'Enter').submits, true, `Enter: ${name}`);
+  }
+});
+
+test('submitCheck: Next, Home and a plain link stay ungated with the wider match', () => {
+  for (const label of ['Next', 'Home', 'About us', '\u{1F3E0} Home', 'Read the docs', 'Show more results']) {
+    assert.equal(click(fakeEl('a', '', null, { text: label })).submits, false, label);
+    assert.equal(click(fakeEl('div', '', null, { text: label, attrs: { role: 'menuitem' } })).submits, false, `menuitem ${label}`);
+    assert.equal(click(fakeEl('span', '', null, { text: label })).submits, false, `span ${label}`);
+  }
+  // A text field's own value is never a label, even with no pressable around it.
+  assert.equal(click(fakeEl('input', 'text', null, { value: 'delete me' })).submits, false);
+  // Prompting on these is acceptable.
+  for (const label of ['Sign in', 'Posts', 'Accept cookies', 'Order history']) assert.equal(click(fakeEl('a', '', null, { text: label })).submits, true, label);
 });
 
 test('submitCheck: a label that wraps or points at a submit control resolves to it', () => {
