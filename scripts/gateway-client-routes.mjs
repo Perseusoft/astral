@@ -34,7 +34,8 @@
  * to be marked `derived: false` so the exemption is visible.
  *
  * Deliberately skipped:
- *   - test files (`*.test.ts`) and Rust `#[cfg(test)] mod` blocks — fixtures
+ *   - test files (`*.test.ts`, Rust `tests.rs` / `testkit.rs` / `interop.rs`)
+ *     and Rust `#[cfg(test)] mod` blocks — fixtures
  *     like `/v1/mark/9f2c` are not routes, and a gate that collects them would
  *     teach everyone to add exemptions by reflex;
  *   - whole-line comments — this file's own prose names routes it does not call;
@@ -61,7 +62,9 @@ const CLIENT_SOURCES = [
   { dir: "packages/astral-ui/src", exts: [".ts", ".tsx"] },
 ];
 
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+// Rust files that are only ever compiled under `#[cfg(test)]` (declared as
+// `#[cfg(test)] mod tests;` and so on): their paths are fixtures, not calls.
+const TEST_FILE = /(\.(test|spec)\.[cm]?[jt]sx?|^(tests|testkit|interop)\.rs)$/;
 
 /**
  * A path written right after the gateway base.
@@ -151,6 +154,9 @@ export function clientGatewayCalls() {
       for (const [lineNo, line] of lines) {
         if (COMMENT_LINE.test(line)) continue;
         for (const match of line.matchAll(ROUTE)) {
+          // `"/v1/install/"` closing on a quote is a prefix being tested
+          // (`path.starts_with("/v1/install/")`), not a route being called.
+          if (match[0].endsWith("/") && /["'`]/.test(line[match.index + match[0].length] ?? "")) continue;
           const path = normalise(match[0]);
           if (path === "/v1" || path === "") continue;
           calls.push({

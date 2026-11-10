@@ -75,6 +75,24 @@ export const CALL = "call";
 /** @type {ContractRoute[]} */
 export const CONTRACT = [
   {
+    path: "/v1/install/enroll",
+    method: "POST",
+    probe: REJECTS_EMPTY_BODY,
+    // Against a gateway that gates it (the production posture) an unsigned probe
+    // is a 401, which the check reads as "mounted, refused before running".
+    breaks:
+      "the free tier for every install: with no enrolment there is no install credential, so " +
+      "every /v1/llm and /v1/chat call is refused with install_required and BYOK is the only way left",
+  },
+  {
+    path: "/v1/install/refresh",
+    method: "POST",
+    probe: REJECTS_EMPTY_BODY,
+    breaks:
+      "credential renewal: installs keep working until their token expires (30 days), then " +
+      "re-enrol, so the failure is delayed and shows up as a burst of enrolments",
+  },
+  {
     path: "/v1/web/search",
     method: "POST",
     probe: CALL,
