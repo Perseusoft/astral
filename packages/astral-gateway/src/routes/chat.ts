@@ -27,6 +27,7 @@ import { parseLanguagePreference } from "../agent/content-language.js";
 import { serviceUrl } from "../agent/executor.js";
 import { serviceLanguageInfo } from "../agent/service-languages.js";
 import { translateFields, type UadpObjectLike } from "../agent/translate-fields.js";
+import { READABILITY_HTML_MAX_CHARS, READABILITY_URL_MAX_CHARS } from "../limits.js";
 import { objectLanguage } from "../agent/uadp-objects.js";
 import { LANGUAGE_FLOOR, LangTagSchema, primarySubtag } from "@astral/uadp-core";
 import {
@@ -581,8 +582,9 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
     },
     {
       body: t.Object({
-        url: t.String({ minLength: 10, maxLength: 2048 }),
-        html: t.Optional(t.String({ maxLength: 5_000_000 })),
+        url: t.String({ minLength: 10, maxLength: READABILITY_URL_MAX_CHARS }),
+        // Sized against GATEWAY_MAX_BODY_BYTES in src/limits.ts.
+        html: t.Optional(t.String({ maxLength: READABILITY_HTML_MAX_CHARS })),
       }),
       detail: {
         tags: [TAG.agent],

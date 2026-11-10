@@ -968,6 +968,40 @@ describe("work done for unsigned callers", () => {
   });
 });
 
+describe("body cap versus the readability schema", () => {
+  const limits = import("../src/limits.js");
+
+  it("the default cap covers the worst-case JSON body of the largest legal html", async () => {
+    const l = await limits;
+    expect(l.READABILITY_WORST_CASE_BODY_BYTES).toBeLessThan(l.DEFAULT_MAX_BODY_BYTES);
+    // And the real worst case, built rather than computed: control characters are
+    // written \u0001 (6 bytes each) by JSON.stringify.
+    const url = "https://example.com/" + "a".repeat(l.READABILITY_URL_MAX_CHARS - 20);
+    const body = JSON.stringify({ url, html: "\u0001".repeat(l.READABILITY_HTML_MAX_CHARS) });
+    expect(Buffer.byteLength(body)).toBeLessThan(l.DEFAULT_MAX_BODY_BYTES);
+  });
+
+  it("a real server at the default cap takes html at the schema limit and refuses one char more", async () => {
+    const l = await limits;
+    const { config } = await import("../src/config.js");
+    const app = new Elysia().use(chatRoutes).listen({ port: 0, maxRequestBodySize: config.maxBodyBytes });
+    const send = (html: string) =>
+      fetch(`http://127.0.0.1:${app.server!.port}/v1/agent/readability`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: "https://example.com/story", html }),
+      });
+    try {
+      const atLimit = await send("\u0001".repeat(l.READABILITY_HTML_MAX_CHARS));
+      expect(atLimit.status).not.toBe(413);
+      expect(atLimit.status).not.toBe(422);
+      expect((await send("a".repeat(l.READABILITY_HTML_MAX_CHARS + 1))).status).toBe(422);
+    } finally {
+      app.stop();
+    }
+  });
+});
+
 /** One raw HTTP/1.1 request over TCP, so the path reaches the server exactly as written. */
 async function rawRequest(port: number, method: string, rawPath: string, extraHeaders = "", body = "{}") {
   const { connect } = await import("node:net");
