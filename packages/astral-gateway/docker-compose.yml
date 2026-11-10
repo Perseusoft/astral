@@ -1,5 +1,8 @@
 services:
   astral-gateway:
+    # Pinned so the deploy workflow can run the volume chown with the image it
+    # just built (no `alpine` pull). Same tag deploy.sh builds.
+    image: astral-gateway
     build:
       context: ../../
       dockerfile: packages/astral-gateway/Dockerfile

@@ -92,7 +92,9 @@ jobs:
             # must match packages/astral-gateway/Dockerfile (useradd --uid 10001).
             # The name is pinned by `name:` in docker-compose.yml (no project prefix).
             GATEWAY_UID=10001
-            docker run --rm -v astral-gateway-metering:/v alpine chown -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
+            # Runs with the image just built (Debian, `chown` on PATH), as root, so the
+            # deploy never depends on pulling `alpine` from a registry.
+            docker run --rm --user 0 --entrypoint chown -v astral-gateway-metering:/v astral-gateway -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
             docker compose -f packages/astral-gateway/docker-compose.yml up -d --remove-orphans
             # Health check from the VPS itself: the port is published on 127.0.0.1 only.
             if ! curl -fsS --retry 12 --retry-delay 5 --retry-connrefused --max-time 10 http://127.0.0.1:47893/health >/dev/null; then

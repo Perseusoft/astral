@@ -130,7 +130,8 @@ docker run -d \
 # its database. GATEWAY_UID must match the uid in packages/astral-gateway/Dockerfile
 # (useradd --uid 10001).
 GATEWAY_UID=10001
-docker run --rm -v astral-gateway-metering:/v alpine chown -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
+# Uses the image built above (Debian, `chown` on PATH), as root: no `alpine` pull.
+docker run --rm --user 0 --entrypoint chown -v astral-gateway-metering:/v astral-gateway -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
 
 # The gateway runs as uid 10001 (not root) and the image sets
 # PLAYWRIGHT_BROWSERS_PATH=/ms-playwright, so the host cache is mounted there.
