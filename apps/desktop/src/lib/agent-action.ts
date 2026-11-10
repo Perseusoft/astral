@@ -6,6 +6,7 @@
 import { dataStore } from '../store/data';
 import type { DataItem } from '../store/data';
 import { gatewayFetch } from './gateway-fetch';
+import { gatewayRefusalMessage } from './gateway-refusal';
 import { language } from '../store/language';
 import { t } from '../i18n';
 
@@ -62,7 +63,9 @@ export async function runAgentAction(
       }),
     });
     if (!res.ok || !res.body) {
-      const err = await res.text().catch(() => res.statusText);
+      // The gateway turning this install away has its own sentence; anything
+      // else keeps the raw text.
+      const err = (await gatewayRefusalMessage(res)) ?? (await res.text().catch(() => res.statusText));
       dataStore.updateSynthesis(panelId, { status: 'error', error: err });
       return panelId;
     }

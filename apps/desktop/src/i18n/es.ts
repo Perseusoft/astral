@@ -39,6 +39,8 @@ export default {
   'error.ai_busy': 'La IA está saturada ahora mismo. Inténtalo de nuevo en un minuto.',
   'error.check_connection': 'Revisa tu conexión.',
   'error.gateway_unreachable': 'No se pudo conectar con el gateway ({url}). {detail}',
+  'gateway.refused.install': 'El nivel gratuito no está disponible para esta instalación. Añade tu propia clave de proveedor en Ajustes para seguir.',
+  'gateway.refused.signature': 'El gateway no pudo verificar esta petición. Comprueba que el reloj de tu equipo esté en hora e inténtalo de nuevo.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
   'error.prefixed': 'Error: {detail}',
   'error.quota.gemini': 'La capa gratuita de Gemini se quedó sin cuota. Cambia a Qwen o Llama en el selector de modelo (arriba a la derecha) para continuar.',

@@ -78,6 +78,7 @@ import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
 import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
 import { gatewayFetch } from '../../lib/gateway-fetch';
+import { gatewayRefusalMessage } from '../../lib/gateway-refusal';
 import { formatDate, formatDateTime, formatNumber } from '../../lib/format-locale';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
@@ -5522,7 +5523,10 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
           language: language(),
         }),
       });
-      if (!res.ok || !res.body) { setAiResponse(t('noteeditor.ai_unreachable')); return; }
+      if (!res.ok || !res.body) {
+        setAiResponse((await gatewayRefusalMessage(res)) ?? t('noteeditor.ai_unreachable'));
+        return;
+      }
 
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -6474,6 +6478,11 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
           new_items: newItems,
         }),
       });
+      const refusal = await gatewayRefusalMessage(res);
+      if (refusal) {
+        setChatHistory(h => [...h, { role: 'assistant', content: t('chart.failed', { detail: refusal }) }]);
+        return;
+      }
       const json = await res.json();
       if (!json.success || !json.data) {
         setChatHistory(h => [...h, { role: 'assistant', content: t('chart.failed', { detail: json.error ?? t('common.unknown_error') }) }]);
