@@ -320,6 +320,15 @@ async fn a_saved_test_types_its_credential_natively_and_the_secret_is_nowhere() 
     assert!(file.exists());
     let again = c.call("test_save", json!({"name": "Login demo", "script": SCRIPT})).await;
     assert_eq!(serde_json::from_str::<Value>(&text(&again)).unwrap()["id"], "login-demo-2", "no silent overwrite");
+    // An agent cannot vouch for its own test: readOnly is a request until a person approves it (#42).
+    let ro = c.call("test_save", json!({"name": "Read only claim", "script": "return 1", "readOnly": true})).await;
+    let ro: Value = serde_json::from_str(&text(&ro)).unwrap();
+    assert_eq!((ro["readOnly"].as_bool(), ro["readOnlyApproved"].as_bool()), (Some(true), Some(false)), "{ro}");
+    assert!(ro["warnings"].to_string().contains("approves it as read-only"), "{ro}");
+    let header = std::fs::read_to_string(root.join(".astral/tests/read-only-claim.astral.js")).unwrap();
+    assert!(!header.contains("readOnlyApproved"), "{header}");
+    let listed = text(&c.call("test_list", json!({})).await);
+    assert!(listed.contains("read-only-claim") && !listed.contains("[readOnly]"), "{listed}");
     let tmp = c.call("test_save", json!({"name": "Scratch", "script": "return 1", "temporary": true, "ttlDays": 2})).await;
     let tmp: Value = serde_json::from_str(&text(&tmp)).unwrap();
     assert!(tmp["expiresAt"].as_i64().unwrap() > 0 && dir.path().join("tests/scratch.astral.js").exists());

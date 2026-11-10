@@ -26,14 +26,19 @@
 //! * **Values anywhere** ([`redact_secret_values`]): JWTs, `Bearer`/`Basic`/
 //!   `Token` credentials, and API keys with a well-known prefix (`sk_live_`,
 //!   `pk_live_`, `sk-…`, `ghp_`/`gho_`/…, `github_pat_`, `xoxb-`/…, `AKIA…`,
-//!   `AIza…`, `glpat-`, `npm_`, `whsec_`).
+//!   `AIza…`, `glpat-`, `npm_`, `whsec_`, and the LLM providers' `gsk_` (Groq),
+//!   `xai-`, `csk-` (Cerebras), `nvapi-`, `hf_` (Hugging Face)).
+//! * **Registered literals** ([`set_literal_secrets`]): exact secret values
+//!   the host knows (the user's stored provider keys), scrubbed from every
+//!   tool result and report whatever their shape.
 //!
 //! Header names have their own, broader rule (`capture::is_sensitive_header`):
 //! a header's whole purpose is often authentication. `js/capture.js` mirrors
 //! these rules page-side; Rust re-applies them because the page owns that
 //! copy.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, RwLock};
 
 use regex::Regex;
 use serde_json::Value;
@@ -154,14 +159,65 @@ static PREFIXED_KEY: LazyLock<Regex> = LazyLock::new(|| {
         r"|AIza[0-9A-Za-z_-]{35}",
         r"|glpat-[A-Za-z0-9_-]{20,}",
         r"|npm_[A-Za-z0-9]{36}",
+        // LLM providers. No lookbehind in this engine: each prefix is its own
+        // alternative, so `csk-` is not swallowed by (or hidden from) `sk-`.
+        r"|gsk_[A-Za-z0-9]{20,}",
+        r"|xai-[A-Za-z0-9]{20,}",
+        r"|csk-[A-Za-z0-9]{20,}",
+        r"|nvapi-[A-Za-z0-9_-]{20,}",
+        r"|hf_[A-Za-z0-9]{30,}",
         r")"
     ))
 });
 
-/// Replace credential-shaped values wherever they appear in text.
+/// Shortest literal worth scrubbing: shorter ones would mask ordinary text.
+pub const MIN_LITERAL_CHARS: usize = 8;
+
+/// Exact secret values the host registered, by source.
+static LITERALS: LazyLock<RwLock<HashMap<String, Vec<String>>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Register the literal secret values of one `source` (e.g. `"byok"`),
+/// replacing what that source registered before; an empty list clears it.
+/// Every tool result, audit-adjacent text and report passes through
+/// [`redact_secret_values`] / [`scrub_literals`], so a registered value never
+/// leaves the app even when it has no recognisable shape. Values shorter than
+/// [`MIN_LITERAL_CHARS`] are ignored. The values live in memory only.
+pub fn set_literal_secrets<I, S>(source: &str, values: I)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut vals: Vec<String> = values.into_iter().map(|v| v.as_ref().trim().to_owned()).filter(|v| v.chars().count() >= MIN_LITERAL_CHARS).collect();
+    // Longest first: a value that contains another is masked whole.
+    vals.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    vals.dedup();
+    let mut map = LITERALS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if vals.is_empty() {
+        map.remove(source);
+    } else {
+        map.insert(source.to_owned(), vals);
+    }
+}
+
+/// Mask the registered literal secrets in `s` (see [`set_literal_secrets`]).
+#[must_use]
+pub fn scrub_literals(s: &str) -> String {
+    let map = LITERALS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut out = std::borrow::Cow::Borrowed(s);
+    for v in map.values().flatten() {
+        if out.contains(v.as_str()) {
+            out = std::borrow::Cow::Owned(out.replace(v.as_str(), REDACTED));
+        }
+    }
+    out.into_owned()
+}
+
+/// Replace credential-shaped values wherever they appear in text, and the
+/// literal secrets the host registered.
 #[must_use]
 pub fn redact_secret_values(s: &str) -> String {
-    let s = JWT.replace_all(s, "[redacted-jwt]");
+    let s = scrub_literals(s);
+    let s = JWT.replace_all(&s, "[redacted-jwt]");
     let s = AUTH_SCHEME.replace_all(&s, |c: &regex::Captures<'_>| {
         // After "Bearer"/"Basic" a long run is a credential; after "token" it
         // may be prose ("token validation_failed"), so it needs digits too.
@@ -296,6 +352,11 @@ mod tests {
             "AIzaSyA1234567890abcdefghijklmnopqrstuv",
             "sk-proj-abcdefghijklmnopqrstuvwx",
             "pk_live_1234567890abcdef",
+            "gsk_abcdefghijklmnopqrstuvwxyz0123456789ABCDEF",
+            "xai-abcdefghijklmnopqrstuvwxyz0123456789",
+            "csk-abcdefghijklmnopqrstuvwxyz0123456789",
+            "nvapi-abcdefghijklmnopqrstuvwxyz_0123456789-AB",
+            "hf_abcdefghijklmnopqrstuvwxyzABCDEFGH",
         ] {
             let out = redact_secret_values(&format!("x {secret} y"));
             assert!(!out.contains(secret), "{secret} -> {out}");
@@ -305,6 +366,38 @@ mod tests {
         assert!(!looks_secret("payment_gateway_error"));
         assert!(!looks_secret("E_CARD_DECLINED_2"));
         assert!(looks_secret("a1b2c3d4e5f6a7b8c9d0"));
+    }
+
+    #[test]
+    fn provider_keys_are_caught_in_context_and_ordinary_words_survive() {
+        for text in [
+            "GROQ_API_KEY=gsk_abcdefghijklmnopqrstuvwxyz0123456789",
+            "{\"key\":\"csk-abcdefghijklmnopqrstuvwxyz0123456789\"}",
+            "(csk-abcdefghijklmnopqrstuvwxyz0123456789)",
+            "csk-abcdefghijklmnopqrstuvwxyz0123456789",
+        ] {
+            let out = redact_secret_values(text);
+            assert!(!out.contains("abcdefghijklmnopqrstuvwxyz0123456789"), "{text} -> {out}");
+        }
+        for ok in ["task-abcdefghijklmnopqrstuvwxyz0123", "the hf_ prefix", "xai-short", "disk-abcdefghijklmnopqrstuvwxyz0123"] {
+            assert_eq!(redact_secret_values(ok), ok, "{ok}");
+        }
+    }
+
+    #[test]
+    fn registered_literals_are_scrubbed_by_source_and_clearable() {
+        // Process-wide state: use a source and values no other test touches.
+        let secret = "literal-9f8e-test-value";
+        set_literal_secrets("redact-test", [secret, "short"]);
+        let out = redact_text(&format!("error from provider: {secret} rejected; short stays"));
+        assert!(!out.contains(secret) && out.contains("short stays"), "{out}");
+        let mut v = json!({"message": format!("bad key {secret}"), "n": 1});
+        redact_json(&mut v);
+        assert!(!v.to_string().contains(secret), "{v}");
+        assert!(!scrub_literals(secret).contains("9f8e"));
+        // Replacing the source's set drops the old value.
+        set_literal_secrets("redact-test", Vec::<String>::new());
+        assert_eq!(scrub_literals(secret), secret);
     }
 
     #[test]

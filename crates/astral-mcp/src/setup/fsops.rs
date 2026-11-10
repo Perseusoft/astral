@@ -103,7 +103,7 @@ pub fn write_with_backup(path: &Path, had_file: bool, new: &str, stamp: &str) ->
     let name = target.file_name().map_or_else(|| "config".into(), |n| n.to_string_lossy().into_owned());
     let tmp = dir.join(format!(".{name}.astral-tmp-{}", std::process::id()));
     let result = (|| {
-        fs::write(&tmp, new)?;
+        write_private(&tmp, new)?;
         if had_file {
             let perms = fs::metadata(&target)?.permissions();
             fs::set_permissions(&tmp, perms)?;
@@ -115,6 +115,25 @@ pub fn write_with_backup(path: &Path, had_file: bool, new: &str, stamp: &str) ->
         return Err(SetupError::Io { path: target, source: e });
     }
     Ok(backup)
+}
+
+/// Create `path` (never following or reusing a leftover) with mode 0600 on
+/// Unix, then write `content`. A client config can hold other servers' API
+/// keys: the temp file must not be readable by others even for an instant
+/// (the target's own permissions are copied over it afterwards).
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let _ = fs::remove_file(path);
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(content.as_bytes())?;
+    f.flush()
 }
 
 /// A unified diff of the change, with credential-looking values of the
@@ -168,6 +187,29 @@ mod tests {
         write_with_backup(&link, true, "{\"x\":1}\n", "S").unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "{\"x\":1}\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_file_is_private_from_creation() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().join(".tmp");
+        // A leftover with open permissions is replaced, not reused.
+        fs::write(&tmp, "old").unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&tmp, "secret").unwrap();
+        assert_eq!(fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "secret");
+        // A new config file ends up private; an existing one keeps its mode.
+        let new = dir.path().join("new.json");
+        write_with_backup(&new, false, "{}\n", "S").unwrap();
+        assert_eq!(fs::metadata(&new).unwrap().permissions().mode() & 0o777, 0o600);
+        let old = dir.path().join("old.json");
+        fs::write(&old, "{}").unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o640)).unwrap();
+        write_with_backup(&old, true, "{\"a\":1}\n", "S").unwrap();
+        assert_eq!(fs::metadata(&old).unwrap().permissions().mode() & 0o777, 0o640);
     }
 
     #[test]

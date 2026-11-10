@@ -207,3 +207,35 @@ test('a snapshot without observers says what is unsupported instead of 0', () =>
   assert.ok(Array.isArray(s.types));
   assert.equal(typeof s.doc, 'string');
 });
+
+// submitCheck: would an action submit a form? Fake elements, no DOM.
+function fakeForm(extra = {}) {
+  return { method: 'post', action: 'https://shop.example/pay?x=1', getAttribute: (k) => (k === 'name' ? 'checkout' : null), id: '', ...extra };
+}
+function fakeEl(localName, type, form, extra = {}) {
+  const el = { nodeType: 1, localName, type, form, disabled: false, value: '', name: '', title: '', getAttribute: () => null, ...extra };
+  el.closest = (sel) => (sel === 'button, input' && (localName === 'button' || localName === 'input') ? el : null);
+  return el;
+}
+function check(el, key) {
+  ctx.document = { activeElement: el };
+  ctx.location = { href: 'https://shop.example/cart' };
+  return T.submitCheck({ key });
+}
+
+test('submitCheck: Enter in a form field and a submit button submit; type=button and no form do not', () => {
+  const f = fakeForm();
+  const field = fakeEl('input', 'text', f, { name: 'card' });
+  const r = check(field, 'Enter');
+  assert.equal(r.submits, true);
+  assert.match(r.description, /Press Enter in "card" to submit the form "checkout" \(POST https:\/\/shop\.example\/pay\)/);
+  assert.equal(check(fakeEl('input', 'text', null), 'Enter').submits, false, 'a field outside a form');
+  assert.equal(check(fakeEl('input', 'checkbox', f), 'Enter').submits, false);
+  assert.equal(check(fakeEl('textarea', 'textarea', f), 'Enter').submits, false);
+  const pay = fakeEl('button', 'submit', f, { value: 'Pay now' });
+  assert.equal(check(pay, 'Enter').submits, true);
+  assert.equal(check(pay, ' ').submits, true);
+  assert.equal(check(field, 'Space').submits, false, 'Space in a text field types a space');
+  assert.equal(check(fakeEl('button', 'button', f, { value: 'Cancel' }), 'Enter').submits, false);
+  assert.equal(check(fakeEl('button', 'submit', f, { disabled: true }), 'Enter').submits, false);
+});

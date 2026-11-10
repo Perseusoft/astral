@@ -58,8 +58,16 @@ impl Launched {
     pub async fn shutdown(mut self, grace: Duration) {
         let _ = tokio::time::timeout(grace, self.child.wait()).await;
         self.kill();
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
-        drop(self.profile.take());
+        // Wait for the browser to be gone before its profile is deleted: a
+        // process still writing into it makes the removal fail or leave files.
+        let _ = tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await;
+        if let Some(profile) = self.profile.take() {
+            let path = profile.keep();
+            if !remove_with_retry(&path, PROFILE_REMOVE_ATTEMPTS, PROFILE_REMOVE_DELAY, |p| std::fs::remove_dir_all(p)).await {
+                // stderr: stdout carries the NDJSON stream.
+                eprintln!("astral-test: could not remove the browser's temporary profile {}", path.display());
+            }
+        }
     }
 
     fn kill(&mut self) {
@@ -75,6 +83,25 @@ impl Launched {
         }
         let _ = self.child.start_kill();
     }
+}
+
+/// How often, and how far apart, the profile's removal is tried.
+const PROFILE_REMOVE_ATTEMPTS: u32 = 10;
+const PROFILE_REMOVE_DELAY: Duration = Duration::from_millis(100);
+
+/// Remove `path` with `remove`, trying again after `delay` while it fails (a
+/// helper process of the browser may still be closing its files). A path that
+/// is already gone counts as removed. `true` when it is gone.
+async fn remove_with_retry(path: &Path, attempts: u32, delay: Duration, mut remove: impl FnMut(&Path) -> std::io::Result<()>) -> bool {
+    for n in 0..attempts.max(1) {
+        match remove(path) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) if n + 1 < attempts => tokio::time::sleep(delay).await,
+            Err(_) => {}
+        }
+    }
+    false
 }
 
 impl Drop for Launched {
@@ -294,6 +321,26 @@ pub fn parse_json_version(raw: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_profile_removal_is_retried_and_a_missing_one_is_fine() {
+        let mut calls = 0;
+        let ok = remove_with_retry(Path::new("/x"), 5, Duration::from_millis(1), |_| {
+            calls += 1;
+            if calls < 3 { Err(std::io::Error::other("directory not empty")) } else { Ok(()) }
+        })
+        .await;
+        assert!(ok && calls == 3);
+        assert!(!remove_with_retry(Path::new("/x"), 3, Duration::from_millis(1), |_| Err(std::io::Error::other("busy"))).await);
+        assert!(remove_with_retry(Path::new("/x"), 3, Duration::from_millis(1), |_| Err(std::io::ErrorKind::NotFound.into())).await);
+        // A real folder with content goes.
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("profile");
+        std::fs::create_dir_all(p.join("Default")).unwrap();
+        std::fs::write(p.join("Default/x"), "1").unwrap();
+        assert!(remove_with_retry(&p, 3, Duration::from_millis(1), |p| std::fs::remove_dir_all(p)).await);
+        assert!(!p.exists());
+    }
 
     #[test]
     fn devtools_lines() {

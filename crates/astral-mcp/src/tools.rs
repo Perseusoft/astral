@@ -202,6 +202,12 @@ pub fn url_matches(url: &str, pattern: &str) -> bool {
     true
 }
 
+/// Asked before each step of a `batch` (see [`Handler::batch_guarded`]).
+/// `Err` is the step's error: the step does not run and the batch stops.
+pub(crate) trait StepGuard: Send + Sync {
+    fn before_step<'a>(&'a self, tool: &'a str, args: &'a Map<String, Value>) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+}
+
 /// A step result that counts as a failure in a `batch`.
 #[must_use]
 pub fn step_failed(v: &Value) -> bool {
@@ -986,6 +992,14 @@ impl<H: Host> Handler<H> {
     }
 
     async fn batch(&self, id: &str, tab: Option<&TabInfo>, tabs: &[TabInfo], settings: &Settings, args: &Map<String, Value>) -> ToolOut {
+        self.batch_guarded(id, tab, tabs, settings, args, None).await
+    }
+
+    /// [`Self::batch`] with an optional [`StepGuard`] asked before each step
+    /// (in-process callers re-check their origin scope and confirm form
+    /// submissions there). A guard refusal is the step's error and stops the
+    /// batch, as any step failure does.
+    pub(crate) async fn batch_guarded(&self, id: &str, tab: Option<&TabInfo>, tabs: &[TabInfo], settings: &Settings, args: &Map<String, Value>, guard: Option<&dyn StepGuard>) -> ToolOut {
         let steps = args.get("steps").and_then(Value::as_array).ok_or("`steps` must be an array of {tool, args}")?;
         if steps.is_empty() || steps.len() > MAX_BATCH_STEPS {
             return Err(format!("a batch has 1 to {MAX_BATCH_STEPS} steps"));
@@ -1000,7 +1014,16 @@ impl<H: Host> Handler<H> {
             step_args.insert("tabId".into(), json!(id));
             let outcome = if BATCH_TOOLS.contains(&tool) {
                 match policy::authorize(settings, tool, Some(id), facts) {
-                    Ok(spec) => self.run(spec, id, tab, tabs, settings, &step_args).await.map(Out::into_step),
+                    Ok(spec) => {
+                        let allowed = match guard {
+                            Some(g) => g.before_step(tool, &step_args).await,
+                            None => Ok(()),
+                        };
+                        match allowed {
+                            Ok(()) => self.run(spec, id, tab, tabs, settings, &step_args).await.map(Out::into_step),
+                            Err(e) => Err(e),
+                        }
+                    }
                     Err(e) => Err(e.to_string()),
                 }
             } else {

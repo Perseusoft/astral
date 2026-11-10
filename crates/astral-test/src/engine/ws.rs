@@ -24,6 +24,9 @@ use tokio_tungstenite::tungstenite::Message;
 /// the slowest thing asked).
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Largest message accepted (full-page screenshots arrive as base64).
+/// How long the WebSocket handshake with the browser may take: an endpoint
+/// that accepts the TCP connection and never answers must not hang the run.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE: usize = 512 << 20;
 
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
@@ -49,8 +52,20 @@ impl Conn {
     ///
     /// The endpoint refused or is not a WebSocket.
     pub async fn connect(url: &str) -> Result<Arc<Self>, String> {
+        Self::connect_within(url, CONNECT_TIMEOUT).await
+    }
+
+    /// [`Self::connect`] with its own handshake time limit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::connect`], or no answer within `limit`.
+    pub async fn connect_within(url: &str, limit: Duration) -> Result<Arc<Self>, String> {
         let cfg = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-        let (ws, _) = tokio_tungstenite::connect_async_with_config(url, Some(cfg), true).await.map_err(|e| format!("could not connect to the DevTools endpoint {url}: {e}"))?;
+        let (ws, _) = tokio::time::timeout(limit, tokio_tungstenite::connect_async_with_config(url, Some(cfg), true))
+            .await
+            .map_err(|_| format!("the DevTools endpoint {url} did not answer the WebSocket handshake within {} ms", limit.as_millis()))?
+            .map_err(|e| format!("could not connect to the DevTools endpoint {url}: {e}"))?;
         let (mut sink, mut stream) = ws.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let conn = Arc::new(Self {
@@ -220,6 +235,22 @@ mod tests {
         assert!(e.contains("(-32601)") && is_unsupported(&e));
         assert!(!is_unsupported("Cannot find context with specified id (-32000)"));
         assert!(is_unsupported("UnknownMethod"));
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_that_accepts_and_never_answers_times_out() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        // Accept, then say nothing.
+        let hold = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            drop(s);
+        });
+        let t0 = std::time::Instant::now();
+        let e = Conn::connect_within(&format!("ws://127.0.0.1:{port}/devtools/browser/x"), Duration::from_millis(200)).await.err().unwrap();
+        assert!(e.contains("did not answer") && t0.elapsed() < Duration::from_secs(5), "{e}");
+        hold.abort();
     }
 
     /// A local WebSocket server that answers every call with its method and

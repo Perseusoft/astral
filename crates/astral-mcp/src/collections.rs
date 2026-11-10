@@ -290,7 +290,7 @@ pub fn plan(root: &Path, cfg: &ProjectConfig, collection_id: &str, env: Option<&
     let mut viewports = Vec::with_capacity(c.tests.len());
     for id in &c.tests {
         let t = saved::read(&dir, id)?;
-        let skip = project::check_protected(cfg, env.as_ref(), &t.meta.id, t.meta.read_only).err();
+        let skip = project::check_protected(cfg, env.as_ref(), &t.meta.id, t.meta.runs_on_protected()).err();
         viewports.push(crate::layout::plan_for(cfg, &t.meta, Some(&c))?);
         tests.push((t, skip));
     }
@@ -307,7 +307,7 @@ fn initial(plan: &Plan, id: &str, root: &Path, started_by: Option<String>) -> Co
             CollectionTestResult {
                 id: t.meta.id.clone(),
                 name: t.meta.name.clone(),
-                read_only: t.meta.read_only,
+                read_only: t.meta.runs_on_protected(),
                 status: if skip.is_some() { "skipped" } else { "pending" }.into(),
                 run_id: None,
                 replay_id: None,
@@ -594,7 +594,7 @@ impl<H: Host> Handler<H> {
                 .tests
                 .iter()
                 .map(|id| match tests.iter().find(|t| &t.meta.id == id) {
-                    Some(t) => format!("{id}{}", if t.meta.read_only { " [readOnly]" } else { "" }),
+                    Some(t) => format!("{id}{}", if t.meta.runs_on_protected() { " [readOnly]" } else { "" }),
                     None => format!("{id} [missing]"),
                 })
                 .collect();
@@ -613,7 +613,7 @@ impl<H: Host> Handler<H> {
             "projectRoot": root.display().to_string(),
             "collections": cfg.collections.values().map(|c| json!({
                 "id": c.id, "name": c.name,
-                "tests": c.tests.iter().map(|id| json!({"id": id, "readOnly": tests.iter().find(|t| &t.meta.id == id).map(|t| t.meta.read_only), "exists": tests.iter().any(|t| &t.meta.id == id)})).collect::<Vec<_>>(),
+                "tests": c.tests.iter().map(|id| json!({"id": id, "readOnly": tests.iter().find(|t| &t.meta.id == id).map(|t| t.meta.runs_on_protected()), "exists": tests.iter().any(|t| &t.meta.id == id)})).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "envs": cfg.envs.values().map(|e| json!({"name": e.name, "baseUrl": e.base_url.as_str(), "protected": e.protected})).collect::<Vec<_>>(),
             "defaultEnv": cfg.default_env,
@@ -757,6 +757,7 @@ mod tests {
             expires_at: None,
             project_root: None,
             read_only,
+            read_only_approved: read_only,
             viewports: vec![],
             layout_check: false,
         };
