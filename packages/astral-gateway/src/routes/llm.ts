@@ -23,6 +23,7 @@
  * Headers: X-Astral-Install: <jwt>   X-Gateway-Sig: <timestamp>.<hmac_hex>
  */
 
+import { clientIp } from "../metering/identity.js";
 import { Elysia, t } from "elysia";
 import { llmComplete, getProviders } from "../llm/multi-provider.js";
 import { providerCatalog } from "../llm/model-catalog.js";
@@ -51,12 +52,6 @@ const llmRateTimer = setInterval(() => {
 }, 60_000);
 if (typeof llmRateTimer === "object" && "unref" in llmRateTimer) llmRateTimer.unref();
 
-function clientIp(headers: Record<string, string | undefined>, fallback: string): string {
-  const fwd = headers["x-forwarded-for"];
-  if (fwd) return fwd.split(",").pop()!.trim();
-  return headers["x-real-ip"] ?? fallback;
-}
-
 function enforceLlmRateLimit(ip: string): void {
   const now = Date.now();
   let e = llmRateStore.get(ip);
@@ -79,7 +74,7 @@ const llmBody = t.Object({
   max_tokens: t.Optional(t.Number({ minimum: 1, maximum: 4096 })),
   temperature: t.Optional(t.Number({ minimum: 0, maximum: 2 })),
   provider: t.Optional(t.String({ maxLength: 32 })),
-  model: t.Optional(t.String()),
+  model: t.Optional(t.String({ maxLength: 100 })),
   tools: t.Optional(t.Array(t.Any())),
 });
 

@@ -334,18 +334,24 @@ export class MeteringStore {
    */
   tryConsumeDevice(deviceKey: string, limit: number, now: Date = new Date()): DeviceResult {
     const day = utcDay(now);
-    this.db
-      .query("INSERT OR IGNORE INTO device_usage (device_key, day, count, updated_at) VALUES (?, ?, 0, ?)")
-      .run(deviceKey, day, Date.now());
+    // One transaction: the INSERT OR IGNORE and the conditional UPDATE commit
+    // (or fail) together, so a crash between them cannot leave a zero row and
+    // the pair costs one fsync instead of two.
+    const consume = this.db.transaction((): { count: number } | null => {
+      this.db
+        .query("INSERT OR IGNORE INTO device_usage (device_key, day, count, updated_at) VALUES (?, ?, 0, ?)")
+        .run(deviceKey, day, Date.now());
 
-    const row = this.db
-      .query<{ count: number }, [number, string, string, number]>(
-        `UPDATE device_usage
-            SET count = count + 1, updated_at = ?
-          WHERE device_key = ? AND day = ? AND count < ?
-        RETURNING count`
-      )
-      .get(Date.now(), deviceKey, day, limit);
+      return this.db
+        .query<{ count: number }, [number, string, string, number]>(
+          `UPDATE device_usage
+              SET count = count + 1, updated_at = ?
+            WHERE device_key = ? AND day = ? AND count < ?
+          RETURNING count`
+        )
+        .get(Date.now(), deviceKey, day, limit);
+    });
+    const row = consume();
 
     if (row) return { ok: true, count: row.count };
     return { ok: false, count: this.deviceCount(deviceKey, now) };

@@ -207,6 +207,25 @@ export const config = {
   /** JWT secret shared with astral-sentinel. */
   jwtSecret,
 
+  /** JWT claim policy. Must match astral-sentinel's JWT_ISSUER / JWT_AUDIENCE. */
+  jwt: {
+    issuer: process.env.JWT_ISSUER ?? "astral-sentinel",
+    audience: process.env.JWT_AUDIENCE ?? "astral",
+    /** Reject tokens lacking iss/aud. Default off: legacy tokens stay valid. */
+    requireIssAud: process.env.JWT_REQUIRE_ISS_AUD === "true",
+  },
+
+  /**
+   * Sentinel user ids treated as paid/trusted (comma-separated). Empty by
+   * default: a Sentinel JWT alone does not lift any free-tier limit.
+   */
+  trustedUserIds: new Set(
+    (process.env.GATEWAY_TRUSTED_USER_IDS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  ),
+
   /** Rate limits per minute. */
   rateLimit: {
     authenticated: rateLimitAuthenticated,

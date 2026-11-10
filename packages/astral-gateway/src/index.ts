@@ -11,6 +11,8 @@ import { markRoutes } from "./routes/mark.js";
 import { prismRoutes } from "./routes/prism.js";
 import { healthRoutes } from "./routes/health.js";
 import { getMeteringStore } from "./metering/meter.js";
+import { publicErrorBody } from "./errors.js";
+import { logPostureWarnings } from "./security-posture.js";
 import { referenceBootLine, referenceRoutes } from "./openapi/reference.js";
 
 const app = new Elysia()
@@ -45,7 +47,7 @@ const app = new Elysia()
   )
 
   // ─── Global error handler ──────────────────────────────────────────────
-  .onError(({ error, set }) => {
+  .onError(({ error, code, set }) => {
     const status = (error as { status?: unknown }).status;
     if (status) set.status = status as number;
 
@@ -59,9 +61,10 @@ const app = new Elysia()
       return quota;
     }
 
-    if (!set.status || set.status === 200) set.status = 500;
-    const message = "message" in error ? (error as { message: string }).message : String(error);
-    return { error: message ?? "Internal Server Error" };
+    // Fixed messages for 5xx and validation failures; detail goes to the log.
+    const shaped = publicErrorBody(error, code, status as number | undefined, set.status);
+    set.status = shaped.status;
+    return shaped.body;
   })
 
   // ─── Install enrolment (must be reachable with no credential) ─────────
@@ -122,6 +125,7 @@ console.log(
   `${installBootLine()} · ${installCounts.total} enrolled, ${installCounts.revoked} revoked`
 );
 console.log(referenceBootLine());
+logPostureWarnings();
 
 console.log(`
   ╔══════════════════════════════════════════════╗

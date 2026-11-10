@@ -34,5 +34,8 @@ RUN bun install --production
 COPY packages/astral-sentinel/src/ ./src/
 
 ENV SENTINEL_PORT=4009
+# Unprivileged runtime user. Sentinel writes nothing to disk (Postgres holds
+# the state), so no volume ownership needs to change.
+USER bun
 EXPOSE 4009
 CMD ["bun", "run", "src/index.ts"]
