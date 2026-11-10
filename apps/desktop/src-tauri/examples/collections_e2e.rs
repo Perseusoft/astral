@@ -6,8 +6,14 @@
 //!   collection `smoke` of a readOnly test and a test that is not;
 //! * `collection_run` on `local` runs both in order in one tab and writes a
 //!   collection report linking each test's report;
-//! * on `prod` the non-readOnly test is skipped with the refusal, and
-//!   `test_run` of it is refused — also through a bare URL on prod's origin;
+//! * on `prod` a readOnly test counts only once a person approved it (the
+//!   approval store, outside the project; MCP cannot approve). The example
+//!   plays that person through `astral_mcp::approvals`, the same store file
+//!   the app reads under this `HOME`: before the approval the test is listed
+//!   as not approved and refused on `prod`; after it, it runs; re-saving it
+//!   over MCP drops the approval. The non-readOnly test is skipped with the
+//!   refusal, and `test_run` of it is refused — also through a bare URL on
+//!   prod's origin;
 //! * `test_history` lists the runs per env; an unknown test id in a
 //!   collection is an error.
 //!
@@ -75,6 +81,17 @@ fn check(name: &str, ok: bool, detail: &str) {
     }
 }
 
+/// The approval store the app reads under this `HOME` (`devmcp::saved_tests::approval_store`).
+fn store() -> astral_mcp::approvals::ApprovalStore {
+    astral_mcp::approvals::ApprovalStore::new(dirs::data_dir().expect("a data directory under HOME").join("astral").join(astral_mcp::approvals::STORE_FILE))
+}
+
+/// What a person does in the Tests panel: approve the test as it is now.
+fn approve_as_person(root: &Path, id: &str) {
+    let t = astral_mcp::saved::read(&astral_mcp::saved::project_tests_dir(root), id).expect("the saved test");
+    store().approve(Some(root), id, &astral_mcp::approvals::content_hash(&t)).expect("write the approval");
+}
+
 fn make_project(home: &Path, base: &str) -> PathBuf {
     let root = home.join("devlab-collections");
     std::fs::create_dir_all(root.join(".git")).unwrap();
@@ -128,9 +145,9 @@ async fn scenario(home: PathBuf) {
 
     set_collections(&root, &json!({ "smoke": { "name": "Smoke", "tests": ["login-page-loads", "login-page-writes"] }, "broken": { "name": "Broken", "tests": ["nope"] } }));
     let l = mcp.call("collections_list", json!({})).await;
-    check("collections_list shows order, readOnly, missing ids and protected envs", {
+    check("collections_list shows order, missing ids and protected envs; an unapproved readOnly test is not marked", {
         let t = text(&l);
-        t.contains("smoke «Smoke»: login-page-loads [readOnly] → login-page-writes") && t.contains("nope [missing]") && t.contains("env prod (protected")
+        t.contains("smoke «Smoke»: login-page-loads → login-page-writes") && t.contains("nope [missing]") && t.contains("env prod (protected") && !t.contains("[readOnly]")
     }, &text(&l));
     let r = mcp.call("collection_run", json!({"id": "smoke"})).await;
     check("an unknown test id in any collection is an error", r["isError"] == true && text(&r).contains("no saved test nope"), &text(&r));
@@ -149,10 +166,23 @@ async fn scenario(home: PathBuf) {
     check("each test has its report path", d["perTest"].as_array().is_some_and(|a| a.iter().all(|t| t["reportPath"].as_str().is_some_and(|p| Path::new(p).is_file()))), &d.to_string());
     println!("      report: {}", html_path.display());
 
+    // The readOnly flag the agent saved is only a claim: nobody approved it yet.
+    let r = mcp.call("test_run", json!({"id": "login-page-loads", "env": "prod"})).await;
+    check("before approval the readOnly test is refused on the protected env", r["isError"] == true && text(&r).contains("marked readOnly but has no current approval"), &text(&r));
+    let r = mcp.call("collection_run", json!({"id": "smoke", "env": "prod"})).await;
+    check(
+        "before approval the collection has nothing to run and says why",
+        r["isError"] == true && text(&r).contains("nothing to run") && text(&r).contains("marked readOnly but has no current approval"),
+        &text(&r),
+    );
+
+    approve_as_person(&root, "login-page-loads");
+    let l = mcp.call("collections_list", json!({})).await;
+    check("after approval collections_list marks the test readOnly", text(&l).contains("smoke «Smoke»: login-page-loads [readOnly] → login-page-writes"), &text(&l));
     let r = mcp.call("collection_run", json!({"id": "smoke", "env": "prod"})).await;
     let d = data(&r);
     check(
-        "on the protected env the readOnly test runs and the other is skipped",
+        "on the protected env the approved readOnly test runs and the other is skipped",
         d["protected"] == true && d["passed"] == 1 && d["skipped"] == 1 && d["perTest"][1]["status"] == "skipped" && d["perTest"][1]["reason"].as_str().is_some_and(|w| w.contains("not marked readOnly")),
         &format!("{}\n{d}", text(&r)),
     );
@@ -171,6 +201,14 @@ async fn scenario(home: PathBuf) {
     let lines: Vec<String> = text(&h).lines().filter(|l| l.contains(" UTC ")).map(str::to_owned).collect();
     check("test_history per env", lines.len() == 1 && lines[0].contains("(collection col-"), &text(&h));
     check("the history file is in the data folder", data_dir.join("test-history.jsonl").is_file(), "");
+
+    // Saving over MCP changes the content: the approval no longer matches.
+    let s = mcp.call("test_save", json!({"name": "Login page loads", "script": OPEN_LOGIN, "readOnly": true, "replace": true})).await;
+    check("re-saving the test over MCP", text(&s).contains("login-page-loads"), &text(&s));
+    let l = mcp.call("collections_list", json!({})).await;
+    check("after a re-save the test is no longer marked readOnly", !text(&l).contains("[readOnly]"), &text(&l));
+    let r = mcp.call("test_run", json!({"id": "login-page-loads", "env": "prod"})).await;
+    check("after a re-save it is refused on the protected env again", r["isError"] == true && text(&r).contains("marked readOnly but has no current approval"), &text(&r));
 
     let _ = child.kill().await;
     std::process::exit(0);
