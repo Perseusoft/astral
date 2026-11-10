@@ -289,15 +289,25 @@ describe("settings", () => {
     expect(sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY}`, GATEWAY_SIG_MODE: "optional" }).mode).toBe("optional");
   });
   it("maps the legacy GATEWAY_API_KEY to kid 0", () => {
-    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY }).keys).toEqual([{ kid: "0", secret: APP_KEY }]);
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_SIG_MODE: "optional" }).keys).toEqual([
+      { kid: "0", secret: APP_KEY },
+    ]);
     // The new variable wins when both are set.
     expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_API_KEYS: `b:${SECOND_KEY}` }).keys[0]?.kid).toBe("b");
+  });
+  it("refuses to boot on a legacy GATEWAY_API_KEY without an explicit GATEWAY_SIG_MODE", () => {
+    expect(() => sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY })).toThrow(/GATEWAY_API_KEY.*GATEWAY_SIG_MODE/);
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_SIG_MODE: "required" }).mode).toBe("required");
+    // GATEWAY_API_KEYS keeps its default.
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY}` }).mode).toBe("required");
+    // When the new variable wins, the legacy one is ignored and needs no mode.
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_API_KEYS: `b:${SECOND_KEY}` }).mode).toBe("required");
   });
   it("refuses malformed keys", () => {
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: "a:short" })).toThrow(/at least 32/);
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: `bad kid:${APP_KEY}` })).toThrow(/kid/);
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY},a:${SECOND_KEY}` })).toThrow(/duplicate/);
-    expect(() => sig.resolveSigSettings({ GATEWAY_API_KEY: "short" })).toThrow();
+    expect(() => sig.resolveSigSettings({ GATEWAY_API_KEY: "short", GATEWAY_SIG_MODE: "optional" })).toThrow();
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY}`, GATEWAY_SIG_MODE: "bogus" })).toThrow();
   });
   it("accepts several kids", () => {
@@ -415,6 +425,7 @@ describe("app signature", () => {
     it("maps the legacy GATEWAY_API_KEY to kid 0", async () => {
       delete process.env.GATEWAY_API_KEYS;
       process.env.GATEWAY_API_KEY = APP_KEY;
+      process.env.GATEWAY_SIG_MODE = "required";
       expect((await ping({ app: { kid: "0", secret: APP_KEY } })).status).toBe(200);
       expect((await ping({ app: { kid: KID, secret: APP_KEY } })).status).toBe(401);
       await settle();
