@@ -212,11 +212,31 @@ export const BrowserPanelBody: Component<Props> = (props) => {
   // stacking order — not just this one. Dragging a sibling panel over this
   // browser panel (or bringing it to front) doesn't change this panel's own
   // bounds, so none of the other effects above would otherwise catch it.
+  //
+  // Depends only on what the occlusion check reads: this panel's own frame and
+  // stacking, every other panel's stacking and visibility, and the frame of the
+  // ones that are actually above this one and shown. A sibling below this panel
+  // (or hidden) moving does not re-run it. Syncs are coalesced to one per frame.
+  let syncQueued = false;
+  const queueSync = () => {
+    if (syncQueued) return;
+    syncQueued = true;
+    requestAnimationFrame(() => {
+      syncQueued = false;
+      syncBounds();
+    });
+  };
   createEffect(() => {
+    const own = dataStore.panels.find((p) => p.id === props.panelId);
+    if (own) { void own.x; void own.y; void own.width; void own.height; void own.zIndex; void own.hidden; void own.minimized; }
     for (const p of dataStore.panels) {
-      void p.x; void p.y; void p.width; void p.height; void p.zIndex; void p.hidden; void p.minimized;
+      if (p.id === props.panelId) continue;
+      void p.zIndex; void p.hidden; void p.minimized;
+      if (own && !p.hidden && !p.minimized && p.zIndex > own.zIndex) {
+        void p.x; void p.y; void p.width; void p.height;
+      }
     }
-    requestAnimationFrame(() => syncBounds());
+    queueSync();
   });
 
   // While the user drags or resizes THIS panel, ResizeObserver does not fire on
@@ -365,6 +385,46 @@ export const BrowserPanelBody: Component<Props> = (props) => {
               MCP tools read. The system's own inspector is a secondary action
               inside the drawer. */}
           <DevtoolsButton tabId={props.panelId} disabled={!panelState()} />
+        </div>
+      </Show>
+
+      <Show when={!props.minimized && panelState()?.error}>
+        <div
+          role="alert"
+          data-browser-nav-error
+          style={{
+            display: 'flex',
+            'align-items': 'center',
+            gap: '8px',
+            padding: '6px 10px',
+            'font-size': 'var(--font-caption)',
+            color: '#ef4444',
+            background: 'rgba(239,68,68,0.08)',
+            'border-bottom': '1px solid rgba(239,68,68,0.3)',
+            'flex-shrink': '0',
+            'line-height': '1.4',
+          }}
+        >
+          <span style={{ flex: '1', 'min-width': '0', 'overflow-wrap': 'anywhere' }}>
+            {t('browser.nav_failed', { error: panelState()!.error! })}
+          </span>
+          <button
+            type="button"
+            data-browser-nav-retry
+            onClick={() => void browserStore.retry(props.panelId)}
+            style={{
+              'flex-shrink': '0',
+              padding: '3px 9px',
+              'border-radius': '6px',
+              border: '1px solid var(--border-default)',
+              background: 'var(--surface-1)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+              font: 'inherit',
+            }}
+          >
+            {t('browser.retry')}
+          </button>
         </div>
       </Show>
 

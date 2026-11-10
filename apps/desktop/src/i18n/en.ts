@@ -2514,4 +2514,9 @@ export default {
   'bookmarks.export.done': 'Exported {n} bookmarks.',
   'settings.bookmarks.title': 'Bookmarks',
   'settings.bookmarks.desc': 'Bring bookmarks from Chrome, Edge, Brave, Arc, Firefox, Safari or an HTML file, or export yours to HTML. They stay on this device.',
+  'browser.nav_failed': 'Could not load the page: {error}',
+  'browser.retry': 'Retry',
+  'root.error_title': 'Astral hit an unexpected error',
+  'root.error_body': 'Reloading usually fixes it. Your data is saved on this device.',
+  'root.error_reload': 'Reload',
 } as Record<string, string>;

@@ -839,16 +839,27 @@ export function adoptMiniTvPlayback(handoff: {
  * ──────────────────────────────────────────────────────────────────── */
 
 /**
- * The Tauri event Rust emits when the playback owner changes.
+ * The real protocol lives in `src-tauri/src/pip.rs` (the `Referee`). This
+ * window hears two events from it, both addressed to the `main` webview:
  *
- * Named here, in the window that acts on it, and quoted verbatim in this
- * branch's report, because three surfaces are being written in parallel and a
- * silently mismatched event name is the single most likely cause of a feature
- * that works in three pieces and never once end to end.
+ *  - `playback:yield` `{ to, generation }`: the PiP window claimed playback
+ *    while this one held it. Stop, then answer with `playback_yielded`.
+ *  - `pip:closed`: the PiP window is gone, by any route. Rust has already
+ *    handed ownership back to this window, so this is the cue to resume.
+ *
+ * There is no "request playback" command: bringing the video back is closing
+ * the PiP window (`pip_close`), and Rust does the rest.
  */
-export const MINITV_OWNER_EVENT = 'minitv:playback-owner';
+export const PLAYBACK_YIELD_EVENT = 'playback:yield';
+export const PIP_CLOSED_EVENT = 'pip:closed';
 
-/** The payload this window expects on `MINITV_OWNER_EVENT`. */
+/** Payload of `PLAYBACK_YIELD_EVENT` (`pip::YieldRequest`). */
+export interface PlaybackYieldPayload {
+  to: 'main' | 'pip';
+  generation: number;
+}
+
+/** One ownership decision, as `applyMiniTvOwner` consumes it. */
 export interface MiniTvOwnerPayload {
   /**
    * Who may play.
@@ -862,6 +873,8 @@ export interface MiniTvOwnerPayload {
   /** The handoff, when the losing side managed a graceful one. Often absent. */
   channel?: MiniTvChannel | null;
   snapshot?: MiniTvPlaybackSnapshot | null;
+  /** The yield generation to confirm to Rust once the teardown is done (`owner: 'pip'`). */
+  generation?: number;
 }
 
 /**
@@ -889,10 +902,10 @@ export function applyMiniTvOwner(payload: MiniTvOwnerPayload): void {
       // transfer on that confirmation, so sending it early would let the PiP
       // window start while this one is still decoding — two audio streams on
       // one video, which is the exact invariant Rust exists to hold. Failures
-      // are swallowed inside `confirmRelease`: the command may not exist in a
+      // are swallowed inside `confirmYield`: the command may not exist in a
       // build where the PiP window has not landed, and a rejected confirm must
       // not leave this window stopped and silent about it.
-      void releaseMiniTvToPipWindow().then(confirmRelease);
+      void releaseMiniTvToPipWindow().then(() => confirmYield(payload.generation));
       return;
     case 'none':
       setSurfaceSignal('inline');
@@ -906,36 +919,55 @@ export function applyMiniTvOwner(payload: MiniTvOwnerPayload): void {
 }
 
 /**
- * "Bring it back here" — ask Rust to make this window the owner again.
+ * "Bring it back here": close the PiP window.
  *
- * Asks rather than takes: the PiP window has to be told to stop before this one
- * starts, or there are two `<video>` elements on the same stream and the user
- * hears both. Rust answers with `MINITV_OWNER_EVENT`, and
- * `applyMiniTvOwner('main')` is what actually resumes playback — so the happy
- * path here does nothing visible, and that is correct.
+ * Rust returns ownership to this window when the PiP window is destroyed (on
+ * every route out) and emits `pip:closed`, which `installMiniTvOwnershipBridge`
+ * turns into `adoptMiniTvPlayback`. So the happy path here does nothing
+ * visible by itself, and that is correct.
  *
- * When there is no Rust to ask — web mode, or a build without the PiP window —
- * it adopts locally instead of doing nothing, because a button that cannot work
- * should not be drawn, and this one is drawn.
+ * Closing from here cannot leave the PiP playhead behind (only the PiP window
+ * can write the handoff), so playback resumes from the last position this
+ * window knew. The PiP window's own "pop back in" button keeps the exact one.
+ *
+ * When there is no Rust to ask (web mode) it adopts locally instead of doing
+ * nothing, because a button that cannot work should not be drawn, and this one
+ * is drawn.
  */
 export async function requestMiniTvOwnership(): Promise<void> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('minitv_request_playback');
+    await invoke('pip_close');
   } catch {
     adoptMiniTvPlayback({});
   }
 }
 
-async function confirmRelease(): Promise<void> {
+/** Answer `playback:yield`: this window has stopped. Rust transfers on this. */
+async function confirmYield(generation: number | undefined): Promise<void> {
+  if (generation === undefined) return;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('minitv_confirm_release');
+    await invoke('playback_yielded', { surface: 'main', generation });
   } catch (error) {
     if (import.meta.env.DEV) {
       console.warn('[minitv] could not confirm teardown to Rust:', error);
     }
   }
+}
+
+/** The PiP window closed: resume, from the playhead it left behind if any. */
+async function resumeAfterPipClosed(): Promise<void> {
+  let snapshot: MiniTvPlaybackSnapshot | null = null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const { parseHandoff, isHandoffFresh } = await import('../lib/playback-handoff');
+    const handoff = parseHandoff(await invoke<unknown>('pip_handoff_take'));
+    if (handoff && isHandoffFresh(handoff)) snapshot = handoff.snapshot;
+  } catch {
+    // No handoff: resume from the last position this window knew.
+  }
+  applyMiniTvOwner({ owner: 'main', snapshot });
 }
 
 /**
@@ -954,9 +986,15 @@ export function installMiniTvOwnershipBridge(): () => void {
   void (async () => {
     try {
       const { listen } = await import('@tauri-apps/api/event');
-      const stop = await listen<MiniTvOwnerPayload>(MINITV_OWNER_EVENT, (event) => {
-        applyMiniTvOwner(event.payload);
-      });
+      const stops = await Promise.all([
+        listen<PlaybackYieldPayload>(PLAYBACK_YIELD_EVENT, (event) => {
+          applyMiniTvOwner({ owner: 'pip', generation: event.payload.generation });
+        }),
+        listen(PIP_CLOSED_EVENT, () => {
+          void resumeAfterPipClosed();
+        }),
+      ]);
+      const stop = () => stops.forEach((fn) => fn());
       if (disposed) stop();
       else unlisten = stop;
     } catch {

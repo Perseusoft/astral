@@ -2,6 +2,7 @@
 import { render } from 'solid-js/web';
 import { setRendererTranslator, setReleaseManifestFetcher } from '@astral/uadp-renderer';
 import App from './App';
+import { RootErrorBoundary } from './components/shell/RootErrorBoundary';
 import { t } from './i18n';
 import { isTauri } from './lib/platform';
 import { installContextMenuGuard } from './lib/context-menu';
@@ -36,4 +37,17 @@ installContextMenuGuard();
 
 const root = document.getElementById('root');
 
-render(() => <App />, root!);
+// A promise nobody caught is otherwise invisible in a packaged build. Log it;
+// do not swallow it (no preventDefault), and do not tear the UI down for it.
+window.addEventListener('unhandledrejection', (event) => {
+  console.error('[root] unhandled promise rejection:', event.reason);
+});
+
+render(
+  () => (
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
+  ),
+  root!,
+);

@@ -12,6 +12,7 @@ import { snapPanelTo } from '../../lib/arrange-actions';
 import { snapRect, snapTargetAt } from '../../lib/panel-arrangement';
 import { canvasOrigin, canvasSize } from '../../lib/canvas-bounds';
 import { interceptEmbeddedLinks, routeLink } from '../../lib/link-router';
+import { sanitizeArticleHtml } from '../../lib/article-html';
 import ArrangeMenu from './ArrangeMenu';
 import { workspaceOpen, setWorkspaceOpen } from '../../store/workspace';
 import { t } from '../../i18n';
@@ -2069,7 +2070,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
             <div title={t(ytId(activeVideo()) ? 'video.play_here' : 'video.preview_only')} style={{ position: 'relative', cursor: isPlayable(activeVideo()) ? 'pointer' : 'default' }} onClick={() => {
               if (ytId(activeVideo())) { setPlaying(true); void ensureEmbedBase(); }
             }}>
-              <img src={s(activeVideo().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
+              <img loading="lazy" decoding="async" src={s(activeVideo().data.thumbnail_url)} style={{ width: '100%', "aspect-ratio": '16/9', "object-fit": 'cover', display: 'block' }} />
               <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.3)' }}>
                 <Show when={isPlayable(activeVideo())} fallback={
                   <div style={{ padding: '6px 14px', "border-radius": '8px', background: 'rgba(0,0,0,0.7)', display: 'flex', "align-items": 'center', gap: '6px' }}>
@@ -2147,7 +2148,7 @@ const VideoLayout: Component<{ items: DataItem[]; filterQuery?: string; color: s
             >
               {/* Thumbnail */}
               <div style={{ position: 'relative', "flex-shrink": '0', width: '120px', "border-radius": '4px', overflow: 'hidden' }}>
-                <img src={s(item.data.thumbnail_url)} style={{ width: '100%', height: '68px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                <img decoding="async" src={s(item.data.thumbnail_url)} style={{ width: '100%', height: '68px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
                 <Show when={isActive() && playing()}>
                   <div style={{ position: 'absolute', inset: '0', display: 'flex', "align-items": 'center', "justify-content": 'center', background: 'rgba(0,0,0,0.5)' }}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill={props.color} stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg>
@@ -2857,7 +2858,7 @@ const TweetCard: Component<{
           <Show when={author().avatar} fallback={
             <div style={{ width: props.full ? '42px' : '36px', height: props.full ? '42px' : '36px', "border-radius": '50%', background: `linear-gradient(135deg, ${props.color}40, ${props.color}20)`, display: 'flex', "align-items": 'center', "justify-content": 'center', color: props.color, "font-size": props.full ? '17px' : '15px', "font-weight": 'var(--font-weight-semibold)', "flex-shrink": '0' }}>{author().name.charAt(0) || '?'}</div>
           }>
-            <img src={author().avatar} style={{ width: props.full ? '42px' : '36px', height: props.full ? '42px' : '36px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0', border: '2px solid var(--border-subtle)' }} />
+            <img loading="lazy" decoding="async" src={author().avatar} style={{ width: props.full ? '42px' : '36px', height: props.full ? '42px' : '36px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0', border: '2px solid var(--border-subtle)' }} />
           </Show>
           <div>
             <div style={{ display: 'flex', "align-items": 'center', gap: '4px' }}>
@@ -2902,7 +2903,7 @@ const TweetCard: Component<{
               "max-height": props.full ? '350px' : '200px',
             }}>
               <For each={images.slice(0, 4)}>{(img, i) => (
-                <img src={img} style={{
+                <img decoding="async" src={img} style={{
                   width: '100%', height: '100%', "object-fit": 'cover',
                   ...(images.length === 3 && i() === 0 ? { "grid-row": '1 / 3' } : {}),
                 }} loading="lazy" />
@@ -2910,7 +2911,7 @@ const TweetCard: Component<{
             </div>
           );
         } else if (singleMedia) {
-          return <img src={singleMedia} style={{ width: '100%', "max-height": props.full ? '300px' : '180px', "object-fit": 'cover', "border-radius": '10px', "margin-top": '10px' }} loading="lazy" />;
+          return <img decoding="async" src={singleMedia} style={{ width: '100%', "max-height": props.full ? '300px' : '180px', "object-fit": 'cover', "border-radius": '10px', "margin-top": '10px' }} loading="lazy" />;
         }
         return null;
       })()}
@@ -3022,7 +3023,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
               // Carousel
               return (
                 <div>
-                  <img src={mediaItems[carouselIdx()]} style={{ width: '100%', "max-height": '400px', "object-fit": 'contain', background: '#000' }} />
+                  <img loading="lazy" decoding="async" src={mediaItems[carouselIdx()]} style={{ width: '100%', "max-height": '400px', "object-fit": 'contain', background: '#000' }} />
                   <div style={{ display: 'flex', "align-items": 'center', "justify-content": 'center', gap: '4px', padding: '8px' }}>
                     <For each={mediaItems}>{(_, i) => (
                       <div onClick={() => setCarouselIdx(i())} title={t('social.carousel_dot', { n: String(i() + 1) })} style={{ width: carouselIdx() === i() ? '12px' : '5px', height: '5px', "border-radius": '3px', background: carouselIdx() === i() ? props.color : 'var(--text-ghost)', cursor: 'pointer', transition: 'all 200ms ease' }} />
@@ -3034,13 +3035,13 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
               return (
                 <div style={{ background: '#000', display: 'flex', "align-items": 'center', "justify-content": 'center', "min-height": '300px' }}>
                   <div style={{ "text-align": 'center' }}>
-                    <img src={img} style={{ width: '100%', "max-height": '350px', "object-fit": 'contain' }} />
+                    <img loading="lazy" decoding="async" src={img} style={{ width: '100%', "max-height": '350px', "object-fit": 'contain' }} />
                     <div style={{ padding: '10px', color: 'var(--text-muted)', "font-size": '10px' }}>{t('pulse.video')} · {fmtDuration(Number(d.duration_seconds || 0))}</div>
                   </div>
                 </div>
               );
             } else if (img) {
-              return <img src={img} style={{ width: '100%', "max-height": '400px', "object-fit": 'contain', background: '#000' }} />;
+              return <img loading="lazy" decoding="async" src={img} style={{ width: '100%', "max-height": '400px', "object-fit": 'contain', background: '#000' }} />;
             }
             return null;
           })()}
@@ -3055,7 +3056,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                 return (
                   <div style={{ display: 'flex', "align-items": 'center', gap: '8px', "margin-bottom": '8px' }}>
                     <Show when={s(a.avatar_url)} fallback={<div style={{ width: '28px', height: '28px', "border-radius": '50%', background: props.color + '20', "flex-shrink": '0' }} />}>
-                      <img src={s(a.avatar_url)} style={{ width: '28px', height: '28px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0' }} />
+                      <img loading="lazy" decoding="async" src={s(a.avatar_url)} style={{ width: '28px', height: '28px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0' }} />
                     </Show>
                     <span style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{s(a.name) || s(a.handle)}</span>
                   </div>
@@ -3122,7 +3123,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                   <Show when={author.avatar} fallback={
                     <div style={{ width: '26px', height: '26px', "border-radius": '50%', background: props.color + '20', "flex-shrink": '0' }} />
                   }>
-                    <img src={author.avatar} style={{ width: '26px', height: '26px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0' }} />
+                    <img loading="lazy" decoding="async" src={author.avatar} style={{ width: '26px', height: '26px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0' }} />
                   </Show>
                   <span style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{author.name}</span>
                   <Show when={isVideo}>
@@ -3133,7 +3134,7 @@ const PulseLayout: Component<{ items: DataItem[]; color: string }> = (props) => 
                 {/* Media — click to open detail */}
                 <div title={t('social.open_post')} style={{ position: 'relative', cursor: 'pointer', background: '#000' }} onClick={() => setSelectedId(item.id)}>
                   <Show when={img}>
-                    <img src={img} style={{
+                    <img decoding="async" src={img} style={{
                       width: '100%',
                       "aspect-ratio": isVideo ? '9/16' : '1',
                       "max-height": '500px',
@@ -3249,7 +3250,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
         {/* Image gallery */}
         <Show when={images().length > 0}>
           <div style={{ position: 'relative', "border-radius": '10px', overflow: 'hidden', background: '#fff', "margin-bottom": '12px' }}>
-            <img
+            <img loading="lazy" decoding="async"
               src={images()[imgIdx()] || images()[0]}
               style={{ width: '100%', height: '220px', "object-fit": 'contain', padding: '8px' }}
             />
@@ -3264,7 +3265,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       border: imgIdx() === idx() ? `2px solid ${props.color}` : '2px solid transparent',
                     }}
                   >
-                    <img src={img} style={{ width: '100%', height: '100%', "object-fit": 'cover' }} />
+                    <img loading="lazy" decoding="async" src={img} style={{ width: '100%', height: '100%', "object-fit": 'cover' }} />
                   </div>
                 )}</For>
               </div>
@@ -3391,7 +3392,7 @@ const ProductLayout: Component<{ items: DataItem[]; color: string }> = (props) =
                       <PackageIcon size={28} style={{ opacity: '0.3' }} />
                     </div>
                   }>
-                    <img src={img} style={{ "max-width": '90%', "max-height": '100px', "object-fit": 'contain' }} loading="lazy" />
+                    <img decoding="async" src={img} style={{ "max-width": '90%', "max-height": '100px', "object-fit": 'contain' }} loading="lazy" />
                   </Show>
                 </div>
 
@@ -3629,7 +3630,7 @@ const MusicLayout: Component<{ items: DataItem[]; color: string; panelId?: strin
                   <span style={{ "font-size": '28px', opacity: '0.6' }}>♫</span>
                 </div>
               }>
-                <img src={npCover()} style={{ width: '72px', height: '72px', "border-radius": '10px', "object-fit": 'cover', "box-shadow": `0 4px 16px ${props.color}30` }} />
+                <img loading="lazy" decoding="async" src={npCover()} style={{ width: '72px', height: '72px', "border-radius": '10px', "object-fit": 'cover', "box-shadow": `0 4px 16px ${props.color}30` }} />
               </Show>
               {/* Spinning indicator when playing */}
               <div style={{
@@ -3738,7 +3739,7 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
                 </Show>
               </div>
               <Show when={cover} fallback={<div style={{ width: '36px', height: '36px', "border-radius": '6px', background: props.color + '15', "flex-shrink": '0', display: 'flex', "align-items": 'center', "justify-content": 'center' }}><span style={{ "font-size": 'var(--font-body)', opacity: '0.4' }}>♪</span></div>}>
-                <img src={cover} style={{ width: '36px', height: '36px', "border-radius": '6px', "object-fit": 'cover', "flex-shrink": '0', "box-shadow": isActive() ? `0 2px 8px ${props.color}30` : 'none', transition: 'box-shadow 200ms ease' }} loading="lazy" />
+                <img decoding="async" src={cover} style={{ width: '36px', height: '36px', "border-radius": '6px', "object-fit": 'cover', "flex-shrink": '0', "box-shadow": isActive() ? `0 2px 8px ${props.color}30` : 'none', transition: 'box-shadow 200ms ease' }} loading="lazy" />
               </Show>
               <div style={{ flex: '1', "min-width": '0' }}>
                 <div style={{ "font-size": 'var(--font-small)', "font-weight": isActive() ? 'var(--font-weight-semibold)' : 'var(--font-weight-medium)', color: isActive() ? props.color : 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>{s(d.title) || s(d.name)}</div>
@@ -3780,7 +3781,7 @@ const TrackList: Component<{ items: DataItem[]; color: string; playingIdx: numbe
                       <span style={{ "font-size": '36px', opacity: '0.3' }}>♫</span>
                     </div>
                   }>
-                    <img src={cover} style={{ width: '100%', height: '100%', "object-fit": 'cover' }} loading="lazy" />
+                    <img decoding="async" src={cover} style={{ width: '100%', height: '100%', "object-fit": 'cover' }} loading="lazy" />
                   </Show>
 
                   {/* Play overlay */}
@@ -4470,7 +4471,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
               {/* Hero */}
               <div style={{ position: 'relative', height: '140px', background: '#111' }}>
                 <Show when={img}>
-                  <img src={img} style={{ width: '100%', height: '100%', "object-fit": 'cover', display: 'block', filter: 'brightness(0.6)' }} />
+                  <img loading="lazy" decoding="async" src={img} style={{ width: '100%', height: '100%', "object-fit": 'cover', display: 'block', filter: 'brightness(0.6)' }} />
                 </Show>
                 <button onClick={() => setSelectedRestId(null)} title={t('food.back')} aria-label={t('food.back')} style={{
                   position: 'absolute', top: '8px', left: '8px',
@@ -4512,7 +4513,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                     onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.02)'}
                   >
                     <Show when={item.image_url}>
-                      <img src={item.image_url} style={{ width: '60px', height: '60px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} loading="lazy" />
+                      <img decoding="async" src={item.image_url} style={{ width: '60px', height: '60px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} loading="lazy" />
                     </Show>
                     <div style={{ flex: '1', "min-width": '0' }}>
                       <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{item.name}</div>
@@ -4595,7 +4596,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="1.5"><path d="M18 8h1a4 4 0 010 8h-1M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8zM6 1v3M10 1v3M14 1v3"/></svg>
                       </div>
                     }>
-                      <img src={img} style={{ width: '100%', height: '80px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                      <img decoding="async" src={img} style={{ width: '100%', height: '80px', "object-fit": 'cover', display: 'block' }} loading="lazy" />
                     </Show>
                     <div style={{ padding: '8px' }}>
                       <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)', overflow: 'hidden', "text-overflow": 'ellipsis', "white-space": 'nowrap' }}>
@@ -4631,7 +4632,7 @@ const FoodLayout: Component<{ items: DataItem[]; filterQuery?: string; color: st
                   border: '1px solid rgba(255,255,255,0.04)',
                 }}>
                   <Show when={rest?.image_url}>
-                    <img src={rest.image_url} style={{ width: '44px', height: '44px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} />
+                    <img loading="lazy" decoding="async" src={rest.image_url} style={{ width: '44px', height: '44px', "border-radius": '8px', "object-fit": 'cover', "flex-shrink": '0' }} />
                   </Show>
                   <div style={{ flex: '1', "min-width": '0' }}>
                     <div style={{ "font-size": 'var(--font-small)', "font-weight": 'var(--font-weight-semibold)', color: 'var(--text-primary)' }}>{rest?.name || s(d.label)}</div>
@@ -5216,7 +5217,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
               {/* Backdrop with gradient overlay */}
               <div style={{ position: 'relative', height: '280px', overflow: 'hidden' }}>
                 <Show when={backdrop}>
-                  <img src={backdrop} style={{
+                  <img loading="lazy" decoding="async" src={backdrop} style={{
                     width: '100%', height: '100%', "object-fit": 'cover', display: 'block',
                     filter: 'brightness(0.5) saturate(1.2)',
                   }} />
@@ -5347,7 +5348,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="1.5"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="m10 8 6 4-6 4z"/></svg>
                                 </div>
                               }>
-                                <img src={p} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                                <img decoding="async" src={p} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
                               </Show>
                               <div style={{ position: 'absolute', bottom: '0', left: '0', right: '0', padding: '6px 8px', background: 'linear-gradient(to top, rgba(0,0,0,0.9), transparent)' }}>
                                 <div style={{ "font-size": 'var(--font-caption)', "font-weight": 'var(--font-weight-semibold)', color: '#fff', "line-height": '1.2' }}>{s(td.title) || s(td.label)}</div>
@@ -5408,7 +5409,7 @@ const VodLayout: Component<{ items: DataItem[]; color: string }> = (props) => {
                       </span>
                     </div>
                   }>
-                    <img src={poster} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
+                    <img decoding="async" src={poster} style={{ width: '100%', "aspect-ratio": '2/3', "object-fit": 'cover', display: 'block' }} loading="lazy" />
                   </Show>
 
                   {/* Hover overlay with info */}
@@ -6017,7 +6018,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
 
           {/* Article hero image (og:image or image field) */}
           <Show when={s(readingItem()!.data.image_url) || s(readingItem()!.data.image)}>
-            <img
+            <img decoding="async"
               src={s(readingItem()!.data.image_url) || s(readingItem()!.data.image)}
               style={{ width: '100%', height: '180px', "object-fit": 'cover' }}
               loading="lazy"
@@ -6030,7 +6031,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
             <Show when={s(readingItem()!.data.source_domain)}>
               <div style={{ display: 'flex', "align-items": 'center', gap: '6px', "margin-bottom": '8px' }}>
                 <Show when={s(readingItem()!.data.favicon_url)}>
-                  <img src={s(readingItem()!.data.favicon_url)} style={{ width: '14px', height: '14px', "border-radius": '3px' }} />
+                  <img loading="lazy" decoding="async" src={s(readingItem()!.data.favicon_url)} style={{ width: '14px', height: '14px', "border-radius": '3px' }} />
                 </Show>
                 <span style={{ "font-size": '10px', color: 'var(--text-muted)', "font-weight": 'var(--font-weight-medium)' }}>
                   {s(readingItem()!.data.source_domain)}
@@ -6213,7 +6214,7 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
                 }}
               >
                 <Show when={img}>
-                  <img src={img} style={{
+                  <img decoding="async" src={img} style={{
                     width: '90px', height: '65px', "border-radius": '8px',
                     "object-fit": 'cover', "flex-shrink": '0',
                     transition: 'transform 200ms ease',
@@ -6289,30 +6290,6 @@ const ArticleLayout: Component<{ items: DataItem[]; color: string; panelId?: str
 };
 
 /** Basic markdown to text renderer — strips # headers, keeps paragraphs */
-function sanitizeArticleHtml(html: string): string {
-  return html
-    // Remove script/style/iframe tags entirely
-    .replace(/<(script|style|iframe|noscript|object|embed)[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(script|style|iframe|noscript|object|embed)[^>]*\/?>/gi, '')
-    // Remove event handlers
-    .replace(/\s+on\w+="[^"]*"/gi, '')
-    .replace(/\s+on\w+='[^']*'/gi, '')
-    // Remove javascript: URLs
-    .replace(/href\s*=\s*["']javascript:[^"']*["']/gi, 'href="#"')
-    // Strip `target` — `target="_blank"` on an anchor in the app's own webview
-    // is a request for a window Astral does not have, and the click is
-    // intercepted anyway (see `interceptEmbeddedLinks`). Removing it means the
-    // intercept is not the only thing standing between a publisher's markup
-    // and a popped window.
-    .replace(/\s+target\s*=\s*["'][^"']*["']/gi, '')
-    .replace(/\s+target\s*=\s*[^\s>]+/gi, '')
-    // Make images responsive and lazy-loaded
-    .replace(/<img /gi, '<img loading="lazy" ')
-    // Remove srcset (broken after extraction) but keep src
-    .replace(/\s+srcset="[^"]*"/gi, '')
-    .replace(/\s+sizes="[^"]*"/gi, '');
-}
-
 function renderMarkdown(md: string): string {
   if (!md) return '';
   return md
