@@ -119,6 +119,10 @@ compilada en el binario.
 | `ASTRAL_GATEWAY_APP_KID` | variable del repositorio (`[A-Za-z0-9_-]{1,16}`) |
 | `ASTRAL_GATEWAY_REQUIRE_KEY=1` | lo fija solo el paso `Build Tauri app` de `release.yml`: sin clave, el release falla |
 
+El job que compila con la clave no guarda la caché de Cargo y borra
+`gateway_app_key.rs` (la clave enmascarada y su máscara) del árbol de
+compilación al terminar; ningún otro workflow recibe el secreto.
+
 Rotación y detalles: `RELEASE.md`, «La clave de app del gateway». Para una
 compilación local de desarrollo basta con poner las mismas variables en el
 entorno (o en `apps/desktop/src-tauri/.env`, solo en builds de depuración).

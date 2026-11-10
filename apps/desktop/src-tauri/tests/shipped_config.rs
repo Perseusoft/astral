@@ -1315,3 +1315,43 @@ fn the_gateway_signer_exposes_headers_only_and_release_builds_do_not_read_the_ke
     assert!(gate < first_read, "the first environment read must sit behind cfg(debug_assertions)");
     assert_eq!(appkey.matches("std::env::var(").count(), 1, "one environment read, and it is the debug-only one");
 }
+
+/// The release job compiles the desktop app with the gateway app key, and
+/// `build.rs` writes the masked key and its mask to `OUT_DIR`. That file must
+/// not end up in a cache or an artefact (#46): the job that has the key does
+/// not save a cache, deletes the file whatever the build's outcome, and no
+/// other workflow receives the secret.
+#[test]
+fn the_release_build_neither_caches_nor_keeps_the_generated_app_key() {
+    let workflows = repo_root().join(".github/workflows");
+    let release = std::fs::read_to_string(workflows.join("release.yml")).expect("release.yml");
+
+    // The `build` job's cache step does not save.
+    let build_job = &release[release.find("\n  build:\n").expect("the build job")..];
+    let build_job = &build_job[..build_job[1..].find("\n  build-astral-test:").expect("the next job")];
+    let cache = &build_job[build_job.find("Swatinem/rust-cache").expect("the build job caches Cargo")..];
+    let cache = &cache[..cache.find("\n      - name:").expect("the next step")];
+    assert!(cache.contains("save-if: false"), "the job that compiles with the gateway key must not save a cache:\n{cache}");
+
+    // The generated file is deleted after the build, always.
+    let step_start = build_job.find("      - name: Remove the generated app-key source").expect("a cleanup step");
+    let step = &build_job[step_start..];
+    let step = &step[..step[10..].find("\n      - name:").map_or(step.len(), |i| i + 10)];
+    assert!(step.contains("if: always()"), "the cleanup must run when the build fails too:\n{step}");
+    assert!(step.contains("-delete") && step.contains("build/astral-desktop-*/out/gateway_app_key.rs"), "{step}");
+    let build_step = build_job.find("tauri-apps/tauri-action").expect("the build step");
+    assert!(step_start > build_step, "the cleanup comes after the build");
+
+    // Only release.yml names the secret.
+    for entry in std::fs::read_dir(&workflows).expect("workflows dir").filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "release.yml" || !name.ends_with(".yml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).expect("a workflow");
+        assert!(!text.contains("ASTRAL_GATEWAY_APP_KEY") && !text.contains("ASTRAL_GATEWAY_REQUIRE_KEY"), "{name} must not receive the gateway app key");
+        assert!(!text.contains("secrets: inherit"), "{name} must not pass every secret on");
+    }
+    // Inside release.yml, only the Tauri build step sets it.
+    assert_eq!(release.matches("ASTRAL_GATEWAY_APP_KEY: ${{ secrets.").count(), 1, "one step receives the secret");
+}

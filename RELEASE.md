@@ -104,6 +104,7 @@ fuera. Por eso el release **falla** si falta.
 | Variable del repositorio | `ASTRAL_GATEWAY_APP_KID` (`[A-Za-z0-9_-]{1,16}`): el id con el que el gateway conoce esa clave |
 | Quién la lee | `apps/desktop/src-tauri/build.rs`, solo en el paso `Build Tauri app` de `release.yml` |
 | Cómo se exige | ese paso fija `ASTRAL_GATEWAY_REQUIRE_KEY: "1"`; con el secreto o la variable vacíos, `build.rs` aborta con un mensaje claro |
+| Caché y artefactos | el paso `Cache Cargo` del job `build` no guarda caché (`save-if: false`) y un paso `if: always()` borra `target/**/build/astral-desktop-*/out/gateway_app_key.rs` (la clave enmascarada y su máscara) después de compilar. Solo ese paso recibe el secreto; `ci.yml` y `release-dry-run.yml` no. Lo comprueba `tests/shipped_config.rs` |
 | Quién no la exige | `release-dry-run.yml`, `ci.yml` y las compilaciones locales: no fijan nada y compilan sin clave (el cliente no envía `X-Gateway-Sig`) |
 
 La clave queda en el binario enmascarada (XOR con una máscara aleatoria por

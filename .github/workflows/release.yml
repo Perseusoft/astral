@@ -236,6 +236,14 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> target"
+          # This job compiles the desktop app with the gateway app key in its
+          # environment, and build.rs writes the masked key AND its mask to
+          # target/**/build/astral-desktop-*/out/gateway_app_key.rs. A saved
+          # cache would keep that file where any later run (a pull request, a
+          # fork's workflow with a cache it can read) could restore it. So this
+          # job restores but never saves; the file is also deleted after the
+          # build (below). Cost: release builds do not warm a cache.
+          save-if: false
 
       - name: Build the astral-mcp sidecar
         # Developer mode's stdio bridge, shipped inside the installers as a
@@ -276,6 +284,20 @@ jobs:
           # after `--` goes to cargo: `--locked` makes the shipped desktop binary
           # the one Cargo.lock describes (release builds never rewrite the lock).
           args: ${{ matrix.args }} --config ${{ github.workspace }}/apps/desktop/src-tauri/tauri.sidecar.conf.json -- --locked
+
+      - name: Remove the generated app-key source from the build tree
+        # `if: always()`: also when the build failed half way. See the cache
+        # step above. Nothing uploaded below is taken from these directories
+        # (bundles and signatures only), and the file is gone before the
+        # job ends in case a future change saves a cache or uploads `target`.
+        if: always()
+        shell: bash
+        run: |
+          find target -type f -path '*/build/astral-desktop-*/out/gateway_app_key.rs' -print -delete 2>/dev/null || true
+          if find target -type f -name gateway_app_key.rs 2>/dev/null | grep -q .; then
+            echo "gateway_app_key.rs is still in the build tree" >&2
+            exit 1
+          fi
 
       - name: The bundled MCP bridge is inside the app and signed (macOS)
         # The bundler signs every `externalBin` with the app's identity before
