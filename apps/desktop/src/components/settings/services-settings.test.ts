@@ -46,7 +46,7 @@ function code(source: string): string {
 
 describe('the pane is mounted where a user can find it', () => {
   it('is imported and rendered by the settings sheet', () => {
-    expect(topbar).toMatch(/import ServicesSettings from '\.\.\/settings\/ServicesSettings'/);
+    expect(topbar).toMatch(/ServicesSettings = lazy\(\(\) => import\('\.\.\/settings\/ServicesSettings'\)\)/);
     expect(code(topbar)).toMatch(/<ServicesSettings\s*\/>/);
   });
 

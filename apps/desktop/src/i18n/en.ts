@@ -531,11 +531,11 @@ export default {
   'welcome.intro': 'Astral is not a traditional browser. Instead of rendering websites, your AI agent connects directly to services and shows you exactly what you need — in the format you choose.',
   'welcome.card.uadp': 'UADP Protocol',
   'welcome.card.agent': 'AI Agent',
-  'welcome.card.passkeys': 'Passkeys',
+  'welcome.card.passkeys': 'Keychain',
   'welcome.card.data': 'Your Data',
   'welcome.uadp_desc': 'Services send structured data instead of HTML. Faster, lighter, no ads.',
   'welcome.agent_desc': 'Tell Astral what you want in natural language. The agent handles the rest.',
-  'welcome.passkey_desc': 'Your identity is secured by hardware passkeys. No passwords ever leave your device.',
+  'welcome.passkey_desc': 'Your keys and credentials are stored in your operating system\'s keychain and never leave your device.',
   'welcome.data_desc': 'You own the interface. Customize how every service looks and behaves.',
 
   'welcome.feature.discover.title': 'Discover Services',
@@ -554,7 +554,7 @@ export default {
   'welcome.feature.music.desc': 'Control your music, browse playlists, and discover new content.',
   'welcome.feature.music.example': '"play my favorite playlist"',
   'welcome.feature.privacy.title': 'Privacy First',
-  'welcome.feature.privacy.desc': 'All auth happens locally via hardware passkeys. No data is shared between services.',
+  'welcome.feature.privacy.desc': 'Keys and credentials stay in your operating system\'s keychain, on this device. No data is shared between services.',
 
   'welcome.try_intro': 'Try asking Astral something. Click any suggestion or type your own in the input bar below.',
   'welcome.try_tooltip': 'Send this to Astral and close the guide',
@@ -2519,4 +2519,10 @@ export default {
   'root.error_title': 'Astral hit an unexpected error',
   'root.error_body': 'Reloading usually fixes it. Your data is saved on this device.',
   'root.error_reload': 'Reload',
+  'pip.return_title': 'Put it back in the Astral window',
+  'pip.return_aria': 'Return to the Astral window',
+  'pip.close_aria': 'Close the Picture-in-Picture window',
+  'pip.empty_none': 'Nothing was handed to this window to play.',
+  'pip.empty_stale': 'The video this window was opened for is no longer current.',
+  'pip.gap_title': 'Measured handoff gap',
 } as Record<string, string>;

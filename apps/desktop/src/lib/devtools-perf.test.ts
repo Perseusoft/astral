@@ -1,6 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { setLanguage } from '../store/language';
+import { loadLocale } from '../i18n';
+
+// Spanish is loaded on demand; these tests assert Spanish output.
+beforeAll(async () => {
+  await loadLocale('es');
+});
 import type { PerfRecord } from './commands';
 import { EMPTY_ACTIVITY, applyActivity, buildRequestPrompt, buildTabSummary, timingPhases, timingSegments, timingTitle } from './devtools';
 import * as fx from './devtools.fixtures';

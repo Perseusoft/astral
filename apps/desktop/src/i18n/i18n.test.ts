@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import en from './en';
 import es from './es';
-import { findMissingKeys, t } from './index';
+import { findMissingKeys, loadLocale, t } from './index';
 import { setLanguage } from '../store/language';
 
 /**
@@ -14,7 +14,7 @@ import { setLanguage } from '../store/language';
  */
 describe('i18n dictionaries', () => {
   it('en and es have identical key sets', () => {
-    const { missingInEs, missingInEn } = findMissingKeys();
+    const { missingInEs, missingInEn } = findMissingKeys(es);
     expect(missingInEs, `keys missing from es.ts: ${missingInEs.join(', ')}`).toEqual([]);
     expect(missingInEn, `keys missing from en.ts: ${missingInEn.join(', ')}`).toEqual([]);
   });
@@ -38,6 +38,10 @@ describe('i18n dictionaries', () => {
 });
 
 describe('t()', () => {
+  beforeAll(async () => {
+    await loadLocale('es');
+  });
+
   it('follows the language setting', () => {
     setLanguage('en');
     expect(t('common.cancel')).toBe('Cancel');

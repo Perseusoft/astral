@@ -41,7 +41,7 @@ export const PostComponent: Component<AstralComponentProps> = (props) => {
             </div>
           </Show>
         }>
-          <img src={avatarUrl()} alt="" style={{
+          <img loading="lazy" decoding="async" src={avatarUrl()} alt="" style={{
             width: '32px', height: '32px', "border-radius": '50%', "object-fit": 'cover', "flex-shrink": '0',
           }} />
         </Show>

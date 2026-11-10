@@ -25,7 +25,7 @@ export const MediaPostComponent: Component<AstralComponentProps> = (props) => {
         <Show when={!isVideo()} fallback={
           <video src={d().media_url as string} style={{ width: '100%', height: '100%', "object-fit": 'cover' }} muted loop playsinline preload="metadata" />
         }>
-          <img src={d().media_url as string} alt="" style={{ width: '100%', height: '100%', "object-fit": 'cover' }} loading="lazy" />
+          <img decoding="async" src={d().media_url as string} alt="" style={{ width: '100%', height: '100%', "object-fit": 'cover' }} loading="lazy" />
         </Show>
 
         <Show when={isVideo()}>
@@ -41,7 +41,7 @@ export const MediaPostComponent: Component<AstralComponentProps> = (props) => {
         <div style={{ padding: '8px 10px' }}>
           <div style={{ display: 'flex', "align-items": 'center', gap: '6px' }}>
             <Show when={author().avatar_url}>
-              <img src={author().avatar_url as string} alt="" style={{ width: '18px', height: '18px', "border-radius": '50%' }} />
+              <img loading="lazy" decoding="async" src={author().avatar_url as string} alt="" style={{ width: '18px', height: '18px', "border-radius": '50%' }} />
             </Show>
             <span style={{ "font-size": '11px', "font-weight": '500', color: 'var(--text-secondary)' }}>{authorName()}</span>
             <Show when={d().ts}>

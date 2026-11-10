@@ -97,7 +97,8 @@ async function openTab(key: 'issues' | 'network' | 'console' | 'perf'): Promise<
   await settle();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await (await import('../../i18n')).loadLocale('es');
   setLanguage('es');
   handlers.clear();
   requests = fx.ALL_REQUESTS;

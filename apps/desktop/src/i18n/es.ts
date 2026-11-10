@@ -508,11 +508,11 @@ export default {
   'welcome.intro': 'Astral no es un navegador tradicional. En lugar de renderizar sitios web, tu agente IA se conecta directamente a los servicios y te muestra exactamente lo que necesitas — en el formato que tú elijas.',
   'welcome.card.uadp': 'Protocolo UADP',
   'welcome.card.agent': 'Agente IA',
-  'welcome.card.passkeys': 'Passkeys',
+  'welcome.card.passkeys': 'Llavero',
   'welcome.card.data': 'Tus datos',
   'welcome.uadp_desc': 'Los servicios envían datos estructurados en vez de HTML. Más rápido, más ligero, sin anuncios.',
   'welcome.agent_desc': 'Dile a Astral lo que quieres en lenguaje natural. El agente se encarga del resto.',
-  'welcome.passkey_desc': 'Tu identidad está protegida por passkeys de hardware. Ninguna contraseña sale de tu dispositivo.',
+  'welcome.passkey_desc': 'Tus claves y credenciales se guardan en el llavero de tu sistema operativo y nunca salen de tu dispositivo.',
   'welcome.data_desc': 'Tú controlas la interfaz. Personaliza cómo se ve y se comporta cada servicio.',
 
   'welcome.feature.discover.title': 'Descubrir servicios',
@@ -531,7 +531,7 @@ export default {
   'welcome.feature.music.desc': 'Controla tu música, explora playlists y descubre contenido nuevo.',
   'welcome.feature.music.example': '"pon mi playlist favorita"',
   'welcome.feature.privacy.title': 'Privacidad primero',
-  'welcome.feature.privacy.desc': 'Toda la autenticación es local vía passkeys de hardware. Ningún dato se comparte entre servicios.',
+  'welcome.feature.privacy.desc': 'Las claves y credenciales se quedan en el llavero de tu sistema operativo, en este dispositivo. Ningún dato se comparte entre servicios.',
 
   'welcome.try_intro': 'Prueba a preguntarle algo a Astral. Haz clic en cualquier sugerencia o escribe la tuya en la barra de abajo.',
   'welcome.try_tooltip': 'Envía esto a Astral y cierra la guía',
@@ -2467,4 +2467,10 @@ export default {
   'root.error_title': 'Astral ha tenido un error inesperado',
   'root.error_body': 'Recargar suele solucionarlo. Tus datos están guardados en este dispositivo.',
   'root.error_reload': 'Recargar',
+  'pip.return_title': 'Devolverlo a la ventana de Astral',
+  'pip.return_aria': 'Volver a la ventana de Astral',
+  'pip.close_aria': 'Cerrar la ventana de imagen en imagen',
+  'pip.empty_none': 'No se le pasó nada a esta ventana para reproducir.',
+  'pip.empty_stale': 'El vídeo para el que se abrió esta ventana ya no está vigente.',
+  'pip.gap_title': 'Salto medido en el traspaso',
 } as Record<string, string>;

@@ -32,6 +32,7 @@ import {
   parseHandoff,
   type PipHandoff,
 } from '../lib/playback-handoff';
+import { t } from '../i18n';
 import { PlaybackGate } from './playback-surface';
 import {
   closePipWindow,
@@ -74,13 +75,13 @@ export default function PipApp() {
       const handoff = parseHandoff(await takeHandoff().catch(() => null));
 
       if (handoff === null) {
-        setStatus({ kind: 'empty', reason: 'Nothing was handed to this window to play.' });
+        setStatus({ kind: 'empty', reason: t('pip.empty_none') });
         return;
       }
       if (!isHandoffFresh(handoff)) {
         setStatus({
           kind: 'empty',
-          reason: 'The video this window was opened for is no longer current.',
+          reason: t('pip.empty_stale'),
         });
         return;
       }
@@ -147,8 +148,8 @@ export default function PipApp() {
           <button
             type="button"
             class="pip-button"
-            title="Put it back in the Astral window"
-            aria-label="Return to the Astral window"
+            title={t('pip.return_title')}
+            aria-label={t('pip.return_aria')}
             onClick={() => void popBackIn()}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -169,8 +170,8 @@ export default function PipApp() {
           <button
             type="button"
             class="pip-button pip-close"
-            title="Close"
-            aria-label="Close the Picture-in-Picture window"
+            title={t('common.close')}
+            aria-label={t('pip.close_aria')}
             onClick={() => void closePipWindow()}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -194,7 +195,7 @@ export default function PipApp() {
             <div class="pip-message">
               <Show
                 when={status().kind === 'empty'}
-                fallback={<span class="pip-spinner" aria-label="Loading" />}
+                fallback={<span class="pip-spinner" aria-label={t('common.loading')} />}
               >
                 {(status() as { reason: string }).reason}
               </Show>
@@ -238,7 +239,7 @@ export default function PipApp() {
       </div>
 
       <Show when={import.meta.env.DEV && gapMs() !== null && canPlay()}>
-        <div class="pip-gap" title="Measured handoff gap">
+        <div class="pip-gap" title={t('pip.gap_title')}>
           {Math.round(gapMs() as number)}ms
         </div>
       </Show>
