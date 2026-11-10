@@ -623,7 +623,7 @@ impl<H: Host> Handler<H> {
             "projectRoot": root.display().to_string(),
             "collections": cfg.collections.values().map(|c| json!({
                 "id": c.id, "name": c.name,
-                "tests": c.tests.iter().map(|id| json!({"id": id, "readOnly": tests.iter().find(|t| &t.meta.id == id).map(&ro), "exists": tests.iter().any(|t| &t.meta.id == id)})).collect::<Vec<_>>(),
+                "tests": c.tests.iter().map(|id| json!({"id": id, "readOnly": tests.iter().find(|t| &t.meta.id == id).map(ro), "exists": tests.iter().any(|t| &t.meta.id == id)})).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "envs": cfg.envs.values().map(|e| json!({"name": e.name, "baseUrl": e.base_url.as_str(), "protected": e.protected})).collect::<Vec<_>>(),
             "defaultEnv": cfg.default_env,
