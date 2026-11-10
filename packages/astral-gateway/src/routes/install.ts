@@ -293,6 +293,12 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
           set.status = 401;
           return refusal;
         }
+        // A revoked install's key cannot buy a fresh install: checked after the
+        // proof (so only the key's holder learns anything) and before any allowance.
+        if (getMeteringStore().isPublicKeyRevoked(publicKey)) {
+          set.status = 401;
+          return installInvalidBody("revoked");
+        }
       }
 
       const store = getMeteringStore();
@@ -446,8 +452,10 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
           "Takes effect on the install's next request, not at its next expiry: the " +
           "credential is only bearer proof of an id, and the registry is the authority " +
           "that every paid request consults.\n\n" +
-          "Honest about its reach — revoking stops that *install*, not that person. " +
-          "Whoever it was can enrol again, subject to the per-IP enrolment allowance. " +
+          "Honest about its reach — revoking stops that *install* and its key, not that person. " +
+          "Enrolling the same `public_key` again is refused (`revoked`, `retry: never`); " +
+          "an install that generates a new key is a new install, subject to the per-IP " +
+          "enrolment allowance. " +
           "What it ends is the specific credential and the share of the budget attached " +
           "to it, without lowering anything for everybody else.",
         ...ADMIN_ONLY,

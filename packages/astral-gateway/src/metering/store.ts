@@ -218,6 +218,8 @@ export class MeteringStore {
     this.db.exec(
       `CREATE INDEX IF NOT EXISTS idx_installs_ip_hash ON installs(created_ip_hash);`
     );
+    // Enrolment looks a key up to refuse one that belongs to a revoked install.
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_installs_public_key ON installs(public_key);`);
 
     if (opts.autoCleanup !== false) {
       this.cleanupTimer = setInterval(() => {
@@ -455,6 +457,19 @@ export class MeteringStore {
         RETURNING install_id`
       )
       .get(now.getTime(), reason, installId);
+    return row !== null;
+  }
+
+  /**
+   * Does this Ed25519 public key belong to a revoked install? Enrolment refuses
+   * such a key, so revocation cannot be undone by enrolling the same key again.
+   */
+  isPublicKeyRevoked(publicKey: string): boolean {
+    const row = this.db
+      .query<{ one: number }, [string]>(
+        `SELECT 1 AS one FROM installs WHERE public_key = ? AND revoked_at IS NOT NULL LIMIT 1`
+      )
+      .get(publicKey);
     return row !== null;
   }
 

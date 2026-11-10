@@ -615,6 +615,53 @@ describe("enrolment", () => {
     expect(((await res.json()) as any).reason).toBe("proof_missing");
   });
 
+  /** Today's count on an enrolment allowance, read without changing it. */
+  const used = (key: string) => {
+    const r = store.tryConsumeDevice(key, 1_000_000);
+    store.releaseDevice(key);
+    return r.count - 1;
+  };
+
+  it("the contract probe body is refused before any allowance or install row", async () => {
+    // scripts/gateway-contract.mjs sends this exact body to production.
+    const before = { rows: store.installCounts().total, global: used("enrol:global") };
+    const res = await gateway.handle(build({ path: "/v1/install/enroll", body: JSON.stringify({ public_key: "x" }) }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toBe("invalid_public_key");
+    expect(store.installCounts().total).toBe(before.rows);
+    expect(used("enrol:global")).toBe(before.global);
+  });
+
+  it("refuses a public key that belongs to a revoked install, consuming nothing", async () => {
+    const key = freshKey();
+    const first = await enrol({ key });
+    expect(first.res.status).toBe(200);
+    store.revokeInstall(first.json.install_id, "abuse");
+
+    const before = { rows: store.installCounts().total, global: used("enrol:global") };
+    const again = await enrol({ key });
+    expect(again.res.status).toBe(401);
+    expect(again.json.error).toBe("install_invalid");
+    expect(again.json.reason).toBe("revoked");
+    expect(again.json.retry).toBe("never");
+    expect(store.installCounts().total).toBe(before.rows);
+    expect(used("enrol:global")).toBe(before.global);
+
+    // Another key still enrols, and lifting the revocation lets the first back in.
+    expect((await enrol({ key: freshKey() })).res.status).toBe(200);
+    store.restoreInstall(first.json.install_id);
+    expect((await enrol({ key })).res.status).toBe(200);
+  });
+
+  it("does not tell a caller without the key that it is revoked", async () => {
+    const key = freshKey();
+    const first = await enrol({ key });
+    store.revokeInstall(first.json.install_id, "abuse");
+    const body = JSON.stringify({ public_key: key.publicKey });
+    const res = await gateway.handle(build({ path: "/v1/install/enroll", body, proofKey: freshKey() }));
+    expect(((await res.json()) as any).reason).toBe("proof_mismatch");
+  });
+
   it("refuses a malformed public key", async () => {
     const body = JSON.stringify({ public_key: "not-a-key" });
     const res = await gateway.handle(build({ path: "/v1/install/enroll", body, proofKey: freshKey() }));
