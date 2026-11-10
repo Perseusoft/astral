@@ -28,7 +28,9 @@ read -ra CARGO <<<"${GATE_INTEROP_CARGO:-cargo}"
 TMP="$(mktemp -d)"
 PIDS=()
 cleanup() {
-  for pid in "${PIDS[@]:-}"; do [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true; done
+  for pid in "${PIDS[@]:-}"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  done
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -84,6 +86,16 @@ PIDS+=($!)
 wait_for "http://127.0.0.1:$GW_PORT/health" "$TMP/gateway.log"
 wait_for "http://127.0.0.1:$SE_PORT/health" "$TMP/sentinel.log"
 grep -E "\[(sig|install)" "$TMP/gateway.log" | head -5 || true
+
+# The webview sends the three proof headers cross-origin, so the preflight must allow them.
+ALLOWED="$(curl -si -X OPTIONS "http://127.0.0.1:$GW_PORT/v1/llm" \
+  -H "Origin: http://localhost:1420" -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: content-type,x-gateway-sig,x-astral-install,x-astral-install-sig" \
+  | tr -d '\r' | grep -i '^access-control-allow-headers:' || true)"
+for h in x-gateway-sig x-astral-install x-astral-install-sig; do
+  grep -qi "$h" <<<"$ALLOWED" || { echo "FAIL: the CORS preflight does not allow $h: $ALLOWED"; exit 1; }
+done
+echo "PASS 0 the gateway's CORS preflight allows the three proof headers"
 
 echo "== running the real Rust signer (gateway_auth::interop)"
 status=0
