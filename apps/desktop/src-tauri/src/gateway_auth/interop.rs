@@ -160,17 +160,17 @@ async fn the_real_signer_is_accepted_by_the_real_gateway_and_sentinel() {
     assert_eq!(reply.status().as_u16(), 200, "enrol and call with a 10-minute-slow clock: {}", reply.text());
     assert!((c.now_ms() as f64 - local_ms()).abs() < 30_000.0, "the signer adopted the server's clock");
     pass("6a a signer 10 minutes slow enrolled and called through the single clock_skew retry");
-    // The explicit shape, as the webview sees it: refusal, gateway_auth_clock, retry.
+    // The explicit shape, as the webview sees it: refusal, gateway_auth_clock
+    // (no argument: Rust reads the gateway's own clock from /health), retry.
     c.set_clock(local_ms() - 600_000.0).expect("clock");
     let slow = c.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await;
     let (status, body) = send("POST", &url, &slow, MARK_BODY).await;
     assert_eq!((status, body["error"].as_str(), body["reason"].as_str()), (401, Some("bad_signature"), Some("clock_skew")), "{body}");
-    let server_time = body["server_time"].as_f64().expect("server_time");
-    c.set_clock(server_time).expect("clock");
+    c.resync_clock(&gw).await.expect("the gateway's /health carries a Date header");
     let fixed = c.headers_for(&gw, "POST", MARK_PATH, MARK_BODY.as_bytes()).await;
     let (status, body) = send("POST", &url, &fixed, MARK_BODY).await;
     assert_eq!(status, 200, "{body}");
-    pass("6b webview flow: clock_skew with server_time, set_clock, retry is 200");
+    pass("6b webview flow: clock_skew, resync from /health Date, retry is 200");
 
     // 7. Sentinel, through the real client.
     let base = format!("{sentinel}/v1");

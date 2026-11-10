@@ -60,9 +60,16 @@ type Handler = Arc<dyn Fn(&Req, usize) -> (u16, String) + Send + Sync>;
 pub(crate) struct Mock {
     pub(crate) base: String,
     requests: Arc<Mutex<Vec<Req>>>,
+    /// The `Date` header every answer carries (none by default).
+    date: Arc<Mutex<Option<String>>>,
 }
 
 impl Mock {
+    /// Make every later answer carry `Date: <the HTTP date of that unix time>`.
+    pub(crate) fn set_date_ms(&self, unix_ms: Option<u64>) {
+        *self.date.lock().expect("lock") = unix_ms.map(|ms| httpdate::fmt_http_date(UNIX_EPOCH + std::time::Duration::from_millis(ms)));
+    }
+
     /// `handler(request, how many requests to this path so far, counting it)`.
     pub(crate) async fn start(handler: impl Fn(&Req, usize) -> (u16, String) + Send + Sync + 'static) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -70,14 +77,16 @@ impl Mock {
         let requests: Arc<Mutex<Vec<Req>>> = Arc::default();
         let handler: Handler = Arc::new(handler);
         let log = requests.clone();
+        let date: Arc<Mutex<Option<String>>> = Arc::default();
+        let dates = date.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((socket, _)) = listener.accept().await else { return };
-                let (handler, log) = (handler.clone(), log.clone());
-                tokio::spawn(async move { serve(socket, handler, log).await });
+                let (handler, log, date) = (handler.clone(), log.clone(), dates.clone());
+                tokio::spawn(async move { serve(socket, handler, log, date).await });
             }
         });
-        Self { base, requests }
+        Self { base, requests, date }
     }
 
     pub(crate) fn seen(&self, path: &str) -> Vec<Req> {
@@ -85,7 +94,7 @@ impl Mock {
     }
 }
 
-async fn serve(mut socket: tokio::net::TcpStream, handler: Handler, log: Arc<Mutex<Vec<Req>>>) {
+async fn serve(mut socket: tokio::net::TcpStream, handler: Handler, log: Arc<Mutex<Vec<Req>>>, date: Arc<Mutex<Option<String>>>) {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 2048];
     let (head_end, declared) = loop {
@@ -114,7 +123,8 @@ async fn serve(mut socket: tokio::net::TcpStream, handler: Handler, log: Arc<Mut
         log.iter().filter(|r| r.path == path).count()
     };
     let (status, reply) = handler(&req, nth);
-    let response = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+    let date = date.lock().expect("lock").clone().map(|d| format!("Date: {d}\r\n")).unwrap_or_default();
+    let response = format!("HTTP/1.1 {status} X\r\n{date}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
     let _ = socket.write_all(response.as_bytes()).await;
     let _ = socket.shutdown().await;
 }

@@ -64,12 +64,15 @@ pub async fn gateway_auth_invalidate(webview: tauri::Webview, reason: String) ->
     crate::gateway_auth::global().invalidate(&reason).await
 }
 
-/// The webview got a `clock_skew` refusal; `server_time` is its `server_time`
-/// (unix ms). Recorded as an offset in memory for later signatures.
+/// The webview got a `clock_skew` refusal. It supplies no time: Rust reads the
+/// gateway's own clock (the `Date` header of `/health`) and keeps the offset in
+/// memory, within 24 h and at most once per 30 s. A time the webview could pick
+/// would let a script date signatures into the future and replay them later.
 #[tauri::command]
-pub async fn gateway_auth_clock(webview: tauri::Webview, server_time: f64) -> Result<(), String> {
+pub async fn gateway_auth_clock(webview: tauri::Webview) -> Result<(), String> {
     crate::devmcp::main_only(&webview)?;
-    crate::gateway_auth::global().set_clock(server_time)
+    let base = crate::agent_runtime::mind::AstralMind::gateway_base_url();
+    crate::gateway_auth::global().resync_clock(&base).await
 }
 
 #[cfg(test)]

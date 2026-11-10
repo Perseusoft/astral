@@ -415,7 +415,9 @@ mod tests {
     /// A `clock_skew` refusal is retried once with the server's clock.
     #[tokio::test]
     async fn a_clock_skew_refusal_is_retried_once() {
-        let skew = r#"{"error":"bad_signature","reason":"clock_skew","server_time":1794300000000}"#;
+        // An hour ahead: inside the 24 h the signer accepts.
+        let ahead = (crate::gateway_auth::testkit::now_secs() + 3600) * 1000;
+        let skew: &'static str = Box::leak(format!(r#"{{"error":"bad_signature","reason":"clock_skew","server_time":{ahead}}}"#).into_boxed_str());
         let sentinel = Mock::start(move |_, nth| if nth == 1 { (401, skew.into()) } else { (200, "{}".into()) }).await;
         let client = signed_client(&sentinel.base, AppKey::new("t1", &"sentinel-test-app-key-".repeat(2)));
         let _ = client.request_challenge().await;

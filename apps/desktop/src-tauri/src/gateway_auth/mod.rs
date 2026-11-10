@@ -45,6 +45,13 @@ const KEY_INSTALL_ID: &str = "install_id";
 const KEY_INSTALL_TOKEN: &str = "install_token";
 const KEY_RENEW_AFTER: &str = "install_renew_after";
 
+/// The largest difference between this device's clock and the server's that is
+/// accepted as a skew to correct. Anything further is not a skew, it is a bad
+/// (or hostile) value: signing with it would date signatures far in the future.
+const MAX_CLOCK_OFFSET_MS: u64 = 24 * 60 * 60 * 1000;
+/// At most one webview-triggered resync per this long.
+const RESYNC_INTERVAL: Duration = Duration::from_secs(30);
+
 const ENROL_PATH: &str = "/v1/install/enroll";
 const REFRESH_PATH: &str = "/v1/install/refresh";
 
@@ -79,11 +86,13 @@ struct Tuning {
     backoff: Vec<Duration>,
     /// How long a failed enrolment or refresh is not tried again.
     failure_cache: Duration,
+    /// The least time between two clock resyncs the webview may trigger.
+    resync_interval: Duration,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { backoff: vec![Duration::from_millis(500), Duration::from_secs(2)], failure_cache: Duration::from_secs(60) }
+        Self { backoff: vec![Duration::from_millis(500), Duration::from_secs(2)], failure_cache: Duration::from_secs(60), resync_interval: RESYNC_INTERVAL }
     }
 }
 
@@ -203,8 +212,12 @@ pub struct GatewayAuth {
     store: Arc<dyn CredStore>,
     http: reqwest::Client,
     state: tokio::sync::Mutex<State>,
-    /// `server_now - local_now` in ms, learned from a `clock_skew` refusal.
+    /// `server_now - local_now` in ms, learned by Rust (a `clock_skew` refusal
+    /// to a request it made, or the `Date` header of `/health`); never set by
+    /// the webview. Bounded by [`MAX_CLOCK_OFFSET_MS`].
     offset_ms: AtomicI64,
+    /// When the webview last asked for a resync.
+    last_resync: std::sync::Mutex<Option<Instant>>,
     tuning: Tuning,
     /// `false`: no headers, no enrolment (tests that are not about auth).
     enabled: bool,
@@ -246,6 +259,7 @@ impl GatewayAuth {
             http,
             state: tokio::sync::Mutex::new(State::default()),
             offset_ms: AtomicI64::new(0),
+            last_resync: std::sync::Mutex::new(None),
             tuning: Tuning::default(),
             enabled: true,
             register_secrets,
@@ -256,7 +270,7 @@ impl GatewayAuth {
     #[cfg(test)]
     pub(crate) fn for_test(app: Option<AppKey>, store: Arc<dyn CredStore>) -> Self {
         let mut auth = Self::new(app, store, false);
-        auth.tuning = Tuning { backoff: vec![Duration::from_millis(5), Duration::from_millis(5)], failure_cache: Duration::from_secs(60) };
+        auth.tuning = Tuning { backoff: vec![Duration::from_millis(5), Duration::from_millis(5)], failure_cache: Duration::from_secs(60), resync_interval: RESYNC_INTERVAL };
         auth
     }
 
@@ -274,16 +288,54 @@ impl GatewayAuth {
     }
 
     fn now_ms(&self) -> u64 {
-        (Self::local_ms() + self.offset_ms.load(Ordering::Relaxed)).max(0) as u64
+        Self::local_ms().saturating_add(self.offset_ms.load(Ordering::Relaxed)).max(0) as u64
     }
 
-    /// Record the server's clock from a `clock_skew` refusal (unix ms).
-    pub fn set_clock(&self, server_time_ms: f64) -> Result<(), String> {
+    /// Adopt the server's clock (unix ms) as an offset from this device's.
+    /// Refuses a value that is not finite and positive, or that is more than 24
+    /// hours from the local clock (the offset is applied with saturating
+    /// arithmetic besides, so no value can overflow it).
+    pub(crate) fn set_clock(&self, server_time_ms: f64) -> Result<(), String> {
         if !server_time_ms.is_finite() || server_time_ms <= 0.0 {
-            return Err("server_time must be a positive number of milliseconds".into());
+            return Err("the server time must be a positive number of milliseconds".into());
         }
-        self.offset_ms.store(server_time_ms as i64 - Self::local_ms(), Ordering::Relaxed);
+        // `as` saturates for an out-of-range float.
+        let offset = (server_time_ms as i64).checked_sub(Self::local_ms()).filter(|o| o.unsigned_abs() <= MAX_CLOCK_OFFSET_MS);
+        let Some(offset) = offset else {
+            tracing::warn!("[gateway] ignored a server clock that is more than 24 h from this device's clock");
+            return Err("the server clock is too far from this device's clock".into());
+        };
+        self.offset_ms.store(offset, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// `gateway_auth_clock`: learn the server's time ourselves, from the `Date`
+    /// header of `GET {base}/health`, and adopt it. The webview supplies no time.
+    /// Rate limited (one resync per 30 s, counting failures) so a page cannot
+    /// turn the command into a request loop.
+    pub async fn resync_clock(&self, base: &str) -> Result<(), String> {
+        {
+            let mut last = self.last_resync.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if last.is_some_and(|t| t.elapsed() < self.tuning.resync_interval) {
+                return Err("the clock was synced a moment ago".into());
+            }
+            *last = Some(Instant::now());
+        }
+        let response = self
+            .http
+            .get(format!("{base}/health"))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|_| "could not reach the gateway to read its clock".to_string())?;
+        let server = response
+            .headers()
+            .get(reqwest::header::DATE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| httpdate::parse_http_date(v).ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .ok_or_else(|| "the gateway sent no usable Date header".to_string())?;
+        self.set_clock(server.as_millis() as f64)
     }
 
     // -- headers --------------------------------------------------------------

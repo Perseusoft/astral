@@ -78,9 +78,22 @@ describe('gatewayFetch', () => {
       .mockResolvedValueOnce(json(200, { ok: true }));
     const res = await gatewayFetch(URL_, { method: 'POST', body: '{}' });
     expect(res.status).toBe(200);
-    expect(invoke).toHaveBeenCalledWith('gateway_auth_clock', { serverTime: 1234 });
+    expect(invoke).toHaveBeenCalledWith('gateway_auth_clock');
+    // The body's server_time goes nowhere: the webview cannot set the signer's clock.
+    expect(JSON.stringify(invoke.mock.calls)).not.toContain('1234');
     expect(cmds()).toEqual(['gateway_auth_headers', 'gateway_auth_clock', 'gateway_auth_headers']);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry when the clock resync is refused (rate limited)', async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'gateway_auth_clock') throw 'the clock was synced a moment ago';
+      return {};
+    });
+    fetchMock.mockResolvedValue(json(401, { error: 'bad_signature', reason: 'clock_skew', server_time: 1234 }));
+    const res = await gatewayFetch(URL_, { method: 'POST', body: '{}' });
+    expect(res.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it.each(['install_required', 'install_invalid'])('invalidates on %s with retry enrol and retries once', async (error) => {

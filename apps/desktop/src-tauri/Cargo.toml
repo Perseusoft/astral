@@ -61,6 +61,9 @@ tauri-plugin-updater = "2"
 # for the webview. `tauri-plugin-updater` hands it over as a `time::OffsetDateTime`
 # and does not re-export the crate.
 time = { version = "0.3", features = ["formatting"] }
+# `Date` header of the gateway's `/health`: the signer learns the server clock
+# itself (`gateway_auth/mod.rs`). Already in the lockfile through hyper.
+httpdate = "1"
 # "What's new" (`commands/whats_new.rs`, `changelog.rs`) compares CHANGELOG
 # versions with the running one. Already in the graph through tauri.
 semver = "1"

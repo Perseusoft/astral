@@ -1298,6 +1298,13 @@ fn the_gateway_signer_exposes_headers_only_and_release_builds_do_not_read_the_ke
     assert_eq!(commands.matches("#[tauri::command]").count(), 3);
     assert!(commands.contains("check_request(&method, &path, &body)?"), "gateway_auth_headers validates the path before signing");
     assert!(commands.contains("path.starts_with(\"/v1/\")"), "the path must start with /v1/");
+    // The webview does not set the signer's clock: `gateway_auth_clock` takes
+    // no time, Rust reads the gateway's own clock (a time the page picked would
+    // date signatures into the future).
+    let clock = commands.find("pub async fn gateway_auth_clock(").expect("gateway_auth_clock");
+    let clock_signature = &commands[clock..clock + commands[clock..].find(')').expect("a signature")];
+    assert!(clock_signature.contains("webview: tauri::Webview"), "{clock_signature}");
+    assert!(!clock_signature.contains(','), "gateway_auth_clock takes no argument besides the webview: {clock_signature}");
     for forbidden in ["app_key", "AppKey", "secret_bytes", "pkcs8", "install_key"] {
         assert!(!commands.contains(forbidden), "the IPC commands must not touch {forbidden}");
     }

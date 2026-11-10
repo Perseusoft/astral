@@ -59,7 +59,7 @@ export const uadpRegisterDomain = (domain: string): Promise<void> =>
  * Gateway auth (astral-gw/2). Rust owns the app key and the install key; these
  * wrappers only carry the request shape and get headers back. `body` must be
  * the exact string the request will send. `path` is the path plus query,
- * starting with `/v1/`. Tauri maps `serverTime` to Rust's `server_time`.
+ * starting with `/v1/`.
  */
 export const gatewayAuthHeaders = (
   method: string,
@@ -72,9 +72,12 @@ export const gatewayAuthHeaders = (
 export const gatewayAuthInvalidate = (reason: string): Promise<boolean> =>
   invoke<boolean>('gateway_auth_invalidate', { reason });
 
-/** Record the clock offset from a `clock_skew` refusal. */
-export const gatewayAuthClock = (serverTime: number): Promise<void> =>
-  invoke<void>('gateway_auth_clock', { serverTime });
+/**
+ * Ask Rust to resync the signer's clock after a `clock_skew` refusal. Takes no
+ * time: Rust reads the gateway's own clock. Rejects when it was refused (rate
+ * limited, unreachable, or the clock is too far off).
+ */
+export const gatewayAuthClock = (): Promise<void> => invoke<void>('gateway_auth_clock');
 
 export const uadpListServices = (): Promise<unknown[]> =>
   invoke('uadp_list_services');

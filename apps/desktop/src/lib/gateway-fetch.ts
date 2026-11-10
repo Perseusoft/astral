@@ -8,7 +8,8 @@
  * gateway's own answer reaches the caller.
  *
  * 401 handling, at most ONE retry per request:
- *  - bad_signature / clock_skew  -> record the server clock, re-sign, retry
+ *  - bad_signature / clock_skew  -> ask Rust to resync its clock (the 401's
+ *    server_time is not passed on), re-sign, retry
  *  - install_required|install_invalid with retry "enrol" -> drop the token,
  *    re-sign (the backend enrols again), retry
  *  - retry "never" -> mark revoked, no retry, the caller gets the response and
@@ -42,7 +43,6 @@ interface Refusal {
   error?: string;
   reason?: string;
   retry?: string;
-  server_time?: number;
 }
 
 async function readRefusal(res: Response): Promise<Refusal | null> {
@@ -57,8 +57,8 @@ async function readRefusal(res: Response): Promise<Refusal | null> {
 /** True when the refusal was handled and the request should be re-signed and retried once. */
 async function handleRefusal(r: Refusal): Promise<boolean> {
   try {
-    if (r.error === 'bad_signature' && r.reason === 'clock_skew' && typeof r.server_time === 'number') {
-      await gatewayAuthClock(r.server_time);
+    if (r.error === 'bad_signature' && r.reason === 'clock_skew') {
+      await gatewayAuthClock();
       return true;
     }
     if ((r.error === 'install_required' || r.error === 'install_invalid') && r.retry === 'enrol') {

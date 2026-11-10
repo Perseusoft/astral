@@ -196,7 +196,7 @@ async fn network_errors_back_off_a_bounded_number_of_times() {
 
 #[tokio::test]
 async fn clock_skew_is_retried_once_with_the_servers_offset() {
-    let server_time = (now_secs() + 3_000_000) * 1000;
+    let server_time = (now_secs() + 7_200) * 1000;
     let mock = Mock::start(move |req, _| match req.path.as_str() {
         ENROL_PATH => (200, issued(1, FAR)),
         _ => {
@@ -223,7 +223,8 @@ async fn clock_skew_is_retried_once_with_the_servers_offset() {
 
 #[tokio::test]
 async fn clock_skew_is_never_retried_twice() {
-    let mock = Mock::start(|_, _| (401, r#"{"error":"bad_signature","reason":"clock_skew","server_time":1}"#.into())).await;
+    let ahead = (now_secs() + 3_600) * 1000;
+    let mock = Mock::start(move |_, _| (401, format!(r#"{{"error":"bad_signature","reason":"clock_skew","server_time":{ahead}}}"#))).await;
     let auth = signer(Arc::new(MemStore::default()), true);
     let http = reqwest::Client::new();
     let reply = auth.post_json(&http, &mock.base, "/v1/llm", b"{}".to_vec(), &[], None).await.expect("answers");
@@ -304,13 +305,97 @@ async fn invalidate_enrol_drops_the_token_and_keeps_the_key() {
     assert!(auth.invalidate("whatever").await.is_err());
 }
 
+fn local_ms() -> u64 {
+    GatewayAuth::local_ms() as u64
+}
+
 #[tokio::test]
 async fn set_clock_rejects_nonsense() {
     let auth = signer(Arc::new(MemStore::default()), true);
     assert!(auth.set_clock(f64::NAN).is_err());
+    assert!(auth.set_clock(f64::INFINITY).is_err());
     assert!(auth.set_clock(-5.0).is_err());
     assert!(auth.set_clock(0.0).is_err());
-    assert!(auth.set_clock(1_794_300_000_000.0).is_ok());
+    assert!(auth.set_clock(local_ms() as f64 + 60_000.0).is_ok());
+}
+
+/// A time days ahead (what a script in the webview would have sent to get
+/// future-dated signatures) is not accepted, and leaves the offset alone.
+#[tokio::test]
+async fn a_server_time_more_than_24_hours_away_is_refused() {
+    let auth = signer(Arc::new(MemStore::default()), true);
+    let day = 24.0 * 3600.0 * 1000.0;
+    let now = local_ms() as f64;
+    assert!(auth.set_clock(now + 23.0 * 3600.0 * 1000.0).is_ok(), "23 h ahead is a skew");
+    assert!(auth.set_clock(now - 23.0 * 3600.0 * 1000.0).is_ok(), "23 h behind is a skew");
+    let kept = auth.offset_ms.load(Ordering::Relaxed);
+    for far in [now + day + 60_000.0, now + 5.0 * day, now - day - 60_000.0, 1.0] {
+        assert!(auth.set_clock(far).is_err(), "{far} must be refused");
+        assert_eq!(auth.offset_ms.load(Ordering::Relaxed), kept, "a refused time changes nothing");
+    }
+}
+
+#[tokio::test]
+async fn a_hostile_server_time_cannot_overflow_the_clock() {
+    let auth = signer(Arc::new(MemStore::default()), true);
+    for hostile in [f64::MAX, 1e300, i64::MAX as f64, i64::MIN as f64, 9.3e18, 1e19] {
+        let _ = auth.set_clock(hostile);
+        let _ = auth.now_ms();
+    }
+    // Even an offset stored by some future bug cannot panic the arithmetic.
+    auth.offset_ms.store(i64::MAX, Ordering::Relaxed);
+    let _ = auth.now_ms();
+    auth.offset_ms.store(i64::MIN, Ordering::Relaxed);
+    assert_eq!(auth.now_ms(), 0);
+}
+
+/// The server's time comes from the gateway itself (`Date` of `/health`), not
+/// from the caller.
+#[tokio::test]
+async fn resync_reads_the_gateways_own_clock() {
+    let mock = Mock::start(well_behaved()).await;
+    let auth = signer(Arc::new(MemStore::default()), true);
+    mock.set_date_ms(Some(local_ms() - 600_000));
+    auth.resync_clock(&mock.base).await.expect("resync");
+    assert_eq!(mock.seen("/health").len(), 1);
+    let skew = auth.now_ms() as i64 - local_ms() as i64;
+    assert!((skew + 600_000).abs() < 5_000, "the signer now runs ten minutes behind, like the gateway: {skew}");
+}
+
+#[tokio::test]
+async fn resync_refuses_a_gateway_date_far_from_ours_or_missing() {
+    let mock = Mock::start(well_behaved()).await;
+    let mut auth = signer(Arc::new(MemStore::default()), true);
+    auth.tuning.resync_interval = Duration::ZERO;
+    mock.set_date_ms(Some(local_ms() + 3 * 24 * 3600 * 1000));
+    assert!(auth.resync_clock(&mock.base).await.is_err());
+    assert_eq!(auth.offset_ms.load(Ordering::Relaxed), 0);
+    mock.set_date_ms(None);
+    assert!(auth.resync_clock(&mock.base).await.is_err(), "no Date header, no resync");
+    assert_eq!(auth.offset_ms.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn resync_is_rate_limited_to_one_per_interval() {
+    let mock = Mock::start(well_behaved()).await;
+    let auth = signer(Arc::new(MemStore::default()), true);
+    mock.set_date_ms(Some(local_ms()));
+    assert!(auth.resync_clock(&mock.base).await.is_ok());
+    for _ in 0..5 {
+        assert!(auth.resync_clock(&mock.base).await.is_err(), "a second resync inside 30 s is refused");
+    }
+    assert_eq!(mock.seen("/health").len(), 1, "the refused calls made no request");
+
+    // A failed attempt counts too: a page cannot loop on an unreachable gateway.
+    let down = signer(Arc::new(MemStore::default()), true);
+    assert!(down.resync_clock("http://127.0.0.1:1").await.is_err());
+    assert!(down.resync_clock(&mock.base).await.is_err());
+    assert_eq!(mock.seen("/health").len(), 1);
+}
+
+#[tokio::test]
+async fn the_resync_interval_is_thirty_seconds() {
+    assert_eq!(Tuning::default().resync_interval, Duration::from_secs(30));
 }
 
 #[tokio::test]
