@@ -7,7 +7,7 @@
  * read per call, so each case flips the environment in-process.
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { Elysia } from "elysia";
 import { createPrivateKey, generateKeyPairSync, createHmac, sign as edSign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -33,6 +33,9 @@ const { quotaRoutes } = await import("../src/routes/quota.js");
 const { markRoutes } = await import("../src/routes/mark.js");
 const { prismRoutes } = await import("../src/routes/prism.js");
 const { healthRoutes } = await import("../src/routes/health.js");
+const { ENROL_GLOBAL_KEY, enrolIpKey } = await import("../src/metering/identity.js");
+const { resolveInstallSettings } = await import("../src/install/settings.js");
+const { postureWarnings } = await import("../src/security-posture.js");
 const { getMeteringStore, currentMeter } = await import("../src/metering/meter.js");
 const { issueInstallToken } = await import("../src/install/token.js");
 
@@ -140,6 +143,12 @@ const ENV_KEYS = [
   "GATEWAY_ENROLL_PER_IP_DAY",
   "GATEWAY_ENROLL_GLOBAL_DAY",
 ] as const;
+
+const STRICT_ENV = {
+  GATEWAY_SIG_MODE: "required",
+  GATEWAY_INSTALL_MODE: "required",
+  GATEWAY_INSTALL_POP: "required",
+} as const;
 
 beforeEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
@@ -490,6 +499,39 @@ describe("gated routes", () => {
     }
   });
 
+  it("under the strict posture every gated POST answers an install refusal to a signed caller with no install", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    // Exempt from the INSTALL check, each for its own stated reason:
+    //   enroll  - there is no install yet (its proof of possession is checked in the handler)
+    //   refresh - checks the token and install proof itself, in the handler
+    // The admin routes are not in `gated` at all (admin token, not app signature).
+    const INSTALL_EXEMPT = new Set(["POST /v1/install/enroll", "POST /v1/install/refresh"]);
+    const checked: string[] = [];
+    for (const entry of gated.filter((e) => e.startsWith("POST "))) {
+      if (INSTALL_EXEMPT.has(entry)) continue;
+      const [, path] = entry.split(" ") as [string, string];
+      const res = await gateway.handle(build({ path }));
+      expect(res.status, `${entry} must refuse a signed request that has no install`).toBe(401);
+      expect(((await res.json()) as any).error, entry).toBe("install_required");
+      checked.push(entry);
+    }
+    // The four fetch-bearing routes are in the walk, not skipped.
+    for (const p of ["/v1/agent/readability", "/v1/mark/resolve", "/v1/web/search", "/v1/prism/refract"]) {
+      expect(checked, p).toContain(`POST ${p}`);
+    }
+    // The exemptions really are the only ones: they answer something else.
+    const enrolRes = await gateway.handle(build({ path: "/v1/install/enroll", body: "{}" }));
+    expect(((await enrolRes.json()) as any).error).toBe("public_key_required");
+    const refreshRes = await gateway.handle(build({ path: "/v1/install/refresh" }));
+    expect(((await refreshRes.json()) as any).error).toBe("install_invalid");
+  });
+
+  it("refuses before validation: a signed, install-less request with an invalid body is a 401, not a 422", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    const res = await gateway.handle(build({ path: "/v1/llm", body: '{"nonsense":true}' }));
+    expect(res.status).toBe(401);
+  });
+
   it("never gates the admin routes by app signature", async () => {
     for (const path of ADMIN) {
       const res = await gateway.handle(new Request(`http://localhost${path}`, { method: "POST", body: '{"install_id":"12345678"}', headers: { "content-type": "application/json" } }));
@@ -703,5 +745,252 @@ describe("raw body on streaming and chat routes", () => {
     const bad = await gateway.handle(build({ path: "/v1/chat/stream", body: '{"message":"a"}', sentBody: '{"message":"b"}' }));
     expect(bad.status).toBe(401);
     expect(((await bad.json()) as any).reason).toBe("mismatch");
+  });
+});
+
+/* ────────────────────────────────────────────────────────────────────────
+ * Audit fixes (#46)
+ * ──────────────────────────────────────────────────────────────────────── */
+
+describe("enrolment caps (a refused request consumes nothing global)", () => {
+  function enrolFrom(ip: string): Promise<Response> {
+    const req = build({ path: "/v1/install/enroll", body: "{}" });
+    const headers = new Headers(req.headers);
+    headers.set("x-forwarded-for", ip);
+    return gateway.handle(new Request(req.url, { method: "POST", headers, body: "{}" }));
+  }
+
+  it("600 attempts from one address leave the global counter at the per-address limit, and a second address still enrols", async () => {
+    process.env.GATEWAY_ENROLL_PER_IP_DAY = "5";
+    process.env.GATEWAY_ENROLL_GLOBAL_DAY = String(store.deviceCount(ENROL_GLOBAL_KEY) + 50);
+    const before = store.deviceCount(ENROL_GLOBAL_KEY);
+
+    let ok = 0;
+    let refused = 0;
+    for (let i = 0; i < 600; i++) {
+      const res = await enrolFrom("203.0.113.7");
+      if (res.status === 200) ok++;
+      else {
+        expect(res.status).toBe(429);
+        expect(((await res.json()) as any).scope).toBe("ip");
+        refused++;
+      }
+    }
+    expect(ok).toBe(5);
+    expect(refused).toBe(595);
+    expect(store.deviceCount(ENROL_GLOBAL_KEY) - before).toBe(5);
+
+    const other = await enrolFrom("203.0.113.8");
+    expect(other.status).toBe(200);
+  });
+
+  it("a global refusal hands the per-address slot back", async () => {
+    process.env.GATEWAY_ENROLL_PER_IP_DAY = "5";
+    process.env.GATEWAY_ENROLL_GLOBAL_DAY = String(store.deviceCount(ENROL_GLOBAL_KEY));
+    const ip = "203.0.113.50";
+    const key = enrolIpKey(ip);
+    const before = store.deviceCount(key);
+    const res = await enrolFrom(ip);
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as any).scope).toBe("global");
+    expect(store.deviceCount(key)).toBe(before);
+  });
+});
+
+describe("impossible settings", () => {
+  it("rejects GATEWAY_INSTALL_MODE=off with GATEWAY_INSTALL_POP=required at boot", () => {
+    expect(() => resolveInstallSettings({ GATEWAY_INSTALL_MODE: "off", GATEWAY_INSTALL_POP: "required" })).toThrow(
+      /INSTALL_MODE=off cannot be combined/
+    );
+    expect(resolveInstallSettings({ GATEWAY_INSTALL_MODE: "off" }).mode).toBe("off");
+    expect(resolveInstallSettings({ GATEWAY_INSTALL_MODE: "optional", GATEWAY_INSTALL_POP: "required" }).pop).toBe("required");
+  });
+
+  it("warns when proof of possession is required without the app signature", () => {
+    const keys = `${KID}:${APP_KEY}`;
+    const warn = (env: Record<string, string>) => postureWarnings(env).join("\n");
+    expect(warn({ GATEWAY_INSTALL_POP: "required" })).toContain("without GATEWAY_SIG_MODE=required");
+    expect(warn({ GATEWAY_INSTALL_POP: "required", GATEWAY_API_KEYS: keys, GATEWAY_SIG_MODE: "optional" })).toContain(
+      "without GATEWAY_SIG_MODE=required"
+    );
+    expect(warn({ GATEWAY_INSTALL_POP: "required", GATEWAY_API_KEYS: keys })).not.toContain("without GATEWAY_SIG_MODE=required");
+    expect(warn({})).not.toContain("without GATEWAY_SIG_MODE=required");
+  });
+});
+
+/** A call through the metered probe (the real quota guard). */
+const paidProbe = (call: Partial<Call>) => probe.handle(build({ path: "/v1/probe", ...call }));
+
+describe("work done for unsigned callers", () => {
+  it("refuses a 1 MiB unsigned body without touching the install store", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    process.env.GATEWAY_API_KEYS = `${KID}:${APP_KEY}`;
+    const lookup = spyOn(store, "getInstall");
+    try {
+      const big = JSON.stringify({ message: "x".repeat(1024 * 1024) });
+      // A syntactically valid install token: if the identity hook ran, it would
+      // verify it and look the install up.
+      const { token } = await legacyInstall();
+      const res = await gateway.handle(
+        new Request("http://localhost/v1/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-astral-install": token },
+          body: big,
+        })
+      );
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as any).reason).toBe("missing");
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("does not buffer the body of an unsigned request (no clone, no read)", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    process.env.GATEWAY_API_KEYS = `${KID}:${APP_KEY}`;
+    const clone = spyOn(Request.prototype, "clone");
+    try {
+      const res = await gateway.handle(
+        new Request("http://localhost/v1/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        })
+      );
+      expect(res.status).toBe(401);
+      expect(clone).not.toHaveBeenCalled();
+    } finally {
+      clone.mockRestore();
+    }
+  });
+
+  it("buffers the body only when a signature is present", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    process.env.GATEWAY_API_KEYS = `${KID}:${APP_KEY}`;
+    const clone = spyOn(Request.prototype, "clone");
+    try {
+      await gateway.handle(build({ path: "/v1/chat/stream", body: '{"message":"a"}' }));
+      expect(clone).toHaveBeenCalled();
+    } finally {
+      clone.mockRestore();
+    }
+  });
+
+  it("still looks the install up for a signed request", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    process.env.GATEWAY_API_KEYS = `${KID}:${APP_KEY}`;
+    const { installId, token } = await legacyInstall();
+    process.env.GATEWAY_INSTALL_POP = "optional";
+    const lookup = spyOn(store, "getInstall");
+    try {
+      await paidProbe({ token, installId });
+      expect(lookup).toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("answers 413 for a body over GATEWAY_MAX_BODY_BYTES on a real server", async () => {
+    const { config } = await import("../src/config.js");
+    expect(config.maxBodyBytes).toBe(6 * 1024 * 1024);
+    const app = new Elysia()
+      .use(chatRoutes)
+      .listen({ port: 0, maxRequestBodySize: 4096 });
+    try {
+      const res = await fetch(`http://127.0.0.1:${app.server!.port}/v1/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "x".repeat(8192) }),
+      });
+      expect(res.status).toBe(413);
+    } finally {
+      app.stop();
+    }
+  });
+});
+
+/** One raw HTTP/1.1 request over TCP, so the path reaches the server exactly as written. */
+async function rawRequest(port: number, method: string, rawPath: string, extraHeaders = "", body = "{}") {
+  const { connect } = await import("node:net");
+  return new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1", () => {
+      socket.write(
+        `${method} ${rawPath} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n${extraHeaders}` +
+          `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
+      );
+    });
+    let data = "";
+    socket.on("data", (d) => (data += d.toString("utf8")));
+    socket.on("error", reject);
+    socket.on("close", () => {
+      resolve({
+        status: Number(/^HTTP\/1\.1 (\d{3})/.exec(data)?.[1] ?? 0),
+        text: data.slice(data.indexOf("\r\n\r\n") + 4),
+      });
+    });
+  });
+}
+
+describe("raw path variants of /v1/llm on a real listening server", () => {
+  const variants = [
+    "/v1/llm",
+    "//v1/llm",
+    "/v1/llm//",
+    "/v1/llm/",
+    "/v1/%6Clm",
+    "/v1/./llm",
+    "/v1/x/../llm",
+    "/V1/LLM",
+  ];
+
+  it("answers every spelling 401 or 404 when unsigned, and never reaches a handler", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    process.env.GATEWAY_API_KEYS = `${KID}:${APP_KEY}`;
+    const app = new Elysia().use(installRoutes).use(llmRoutes).listen(0);
+    try {
+      for (const path of variants) {
+        const res = await rawRequest(app.server!.port, "POST", path);
+        expect([401, 404], `${path} -> ${res.status}`).toContain(res.status);
+      }
+    } finally {
+      app.stop();
+    }
+  });
+
+  it("answers HEAD on a signed GET route as the gate would answer the GET", async () => {
+    Object.assign(process.env, STRICT_ENV);
+    process.env.GATEWAY_API_KEYS = `${KID}:${APP_KEY}`;
+    const app = new Elysia().use(installRoutes).use(llmRoutes).listen(0);
+    try {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await rawRequest(app.server!.port, method, "/v1/llm/providers", "", "");
+        expect(res.status, `${method} /v1/llm/providers`).toBe(401);
+      }
+    } finally {
+      app.stop();
+    }
+  });
+});
+
+describe("the service label", () => {
+  it("a Sentinel-labelled signature is refused by the gateway (mismatch)", () => {
+    for (const c of vectors.sentinelCases) {
+      const result = sig.verifyAppSig({
+        header: c.headers["X-Gateway-Sig"],
+        method: c.method,
+        pathAndQuery: c.path,
+        bodySha256: c.bodySha256,
+        installId: c.installId,
+        keys: [{ kid: KID, secret: APP_KEY }],
+        nowMs: c.ts,
+      });
+      expect(result, c.name).toEqual({ ok: false, reason: "mismatch" });
+    }
+  });
+
+  it("the Sentinel canonical strings carry astral-sentinel/2 and the gateway ones astral-gw/2", () => {
+    for (const c of vectors.sentinelCases) expect(c.canonical.startsWith("astral-sentinel/2\n")).toBe(true);
+    for (const c of vectors.cases) expect(c.canonical.startsWith("astral-gw/2\n")).toBe(true);
   });
 });

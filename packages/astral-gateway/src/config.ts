@@ -39,6 +39,19 @@ if (jwtSecret === PLACEHOLDER_JWT_SECRET) {
  */
 
 /*
+ * Largest request body the server will accept; Bun answers 413 above it, before
+ * any hook or handler runs. The largest legitimate request is
+ * POST /v1/agent/readability with client-fetched `html` (schema cap 5,000,000
+ * characters), so the default is 6 MiB; every other route is far below that.
+ * Lower it if no client sends `html`.
+ */
+const DEFAULT_MAX_BODY_BYTES = 6 * 1024 * 1024;
+const maxBodyBytes = parseInt(process.env.GATEWAY_MAX_BODY_BYTES ?? String(DEFAULT_MAX_BODY_BYTES), 10);
+if (isNaN(maxBodyBytes) || maxBodyBytes < 1024) {
+  throw new Error("GATEWAY_MAX_BODY_BYTES must be an integer >= 1024");
+}
+
+/*
  * Per-minute request ceilings. These bound how FAST the free tier can be
  * consumed, not how MUCH it can cost — GATEWAY_MONTHLY_BUDGET_USD is the
  * spend control. Do not lower these believing they cap the bill; they only
@@ -179,6 +192,8 @@ if (providerChain.length === 0 && process.env.NODE_ENV === "production") {
 
 export const config = {
   port,
+  /** Hard cap on a request body, enforced by the server (413). */
+  maxBodyBytes,
 
   /**
    * The version this gateway reports for itself.

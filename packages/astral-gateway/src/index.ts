@@ -114,7 +114,7 @@ const app = new Elysia()
   .use(referenceRoutes)
 
   // ─── Start ────────────────────────────────────────────────────────────
-  .listen(config.port);
+  .listen({ port: config.port, maxRequestBodySize: config.maxBodyBytes });
 
 // Open the metering database at boot rather than on the first chat request, so
 // a bad GATEWAY_METERING_DB path fails loudly here instead of 500-ing a user.

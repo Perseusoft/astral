@@ -1,5 +1,5 @@
 /**
- * The app signature (`X-Gateway-Sig`, astral-gw/2) as Sentinel verifies it.
+ * The app signature (`X-Gateway-Sig`, astral-sentinel/2) as Sentinel verifies it.
  *
  * Same wire contract as `packages/astral-gateway/src/middleware/gateway-sig.ts`;
  * the verifier is duplicated on purpose (the two packages share no dependency),
@@ -7,7 +7,12 @@
  * signature, with an empty install id: its callers (register, challenge,
  * verify) have no gateway install credential.
  *
- *   canonical = astral-gw/2 \n METHOD \n path+query \n unix_ms \n sha256(body) \n ""
+ * The first canonical line is the SERVICE label, `astral-sentinel/2` here and
+ * `astral-gw/2` at the gateway. The desktop signs both services with one app key,
+ * so without the label a signature made for one would verify at the other for the
+ * same method, path, body and time.
+ *
+ *   canonical = astral-sentinel/2 \n METHOD \n path+query \n unix_ms \n sha256(body) \n ""
  *   header    = v2.<kid>.<unix_ms>.<hex hmac-sha256(app key for kid, canonical)>
  *
  * What it is worth: a key compiled into a desktop binary can be extracted, so
@@ -19,7 +24,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export const SIG_HEADER = "x-gateway-sig";
-export const CANONICAL_VERSION = "astral-gw/2";
+export const CANONICAL_VERSION = "astral-sentinel/2";
 export const MAX_SKEW_MS = 120_000;
 
 const KID_RE = /^[A-Za-z0-9_-]{1,16}$/;
@@ -161,11 +166,54 @@ export function badSignatureBody(reason: SigRefusal, nowMs: number): GateBody {
     : { error: "bad_signature", reason };
 }
 
-/** The POSTs Sentinel gates. Mounted under /v1 in `index.ts`; both spellings match. */
-const GATED = /^(\/v1)?\/auth\/(register|challenge|verify)\/?$/;
+/** Methods that never change state; the rest are gated by default. */
+const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function isGatedRequest(method: string, pathname: string): boolean {
-  return method === "POST" && GATED.test(pathname);
+export function isUnsafeMethod(method: string): boolean {
+  return !SAFE_METHODS.has(method.toUpperCase());
+}
+
+/**
+ * THE OPEN LIST: the only state-changing routes the app signature does NOT
+ * guard, as `"METHOD /registered/pattern"`. Every other non-GET/HEAD/OPTIONS
+ * route is gated BY DEFAULT, so a new Sentinel POST cannot be added ungated by
+ * forgetting to list it; `src/middleware/app-gate.test.ts` walks the real route
+ * table to hold that line.
+ *
+ * Each entry below is authenticated by the account's Sentinel JWT (the
+ * `authMiddleware` of its module, or the manual Bearer check of
+ * `DELETE /v1/auth/session`). A JWT can only be minted through the gated
+ * `/v1/auth/register` + `/v1/auth/verify`, so the signature is already
+ * established upstream, and the desktop does not sign these calls. The
+ * unauthenticated entry points (challenge, register, verify) are NOT here.
+ */
+export const OPEN_ROUTES: ReadonlySet<string> = new Set([
+  "DELETE /v1/auth/session",
+  "PATCH /v1/profile/",
+  "PATCH /v1/profile/voice",
+  "PUT /v1/connectors/:service_id",
+  "DELETE /v1/connectors/:service_id",
+  "PUT /v1/config/components",
+  "PATCH /v1/config/components/:type",
+  "POST /v1/agents/",
+  "PATCH /v1/agents/:id",
+  "DELETE /v1/agents/:id",
+  "POST /v1/agents/:id/memory",
+  "DELETE /v1/agents/:id/memory",
+  "POST /v1/shortcuts/",
+  "DELETE /v1/shortcuts/:trigger",
+  "POST /v1/history/",
+  "DELETE /v1/history/",
+]);
+
+/**
+ * Is a request that matched this registered route pattern gated? Decided from
+ * the route the framework matched (not from the raw path), so a path spelling
+ * the router accepts is judged as the route it really reaches.
+ */
+export function isGatedRoute(method: string, routePattern: string): boolean {
+  if (!isUnsafeMethod(method)) return false;
+  return !OPEN_ROUTES.has(`${method.toUpperCase()} ${routePattern}`);
 }
 
 const rawBodies = new WeakMap<Request, Promise<Uint8Array>>();

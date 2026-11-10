@@ -14,9 +14,27 @@
  */
 
 import { Elysia } from "elysia";
-import { appSigRefusal, isGatedRequest, readRawBody, type GateBody } from "./gateway-sig.js";
+import {
+  SIG_HEADER,
+  appSigRefusal,
+  badSignatureBody,
+  isGatedRequest,
+  readRawBody,
+  sigSettings,
+  type GateBody,
+} from "./gateway-sig.js";
 
 const verdicts = new WeakMap<Request, GateBody>();
+
+/**
+ * Did the gate already refuse this request? Later hooks (the install identity
+ * hook in `quota.ts`) ask, so work that only a signed caller is owed — JWT
+ * verification, a SQLite lookup, an Ed25519 verify — is never done for a request
+ * that is going to be refused anyway.
+ */
+export function gateRefused(request: Request): boolean {
+  return verdicts.has(request);
+}
 
 /** Thrown from `onTransform`; carries the exact refusal body. */
 function refusalError(body: GateBody): Error {
@@ -24,11 +42,28 @@ function refusalError(body: GateBody): Error {
 }
 
 export const gatewayGate = new Elysia({ name: "gateway-gate" })
-  .onRequest(async ({ request }: { request: Request }) => {
+  .onRequest(async ({ request, set }: { request: Request; set: any }) => {
     const url = new URL(request.url);
     if (!isGatedRequest(request.method, url.pathname)) return;
+    const settings = sigSettings();
+    // Required and no signature at all: the verdict is already known. Do not
+    // clone or buffer the body, and do no further work — an unsigned caller must
+    // cost the gateway nothing beyond reading headers.
+    if (settings.mode === "required" && !request.headers.get(SIG_HEADER)) {
+      // Answered right here, from `onRequest`: the framework never parses (so
+      // never buffers) the body. A hook-level custom parser would do the same
+      // but makes the OpenAPI generator drop every request-body schema, so this
+      // is the one refusal that returns early. The CORS plugin has already set
+      // its headers on `set` by now (it is mounted first in index.ts), so the
+      // early response still carries them.
+      set.status = 401;
+      return new Response(JSON.stringify(badSignatureBody("missing", Date.now())), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
     void readRawBody(request);
-    const refusal = await appSigRefusal(request);
+    const refusal = await appSigRefusal(request, Date.now(), settings);
     if (refusal) verdicts.set(request, refusal);
   })
   // `onTransform`, not `onBeforeHandle`: Elysia validates the body BEFORE

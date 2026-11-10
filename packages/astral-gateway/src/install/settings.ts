@@ -102,6 +102,16 @@ export function resolveInstallSettings(
     throw new Error(`GATEWAY_INSTALL_POP must be one of optional|required (got "${rawPop}")`);
   }
 
+  // Credentials are ignored in `off`, so no call could ever present a valid
+  // proof: every paid call would be refused and clients would re-enrol in a loop.
+  if (rawMode === "off" && rawPop === "required") {
+    throw new Error(
+      "GATEWAY_INSTALL_MODE=off cannot be combined with GATEWAY_INSTALL_POP=required: " +
+        "the credential is ignored, so every paid call would be refused. " +
+        "Use GATEWAY_INSTALL_MODE=optional|required, or unset GATEWAY_INSTALL_POP."
+    );
+  }
+
   const ttlDays = intFrom(env, "GATEWAY_INSTALL_TTL_DAYS", 30, 1);
   const ttlSeconds = ttlDays * 86_400;
 

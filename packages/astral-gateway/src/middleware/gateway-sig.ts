@@ -284,7 +284,9 @@ const GATED_GETS: ReadonlySet<string> = new Set(["/v1/llm/providers", "/v1/llm/m
 export function isGatedRequest(method: string, pathname: string): boolean {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
   if (method === "POST") return !ADMIN_POSTS.has(path);
-  if (method === "GET") return GATED_GETS.has(path);
+  // The framework answers HEAD from the GET handler (so the handler runs), which
+  // makes HEAD exactly as gated as GET.
+  if (method === "GET" || method === "HEAD") return GATED_GETS.has(path);
   return false;
 }
 

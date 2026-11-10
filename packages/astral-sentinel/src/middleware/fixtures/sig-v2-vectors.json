@@ -61,5 +61,33 @@
         "X-Astral-Install-Sig": "v1.1794300000789.BNHeBA5dlPWk2FRUTNqA38POREh85VNwOpuY0aFqIWeD-vMkD_ruZ3BaxbIb2ugbtNUsg7_hofWcAqeWSnQ2DQ"
       }
     }
+  ],
+  "sentinelCases": [
+    {
+      "name": "sentinel challenge",
+      "method": "POST",
+      "path": "/v1/auth/challenge",
+      "ts": 1794300001000,
+      "body": "{}",
+      "installId": "",
+      "bodySha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "canonical": "astral-sentinel/2\nPOST\n/v1/auth/challenge\n1794300001000\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\n",
+      "headers": {
+        "X-Gateway-Sig": "v2.t1.1794300001000.4d0c365d50d95088e89c4ef80921f15b26c66b4cedd2f44baeac00eae631e492"
+      }
+    },
+    {
+      "name": "sentinel register",
+      "method": "POST",
+      "path": "/v1/auth/register",
+      "ts": 1794300001234,
+      "body": "{\"device_name\":\"Astral test\",\"credential_id\":\"abc123\"}",
+      "installId": "",
+      "bodySha256": "1223c908700c19c742d912e355d9465fb04a8dc1487b71c42a8da05c2d1485d6",
+      "canonical": "astral-sentinel/2\nPOST\n/v1/auth/register\n1794300001234\n1223c908700c19c742d912e355d9465fb04a8dc1487b71c42a8da05c2d1485d6\n",
+      "headers": {
+        "X-Gateway-Sig": "v2.t1.1794300001234.2202cba84db6e1d1095229895447a14d4ee56204bb0dc514b0a34b63f86719ae"
+      }
+    }
   ]
 }

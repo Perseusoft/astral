@@ -8,8 +8,28 @@ import { resolveSigSettings } from "./middleware/gateway-sig.js";
  * on them. It can make the posture impossible to miss in a production log.
  */
 export function postureWarnings(env: Record<string, string | undefined>): string[] {
-  if (env.NODE_ENV !== "production") return [];
   const out: string[] = [];
+
+  // Whatever NODE_ENV is: proof of possession says the caller holds an install's
+  // key, not that it is Astral. Without the app signature it proves nothing
+  // about the caller being an Astral build.
+  if ((env.GATEWAY_INSTALL_POP ?? "").trim().toLowerCase() === "required") {
+    let sigMode: string = "off";
+    try {
+      sigMode = resolveSigSettings(env).mode;
+    } catch {
+      // A malformed key list is reported (and refuses to boot) elsewhere.
+    }
+    if (sigMode !== "required") {
+      out.push(
+        "GATEWAY_INSTALL_POP=required without GATEWAY_SIG_MODE=required: proof of possession only shows " +
+          "the caller holds an install key, not that it is an Astral build. " +
+          "Set GATEWAY_API_KEYS and GATEWAY_SIG_MODE=required as well."
+      );
+    }
+  }
+
+  if (env.NODE_ENV !== "production") return out;
 
   let sig;
   try {
