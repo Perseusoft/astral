@@ -1,4 +1,4 @@
-import { type Component, Show, For, createSignal, onMount, onCleanup } from 'solid-js';
+import { type Component, Show, For, Suspense, createSignal, createEffect, lazy, onMount, onCleanup } from 'solid-js';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from '../../i18n';
 import { theme, toggleTheme } from '../../store/theme';
@@ -22,11 +22,11 @@ import {
   OPEN_SETTINGS_EVENT,
   OPEN_URL_BAR_EVENT,
 } from '../../lib/tour-steps';
-import ByokSettings from '../settings/ByokSettings';
-import GeneralSettings from '../settings/GeneralSettings';
-import ServicesSettings from '../settings/ServicesSettings';
-import PluginsSettings from '../settings/PluginsSettings';
-import DeveloperSettings from '../settings/DeveloperSettings';
+const ByokSettings = lazy(() => import('../settings/ByokSettings'));
+const GeneralSettings = lazy(() => import('../settings/GeneralSettings'));
+const ServicesSettings = lazy(() => import('../settings/ServicesSettings'));
+const PluginsSettings = lazy(() => import('../settings/PluginsSettings'));
+const DeveloperSettings = lazy(() => import('../settings/DeveloperSettings'));
 import { DevMcpTopbarIndicator } from './DevMcpTopbarIndicator';
 import ConnectorsMenu from './ConnectorsMenu';
 import { StreamingNowPlayingPill } from './StreamingNowPlaying';
@@ -106,7 +106,22 @@ const Topbar: Component<Props> = (props) => {
   const [isDiscovering, setIsDiscovering] = createSignal(false);
   const topbarUnlisteners: UnlistenFn[] = [];
 
-  const updateNp = () => setNp((window as any).__astral_now_playing || null);
+  // The player announces every change through `astral:nowplaying`. The 1 s
+  // timer only exists while a track is playing, to keep the elapsed bar
+  // moving if an announcement is missed; nothing runs while idle.
+  let npTimer: ReturnType<typeof setInterval> | undefined;
+  const stopNpTimer = () => {
+    if (npTimer !== undefined) { clearInterval(npTimer); npTimer = undefined; }
+  };
+  const updateNp = () => {
+    const next = (window as any).__astral_now_playing || null;
+    setNp(next);
+    if (next?.playing) {
+      npTimer ??= setInterval(updateNp, 1000);
+    } else {
+      stopNpTimer();
+    }
+  };
 
   /**
    * Which pill: the in-app music player's, a streaming service's or a local
@@ -127,19 +142,26 @@ const Topbar: Component<Props> = (props) => {
 
   onMount(() => {
     window.addEventListener('astral:nowplaying', updateNp);
-    // Poll for elapsed updates
-    const interval = setInterval(updateNp, 1000);
+    updateNp(); // pick up a track that started before this component mounted
 
-    // Load available models (aliased — never exposes internal provider names)
+    // Load available models (aliased — never exposes internal provider names).
+    // Inside Tauri the chat goes through Rust, not the gateway chain (see
+    // InputBar), so there is nothing to poll. In web mode, fetch only while
+    // the picker is open, refreshing every 15 s so cooldown badges clear.
     const loadProviders = () => {
       fetch(`${GATEWAY_URL}/v1/chat/providers`)
         .then((r) => r.json())
         .then((data: { providers: GatewayProvider[] }) => setProviders(data.providers ?? []))
         .catch(() => setProviders([]));
     };
-    loadProviders();
-    // Refresh every 15s so cooldown badges clear themselves after recovery.
-    const refresh = setInterval(loadProviders, 15_000);
+    if (!isTauri()) {
+      createEffect(() => {
+        if (!pickerOpen()) return;
+        loadProviders();
+        const refresh = setInterval(loadProviders, 15_000);
+        onCleanup(() => clearInterval(refresh));
+      });
+    }
 
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
@@ -187,8 +209,7 @@ const Topbar: Component<Props> = (props) => {
 
     onCleanup(() => {
       window.removeEventListener('astral:nowplaying', updateNp);
-      clearInterval(interval);
-      clearInterval(refresh);
+      stopNpTimer();
       document.removeEventListener('click', onDocClick);
       window.removeEventListener(OPEN_SETTINGS_EVENT, openSettings);
       window.removeEventListener(CLOSE_SETTINGS_EVENT, closeSettings);
@@ -740,11 +761,13 @@ const Topbar: Component<Props> = (props) => {
 
         {/* Scrollable content */}
         <div style={{ flex: '1', overflow: 'auto' }}>
+          <Suspense>
           <Show when={settingsTab() === 'general'}><GeneralSettings /></Show>
           <Show when={settingsTab() === 'services'}><ServicesSettings /></Show>
           <Show when={settingsTab() === 'plugins'}><PluginsSettings /></Show>
           <Show when={settingsTab() === 'keys'}><ByokSettings /></Show>
           <Show when={settingsTab() === 'developer'}><DeveloperSettings /></Show>
+          </Suspense>
         </div>
       </div>
     </Show>

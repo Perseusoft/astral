@@ -117,7 +117,7 @@ export const KnowledgePanelComponent: Component<AstralComponentProps> = (props) 
           }}
         >
           <Show when={imageUrl() && !logoFailed()} fallback={<LogoGlyph />}>
-            <img
+            <img loading="lazy" decoding="async"
               src={imageUrl()}
               alt=""
               aria-hidden="true"

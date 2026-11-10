@@ -1,4 +1,4 @@
-import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For } from 'solid-js';
+import { type Component, createSignal, createEffect, onMount, onCleanup, Show, For, Suspense, lazy } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { TooltipLayer } from '@astral/astral-ui';
 import Topbar from './components/shell/Topbar';
@@ -11,7 +11,6 @@ import { installDevMcpBridge } from './store/devmcp';
 import { SHOW_CHAT_EVENT, installBrowserAgentBridge } from './store/browser-agent';
 import { installDevtoolsErrorsBridge } from './store/devtools-errors';
 import { installDevtoolsActivityBridge, toggleDrawer } from './store/devtools-activity';
-import { isDevtoolsShortcut } from './components/dev/DevtoolsDrawer';
 import { installPluginsBridge } from './store/plugins';
 import { setPluginBackend, setTestsBackend } from './lib/commands';
 import { installTestsBridge } from './store/saved-tests';
@@ -19,18 +18,18 @@ import ChatPanel from './components/panels/ChatPanel';
 import CartPanel from './components/panels/CartPanel';
 import WorkspaceSidebar, { CopyToast } from './components/panels/WorkspaceSidebar';
 import NoteAssistant from './components/shell/NoteAssistant';
-import WelcomeDialog from './components/shell/WelcomeDialog';
+const WelcomeDialog = lazy(() => import('./components/shell/WelcomeDialog'));
 import LinkOpenDialog from './components/shell/LinkOpenDialog';
-import WhatsNewDialog from './components/shell/WhatsNewDialog';
-import BookmarksImportDialog from './components/bookmarks/BookmarksImportDialog';
+const WhatsNewDialog = lazy(() => import('./components/shell/WhatsNewDialog'));
+const BookmarksImportDialog = lazy(() => import('./components/bookmarks/BookmarksImportDialog'));
 import { isBookmarkShortcut, toggleStarForPanel } from './components/bookmarks/BookmarkStar';
 import { installBookmarksBridge } from './store/bookmarks';
-import TourGuide from './components/shell/TourGuide';
+const TourGuide = lazy(() => import('./components/shell/TourGuide'));
 import { cartStore } from './store/cart';
 import { chatStore } from './store/chat';
 import { dataStore, frontmostBrowserPanelId, persistablePanels } from './store/data';
 import { browserStore } from './store/browser';
-import { ResourcesView } from './components/dev/ResourcesView';
+const ResourcesView = lazy(() => import('./components/dev/ResourcesView').then((m) => ({ default: m.ResourcesView })));
 import { notesStore } from './store/notes';
 import { debouncedSave, loadSession } from './store/persist';
 import { demoMode } from './store/demoMode';
@@ -49,7 +48,7 @@ import { startUpdateWatch } from './store/updates';
 import { startWhatsNewWatch } from './store/whats-new';
 import { restoreModelChoice } from './lib/model-restore';
 import { modelChoice, setModelChoice } from './store/model-choice';
-import { isTauri } from './lib/platform';
+import { isMac, isTauri } from './lib/platform';
 import { agentSetModel } from './lib/commands';
 import { t } from './i18n';
 
@@ -72,6 +71,14 @@ const NOTIFICATIONS = () => demoMode() ? allNotifications : [];
 const [openNotifIdx, setOpenNotifIdx] = createSignal<number | null>(null);
 
 const MAX_PERSISTED_MESSAGES = 100;
+
+// Same rule as `isDevtoolsShortcut` in components/dev/DevtoolsDrawer.tsx,
+// kept here so the shortcut works without loading the drawer's chunk.
+// `code`, not `key`: Option turns `i` into `ˆ` on a Mac keyboard.
+function isDevtoolsShortcut(e: Pick<KeyboardEvent, 'code' | 'key' | 'altKey' | 'metaKey' | 'ctrlKey' | 'shiftKey'>): boolean {
+  const isI = e.code === 'KeyI' || e.key.toLowerCase() === 'i';
+  return isI && e.altKey && !e.shiftKey && (isMac() ? e.metaKey : e.ctrlKey || e.metaKey);
+}
 
 const App: Component = () => {
   const [chatMode, setChatMode] = createSignal<'sidebar' | 'bubble' | 'hidden'>('sidebar');
@@ -536,7 +543,7 @@ const App: Component = () => {
       <TooltipLayer />
 
       {/* Resources (RAM/CPU) — opened from a panel's chip, its Dev menu or the top bar. */}
-      <ResourcesView />
+      <Suspense><ResourcesView /></Suspense>
 
       {/* Single unified top bar — logo + presence + controls */}
       <Topbar chatHidden={chatMode() === 'hidden'} onShowChat={() => setChatMode('sidebar')} />
@@ -588,7 +595,7 @@ const App: Component = () => {
       <CopyToast />
 
       {/* Welcome dialog — shown on first launch */}
-      <WelcomeDialog />
+      <Suspense><WelcomeDialog /></Suspense>
 
       {/* "Read it, or open it in Astral's browser?" — raised by any link click
           that the user's preference has not already answered. Mounted last and
@@ -600,11 +607,13 @@ const App: Component = () => {
       {/* "What's new in Astral {version}" — after an update, once onboarding is
           out of the way; or on demand from Settings → General. Tracked against
           native webviews by `useNativeOccluderWatch` through its role="dialog". */}
-      <BookmarksImportDialog />
-      <WhatsNewDialog suppressed={welcomeStore.open || tourStore.active || pendingLink() !== null} />
+      <Suspense>
+        <BookmarksImportDialog />
+        <WhatsNewDialog suppressed={welcomeStore.open || tourStore.active || pendingLink() !== null} />
+      </Suspense>
 
       {/* Guided tour — spotlight + bubble over the live app */}
-      <TourGuide />
+      <Suspense><TourGuide /></Suspense>
 
       {/* Notifications panel — slide in from right with backdrop */}
       <Show when={notifOpen()}>

@@ -46,6 +46,8 @@ function runSnippet(fakeWindow: Record<string, unknown>): void {
   const compiled = `(function(){const gaId = "G-TEST";\n${body}\n})()`;
   // `window` and the bare global scope are the same object in a browser, so the
   // fake stands in for both.
+  // The snippet defers loading gtag.js to the window `load` event.
+  fakeWindow.addEventListener ??= () => {};
   const run = new Function("window", `with (window) { ${compiled} }`);
   run(fakeWindow);
 }

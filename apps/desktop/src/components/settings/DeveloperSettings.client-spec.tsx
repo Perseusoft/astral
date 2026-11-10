@@ -430,7 +430,8 @@ describe('code mode: scripts and compact tools', () => {
     });
   });
 
-  it('speaks Spanish', () => {
+  it('speaks Spanish', async () => {
+    await (await import('../../i18n')).loadLocale('es');
     setLanguage('es');
     mount(status());
     expect(q('[data-devmcp-group="script"]')!.textContent).toContain('Scripts (modo código)');
@@ -511,7 +512,8 @@ describe('test runs: the tests group and retention', () => {
     }
   });
 
-  it('speaks Spanish', () => {
+  it('speaks Spanish', async () => {
+    await (await import('../../i18n')).loadLocale('es');
     setLanguage('es');
     mount(status());
     expect(q('[data-devmcp-tests]')!.textContent).toContain('Ejecuciones de pruebas');

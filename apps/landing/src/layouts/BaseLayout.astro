@@ -95,7 +95,21 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
+    {/*
+      Not render-blocking: the stylesheet is fetched as `media="print"` and
+      switched to `all` once it loads, and `display=swap` shows fallback text
+      meanwhile. Self-hosting through @fontsource is not possible here: the
+      package is a dependency of apps/desktop only, and this app may not add one.
+    */}
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
+    </noscript>
 
     <!-- Open Graph -->
     <meta property="og:title" content={title} />
@@ -129,7 +143,6 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     <!-- Google Analytics -->
     {gaId && (
       <>
-        <script async src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`}></script>
         {/*
           `window.gtag =`, not `function gtag()`. Astro's `define:vars` compiles
           this inline script into an IIFE — `(function(){ const gaId = "..."; ... })()`
@@ -145,6 +158,15 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
           window.gtag = function gtag(){window.dataLayer.push(arguments);};
           gtag('js', new Date());
           gtag('config', gaId, { anonymize_ip: true });
+          // gtag.js itself loads after `load`, so analytics never competes with
+          // first paint. The queue above keeps early events (a fast download
+          // click) until the library arrives and drains `dataLayer`.
+          window.addEventListener('load', function () {
+            var s = document.createElement('script');
+            s.async = true;
+            s.src = 'https://www.googletagmanager.com/gtag/js?id=' + gaId;
+            document.head.appendChild(s);
+          });
         </script>
       </>
     )}

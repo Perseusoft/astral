@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   asContentLanguageReport,
   languageName,
@@ -13,6 +13,12 @@ import {
 } from './content-language';
 import { formatDate, formatMoney, formatNumber, localeTag, toDate } from './format-locale';
 import { setLanguage } from '../store/language';
+import { loadLocale } from '../i18n';
+
+// Spanish is loaded on demand; these tests assert Spanish output.
+beforeAll(async () => {
+  await loadLocale('es');
+});
 import {
   DEFAULT_TRANSLATE_CONTENT,
   authorizeElevated,

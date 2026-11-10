@@ -135,7 +135,8 @@ describe('BrowserTurn', () => {
     expect(host.textContent).toContain('25 browser actions or 5 minutes');
   });
 
-  it('speaks Spanish', () => {
+  it('speaks Spanish', async () => {
+    await (await import('../../i18n')).loadLocale('es');
     setLanguage('es');
     mount(() => <BrowserTurn view={view({ status: 'error', errorCode: 'no_byok_key' })} content="" onStop={() => {}} />);
     expect(host.textContent).toContain('tu propia clave de OpenRouter');
