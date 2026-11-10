@@ -40,6 +40,12 @@ pub use sign::{INSTALL_SIG_HEADER, INSTALL_TOKEN_HEADER};
 pub(crate) use sign::{app_signature, canonical};
 
 const SCOPE: &str = "session";
+/// The keychain entries (scope `session`) that are the signer's own. The
+/// webview's keychain commands must refuse every one of them: a page that could
+/// write `install_key` would plant a key it knows, one that could write
+/// `install_token` or `install_id` would swap the identity, and a delete would
+/// make the install enrol again.
+pub const RESERVED_KEYS: [&str; 4] = [KEY_INSTALL_KEY, KEY_INSTALL_ID, KEY_INSTALL_TOKEN, KEY_RENEW_AFTER];
 const KEY_INSTALL_KEY: &str = "install_key";
 const KEY_INSTALL_ID: &str = "install_id";
 const KEY_INSTALL_TOKEN: &str = "install_token";

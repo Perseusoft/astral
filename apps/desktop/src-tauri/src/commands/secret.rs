@@ -24,6 +24,14 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 /// A webview that could write or delete it could corrupt the store's index.
 const RESERVED_KEY: &str = "__index";
 
+/// Whether `key` is an entry the store or the gateway signer keeps for itself.
+///
+/// Refused in every scope, not only `session`: the names mean nothing to the
+/// webview, and a scope check is one more thing to get wrong.
+fn is_reserved(key: &str) -> bool {
+    key == RESERVED_KEY || crate::gateway_auth::RESERVED_KEYS.contains(&key)
+}
+
 /// Scopes the webview may write to.
 ///
 /// `byok` is the provider keys. `uadp` and `session` are the service
@@ -51,9 +59,10 @@ fn check_scope(scope: &str) -> Result<(), String> {
 /// The name becomes part of the OS keychain entry, so it must not be able to
 /// carry structure — separators, newlines, or anything that would let one entry
 /// be written under a name that reads as another. The store's own `__index`
-/// entry is refused for the same reason.
+/// entry and the gateway signer's install credential are refused for the same
+/// reason.
 fn check_key(key: &str) -> Result<(), String> {
-    if key.is_empty() || key.len() > 128 || key == RESERVED_KEY {
+    if key.is_empty() || key.len() > 128 || is_reserved(key) {
         return Err("invalid key".to_string());
     }
     if !key
@@ -322,6 +331,35 @@ mod tests {
             &"x".repeat(129),
         ] {
             assert!(check_key(bad).is_err(), "accepted key {bad:?}");
+        }
+    }
+
+    /// The install key, id, token and renewal time are the signer's. `secret_set`
+    /// and `secret_delete` both validate with `check_key`, so a reserved name
+    /// reaches neither the write nor the delete (the keychain asks nothing).
+    #[test]
+    fn the_gateway_signers_install_credential_is_not_a_writable_key() {
+        for reserved in ["install_key", "install_id", "install_token", "install_renew_after"] {
+            assert!(check_key(reserved).is_err(), "{reserved} must be refused");
+        }
+        assert_eq!(crate::gateway_auth::RESERVED_KEYS.len(), 4, "the list the signer reads and the list the webview is refused must be the same four");
+        for reserved in crate::gateway_auth::RESERVED_KEYS {
+            assert!(check_key(reserved).is_err(), "{reserved} must be refused");
+        }
+        assert!(check_key("install_keys").is_ok(), "only the exact names are reserved");
+    }
+
+    /// Both writing commands go through `check_key` before they touch the store.
+    #[test]
+    fn the_writing_commands_check_the_key_before_the_store() {
+        let source = include_str!("secret.rs");
+        let code = source.split("#[cfg(test)]").next().expect("code");
+        for command in ["pub async fn secret_set(", "pub async fn secret_delete("] {
+            let body = &code[code.find(command).expect("command")..];
+            let body = &body[..body.find("#[tauri::command]").unwrap_or(body.len())];
+            let check = body.find("check_key(&key)?").expect("the key is checked");
+            let touch = body.find("SecretStore::").expect("the store is used");
+            assert!(check < touch, "{command} must check the key first");
         }
     }
 
