@@ -70,7 +70,7 @@ fn project(base: &str) -> tempfile::TempDir {
     .unwrap();
     std::fs::write(
         t.join("wrong.astral.js"),
-        h("wrong", ",\"readOnly\":true")
+        h("wrong", ",\"readOnly\":true,\"readOnlyApproved\":true")
             + "return await astral.test('Wrong', async () => {\n\
   await astral.step('Open the shop', () => astral.navigate({url: astral.url('/')}));\n\
   await astral.step('Expect a missing heading', async () => {\n\

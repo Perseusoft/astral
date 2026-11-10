@@ -340,7 +340,8 @@ pub trait InProcessHost: Host {
 struct Failure {
     code: &'static str,
     message: String,
-    confirmation: Option<Confirmation>,
+    /// Boxed: a `Failure` is the `Err` of most functions here.
+    confirmation: Option<Box<Confirmation>>,
 }
 
 impl Failure {
@@ -498,7 +499,7 @@ impl<H: InProcessHost> InProcess<H> {
             Ok(out @ Out::PageError { .. }) => CallOutcome::Done(ToolResult { ok: false, text: scrub_literals(&out_text(out)), error_code: Some(codes::TOOL_ERROR) }),
             Ok(out) => CallOutcome::Done(ToolResult { ok: true, text: scrub_literals(&out_text(out)), error_code: None }),
             Err(Failure { code, message, confirmation: Some(confirmation) }) => {
-                CallOutcome::NeedsConfirmation { result: ToolResult { ok: false, text: message, error_code: Some(code) }, confirmation }
+                CallOutcome::NeedsConfirmation { result: ToolResult { ok: false, text: message, error_code: Some(code) }, confirmation: *confirmation }
             }
             Err(f) => CallOutcome::Done(ToolResult { ok: false, text: scrub_literals(&f.message), error_code: Some(f.code) }),
         }
@@ -663,7 +664,7 @@ fn hash_of(v: &Value) -> u64 {
 }
 
 /// What to ask the page's `submitCheck` for this action, or `None` when the
-/// action cannot submit a form (every tool but click, press_key, type).
+/// action cannot submit a form (every tool but `click`, `press_key` and `type`).
 fn submit_probe(tool: &str, args: &Map<String, Value>) -> Option<Value> {
     let mut a = Map::new();
     for k in ["ref", "locator"] {
@@ -733,7 +734,7 @@ async fn gate<H: Host>(entry: &ChatEntry<H>, tab_id: &str, tool: &str, args: &Ma
     let message = format!(
         "Not done: this would submit a form ({description}) and needs the user's confirmation first. Do not retry and do not look for another way to submit it: tell the user what you were about to do and let them decide."
     );
-    Err(Failure { code: codes::NEEDS_CONFIRMATION, message, confirmation: Some(Confirmation { token, description, tool: owner.into(), tab_id: tab_id.into() }) })
+    Err(Failure { code: codes::NEEDS_CONFIRMATION, message, confirmation: Some(Box::new(Confirmation { token, description, tool: owner.into(), tab_id: tab_id.into() })) })
 }
 
 /// Asked before each step of an in-process `batch`.

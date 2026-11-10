@@ -45,6 +45,7 @@ pub enum Author {
 /// What the header comment holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // the header's own flags: temporary, readOnly, readOnlyApproved, layoutCheck
 pub struct Meta {
     pub version: u32,
     pub id: String,
