@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { cors } from "@elysiajs/cors";
 import { getUadpManifest } from "./uadp/discovery.js";
+import { appGate } from "./middleware/app-gate.js";
 import { rateLimitMiddleware } from "./middleware/ratelimit.js";
 import { authRoutes } from "./routes/auth.js";
 import { profileRoutes } from "./routes/profile.js";
@@ -10,7 +11,7 @@ import { agentRoutes } from "./routes/agents.js";
 import { shortcutRoutes } from "./routes/shortcuts.js";
 import { historyRoutes } from "./routes/history.js";
 import { ALLOWED_ORIGINS, MAX_BODY_BYTES } from "./config.js";
-import { logPostureWarnings } from "./security-posture.js";
+import { logPostureWarnings, sigBootLine } from "./security-posture.js";
 import { publicErrorBody } from "./errors.js";
 
 const PORT = parseInt(process.env.SENTINEL_PORT ?? "4009", 10);
@@ -24,15 +25,24 @@ const app = new Elysia()
       allowedHeaders: [
         "Content-Type",
         "Authorization",
+        "X-Gateway-Sig",
         "X-Astral-Device-ID",
         "X-Astral-Client-Version",
       ],
     })
   )
+  // Unsigned callers are refused before they cost a rate-limit slot or a challenge.
+  .use(appGate)
   .use(rateLimitMiddleware)
 
   // ─── Global error handler ──────────────────────────────────────────────
   .onError(({ error, code, set }) => {
+    // The app-signature gate refuses with an exact body clients act on.
+    const gate = (error as { gateBody?: unknown }).gateBody;
+    if (gate) {
+      set.status = 401;
+      return gate;
+    }
     const status = (error as { status?: number }).status;
     const { status: out, body } = publicErrorBody(error, code, status, set.status);
     set.status = out;
@@ -73,6 +83,8 @@ console.log(`
   ╚══════════════════════════════════════════════╝
 `);
 
+// Parses SENTINEL_APP_KEYS / SENTINEL_SIG_MODE, so a malformed key is a boot failure.
+console.log(sigBootLine());
 logPostureWarnings();
 
 export type App = typeof app;

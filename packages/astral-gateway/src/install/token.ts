@@ -129,7 +129,11 @@ export type InstallRefusalReason =
   | "expired"
   | "wrong_type"
   | "unknown"
-  | "revoked";
+  | "revoked"
+  /** The install enrolled a key and the call carries no X-Astral-Install-Sig. */
+  | "proof_missing"
+  /** The proof does not verify against the install's public key. */
+  | "proof_mismatch";
 
 export type InstallTokenCheck =
   | { ok: true; installId: string; issuedAt: number; expiresAt: number }

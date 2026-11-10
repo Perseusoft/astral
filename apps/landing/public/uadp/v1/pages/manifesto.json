@@ -42,12 +42,6 @@
           "node": "uadp",
           "href": "/uadp/v1/pages/uadp",
           "label": "UADP protocol spec"
-        },
-        {
-          "rel": "related",
-          "node": "playground",
-          "href": "/uadp/v1/pages/playground",
-          "label": "Playground"
         }
       ],
       "ext": {
@@ -312,7 +306,7 @@
       "label": "These aren't predictions.",
       "heading": "These aren't predictions.",
       "level": 2,
-      "body_md": "These aren't predictions. They're the design constraints we're building Astral around today. The agentic web isn't a feature of some distant future browser — it's a different kind of software, built on different assumptions, with a different protocol at its foundation.\n\nIf you think these constraints are right, read the [UADP protocol spec](/uadp), try the [Playground](/playground), and build on top of it. The protocol is open. The browser is coming.\n\n— PerseuSoft, April 2026",
+      "body_md": "These aren't predictions. They're the design constraints we're building Astral around today. The agentic web isn't a feature of some distant future browser — it's a different kind of software, built on different assumptions, with a different protocol at its foundation.\n\nIf you think these constraints are right, read the [UADP protocol spec](/uadp), download [Astral](/#download), and build on top of it. The protocol is open. The browser is coming.\n\n— PerseuSoft, April 2026",
       "links": [
         {
           "rel": "up",

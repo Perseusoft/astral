@@ -307,14 +307,17 @@ production host (systemd unit / container env / hosting panel), never commit the
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `GATEWAY_PORT` | `4030` | |
-| `GATEWAY_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:4321` | Comma-separated. Add your deployed Tauri origin + playground. |
+| `GATEWAY_ALLOWED_ORIGINS` | `http://localhost:1420` | Comma-separated. Add your deployed Tauri origin. Browsers cannot hold the app key, so there is no web origin to allow. |
 | `UADP_BASE_URL` | `https://uadp.perseusoft.tech` | |
 | `UADP_DEV_TOKEN` | — | Bearer sent to UADP services. In `production` it MUST be set or the gateway refuses to hit UADP. No more silent `dev-token`. |
 | `GATEWAY_LLM_RATE_LIMIT` | `20` | `/v1/llm` per-IP requests per minute. |
 | `GATEWAY_MAX_UADP_BYTES` | `10485760` | 10 MB cap on UADP response bodies (DoS protection). |
 | `GATEWAY_MAX_HISTORY` | `20` | Sliding window of user/assistant turns kept per agent call. |
 | `GATEWAY_LLM_MAX_TOKENS` | `2000` | |
+| `GATEWAY_API_KEYS` | unset | App keys for the `astral-gw/2` request signature, `kid:secret[,kid:secret…]`, each secret at least 32 chars. More than one kid = rotation overlap. Unset = the signature check is off. See "App signature and install proof" below. |
+| `GATEWAY_SIG_MODE` | `required` when a key is set | `required` refuses an unsigned request; `optional` lets an absent `X-Gateway-Sig` pass (a present one must verify). |
 | `GATEWAY_INSTALL_MODE` | `optional` | `off`, `optional` or `required`. `required` demands the install credential on paid paths; see the posture below. |
+| `GATEWAY_INSTALL_POP` | `optional` | `required`: enrolment needs a `public_key` and every paid call needs a valid `X-Astral-Install-Sig`. In `optional`, an install that enrolled a key must still prove it; installs enrolled without one pass. |
 | `GATEWAY_BROWSER_FALLBACK` | `true` | `false` disables the headless-browser fallback that renders caller-named pages inside the container. |
 | `GATEWAY_LLM_TEMPERATURE` | `0.3` | |
 | `GATEWAY_TRUSTED_USER_IDS` | empty | Comma-separated Sentinel user ids treated as paid/trusted. A valid Sentinel JWT alone does not lift the free-tier limits (registration is free); only listed ids do. |
@@ -329,36 +332,38 @@ production host (systemd unit / container env / hosting panel), never commit the
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_REQUIRE_ISS_AUD` | see above | Same values as the gateway. |
-| `SENTINEL_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:4321` | CORS allowlist, comma-separated. `tauri://localhost` and `http(s)://tauri.localhost` are always allowed. |
+| `SENTINEL_ALLOWED_ORIGINS` | `http://localhost:1420` | CORS allowlist, comma-separated. `tauri://localhost` and `http(s)://tauri.localhost` are always allowed. |
 | `SENTINEL_MAX_BODY_BYTES` | `1048576` | Server-wide request body cap (1 MB). |
 | `SENTINEL_MAX_HISTORY_ROWS` | `5000` | Per-user cap on stored history rows; the oldest are pruned past it. |
+| `SENTINEL_APP_KEYS` | unset | App keys for the same `astral-gw/2` signature (`kid:secret[,kid:secret…]`), checked on `POST /v1/auth/register`, `/challenge` and `/verify` with an empty install id. Unset = off. |
+| `SENTINEL_SIG_MODE` | `required` when a key is set | Same semantics as `GATEWAY_SIG_MODE`. |
 | `SENTINEL_STRICT_REGISTRATION` | `false` | `true` requires full WebAuthn attestation verification on `/auth/register`. |
 | `SENTINEL_MAX_CHALLENGES_PER_CLIENT` | `5` | Pending login challenges per client; at the cap a client replaces its own oldest one, never another client's. |
 
-### Optional / anti-bot
+### App signature and install proof
 
-| Variable | Notes |
-|----------|-------|
-| `GATEWAY_API_KEY` | **Not real auth** — shared secret used to HMAC-sign the `X-Gateway-Sig` header. Since it ships inside the Tauri binary, treat as friction only. Min 32 chars if set. Leave empty to rely solely on rate-limit + CORS. |
+What the gate is, and what it is not: a key compiled into a desktop binary can be extracted by someone who tries hard enough, so it is a gate and not secrecy. What it gives is that a bare gateway URL is useless, every install is metered and revocable, and the keys rotate per release. The web playgrounds were removed because a browser can never hold such a key.
 
-### Rotation procedure (`GATEWAY_API_KEY`)
+Every cost- or fetch-bearing route (`POST /v1/llm`, `/v1/chat`, `/v1/chat/simple`, `/v1/chat/stream`, `/v1/agent/*`, `/v1/uadp/translate`, `/v1/tts`, `/v1/prism/*`, `/v1/mark/resolve`, `/v1/web/search`, `GET /v1/llm/providers` and `/models`, and `POST /v1/install/enroll` and `/refresh`) needs `X-Gateway-Sig: v2.<kid>.<unix_ms>.<hex HMAC-SHA256>` over the canonical string `astral-gw/2 \n METHOD \n path+query \n unix_ms \n sha256(raw body) \n install id`. A new `POST` route is gated by default; only the operator-token routes (`/v1/install/revoke`, `/restore`) are exempt. The open GETs (`/health`, `/v1/chat/providers`, `/v1/tts/voices`, `GET /v1/mark/<key>`, `/v1/quota`) need nothing. Clock tolerance is 120 s either way, and a refusal for it carries `server_time` so the client can retry once on a corrected clock.
+
+`X-Astral-Install-Sig` (Ed25519 over the same canonical string with the install id) proves the caller holds the private key whose public half the install enrolled; see `GATEWAY_INSTALL_POP`.
+
+Target production posture: `GATEWAY_API_KEYS` set, `GATEWAY_SIG_MODE=required`, `GATEWAY_INSTALL_MODE=required`, `GATEWAY_INSTALL_POP=required`, `NODE_ENV=production`, and `SENTINEL_APP_KEYS` set. With none of the new variables set, behaviour is unchanged; in production the gateway and Sentinel print a boot warning for each weaker setting.
+
+### Rotation procedure (`GATEWAY_API_KEYS`, `SENTINEL_APP_KEYS`)
+
+Keys rotate per release: a build carries one kid, the server accepts several at once.
 
 ```bash
-# 1. Generate a new key
+# 1. Generate the new secret (never commit it)
 NEW=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
-echo "$NEW"
 
-# 2. Set it on the gateway (example — adapt to your host)
-#    systemd:    sudo systemctl edit astral-gateway   → Environment=GATEWAY_API_KEY=$NEW
-#    docker:     update the env var, re-deploy the container
-#    Render/Fly: set in dashboard and redeploy
-# 3. Reload/restart: sudo systemctl restart astral-gateway  (or equivalent)
-
-# 4. Mirror the value into every desktop client .env:
-#    apps/desktop/src-tauri/.env
-#    GATEWAY_API_KEY=<same value>
-# Distribute the new binary build. Until clients update, their /v1/llm calls
-# will 401 — /v1/chat (JWT-gated) keeps working.
+# 2. Add it as a second kid on the server, keeping the old one, and restart:
+#    GATEWAY_API_KEYS=k1:<old>,k2:$NEW        (same for SENTINEL_APP_KEYS)
+# 3. Build the next release with the new kid and secret
+#    (ASTRAL_GATEWAY_APP_KID=k2, ASTRAL_GATEWAY_APP_KEY=$NEW, CI secrets).
+# 4. When the releases that carry k1 are no longer in use, drop k1 from the
+#    variable and restart. Those builds then get 401 bad_signature "unknown_kid".
 ```
 
 ### First-time deployment checklist
@@ -366,8 +371,8 @@ echo "$NEW"
 1. Provision `JWT_SECRET` on the gateway AND `astral-sentinel` — same value.
 2. Provision LLM provider keys.
 3. Set `NODE_ENV=production` and `UADP_DEV_TOKEN=<real-uadp-bearer>` — production code refuses the `dev-token` fallback.
-4. Recommended production posture: `GATEWAY_INSTALL_MODE=required`, `GATEWAY_API_KEY` set (and mirrored into the desktop build), and `JWT_REQUIRE_ISS_AUD=true` once both services set `JWT_ISSUER` and `JWT_AUDIENCE`. These are recommendations: the defaults stay permissive so installed desktops keep working, and in production the gateway only prints a boot warning for each open one (also `GATEWAY_BROWSER_FALLBACK` on); it does not refuse to boot. Sentinel warns the same way for `JWT_REQUIRE_ISS_AUD` and `SENTINEL_STRICT_REGISTRATION`.
-5. Add the client origins (desktop Tauri, playground) to `GATEWAY_ALLOWED_ORIGINS`.
+4. Recommended production posture: `GATEWAY_API_KEYS`, `GATEWAY_SIG_MODE=required`, `GATEWAY_INSTALL_MODE=required` and `GATEWAY_INSTALL_POP=required` (each new variable only after the desktop build that signs has shipped and is in use), and `JWT_REQUIRE_ISS_AUD=true` once both services set `JWT_ISSUER` and `JWT_AUDIENCE`. These are recommendations: the defaults stay permissive so installed desktops keep working, and in production the gateway only prints a boot warning for each open one (also `GATEWAY_BROWSER_FALLBACK` on); it does not refuse to boot. Sentinel warns the same way for `SENTINEL_APP_KEYS` unset, `SENTINEL_SIG_MODE` not `required`, `JWT_REQUIRE_ISS_AUD` and `SENTINEL_STRICT_REGISTRATION`. The gateway ships before the desktop (`RELEASE.md`): an old desktop does not sign, so turning on `required` before the new build is in circulation locks it out.
+5. Add the client origins (the desktop Tauri origin) to `GATEWAY_ALLOWED_ORIGINS`.
 6. The metering volume `astral-gateway-metering` must be writable by uid 10001. `deploy.sh` and `deploy-gateway.yml` set that before they replace the container; if a manual `docker run` leaves it unwritable, run `docker run --rm -v astral-gateway-metering:/v alpine chown -R 10001:10001 /v` as a fallback.
 7. Confirm `/health` returns 200 and `/v1/chat/providers` lists the configured providers.
 8. `cargo build --release` works without extra feature flags — `identity-broker` now uses the `keyring` crate (v3) for real OS keychain storage and no longer requires `--features identity-broker/stub`.

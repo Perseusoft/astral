@@ -24,13 +24,12 @@
 
 import { Elysia, t } from "elysia";
 import { refractViaPrismService } from "../agent/prism-service.js";
-import { validateSignature } from "../middleware/gateway-sig.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
 import { BAD_SIGNATURE, INTERNAL_ERROR, RATE_LIMITED, SIGNED, TAG } from "../openapi/document.js";
 
-export const prismRoutes = new Elysia({ prefix: "/v1" }).post(
+export const prismRoutes = new Elysia({ prefix: "/v1" }).use(gatewayGate).post(
   "/prism/refract",
-  async ({ body, headers }) => {
-    await validateSignature(headers);
+  async ({ body }) => {
     return refractViaPrismService(body.url, body.language);
   },
   {

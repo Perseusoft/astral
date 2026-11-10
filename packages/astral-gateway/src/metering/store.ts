@@ -113,6 +113,8 @@ export interface NewInstall {
   createdIpHash?: string;
   /** Self-reported client string, e.g. `astral-desktop/0.4.1 macos`. Untrusted. */
   client?: string;
+  /** Ed25519 public key, base64url (32 raw bytes). Absent for legacy installs. */
+  publicKey?: string;
 }
 
 /** A row of `installs`, in SQLite's own column names. */
@@ -126,6 +128,8 @@ export interface InstallRow {
   request_count: number;
   revoked_at: number | null;
   revoked_reason: string | null;
+  /** base64url Ed25519 public key, or null for an install enrolled without one. */
+  public_key: string | null;
 }
 
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
@@ -202,6 +206,14 @@ export class MeteringStore {
         revoked_reason  TEXT
       );
     `);
+    // Databases created before install keys existed lack the column.
+    const installCols = this.db
+      .query<{ name: string }, []>("PRAGMA table_info(installs)")
+      .all()
+      .map((c) => c.name);
+    if (!installCols.includes("public_key")) {
+      this.db.exec(`ALTER TABLE installs ADD COLUMN public_key TEXT;`);
+    }
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_installs_created ON installs(created_at);`);
     this.db.exec(
       `CREATE INDEX IF NOT EXISTS idx_installs_ip_hash ON installs(created_ip_hash);`
@@ -391,10 +403,10 @@ export class MeteringStore {
     this.db
       .query(
         `INSERT OR IGNORE INTO installs
-           (install_id, created_at, created_ip_hash, client, token_issued_at, last_seen_at, request_count)
-         VALUES (?, ?, ?, ?, ?, ?, 0)`
+           (install_id, created_at, created_ip_hash, client, token_issued_at, last_seen_at, request_count, public_key)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
       )
-      .run(row.installId, ts, row.createdIpHash ?? "", row.client ?? "", ts, ts);
+      .run(row.installId, ts, row.createdIpHash ?? "", row.client ?? "", ts, ts, row.publicKey ?? null);
   }
 
   /** The install row, or null when the gateway has no record of that id. */
@@ -402,7 +414,7 @@ export class MeteringStore {
     const row = this.db
       .query<InstallRow, [string]>(
         `SELECT install_id, created_at, created_ip_hash, client, token_issued_at,
-                last_seen_at, request_count, revoked_at, revoked_reason
+                last_seen_at, request_count, revoked_at, revoked_reason, public_key
            FROM installs WHERE install_id = ?`
       )
       .get(installId);
@@ -466,7 +478,7 @@ export class MeteringStore {
     return this.db
       .query<InstallRow, [number]>(
         `SELECT install_id, created_at, created_ip_hash, client, token_issued_at,
-                last_seen_at, request_count, revoked_at, revoked_reason
+                last_seen_at, request_count, revoked_at, revoked_reason, public_key
            FROM installs
           ORDER BY request_count DESC, created_at DESC
           LIMIT ?`

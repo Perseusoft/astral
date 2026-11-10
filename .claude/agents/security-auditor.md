@@ -43,7 +43,7 @@ You audit Astral's security. You read code and configuration and report findings
 - `astral-test` launches Chrome with `--remote-debugging-port=0` on `127.0.0.1` and a throwaway profile (`crates/astral-test/src/engine/launch.rs`), or attaches to a `--cdp-url` the user supplies. Review who else on the machine can reach that port, and `ASTRAL_CHROME_NO_SANDBOX`.
 
 **Gateway and sentinel**
-- `packages/astral-gateway/src/middleware/` (`auth.ts` JWT with the secret shared with sentinel, `gateway-sig.ts` HMAC `X-Gateway-Sig`, `rate-limit.ts`, `quota.ts`, `topic-filter.ts`), `install/` (install credential and token), `agent/url-guard.ts` (SSRF policy), `config.ts` (fail-closed production paths, no `dev-token` fallback). `GATEWAY_API_KEY` ships inside the desktop binary: it is friction, not authentication.
+- `packages/astral-gateway/src/middleware/` (`auth.ts` JWT with the secret shared with sentinel, `gateway-sig.ts` and `gateway-gate.ts`: the `astral-gw/2` app signature and the install proof, `rate-limit.ts`, `quota.ts`, `topic-filter.ts`), `install/` (install credential and token), `agent/url-guard.ts` (SSRF policy), `config.ts` (fail-closed production paths, no `dev-token` fallback). The app key (`GATEWAY_API_KEYS`) ships inside the desktop binary: it is a gate, not authentication, and an extracted key defeats it.
 - `packages/astral-sentinel`: JWT issuer; it has no tests.
 
 **Local app plugins**

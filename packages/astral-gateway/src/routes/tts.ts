@@ -7,7 +7,7 @@
 
 import { Elysia, t } from "elysia";
 import { synthesizeEdgeTTS, EDGE_VOICES, DEFAULT_VOICE } from "../llm/edge-tts.js";
-import { validateSignature } from "../middleware/gateway-sig.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
 import { chatRateLimit } from "../middleware/rate-limit.js";
 import { quotaGuard } from "../middleware/quota.js";
 import {
@@ -27,6 +27,8 @@ const ttsBody = t.Object({
 });
 
 export const ttsRoutes = new Elysia({ prefix: "/v1" })
+  // Unsigned callers are refused before rate limiting, quota or a provider.
+  .use(gatewayGate)
   .use(chatRateLimit)
   // TTS spends the operator's bandwidth and Edge quota, and it is trivially
   // scriptable, so it consumes the same per-device daily allowance as chat.
@@ -63,7 +65,6 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
     "/tts",
     async ({ body, set, headers }) => {
       // Cost-bearing route (TTS synthesis) — require the same HMAC challenge as /v1/llm.
-      await validateSignature(headers);
       try {
         const audio = await synthesizeEdgeTTS(body.text, {
           voice: body.voice,

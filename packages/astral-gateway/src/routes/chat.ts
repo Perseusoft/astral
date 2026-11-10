@@ -11,7 +11,7 @@ import { BlockedUrlError } from "../agent/url-guard.js";
 import { READABILITY_ERRORS } from "../errors.js";
 import { webSearchOnly } from "../agent/web-executor.js";
 import { config } from "../config.js";
-import { validateSignature } from "../middleware/gateway-sig.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
 import {
   formatSelectedSources,
   resolveAskContext,
@@ -32,7 +32,6 @@ import { LANGUAGE_FLOOR, LangTagSchema, primarySubtag } from "@astral/uadp-core"
 import {
   ANONYMOUS,
   BAD_SIGNATURE,
-  INSTALL_ONLY,
   INSTALL_REFUSED,
   INTERNAL_ERROR,
   OPTIONAL_JWT,
@@ -258,6 +257,8 @@ function formatSources(items: { id: string; title: string; body: string; source?
 }
 
 export const chatRoutes = new Elysia({ prefix: "/v1" })
+  // Unsigned callers are refused before rate limiting, quota or a provider.
+  .use(gatewayGate)
   .use(authMiddleware)
   .use(chatRateLimit)
   // Must come AFTER authMiddleware so `auth` is populated — the quota guard
@@ -427,7 +428,6 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
     "/agent/action",
     async ({ body, headers }) => {
       // Cost-bearing route (LLM tokens) — require the same HMAC challenge as /v1/llm.
-      await validateSignature(headers);
       // Closed whitelist — an unknown or absent tag becomes English rather
       // than reaching the prompt.
       const language = resolveLanguage(body.language);
@@ -559,7 +559,6 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/agent/readability",
     async ({ body, headers }) => {
-      await validateSignature(headers);
       try {
         const article = body.html
           ? parseArticleFromHtml(body.html, body.url)
@@ -636,7 +635,6 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/web/search",
     async ({ body, headers }) => {
-      await validateSignature(headers);
       return webSearchOnly(body.query);
     },
     {
@@ -825,7 +823,7 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           "`current_spec` is `t.Any()`: the chart spec is passed through to the model " +
           "as JSON and never inspected, so there is genuinely no shape to document. " +
           "The empty schema below is accurate, not missing.",
-        ...INSTALL_ONLY,
+        ...SIGNED,
         responses: {
           200: {
             description:
@@ -854,7 +852,6 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
   .post(
     "/uadp/translate",
     async ({ body, headers, set }) => {
-      await validateSignature(headers);
 
       const from = body.from.trim();
       const to = body.to.trim();

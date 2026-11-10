@@ -8,7 +8,7 @@
  *
  * `bun test` auto-loads `packages/astral-gateway/.env`. On any machine that has
  * ever deployed this gateway, that file holds a real `GATEWAY_API_KEY` — and
- * with a key present, `validateSignature` demands `X-Gateway-Sig` on every
+ * with a key present, the gate demands `X-Gateway-Sig` on every
  * signed route. The result was 20 of 21 `mark-resolve` tests failing with
  * `401 Unauthorized — missing X-Gateway-Sig`, on a host where nothing in that
  * path had changed, and the blame landing on whatever had been merged last.
@@ -40,8 +40,9 @@
 /**
  * Variables cleared, and why each one is dangerous to inherit:
  *
- *   GATEWAY_API_KEY       — turns on the HMAC challenge, 401-ing every signed
+ *   GATEWAY_API_KEY(S)    — turn on the app-signature gate, 401-ing every gated
  *                           route for callers that do not sign. The one that bit.
+ *   GATEWAY_SIG_MODE / GATEWAY_INSTALL_POP — tighten the gate; tests set per case.
  *   GATEWAY_INSTALL_MODE  — `required` refuses paid paths with no credential;
  *                           `off` disables the check. Tests set it per case.
  *   GATEWAY_ADMIN_TOKEN   — makes the operator routes exist and unredacts the
@@ -77,7 +78,10 @@ process.env.JWT_SECRET ??= "test-secret-at-least-thirty-two-characters-long";
 
 const CLEARED = [
   "GATEWAY_API_KEY",
+  "GATEWAY_API_KEYS",
+  "GATEWAY_SIG_MODE",
   "GATEWAY_INSTALL_MODE",
+  "GATEWAY_INSTALL_POP",
   "GATEWAY_ADMIN_TOKEN",
   "GATEWAY_OPENAPI",
   "GATEWAY_OPENAPI_PATH",

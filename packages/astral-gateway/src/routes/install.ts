@@ -110,10 +110,23 @@ import { Elysia, t } from "elysia";
 import { createHmac } from "node:crypto";
 import { ENROL_GLOBAL_KEY, clientIp, enrolIpKey } from "../metering/identity.js";
 import { getMeteringStore } from "../metering/meter.js";
-import { validateSignature } from "../middleware/gateway-sig.js";
+import {
+  INSTALL_SIG_HEADER,
+  badSignatureBody,
+  canonicalString,
+  decodePublicKey,
+  isFresh,
+  parseInstallSigHeader,
+  pathAndQueryOf,
+  readRawBody,
+  sha256Hex,
+  verifyEd25519,
+} from "../middleware/gateway-sig.js";
+import { gatewayGate } from "../middleware/gateway-gate.js";
 import {
   installInvalidBody,
   isAdminRequest,
+  requireInstallProof,
   resolveInstallCredential,
 } from "../install/credential.js";
 import { installSettings } from "../install/settings.js";
@@ -194,6 +207,29 @@ function credentialResponse(
   };
 }
 
+/**
+ * The enrolment proof: the new key's signature over the canonical string with an
+ * empty install id. Null when it verifies, otherwise the refusal body.
+ */
+async function verifyEnrolProof(request: Request, publicKey: string) {
+  const header = request.headers.get(INSTALL_SIG_HEADER);
+  if (!header) return installInvalidBody("proof_missing");
+  const parsed = parseInstallSigHeader(header);
+  if (!parsed) return installInvalidBody("proof_mismatch");
+  const now = Date.now();
+  if (!isFresh(parsed.tsMs, now)) return badSignatureBody("clock_skew", now);
+  const canonical = canonicalString({
+    method: request.method,
+    pathAndQuery: pathAndQueryOf(request),
+    tsMs: parsed.tsMs,
+    bodySha256: sha256Hex(await readRawBody(request)),
+    installId: "",
+  });
+  return verifyEd25519(publicKey, canonical, parsed.signature)
+    ? null
+    : installInvalidBody("proof_mismatch");
+}
+
 const NOT_FOUND = { error: "not_found" } as const;
 const UNAUTHORIZED_ADMIN = {
   error: "unauthorized",
@@ -223,17 +259,42 @@ function adminRefusal(
 }
 
 export const installRoutes = new Elysia({ prefix: "/v1/install" })
+  // The app signature on enrol and refresh (the gate skips the admin routes).
+  .use(gatewayGate)
   // ─── Enrol: mint an install id and its first credential ───────────────
   .post(
     "/enroll",
     async ({ body, headers, request, set }) => {
       const h = headers as Record<string, string | undefined>;
-      // Minting is exactly where friction belongs, so the HMAC challenge is
-      // enforced here too when the operator configured one. It is a no-op
-      // without GATEWAY_API_KEY, as everywhere else.
-      await validateSignature(h);
-
+      // The app signature was checked by `gatewayGate` before this ran.
       const settings = installSettings();
+
+      // Proof of possession, before anything is consumed or stored: the caller
+      // names a public key and signs the enrolment request with its private half.
+      const publicKey = body?.public_key;
+      if (!publicKey) {
+        if (settings.pop === "required") {
+          set.status = 400;
+          return {
+            error: "public_key_required",
+            message: "This gateway enrols only installs that present an Ed25519 public_key.",
+          };
+        }
+      } else {
+        if (!decodePublicKey(publicKey)) {
+          set.status = 400;
+          return {
+            error: "invalid_public_key",
+            message: "public_key must be 32 raw Ed25519 bytes, base64url without padding.",
+          };
+        }
+        const refusal = await verifyEnrolProof(request, publicKey);
+        if (refusal) {
+          set.status = 401;
+          return refusal;
+        }
+      }
+
       const store = getMeteringStore();
       const ip = clientIp(h, new URL(request.url).hostname);
 
@@ -262,6 +323,7 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
         installId,
         createdIpHash: hashIp(ip),
         client: (body?.client ?? "").slice(0, 64),
+        ...(publicKey ? { publicKey } : {}),
       });
 
       const issued = await issueInstallToken(installId);
@@ -273,6 +335,8 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
         t.Object({
           /** Self-reported, e.g. `astral-desktop/0.4.1 macos`. Stored, never trusted. */
           client: t.Optional(t.String({ maxLength: 64 })),
+          /** Ed25519 public key, base64url without padding (32 raw bytes). */
+          public_key: t.Optional(t.String({ maxLength: 64 })),
         })
       ),
       detail: {
@@ -309,11 +373,14 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
   // ─── Refresh: rotate the credential, keep the install ────────────────
   .post(
     "/refresh",
-    async ({ headers, set }) => {
+    async ({ headers, request, set }) => {
       const h = headers as Record<string, string | undefined>;
-      await validateSignature(h);
 
-      const outcome = await resolveInstallCredential(h);
+      const outcome = await requireInstallProof(await resolveInstallCredential(h), request);
+      if (outcome.kind === "skew") {
+        set.status = 401;
+        return badSignatureBody("clock_skew", outcome.serverTime);
+      }
       if (outcome.kind !== "valid") {
         set.status = 401;
         // An absent credential on the refresh path is the same dead end as an

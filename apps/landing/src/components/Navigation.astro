@@ -1,6 +1,6 @@
 ---
 interface Props {
-  currentPage?: "home" | "playground" | "agentic-browser" | "uadp" | "manifesto" | "comparisons" | "use-cases";
+  currentPage?: "home" | "agentic-browser" | "uadp" | "manifesto" | "comparisons" | "use-cases";
 }
 
 const { currentPage = "home" } = Astro.props;
@@ -31,19 +31,12 @@ const { currentPage = "home" } = Astro.props;
       >
         UADP
       </a>
-      <a href="/#download" class="text-gray-400 hover:text-[#FFB84D] transition">Downloads</a>
-      {currentPage === "playground" ? (
-        <span class="rounded-lg border border-[#FF7A3D]/25 bg-[#FF7A3D]/10 px-4 py-1.5 font-medium text-[#FFB84D]">
-          Playground
-        </span>
-      ) : (
-        <a
-          href="/playground"
-          class="rounded-lg border border-[#00C9DB]/25 bg-[#00C9DB]/5 px-4 py-1.5 font-medium text-[#00C9DB] transition hover:bg-[#00C9DB]/10"
-        >
-          Playground
-        </a>
-      )}
+      <a
+        href="/#download"
+        class="rounded-lg border border-[#FF7A3D]/25 bg-[#FF7A3D]/10 px-4 py-1.5 font-medium text-[#FFB84D] transition hover:bg-[#FF7A3D]/20"
+      >
+        Downloads
+      </a>
     </div>
 
     <!-- Mobile hamburger -->
@@ -65,7 +58,6 @@ const { currentPage = "home" } = Astro.props;
     <a href="/agentic-browser" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Why Astral</a>
     <a href="/uadp" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">UADP</a>
     <a href="/#download" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Downloads</a>
-    <a href="/playground" class="block text-sm text-[#00C9DB] hover:text-[#00C9DB] transition py-1">Playground</a>
   </div>
 </nav>
 

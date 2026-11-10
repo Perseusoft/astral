@@ -121,7 +121,7 @@ HOME=$(mktemp -d) ASTRAL_DEV_DIR=$(mktemp -d /tmp/ae2e.XXXXXX)/dev \
   xvfb-run -a -s "-screen 0 1440x900x24" target/debug/examples/linux_panels_probe
 ```
 
-**Container.** `docs/Astral_Tests.md` records the Linux verification in a `rust:1-trixie` container (WebKitGTK 2.54, Chromium 156) with the packages above. The repo has **no Dockerfile or script** for that container: the Dockerfiles that exist (`apps/landing`, `apps/desktop/Dockerfile.web`, `crates/prism-service`, `packages/astral-gateway`, `packages/astral-sentinel`) are service images, not test environments. Do not present a container command as the project's procedure. If a Linux run is needed from macOS, ask the owner how they start that container, or rely on the `desktop-e2e (ubuntu-latest)` and `e2e-runner (ubuntu-latest)` CI jobs.
+**Container.** `docs/Astral_Tests.md` records the Linux verification in a `rust:1-trixie` container (WebKitGTK 2.54, Chromium 156) with the packages above. The repo has **no Dockerfile or script** for that container: the Dockerfiles that exist (`apps/landing`, `crates/prism-service`, `packages/astral-gateway`, `packages/astral-sentinel`) are service images, not test environments. Do not present a container command as the project's procedure. If a Linux run is needed from macOS, ask the owner how they start that container, or rely on the `desktop-e2e (ubuntu-latest)` and `e2e-runner (ubuntu-latest)` CI jobs.
 
 ## 5. Which OS proves what
 

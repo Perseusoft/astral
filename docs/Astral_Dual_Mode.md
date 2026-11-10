@@ -50,7 +50,7 @@ InputBar → invoke("agent_process") → mind.rs::process(mode)
                                               └── no  → match_services() → UADP calls → LLM summary
 ```
 
-### Gateway Flow (Web Playground)
+### Gateway Flow
 
 ```
 POST /chat → agent.ts::agentChat(messages, mode)
@@ -339,7 +339,7 @@ pub async fn process(&self, input: UnifiedInput, mode: String, ...) -> Result<()
 
 ---
 
-## 6. Gateway Flow (Web Playground)
+## 6. Gateway Flow
 
 The Gateway uses an agentic loop where the **LLM decides** which tools to call:
 
