@@ -36,7 +36,7 @@
  *     cover" in `RELEASE.md`. The rule that follows is a gateway one: routes
  *     are additive, and an old route stays mounted while builds that call it
  *     are still in the field.
- *   - It does not prove any handler is correct. Ten of the eleven probes prove
+ *   - It does not prove any handler is correct. Most probes prove
  *     only that something is mounted at the path, because proving more means
  *     paying a provider. See `gateway-contract.mjs`.
  *
@@ -54,7 +54,16 @@
  * Exit 0 = the gateway can serve this build. Exit 1 = do not publish.
  */
 
-import { CONTRACT, CALL, LISTS, REJECTS_EMPTY_BODY, warnWebSearch } from "./gateway-contract.mjs";
+import {
+  CONTRACT,
+  CALL,
+  LISTS,
+  PREFLIGHT_HEADERS,
+  PREFLIGHT_ORIGIN,
+  REJECTS_EMPTY_BODY,
+  verifyPreflight,
+  warnWebSearch,
+} from "./gateway-contract.mjs";
 import { clientGatewayCalls, clientGatewayPaths, resolveReleaseGatewayBaseUrl } from "./gateway-client-routes.mjs";
 
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -169,7 +178,7 @@ async function probe(route) {
       : {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify(route.probe === CALL ? route.body : {}),
+          body: JSON.stringify(route.body ?? {}),
         };
 
   let response;
@@ -306,6 +315,33 @@ if (baseUrl) {
           `(${result.detail}). What this breaks for users: ${route.breaks}`
       );
     }
+  }
+}
+
+/* ── 4. CORS preflight ─────────────────────────────────────────────────── */
+
+if (baseUrl) {
+  try {
+    const response = await request(`${baseUrl}/v1/llm`, {
+      method: "OPTIONS",
+      headers: {
+        origin: PREFLIGHT_ORIGIN,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": PREFLIGHT_HEADERS.join(","),
+      },
+    });
+    const problemsFound = verifyPreflight(response.headers.get("access-control-allow-headers"));
+    console.log(
+      `${problemsFound.length === 0 ? "ok    " : "FAIL  "}OPTIONS /v1/llm                preflight for ${PREFLIGHT_HEADERS.join(", ")}`
+    );
+    for (const line of problemsFound) {
+      fail(
+        `${baseUrl}: ${line}. Deploy the gateway first (see "Rollout" in RELEASE.md); a desktop released ` +
+          "against a gateway this old cannot call it from the webview."
+      );
+    }
+  } catch (error) {
+    fail(`${baseUrl}/v1/llm preflight is unreachable: ${error?.message ?? error}`);
   }
 }
 
