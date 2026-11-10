@@ -439,7 +439,7 @@
       "label": "When will Astral be available?",
       "heading": "When will Astral be available?",
       "level": 2,
-      "body_md": "Astral is currently pre-alpha. Architecture and core protocol work is in progress. You can try a concept preview in the Playground now, and sign up to be notified when desktop builds are ready.",
+      "body_md": "Astral is currently pre-alpha. Architecture and core protocol work is in progress. Desktop builds for macOS, Windows and Linux are available from the downloads section.",
       "links": [
         {
           "rel": "up",

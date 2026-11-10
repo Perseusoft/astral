@@ -34,15 +34,14 @@
   },
 
   "navigation": {
-    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Developers, Features and Downloads are sections of the index page (the web's /#developers, /#features and /#download), the other three are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word. `emphasis` (§22) says which of the six the site draws as its button rather than as a link: Playground is the call to action, set apart on the right of the real bar; the other five say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
+    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Developers, Features and Downloads are sections of the index page (the web's /#developers, /#features and /#download), the other three are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word. `emphasis` (§22) says which of the five the site draws as its button rather than as a link: Downloads is the call to action, set apart on the right of the real bar; the other four say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
     "home": "index",
     "primary": [
       { "node": "index", "section": "developers" },
       { "node": "index", "section": "features" },
       { "node": "agentic-browser" },
       { "node": "uadp" },
-      { "node": "index", "section": "downloads" },
-      { "node": "playground", "emphasis": "call_to_action" }
+      { "node": "index", "section": "downloads", "emphasis": "call_to_action" }
     ],
     "nodes": [
       {
@@ -130,23 +129,6 @@
         ],
         "focus_when": "the user asks what an agentic browser is, how it differs from a normal browser or a chatbot, whether it is safe, or when Astral will be available",
         "tags": ["agentic browser", "ai browser", "chatbot", "safe", "available", "navegador agéntico"]
-      },
-      {
-        "id": "playground",
-        "label": "Astral Live Playground",
-        "short_label": "Playground",
-        "description": "Where Astral can be tried in a browser: a guided demo of the agentic loop and a live chat with the agent. Interactive; these objects describe it and link to it.",
-        "endpoint": "/uadp/v1/pages/playground",
-        "canonical": "/playground",
-        "parent": "index",
-        "returns": ["uadp:content_section"],
-        "sections": [
-          { "id": "intro", "label": "Introduction" },
-          { "id": "guided_demo", "label": "Interactive demo" },
-          { "id": "live_chat", "label": "Live chat" }
-        ],
-        "focus_when": "the user wants to try Astral without installing it, or asks about the playground or the demo",
-        "tags": ["playground", "demo", "try", "live", "probar"]
       },
       {
         "id": "use-cases",
@@ -292,7 +274,6 @@
         "manifesto": { "label": "El manifiesto de la web agéntica", "short_label": "Manifiesto" },
         "uadp": { "label": "UADP — Universal Agentic Data Protocol" },
         "agentic-browser": { "label": "¿Qué es un navegador agéntico?", "short_label": "Por qué Astral" },
-        "playground": { "label": "Playground de Astral" },
         "use-cases": { "label": "Casos de uso" },
         "use-cases/banking": { "label": "Banca agéntica", "short_label": "Banca" },
         "use-cases/email": { "label": "Agente de correo", "short_label": "Correo" },
@@ -387,13 +368,6 @@
       "description": "Navigation node `agentic-browser`: the pillar guide on agentic browsing, with Astral's four layers as uadp:flow_step and a FAQ.",
       "auth_required": false,
       "returns": ["uadp:content_section", "uadp:flow_step"]
-    },
-    {
-      "path": "/uadp/v1/pages/playground",
-      "method": "GET",
-      "description": "Navigation node `playground`: what the live playground is and where it runs. The playground itself is interactive and has no UADP form.",
-      "auth_required": false,
-      "returns": ["uadp:content_section"]
     },
     {
       "path": "/uadp/v1/pages/use-cases/banking",
@@ -540,7 +514,7 @@
           "halo": "glow_rings"
         },
         "ambient": {
-          "$comment": "The four loops the page actually runs, and the four roles: global.css .logo-float (translateY 0 to -8px and back, 6s ease-in-out, infinite) on the hero logo; .glow-pulse (opacity 0.6 to 1 and back, 4s, infinite, delays 0/2/3s) on the three glows; .shimmer (background-position sweep over a 200% ramp, 4s linear, infinite) on the ASTRAL wordmark; HowItWorks.astro .how-beam and .how-beam-v (a gradient highlight translating along each connector, 2.4s linear, infinite). The page's own periods sit inside THEME_FLOOR.ambient_period_ms_min. What the page also animates and this block cannot say, by design: the amber dot in the pre-alpha badge (Tailwind animate-pulse; a status indicator, which is the client's), the playground's blinking terminal cursor (.terminal-cursor), and the pointer-following radial on feature cards (.card-glow, driven by --mouse-x/--mouse-y), which is interaction rather than ambience and has no name here. The page's reduced-motion rule collapses every animation to a single 0.01ms iteration; a client's rest frame is the same picture.",
+          "$comment": "The four loops the page actually runs, and the four roles: global.css .logo-float (translateY 0 to -8px and back, 6s ease-in-out, infinite) on the hero logo; .glow-pulse (opacity 0.6 to 1 and back, 4s, infinite, delays 0/2/3s) on the three glows; .shimmer (background-position sweep over a 200% ramp, 4s linear, infinite) on the ASTRAL wordmark; HowItWorks.astro .how-beam and .how-beam-v (a gradient highlight translating along each connector, 2.4s linear, infinite). The page's own periods sit inside THEME_FLOOR.ambient_period_ms_min. What the page also animates and this block cannot say, by design: the amber dot in the pre-alpha badge (Tailwind animate-pulse; a status indicator, which is the client's), and the pointer-following radial on feature cards (.card-glow, driven by --mouse-x/--mouse-y), which is interaction rather than ambience and has no name here. The page's reduced-motion rule collapses every animation to a single 0.01ms iteration; a client's rest frame is the same picture.",
           "mark": "breathe",
           "halo": "pulse",
           "wordmark": "shimmer",
@@ -748,7 +722,6 @@
       "ext.astral.install_hint": "On downloads: the exact command or click path the landing page gives to get past the OS warning. Quote it verbatim; it is literal and is never translated.",
       "ext.astral.available": "On developer tools: true only when the item can be downloaded or installed today. false means not published yet: say it is coming and never invent a link or a version for it.",
       "ext.astral.status": "On the overview: release stage of the product as printed on the page (pre-alpha).",
-      "ext.astral.playground_url": "On the overview and the playground intro: the hosted playground where Astral can be tried in a browser.",
       "ext.astral.protocol_repo": "On the overview and the UADP intro: the public GitHub repository of the UADP protocol specification.",
       "ext.astral.code": "On protocol sections: the literal identifiers the section mentions (paths, field names), for monospace rendering and exact quoting. Literal."
     },
@@ -761,7 +734,6 @@
       "Read the Agentic Web Manifesto",
       "See what the agent does for banking, email or shopping",
       "Compare Astral with Chrome, Arc or Dia",
-      "Try Astral in the playground without installing it",
       "Download Astral for my operating system and get past the unsigned-build warning",
       "Saber qué es Astral",
       "Entender cómo funciona Astral y el protocolo UADP",
@@ -812,7 +784,7 @@
     "domain_tags": [
       "astral", "uadp", "agentic", "browser", "protocol", "manifest", "passkey",
       "download", "install", "installer",
-      "manifesto", "banking", "email", "shopping", "chrome", "arc", "dia", "comparison", "playground",
+      "manifesto", "banking", "email", "shopping", "chrome", "arc", "dia", "comparison",
       "navegador", "protocolo", "descargar", "descarga", "instalar",
       "manifiesto", "banca", "correo", "compras", "comparativa"
     ],
@@ -836,7 +808,6 @@
     "/uadp/v1/pages/manifesto": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/uadp": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/agentic-browser": { "max_age_seconds": 300, "offline_safe": true },
-    "/uadp/v1/pages/playground": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/use-cases/banking": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/use-cases/email": { "max_age_seconds": 300, "offline_safe": true },
     "/uadp/v1/pages/use-cases/shopping": { "max_age_seconds": 300, "offline_safe": true },
@@ -856,12 +827,12 @@
   },
 
   "content_stats": {
-    "total_items": 161,
+    "total_items": 158,
     "types": {
       "uadp:knowledge_panel": 1,
       "uadp:flow_step": 16,
       "uadp:feature": 36,
-      "uadp:content_section": 103,
+      "uadp:content_section": 100,
       "uadp:download": 5
     },
     "update_frequency": "on release",
@@ -870,7 +841,7 @@
 
   "content_taxonomy": [
     "overview", "how_it_works", "features", "protocol", "downloads",
-    "manifesto", "agentic_browser", "playground", "use_cases", "comparisons", "faq"
+    "manifesto", "agentic_browser", "use_cases", "comparisons", "faq"
   ],
 
   "intents": {
@@ -934,11 +905,6 @@
       "description": "Astral vs Dia — open protocol vs AI browser / Comparar con Dia",
       "endpoints": ["/uadp/v1/pages/vs/dia"],
       "nodes": ["vs/dia"]
-    },
-    "playground": {
-      "description": "Try Astral without installing it / Probar Astral — the live playground",
-      "endpoints": ["/uadp/v1/pages/playground"],
-      "nodes": ["playground"]
     },
     "download": {
       "description": "Download or install Astral / Descargar Astral — installers per platform, resolved from the live release manifest",

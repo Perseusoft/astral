@@ -57,7 +57,9 @@ else
 fi
 
 # ─── Stop existing ───────────────────────────────────────────────────────
-echo "[1/5] Stopping existing containers..."
+echo "[1/4] Stopping existing containers..."
+# astral-playground is named only to clear the container of a deployment that
+# predates the removal of the hosted web build; nothing starts it any more.
 docker rm -f astral-landing astral-gateway astral-playground astral-sentinel astral-prism astral-valkey 2>/dev/null || true
 
 # The gateway reaches prism-service and Valkey by container name, which needs
@@ -66,26 +68,23 @@ docker rm -f astral-landing astral-gateway astral-playground astral-sentinel ast
 # path produces the same topology.
 docker network create astral 2>/dev/null || true
 
-# ─── Build all 4 images ─────────────────────────────────────────────────
-echo "[2/5] Building astral-landing (nginx:58420)..."
+# ─── Build the images ─────────────────────────────────────────────────
+echo "[2/4] Building astral-landing (nginx:58420)..."
 docker build \
   --build-arg PUBLIC_GA_MEASUREMENT_ID="${PUBLIC_GA_MEASUREMENT_ID:-G-0ESLGYLRJG}" \
   -f apps/landing/Dockerfile -t astral-landing . 2>&1 | tail -3
 
-echo "[3/5] Building astral-gateway (bun:47893)..."
+echo "[3/4] Building astral-gateway (bun:47893)..."
 docker build -f packages/astral-gateway/Dockerfile -t astral-gateway . 2>&1 | tail -3
 
-echo "[3b/5] Building astral-prism (rust:47894, internal)..."
+echo "[3b/4] Building astral-prism (rust:47894, internal)..."
 docker build -f crates/prism-service/Dockerfile -t astral-prism . 2>&1 | tail -3
-
-echo "[4/5] Building astral-playground (nginx:39172)..."
-docker build -f apps/desktop/Dockerfile.web -t astral-playground . 2>&1 | tail -3
 
 # --target runtime skips the `migrate` stage. Migrations are never run here —
 # use the deploy-sentinel workflow with run_migrations=true, or:
 #   docker compose -f packages/astral-sentinel/docker-compose.yml \
 #     --profile migrate run --rm astral-sentinel-migrate
-echo "[5/5] Building astral-sentinel (bun:4009)..."
+echo "[4/4] Building astral-sentinel (bun:4009)..."
 docker build --target runtime -f packages/astral-sentinel/Dockerfile -t astral-sentinel . 2>&1 | tail -3
 
 # ─── Start all 4 containers ─────────────────────────────────────────────
@@ -150,12 +149,6 @@ docker run -d \
   -v "${PW_CACHE}:/ms-playwright:ro" \
   astral-gateway
 
-docker run -d \
-  --name astral-playground \
-  --restart unless-stopped \
-  -p 127.0.0.1:39172:39172 \
-  astral-playground
-
 # Sentinel is the one service started via compose rather than `docker run`.
 # It now depends on the astral-postgres service defined in the same compose
 # file, and a bare `docker run` cannot express "wait until the database
@@ -164,7 +157,7 @@ docker run -d \
 # then starts Sentinel. The `migrate` profile is not named here, so the
 # migration runner stays opt-in and does not start.
 # Note: compose builds and tags its own sentinel image from the `runtime`
-# target; the image built in step [5/5] is kept for manual `docker run` use.
+# target; the image built in step [4/4] is kept for manual `docker run` use.
 docker compose -f "$ROOT_DIR/packages/astral-sentinel/docker-compose.yml" \
   up -d astral-postgres astral-sentinel
 
@@ -173,7 +166,6 @@ sleep 4
 
 LANDING_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:58420/health 2>/dev/null || echo "000")
 GATEWAY_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:47893/health 2>/dev/null || echo "000")
-PLAYGROUND_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:39172/ 2>/dev/null || echo "000")
 SENTINEL_OK=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:4009/health 2>/dev/null || echo "000")
 # Internal only, so asked from inside the container rather than from the host.
 PRISM_OK=$(docker exec astral-prism curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:47894/health 2>/dev/null || echo "000")
@@ -184,7 +176,6 @@ echo "║  Container            Port    Status                          ║"
 echo "╠════════════════════════════════════════════════════════════════╣"
 echo "║  astral-landing       58420   $([ "$LANDING_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
 echo "║  astral-gateway       47893   $([ "$GATEWAY_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
-echo "║  astral-playground    39172   $([ "$PLAYGROUND_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
 echo "║  astral-sentinel       4009   $([ "$SENTINEL_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")                          ║"
 echo "║  astral-prism         47894   $([ "$PRISM_OK" = "200" ] && echo "✓ UP  " || echo "✗ DOWN")  (internal, + valkey)     ║"
 echo "╠════════════════════════════════════════════════════════════════╣"
@@ -194,7 +185,6 @@ echo "║                                                                ║"
 echo "║  Cloudflare Tunnel:                                            ║"
 echo "║  astral.perseusoft.tech         → http://localhost:58420       ║"
 echo "║  astral-gateway.perseusoft.tech → http://localhost:47893       ║"
-echo "║  playground.perseusoft.tech     → http://localhost:39172       ║"
 echo "║  sentinel.perseusoft.tech       → http://localhost:4009        ║"
 echo "║                                                                ║"
 echo "╚════════════════════════════════════════════════════════════════╝"
@@ -209,6 +199,6 @@ echo "The gateway's spend ledger lives in the named volume astral-gateway-meteri
 echo "and survives container removal. Delete it only to wipe the month's spend:"
 echo "          docker volume rm astral-gateway-metering"
 echo ""
-echo "To stop:  docker rm -f astral-landing astral-gateway astral-playground astral-prism astral-valkey"
+echo "To stop:  docker rm -f astral-landing astral-gateway astral-prism astral-valkey"
 echo "          docker compose -f packages/astral-sentinel/docker-compose.yml down"
 echo "          (add -v to that last one only to destroy the Postgres volume)"

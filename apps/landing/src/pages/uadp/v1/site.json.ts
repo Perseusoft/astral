@@ -16,7 +16,6 @@ import { GET as getPage } from "./page.json";
 import manifesto from "../../../../public/uadp/v1/pages/manifesto.json";
 import uadp from "../../../../public/uadp/v1/pages/uadp.json";
 import agenticBrowser from "../../../../public/uadp/v1/pages/agentic-browser.json";
-import playground from "../../../../public/uadp/v1/pages/playground.json";
 import banking from "../../../../public/uadp/v1/pages/use-cases/banking.json";
 import email from "../../../../public/uadp/v1/pages/use-cases/email.json";
 import shopping from "../../../../public/uadp/v1/pages/use-cases/shopping.json";
@@ -30,7 +29,7 @@ interface UadpFeedFile {
 }
 
 // Navigation order — the same order as `navigation.nodes` in the manifest.
-const pages: UadpFeedFile[] = [manifesto, uadp, agenticBrowser, playground, banking, email, shopping, chrome, arc, dia];
+const pages: UadpFeedFile[] = [manifesto, uadp, agenticBrowser, banking, email, shopping, chrome, arc, dia];
 
 export async function GET() {
   const index = (await getPage().json()) as UadpFeedFile & { release_manifest?: unknown };

@@ -42,7 +42,6 @@ export function GET() {
       { rel: "collection", node: "manifesto", href: "/uadp/v1/pages/manifesto", label: "The Agentic Web Manifesto" },
       { rel: "collection", node: "uadp", href: "/uadp/v1/pages/uadp", label: "UADP — Universal Agentic Data Protocol" },
       { rel: "collection", node: "agentic-browser", href: "/uadp/v1/pages/agentic-browser", label: "What is an Agentic Browser?" },
-      { rel: "collection", node: "playground", href: "/uadp/v1/pages/playground", label: "Astral Live Playground" },
       { rel: "collection", node: "use-cases/banking", href: "/uadp/v1/pages/use-cases/banking", label: "Use case: Banking" },
       { rel: "collection", node: "use-cases/email", href: "/uadp/v1/pages/use-cases/email", label: "Use case: Email" },
       { rel: "collection", node: "use-cases/shopping", href: "/uadp/v1/pages/use-cases/shopping", label: "Use case: Shopping" },

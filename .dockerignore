@@ -1,10 +1,10 @@
 # Build-context exclusions shared by every Dockerfile in this repo (they all
 # use the repo root as context: `context: ../../`).
 #
-# The critical entries are the .env rules. apps/desktop/Dockerfile.web does a
-# blanket `COPY packages/ packages/`, which without this file would bake
+# The critical entries are the .env rules. Any Dockerfile that does a blanket
+# `COPY packages/ packages/` would, without this file, bake
 # packages/astral-gateway/.env and packages/astral-sentinel/.env — real LLM
-# keys, JWT_SECRET, DATABASE_URL — into a publicly served nginx image.
+# keys, JWT_SECRET, DATABASE_URL — into an image.
 # Secrets reach containers at runtime via env_file / --env-file only.
 
 # ─── Secrets ───────────────────────────────────────────────────────────

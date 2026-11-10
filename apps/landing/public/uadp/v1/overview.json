@@ -86,12 +86,6 @@
         },
         {
           "rel": "collection",
-          "node": "playground",
-          "href": "/uadp/v1/pages/playground",
-          "label": "Astral Live Playground"
-        },
-        {
-          "rel": "collection",
           "node": "use-cases/banking",
           "href": "/uadp/v1/pages/use-cases/banking",
           "label": "Use case: Banking"
@@ -136,7 +130,6 @@
           "icon": "sparkles",
           "tagline": "The agentic browser for the agentic era",
           "status": "pre-alpha",
-          "playground_url": "https://astral.perseusoft.tech/playground",
           "protocol_repo": "https://github.com/joseespana/uadp-protocol"
         }
       }
