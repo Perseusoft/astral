@@ -1,0 +1,65 @@
+{
+  "note": "Fixture values for tests. Not credentials.",
+  "appKey": "fixture-app-key-fixture-app-key-fixture-app-key-fixture-app-key-",
+  "kid": "t1",
+  "ed25519SeedHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "ed25519PublicKeyB64Url": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+  "cases": [
+    {
+      "name": "llm call",
+      "method": "POST",
+      "path": "/v1/llm",
+      "ts": 1794300000000,
+      "body": "{\"prompt\":\"hola\"}",
+      "installId": "3f2b8c1e-0a4d-4e7b-9c55-1d2e3f4a5b6c",
+      "bodySha256": "71888c10c0bc493abc933df48785ca7a888cf9aa8f7f97da95f7d75510c0789c",
+      "canonical": "astral-gw/2\nPOST\n/v1/llm\n1794300000000\n71888c10c0bc493abc933df48785ca7a888cf9aa8f7f97da95f7d75510c0789c\n3f2b8c1e-0a4d-4e7b-9c55-1d2e3f4a5b6c",
+      "headers": {
+        "X-Gateway-Sig": "v2.t1.1794300000000.e602897be33ae89b7c15adc982d25c471b5c3a5c8add9b50184538adb991b02a",
+        "X-Astral-Install-Sig": "v1.1794300000000.g3ywYzPKLOFcEh0fkA5Gs3acTFULkodJMjZElxdxn635qEUq2KuuF0OPrZuwTsgSrlSo6jTsYehcKnjaobe7Cg"
+      }
+    },
+    {
+      "name": "enrol (no install id yet)",
+      "method": "POST",
+      "path": "/v1/install/enroll",
+      "ts": 1794300000123,
+      "body": "{\"client\":\"astral-desktop/0.2.2 macos\",\"public_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\"}",
+      "installId": "",
+      "bodySha256": "ecd3646e45d010040dd96a49d6ed192788dfc68dcb0cfd3f5fdb1d9cdbd42bd7",
+      "canonical": "astral-gw/2\nPOST\n/v1/install/enroll\n1794300000123\necd3646e45d010040dd96a49d6ed192788dfc68dcb0cfd3f5fdb1d9cdbd42bd7\n",
+      "headers": {
+        "X-Gateway-Sig": "v2.t1.1794300000123.bcda2fc98e7b5cd45e2b8f137c185d14464c5d7507c80e458067472b29447186",
+        "X-Astral-Install-Sig": "v1.1794300000123.Sc5TRhYr5I1R8D0EwHsafDRuNaZVj-4JBLmWQmH9jfOJU3st6zJQg0_lZJCaID0er9AxurWcPaS_FpjoiaOKCA"
+      }
+    },
+    {
+      "name": "GET with query, empty body",
+      "method": "GET",
+      "path": "/v1/quota?scope=device",
+      "ts": 1794300000456,
+      "body": "",
+      "installId": "3f2b8c1e-0a4d-4e7b-9c55-1d2e3f4a5b6c",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "canonical": "astral-gw/2\nGET\n/v1/quota?scope=device\n1794300000456\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n3f2b8c1e-0a4d-4e7b-9c55-1d2e3f4a5b6c",
+      "headers": {
+        "X-Gateway-Sig": "v2.t1.1794300000456.5801ca35d055cf8229d54e46440e09db6e5838a9700db39e1010f9fa89a524ac",
+        "X-Astral-Install-Sig": "v1.1794300000456.ZHomIJIPDzHifdFXJ6x_3DL2Ob58AKziBhB65qPuuLOxRL2y2Hin5VPcH78cI7ZwUZzunl0p6NRVJ4kiw4RjDQ"
+      }
+    },
+    {
+      "name": "non-ASCII body",
+      "method": "POST",
+      "path": "/v1/chat",
+      "ts": 1794300000789,
+      "body": "{\"message\":\"¿qué hay de nuevo? 日本\"}",
+      "installId": "3f2b8c1e-0a4d-4e7b-9c55-1d2e3f4a5b6c",
+      "bodySha256": "bbed67305dfe4951b77b6faf08bdfc4ed9ca8f2b9668491f419ad6a97571022a",
+      "canonical": "astral-gw/2\nPOST\n/v1/chat\n1794300000789\nbbed67305dfe4951b77b6faf08bdfc4ed9ca8f2b9668491f419ad6a97571022a\n3f2b8c1e-0a4d-4e7b-9c55-1d2e3f4a5b6c",
+      "headers": {
+        "X-Gateway-Sig": "v2.t1.1794300000789.45228a58edfb12578055cae5691d7b35d50f9408fa14f2aea34054a01ba1a31c",
+        "X-Astral-Install-Sig": "v1.1794300000789.BNHeBA5dlPWk2FRUTNqA38POREh85VNwOpuY0aFqIWeD-vMkD_ruZ3BaxbIb2ugbtNUsg7_hofWcAqeWSnQ2DQ"
+      }
+    }
+  ]
+}
