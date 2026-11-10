@@ -1,5 +1,6 @@
 /** Executes UADP service calls decided by the LLM. */
 
+import { firstNonEmptyInOrder } from "./first-non-empty.js";
 import { config } from "../config.js";
 import { SERVICE_PORTS, SERVICE_BY_ID } from "@astral/uadp-core";
 import {
@@ -424,16 +425,16 @@ export async function executeToolCall(
     };
   };
 
-  // Try each endpoint with each query variation
+  // Try each endpoint; within one, every query variation (and the bare
+  // endpoint, for feeds/accounts) is fetched in parallel and the first
+  // non-empty result in PRIORITY order wins — same answer as the old
+  // sequential loop, without paying each 5 s timeout one after another.
   for (const ep of endpoints) {
-    if (variations.length > 0) {
-      for (const q of variations) {
-        const payload = await tryFetch(`${base}${ep}?q=${encodeURIComponent(q)}`, acceptLanguage);
-        if (payload) return negotiate(payload);
-      }
-    }
-    // Also try without query (for feeds, accounts, etc.)
-    const payload = await tryFetch(`${base}${ep}`, acceptLanguage);
+    const attempts: Array<() => Promise<FetchedPayload | null>> = variations.map(
+      (q) => () => tryFetch(`${base}${ep}?q=${encodeURIComponent(q)}`, acceptLanguage)
+    );
+    attempts.push(() => tryFetch(`${base}${ep}`, acceptLanguage));
+    const payload = await firstNonEmptyInOrder(attempts);
     if (payload) return negotiate(payload);
   }
 

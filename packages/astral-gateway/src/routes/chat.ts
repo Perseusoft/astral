@@ -7,6 +7,8 @@ import { agentChat } from "../agent/agent.js";
 import { chatCompletion, chatCompletionStream } from "../llm/proxy.js";
 import { callChatCompletionStream, describeChainPublic } from "../llm/providers.js";
 import { extractArticle, parseArticleFromHtml } from "../agent/readability.js";
+import { BlockedUrlError } from "../agent/url-guard.js";
+import { READABILITY_ERRORS } from "../errors.js";
 import { webSearchOnly } from "../agent/web-executor.js";
 import { config } from "../config.js";
 import { validateSignature } from "../middleware/gateway-sig.js";
@@ -566,10 +568,15 @@ export const chatRoutes = new Elysia({ prefix: "/v1" })
           success: true,
           data: article,
         };
-      } catch (e: any) {
+      } catch (e: unknown) {
+        // Fixed reasons only; the detail (which can carry resolver output or
+        // the upstream site's response) stays in the server log.
+        console.warn("[readability] extraction failed:", e);
         return {
           success: false,
-          error: e.message ?? "Failed to extract article",
+          // A refusal's own message is a fixed policy string about the URL the
+          // caller sent ("Refusing private address: ..."), so it stays.
+          error: e instanceof BlockedUrlError ? e.message : READABILITY_ERRORS.failed,
         };
       }
     },

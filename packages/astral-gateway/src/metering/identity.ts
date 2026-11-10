@@ -49,7 +49,34 @@ export function clientIp(
 ): string {
   const forwarded = headers["x-forwarded-for"];
   const fromForwarded = forwarded ? forwarded.split(",").pop()?.trim() : undefined;
-  return fromForwarded || headers["x-real-ip"] || fallback;
+  return normalizeIp(fromForwarded || headers["x-real-ip"] || fallback);
+}
+
+/**
+ * Bucket IPv6 addresses by their /64 prefix: a single host routinely owns a
+ * whole /64, and keying on the full address would let it mint unlimited
+ * rate-limit and quota identities. IPv4 and IPv4-mapped addresses pass
+ * through unchanged. Anything that does not parse is returned as-is.
+ */
+export function normalizeIp(ip: string): string {
+  if (!ip.includes(":") || ip.toLowerCase().startsWith("::ffff:")) return ip;
+  const bare = ip.replace(/^\[|\]$/g, "").split("%")[0]!;
+  if (!/^[0-9a-fA-F:]+$/.test(bare)) return ip;
+  const halves = bare.split("::");
+  if (halves.length > 2) return ip;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves[1] ? halves[1].split(":") : [];
+  const groups =
+    halves.length === 2
+      ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail]
+      : head;
+  if (groups.length !== 8) return ip;
+  return (
+    groups
+      .slice(0, 4)
+      .map((g) => g.toLowerCase().replace(/^0+(?=.)/, ""))
+      .join(":") + "::/64"
+  );
 }
 
 /**

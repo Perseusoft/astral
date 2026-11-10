@@ -27,9 +27,30 @@ RUN bun install --production
 WORKDIR /app/packages/astral-gateway
 RUN sed -i 's|"workspace:\*"|"file:../uadp-core"|g' package.json && bun install --production
 
-# Playwright Chromium is mounted from the host at runtime via deploy.sh
-# (-v /root/.cache/ms-playwright:/root/.cache/ms-playwright)
+# Playwright Chromium is mounted from the host at runtime (read-only), at
+# /ms-playwright — NOT under /root, because the process no longer runs as root
+# and cannot read it. deploy.sh must mount it there:
+#   -v "${HOME}/.cache/ms-playwright:/ms-playwright:ro"
 # To install on the host: npx playwright install --with-deps chromium
+# Without the mount the browser fallback fails and is reported as a failed
+# extraction; everything else is unaffected.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# Run as an unprivileged user. The metering volume mount point is created and
+# owned by it so a NEW named volume inherits the ownership. A volume that
+# already exists is root-owned: run once
+#   docker run --rm -v astral-gateway-metering:/v alpine chown -R 10001:10001 /v
+# before deploying this image, or SQLite cannot write and the gateway exits.
+#
+# Chromium still launches with --no-sandbox (agent/browser-pool.ts): the
+# namespace sandbox needs CAP_SYS_ADMIN or a custom seccomp profile that this
+# image does not have. Do NOT widen the container to get it; set
+# GATEWAY_BROWSER_FALLBACK=false, or run the browser in a separate container.
+RUN groupadd --gid 10001 astral \
+    && useradd --uid 10001 --gid astral --create-home --shell /usr/sbin/nologin astral \
+    && mkdir -p /var/lib/astral-gateway /ms-playwright \
+    && chown -R astral:astral /var/lib/astral-gateway
+USER astral
 
 ENV GATEWAY_PORT=47893
 EXPOSE 47893

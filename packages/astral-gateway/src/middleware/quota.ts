@@ -242,10 +242,12 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
     ({ set, request, auth }: { set: any; request: Request; auth?: GatewayAuth }) => {
       if (!isMeteredRequest(request)) return;
 
-      // Authenticated callers are not on the free tier. They still go through
-      // the real-cost accounting (every LLM call is recorded regardless), but
-      // the free-tier quota is not theirs to exhaust.
-      const freeTier = !auth?.authenticated;
+      // Only TRUSTED accounts leave the free tier (GATEWAY_TRUSTED_USER_IDS).
+      // A Sentinel JWT by itself proves nothing here: registration is free and
+      // unauthenticated, so anyone can mint one. Trusted callers still go
+      // through the real-cost accounting (every LLM call is recorded
+      // regardless), but the free-tier quota is not theirs to exhaust.
+      const freeTier = !auth?.trusted;
 
       const headers = headerBag(request);
       const fallbackHost = new URL(request.url).hostname;
@@ -337,7 +339,7 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
       // one puts real users in the same bucket. Set GATEWAY_IP_DAILY_LIMIT=0 to
       // turn it off where that matters more than the abuse it bounds.
       //
-      // Skipped for authenticated and operator callers, neither of which is the
+      // Skipped for trusted and operator callers, neither of which is the
       // free tier this bounds.
       if (!unmetered && freeTier && config.metering.ipDailyLimit > 0) {
         const ipKey = ipDailyKey(clientIp(headers, fallbackHost));

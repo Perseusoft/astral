@@ -82,9 +82,10 @@ export const ttsRoutes = new Elysia({ prefix: "/v1" })
             "X-TTS-Voice": body.voice ?? DEFAULT_VOICE,
           },
         });
-      } catch (e: any) {
+      } catch (e: unknown) {
+        console.warn("[tts] synthesis failed:", e);
         set.status = 502;
-        return { error: e?.message ?? "TTS failed" };
+        return { error: "TTS failed" };
       }
     },
     {

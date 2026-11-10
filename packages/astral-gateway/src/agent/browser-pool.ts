@@ -14,6 +14,16 @@
 import { chromium, type Browser } from "playwright";
 import { BlockedUrlError, assertPublicHttpUrl, assertUrlShape } from "./url-guard.js";
 
+/**
+ * GATEWAY_BROWSER_FALLBACK=false switches the headless-browser fallback off
+ * entirely (default on). Read per call so it can be flipped in tests.
+ */
+export function browserFallbackEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (env.GATEWAY_BROWSER_FALLBACK ?? "true").trim().toLowerCase() !== "false";
+}
+
 let _browser: Browser | null = null;
 let _launching: Promise<Browser> | null = null;
 
@@ -44,6 +54,10 @@ export async function fetchWithBrowser(
   url: string,
   timeoutMs = 15_000
 ): Promise<string> {
+  if (!browserFallbackEnabled()) {
+    throw new Error("Browser fallback is disabled");
+  }
+
   // Before anything is launched. A refused URL must cost nothing, and must not
   // depend on a route handler firing.
   await assertPublicHttpUrl(url);
@@ -57,16 +71,37 @@ export async function fetchWithBrowser(
   });
 
   // Every request the page makes, including the ones Chromium generates itself
-  // when it follows a redirect, is checked before it leaves. A navigation gets
-  // the full policy — it is the request whose response we return, and the one
-  // a `302` into the private network would ride. Sub-resources get the
-  // no-network half of the policy: a DNS round trip per image would cost more
-  // than the page load has, and a sub-resource's body never reaches the caller.
+  // when it follows a redirect, is checked before it leaves with the FULL
+  // policy (shape + every resolved address). Sub-resources are included: a page
+  // that embeds `<img src="http://attacker-name/">` whose A record is internal
+  // would otherwise reach the private network from inside this container, even
+  // though its body never returns to the caller. To keep that affordable the
+  // verdict is cached per host for the life of this context, so a page pays one
+  // lookup per distinct host rather than one per image.
+  const hostVerdicts = new Map<string, Promise<boolean>>();
+  const hostAllowed = (target: string): Promise<boolean> => {
+    let host: string;
+    try {
+      host = new URL(target).host;
+    } catch {
+      return Promise.resolve(false);
+    }
+    let verdict = hostVerdicts.get(host);
+    if (!verdict) {
+      verdict = assertPublicHttpUrl(target).then(
+        () => true,
+        () => false
+      );
+      hostVerdicts.set(host, verdict);
+    }
+    return verdict;
+  };
   await context.route("**/*", async (route, request) => {
     const target = request.url();
     try {
+      assertUrlShape(target);
       if (request.isNavigationRequest()) await assertPublicHttpUrl(target);
-      else assertUrlShape(target);
+      else if (!(await hostAllowed(target))) throw new BlockedUrlError("Refusing sub-resource");
       await route.continue();
     } catch {
       await route.abort("blockedbyclient");

@@ -7,51 +7,74 @@ interface RateLimitEntry {
 
 const WINDOW_MS = 60_000; // 1 minute
 const MAX_REQUESTS = 100;
-const CLEANUP_INTERVAL_MS = 60_000; // clean stale entries every minute
-
-const store = new Map<string, RateLimitEntry>();
-
-// Periodic cleanup of expired entries
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of store) {
-    if (now >= entry.resetAt) {
-      store.delete(key);
-    }
-  }
-}, CLEANUP_INTERVAL_MS);
-
-// Prevent the timer from keeping the process alive
-if (typeof cleanupTimer === "object" && "unref" in cleanupTimer) {
-  cleanupTimer.unref();
-}
 
 /**
- * Simple in-memory rate limiter: 100 requests per minute per IP.
+ * Trusted client IP. Uses the LAST `X-Forwarded-For` hop (appended by the
+ * closest proxy), never the first, which the client controls. IPv6 addresses
+ * are bucketed by their /64 prefix so one host cannot rotate through its
+ * address space.
  */
-export const rateLimitMiddleware = new Elysia({ name: "rate-limit" }).onBeforeHandle(
-  ({ set, request }) => {
-    const url = new URL(request.url);
-    const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      request.headers.get("x-real-ip") ??
-      url.hostname;
+export function clientIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  const raw =
+    (forwarded ? forwarded.split(",").pop()?.trim() : undefined) ||
+    request.headers.get("x-real-ip") ||
+    new URL(request.url).hostname;
+  return normalizeIp(raw);
+}
 
+export function normalizeIp(ip: string): string {
+  if (!ip.includes(":") || ip.startsWith("::ffff:")) return ip;
+  const bare = ip.replace(/^\[|\]$/g, "").split("%")[0];
+  const [head, tail = ""] = bare.split("::");
+  const headGroups = head ? head.split(":") : [];
+  const tailGroups = tail ? tail.split(":") : [];
+  const missing = Math.max(0, 8 - headGroups.length - tailGroups.length);
+  const groups = bare.includes("::")
+    ? [...headGroups, ...Array(missing).fill("0"), ...tailGroups]
+    : headGroups;
+  if (groups.length < 4) return ip;
+  return groups.slice(0, 4).map((g) => g.toLowerCase().replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+
+const MAX_TRACKED_KEYS = 50_000;
+
+/** Paths that must always answer (uptime probes). */
+const EXEMPT_PATHS = new Set(["/health"]);
+
+/**
+ * In-memory rate limiter factory: `max` requests per minute per client IP.
+ *
+ * Registered with `{ as: "global" }`: a hook with the default "local" scope is
+ * silently dropped when the plugin is merged into the parent app and never
+ * runs (same trap as the gateway limiter).
+ */
+export function createRateLimit(max: number = MAX_REQUESTS, name = "rate-limit") {
+  const local = new Map<string, RateLimitEntry>();
+  return new Elysia({ name }).onBeforeHandle({ as: "global" }, ({ set, request }) => {
+    if (request.method === "OPTIONS" || request.method === "HEAD") return;
+    if (EXEMPT_PATHS.has(new URL(request.url).pathname)) return;
+
+    const ip = clientIp(request);
     const now = Date.now();
-    let entry = store.get(ip);
+    let entry = local.get(ip);
 
     if (!entry || now >= entry.resetAt) {
+      if (local.size >= MAX_TRACKED_KEYS) {
+        for (const [k, e] of local) if (now >= e.resetAt) local.delete(k);
+        if (local.size >= MAX_TRACKED_KEYS) local.clear();
+      }
       entry = { count: 0, resetAt: now + WINDOW_MS };
-      store.set(ip, entry);
+      local.set(ip, entry);
     }
 
     entry.count++;
 
-    set.headers["X-RateLimit-Limit"] = String(MAX_REQUESTS);
-    set.headers["X-RateLimit-Remaining"] = String(Math.max(0, MAX_REQUESTS - entry.count));
+    set.headers["X-RateLimit-Limit"] = String(max);
+    set.headers["X-RateLimit-Remaining"] = String(Math.max(0, max - entry.count));
     set.headers["X-RateLimit-Reset"] = String(Math.ceil(entry.resetAt / 1000));
 
-    if (entry.count > MAX_REQUESTS) {
+    if (entry.count > max) {
       set.status = 429;
       return {
         error: "Too Many Requests",
@@ -59,5 +82,7 @@ export const rateLimitMiddleware = new Elysia({ name: "rate-limit" }).onBeforeHa
         retry_after: Math.ceil((entry.resetAt - now) / 1000),
       };
     }
-  }
-);
+  });
+}
+
+export const rateLimitMiddleware = createRateLimit();

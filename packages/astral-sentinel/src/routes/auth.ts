@@ -1,46 +1,35 @@
 import { Elysia, t } from "elysia";
 import { SignJWT } from "jose";
 import { v7 as uuidv7 } from "uuid";
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
 import {
   verifyAuthenticationResponse,
+  verifyRegistrationResponse,
   type AuthenticationResponseJSON,
+  type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { db, schema } from "../db/index.js";
 import { eq } from "drizzle-orm";
-import { JWT_SECRET } from "../config.js";
+import {
+  JWT_SECRET,
+  JWT_ISSUER,
+  JWT_AUDIENCE,
+  STRICT_REGISTRATION,
+  WEBAUTHN_RP_ID,
+  WEBAUTHN_ORIGIN,
+} from "../config.js";
+import { hashJwt } from "../middleware/claims.js";
+import { ChallengeStore, checkClientData } from "../auth/challenge-store.js";
 
 const JWT_TTL = parseInt(process.env.JWT_TTL ?? "3600", 10);
-const WEBAUTHN_RP_ID = process.env.WEBAUTHN_RP_ID ?? "localhost";
 const WEBAUTHN_RP_NAME = process.env.WEBAUTHN_RP_NAME ?? "Astral Sentinel (dev)";
-const WEBAUTHN_ORIGIN = process.env.WEBAUTHN_ORIGIN ?? "http://localhost:1420";
 
-// In-memory challenge store (dev). In production use Redis or DB.
-const challengeStore = new Map<
-  string,
-  { challenge: string; userId?: string; expiresAt: number }
->();
-
-// Cleanup expired challenges every 5 minutes
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of challengeStore) {
-    if (now >= entry.expiresAt) challengeStore.delete(key);
-  }
-}, 300_000);
-if (typeof cleanupTimer === "object" && "unref" in cleanupTimer) {
-  (cleanupTimer as NodeJS.Timeout).unref();
-}
+// In-memory challenge store, bounded by size (10k) and TTL (5 min).
+const challengeStore = new ChallengeStore();
 
 function generateChallenge(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Buffer.from(bytes).toString("base64url");
-}
-
-function hashJwt(jwt: string): string {
-  return bytesToHex(sha256(new TextEncoder().encode(jwt)));
 }
 
 export const authRoutes = new Elysia({ prefix: "/auth" })
@@ -51,11 +40,7 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
       const sessionId = uuidv7();
       const challenge = generateChallenge();
 
-      challengeStore.set(sessionId, {
-        challenge,
-        userId: body.user_id,
-        expiresAt: Date.now() + 5 * 60 * 1000,
-      });
+      challengeStore.put(sessionId, challenge, body.user_id);
 
       return {
         challenge,
@@ -67,7 +52,7 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
     },
     {
       body: t.Object({
-        user_id: t.Optional(t.String()),
+        user_id: t.Optional(t.String({ maxLength: 64 })),
       }),
     }
   )
@@ -76,14 +61,60 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
   .post(
     "/register",
     async ({ body, set }) => {
-      const { session_id, display_name, locale, credential_id, public_key } = body;
+      const { session_id, display_name, locale } = body;
+      let { credential_id, public_key } = body;
 
-      const session = challengeStore.get(session_id);
+      // The challenge must be one this server issued and not yet expired.
+      const session = challengeStore.take(session_id);
       if (!session) {
         set.status = 400;
         return { error: "Invalid or expired challenge session" };
       }
-      challengeStore.delete(session_id);
+
+      if (STRICT_REGISTRATION) {
+        // Full attestation verification (SENTINEL_STRICT_REGISTRATION=true).
+        if (!body.client_data_json || !body.attestation_object) {
+          set.status = 400;
+          return { error: "Attestation required" };
+        }
+        try {
+          const response: RegistrationResponseJSON = {
+            id: credential_id,
+            rawId: credential_id,
+            type: "public-key",
+            clientExtensionResults: {},
+            response: {
+              clientDataJSON: body.client_data_json,
+              attestationObject: body.attestation_object,
+            },
+          };
+          const result = await verifyRegistrationResponse({
+            response,
+            expectedChallenge: session.challenge,
+            expectedOrigin: WEBAUTHN_ORIGIN,
+            expectedRPID: WEBAUTHN_RP_ID,
+          });
+          if (!result.verified) throw new Error("not verified");
+          credential_id = result.registrationInfo.credential.id;
+          public_key = isoBase64URL.fromBuffer(result.registrationInfo.credential.publicKey);
+        } catch (err) {
+          console.warn("[sentinel] registration attestation failed:", err);
+          set.status = 400;
+          return { error: "Registration verification failed" };
+        }
+      } else if (body.client_data_json) {
+        // Lenient mode: clients that do send clientDataJSON are still checked
+        // against the challenge we issued and the configured origin.
+        const ok = checkClientData(body.client_data_json, {
+          type: "webauthn.create",
+          challenge: session.challenge,
+          origin: WEBAUTHN_ORIGIN,
+        });
+        if (!ok) {
+          set.status = 400;
+          return { error: "Registration verification failed" };
+        }
+      }
 
       const userId = uuidv7();
       const passkeyId = uuidv7();
@@ -115,11 +146,13 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
     },
     {
       body: t.Object({
-        session_id: t.String(),
+        session_id: t.String({ maxLength: 64 }),
         display_name: t.String({ minLength: 1, maxLength: 100 }),
         locale: t.Optional(t.String()),
-        credential_id: t.String(),
-        public_key: t.String(),
+        credential_id: t.String({ minLength: 1, maxLength: 1024 }),
+        public_key: t.String({ minLength: 1, maxLength: 4096 }),
+        client_data_json: t.Optional(t.String({ maxLength: 4096 })),
+        attestation_object: t.Optional(t.String({ maxLength: 16384 })),
       }),
     }
   )
@@ -136,12 +169,11 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
         signature,
       } = body;
 
-      const session = challengeStore.get(session_id);
+      const session = challengeStore.take(session_id);
       if (!session) {
         set.status = 400;
         return { error: "Invalid or expired challenge session" };
       }
-      challengeStore.delete(session_id);
 
       // Look up passkey by credential_id
       const [passkey] = await db
@@ -194,11 +226,10 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
           },
         });
       } catch (err) {
+        // Detail stays in the server log; the client gets a fixed message.
+        console.warn("[sentinel] assertion verification failed:", err);
         set.status = 401;
-        return {
-          error: "WebAuthn assertion verification failed",
-          details: err instanceof Error ? err.message : String(err),
-        };
+        return { error: "WebAuthn assertion verification failed" };
       }
 
       if (!verification.verified) {
@@ -233,6 +264,8 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
         device_id: deviceId,
       })
         .setProtectedHeader({ alg: "HS256" })
+        .setIssuer(JWT_ISSUER)
+        .setAudience(JWT_AUDIENCE)
         .setIssuedAt(now)
         .setExpirationTime(expiresAt)
         .sign(JWT_SECRET);
@@ -255,12 +288,12 @@ export const authRoutes = new Elysia({ prefix: "/auth" })
     },
     {
       body: t.Object({
-        session_id: t.String(),
-        credential_id: t.String(),
-        authenticator_data: t.String(),
-        client_data_json: t.String(),
-        signature: t.String(),
-        device_id: t.Optional(t.String()),
+        session_id: t.String({ maxLength: 64 }),
+        credential_id: t.String({ maxLength: 1024 }),
+        authenticator_data: t.String({ maxLength: 4096 }),
+        client_data_json: t.String({ maxLength: 4096 }),
+        signature: t.String({ maxLength: 4096 }),
+        device_id: t.Optional(t.String({ maxLength: 255 })),
       }),
     }
   )

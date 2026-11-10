@@ -15,7 +15,7 @@
 
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
-import { fetchWithBrowser } from "./browser-pool.js";
+import { browserFallbackEnabled, fetchWithBrowser } from "./browser-pool.js";
 import { BlockedUrlError, assertUrlShape, readCapped, safeFetch } from "./url-guard.js";
 
 const MAX_FETCH_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -94,6 +94,7 @@ export async function extractArticle(url: string): Promise<AgenticArticle> {
     // closed on purpose — and Chromium would open it wider, since `page.goto`
     // does not care whether the body is HTML.
     if (directErr instanceof BlockedUrlError) throw directErr;
+    if (!browserFallbackEnabled()) throw directErr;
     // Fall back to Playwright for 403, 406, 429, or any fetch failure
     console.log(
       `[readability] Direct fetch failed (${directErr.message}), falling back to Playwright...`

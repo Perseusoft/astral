@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { config } from "../config.js";
 import type { GatewayAuth } from "./auth.js";
+import { clientIp, headerBag } from "../metering/identity.js";
 
 interface RateLimitEntry {
   count: number;
@@ -93,17 +94,13 @@ export const chatRateLimit = new Elysia({ name: "chat-rate-limit" }).onBeforeHan
   ({ set, request, auth }: { set: any; request: Request; auth?: GatewayAuth }) => {
     if (!isRateLimitedRequest(request)) return;
 
-    const url = new URL(request.url);
-    // Use the LAST entry of x-forwarded-for (the closest proxy) to prevent
-    // IP spoofing via a client-controlled first entry.
-    const forwarded = request.headers.get("x-forwarded-for");
-    const ip =
-      (forwarded ? forwarded.split(",").pop()?.trim() : undefined) ??
-      request.headers.get("x-real-ip") ??
-      url.hostname;
+    // Last X-Forwarded-For hop, IPv6 bucketed by /64 (see metering/identity.ts).
+    const ip = clientIp(headerBag(request), new URL(request.url).hostname);
 
-    const key = auth?.authenticated ? `user:${auth.userId}` : `ip:${ip}`;
-    const limit = auth?.authenticated ? config.rateLimit.authenticated : config.rateLimit.anonymous;
+    // Only a trusted account gets the per-user budget; a Sentinel JWT alone
+    // (registration is free) rate-limits by address like anyone else.
+    const key = auth?.trusted ? `user:${auth.userId}` : `ip:${ip}`;
+    const limit = auth?.trusted ? config.rateLimit.authenticated : config.rateLimit.anonymous;
 
     const now = Date.now();
     let entry = store.get(key);

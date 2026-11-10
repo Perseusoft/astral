@@ -233,6 +233,13 @@ export function assertUrlShape(raw: string | URL): URL {
     throw new BlockedUrlError(`Refusing private address: ${host}`);
   }
 
+  // A single-label name (`intranet`, `db`, `redis`) is resolved through the
+  // host's search domains, i.e. it names something on the internal network.
+  // No public site is reached that way, so refuse it before any lookup.
+  if (!looksLikeIp && !bare.replace(/\.$/, "").includes(".")) {
+    throw new BlockedUrlError(`Refusing single-label host: ${host}`);
+  }
+
   return url;
 }
 

@@ -520,12 +520,41 @@ function shouldFallover(status: number, bodyText: string): boolean {
  * Raw-fetch path (nvidia aliases, ollama, legacy)
  * ──────────────────────────────────────────────────────────────────── */
 
+/** Longest model id the gateway will even look at. */
+export const MAX_MODEL_ID_LEN = 100;
+const MODEL_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:/@~+-]*$/;
+
+/**
+ * Which model a raw-fetch call actually uses.
+ *
+ * A caller-supplied `model` is honoured only when it is the provider's own
+ * configured model or is listed for that provider in GATEWAY_LLM_ALLOWED_MODELS
+ * (`provider:model,provider:model`). Anything else — wrong shape, too long, not
+ * listed — falls back to the provider's configured model instead of letting a
+ * caller pick an arbitrary (expensive) model on the operator's key. The desktop
+ * never sends `model` to the gateway, so nothing shipped depends on this.
+ */
+export function resolveModel(
+  provider: { id: string; model: string },
+  requested: string | undefined,
+  env: Record<string, string | undefined> = process.env
+): string {
+  if (!requested) return provider.model;
+  if (requested.length > MAX_MODEL_ID_LEN || !MODEL_ID_SHAPE.test(requested)) return provider.model;
+  if (requested === provider.model) return requested;
+  const allowed = (env.GATEWAY_LLM_ALLOWED_MODELS ?? "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+  return allowed.includes(`${provider.id}:${requested}`) ? requested : provider.model;
+}
+
 function buildRawBody(
   provider: ProviderConfig,
   req: ChatCompletionRequest
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    model: req.model ?? provider.model,
+    model: resolveModel(provider, req.model),
     messages: req.messages,
     max_tokens: req.max_tokens,
     temperature: req.temperature ?? 0.3,

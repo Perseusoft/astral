@@ -60,9 +60,10 @@ export const configRoutes = new Elysia({ prefix: "/config" })
     {
       body: t.Array(
         t.Object({
-          uadp_type: t.String(),
-          config: t.Record(t.String(), t.Unknown()),
-        })
+          uadp_type: t.String({ maxLength: 100 }),
+          config: t.Record(t.String({ maxLength: 128 }), t.Unknown()),
+        }),
+        { maxItems: 100 }
       ),
     }
   )
@@ -122,7 +123,7 @@ export const configRoutes = new Elysia({ prefix: "/config" })
     },
     {
       body: t.Object({
-        config: t.Record(t.String(), t.Unknown()),
+        config: t.Record(t.String({ maxLength: 128 }), t.Unknown()),
       }),
     }
   );
