@@ -273,14 +273,24 @@ const App: Component = () => {
         // `html` makes the GATEWAY fetch, and a server that fetches what it is
         // told is a capability worth keeping strangers away from.
         const { gatewayFetch } = await import('./lib/gateway-fetch');
+        const { gatewayRefusalMessage } = await import('./lib/gateway-refusal');
+        const { capReadabilityHtml } = await import('./lib/readability-html');
         const res = await gatewayFetch(`${gw}/v1/agent/readability`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(html ? { url, html } : { url }),
+          // The gateway refuses bodies over its limit (413); cap what is sent.
+          body: JSON.stringify(html ? { url, html: capReadabilityHtml(html) } : { url }),
         });
-        const json = await res.json();
-        if (!json.success || !json.data) {
-          console.warn('[agentic] Extraction failed:', json.error);
+        const refusal = await gatewayRefusalMessage(res);
+        if (refusal) {
+          console.warn('[agentic] The gateway turned this install away:', refusal);
+          return;
+        }
+        // A 413, a proxy error page or any other non-JSON answer is a failed
+        // extraction, not an exception.
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success || !json.data) {
+          console.warn('[agentic] Extraction failed:', res.status, json?.error);
           return;
         }
         const article = json.data;

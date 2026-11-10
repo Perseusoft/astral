@@ -44,6 +44,8 @@ export default {
   'error.ai_busy': 'The AI is busy right now. Please try again in a minute.',
   'error.check_connection': 'Check your connection.',
   'error.gateway_unreachable': 'Could not reach the gateway ({url}). {detail}',
+  'gateway.refused.install': 'The free tier is unavailable for this install. Add your own provider key in Settings to keep going.',
+  'gateway.refused.signature': "The gateway could not verify this request. Check that your computer's clock is right and try again.",
   'error.generic': 'Something went wrong. Please try again.',
   'error.prefixed': 'Error: {detail}',
   'error.quota.gemini': 'Gemini free tier is out of quota right now. Switch to Qwen or Llama from the model selector (top right) to keep going.',

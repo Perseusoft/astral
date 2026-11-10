@@ -127,6 +127,52 @@ para que no salga por MCP.
 
 El gateway se despliega antes que el escritorio, como siempre (sección anterior).
 
+## Puesta en marcha del gate (0.2.2)
+
+El orden importa: cada paso depende del anterior y tiene una comprobación antes
+de pasar al siguiente. Los valores van en el host del gateway y de Sentinel,
+nunca en el repositorio.
+
+1. **Despliega el gateway y Sentinel nuevos sin variables nuevas.** Los clientes
+   antiguos siguen igual. Va primero porque la lista CORS del gateway antiguo no
+   incluye `x-astral-install-sig`: una 0.2.2 contra él falla en el preflight del
+   webview. Comprobación: `/health` responde 200 y el preflight permite las tres
+   cabeceras (`node scripts/check-gateway-contract.mjs` lo comprueba al publicar).
+2. **Fija el secreto `ASTRAL_GATEWAY_APP_KEY` y la variable
+   `ASTRAL_GATEWAY_APP_KID` en GitHub y publica la 0.2.2** (sección anterior).
+   Sin ellos el release falla a propósito. Comprobación: el paso
+   `Build Tauri app` termina y el contrato del gateway pasa.
+3. **Fija `GATEWAY_API_KEYS` con ese `kid` JUNTO CON `GATEWAY_SIG_MODE=optional`.**
+   Las claves solas significan `required` de inmediato y dejarían fuera a las
+   0.2.1. Un `kid` que falte en la lista da `401 unknown_kid` a cada llamada de
+   una 0.2.2, también bajo `optional`. Una `GATEWAY_API_KEY` heredada sin
+   `GATEWAY_SIG_MODE` explícito hace que el gateway se niegue a arrancar.
+   `NODE_ENV=production` y el par `SENTINEL_APP_KEYS`/`SENTINEL_SIG_MODE`
+   pueden fijarse ya en este paso (el escritorio publicado aún no llama a las
+   rutas de autenticación de Sentinel). Comprobación: una 0.2.2 chatea con el
+   nivel gratuito y el log del gateway no muestra `bad_signature`.
+4. **Cuando el actualizador haya movido a los usuarios, `GATEWAY_SIG_MODE=required`.**
+   Una 0.2.1 pierde el nivel gratuito y muestra «gateway unreachable»; BYOK
+   sigue funcionando. Comprobación: mira qué versiones siguen llamando antes de
+   cambiarlo.
+5. **`GATEWAY_INSTALL_MODE=required`.** Las rutas de pago exigen la credencial
+   de instalación. Comprobación: el log de arranque lo muestra y una 0.2.2
+   sigue chateando.
+6. **`GATEWAY_INSTALL_POP=required`.** Las instalaciones sin clave (de 0.2.1)
+   deben volver a inscribirse. Comprobación: sin `GATEWAY_SIG_MODE=required` el
+   gateway avisa de que la prueba de posesión no demuestra que sea Astral.
+
+Limitación conocida: con `GATEWAY_SIG_MODE=required` y
+`GATEWAY_INSTALL_MODE=optional`, una 0.2.2 que no puede inscribirse (5
+inscripciones por IP y día detrás de un NAT compartido, o arranque sin red)
+conserva el chat, pero sus funciones de panel (lector, traducción, voz, edición
+de gráficos) se rechazan hasta que se inscribe. BYOK no se ve afectado.
+
+Revocar una instalación no es un candado: una instalación revocada no puede
+volver a inscribirse con la misma clave (`401 install_invalid`, `revoked`), pero
+una reinstalación que genera una clave nueva es una instalación nueva, acotada
+solo por los topes de inscripción.
+
 ## Herramientas de desarrollo en las tres plataformas (0.2.1)
 
 Desde 0.2.1 la release publica, además de los instaladores, las herramientas de

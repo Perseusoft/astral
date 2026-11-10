@@ -140,14 +140,26 @@ export function parseAppKeys(raw: string | undefined, name: string): AppKey[] {
 export function resolveSigSettings(env: Record<string, string | undefined>): SigSettings {
   let keys = parseAppKeys(env.GATEWAY_API_KEYS, "GATEWAY_API_KEYS");
   const legacy = (env.GATEWAY_API_KEY ?? "").trim();
+  let legacyOnly = false;
   if (keys.length === 0 && legacy) {
     if (legacy.length < MIN_SECRET_LENGTH) {
       throw new Error("GATEWAY_API_KEY, when set, must be at least 32 characters");
     }
     keys = [{ kid: "0", secret: legacy }];
+    legacyOnly = true;
   }
 
   const rawMode = (env.GATEWAY_SIG_MODE ?? "").trim().toLowerCase();
+  // A leftover GATEWAY_API_KEY from the old time-only scheme would become kid 0 and
+  // default to `required`, locking out every installed client the moment this
+  // gateway boots. Make the operator choose the mode instead of guessing.
+  if (legacyOnly && !rawMode) {
+    throw new Error(
+      "GATEWAY_API_KEY is set (legacy, read as app key id 0) but GATEWAY_SIG_MODE is not: the mode " +
+        "would default to required and refuse every client that does not sign yet. Set " +
+        "GATEWAY_SIG_MODE=optional (or required) explicitly, or move the key to GATEWAY_API_KEYS=kid:secret."
+    );
+  }
   if (rawMode && rawMode !== "optional" && rawMode !== "required") {
     throw new Error(`GATEWAY_SIG_MODE must be optional|required (got "${rawMode}")`);
   }

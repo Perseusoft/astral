@@ -38,7 +38,7 @@
  * ──────────────────────────────────────────────────────────────────────────── */
 
 /**
- * POST `{}` and require a refusal that only a mounted route can produce.
+ * POST `{}` (or the route's own `body`) and require a refusal that only a mounted route can produce.
  *
  * Zero cost. Every POST route on the gateway has a `t.Object` body schema with
  * at least one required field, so `{}` cannot reach a handler.
@@ -67,7 +67,8 @@ export const CALL = "call";
  * @property {string} probe
  * @property {string} breaks     What a user loses when this route 404s.
  * @property {string} [key]      `LISTS`: the array key the client reads.
- * @property {unknown} [body]    `CALL`: the request body to send.
+ * @property {unknown} [body]    `CALL`: the request body to send. `REJECTS_EMPTY_BODY`: a body to send
+ *   instead of `{}`, for a route where `{}` is a valid request in the current posture.
  * @property {(body: unknown) => string[]} [verify]
  *   `CALL`: the problems with the answer, empty when there are none.
  */
@@ -78,8 +79,15 @@ export const CONTRACT = [
     path: "/v1/install/enroll",
     method: "POST",
     probe: REJECTS_EMPTY_BODY,
+    // NOT `{}`: the enrolment body is optional, so `{}` is a valid enrolment on a
+    // gateway that does not gate it and this probe would mint a production
+    // install on every release. `public_key` that is not 32 base64url bytes is
+    // refused 400 `invalid_public_key` before the per-address and global
+    // allowances are touched and before any install row exists (pinned by
+    // packages/astral-gateway/tests/v1-install-credential.test.ts).
     // Against a gateway that gates it (the production posture) an unsigned probe
     // is a 401, which the check reads as "mounted, refused before running".
+    body: { public_key: "x" },
     breaks:
       "the free tier for every install: with no enrolment there is no install credential, so " +
       "every /v1/llm and /v1/chat call is refused with install_required and BYOK is the only way left",
@@ -88,6 +96,9 @@ export const CONTRACT = [
     path: "/v1/install/refresh",
     method: "POST",
     probe: REJECTS_EMPTY_BODY,
+    // `{}` is safe here: the route has no body schema and reads only the
+    // X-Astral-Install credential, which the probe does not send, so it answers
+    // 401 and rotates nothing.
     breaks:
       "credential renewal: installs keep working until their token expires (30 days), then " +
       "re-enrol, so the failure is delayed and shows up as a burst of enrolments",
@@ -186,6 +197,41 @@ export const CONTRACT = [
     breaks: "the voice picker offers nothing and read-aloud uses whatever the platform defaults to",
   },
 ];
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * CORS preflight
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Headers the desktop webview sends and the gateway's CORS list must allow. A
+ * gateway older than the client lacks `x-astral-install-sig` (and the signature
+ * headers), so the webview call would fail preflight before it left the machine.
+ */
+export const PREFLIGHT_HEADERS = ["x-gateway-sig", "x-astral-install", "x-astral-install-sig"];
+
+/** The origin the desktop webview uses on macOS and Linux. */
+export const PREFLIGHT_ORIGIN = "tauri://localhost";
+
+/**
+ * The problems with a preflight answer's `access-control-allow-headers`, empty
+ * when every header the client sends is allowed.
+ *
+ * @param {string | null | undefined} allowHeaders
+ * @returns {string[]}
+ */
+export function verifyPreflight(allowHeaders) {
+  const allowed = new Set(
+    String(allowHeaders ?? "")
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (allowed.has("*")) return [];
+  const missing = PREFLIGHT_HEADERS.filter((h) => !allowed.has(h));
+  return missing.length === 0
+    ? []
+    : [`the CORS preflight does not allow ${missing.join(", ")}; the webview would be blocked before the request is sent`];
+}
 
 /* ────────────────────────────────────────────────────────────────────────────
  * The one deep check

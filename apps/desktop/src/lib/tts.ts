@@ -54,12 +54,15 @@ export function getDefaultEdgeVoice(): string {
  */
 export async function synthesizeEdge(text: string, voice?: string): Promise<string> {
   const { gatewayFetch } = await import('./gateway-fetch');
+  const { gatewayRefusalMessage } = await import('./gateway-refusal');
   const res = await gatewayFetch(`${gatewayUrl()}/v1/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice }),
   });
-  if (!res.ok) throw new Error(`TTS gateway error: ${res.status}`);
+  if (!res.ok) {
+    throw new Error((await gatewayRefusalMessage(res)) ?? `TTS gateway error: ${res.status}`);
+  }
   const blob = await res.blob();
   return URL.createObjectURL(blob);
 }

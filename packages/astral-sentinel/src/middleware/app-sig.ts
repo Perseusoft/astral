@@ -180,12 +180,20 @@ export function isUnsafeMethod(method: string): boolean {
  * forgetting to list it; `src/middleware/app-gate.test.ts` walks the real route
  * table to hold that line.
  *
- * Each entry below is authenticated by the account's Sentinel JWT (the
- * `authMiddleware` of its module, or the manual Bearer check of
- * `DELETE /v1/auth/session`). A JWT can only be minted through the gated
- * `/v1/auth/register` + `/v1/auth/verify`, so the signature is already
- * established upstream, and the desktop does not sign these calls. The
- * unauthenticated entry points (challenge, register, verify) are NOT here.
+ * Every entry below except one is authenticated by the account's Sentinel JWT
+ * (the `authMiddleware` of its module, which verifies the signature and the
+ * session row). A JWT can only be minted through the gated `/v1/auth/register`
+ * + `/v1/auth/verify`, so the app signature is already established upstream, and
+ * the desktop does not sign these calls.
+ *
+ * The exception is `DELETE /v1/auth/session` (logout): it does NOT verify the
+ * JWT. It reads the Bearer string, hashes it and deletes the session row with
+ * that hash, so it only ever removes a session whose exact token the caller
+ * presents (a bearer-possession check, no signature or expiry check). That is
+ * deliberate: logging out with an expired token must still clear the row.
+ *
+ * The unauthenticated entry points (challenge, register, verify) are NOT here:
+ * they are the gated ones, and the only routes the desktop signs.
  */
 export const OPEN_ROUTES: ReadonlySet<string> = new Set([
   "DELETE /v1/auth/session",

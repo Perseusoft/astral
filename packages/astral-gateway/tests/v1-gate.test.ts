@@ -289,15 +289,25 @@ describe("settings", () => {
     expect(sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY}`, GATEWAY_SIG_MODE: "optional" }).mode).toBe("optional");
   });
   it("maps the legacy GATEWAY_API_KEY to kid 0", () => {
-    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY }).keys).toEqual([{ kid: "0", secret: APP_KEY }]);
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_SIG_MODE: "optional" }).keys).toEqual([
+      { kid: "0", secret: APP_KEY },
+    ]);
     // The new variable wins when both are set.
     expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_API_KEYS: `b:${SECOND_KEY}` }).keys[0]?.kid).toBe("b");
+  });
+  it("refuses to boot on a legacy GATEWAY_API_KEY without an explicit GATEWAY_SIG_MODE", () => {
+    expect(() => sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY })).toThrow(/GATEWAY_API_KEY.*GATEWAY_SIG_MODE/);
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_SIG_MODE: "required" }).mode).toBe("required");
+    // GATEWAY_API_KEYS keeps its default.
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY}` }).mode).toBe("required");
+    // When the new variable wins, the legacy one is ignored and needs no mode.
+    expect(sig.resolveSigSettings({ GATEWAY_API_KEY: APP_KEY, GATEWAY_API_KEYS: `b:${SECOND_KEY}` }).mode).toBe("required");
   });
   it("refuses malformed keys", () => {
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: "a:short" })).toThrow(/at least 32/);
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: `bad kid:${APP_KEY}` })).toThrow(/kid/);
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY},a:${SECOND_KEY}` })).toThrow(/duplicate/);
-    expect(() => sig.resolveSigSettings({ GATEWAY_API_KEY: "short" })).toThrow();
+    expect(() => sig.resolveSigSettings({ GATEWAY_API_KEY: "short", GATEWAY_SIG_MODE: "optional" })).toThrow();
     expect(() => sig.resolveSigSettings({ GATEWAY_API_KEYS: `a:${APP_KEY}`, GATEWAY_SIG_MODE: "bogus" })).toThrow();
   });
   it("accepts several kids", () => {
@@ -415,6 +425,7 @@ describe("app signature", () => {
     it("maps the legacy GATEWAY_API_KEY to kid 0", async () => {
       delete process.env.GATEWAY_API_KEYS;
       process.env.GATEWAY_API_KEY = APP_KEY;
+      process.env.GATEWAY_SIG_MODE = "required";
       expect((await ping({ app: { kid: "0", secret: APP_KEY } })).status).toBe(200);
       expect((await ping({ app: { kid: KID, secret: APP_KEY } })).status).toBe(401);
       await settle();
@@ -602,6 +613,53 @@ describe("enrolment", () => {
     const res = await gateway.handle(build({ path: "/v1/install/enroll", body }));
     expect(res.status).toBe(401);
     expect(((await res.json()) as any).reason).toBe("proof_missing");
+  });
+
+  /** Today's count on an enrolment allowance, read without changing it. */
+  const used = (key: string) => {
+    const r = store.tryConsumeDevice(key, 1_000_000);
+    store.releaseDevice(key);
+    return r.count - 1;
+  };
+
+  it("the contract probe body is refused before any allowance or install row", async () => {
+    // scripts/gateway-contract.mjs sends this exact body to production.
+    const before = { rows: store.installCounts().total, global: used("enrol:global") };
+    const res = await gateway.handle(build({ path: "/v1/install/enroll", body: JSON.stringify({ public_key: "x" }) }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error).toBe("invalid_public_key");
+    expect(store.installCounts().total).toBe(before.rows);
+    expect(used("enrol:global")).toBe(before.global);
+  });
+
+  it("refuses a public key that belongs to a revoked install, consuming nothing", async () => {
+    const key = freshKey();
+    const first = await enrol({ key });
+    expect(first.res.status).toBe(200);
+    store.revokeInstall(first.json.install_id, "abuse");
+
+    const before = { rows: store.installCounts().total, global: used("enrol:global") };
+    const again = await enrol({ key });
+    expect(again.res.status).toBe(401);
+    expect(again.json.error).toBe("install_invalid");
+    expect(again.json.reason).toBe("revoked");
+    expect(again.json.retry).toBe("never");
+    expect(store.installCounts().total).toBe(before.rows);
+    expect(used("enrol:global")).toBe(before.global);
+
+    // Another key still enrols, and lifting the revocation lets the first back in.
+    expect((await enrol({ key: freshKey() })).res.status).toBe(200);
+    store.restoreInstall(first.json.install_id);
+    expect((await enrol({ key })).res.status).toBe(200);
+  });
+
+  it("does not tell a caller without the key that it is revoked", async () => {
+    const key = freshKey();
+    const first = await enrol({ key });
+    store.revokeInstall(first.json.install_id, "abuse");
+    const body = JSON.stringify({ public_key: key.publicKey });
+    const res = await gateway.handle(build({ path: "/v1/install/enroll", body, proofKey: freshKey() }));
+    expect(((await res.json()) as any).reason).toBe("proof_mismatch");
   });
 
   it("refuses a malformed public key", async () => {
@@ -904,6 +962,40 @@ describe("work done for unsigned callers", () => {
         body: JSON.stringify({ message: "x".repeat(8192) }),
       });
       expect(res.status).toBe(413);
+    } finally {
+      app.stop();
+    }
+  });
+});
+
+describe("body cap versus the readability schema", () => {
+  const limits = import("../src/limits.js");
+
+  it("the default cap covers the worst-case JSON body of the largest legal html", async () => {
+    const l = await limits;
+    expect(l.READABILITY_WORST_CASE_BODY_BYTES).toBeLessThan(l.DEFAULT_MAX_BODY_BYTES);
+    // And the real worst case, built rather than computed: control characters are
+    // written \u0001 (6 bytes each) by JSON.stringify.
+    const url = "https://example.com/" + "a".repeat(l.READABILITY_URL_MAX_CHARS - 20);
+    const body = JSON.stringify({ url, html: "\u0001".repeat(l.READABILITY_HTML_MAX_CHARS) });
+    expect(Buffer.byteLength(body)).toBeLessThan(l.DEFAULT_MAX_BODY_BYTES);
+  });
+
+  it("a real server at the default cap takes html at the schema limit and refuses one char more", async () => {
+    const l = await limits;
+    const { config } = await import("../src/config.js");
+    const app = new Elysia().use(chatRoutes).listen({ port: 0, maxRequestBodySize: config.maxBodyBytes });
+    const send = (html: string) =>
+      fetch(`http://127.0.0.1:${app.server!.port}/v1/agent/readability`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: "https://example.com/story", html }),
+      });
+    try {
+      const atLimit = await send("\u0001".repeat(l.READABILITY_HTML_MAX_CHARS));
+      expect(atLimit.status).not.toBe(413);
+      expect(atLimit.status).not.toBe(422);
+      expect((await send("a".repeat(l.READABILITY_HTML_MAX_CHARS + 1))).status).toBe(422);
     } finally {
       app.stop();
     }

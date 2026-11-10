@@ -20,7 +20,16 @@
 
 import { describe, expect, it } from "vitest";
 
-import { CALL, CONTRACT, LISTS, REJECTS_EMPTY_BODY, verifyWebSearch, warnWebSearch } from "./gateway-contract.mjs";
+import {
+  CALL,
+  CONTRACT,
+  LISTS,
+  PREFLIGHT_HEADERS,
+  REJECTS_EMPTY_BODY,
+  verifyPreflight,
+  verifyWebSearch,
+  warnWebSearch,
+} from "./gateway-contract.mjs";
 import { clientGatewayCalls, clientGatewayPaths, resolveReleaseGatewayBaseUrl } from "./gateway-client-routes.mjs";
 
 describe("the gateway contract describes the client", () => {
@@ -155,5 +164,26 @@ describe("the one deep probe reads /v1/web/search the way the client does", () =
       "uadp:web_result"
     );
     expect(verifyWebSearch("<html>502 Bad Gateway</html>").join(" ")).toContain("not a JSON object");
+  });
+});
+
+describe("the enrolment probe cannot mint an install", () => {
+  it("sends a body the gateway refuses before it spends an allowance", () => {
+    const enroll = CONTRACT.find((route) => route.path === "/v1/install/enroll");
+    // `{}` is a valid enrolment when the gateway does not gate it.
+    expect(enroll?.body).toEqual({ public_key: "x" });
+  });
+});
+
+describe("the CORS preflight assertion", () => {
+  it("passes when every client header is allowed, in any case", () => {
+    expect(verifyPreflight("Content-Type, Authorization, X-Gateway-Sig, x-astral-install, X-Astral-Install-Sig")).toEqual([]);
+    expect(verifyPreflight("*")).toEqual([]);
+  });
+  it("fails for a gateway older than the client, naming the missing header", () => {
+    const old = "Content-Type,Authorization,x-gateway-sig,x-astral-device-id,x-astral-install";
+    expect(verifyPreflight(old).join(" ")).toContain("x-astral-install-sig");
+    expect(verifyPreflight(null)).toHaveLength(1);
+    expect(PREFLIGHT_HEADERS).toContain("x-astral-install-sig");
   });
 });

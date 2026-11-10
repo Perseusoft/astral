@@ -1,5 +1,6 @@
 /** Gateway configuration loaded from environment variables. */
 
+import { DEFAULT_MAX_BODY_BYTES } from "./limits.js";
 import { loadProviderChain, type ProviderConfig } from "./llm/providers.js";
 
 // --- Validate critical env vars before building the config object ---
@@ -41,11 +42,11 @@ if (jwtSecret === PLACEHOLDER_JWT_SECRET) {
 /*
  * Largest request body the server will accept; Bun answers 413 above it, before
  * any hook or handler runs. The largest legitimate request is
- * POST /v1/agent/readability with client-fetched `html` (schema cap 5,000,000
- * characters), so the default is 6 MiB; every other route is far below that.
- * Lower it if no client sends `html`.
+ * POST /v1/agent/readability with client-fetched `html`; `src/limits.ts` states
+ * the arithmetic that makes the default cover that route's largest schema-legal
+ * body, and a test pins it. Every other route is far below it. Lower it if no
+ * client sends `html`.
  */
-const DEFAULT_MAX_BODY_BYTES = 6 * 1024 * 1024;
 const maxBodyBytes = parseInt(process.env.GATEWAY_MAX_BODY_BYTES ?? String(DEFAULT_MAX_BODY_BYTES), 10);
 if (isNaN(maxBodyBytes) || maxBodyBytes < 1024) {
   throw new Error("GATEWAY_MAX_BODY_BYTES must be an integer >= 1024");
