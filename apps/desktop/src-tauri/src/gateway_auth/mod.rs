@@ -826,7 +826,7 @@ impl GatewayAuth {
         let now = Instant::now();
         let open = |until: Option<Instant>| until.is_none_or(|t| now >= t);
         let plan = match st.cred.clone() {
-            Some(cred) if st.revoked.is_some() => st.recheck_pending.then(|| Plan::Recheck(key, cred)),
+            Some(cred) if st.revoked.is_some() => st.recheck_pending.then_some(Plan::Recheck(key, cred)),
             Some(cred) if unix_secs(self.now_ms()) >= cred.renew_after && open(st.refresh_blocked_until) => Some(Plan::Refresh(key, cred)),
             None if st.revoked.is_none() && open(st.enrol_blocked_until) => Some(Plan::Enrol(key)),
             _ => None,
