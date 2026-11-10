@@ -339,10 +339,10 @@ mod tests {
     /// reaches neither the write nor the delete (the keychain asks nothing).
     #[test]
     fn the_gateway_signers_install_credential_is_not_a_writable_key() {
-        for reserved in ["install_key", "install_id", "install_token", "install_renew_after"] {
+        for reserved in ["install_key", "install_id", "install_token", "install_renew_after", "install_revoked"] {
             assert!(check_key(reserved).is_err(), "{reserved} must be refused");
         }
-        assert_eq!(crate::gateway_auth::RESERVED_KEYS.len(), 4, "the list the signer reads and the list the webview is refused must be the same four");
+        assert_eq!(crate::gateway_auth::RESERVED_KEYS.len(), 5, "the list the signer reads and the list the webview is refused must be the same five");
         for reserved in crate::gateway_auth::RESERVED_KEYS {
             assert!(check_key(reserved).is_err(), "{reserved} must be refused");
         }

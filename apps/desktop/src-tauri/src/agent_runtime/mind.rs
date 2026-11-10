@@ -4472,7 +4472,9 @@ impl AstralMind {
             }
         }
 
-        let resolved = self.ask_gateway_for_mark(svc, declared).await;
+        // `None` here is "not asked" (the install has no credential yet), which
+        // is not an outcome: it is not cached, so the next turn asks.
+        let resolved = self.ask_gateway_for_mark(svc, declared).await?;
         self.marks.write().await.insert(
             svc.id.clone(),
             ResolvedMark {
@@ -4509,11 +4511,15 @@ impl AstralMind {
     /// Every failure is `None` and a debug line. A refusal in particular is an
     /// ordinary outcome and not an error: the gateway does not rasterise yet,
     /// so every SVG mark is refused, and that is most of them.
+    ///
+    /// The outer `None` means the question was not asked: the install has no
+    /// gateway credential yet (an enrolment is running) and a mark is never worth
+    /// waiting for one, so this goes without and does not record an outcome.
     async fn ask_gateway_for_mark(
         &self,
         svc: &UadpServiceEntry,
         declared: &DeclaredMark,
-    ) -> Option<String> {
+    ) -> Option<Option<String>> {
         let base = self.gateway_url();
         // A keychain read on first use: off the async workers.
         let device_id = crate::device::device_id_async().await;
@@ -4529,7 +4535,7 @@ impl AstralMind {
         });
         let response = self
             .gateway_auth
-            .post_json(
+            .post_json_nowait(
                 &self.http,
                 &base,
                 Self::MARK_RESOLVE_PATH,
@@ -4539,37 +4545,41 @@ impl AstralMind {
             )
             .await;
 
+        let Some(response) = response else {
+            tracing::debug!("[mark] {} — no gateway credential yet, not asked", svc.id);
+            return None;
+        };
         let response = match response {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!("[mark] {} — gateway unreachable, no mark: {}", svc.id, e);
-                return None;
+                return Some(None);
             }
         };
 
         if !response.status().is_success() {
             tracing::debug!("[mark] {} — gateway answered {}", svc.id, response.status());
-            return None;
+            return Some(None);
         }
 
         let body = match response.json::<MarkResolveResponse>() {
             Ok(body) => body,
             Err(e) => {
                 tracing::debug!("[mark] {} — unreadable resolve body: {}", svc.id, e);
-                return None;
+                return Some(None);
             }
         };
 
         if let Some(reason) = body.refused.as_deref() {
             tracing::debug!("[mark] {} — gateway refused the mark: {}", svc.id, reason);
-            return None;
+            return Some(None);
         }
 
         let resolved = Self::absolute_mark_url(&base, body.mark_url.as_deref().unwrap_or_default());
         if resolved.is_none() {
             tracing::debug!("[mark] {} — resolve answered neither a URL nor a refusal", svc.id);
         }
-        resolved
+        Some(resolved)
     }
 
     /// The one shape a mark may reach the client in: an absolute `http(s)` URL.
@@ -8671,6 +8681,44 @@ mod discovery_tests {
             assert!(req.header("x-astral-install-sig").is_some_and(|s| s.starts_with("v1.")), "{path}: install proof");
             assert!(req.header("x-astral-device-id").is_some(), "{path}: the device id header is kept");
         }
+    }
+
+    /// A mark does not wait for an enrolment (#46): while the install has no
+    /// credential yet the mark is skipped at once, nothing is cached about it, and
+    /// once the enrolment (started in the background) is done the next turn asks.
+    #[tokio::test]
+    async fn a_mark_does_not_wait_for_an_enrolment_and_is_asked_again_afterwards() {
+        use crate::gateway_auth::testkit::{issued, Mock, MemStore, FAR};
+        use crate::gateway_auth::{AppKey, GatewayAuth};
+
+        let gateway = Mock::start(|req, nth| match req.path.as_str() {
+            "/v1/install/enroll" => (200, issued(nth, FAR)),
+            _ => (200, serde_json::json!({ "mark_url": "https://gw.test/v1/mark/1" }).to_string()),
+        })
+        .await;
+        gateway.delay("/v1/install/enroll", std::time::Duration::from_millis(600));
+        let app = AppKey::new("t1", &"routing-test-app-key-".repeat(2)).expect("a valid key");
+        let mind = AstralMind {
+            gateway_auth: Arc::new(GatewayAuth::for_test(Some(app), Arc::new(MemStore::default()))),
+            ..a_mind_talking_to(&gateway.base)
+        };
+        let entry = entry_with_mark("/logo.png", "1.0.0");
+
+        let started = std::time::Instant::now();
+        assert!(mind.mark_url(&entry).await.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_millis(300), "the mark waited for the enrolment: {:?}", started.elapsed());
+        assert!(gateway.seen("/v1/mark/resolve").is_empty(), "nothing was asked of the gateway");
+
+        let mut found = None;
+        for _ in 0..100 {
+            if let Some(url) = mind.mark_url(&entry).await {
+                found = Some(url);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert_eq!(found.as_deref(), Some("https://gw.test/v1/mark/1"), "the skipped mark was not cached as 'no mark'");
+        assert_eq!(gateway.seen("/v1/install/enroll").len(), 1);
     }
 
     /// The gateway being unreachable costs the logo and nothing else. The turn

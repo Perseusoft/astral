@@ -13,9 +13,19 @@
 //! The install is enrolled on the first call that needs it (single flight:
 //! concurrent callers share one enrolment), refreshed once `renew_after` has
 //! passed, and re-enrolled once when the gateway says `retry: "enrol"`. A
-//! refusal with `retry: "never"` (revoked) is final for the process. A failed
-//! enrolment is not retried in a loop: a rate limit waits out `retry_after`,
-//! network errors back off a bounded number of times and are then remembered.
+//! refusal with `retry: "never"` (revoked) is final for the process, and when the
+//! gateway itself said it to a request Rust made it is also remembered across
+//! launches (`install_revoked` in the keychain): such a launch enrols nothing and
+//! makes at most one refresh attempt with the stored token, the way back for an
+//! install the operator restored. A failed enrolment is not retried in a loop: a
+//! rate limit waits out `retry_after`, network errors back off a bounded number of
+//! times and are then remembered.
+//!
+//! The state lock is a plain `std` mutex that is never held across an await, so
+//! no network or keychain wait can stall a caller of `invalidate` or `clock`.
+//! Enrolment and refresh are single flight through a shared "in flight" marker:
+//! the first caller leads, the others wait for it (or, for callers that must
+//! never wait, get "no credential yet" at once).
 //!
 //! Neither the app key, the private key nor a whole signature is logged or
 //! returned to the webview; both secrets are also registered with
@@ -25,7 +35,7 @@ mod appkey;
 mod sign;
 
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
@@ -33,6 +43,7 @@ use base64::Engine;
 use identity_broker::SecretStore;
 use ring::signature::Ed25519KeyPair;
 use serde::Deserialize;
+use tokio::sync::{watch, OnceCell};
 
 pub use appkey::AppKey;
 pub use sign::{Service, INSTALL_SIG_HEADER, INSTALL_TOKEN_HEADER};
@@ -45,11 +56,15 @@ const SCOPE: &str = "session";
 /// write `install_key` would plant a key it knows, one that could write
 /// `install_token` or `install_id` would swap the identity, and a delete would
 /// make the install enrol again.
-pub const RESERVED_KEYS: [&str; 4] = [KEY_INSTALL_KEY, KEY_INSTALL_ID, KEY_INSTALL_TOKEN, KEY_RENEW_AFTER];
+pub const RESERVED_KEYS: [&str; 5] = [KEY_INSTALL_KEY, KEY_INSTALL_ID, KEY_INSTALL_TOKEN, KEY_RENEW_AFTER, KEY_REVOKED];
 const KEY_INSTALL_KEY: &str = "install_key";
 const KEY_INSTALL_ID: &str = "install_id";
 const KEY_INSTALL_TOKEN: &str = "install_token";
 const KEY_RENEW_AFTER: &str = "install_renew_after";
+/// Set (to the gateway's own sentence) when the gateway told Rust, on a request
+/// Rust made, that this install is revoked. A webview-initiated "never" is never
+/// written here.
+const KEY_REVOKED: &str = "install_revoked";
 
 /// The largest difference between this device's clock and the server's that is
 /// accepted as a skew to correct. Anything further is not a skew, it is a bad
@@ -118,7 +133,6 @@ impl std::fmt::Debug for Credential {
 
 #[derive(Default)]
 struct State {
-    loaded: bool,
     /// The keychain answered on load, so writing to it is safe. When it did
     /// not, the credential lives in memory only and an existing entry is never
     /// overwritten.
@@ -128,9 +142,60 @@ struct State {
     cred: Option<Credential>,
     /// The gateway revoked this install: never enrol again in this process.
     revoked: Option<String>,
+    /// `revoked` is also in the keychain (`install_revoked`).
+    revoked_persisted: bool,
+    /// This launch found the marker and holds a stored token: one refresh attempt
+    /// may still be made to find out whether the operator restored the install.
+    recheck_pending: bool,
     /// No enrolment attempt before this instant (rate limit, or a failure).
     enrol_blocked_until: Option<Instant>,
     refresh_blocked_until: Option<Instant>,
+    /// An enrolment or refresh is running; its leader drops the sender (which
+    /// wakes everyone waiting on this) when it is done or cancelled.
+    flight: Option<watch::Receiver<()>>,
+}
+
+/// Held by the caller that is enrolling or refreshing. Dropping it, however the
+/// leader ends, clears the marker and wakes the waiters.
+struct FlightGuard {
+    state: Arc<Mutex<State>>,
+    _done: watch::Sender<()>,
+}
+
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).flight = None;
+    }
+}
+
+/// What the next caller has to do about the credential.
+enum Plan {
+    Enrol(Arc<Ed25519KeyPair>),
+    Refresh(Arc<Ed25519KeyPair>, Credential),
+    /// The once-per-launch check of an install that was revoked on an earlier launch.
+    Recheck(Arc<Ed25519KeyPair>, Credential),
+}
+
+enum Step {
+    Ready(SignAs),
+    Wait(watch::Receiver<()>),
+    Lead(Plan, FlightGuard),
+}
+
+enum EnrolOutcome {
+    Issued(Issued),
+    /// 429: not before this long.
+    Limited(Duration),
+    Revoked(String),
+    Failed,
+}
+
+enum RefreshOutcome {
+    Issued(Issued),
+    /// 401 with `retry: "enrol"` (or anything but `never`): the token is no good.
+    Reenrol,
+    Revoked(String),
+    Failed,
 }
 
 /// Which proofs a request carries.
@@ -217,13 +282,16 @@ pub struct GatewayAuth {
     app: Option<AppKey>,
     store: Arc<dyn CredStore>,
     http: reqwest::Client,
-    state: tokio::sync::Mutex<State>,
+    state: Arc<Mutex<State>>,
+    /// The keychain is read (and the install key made) once, before anything else.
+    init: OnceCell<()>,
     /// `server_now - local_now` in ms, learned by Rust (a `clock_skew` refusal
     /// to a request it made, or the `Date` header of `/health`); never set by
     /// the webview. Bounded by [`MAX_CLOCK_OFFSET_MS`].
     offset_ms: AtomicI64,
-    /// When the webview last asked for a resync.
-    last_resync: std::sync::Mutex<Option<Instant>>,
+    /// When the webview last asked for a resync, and whether that one worked.
+    /// Held across the request, so concurrent callers share one resync.
+    last_resync: tokio::sync::Mutex<Option<(Instant, bool)>>,
     tuning: Tuning,
     /// `false`: no headers, no enrolment (tests that are not about auth).
     enabled: bool,
@@ -263,9 +331,10 @@ impl GatewayAuth {
             app,
             store,
             http,
-            state: tokio::sync::Mutex::new(State::default()),
+            state: Arc::default(),
+            init: OnceCell::new(),
             offset_ms: AtomicI64::new(0),
-            last_resync: std::sync::Mutex::new(None),
+            last_resync: tokio::sync::Mutex::new(None),
             tuning: Tuning::default(),
             enabled: true,
             register_secrets,
@@ -317,16 +386,27 @@ impl GatewayAuth {
 
     /// `gateway_auth_clock`: learn the server's time ourselves, from the `Date`
     /// header of `GET {base}/health`, and adopt it. The webview supplies no time.
-    /// Rate limited (one resync per 30 s, counting failures) so a page cannot
-    /// turn the command into a request loop.
+    ///
+    /// Rate limited to one resync per interval (30 s, counting failures) so a page
+    /// cannot turn the command into a request loop. Inside the window it makes no
+    /// request and answers what the last attempt answered: `Ok` when that one
+    /// worked (the offset is already corrected, the caller re-signs and retries),
+    /// an error when it did not. Concurrent callers share one attempt: the second
+    /// waits for the first and gets its answer.
     pub async fn resync_clock(&self, base: &str) -> Result<(), String> {
-        {
-            let mut last = self.last_resync.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if last.is_some_and(|t| t.elapsed() < self.tuning.resync_interval) {
-                return Err("the clock was synced a moment ago".into());
+        let mut last = self.last_resync.lock().await;
+        if let Some((at, worked)) = *last {
+            if at.elapsed() < self.tuning.resync_interval {
+                return if worked { Ok(()) } else { Err("the last attempt to read the gateway's clock failed a moment ago".into()) };
             }
-            *last = Some(Instant::now());
         }
+        let started = Instant::now();
+        let result = self.read_server_clock(base).await;
+        *last = Some((started, result.is_ok()));
+        result
+    }
+
+    async fn read_server_clock(&self, base: &str) -> Result<(), String> {
         let response = self
             .http
             .get(format!("{base}/health"))
@@ -384,13 +464,13 @@ impl GatewayAuth {
         }
         let who = self.ensure_credential(base).await;
         if who.install.is_none() || who.key.is_none() {
-            return Err(self.no_credential_message().await);
+            return Err(self.no_credential_message());
         }
         Ok(self.build_headers(Service::Gateway, method, path, body, &who))
     }
 
-    async fn no_credential_message(&self) -> String {
-        match &self.state.lock().await.revoked {
+    fn no_credential_message(&self) -> String {
+        match &self.st().revoked {
             Some(why) => why.clone(),
             None => "this install has no gateway credential right now".into(),
         }
@@ -434,8 +514,8 @@ impl GatewayAuth {
     /// Handles the gateway's refusals itself: `clock_skew` once, and
     /// `install_required` / `install_invalid` with `retry: "enrol"` by dropping
     /// the credential, enrolling once and sending the request once more. With
-    /// `retry: "never"` it stops and enrols no more. The refusal is returned to
-    /// the caller as an ordinary response.
+    /// `retry: "never"` it stops and enrols no more (and remembers it across
+    /// launches). The refusal is returned to the caller as an ordinary response.
     pub async fn post_json(
         &self,
         http: &reqwest::Client,
@@ -445,26 +525,66 @@ impl GatewayAuth {
         extra: &[(&str, String)],
         timeout: Option<Duration>,
     ) -> Result<GatewayResponse, reqwest::Error> {
+        // `None` is only the answer to a caller that passed a background handle.
+        self.post_inner(None, http, base, path, body, extra, timeout).await.expect("a waiting call always gets an answer")
+    }
+
+    /// [`Self::post_json`] for a caller that must never wait for an enrolment: a
+    /// brand mark is not worth a pause in front of an answer. While the install
+    /// has no credential yet, this is `None` at once (an enrolment is started in
+    /// the background when none is running, so a later call finds one). A
+    /// credential that is due for a refresh is used as it is while the refresh
+    /// runs in the background.
+    pub async fn post_json_nowait(
+        self: &Arc<Self>,
+        http: &reqwest::Client,
+        base: &str,
+        path: &str,
+        body: Vec<u8>,
+        extra: &[(&str, String)],
+        timeout: Option<Duration>,
+    ) -> Option<Result<GatewayResponse, reqwest::Error>> {
+        self.post_inner(Some(self), http, base, path, body, extra, timeout).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn post_inner(
+        &self,
+        background: Option<&Arc<Self>>,
+        http: &reqwest::Client,
+        base: &str,
+        path: &str,
+        body: Vec<u8>,
+        extra: &[(&str, String)],
+        timeout: Option<Duration>,
+    ) -> Option<Result<GatewayResponse, reqwest::Error>> {
         let mut re_enrolled = false;
         loop {
-            let who = if self.enabled { self.ensure_credential(base).await } else { SignAs::default() };
-            let reply = self.raw_send(http, &Call { base, path, body: &body, extra, timeout }, &who).await?;
+            let who = match (self.enabled, background) {
+                (false, _) => SignAs::default(),
+                (true, None) => self.ensure_credential(base).await,
+                (true, Some(auth)) => auth.credential_without_waiting(base).await?,
+            };
+            let reply = match self.raw_send(http, &Call { base, path, body: &body, extra, timeout }, &who).await {
+                Ok(r) => r,
+                Err(e) => return Some(Err(e)),
+            };
             if !self.enabled {
-                return Ok(reply);
+                return Some(Ok(reply));
             }
             match reply.install_refusal() {
                 Some(Retry::Enrol) if !re_enrolled => {
                     re_enrolled = true;
                     if !self.drop_credential().await {
-                        return Ok(reply);
+                        return Some(Ok(reply));
                     }
                 }
                 Some(Retry::Never) => {
                     let message = reply.refusal_message().unwrap_or_else(|| "this install was revoked".into());
-                    self.mark_revoked(message).await;
-                    return Ok(reply);
+                    self.mark_revoked(message, true).await;
+                    return Some(Ok(reply));
                 }
-                _ => return Ok(reply),
+                _ => return Some(Ok(reply)),
             }
         }
     }
@@ -476,11 +596,14 @@ impl GatewayAuth {
     /// `"never"` marks the install revoked **in memory only**: the keychain is
     /// not touched, so a page that lies about a refusal costs the free tier until
     /// the next launch and cannot revoke the install for good.
+    ///
+    /// On a revoked install `"enrol"` does nothing (and says no retry): a revoked
+    /// install must not forget its token and enrol a fresh one on the next launch.
     pub async fn invalidate(&self, reason: &str) -> Result<bool, String> {
         match reason {
             "enrol" => Ok(self.drop_credential().await),
             "never" => {
-                self.mark_revoked("this install was revoked".into()).await;
+                self.mark_revoked("this install was revoked".into(), false).await;
                 Ok(false)
             }
             _ => Err("reason must be \"enrol\" or \"never\"".into()),
@@ -488,28 +611,49 @@ impl GatewayAuth {
     }
 
     /// Forget the token (memory and keychain), keep the key. `true` when a new
-    /// enrolment is allowed to follow (not revoked, not rate limited).
+    /// enrolment is allowed to follow (not revoked, not rate limited). A revoked
+    /// install forgets nothing.
     async fn drop_credential(&self) -> bool {
-        let mut st = self.state.lock().await;
-        st.cred = None;
-        st.refresh_blocked_until = None;
-        let allowed = st.revoked.is_none() && st.enrol_blocked_until.is_none_or(|t| Instant::now() >= t);
-        let keychain_ok = st.keychain_ok;
-        drop(st);
-        if keychain_ok {
-            self.persist(vec![(KEY_INSTALL_ID, None), (KEY_INSTALL_TOKEN, None), (KEY_RENEW_AFTER, None)]).await;
-        }
+        self.init().await;
+        let allowed = {
+            let mut st = self.st();
+            if st.revoked.is_some() {
+                return false;
+            }
+            st.cred = None;
+            st.refresh_blocked_until = None;
+            st.enrol_blocked_until.is_none_or(|t| Instant::now() >= t)
+        };
+        self.persist_if_keychain(vec![(KEY_INSTALL_ID, None), (KEY_INSTALL_TOKEN, None), (KEY_RENEW_AFTER, None)]).await;
         allowed
     }
 
-    async fn mark_revoked(&self, message: String) {
+    /// Mark the install revoked for this process. `remember` (only for a refusal
+    /// the gateway sent to a request Rust made) also writes the marker, so the
+    /// next launch does not enrol a fresh install either.
+    async fn mark_revoked(&self, message: String, remember: bool) {
+        self.init().await;
         tracing::warn!("[gateway] this install was revoked by the gateway: {message}");
-        let mut st = self.state.lock().await;
-        st.revoked = Some(message);
-        st.cred = None;
+        let write = {
+            let mut st = self.st();
+            st.revoked = Some(message.clone());
+            st.cred = None;
+            let write = remember && !st.revoked_persisted;
+            if write {
+                st.revoked_persisted = true;
+            }
+            write
+        };
+        if write {
+            self.persist_if_keychain(vec![(KEY_REVOKED, Some(message.chars().take(500).collect()))]).await;
+        }
     }
 
     // -- the credential -------------------------------------------------------
+
+    fn st(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// Run `f` (keychain calls, blocking) off the async workers.
     async fn blocking<T: Send + 'static>(&self, f: impl FnOnce(Arc<dyn CredStore>) -> T + Send + 'static) -> Option<T> {
@@ -536,53 +680,77 @@ impl GatewayAuth {
         .unwrap_or(false)
     }
 
-    /// Read the stored key and credential, once.
-    async fn load(&self, st: &mut State) {
-        st.loaded = true;
-        let read = self
+    /// [`Self::persist`] when the keychain answered on load. A failed write turns
+    /// the keychain off for the rest of the process (memory only from then on).
+    async fn persist_if_keychain(&self, items: Vec<(&'static str, Option<String>)>) {
+        if items.is_empty() || !self.st().keychain_ok {
+            return;
+        }
+        let writes = items.iter().any(|(_, v)| v.is_some());
+        let ok = self.persist(items).await;
+        if writes && !ok {
+            self.st().keychain_ok = false;
+        }
+    }
+
+    async fn init(&self) {
+        self.init.get_or_init(|| self.load_state()).await;
+    }
+
+    /// Read the stored key, credential and revocation marker, once; make and keep
+    /// an install key on first use. No lock is held while the keychain answers.
+    async fn load_state(&self) {
+        type Stored = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+        let read: Option<Stored> = self
             .blocking(|store| {
                 let get = |k: &str| store.get(k);
-                Some((get(KEY_INSTALL_KEY).ok()?, get(KEY_INSTALL_ID).ok()?, get(KEY_INSTALL_TOKEN).ok()?, get(KEY_RENEW_AFTER).ok()?))
+                Some((get(KEY_INSTALL_KEY).ok()?, get(KEY_INSTALL_ID).ok()?, get(KEY_INSTALL_TOKEN).ok()?, get(KEY_RENEW_AFTER).ok()?, get(KEY_REVOKED).ok()?))
             })
             .await
             .flatten();
-        let Some((key, id, token, renew)) = read else {
-            tracing::warn!("[gateway] keychain unavailable: the install credential stays in memory (one enrolment per launch)");
-            st.keychain_ok = false;
-            return;
-        };
-        st.keychain_ok = true;
-        if let Some(b64) = key {
-            if let Some(pair) = STANDARD.decode(b64.trim()).ok().and_then(|der| Ed25519KeyPair::from_pkcs8(&der).ok()) {
-                st.key = Some(Arc::new(pair));
-                st.key_b64 = Some(b64.trim().to_owned());
+        let mut keychain_ok = read.is_some();
+        let (mut key, mut key_b64, mut cred, mut revoked) = (None, None, None, None);
+        match read {
+            None => tracing::warn!("[gateway] keychain unavailable: the install credential stays in memory (one enrolment per launch)"),
+            Some((stored_key, id, token, renew, marker)) => {
+                if let Some(b64) = stored_key {
+                    if let Some(pair) = STANDARD.decode(b64.trim()).ok().and_then(|der| Ed25519KeyPair::from_pkcs8(&der).ok()) {
+                        key = Some(Arc::new(pair));
+                        key_b64 = Some(b64.trim().to_owned());
+                    }
+                }
+                if let (Some(id), Some(token)) = (id.filter(|v| !v.is_empty()), token.filter(|v| !v.is_empty())) {
+                    let renew_after = renew.and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                    cred = Some(Credential { id, token, renew_after });
+                }
+                revoked = marker.filter(|v| !v.trim().is_empty());
             }
         }
-        if let (Some(id), Some(token)) = (id.filter(|v| !v.is_empty()), token.filter(|v| !v.is_empty())) {
-            let renew_after = renew.and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-            st.cred = Some(Credential { id, token, renew_after });
+        if key.is_none() {
+            let rng = ring::rand::SystemRandom::new();
+            match Ed25519KeyPair::generate_pkcs8(&rng) {
+                Err(_) => tracing::error!("[gateway] the OS random generator refused: no install key, requests carry no install proof"),
+                Ok(doc) => {
+                    if let Ok(pair) = Ed25519KeyPair::from_pkcs8(doc.as_ref()) {
+                        let b64 = STANDARD.encode(doc.as_ref());
+                        key = Some(Arc::new(pair));
+                        key_b64 = Some(b64.clone());
+                        if keychain_ok {
+                            keychain_ok = self.persist(vec![(KEY_INSTALL_KEY, Some(b64))]).await;
+                        }
+                    }
+                }
+            }
         }
-        self.register(st);
-    }
-
-    /// Make sure there is a key; generate and keep one on first use.
-    async fn ensure_key(&self, st: &mut State) {
-        if st.key.is_some() {
-            return;
-        }
-        let rng = ring::rand::SystemRandom::new();
-        let Ok(doc) = Ed25519KeyPair::generate_pkcs8(&rng) else {
-            tracing::error!("[gateway] the OS random generator refused: no install key, requests carry no install proof");
-            return;
-        };
-        let Ok(pair) = Ed25519KeyPair::from_pkcs8(doc.as_ref()) else { return };
-        let b64 = STANDARD.encode(doc.as_ref());
-        st.key = Some(Arc::new(pair));
-        st.key_b64 = Some(b64.clone());
-        if st.keychain_ok {
-            st.keychain_ok = self.persist(vec![(KEY_INSTALL_KEY, Some(b64))]).await;
-        }
-        self.register(st);
+        let mut st = self.st();
+        st.keychain_ok = keychain_ok;
+        st.key = key;
+        st.key_b64 = key_b64;
+        st.recheck_pending = revoked.is_some() && cred.is_some();
+        st.revoked_persisted = revoked.is_some();
+        st.revoked = revoked;
+        st.cred = cred;
+        self.register(&st);
     }
 
     /// Keep the private key and the token out of MCP output.
@@ -594,48 +762,160 @@ impl GatewayAuth {
         astral_mcp::redact::set_literal_secrets("gateway-install", secrets);
     }
 
-    /// The proofs to attach right now. Loads, enrols and refreshes as needed.
-    async fn ensure_credential(&self, base: &str) -> SignAs {
-        let mut st = self.state.lock().await;
-        if !st.loaded {
-            self.load(&mut st).await;
-        }
-        self.ensure_key(&mut st).await;
-        let Some(key) = st.key.clone() else { return SignAs::default() };
-
-        let now = Instant::now();
-        let open = |until: Option<Instant>| until.is_none_or(|t| now >= t);
-        match st.cred.clone() {
-            Some(cred) if unix_secs(self.now_ms()) >= cred.renew_after && open(st.refresh_blocked_until) => {
-                self.refresh(&mut st, base, &key, &cred).await;
-            }
-            None if st.revoked.is_none() && open(st.enrol_blocked_until) => {
-                self.enrol(&mut st, base, &key).await;
-            }
-            _ => {}
-        }
-        match &st.cred {
-            Some(c) => SignAs { key: Some(key), install: Some((c.id.clone(), c.token.clone())) },
-            None => SignAs::default(),
+    /// The proofs a caller may attach to what the state holds right now.
+    fn sign_as(st: &State) -> SignAs {
+        match (&st.key, &st.cred, &st.revoked) {
+            (Some(key), Some(c), None) => SignAs { key: Some(key.clone()), install: Some((c.id.clone(), c.token.clone())) },
+            _ => SignAs::default(),
         }
     }
 
-    async fn store_issued(&self, st: &mut State, issued: Issued) {
+    /// Decide, under the lock and without awaiting, what this caller does next.
+    fn next_step(&self) -> Step {
+        let mut st = self.st();
+        let Some(key) = st.key.clone() else { return Step::Ready(SignAs::default()) };
+        if let Some(rx) = &st.flight {
+            return Step::Wait(rx.clone());
+        }
+        let now = Instant::now();
+        let open = |until: Option<Instant>| until.is_none_or(|t| now >= t);
+        let plan = match st.cred.clone() {
+            Some(cred) if st.revoked.is_some() => st.recheck_pending.then(|| Plan::Recheck(key, cred)),
+            Some(cred) if unix_secs(self.now_ms()) >= cred.renew_after && open(st.refresh_blocked_until) => Some(Plan::Refresh(key, cred)),
+            None if st.revoked.is_none() && open(st.enrol_blocked_until) => Some(Plan::Enrol(key)),
+            _ => None,
+        };
+        let Some(plan) = plan else { return Step::Ready(Self::sign_as(&st)) };
+        if matches!(plan, Plan::Recheck(..)) {
+            st.recheck_pending = false;
+        }
+        let (done, rx) = watch::channel(());
+        st.flight = Some(rx);
+        Step::Lead(plan, FlightGuard { state: self.state.clone(), _done: done })
+    }
+
+    /// The proofs to attach right now. Loads, enrols and refreshes as needed; a
+    /// caller that arrives while another is enrolling waits for that one.
+    async fn ensure_credential(&self, base: &str) -> SignAs {
+        self.init().await;
+        loop {
+            match self.next_step() {
+                Step::Ready(who) => return who,
+                Step::Wait(mut flight) => {
+                    // `changed` returns once the leader drops its sender, whether it
+                    // finished or was cancelled.
+                    let _ = flight.changed().await;
+                }
+                Step::Lead(plan, guard) => {
+                    self.lead(plan, base, guard).await;
+                    return Self::sign_as(&self.st());
+                }
+            }
+        }
+    }
+
+    /// [`Self::ensure_credential`] for a caller that must not wait: `None` while
+    /// there is no credential to use yet. Any enrolment that is needed and not yet
+    /// running is started in the background; a refresh never holds the caller up,
+    /// the current credential is used meanwhile.
+    async fn credential_without_waiting(self: &Arc<Self>, base: &str) -> Option<SignAs> {
+        self.init().await;
+        let ready = |who: SignAs| who.install.is_some().then_some(who);
+        match self.next_step() {
+            Step::Ready(who) => ready(who),
+            Step::Wait(_) => ready(Self::sign_as(&self.st())),
+            Step::Lead(plan, guard) => {
+                let (auth, base) = (self.clone(), base.to_owned());
+                tokio::spawn(async move { auth.lead(plan, &base, guard).await });
+                ready(Self::sign_as(&self.st()))
+            }
+        }
+    }
+
+    // -- enrolment and refresh (single flight: only the leader runs these) ----
+
+    /// Run `plan` and record its outcome. `_flight` is dropped last, which clears
+    /// the in-flight marker and wakes the callers waiting for this.
+    async fn lead(&self, plan: Plan, base: &str, _flight: FlightGuard) {
+        match plan {
+            Plan::Enrol(key) => {
+                let outcome = self.try_enrol(base, &key).await;
+                self.apply_enrol(outcome).await;
+            }
+            Plan::Refresh(key, cred) => match self.try_refresh(base, &key, &cred).await {
+                RefreshOutcome::Issued(issued) => self.store_issued(issued, false).await,
+                RefreshOutcome::Revoked(message) => self.mark_revoked(message, true).await,
+                RefreshOutcome::Reenrol => {
+                    // The credential is no good: enrol again (the key stays).
+                    self.st().cred = None;
+                    let outcome = self.try_enrol(base, &key).await;
+                    self.apply_enrol(outcome).await;
+                }
+                RefreshOutcome::Failed => {
+                    // The old token is still good until it expires; try again later.
+                    self.st().refresh_blocked_until = Some(Instant::now() + self.tuning.failure_cache);
+                }
+            },
+            Plan::Recheck(key, cred) => match self.try_refresh(base, &key, &cred).await {
+                // The operator restored the install: back in service, marker gone.
+                RefreshOutcome::Issued(issued) => self.store_issued(issued, true).await,
+                // Still revoked, or no answer: stay as we are; no second try this launch.
+                RefreshOutcome::Revoked(_) | RefreshOutcome::Failed => {}
+                RefreshOutcome::Reenrol => {
+                    // Not a revocation answer: the stored token is simply no good.
+                    // Clear the marker and enrol; a gateway that still knows the key
+                    // as revoked answers `never` to that and the marker comes back.
+                    {
+                        let mut st = self.st();
+                        st.revoked = None;
+                        st.revoked_persisted = false;
+                        st.cred = None;
+                    }
+                    self.persist_if_keychain(vec![(KEY_REVOKED, None)]).await;
+                    let outcome = self.try_enrol(base, &key).await;
+                    self.apply_enrol(outcome).await;
+                }
+            },
+        }
+    }
+
+    async fn apply_enrol(&self, outcome: EnrolOutcome) {
+        match outcome {
+            EnrolOutcome::Issued(issued) => self.store_issued(issued, false).await,
+            EnrolOutcome::Limited(wait) => {
+                tracing::warn!("[gateway] enrolment is rate limited; not trying again for {}s (the free tier is unavailable, BYOK still works)", wait.as_secs());
+                self.st().enrol_blocked_until = Some(Instant::now() + wait);
+            }
+            EnrolOutcome::Revoked(message) => self.mark_revoked(message, true).await,
+            EnrolOutcome::Failed => self.st().enrol_blocked_until = Some(Instant::now() + self.tuning.failure_cache),
+        }
+    }
+
+    /// Adopt a freshly issued credential and keep it. `lift_revocation` (the
+    /// once-per-launch check succeeded) also clears the revocation.
+    async fn store_issued(&self, issued: Issued, lift_revocation: bool) {
         let now = unix_secs(self.now_ms());
         let renew_after = issued
             .renew_after
             .or_else(|| issued.expires_at.map(|e| now + e.saturating_sub(now) / 2))
             .unwrap_or(now + 3600);
-        st.cred = Some(Credential { id: issued.install_id, token: issued.token, renew_after });
-        self.register(st);
-        if st.keychain_ok {
-            let c = st.cred.clone().expect("just set");
-            let items = vec![(KEY_INSTALL_ID, Some(c.id)), (KEY_INSTALL_TOKEN, Some(c.token)), (KEY_RENEW_AFTER, Some(c.renew_after.to_string()))];
-            st.keychain_ok = self.persist(items).await;
+        let cred = Credential { id: issued.install_id, token: issued.token, renew_after };
+        let mut items = vec![(KEY_INSTALL_ID, Some(cred.id.clone())), (KEY_INSTALL_TOKEN, Some(cred.token.clone())), (KEY_RENEW_AFTER, Some(cred.renew_after.to_string()))];
+        {
+            let mut st = self.st();
+            st.cred = Some(cred);
+            if lift_revocation {
+                st.revoked = None;
+                st.revoked_persisted = false;
+                items.push((KEY_REVOKED, None));
+                tracing::info!("[gateway] the gateway accepted this install again; the revocation is lifted");
+            }
+            self.register(&st);
         }
+        self.persist_if_keychain(items).await;
     }
 
-    async fn enrol(&self, st: &mut State, base: &str, key: &Arc<Ed25519KeyPair>) {
+    async fn try_enrol(&self, base: &str, key: &Arc<Ed25519KeyPair>) -> EnrolOutcome {
         let client = format!("astral-desktop/{} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS);
         let body = serde_json::json!({ "client": client.chars().take(64).collect::<String>(), "public_key": sign::public_key_b64(key) }).to_string();
         let who = SignAs { key: Some(key.clone()), install: None };
@@ -646,8 +926,7 @@ impl GatewayAuth {
                 Ok(r) if r.status().is_success() => match r.json::<Issued>() {
                     Ok(issued) => {
                         tracing::info!("[gateway] install enrolled");
-                        self.store_issued(st, issued).await;
-                        return;
+                        return EnrolOutcome::Issued(issued);
                     }
                     Err(e) => {
                         tracing::warn!("[gateway] enrolment answered with an unreadable body: {e}");
@@ -655,13 +934,14 @@ impl GatewayAuth {
                     }
                 },
                 Ok(r) if r.status().as_u16() == 429 => {
-                    let wait = r.value()["retry_after"].as_u64().unwrap_or(60).clamp(1, 86_400);
-                    tracing::warn!("[gateway] enrolment is rate limited; not trying again for {wait}s (the free tier is unavailable, BYOK still works)");
-                    st.enrol_blocked_until = Some(Instant::now() + Duration::from_secs(wait));
-                    return;
+                    return EnrolOutcome::Limited(Duration::from_secs(r.value()["retry_after"].as_u64().unwrap_or(60).clamp(1, 86_400)));
                 }
                 Ok(r) if r.status().is_server_error() => tracing::warn!("[gateway] enrolment answered HTTP {}", r.status()),
                 Ok(r) => {
+                    // The key of a revoked install cannot enrol again: `never`.
+                    if matches!(r.install_refusal(), Some(Retry::Never)) {
+                        return EnrolOutcome::Revoked(r.refusal_message().unwrap_or_else(|| "this install was revoked".into()));
+                    }
                     tracing::warn!("[gateway] enrolment refused: HTTP {} {}", r.status(), r.refusal_message().unwrap_or_default());
                     break;
                 }
@@ -671,39 +951,27 @@ impl GatewayAuth {
                 tokio::time::sleep(*wait).await;
             }
         }
-        st.enrol_blocked_until = Some(Instant::now() + self.tuning.failure_cache);
+        EnrolOutcome::Failed
     }
 
-    async fn refresh(&self, st: &mut State, base: &str, key: &Arc<Ed25519KeyPair>, cred: &Credential) {
+    async fn try_refresh(&self, base: &str, key: &Arc<Ed25519KeyPair>, cred: &Credential) -> RefreshOutcome {
         let who = SignAs { key: Some(key.clone()), install: Some((cred.id.clone(), cred.token.clone())) };
         let call = Call { base, path: REFRESH_PATH, body: b"{}", extra: &[], timeout: None };
         match self.raw_send(&self.http, &call, &who).await {
             Ok(r) if r.status().is_success() => match r.json::<Issued>() {
-                Ok(issued) => return self.store_issued(st, issued).await,
+                Ok(issued) => return RefreshOutcome::Issued(issued),
                 Err(e) => tracing::warn!("[gateway] refresh answered with an unreadable body: {e}"),
             },
             Ok(r) if r.status().as_u16() == 401 => {
-                // The credential is no good: enrol again, unless the gateway
-                // says this install is revoked.
-                match r.install_refusal() {
-                    Some(Retry::Never) => {
-                        st.revoked = Some(r.refusal_message().unwrap_or_else(|| "this install was revoked".into()));
-                        st.cred = None;
-                    }
-                    _ => {
-                        st.cred = None;
-                        if st.revoked.is_none() {
-                            self.enrol(st, base, key).await;
-                        }
-                    }
-                }
-                return;
+                return match r.install_refusal() {
+                    Some(Retry::Never) => RefreshOutcome::Revoked(r.refusal_message().unwrap_or_else(|| "this install was revoked".into())),
+                    _ => RefreshOutcome::Reenrol,
+                };
             }
             Ok(r) => tracing::warn!("[gateway] refresh answered HTTP {}", r.status()),
             Err(e) => tracing::warn!("[gateway] refresh could not reach the gateway: {e}"),
         }
-        // The old token is still good until it expires; try again later.
-        st.refresh_blocked_until = Some(Instant::now() + self.tuning.failure_cache);
+        RefreshOutcome::Failed
     }
 }
 

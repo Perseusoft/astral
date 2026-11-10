@@ -62,9 +62,16 @@ pub(crate) struct Mock {
     requests: Arc<Mutex<Vec<Req>>>,
     /// The `Date` header every answer carries (none by default).
     date: Arc<Mutex<Option<String>>>,
+    /// Answers to these paths are held back this long (after being logged).
+    delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
 }
 
 impl Mock {
+    /// Hold every later answer to `path` back by `by`.
+    pub(crate) fn delay(&self, path: &str, by: std::time::Duration) {
+        self.delays.lock().expect("lock").insert(path.to_owned(), by);
+    }
+
     /// Make every later answer carry `Date: <the HTTP date of that unix time>`.
     pub(crate) fn set_date_ms(&self, unix_ms: Option<u64>) {
         *self.date.lock().expect("lock") = unix_ms.map(|ms| httpdate::fmt_http_date(UNIX_EPOCH + std::time::Duration::from_millis(ms)));
@@ -79,14 +86,16 @@ impl Mock {
         let log = requests.clone();
         let date: Arc<Mutex<Option<String>>> = Arc::default();
         let dates = date.clone();
+        let delays: Arc<Mutex<HashMap<String, std::time::Duration>>> = Arc::default();
+        let held = delays.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((socket, _)) = listener.accept().await else { return };
-                let (handler, log, date) = (handler.clone(), log.clone(), dates.clone());
-                tokio::spawn(async move { serve(socket, handler, log, date).await });
+                let (handler, log, date, held) = (handler.clone(), log.clone(), dates.clone(), held.clone());
+                tokio::spawn(async move { serve(socket, handler, log, date, held).await });
             }
         });
-        Self { base, requests, date }
+        Self { base, requests, date, delays }
     }
 
     pub(crate) fn seen(&self, path: &str) -> Vec<Req> {
@@ -94,7 +103,13 @@ impl Mock {
     }
 }
 
-async fn serve(mut socket: tokio::net::TcpStream, handler: Handler, log: Arc<Mutex<Vec<Req>>>, date: Arc<Mutex<Option<String>>>) {
+async fn serve(
+    mut socket: tokio::net::TcpStream,
+    handler: Handler,
+    log: Arc<Mutex<Vec<Req>>>,
+    date: Arc<Mutex<Option<String>>>,
+    delays: Arc<Mutex<HashMap<String, std::time::Duration>>>,
+) {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 2048];
     let (head_end, declared) = loop {
@@ -123,6 +138,10 @@ async fn serve(mut socket: tokio::net::TcpStream, handler: Handler, log: Arc<Mut
         log.iter().filter(|r| r.path == path).count()
     };
     let (status, reply) = handler(&req, nth);
+    let hold = delays.lock().expect("lock").get(&path).copied();
+    if let Some(hold) = hold {
+        tokio::time::sleep(hold).await;
+    }
     let date = date.lock().expect("lock").clone().map(|d| format!("Date: {d}\r\n")).unwrap_or_default();
     let response = format!("HTTP/1.1 {status} X\r\n{date}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
     let _ = socket.write_all(response.as_bytes()).await;

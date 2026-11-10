@@ -427,9 +427,9 @@ async fn resync_is_rate_limited_to_one_per_interval() {
     mock.set_date_ms(Some(local_ms()));
     assert!(auth.resync_clock(&mock.base).await.is_ok());
     for _ in 0..5 {
-        assert!(auth.resync_clock(&mock.base).await.is_err(), "a second resync inside 30 s is refused");
+        assert!(auth.resync_clock(&mock.base).await.is_ok(), "inside 30 s the answer of the successful resync stands: the offset is already corrected");
     }
-    assert_eq!(mock.seen("/health").len(), 1, "the refused calls made no request");
+    assert_eq!(mock.seen("/health").len(), 1, "and the repeated calls made no request");
 
     // A failed attempt counts too: a page cannot loop on an unreachable gateway.
     let down = signer(Arc::new(MemStore::default()), true);
@@ -462,7 +462,7 @@ async fn neither_secret_appears_in_debug_output_of_the_types_that_hold_them() {
 
     let private_b64 = store.map.lock().expect("lock").get("install_key").cloned().expect("a stored key");
     let token = "token-1";
-    let st = auth.state.lock().await;
+    let st = auth.st();
     let mut shown = format!("{auth:?}");
     shown += &format!("{:?}", st.cred);
     shown += &format!("{:?}", st.key);
@@ -489,4 +489,379 @@ fn appkey_compiled_in() -> Option<AppKey> {
     std::env::remove_var("ASTRAL_GATEWAY_APP_KEY");
     std::env::remove_var("ASTRAL_GATEWAY_APP_KID");
     AppKey::from_build()
+}
+
+// -- a revoked install stays revoked (#46 review S3, client half) ---------------
+
+const REVOKED_BODY: &str = r#"{"error":"install_invalid","reason":"revoked","retry":"never","message":"This install was revoked. Use your own key."}"#;
+
+fn snapshot(store: &MemStore) -> std::collections::HashMap<String, String> {
+    store.map.lock().expect("lock").clone()
+}
+
+/// The webview's own "enrol" on a revoked install must not delete the token: the
+/// next launch would enrol a fresh install.
+#[tokio::test]
+async fn invalidate_enrol_on_a_revoked_install_deletes_nothing() {
+    let mock = Mock::start(well_behaved()).await;
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+    call(&auth, &mock, "/v1/llm").await;
+    assert_eq!(auth.invalidate("never").await, Ok(false));
+    let before = snapshot(&store);
+    assert!(before.contains_key("install_token"));
+
+    assert_eq!(auth.invalidate("enrol").await, Ok(false), "no retry is worthwhile on a revoked install");
+    assert_eq!(snapshot(&store), before, "and the keychain still holds the credential");
+
+    let next_launch = signer(store.clone(), true);
+    call(&next_launch, &mock, "/v1/llm").await;
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "no fresh install was enrolled");
+}
+
+/// The sequence of the review: revoked, then an unsigned webview call gets
+/// `install_required` with `retry: "enrol"`, the webview invalidates, and the
+/// next launch must still be the same (revoked) install.
+#[tokio::test]
+async fn a_revoked_install_does_not_unrevoke_itself_through_the_webviews_enrol_retry() {
+    let mock = Mock::start(|req, nth| match req.path.as_str() {
+        ENROL_PATH => (200, issued(nth, FAR)),
+        REFRESH_PATH => (401, REVOKED_BODY.into()),
+        _ => (401, REVOKED_BODY.into()),
+    })
+    .await;
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+    call(&auth, &mock, "/v1/llm").await; // the gateway says never to a request Rust made
+    assert!(snapshot(&store).contains_key("install_revoked"));
+
+    assert_eq!(auth.invalidate("enrol").await, Ok(false));
+    let relaunch = signer(store.clone(), true);
+    assert_eq!(relaunch.invalidate("enrol").await, Ok(false), "also as the very first thing a new launch does");
+    call(&relaunch, &mock, "/v1/llm").await;
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "the revoked install is never replaced by a new one");
+    assert!(snapshot(&store).contains_key("install_token"), "the token is still stored");
+}
+
+#[tokio::test]
+async fn a_revocation_the_gateway_reports_to_rust_survives_a_restart() {
+    let mock = Mock::start(|req, nth| match req.path.as_str() {
+        ENROL_PATH => (200, issued(nth, FAR)),
+        REFRESH_PATH => (401, REVOKED_BODY.into()),
+        _ => (401, REVOKED_BODY.into()),
+    })
+    .await;
+    let store = Arc::new(MemStore::default());
+    {
+        let auth = signer(store.clone(), true);
+        assert_eq!(call(&auth, &mock, "/v1/llm").await.status().as_u16(), 401);
+    }
+    assert_eq!(snapshot(&store).get("install_revoked").map(String::as_str), Some("This install was revoked. Use your own key."));
+
+    let next = signer(store.clone(), true);
+    let reply = call(&next, &mock, "/v1/llm").await;
+    assert_eq!(reply.status().as_u16(), 401);
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "a launch that finds the marker enrols nothing");
+    assert!(mock.seen("/v1/llm").last().expect("a call").header("x-astral-install").is_none(), "and presents no revoked token");
+    let err = next.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.expect_err("no headers for the webview");
+    assert_eq!(err, "This install was revoked. Use your own key.", "the webview is told why");
+}
+
+/// The gateway says "never" to a refresh Rust makes: persisted too.
+#[tokio::test]
+async fn a_never_answer_to_a_refresh_is_remembered() {
+    let mock = Mock::start(|req, nth| match req.path.as_str() {
+        ENROL_PATH => (200, issued(nth, FAR)),
+        REFRESH_PATH => (401, REVOKED_BODY.into()),
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let store = Arc::new(MemStore::default());
+    call(&signer(store.clone(), true), &mock, "/v1/llm").await;
+    store.map.lock().expect("lock").insert("install_renew_after".into(), (now_secs() - 10).to_string());
+
+    let auth = signer(store.clone(), true);
+    call(&auth, &mock, "/v1/llm").await;
+    assert_eq!(mock.seen(REFRESH_PATH).len(), 1);
+    assert!(snapshot(&store).contains_key("install_revoked"));
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "a refused refresh of a revoked install does not enrol");
+}
+
+/// Enrolment with the key of a revoked install answers `never` (the server side
+/// of the same fix): handled the same way, and remembered.
+#[tokio::test]
+async fn a_never_answer_to_enrolment_is_remembered_and_stops_enrolling() {
+    let mock = Mock::start(|req, _| match req.path.as_str() {
+        ENROL_PATH => (401, REVOKED_BODY.into()),
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+    for _ in 0..3 {
+        call(&auth, &mock, "/v1/llm").await;
+    }
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "one attempt, then none (not even the failure back-off)");
+    assert_eq!(snapshot(&store).get("install_revoked").map(String::as_str), Some("This install was revoked. Use your own key."));
+
+    let next = signer(store.clone(), true);
+    call(&next, &mock, "/v1/llm").await;
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "nor on the next launch: no token to check with, so no request at all");
+}
+
+/// A webview-initiated "never" never reaches the keychain, whatever follows.
+#[tokio::test]
+async fn a_webview_initiated_never_writes_no_marker() {
+    let mock = Mock::start(well_behaved()).await;
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+    call(&auth, &mock, "/v1/llm").await;
+    assert_eq!(auth.invalidate("never").await, Ok(false));
+    assert_eq!(auth.invalidate("enrol").await, Ok(false));
+    assert!(!snapshot(&store).contains_key("install_revoked"));
+}
+
+async fn revoked_store(mock: &Mock) -> Arc<MemStore> {
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+    call(&auth, mock, "/v1/llm").await;
+    store.map.lock().expect("lock").insert("install_revoked".into(), "This install was revoked. Use your own key.".into());
+    store
+}
+
+/// The way back: the operator restored the install, the one check per launch
+/// succeeds, the marker is gone and the install works again.
+#[tokio::test]
+async fn a_restored_install_comes_back_through_the_one_check_per_launch() {
+    let mock = Mock::start(well_behaved()).await;
+    let store = revoked_store(&mock).await;
+
+    let auth = signer(store.clone(), true);
+    assert_eq!(call(&auth, &mock, "/v1/llm").await.status().as_u16(), 200);
+    assert_eq!(mock.seen(REFRESH_PATH).len(), 1, "one cheap check, with the stored token and the install proof");
+    let check = &mock.seen(REFRESH_PATH)[0];
+    assert_eq!(check.header("x-astral-install"), Some("token-1"));
+    assert!(check.header("x-astral-install-sig").is_some());
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "no enrolment");
+    assert!(!snapshot(&store).contains_key("install_revoked"), "the marker is cleared");
+    assert_eq!(mock.seen("/v1/llm").last().expect("call").header("x-astral-install"), Some("token-101"), "the call carries the refreshed credential");
+    assert!(auth.headers_for(&mock.base, "POST", "/v1/llm", b"{}").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_still_revoked_install_keeps_its_marker_after_the_check() {
+    let mock = Mock::start(|req, nth| match req.path.as_str() {
+        ENROL_PATH => (200, issued(nth, FAR)),
+        REFRESH_PATH => (401, REVOKED_BODY.into()),
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let store = revoked_store(&mock).await;
+    let auth = signer(store.clone(), true);
+    for _ in 0..4 {
+        call(&auth, &mock, "/v1/llm").await;
+    }
+    assert_eq!(mock.seen(REFRESH_PATH).len(), 1, "at most one check per launch, however many calls");
+    assert!(snapshot(&store).contains_key("install_revoked"));
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1);
+    assert!(mock.seen("/v1/llm").iter().skip(1).all(|r| r.header("x-astral-install").is_none()), "no revoked token is presented (the first call is the one that enrolled)");
+}
+
+#[tokio::test]
+async fn ten_launches_while_revoked_make_ten_requests_in_total_not_ten_enrolments() {
+    let mock = Mock::start(|req, nth| match req.path.as_str() {
+        ENROL_PATH => (200, issued(nth, FAR)),
+        REFRESH_PATH => (401, REVOKED_BODY.into()),
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let store = revoked_store(&mock).await;
+    let before = mock.seen(ENROL_PATH).len() + mock.seen(REFRESH_PATH).len();
+    assert_eq!(before, 1, "the one enrolment that made the install");
+    for _ in 0..10 {
+        let launch = signer(store.clone(), true);
+        call(&launch, &mock, "/v1/llm").await;
+        call(&launch, &mock, "/v1/llm").await;
+    }
+    assert_eq!(mock.seen(REFRESH_PATH).len(), 10, "one check per launch");
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "and not one enrolment more");
+    assert!(snapshot(&store).contains_key("install_revoked"));
+}
+
+/// A check that gets no answer at all keeps the marker and is not repeated.
+#[tokio::test]
+async fn an_unreachable_gateway_at_the_check_keeps_the_marker() {
+    let mock = Mock::start(well_behaved()).await;
+    let store = revoked_store(&mock).await;
+    let auth = signer(store.clone(), true);
+    let http = reqwest::Client::new();
+    let reply = auth.post_json(&http, "http://127.0.0.1:1", "/v1/llm", b"{}".to_vec(), &[], None).await;
+    assert!(reply.is_err());
+    assert!(snapshot(&store).contains_key("install_revoked"));
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1);
+}
+
+/// A token the gateway no longer knows (not a revocation answer) is not a way
+/// to keep a stale marker forever: it is cleared and the normal enrolment runs.
+#[tokio::test]
+async fn a_stale_token_at_the_check_clears_the_marker_and_enrols() {
+    let mock = Mock::start(|req, nth| match req.path.as_str() {
+        ENROL_PATH => (200, issued(nth, FAR)),
+        REFRESH_PATH => (401, r#"{"error":"install_invalid","reason":"unknown","retry":"enrol"}"#.into()),
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let store = revoked_store(&mock).await;
+    let auth = signer(store.clone(), true);
+    assert_eq!(call(&auth, &mock, "/v1/llm").await.status().as_u16(), 200);
+    assert_eq!(mock.seen(ENROL_PATH).len(), 2);
+    assert!(!snapshot(&store).contains_key("install_revoked"));
+}
+
+// -- a resync inside the window answers what the last one did (review N1) --------
+
+#[tokio::test]
+async fn a_resync_inside_the_window_is_ok_when_the_last_one_worked_and_an_error_when_it_failed() {
+    let mock = Mock::start(well_behaved()).await;
+    mock.set_date_ms(Some(local_ms()));
+    let ok = signer(Arc::new(MemStore::default()), true);
+    ok.resync_clock(&mock.base).await.expect("first resync");
+    assert!(ok.resync_clock(&mock.base).await.is_ok());
+    assert_eq!(mock.seen("/health").len(), 1, "no network call inside the window");
+
+    mock.set_date_ms(None);
+    let bad = signer(Arc::new(MemStore::default()), true);
+    assert!(bad.resync_clock(&mock.base).await.is_err(), "no Date header: the attempt failed");
+    assert!(bad.resync_clock(&mock.base).await.is_err(), "and inside the window that failure is what is answered");
+    assert_eq!(mock.seen("/health").len(), 2, "still no extra call");
+}
+
+/// Two requests hit `clock_skew` together: both resyncs succeed (the second
+/// waits for the first and shares its answer), so both requests can retry.
+#[tokio::test]
+async fn concurrent_resyncs_share_one_attempt_and_both_succeed() {
+    let mock = Mock::start(well_behaved()).await;
+    mock.set_date_ms(Some(local_ms() - 300_000));
+    mock.delay("/health", Duration::from_millis(300));
+    let auth = Arc::new(signer(Arc::new(MemStore::default()), true));
+    let (a, b) = (auth.clone(), auth.clone());
+    let (base_a, base_b) = (mock.base.clone(), mock.base.clone());
+    let first = tokio::spawn(async move { a.resync_clock(&base_a).await });
+    let second = tokio::spawn(async move { b.resync_clock(&base_b).await });
+    assert!(first.await.expect("joined").is_ok());
+    assert!(second.await.expect("joined").is_ok());
+    assert_eq!(mock.seen("/health").len(), 1);
+}
+
+// -- the state lock is not held across enrolment I/O (review N3) -------------------
+
+async fn timed<T>(f: impl std::future::Future<Output = T>) -> (T, Duration) {
+    let started = Instant::now();
+    let out = f.await;
+    (out, started.elapsed())
+}
+
+#[tokio::test]
+async fn a_slow_enrolment_delays_neither_a_non_waiting_caller_nor_invalidate_nor_the_clock() {
+    let mock = Mock::start(well_behaved()).await;
+    mock.delay(ENROL_PATH, Duration::from_secs(2));
+    mock.set_date_ms(Some(local_ms()));
+    let auth = Arc::new(signer(Arc::new(MemStore::default()), true));
+    let http = reqwest::Client::new();
+
+    let (leader_auth, leader_base) = (auth.clone(), mock.base.clone());
+    let leader = tokio::spawn(async move {
+        let http = reqwest::Client::new();
+        leader_auth.post_json(&http, &leader_base, "/v1/llm", b"{}".to_vec(), &[], None).await.map(|r| r.status().as_u16())
+    });
+    // Wait until the enrolment request is actually on the wire.
+    for _ in 0..100 {
+        if !mock.seen(ENROL_PATH).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "the enrolment is in flight");
+
+    let (none, waited) = timed(auth.post_json_nowait(&http, &mock.base, "/v1/mark/resolve", b"{}".to_vec(), &[], None)).await;
+    assert!(none.is_none(), "no credential yet");
+    assert!(waited < Duration::from_millis(100), "a non-waiting caller waited {waited:?}");
+    assert!(mock.seen("/v1/mark/resolve").is_empty(), "and sent nothing");
+
+    let (dropped, waited) = timed(auth.invalidate("enrol")).await;
+    assert!(dropped.is_ok());
+    assert!(waited < Duration::from_millis(100), "invalidate waited {waited:?}");
+    let (clock, waited) = timed(auth.resync_clock(&mock.base)).await;
+    assert!(clock.is_ok());
+    assert!(waited < Duration::from_millis(100), "the clock waited {waited:?}");
+
+    assert_eq!(leader.await.expect("joined").expect("answers"), 200);
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "still one enrolment");
+}
+
+/// Callers that wait still share the one enrolment, and a caller that arrives
+/// later is served by it rather than starting another.
+#[tokio::test]
+async fn waiting_callers_share_a_slow_enrolment() {
+    let mock = Mock::start(well_behaved()).await;
+    mock.delay(ENROL_PATH, Duration::from_millis(400));
+    let auth = Arc::new(signer(Arc::new(MemStore::default()), true));
+    let mut tasks = Vec::new();
+    for i in 0..6u64 {
+        let (auth, base) = (auth.clone(), mock.base.clone());
+        tasks.push(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(i * 50)).await;
+            let http = reqwest::Client::new();
+            auth.post_json(&http, &base, "/v1/llm", b"{}".to_vec(), &[], None).await.expect("answers").status().as_u16()
+        }));
+    }
+    for t in tasks {
+        assert_eq!(t.await.expect("joined"), 200);
+    }
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1);
+    assert!(mock.seen("/v1/llm").iter().all(|r| r.header("x-astral-install") == Some("token-1")));
+}
+
+/// A non-waiting caller on a fresh install starts the enrolment in the
+/// background, so a later call finds a credential.
+#[tokio::test]
+async fn a_non_waiting_caller_starts_the_enrolment_in_the_background() {
+    let mock = Mock::start(well_behaved()).await;
+    let auth = Arc::new(signer(Arc::new(MemStore::default()), true));
+    let http = reqwest::Client::new();
+    assert!(auth.post_json_nowait(&http, &mock.base, "/v1/mark/resolve", b"{}".to_vec(), &[], None).await.is_none());
+    for _ in 0..100 {
+        if let Some(Ok(reply)) = auth.post_json_nowait(&http, &mock.base, "/v1/mark/resolve", b"{}".to_vec(), &[], None).await {
+            assert_eq!(reply.status().as_u16(), 200);
+            assert_eq!(mock.seen("/v1/mark/resolve")[0].header("x-astral-install"), Some("token-1"));
+            assert_eq!(mock.seen(ENROL_PATH).len(), 1);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the background enrolment never produced a credential");
+}
+
+/// A leader that is cancelled mid-enrolment must not leave the others waiting.
+#[tokio::test]
+async fn a_cancelled_leader_does_not_strand_the_waiters() {
+    let mock = Mock::start(well_behaved()).await;
+    mock.delay(ENROL_PATH, Duration::from_millis(500));
+    let auth = Arc::new(signer(Arc::new(MemStore::default()), true));
+    let (a, base) = (auth.clone(), mock.base.clone());
+    let leader = tokio::spawn(async move {
+        let http = reqwest::Client::new();
+        let _ = a.post_json(&http, &base, "/v1/llm", b"{}".to_vec(), &[], None).await;
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (b, base) = (auth.clone(), mock.base.clone());
+    let waiter = tokio::spawn(async move {
+        let http = reqwest::Client::new();
+        b.post_json(&http, &base, "/v1/llm", b"{}".to_vec(), &[], None).await.expect("answers").status().as_u16()
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    leader.abort();
+    mock.delay(ENROL_PATH, Duration::ZERO);
+    let status = tokio::time::timeout(Duration::from_secs(5), waiter).await.expect("the waiter is not stranded").expect("joined");
+    assert_eq!(status, 200);
 }
