@@ -139,6 +139,27 @@ pub fn emit_fatal(emitter: &Emitter, f: &Fatal, t0: Instant, totals: Totals, out
     }));
 }
 
+/// Resolves when the user (Ctrl-C) or a supervisor (SIGTERM on Unix: CI
+/// cancelling a job, `docker stop`, `kill`) asks the run to stop. `false` when
+/// no signal handler could be installed.
+async fn termination() -> bool {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let Ok(mut term) = signal(SignalKind::terminate()) else {
+            return tokio::signal::ctrl_c().await.is_ok();
+        };
+        tokio::select! {
+            r = tokio::signal::ctrl_c() => r.is_ok(),
+            _ = term.recv() => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await.is_ok()
+    }
+}
+
 #[allow(clippy::too_many_lines)] // one sequence: preflight, engine, tests, artifacts
 async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Instant, env: discover::Env<'_>) -> Result<Exit, Fatal> {
     args.validate()?;
@@ -160,7 +181,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     {
         let (r, i) = (Arc::clone(&runner), Arc::clone(&interrupted));
         tokio::spawn(async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
+            if termination().await {
                 i.store(true, Ordering::SeqCst);
                 r.stop_current();
             }
@@ -184,7 +205,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
         let sel = cell.sel;
         let t = sel.entry;
         if stop_reason.is_none() && interrupted.load(Ordering::SeqCst) {
-            stop_reason = Some("interrupted (Ctrl-C)".into());
+            stop_reason = Some("interrupted (Ctrl-C or SIGTERM)".into());
         }
         let vp_ref = cell.viewport.as_ref().map(|v| ViewportRef { viewport: v.clone(), emulation: None });
         let start = TestStart {
@@ -529,6 +550,18 @@ mod tests {
         std::fs::write(t.join("a-home.astral.js"), h("a-home", r#","viewports":["mobile",{"width":1024,"height":768,"name":"laptop"},"tablet"]"#)).unwrap();
         std::fs::write(t.join("b-plain.astral.js"), h("b-plain", "")).unwrap();
         d
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sigterm_stops_a_run_like_ctrl_c() {
+        let waiting = tokio::spawn(termination());
+        // Let the handler be installed before the signal is raised.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // SAFETY: raising a signal this process has a handler for (installed
+        // above by tokio) touches no memory.
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        assert!(tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap().unwrap());
     }
 
     fn names(cells: &[Cell<'_>]) -> Vec<String> {
