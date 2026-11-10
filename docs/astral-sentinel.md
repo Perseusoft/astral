@@ -293,6 +293,30 @@ X-Astral-Device-ID: <device_id>    // para auditoría de sesiones
 X-Astral-Client-Version: <semver>
 ```
 
+### Firma de la app (`X-Gateway-Sig`)
+
+`POST /v1/auth/register`, `/v1/auth/challenge` y `/v1/auth/verify` exigen una
+firma que demuestra que la petición viene de un build de Astral, y no de
+cualquiera que conozca la URL:
+
+```
+X-Gateway-Sig: v2.<kid>.<unix_ms>.<hex HMAC-SHA256(clave de la app para ese kid, canónico)>
+canónico = astral-gw/2 \n MÉTODO \n ruta+query \n unix_ms \n sha256(cuerpo en bruto) \n ""
+```
+
+El último campo (id de instalación) va vacío: quien llama a Sentinel todavía no
+tiene credencial del gateway. Es el mismo formato que usa el gateway, con los
+mismos vectores de prueba, y se acepta con ±120 s de reloj; fuera de esa
+ventana la respuesta es `401 {"error":"bad_signature","reason":"clock_skew","server_time":<ms>}`
+para que el cliente reintente una vez con el reloj corregido. Otros motivos:
+`missing`, `malformed`, `unknown_kid`, `mismatch`.
+
+Límite, dicho sin adornos: una clave compilada en un binario de escritorio se
+puede extraer. Lo que da esta firma es que la URL sola no sirve para crear
+cuentas ni retos, que cada instalación queda medida y revocable en el gateway, y
+que las claves rotan en cada release (se aceptan varios `kid` a la vez durante el
+solape). No es autenticación del usuario: eso lo hace el JWT.
+
 ---
 
 ## Cliente Rust (`sentinel-client`)
@@ -398,10 +422,20 @@ MAX_SHORTCUTS_PER_USER=100
 SENTINEL_MAX_CHALLENGES_PER_CLIENT=5   # retos de login pendientes por cliente; al llegar al tope, un cliente reemplaza su propio reto más antiguo, nunca el de otro
 ```
 
+```bash
+SENTINEL_APP_KEYS=k1:<secreto de 32+ caracteres>[,k2:<secreto>]   # claves de la firma de la app; sin definir, la comprobación está apagada
+SENTINEL_SIG_MODE=required       # por defecto "required" si hay clave; "optional" deja pasar la cabecera ausente (solo para el despliegue gradual)
+```
+
 En producción (`NODE_ENV=production`) Sentinel avisa al arrancar, sin negarse a
-arrancar, si `JWT_REQUIRE_ISS_AUD` o `SENTINEL_STRICT_REGISTRATION` no están en
-`true`. Postura recomendada: ambas en `true` (la primera cuando Sentinel y el
-gateway ya fijan `JWT_ISSUER` y `JWT_AUDIENCE`).
+arrancar, si `SENTINEL_APP_KEYS` no está definida, si `SENTINEL_SIG_MODE` no es
+`required`, o si `JWT_REQUIRE_ISS_AUD` o `SENTINEL_STRICT_REGISTRATION` no están
+en `true`. Postura recomendada: todas activas (`JWT_REQUIRE_ISS_AUD` cuando
+Sentinel y el gateway ya fijan `JWT_ISSUER` y `JWT_AUDIENCE`; `SENTINEL_SIG_MODE=required`
+solo cuando el build de escritorio que firma ya está en circulación). Una clave
+mal formada (`kid` inválido o secreto de menos de 32 caracteres) impide arrancar.
+La rotación y el resto del gate están en `CLAUDE.md` (sección "App signature and
+install proof").
 
 ---
 

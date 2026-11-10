@@ -36,8 +36,8 @@ export const JWT_AUDIENCE = process.env.JWT_AUDIENCE ?? "astral";
  */
 export const JWT_REQUIRE_ISS_AUD = process.env.JWT_REQUIRE_ISS_AUD === "true";
 
-/** Default origins match the gateway's GATEWAY_ALLOWED_ORIGINS default. */
-const DEFAULT_ALLOWED_ORIGINS = "http://localhost:1420,http://localhost:4321";
+/** Default origin matches the gateway's GATEWAY_ALLOWED_ORIGINS default (the desktop dev server). */
+const DEFAULT_ALLOWED_ORIGINS = "http://localhost:1420";
 
 /**
  * CORS allowlist. Tauri webviews send `tauri://localhost` /

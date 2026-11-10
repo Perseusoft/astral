@@ -460,7 +460,7 @@ GATEWAY_LLM_MAX_TOKENS=2000
 GATEWAY_LLM_TEMPERATURE=0.7
 
 JWT_SECRET=dev-secret-change-in-production-minimum-32-chars!!
-GATEWAY_ALLOWED_ORIGINS=http://localhost:1420,http://localhost:4321
+GATEWAY_ALLOWED_ORIGINS=http://localhost:1420
 ```
 
 ### 7.3 Configuration Loading
