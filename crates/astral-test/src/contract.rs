@@ -39,7 +39,8 @@ pub fn is_protected(cfg: &ProjectConfig, env: &EnvConfig) -> bool {
 ///
 /// Unknown collection, test or env.
 pub fn collection_plan(root: &Path, cfg: &ProjectConfig, id: &str, env: Option<&str>) -> Result<Plan, String> {
-    collections::plan(root, cfg, id, env)
+    // The headless runner trusts the header (see `astral_mcp::approvals`).
+    collections::plan(&astral_mcp::approvals::ReadOnlyTrust::Header, root, cfg, id, env)
 }
 
 #[cfg(test)]

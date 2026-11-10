@@ -250,6 +250,12 @@ pub trait Host: Send + Sync + 'static {
     fn tests_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
+    /// Whose word makes a `readOnly` test run on a protected env
+    /// ([`crate::approvals`]). The default trusts nobody (fail closed): the
+    /// app passes the approval store, the headless runner trusts the header.
+    fn read_only_trust(&self) -> crate::approvals::ReadOnlyTrust {
+        crate::approvals::ReadOnlyTrust::Nobody
+    }
     /// Project folders the user added in Astral (`project.rs`).
     fn user_projects(&self) -> Vec<std::path::PathBuf> {
         Vec::new()

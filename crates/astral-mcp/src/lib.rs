@@ -24,6 +24,7 @@
 //! | [`nav`] | did an action navigate? the settle state machine |
 //! | [`snapdiff`] | `snapshot_diff`: changes between two snapshots |
 //! | [`project`] | saved tests' projects: roots, `.astral/config.json`, secret references, gitignore check, TOTP |
+//! | [`approvals`] | who vouches for a test's `readOnly` claim: the approval store outside the project, bound to the test's content |
 //! | [`saved`] | saved tests on disk: `.astral/tests/<id>.astral.js` and temporary ones, metadata, expiry |
 //! | [`headless`] | replaying saved tests outside the app (`astral-test`): a detached server on any [`server::Host`] |
 //! | [`history`] | saved tests' local run history per test and env (`test-history.jsonl`) |
@@ -45,6 +46,7 @@
 #![warn(clippy::pedantic)]
 
 pub mod apng;
+pub mod approvals;
 pub mod audit;
 pub mod bridge;
 pub mod capture;

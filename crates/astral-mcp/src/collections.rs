@@ -22,6 +22,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::approvals::ReadOnlyTrust;
 use crate::capture::clean_text;
 use crate::history;
 use crate::project::{self, ProjectConfig};
@@ -241,6 +242,9 @@ pub struct Plan {
     pub protected: bool,
     /// `(test, skip reason)` in order.
     pub tests: Vec<(saved::SavedTest, Option<String>)>,
+    /// Per test (same order): may it run on a protected env, as the host that
+    /// planned the run counts it.
+    pub read_only: Vec<bool>,
     /// Per test (same order): its viewports (empty: one run at the tab's
     /// own size) and whether its layout is checked (#39).
     pub viewports: Vec<(Vec<crate::layout::Viewport>, bool)>,
@@ -280,21 +284,24 @@ impl Plan {
 /// # Errors
 ///
 /// Unknown collection, unknown test ids, unknown env.
-pub fn plan(root: &Path, cfg: &ProjectConfig, collection_id: &str, env: Option<&str>) -> Result<Plan, String> {
+pub fn plan(trust: &ReadOnlyTrust, root: &Path, cfg: &ProjectConfig, collection_id: &str, env: Option<&str>) -> Result<Plan, String> {
     project::check_collections(cfg, root).map_err(|e| format!(".astral/{}: {e}", project::CONFIG_FILE))?;
     let c = cfg.collection(collection_id)?.clone();
     let env = cfg.env(env)?.cloned();
     let protected = env.as_ref().is_some_and(|e| cfg.is_protected(e));
     let dir = saved::project_tests_dir(root);
     let mut tests = Vec::with_capacity(c.tests.len());
+    let mut read_only = Vec::with_capacity(c.tests.len());
     let mut viewports = Vec::with_capacity(c.tests.len());
     for id in &c.tests {
         let t = saved::read(&dir, id)?;
-        let skip = project::check_protected(cfg, env.as_ref(), &t.meta.id, t.meta.runs_on_protected()).err();
+        let ro = trust.runs_on_protected(Some(root), &t);
+        let skip = project::check_protected(cfg, env.as_ref(), &t.meta.id, ro).err();
+        read_only.push(ro);
         viewports.push(crate::layout::plan_for(cfg, &t.meta, Some(&c))?);
         tests.push((t, skip));
     }
-    Ok(Plan { collection: c, env, protected, tests, viewports })
+    Ok(Plan { collection: c, env, protected, tests, read_only, viewports })
 }
 
 /// The run's starting state: every test × viewport pending (or skipped).
@@ -307,7 +314,7 @@ fn initial(plan: &Plan, id: &str, root: &Path, started_by: Option<String>) -> Co
             CollectionTestResult {
                 id: t.meta.id.clone(),
                 name: t.meta.name.clone(),
-                read_only: t.meta.runs_on_protected(),
+                read_only: plan.read_only[cell.test],
                 status: if skip.is_some() { "skipped" } else { "pending" }.into(),
                 run_id: None,
                 replay_id: None,
@@ -464,9 +471,10 @@ impl<H: Host> Handler<H> {
     /// Plan the run (strict config load, protected rule) on a blocking thread.
     async fn plan_collection(&self, req: &CollectionRequest) -> Result<Plan, String> {
         let (root, id, env) = (req.project_root.clone(), req.collection_id.clone(), req.env.clone());
+        let trust = self.shared.host.read_only_trust();
         tokio::task::spawn_blocking(move || {
             let cfg = project::load_config(&root)?.ok_or("this project has no .astral/config.json, so no collections")?;
-            plan(&root, &cfg, &id, env.as_deref())
+            plan(&trust, &root, &cfg, &id, env.as_deref())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -588,13 +596,15 @@ impl<H: Host> Handler<H> {
         })
         .await
         .map_err(|e| e.to_string())??;
+        let trust = self.shared.host.read_only_trust();
+        let ro = |t: &saved::SavedTest| trust.runs_on_protected(Some(&root), t);
         let mut body = String::new();
         for c in cfg.collections.values() {
             let names: Vec<String> = c
                 .tests
                 .iter()
                 .map(|id| match tests.iter().find(|t| &t.meta.id == id) {
-                    Some(t) => format!("{id}{}", if t.meta.runs_on_protected() { " [readOnly]" } else { "" }),
+                    Some(t) => format!("{id}{}", if ro(t) { " [readOnly]" } else { "" }),
                     None => format!("{id} [missing]"),
                 })
                 .collect();
@@ -613,7 +623,7 @@ impl<H: Host> Handler<H> {
             "projectRoot": root.display().to_string(),
             "collections": cfg.collections.values().map(|c| json!({
                 "id": c.id, "name": c.name,
-                "tests": c.tests.iter().map(|id| json!({"id": id, "readOnly": tests.iter().find(|t| &t.meta.id == id).map(|t| t.meta.runs_on_protected()), "exists": tests.iter().any(|t| &t.meta.id == id)})).collect::<Vec<_>>(),
+                "tests": c.tests.iter().map(|id| json!({"id": id, "readOnly": tests.iter().find(|t| &t.meta.id == id).map(&ro), "exists": tests.iter().any(|t| &t.meta.id == id)})).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "envs": cfg.envs.values().map(|e| json!({"name": e.name, "baseUrl": e.base_url.as_str(), "protected": e.protected})).collect::<Vec<_>>(),
             "defaultEnv": cfg.default_env,
@@ -774,15 +784,15 @@ mod tests {
         save(root, "login", true);
         save(root, "checkout", false);
         let cfg = project::parse_config(CFG).unwrap();
-        let e = plan(root, &cfg, "smoke", None).unwrap_err();
+        let e = plan(&ReadOnlyTrust::Header, root, &cfg, "smoke", None).unwrap_err();
         assert!(e.contains("no saved test home"), "unknown ids are an error: {e}");
         save(root, "home", true);
-        assert!(plan(root, &cfg, "nope", None).unwrap_err().contains("no collection"));
-        assert!(plan(root, &cfg, "smoke", Some("staging")).unwrap_err().contains("no env"));
-        let local = plan(root, &cfg, "smoke", None).unwrap();
+        assert!(plan(&ReadOnlyTrust::Header, root, &cfg, "nope", None).unwrap_err().contains("no collection"));
+        assert!(plan(&ReadOnlyTrust::Header, root, &cfg, "smoke", Some("staging")).unwrap_err().contains("no env"));
+        let local = plan(&ReadOnlyTrust::Header, root, &cfg, "smoke", None).unwrap();
         assert!(!local.protected && local.tests.iter().all(|(_, s)| s.is_none()));
         assert_eq!(local.env.as_ref().unwrap().name, "local");
-        let prod = plan(root, &cfg, "smoke", Some("prod")).unwrap();
+        let prod = plan(&ReadOnlyTrust::Header, root, &cfg, "smoke", Some("prod")).unwrap();
         assert!(prod.protected);
         let skips: Vec<bool> = prod.tests.iter().map(|(_, s)| s.is_some()).collect();
         assert_eq!(skips, [false, true, false]);
@@ -801,7 +811,7 @@ mod tests {
         save(root, "checkout", false);
         save(root, "home", true);
         let cfg = project::parse_config(CFG).unwrap();
-        let p = plan(root, &cfg, "smoke", Some("prod")).unwrap();
+        let p = plan(&ReadOnlyTrust::Header, root, &cfg, "smoke", Some("prod")).unwrap();
         let mut r = initial(&p, "col-abc", root, None);
         r.per_test[0].status = "passed".into();
         r.per_test[0].run_id = Some("20261109-101010-login".into());
@@ -844,7 +854,7 @@ mod tests {
                 "tests": {"login": {"layoutCheck": true}}}"#,
         )
         .unwrap();
-        let own = plan(root, &cfg, "own", None).unwrap();
+        let own = plan(&ReadOnlyTrust::Header, root, &cfg, "own", None).unwrap();
         let cells = own.cells();
         let names: Vec<(String, Option<String>, bool)> = cells.iter().map(|c| (own.tests[c.test].0.meta.id.clone(), c.viewport.as_ref().map(|v| v.name.clone()), c.layout_check)).collect();
         assert_eq!(
@@ -852,7 +862,7 @@ mod tests {
             [("login".into(), None, true), ("home".into(), Some("mobile".into()), false), ("home".into(), Some("1024x768".into()), false)],
             "no viewports: one run at the tab's size; a test's own viewports expand; tests.<id> turns on its layout check"
         );
-        let rwd = plan(root, &cfg, "rwd", None).unwrap();
+        let rwd = plan(&ReadOnlyTrust::Header, root, &cfg, "rwd", None).unwrap();
         assert_eq!(rwd.cells().len(), 6, "the collection's viewports win over the test's own");
         assert!(rwd.cells().iter().all(|c| c.layout_check));
         let r = initial(&rwd, "col-m", root, None);
@@ -864,7 +874,7 @@ mod tests {
         // A broken header is a plan error, not a silent default.
         t.meta.viewports = vec![json!("phone")];
         saved::write(&saved::project_tests_dir(root), &t.meta, &t.source, true).unwrap();
-        assert!(plan(root, &cfg, "own", None).unwrap_err().contains("unknown viewport preset"));
+        assert!(plan(&ReadOnlyTrust::Header, root, &cfg, "own", None).unwrap_err().contains("unknown viewport preset"));
     }
 
     #[test]
@@ -875,7 +885,7 @@ mod tests {
             save(root, id, false);
         }
         let cfg = project::parse_config(CFG).unwrap();
-        let p = plan(root, &cfg, "smoke", Some("prod")).unwrap();
+        let p = plan(&ReadOnlyTrust::Header, root, &cfg, "smoke", Some("prod")).unwrap();
         let mut r = initial(&p, "col-x", root, None);
         assert_eq!(r.final_status(false), "skipped", "nothing ran");
         assert_eq!(r.final_status(true), "stopped");

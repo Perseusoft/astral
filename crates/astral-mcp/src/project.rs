@@ -52,12 +52,13 @@
 //! holds the project's `ignore` selectors and `thresholds`
 //! (`crate::layout`).
 //! An env with `"protected": true` (e.g. production) only runs tests whose
-//! header says `"readOnly": true` **and** a person stands behind it (the test
-//! was saved by a human, or the header has `"readOnlyApproved": true`, which
-//! only a human action sets: an agent's `test_save` cannot, see
-//! `saved::Meta::runs_on_protected`). Agents and headless runners are
-//! refused, the UI asks for confirmation and blocks the others
-//! ([`check_protected`]).
+//! header says `"readOnly": true` **and** a person stands behind it. In the
+//! app and its MCP server that is an entry in the approval store outside the
+//! project, bound to the test's content (`crate::approvals`): the header's
+//! `readOnlyApproved` and `author: "human"` unlock nothing there. The headless
+//! `astral-test` trusts the header instead (the repository is the source of
+//! truth in CI, so changes to `.astral/` need code review). The UI asks for
+//! confirmation and blocks the others ([`check_protected`]).
 //!
 //! Secret values are resolved here, in Rust, typed natively into the page
 //! (`testexec.rs`) and never handed to the script, the agent, the audit log,

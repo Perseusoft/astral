@@ -1013,6 +1013,11 @@ impl Host for DevMcp {
         saved_tests::user_projects()
     }
 
+    /// Only the approval store counts here, never a test's own header.
+    fn read_only_trust(&self) -> astral_mcp::approvals::ReadOnlyTrust {
+        saved_tests::read_only_trust()
+    }
+
     fn secret_get(&self, key: &str) -> Result<Option<String>, String> {
         saved_tests::host_secret_get(key)
     }

@@ -106,6 +106,21 @@ pub fn tests_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("astral").join("tests"))
 }
 
+/// Where read-only approvals live: `<data_dir>/astral/readonly-approvals.json`,
+/// outside every project, so a test file cannot carry its own approval
+/// (`astral_mcp::approvals`).
+#[must_use]
+pub fn approval_store() -> Option<astral_mcp::approvals::ApprovalStore> {
+    dirs::data_dir().map(|d| astral_mcp::approvals::ApprovalStore::new(d.join("astral").join(astral_mcp::approvals::STORE_FILE)))
+}
+
+/// The trust the app's tests and MCP server use: only the store counts. No
+/// data directory, no approvals.
+#[must_use]
+pub fn read_only_trust() -> astral_mcp::approvals::ReadOnlyTrust {
+    approval_store().map_or(astral_mcp::approvals::ReadOnlyTrust::Nobody, astral_mcp::approvals::ReadOnlyTrust::Store)
+}
+
 fn projects_path() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("astral").join("projects.json"))
 }
@@ -161,7 +176,7 @@ pub async fn tests_list(webview: tauri::Webview, project_root: Option<String>, t
     let projects = known().await;
     let only = project_root.as_deref().map(|r| checked_root(&projects, r)).transpose()?.map(|(p, _)| p);
     let (tmp, runs) = (tests_dir(), test_runs_dir());
-    tokio::task::spawn_blocking(move || savedexec::list_tests(&projects, tmp.as_deref(), runs.as_deref(), only.as_deref(), ticket.as_deref())).await.map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || savedexec::list_tests(&read_only_trust(), &projects, tmp.as_deref(), runs.as_deref(), only.as_deref(), ticket.as_deref())).await.map_err(|e| e.to_string())
 }
 
 /// One saved test: `{test, source, steps, runs}`.
@@ -177,7 +192,7 @@ pub async fn tests_get(webview: tauri::Webview, id: String, project_root: Option
     let (tmp, runs) = (tests_dir(), test_runs_dir());
     tokio::task::spawn_blocking(move || {
         let (t, root) = savedexec::find_test(&id, hint.as_deref(), &projects, tmp.as_deref())?;
-        Ok(savedexec::test_detail(&t, root.as_deref(), runs.as_deref()))
+        Ok(savedexec::test_detail(&read_only_trust(), &t, root.as_deref(), runs.as_deref()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -185,20 +200,26 @@ pub async fn tests_get(webview: tauri::Webview, id: String, project_root: Option
 
 /// Mark a test's `readOnly` claim as approved by a person, so a protected env
 /// (production) runs it. Asks through a native dialog Rust draws (the webview
-/// cannot answer it) that names the test. The MCP side cannot do this: `test_save`
-/// always writes the approval as false and replacing a test clears it.
+/// cannot answer it) that names the test. The approval is recorded outside the
+/// project, bound to the test's content (`astral_mcp::approvals`): the test is
+/// read and hashed before the dialog, read again after it, and refused if it
+/// changed meanwhile. The MCP side cannot do this: `test_save` always writes the
+/// header flag as false, the flag unlocks nothing by itself, and replacing a
+/// test makes the approval stale.
 ///
 /// # Errors
 ///
 /// Not the main window; unknown test; the test does not declare `readOnly`;
-/// "cancelled by the user".
+/// "cancelled by the user"; the test changed while deciding.
 #[tauri::command]
 pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHandle, id: String, project_root: Option<String>) -> Result<TestBrief, String> {
     main_only(&webview)?;
+    let store = approval_store().ok_or("Astral has no data folder to keep the approval in")?;
     let (t, root) = locate(&id, project_root.as_deref()).await?;
     if !t.meta.read_only {
         return Err(format!("{id} does not declare readOnly: only a test that changes nothing on the server can be approved"));
     }
+    let seen = astral_mcp::approvals::content_hash(&t);
     let name = astral_mcp::capture::clean_text(&t.meta.name, 80, false);
     let message = format!(
         "Approve \"{name}\" ({id}) as read-only?\n\nProtected environments, such as production, will run this test. Approve it only if it changes nothing on the server."
@@ -206,7 +227,15 @@ pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHan
     if !crate::commands::secret::confirm(&app, "Approve read-only test", message).await {
         return Err("cancelled by the user".into());
     }
-    set_approval(&t, root, true).await
+    // Read it again: what is on disk now must be what the person saw.
+    let (now, now_root) = locate(&id, project_root.as_deref()).await?;
+    if now_root != root {
+        return Err(format!("the test {id} changed while you were deciding: nothing was approved. Review it again and approve the new version"));
+    }
+    let r2 = root.clone();
+    let now2 = now.clone();
+    tokio::task::spawn_blocking(move || store.approve_if_unchanged(r2.as_deref(), &seen, &now2)).await.map_err(|e| e.to_string())??;
+    set_approval(&now, root, true).await
 }
 
 /// Withdraw the approval: the test no longer runs on protected envs.
@@ -228,10 +257,24 @@ async fn locate(id: &str, project_root: Option<&str>) -> Result<(astral_mcp::sav
     tokio::task::spawn_blocking(move || savedexec::find_test(&id, hint.as_deref(), &projects, tmp.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// Record (or withdraw) the approval in the store, then mirror it in the
+/// header (`readOnlyApproved`, which `astral-test` reads). The store is the
+/// source of truth in the app: the header flag alone unlocks nothing here.
 async fn set_approval(t: &astral_mcp::saved::SavedTest, root: Option<PathBuf>, approved: bool) -> Result<TestBrief, String> {
     let (dir, id) = (t.path.parent().map(Path::to_path_buf).ok_or("the test has no folder")?, t.meta.id.clone());
-    let updated = tokio::task::spawn_blocking(move || astral_mcp::saved::set_read_only_approval(&dir, &id, approved)).await.map_err(|e| e.to_string())??;
-    let mut brief = updated.brief();
+    let r2 = root.clone();
+    let updated = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        if !approved {
+            if let Some(store) = approval_store() {
+                store.revoke(r2.as_deref(), &id)?;
+            }
+        }
+        astral_mcp::saved::set_read_only_approval(&dir, &id, approved)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let trust = read_only_trust();
+    let mut brief = updated.brief(trust.runs_on_protected(root.as_deref(), &updated), trust.approved(root.as_deref(), &updated));
     brief.project_root = root.map(|r| r.display().to_string()).or(brief.project_root);
     Ok(brief)
 }

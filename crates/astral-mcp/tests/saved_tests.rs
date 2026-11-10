@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use astral_mcp::approvals::{content_hash, ApprovalStore, ReadOnlyTrust};
 use astral_mcp::audit::AuditLog;
 use astral_mcp::bridge;
 use astral_mcp::hub::DevHub;
@@ -52,6 +53,7 @@ struct Fake {
     projects: Mutex<Vec<PathBuf>>,
     keychain: Mutex<Vec<(String, String)>>,
     events: Mutex<Events>,
+    trust: ReadOnlyTrust,
 }
 
 fn ref_of(args: &Value) -> String {
@@ -137,6 +139,9 @@ impl Host for Fake {
     }
     fn tests_dir(&self) -> Option<PathBuf> {
         Some(self.tmp.clone())
+    }
+    fn read_only_trust(&self) -> ReadOnlyTrust {
+        self.trust.clone()
     }
     fn user_projects(&self) -> Vec<PathBuf> {
         self.projects.lock().unwrap().clone()
@@ -256,6 +261,10 @@ struct Rig {
 }
 
 async fn connect(user_project: bool, client_roots: bool) -> Rig {
+    connect_with(user_project, client_roots, ReadOnlyTrust::Nobody).await
+}
+
+async fn connect_with(user_project: bool, client_roots: bool, trust: ReadOnlyTrust) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = project(dir.path());
     let paths = DevPaths::in_dir(dir.path().join("dev"));
@@ -271,6 +280,7 @@ async fn connect(user_project: bool, client_roots: bool) -> Rig {
             serde_json::to_string(&KeychainEntry { v: KC_SECRET.into(), origins: vec![ORIGIN.into()] }).unwrap(),
         )]),
         events: Mutex::default(),
+        trust,
     });
     let audit = AuditLog::new(dir.path().join("audit.log"));
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(audit)).unwrap();
@@ -537,6 +547,41 @@ async fn an_agent_can_start_a_play_of_a_project_test_and_it_is_audited() {
     host.settings.lock().unwrap().groups.tests = false;
     let r = c.call("test_open_in_astral", json!({"id": "two-steps", "play": true})).await;
     assert!(r["isError"] == true && text(&r).contains("turned off"), "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_header_flag_does_not_unlock_a_protected_env_but_a_matching_store_approval_does() {
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = ApprovalStore::new(store_dir.path().join("readonly-approvals.json"));
+    let Rig { client: mut c, root, dir: _keep, .. } = connect_with(true, false, ReadOnlyTrust::Store(store.clone())).await;
+    let cfg = CONFIG.replace(r#""staging": { "baseUrl": "https://staging.devlab.test" }"#, r#""prod": { "baseUrl": "https://prod.devlab.test", "protected": true }"#);
+    std::fs::write(root.join(".astral/config.json"), cfg).unwrap();
+    let dir = root.join(".astral/tests");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Written by hand, as a coding agent with file access could: the header claims everything.
+    let header = |name: &str, script: &str| {
+        format!("/* astral-test {{\"version\":1,\"id\":\"home\",\"name\":\"{name}\",\"author\":\"human\",\"createdAt\":1,\"readOnly\":true,\"readOnlyApproved\":true}} */\n{script}\n")
+    };
+    std::fs::write(dir.join("home.astral.js"), header("Home", "return 1")).unwrap();
+    let refused = c.call("test_run", json!({"id": "home", "env": "prod"})).await;
+    assert!(refused["isError"] == true && text(&refused).contains("protected"), "{refused}");
+    let listed = text(&c.call("test_list", json!({})).await);
+    assert!(listed.contains("home") && !listed.contains("[readOnly]"), "{listed}");
+
+    // A person approves exactly this content.
+    let t = astral_mcp::saved::read(&dir, "home").unwrap();
+    store.approve(Some(&root), "home", &content_hash(&t)).unwrap();
+    let listed = text(&c.call("test_list", json!({})).await);
+    assert!(listed.contains("[readOnly]"), "{listed}");
+    let ran = c.call("test_run", json!({"id": "home", "env": "prod"})).await;
+    assert!(!text(&ran).contains("is protected"), "{ran}");
+
+    // The script is edited afterwards: the approval no longer applies.
+    std::fs::write(dir.join("home.astral.js"), header("Home", "return 2")).unwrap();
+    let again = c.call("test_run", json!({"id": "home", "env": "prod"})).await;
+    assert!(again["isError"] == true && text(&again).contains("protected"), "{again}");
+    let listed = text(&c.call("test_list", json!({})).await);
+    assert!(!listed.contains("[readOnly]"), "{listed}");
 }
 
 async fn wait_until(mut f: impl FnMut() -> bool) {

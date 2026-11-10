@@ -385,6 +385,12 @@ impl Host for BrowserHost {
         vec![self.project.clone()]
     }
 
+    /// The repository is the source of truth in CI: keep trusting the test's
+    /// header (see `project::scan_tests`). Changes to `.astral/` need review.
+    fn read_only_trust(&self) -> astral_mcp::approvals::ReadOnlyTrust {
+        astral_mcp::approvals::ReadOnlyTrust::Header
+    }
+
     fn secret_get(&self, _key: &str) -> Result<Option<String>, String> {
         Err(NO_KEYCHAIN.into())
     }

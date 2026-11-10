@@ -95,6 +95,14 @@ pub fn scan_tests(dir: &Path) -> (Vec<TestEntry>, Vec<(PathBuf, String)>) {
         }
         match saved::read(dir, id) {
             Ok(test) => {
+                // The header is trusted here on purpose: in CI the repository's
+                // files are the source of truth and there is no app data
+                // directory for an approval store (the desktop app and its MCP
+                // server bind the approval to the test's content outside the
+                // project instead, see `astral_mcp::approvals`). So a change
+                // to `.astral/` (a test's `readOnly`/`readOnlyApproved`/`author`,
+                // or `config.json`) needs code review like any code that runs
+                // against production.
                 let read_only = test.meta.runs_on_protected();
                 ok.push(TestEntry { test, read_only });
             }

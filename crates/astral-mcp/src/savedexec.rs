@@ -18,6 +18,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::approvals::ReadOnlyTrust;
 use crate::capture::clean_text;
 use crate::policy::{self, Settings, ToolGroup};
 use crate::project::{self, EnvConfig, ProjectConfig};
@@ -408,20 +409,22 @@ fn last_runs(runs_root: Option<&Path>) -> std::collections::HashMap<String, save
 /// ones (of those projects or of none), newest first within each, filtered
 /// by a ticket substring.
 #[must_use]
-pub fn list_tests(projects: &[(PathBuf, &'static str)], tmp: Option<&Path>, runs_root: Option<&Path>, only: Option<&Path>, ticket: Option<&str>) -> Vec<TestBrief> {
+pub fn list_tests(trust: &ReadOnlyTrust, projects: &[(PathBuf, &'static str)], tmp: Option<&Path>, runs_root: Option<&Path>, only: Option<&Path>, ticket: Option<&str>) -> Vec<TestBrief> {
     let last = last_runs(runs_root);
     let wanted: Vec<&PathBuf> = projects.iter().map(|(p, _)| p).filter(|p| only.is_none_or(|o| project::same_dir(p, o))).collect();
     let mut out = Vec::new();
     for root in &wanted {
         for t in saved::list(&saved::project_tests_dir(root)) {
-            let mut b = t.brief();
+            let mut b = t.brief(trust.runs_on_protected(Some(root), &t), trust.approved(Some(root), &t));
             b.project_root = Some(root.display().to_string());
             out.push(b);
         }
     }
     if let Some(dir) = tmp {
         for t in saved::list(dir) {
-            let b = t.brief();
+            // The project it runs in, as `find_test` resolves it.
+            let root = t.meta.project_root.as_deref().and_then(|p| projects.iter().find(|(k, _)| project::same_dir(k, Path::new(p))).map(|(k, _)| k.as_path()));
+            let b = t.brief(trust.runs_on_protected(root, &t), trust.approved(root, &t));
             let belongs = match (&b.project_root, only) {
                 (Some(p), Some(o)) => project::same_dir(Path::new(p), o),
                 (_, None) => true,
@@ -484,8 +487,8 @@ pub fn step_names(source: &str) -> Vec<String> {
 
 /// `{test, source, steps, runs}` of one saved test.
 #[must_use]
-pub fn test_detail(t: &SavedTest, root: Option<&Path>, runs_root: Option<&Path>) -> Value {
-    let mut b = t.brief();
+pub fn test_detail(trust: &ReadOnlyTrust, t: &SavedTest, root: Option<&Path>, runs_root: Option<&Path>) -> Value {
+    let mut b = t.brief(trust.runs_on_protected(root, t), trust.approved(root, t));
     if !t.meta.temporary {
         b.project_root = root.map(|r| r.display().to_string());
     }
@@ -747,7 +750,8 @@ impl<H: Host> Handler<H> {
         let tmp = self.tests_dir();
         let runs = self.shared.host.test_runs_dir();
         let ticket = arg_str(args, "ticket").map(str::to_owned);
-        let list = tokio::task::spawn_blocking(move || list_tests(&projects, tmp.as_deref(), runs.as_deref(), only.as_deref(), ticket.as_deref())).await.map_err(|e| e.to_string())?;
+        let trust = self.shared.host.read_only_trust();
+        let list = tokio::task::spawn_blocking(move || list_tests(&trust, &projects, tmp.as_deref(), runs.as_deref(), only.as_deref(), ticket.as_deref())).await.map_err(|e| e.to_string())?;
         let body = if list.is_empty() { "(no saved tests: save one with test_save)".to_owned() } else { list.iter().map(TestBrief::line).collect::<Vec<_>>().join("\n") };
         Ok(Out::Lines {
             what: "the saved tests (names and tickets are written by agents and people)".into(),
@@ -771,7 +775,8 @@ impl<H: Host> Handler<H> {
     pub(crate) async fn test_get(&self, args: &Map<String, Value>) -> ToolOut {
         let (t, root) = self.locate(args).await?;
         let runs = self.shared.host.test_runs_dir();
-        let v = tokio::task::spawn_blocking(move || test_detail(&t, root.as_deref(), runs.as_deref())).await.map_err(|e| e.to_string())?;
+        let trust = self.shared.host.read_only_trust();
+        let v = tokio::task::spawn_blocking(move || test_detail(&trust, &t, root.as_deref(), runs.as_deref())).await.map_err(|e| e.to_string())?;
         Ok(Out::Page("a saved test (its source and names were written by agents or people)".into(), v))
     }
 
@@ -888,7 +893,7 @@ impl<H: Host> Handler<H> {
             None => ProjectConfig::default(),
         };
         let env = pick_env(&cfg, req.env.as_deref(), &t.meta)?;
-        project::check_protected(&cfg, env.as_ref(), &t.meta.id, t.meta.runs_on_protected())?;
+        project::check_protected(&cfg, env.as_ref(), &t.meta.id, self.shared.host.read_only_trust().runs_on_protected(root.as_deref(), &t))?;
         for c in saved::credential_refs(&t.source) {
             if !cfg.credentials.contains_key(&c) {
                 return Err(format!("the test uses credential {c:?}, which the project's .astral/config.json does not declare"));
@@ -1174,9 +1179,9 @@ mod tests {
         saved::write(&tmp, &meta("orphan", "x#1", true, Some(Path::new("/nowhere"))), "1", false).unwrap();
         let projects = known_projects(std::slice::from_ref(&root), std::slice::from_ref(&root));
         assert_eq!(projects.len(), 1, "a folder known twice counts once");
-        let all = list_tests(&projects, Some(&tmp), None, None, None);
+        let all = list_tests(&ReadOnlyTrust::Header, &projects, Some(&tmp), None, None, None);
         assert_eq!(all.len(), 3);
-        let p = list_tests(&projects, Some(&tmp), None, Some(&root), Some("ASTRAL#3"));
+        let p = list_tests(&ReadOnlyTrust::Header, &projects, Some(&tmp), None, Some(&root), Some("ASTRAL#3"));
         assert_eq!(p.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["login", "scratch"]);
         assert_eq!(p[0].project_root.as_deref(), Some(root.display().to_string().as_str()));
         let (t, r) = find_test("login", None, &projects, Some(&tmp)).unwrap();
@@ -1185,7 +1190,7 @@ mod tests {
         assert_eq!(find_test("scratch", None, &projects, Some(&tmp)).unwrap().1.as_deref(), Some(root.as_path()));
         assert!(find_test("orphan", None, &projects, Some(&tmp)).unwrap_err().contains("not one of Astral's projects"), "never reads a project it does not know");
         assert!(find_test("../x", None, &projects, Some(&tmp)).is_err());
-        let d = test_detail(&t, Some(&root), None);
+        let d = test_detail(&ReadOnlyTrust::Header, &t, Some(&root), None);
         assert_eq!(d["test"]["slug"], "login");
         assert_eq!(d["steps"], json!(["Sign in", "Pay"]));
     }

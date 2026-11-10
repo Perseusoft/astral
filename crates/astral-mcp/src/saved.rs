@@ -100,10 +100,12 @@ pub struct Meta {
 }
 
 impl Meta {
-    /// May this test run on a protected env? `readOnly` counts only when a
-    /// person stands behind it: the test was saved by a human
-    /// (`author: "human"`) or a human approved it (`readOnlyApproved`). A
-    /// test an agent saved cannot mark itself read-only (#42).
+    /// What the header says about a person standing behind `readOnly`: saved
+    /// by a human (`author: "human"`) or `readOnlyApproved`. **A file in the
+    /// project can say anything**, so only `ReadOnlyTrust::Header` (the
+    /// headless `astral-test`, where the repository is the source of truth)
+    /// uses this; the app and the MCP server use the approval store
+    /// ([`crate::approvals`]), bound to the test's content.
     #[must_use]
     pub fn runs_on_protected(&self) -> bool {
         self.read_only && (self.author == Author::Human || self.read_only_approved)
@@ -141,11 +143,12 @@ pub struct TestBrief {
     pub record: RecordMode,
     pub author: Author,
     /// May run on a protected env: declared `readOnly` and approved by a person
-    /// ([`Meta::runs_on_protected`]).
+    /// ([`crate::approvals::ReadOnlyTrust::runs_on_protected`]).
     pub read_only: bool,
     /// The header says `readOnly` (the author's claim), approved or not.
     pub read_only_declared: bool,
-    /// A person approved the `readOnly` claim ([`set_read_only_approval`]).
+    /// A person approved the `readOnly` claim, as the host counts it (the
+    /// approval store for the app: false when the test changed since).
     pub read_only_approved: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -173,8 +176,10 @@ pub struct LastRun {
 }
 
 impl SavedTest {
+    /// `read_only` and `approved` are the host's verdicts
+    /// ([`crate::approvals::ReadOnlyTrust`]), not the header's.
     #[must_use]
-    pub fn brief(&self) -> TestBrief {
+    pub fn brief(&self, read_only: bool, approved: bool) -> TestBrief {
         let m = &self.meta;
         TestBrief {
             id: m.id.clone(),
@@ -188,9 +193,9 @@ impl SavedTest {
             credentials: m.credentials.clone(),
             record: m.record,
             author: m.author,
-            read_only: m.runs_on_protected(),
+            read_only,
             read_only_declared: m.read_only,
-            read_only_approved: m.read_only_approved,
+            read_only_approved: approved,
             created_at: m.created_at,
             updated_at: m.updated_at,
             path: self.path.display().to_string(),
@@ -453,7 +458,6 @@ mod tests {
         assert!(!m.runs_on_protected(), "not readOnly");
         m.read_only = true;
         assert!(!m.runs_on_protected(), "an agent's self-attested readOnly does not count");
-        assert!(!m.brief_read_only_for_test());
         m.read_only_approved = true;
         assert!(m.runs_on_protected(), "approved by a person");
         m.read_only_approved = false;
@@ -483,13 +487,15 @@ mod tests {
         assert!(!read(&d, "plain").unwrap().meta.read_only_approved);
 
         let t = set_read_only_approval(&d, "claim", true).unwrap();
-        assert!(t.meta.read_only_approved && t.brief().read_only && t.brief().read_only_declared && t.brief().read_only_approved);
+        let b = t.brief(t.meta.runs_on_protected(), t.meta.read_only_approved);
+        assert!(t.meta.read_only_approved && b.read_only && b.read_only_declared && b.read_only_approved);
         let on_disk = read(&d, "claim").unwrap();
         assert!(on_disk.meta.runs_on_protected() && on_disk.source.trim() == "return 1");
         assert_eq!(on_disk.meta.updated_at, 1000, "approving is not an edit");
 
         let t = set_read_only_approval(&d, "claim", false).unwrap();
-        assert!(!t.brief().read_only && t.brief().read_only_declared);
+        let b = t.brief(t.meta.runs_on_protected(), t.meta.read_only_approved);
+        assert!(!b.read_only && b.read_only_declared);
         assert!(!read(&d, "claim").unwrap().meta.runs_on_protected());
         // Saving again (an agent's replace) clears it.
         set_read_only_approval(&d, "claim", true).unwrap();
@@ -515,12 +521,6 @@ mod tests {
             assert!(!src.contains("set_read_only_approval"), "{file} reaches the approval");
             assert!(!src.contains("read_only_approved: true"), "{file} writes an approval");
             assert!(!src.contains("read_only_approved = "), "{file} assigns an approval");
-        }
-    }
-
-    impl Meta {
-        fn brief_read_only_for_test(&self) -> bool {
-            SavedTest { meta: self.clone(), source: String::new(), path: PathBuf::new() }.brief().read_only
         }
     }
 
@@ -560,7 +560,7 @@ mod tests {
         delete(&d, "fresh").unwrap();
         assert_eq!(list(&d).len(), 1);
         assert_eq!(expiry(0, Some(1000)), 90 * DAY_MS);
-        assert!(list(&d)[0].brief().line().contains("Perseusoft/astral#31"));
+        assert!(list(&d)[0].brief(false, false).line().contains("Perseusoft/astral#31"));
     }
 
     #[test]
