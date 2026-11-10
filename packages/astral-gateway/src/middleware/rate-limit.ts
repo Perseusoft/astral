@@ -20,6 +20,30 @@ const timer = setInterval(() => {
 }, 60_000);
 if (typeof timer === "object" && "unref" in timer) timer.unref();
 
+export interface RateBucket {
+  ok: boolean;
+  limit: number;
+  remaining: number;
+  /** Unix ms at which the window resets. */
+  resetAt: number;
+}
+
+/** Count one hit against `key`'s per-minute window. Shared by every keyed limiter. */
+export function hitRateBucket(key: string, limit: number, now: number = Date.now()): RateBucket {
+  let entry = store.get(key);
+  if (!entry || now >= entry.resetAt) {
+    entry = { count: 0, resetAt: now + WINDOW_MS };
+    store.set(key, entry);
+  }
+  entry.count++;
+  return {
+    ok: entry.count <= limit,
+    limit,
+    remaining: Math.max(0, limit - entry.count),
+    resetAt: entry.resetAt,
+  };
+}
+
 /**
  * Routes this limiter must never throttle, checked explicitly by path.
  *

@@ -84,7 +84,8 @@ import {
 } from "../install/credential.js";
 import { installSettings } from "../install/settings.js";
 import { badSignatureBody } from "./gateway-sig.js";
-import { gatewayGate } from "./gateway-gate.js";
+import { gateRefused, gatewayGate } from "./gateway-gate.js";
+import { hitRateBucket } from "./rate-limit.js";
 
 /**
  * Live reservations, so they can be refunded when the request finishes.
@@ -176,14 +177,12 @@ function settleMeter(meter: RequestMeter): void {
  *                                        durable per-IP and gateway-wide daily
  *                                        allowances in routes/install.ts.
  *
- * This set therefore defines "paid path" for the install requirement too: the
- * routes that may spend money are exactly the ones that are metered, so the two
- * controls can never disagree about which those are. The three fetch-only POSTs
- * above stay open deliberately — a brand mark is not worth a credential, and
- * requiring one would blank logos on the client that has not shipped enrolment.
- * The same reasoning covers the search: the client that calls it sends no
- * credential today, and refusing it would take web mode away from every user
- * rather than from an abuser.
+ * This set is "not metered against the paid quota", NOT "needs no credential":
+ * `requiresInstallCredential` below is a separate predicate. The four
+ * fetch-only POSTs above spend no paid request, so they are unmetered, but they
+ * need the install credential and proof like every other gated POST (they
+ * fetch a caller-named URL from the gateway's network position). Only the
+ * install routes themselves are exempt from the credential.
  */
 export const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/health",
@@ -213,14 +212,34 @@ export function isMeteredRequest(request: Request): boolean {
 }
 
 /**
- * Does this request need an install credential?
+ * POSTs that do NOT need an install credential, each for its own reason:
  *
- * Deliberately the SAME predicate as `isMeteredRequest`, not a parallel list:
- * "may spend money" and "must say who you are" have to be the same set of
- * routes, and two lists would eventually disagree. This alias exists so call
- * sites and tests can say which of the two questions they are asking.
+ *   - /v1/install/enroll   — there is no install yet; it is what creates one (its
+ *                            proof of possession is checked in routes/install.ts).
+ *   - /v1/install/refresh  — checks the token and the install proof itself.
+ *   - /v1/install/revoke, /v1/install/restore — operator routes, authenticated by
+ *                            the admin token, which never ships in a binary.
  */
-export const requiresInstallCredential = isMeteredRequest;
+const INSTALL_EXEMPT_POSTS: ReadonlySet<string> = new Set([
+  "/v1/install/enroll",
+  "/v1/install/refresh",
+  "/v1/install/revoke",
+  "/v1/install/restore",
+]);
+
+/**
+ * Does this request need an install credential (and its proof)?
+ *
+ * Every POST except the install routes above. Deliberately NOT the same set as
+ * `isMeteredRequest`: the four fetch-bearing routes (`readability`,
+ * `mark/resolve`, `web/search`, `prism/refract`) spend no paid request, but they
+ * make the gateway fetch a caller-named URL, so the caller must be an install
+ * the gateway enrolled (attributable, revocable, rate-bounded per install).
+ */
+export function requiresInstallCredential(request: Request): boolean {
+  if (request.method !== "POST") return false;
+  return !INSTALL_EXEMPT_POSTS.has(new URL(request.url).pathname);
+}
 
 /**
  * Verdicts from the asynchronous `onRequest` phase, read by the synchronous
@@ -229,25 +248,63 @@ export const requiresInstallCredential = isMeteredRequest;
  */
 const installOutcomes = new WeakMap<Request, InstallOutcome>();
 
+/**
+ * The 401 body this request earns from the install check, or null. A missing
+ * verdict on a path that needs one means the identity hook did not run; that is
+ * treated as "nothing presented", which fails closed in `required` mode and
+ * changes nothing in the others.
+ *
+ * Something presented and unusable is refused in every mode except `off`:
+ * tolerating a forgery, or a revoked install, would make the mechanism
+ * decorative. Nothing presented is refused when the mode, or proof of
+ * possession, is `required`; `optional` is the staging state that keeps a client
+ * that predates enrolment working.
+ */
+function installRefusal(request: Request): object | null {
+  if (!requiresInstallCredential(request)) return null;
+  const settings = installSettings();
+  if (settings.mode === "off") return null;
+  const outcome: InstallOutcome = installOutcomes.get(request) ?? { kind: "absent" };
+  if (outcome.kind === "invalid") return installInvalidBody(outcome.reason);
+  // The proof's timestamp is outside the window: same answer as the app
+  // signature gives, so one client code path handles both.
+  if (outcome.kind === "skew") return badSignatureBody("clock_skew", outcome.serverTime);
+  if (outcome.kind === "absent" && (settings.mode === "required" || settings.pop === "required")) {
+    return installRequiredBody();
+  }
+  return null;
+}
+
 export const quotaGuard = new Elysia({ name: "gateway-quota" })
-  // The app signature is checked first, so an unsigned caller never touches the
-  // quota, the rate limiter's bookkeeping or a provider.
+  // The app signature is checked first. A request the gate refuses (an absent or
+  // bad signature) never reaches the identity hook below: no JWT verification, no
+  // SQLite lookup, no Ed25519 verify, no quota, no provider.
   .use(gatewayGate)
   // ─── Identity (async; before routing) ─────────────────────────────────
   // See the header note: this cannot live in the admission hook because that
   // hook must stay synchronous all the way down to `enterMeter`.
   .onRequest(async ({ request }: { request: Request }) => {
-    if (!isMeteredRequest(request)) return;
+    if (!requiresInstallCredential(request)) return;
+    // Refused by the app-signature gate already: do none of this work for it.
+    if (gateRefused(request)) return;
     if (installSettings().mode === "off") return;
     const resolved = await resolveInstallCredential(headerBag(request));
     installOutcomes.set(request, await requireInstallProof(resolved, request));
+  })
+
+  // ─── Refusal, ahead of validation ─────────────────────────────────────
+  // `onTransform` (not `onBeforeHandle`) for the reason in gateway-gate.ts: an
+  // uncredentialled caller must get the 401, not a 422 describing a body schema.
+  .onTransform({ as: "global" }, ({ request }: { request: Request }) => {
+    const refused = installRefusal(request);
+    if (refused) throw Object.assign(new Error("install_refused"), { status: 401, gateBody: refused });
   })
 
   // ─── Admission ────────────────────────────────────────────────────────
   .onBeforeHandle(
     { as: "global" },
     ({ set, request, auth }: { set: any; request: Request; auth?: GatewayAuth }) => {
-      if (!isMeteredRequest(request)) return;
+      if (!requiresInstallCredential(request)) return;
 
       // Only TRUSTED accounts leave the free tier (GATEWAY_TRUSTED_USER_IDS).
       // A Sentinel JWT by itself proves nothing here: registration is free and
@@ -258,42 +315,45 @@ export const quotaGuard = new Elysia({ name: "gateway-quota" })
 
       const headers = headerBag(request);
       const fallbackHost = new URL(request.url).hostname;
-      const settings = installSettings();
       const store = getMeteringStore();
 
       // ── 0. Install credential ─────────────────────────────────────────
-      // A missing verdict on a metered path means the identity hook did not
-      // run. Treated as "nothing presented", which fails closed in `required`
-      // mode and changes nothing in the others.
+      // Refused in `onTransform` already (before validation); asked again here
+      // so the verdict still holds if a route is ever mounted without that hook.
+      const settings = installSettings();
+      const refused = installRefusal(request);
+      if (refused) {
+        set.status = 401;
+        return refused;
+      }
       const outcome: InstallOutcome =
         settings.mode === "off"
           ? { kind: "absent" }
           : installOutcomes.get(request) ?? { kind: "absent" };
 
-      // Something was presented and it is not usable: refused in every mode
-      // except `off`. Tolerating a forgery — or a revoked install — would make
-      // the whole mechanism decorative, and no honest client ever sends one.
-      if (outcome.kind === "invalid") {
-        set.status = 401;
-        return installInvalidBody(outcome.reason);
-      }
-      // The proof's timestamp is outside the window: same answer as the app
-      // signature gives, so one client code path handles both.
-      if (outcome.kind === "skew") {
-        set.status = 401;
-        return badSignatureBody("clock_skew", outcome.serverTime);
-      }
-
-      // Nothing presented. `required` refuses; `optional` is the staging state
-      // that keeps the shipped desktop working until it learns to enrol. With
-      // proof of possession required, a caller with no install is refused too:
-      // there is nobody to hold a key.
-      if (outcome.kind === "absent" && (settings.mode === "required" || settings.pop === "required")) {
-        set.status = 401;
-        return installRequiredBody();
-      }
-
       const installId = outcome.kind === "valid" ? outcome.installId : undefined;
+
+      // The fetch-bearing routes need an install but spend no paid request:
+      // nothing is metered and no reservation is taken. They get a per-install
+      // per-minute bound instead (same limit as the per-address one), so one
+      // enrolled install cannot turn the gateway into a fetch relay.
+      if (!isMeteredRequest(request)) {
+        if (installId) {
+          const bucket = hitRateBucket(`inst:${installId}`, config.rateLimit.anonymous);
+          set.headers["X-RateLimit-Limit"] = String(bucket.limit);
+          set.headers["X-RateLimit-Remaining"] = String(bucket.remaining);
+          set.headers["X-RateLimit-Reset"] = String(Math.ceil(bucket.resetAt / 1000));
+          if (!bucket.ok) {
+            set.status = 429;
+            return {
+              error: "Too Many Requests",
+              message: "Rate limit exceeded. Try again later.",
+              retry_after: Math.max(1, Math.ceil((bucket.resetAt - Date.now()) / 1000)),
+            };
+          }
+        }
+        return;
+      }
 
       // An install the gateway issued outranks the device header for metering.
       // With neither, a missing or malformed X-Astral-Device-Id falls back to

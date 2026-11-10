@@ -298,21 +298,27 @@ export const installRoutes = new Elysia({ prefix: "/v1/install" })
       const store = getMeteringStore();
       const ip = clientIp(h, new URL(request.url).hostname);
 
-      // Global ceiling first: it is the cheaper check and the one that protects
-      // the gateway from a distributed loop that no per-IP limit would see.
-      if (settings.enrollGlobalDay > 0) {
-        const global = store.tryConsumeDevice(ENROL_GLOBAL_KEY, settings.enrollGlobalDay);
-        if (!global.ok) {
-          set.status = 429;
-          return enrollRefused("global");
-        }
-      }
-
-      if (settings.enrollPerIpDay > 0) {
-        const perIp = store.tryConsumeDevice(enrolIpKey(ip), settings.enrollPerIpDay);
+      // Per-address first, then the gateway-wide ceiling. The order matters: a
+      // request the per-address cap refuses must consume NOTHING from the global
+      // one, or a single address could drain `GATEWAY_ENROLL_GLOBAL_DAY` for
+      // everybody with refused requests. If the global cap then refuses, the
+      // address's slot is handed back too, so a refused enrolment costs nothing.
+      const ipKey = enrolIpKey(ip);
+      const ipLimited = settings.enrollPerIpDay > 0;
+      if (ipLimited) {
+        const perIp = store.tryConsumeDevice(ipKey, settings.enrollPerIpDay);
         if (!perIp.ok) {
           set.status = 429;
           return enrollRefused("ip");
+        }
+      }
+
+      if (settings.enrollGlobalDay > 0) {
+        const global = store.tryConsumeDevice(ENROL_GLOBAL_KEY, settings.enrollGlobalDay);
+        if (!global.ok) {
+          if (ipLimited) store.releaseDevice(ipKey);
+          set.status = 429;
+          return enrollRefused("global");
         }
       }
 

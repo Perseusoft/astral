@@ -295,18 +295,26 @@ X-Astral-Client-Version: <semver>
 
 ### Firma de la app (`X-Gateway-Sig`)
 
-`POST /v1/auth/register`, `/v1/auth/challenge` y `/v1/auth/verify` exigen una
-firma que demuestra que la petición viene de un build de Astral, y no de
+Toda petición que cambia estado (cualquier método salvo GET, HEAD y OPTIONS)
+exige una firma, salvo una lista explícita de rutas que ya autentican con el JWT
+de la cuenta (`OPEN_ROUTES` en `src/middleware/app-sig.ts`); en la práctica,
+`POST /v1/auth/register`, `/v1/auth/challenge` y `/v1/auth/verify`. Una ruta
+nueva queda con puerta por defecto. La decisión se toma con la ruta que el
+framework resolvió, no con la ruta en bruto, y una petición sin cabecera se
+rechaza sin leer su cuerpo (el tope es `SENTINEL_MAX_BODY_BYTES`). La firma que demuestra que la petición viene de un build de Astral, y no de
 cualquiera que conozca la URL:
 
 ```
 X-Gateway-Sig: v2.<kid>.<unix_ms>.<hex HMAC-SHA256(clave de la app para ese kid, canónico)>
-canónico = astral-gw/2 \n MÉTODO \n ruta+query \n unix_ms \n sha256(cuerpo en bruto) \n ""
+canónico = astral-sentinel/2 \n MÉTODO \n ruta+query \n unix_ms \n sha256(cuerpo en bruto) \n ""
 ```
 
 El último campo (id de instalación) va vacío: quien llama a Sentinel todavía no
-tiene credencial del gateway. Es el mismo formato que usa el gateway, con los
-mismos vectores de prueba, y se acepta con ±120 s de reloj; fuera de esa
+tiene credencial del gateway. Es el mismo formato que usa el gateway, salvo la
+primera línea, que es la etiqueta del servicio (`astral-sentinel/2` aquí y
+`astral-gw/2` en el gateway): el escritorio firma ambos con la misma clave de la
+app, y sin etiqueta una firma hecha para uno valdría en el otro. Los vectores de
+prueba son los mismos (`sentinelCases` y `cases`), y se acepta con ±120 s de reloj; fuera de esa
 ventana la respuesta es `401 {"error":"bad_signature","reason":"clock_skew","server_time":<ms>}`
 para que el cliente reintente una vez con el reloj corregido. Otros motivos:
 `missing`, `malformed`, `unknown_kid`, `mismatch`.
@@ -424,6 +432,7 @@ SENTINEL_MAX_CHALLENGES_PER_CLIENT=5   # retos de login pendientes por cliente; 
 
 ```bash
 SENTINEL_APP_KEYS=k1:<secreto de 32+ caracteres>[,k2:<secreto>]   # claves de la firma de la app; sin definir, la comprobación está apagada
+SENTINEL_MAX_BODY_BYTES=1048576   # tope del cuerpo (413); la puerta de firma no lee más
 SENTINEL_SIG_MODE=required       # por defecto "required" si hay clave; "optional" deja pasar la cabecera ausente (solo para el despliegue gradual)
 ```
 

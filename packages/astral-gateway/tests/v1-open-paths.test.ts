@@ -3,22 +3,22 @@
  *
  * ── Why this file exists ─────────────────────────────────────────────────
  *
- * The install credential is enforced for "every path that can spend money",
- * which is a predicate (`requiresInstallCredential`) rather than a list of
- * routes. A predicate is the right implementation — "may spend money" and "must
- * identify yourself" cannot be allowed to drift apart — but it has one bad
- * property: narrowing it is silent. Nothing errors. The first symptom is a user
- * noticing that branded panels went back to drawing monograms, because
- * `POST /v1/mark/resolve` started answering 401 and the client's fallback is
- * supposed to mean "this service has no mark".
+ * Two predicates answer two different questions, and they used to be one.
+ * `isMeteredRequest` asks "does this spend a paid request?" and `OPEN_PATHS` is
+ * its exemption list. `requiresInstallCredential` asks "must the caller be an
+ * install the gateway enrolled?" and is true for every POST except the install
+ * routes themselves.
  *
- * `/v1/mark/resolve` is how a service's real logo reaches the client. It fetches
- * one small image, reaches no provider, costs nothing, and the current client
- * calls it with no credential at all. Requiring one there would be a security
- * change that breaks a shipped feature — so the exemption is stated in
- * `middleware/quota.ts` as `OPEN_PATHS` and checked here two ways: against the
- * predicate directly, and by actually sending the anonymous request through the
- * assembled route table in the strictest mode the gateway has.
+ * The four fetch-bearing routes (`/v1/agent/readability`, `/v1/mark/resolve`,
+ * `/v1/web/search`, `/v1/prism/refract`) are in `OPEN_PATHS` (a brand mark does
+ * not spend a paid request) but DO need the credential, because they make the
+ * gateway fetch a caller-named URL. This file pins that split in words, so
+ * neither list can drift silently: narrowing the credential rule again would
+ * leave those four reachable with only the app signature, which the key being
+ * compiled into a binary makes cheap.
+ *
+ * What must stay open with no credential at all is the free read-only GETs and
+ * enrolment (a credential cannot be its own prerequisite).
  *
  * ── The assertion is on the BODY, not only the status ────────────────────
  *
@@ -46,7 +46,7 @@ process.env.JWT_SECRET ??= "test-secret-at-least-thirty-two-characters-long";
 import { describe, expect, it } from "bun:test";
 import { Elysia } from "elysia";
 
-const { OPEN_PATHS, isMeteredRequest, requiresInstallCredential, quotaGuard } = await import(
+const { OPEN_PATHS, isMeteredRequest, requiresInstallCredential } = await import(
   "../src/middleware/quota.js"
 );
 const { chatRoutes } = await import("../src/routes/chat.js");
@@ -57,6 +57,9 @@ const { markRoutes } = await import("../src/routes/mark.js");
 const { healthRoutes } = await import("../src/routes/health.js");
 const { installRoutes } = await import("../src/routes/install.js");
 const { hmacEnabled } = await import("../src/middleware/gateway-sig.js");
+const { prismRoutes } = await import("../src/routes/prism.js");
+const { getMeteringStore } = await import("../src/metering/meter.js");
+const { issueInstallToken } = await import("../src/install/token.js");
 
 /** Assembled the way `src/index.ts` assembles it, so the hooks compose as they ship. */
 const gateway = new Elysia()
@@ -66,6 +69,7 @@ const gateway = new Elysia()
   .use(ttsRoutes)
   .use(quotaRoutes)
   .use(markRoutes)
+  .use(prismRoutes)
   .use(healthRoutes);
 
 /**
@@ -95,7 +99,24 @@ const OPEN_REQUESTS: ReadonlyArray<{ what: string; request: () => Request }> = [
     request: () => new Request("http://localhost/v1/mark/nope"),
   },
   {
-    // THE REGRESSION THIS FILE IS NAMED FOR. A private base_url is refused by
+    // A credential cannot be its own prerequisite.
+    what: "POST /v1/install/enroll",
+    request: () =>
+      new Request("http://localhost/v1/install/enroll", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+  },
+];
+
+/**
+ * The four fetch-bearing POSTs: unmetered, but they need an install credential.
+ * Shaped to reach the handler and stop there (no provider, no socket).
+ */
+const FETCH_REQUESTS: ReadonlyArray<{ what: string; request: () => Request }> = [
+  {
+    // A private base_url is refused by
     // url-guard before any socket opens, which keeps the test off the network
     // while still going through the whole route.
     what: "POST /v1/mark/resolve",
@@ -137,13 +158,12 @@ const OPEN_REQUESTS: ReadonlyArray<{ what: string; request: () => Request }> = [
       }),
   },
   {
-    // A credential cannot be its own prerequisite.
-    what: "POST /v1/install/enroll",
+    what: "POST /v1/prism/refract",
     request: () =>
-      new Request("http://localhost/v1/install/enroll", {
+      new Request("http://localhost/v1/prism/refract", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ url: "https://127.0.0.1/page" }),
       }),
   },
 ];
@@ -189,17 +209,29 @@ describe("the open set is stated, not inferred", () => {
     );
   });
 
-  it("asks the same question of money and of identity", () => {
-    // Two lists would eventually disagree; this is the guard that they are one.
-    expect(requiresInstallCredential).toBe(isMeteredRequest);
+  it("splits money from identity: the credential set is the metered set plus the four fetch routes", () => {
+    const FETCH = [
+      "/v1/agent/readability",
+      "/v1/mark/resolve",
+      "/v1/prism/refract",
+      "/v1/web/search",
+    ];
+    for (const path of FETCH) {
+      const request = new Request(`http://localhost${path}`, { method: "POST", body: "{}" });
+      expect(isMeteredRequest(request), `${path} must not spend a paid request`).toBe(false);
+      expect(requiresInstallCredential(request), `${path} must require a credential`).toBe(true);
+    }
   });
 
-  it("exempts every open POST from the credential requirement", () => {
-    for (const path of OPEN_PATHS) {
+  it("exempts only the install routes from the credential requirement", () => {
+    for (const path of [
+      "/v1/install/enroll",
+      "/v1/install/refresh",
+      "/v1/install/revoke",
+      "/v1/install/restore",
+    ]) {
       const request = new Request(`http://localhost${path}`, { method: "POST", body: "{}" });
-      expect(requiresInstallCredential(request), `${path} must not require a credential`).toBe(
-        false
-      );
+      expect(requiresInstallCredential(request), `${path} must not require a credential`).toBe(false);
     }
   });
 
@@ -246,35 +278,48 @@ describe("anonymous callers keep working on the open routes", () => {
     it(`${what} is never refused by the install gate`, async () => {
       const res = await strict(request());
       const payload = await body(res);
-
-      // Holds under every operator configuration, including one with
-      // GATEWAY_API_KEY set, where some of these legitimately 401 on the HMAC.
-      expect(payload.error, `${what} was refused by the install gate`).not.toBe(
-        "install_required"
-      );
-      expect(payload.error, `${what} was refused by the install gate`).not.toBe(
-        "install_invalid"
-      );
+      expect(payload.error, `${what} was refused by the install gate`).not.toBe("install_required");
+      expect(payload.error, `${what} was refused by the install gate`).not.toBe("install_invalid");
     });
 
     it(`${what} answers anonymously with no API key configured`, async () => {
-      // tests/setup.ts clears GATEWAY_API_KEY, so this is the suite's posture;
-      // the guard is here in case someone reintroduces a snapshot of it.
+      // tests/setup.ts clears GATEWAY_API_KEY, so this is the suite's posture.
       expect(hmacEnabled()).toBe(false);
       const res = await strict(request());
       expect(res.status, `${what} answered ${res.status}`).not.toBe(401);
     });
   }
+});
 
-  it("answers POST /v1/mark/resolve with a reason, not a refusal to speak", async () => {
-    // The specific shape the client depends on: a mark that cannot be fetched is
-    // a 200 carrying why, so the renderer can fall back to a monogram knowingly.
-    // A 401 here is indistinguishable, to the client, from "this service has no
-    // mark" — which is how a security change becomes a visual regression.
-    const res = await strict(OPEN_REQUESTS.find((r) => r.what === "POST /v1/mark/resolve")!.request());
+describe("the fetch-bearing routes need an install", () => {
+  const strict = async (request: Request, headers: Record<string, string> = {}) => {
+    process.env.GATEWAY_INSTALL_MODE = "required";
+    try {
+      const withHeaders = new Request(request, { headers: { ...Object.fromEntries(request.headers), ...headers } });
+      return await gateway.handle(withHeaders);
+    } finally {
+      delete process.env.GATEWAY_INSTALL_MODE;
+    }
+  };
+
+  for (const { what, request } of FETCH_REQUESTS) {
+    it(`${what} answers 401 install_required with no credential`, async () => {
+      const res = await strict(request());
+      expect(res.status).toBe(401);
+      expect((await body(res)).error).toBe("install_required");
+    });
+  }
+
+  it("answers POST /v1/mark/resolve with a reason once an install is presented", async () => {
+    // The shape the client depends on: a mark that cannot be fetched is a 200
+    // carrying why, so the renderer can fall back to a monogram knowingly.
+    const installId = crypto.randomUUID();
+    getMeteringStore().createInstall({ installId, client: "open-paths test" });
+    const { token } = await issueInstallToken(installId);
+    const res = await strict(FETCH_REQUESTS.find((r) => r.what === "POST /v1/mark/resolve")!.request(), {
+      "x-astral-install": token,
+    });
     expect(res.status).toBe(200);
-    const payload = await body(res);
-    // `{ refused: "<reason>" }` — the vocabulary the manifest-time path logs.
-    expect(typeof payload.refused).toBe("string");
+    expect(typeof (await body(res)).refused).toBe("string");
   });
 });
