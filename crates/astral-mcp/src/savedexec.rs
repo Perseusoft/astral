@@ -705,7 +705,10 @@ impl<H: Host> Handler<H> {
             temporary,
             expires_at: temporary.then(|| saved::expiry(now, arg_u64(args, "ttlDays"))),
             project_root: if temporary { root.as_ref().map(|r| r.display().to_string()) } else { None },
+            // What the agent asks for. It does not count on a protected env
+            // until a person approves it (`Meta::runs_on_protected`).
             read_only: arg_bool(args, "readOnly"),
+            read_only_approved: false,
             viewports,
             layout_check: arg_bool(args, "layoutCheck"),
         };
@@ -718,6 +721,9 @@ impl<H: Host> Handler<H> {
                 warnings.push(format!("{} is not ignored by git: add it to .gitignore before committing", project::SECRETS_LOCAL_REL));
             }
         }
+        if meta.read_only {
+            warnings.push("readOnly is only your request: a protected env still refuses this test until the user approves it as read-only in Astral. Saving it again clears that approval".into());
+        }
         if !saved::uses_test(&script) {
             warnings.push("the script does not call astral.test: a run wraps it in one test named after the saved test (use astral.step inside for per-step evidence)".into());
         }
@@ -728,6 +734,7 @@ impl<H: Host> Handler<H> {
             "expiresAt": meta.expires_at,
             "credentials": credentials,
             "readOnly": meta.read_only,
+            "readOnlyApproved": meta.read_only_approved,
             "warnings": warnings,
             "next": format!("test_run({{id: \"{id}\"}}) replays it; test_open_in_astral({{id: \"{id}\"}}) opens it in Astral so the user can watch it with ▶ Play"),
         })))
@@ -881,7 +888,7 @@ impl<H: Host> Handler<H> {
             None => ProjectConfig::default(),
         };
         let env = pick_env(&cfg, req.env.as_deref(), &t.meta)?;
-        project::check_protected(&cfg, env.as_ref(), &t.meta.id, t.meta.read_only)?;
+        project::check_protected(&cfg, env.as_ref(), &t.meta.id, t.meta.runs_on_protected())?;
         for c in saved::credential_refs(&t.source) {
             if !cfg.credentials.contains_key(&c) {
                 return Err(format!("the test uses credential {c:?}, which the project's .astral/config.json does not declare"));
@@ -1158,6 +1165,7 @@ mod tests {
             expires_at: None,
             project_root: project_root.map(|p| p.display().to_string()),
             read_only: false,
+            read_only_approved: false,
             viewports: vec![],
             layout_check: false,
         };

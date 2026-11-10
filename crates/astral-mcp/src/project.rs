@@ -52,8 +52,12 @@
 //! holds the project's `ignore` selectors and `thresholds`
 //! (`crate::layout`).
 //! An env with `"protected": true` (e.g. production) only runs tests whose
-//! header says `"readOnly": true` ([`check_protected`]): agents and headless
-//! runners are refused, the UI asks for confirmation and blocks the others.
+//! header says `"readOnly": true` **and** a person stands behind it (the test
+//! was saved by a human, or the header has `"readOnlyApproved": true`, which
+//! only a human action sets: an agent's `test_save` cannot, see
+//! `saved::Meta::runs_on_protected`). Agents and headless runners are
+//! refused, the UI asks for confirmation and blocks the others
+//! ([`check_protected`]).
 //!
 //! Secret values are resolved here, in Rust, typed natively into the page
 //! (`testexec.rs`) and never handed to the script, the agent, the audit log,
@@ -386,7 +390,7 @@ pub fn check_protected(cfg: &ProjectConfig, env: Option<&EnvConfig>, test_id: &s
 #[must_use]
 pub fn protected_refusal(test_id: &str, env: &str) -> String {
     format!(
-        "test {test_id} is not marked readOnly and env {env:?} is protected: only tests with \"readOnly\": true in their header may run on a protected env. Run it on another env, or (if it really changes nothing) save it again with readOnly: true."
+        "test {test_id} is not marked readOnly and env {env:?} is protected: only tests marked readOnly and approved as read-only by a person (in Astral's Tests panel) may run on a protected env. A readOnly flag an agent saved does not count. Run it on another env, or ask the user to review the test and approve it as read-only."
     )
 }
 
@@ -1487,6 +1491,7 @@ mod tests {
             expires_at: None,
             project_root: None,
             read_only: false,
+            read_only_approved: false,
             viewports: vec![],
             layout_check: false,
         };

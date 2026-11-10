@@ -95,7 +95,7 @@ pub fn scan_tests(dir: &Path) -> (Vec<TestEntry>, Vec<(PathBuf, String)>) {
         }
         match saved::read(dir, id) {
             Ok(test) => {
-                let read_only = test.meta.read_only;
+                let read_only = test.meta.runs_on_protected();
                 ok.push(TestEntry { test, read_only });
             }
             Err(e) => bad.push((path, e)),
@@ -309,7 +309,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(a.join("tests/a-login.astral.js"), header("a-login", "") + "// astral.fill({credential: 'demo'})").unwrap();
-        std::fs::write(a.join("tests/b-home.astral.js"), header("b-home", ",\"readOnly\":true")).unwrap();
+        std::fs::write(a.join("tests/b-home.astral.js"), header("b-home", ",\"readOnly\":true,\"readOnlyApproved\":true")).unwrap();
         std::fs::write(a.join("tests/c-bad.astral.js"), "no header").unwrap();
         d
     }
@@ -346,6 +346,18 @@ mod tests {
         assert!(p.select(&["nope".into()], None, None).unwrap_err().message.contains("a-login, b-home"));
         assert!(p.select(&["c-bad".into()], None, None).unwrap_err().message.contains("not a valid saved test"));
         assert!(p.select(&[], Some("smok"), None).unwrap_err().message.contains("smoke"));
+    }
+
+    #[test]
+    fn a_read_only_flag_nobody_approved_does_not_unlock_a_protected_env() {
+        let d = project_dir();
+        let tests = d.path().join(".astral/tests");
+        std::fs::write(tests.join("d-claim.astral.js"), header("d-claim", ",\"readOnly\":true")).unwrap();
+        std::fs::write(tests.join("e-human.astral.js"), header("e-human", ",\"readOnly\":true,\"author\":\"human\"")).unwrap();
+        let p = load(d.path()).unwrap();
+        let sel = p.select(&["d-claim".into(), "e-human".into()], None, Some("prod")).unwrap();
+        assert!(sel[0].skip.as_deref().unwrap().contains("readOnly"), "an agent's own readOnly claim is refused");
+        assert!(sel[1].skip.is_none(), "a human-authored readOnly test runs");
     }
 
     #[test]

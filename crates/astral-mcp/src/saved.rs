@@ -83,6 +83,11 @@ pub struct Meta {
     /// protected env (#36). Default false.
     #[serde(default)]
     pub read_only: bool,
+    /// A person confirmed that `read_only` is true. `test_save` (the agent's
+    /// path) never sets it, and replacing a test clears it: an agent cannot
+    /// vouch for its own test. See [`Meta::runs_on_protected`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only_approved: bool,
     /// Viewports to run at (#39): preset names or `{width, height, dpr?,
     /// touch?, userAgent?, name?}`, checked by `layout::parse_viewports`
     /// when the test runs. Empty: the engine's own size.
@@ -91,6 +96,17 @@ pub struct Meta {
     /// Check the layout after the test, at each viewport (#39).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub layout_check: bool,
+}
+
+impl Meta {
+    /// May this test run on a protected env? `readOnly` counts only when a
+    /// person stands behind it: the test was saved by a human
+    /// (`author: "human"`) or a human approved it (`readOnlyApproved`). A
+    /// test an agent saved cannot mark itself read-only (#42).
+    #[must_use]
+    pub fn runs_on_protected(&self) -> bool {
+        self.read_only && (self.author == Author::Human || self.read_only_approved)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +138,8 @@ pub struct TestBrief {
     pub credentials: Vec<String>,
     pub record: RecordMode,
     pub author: Author,
-    /// May run on a protected env.
+    /// May run on a protected env: declared `readOnly` and approved by a person
+    /// ([`Meta::runs_on_protected`]).
     pub read_only: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -165,7 +182,7 @@ impl SavedTest {
             credentials: m.credentials.clone(),
             record: m.record,
             author: m.author,
-            read_only: m.read_only,
+            read_only: m.runs_on_protected(),
             created_at: m.created_at,
             updated_at: m.updated_at,
             path: self.path.display().to_string(),
@@ -395,8 +412,39 @@ mod tests {
             expires_at: None,
             project_root: None,
             read_only: false,
+            read_only_approved: false,
             viewports: vec![],
             layout_check: false,
+        }
+    }
+
+    #[test]
+    fn read_only_counts_only_when_a_person_stands_behind_it() {
+        let mut m = meta("a");
+        assert!(!m.runs_on_protected(), "not readOnly");
+        m.read_only = true;
+        assert!(!m.runs_on_protected(), "an agent's self-attested readOnly does not count");
+        assert!(!m.brief_read_only_for_test());
+        m.read_only_approved = true;
+        assert!(m.runs_on_protected(), "approved by a person");
+        m.read_only_approved = false;
+        m.author = Author::Human;
+        assert!(m.runs_on_protected(), "a human-authored save");
+        m.read_only = false;
+        assert!(!m.runs_on_protected(), "approval without the flag is nothing");
+        // The approval survives the header round trip and is absent when false.
+        let mut a = meta("b");
+        a.read_only = true;
+        a.read_only_approved = true;
+        let text = render(&a, "1");
+        assert!(text.contains("\"readOnlyApproved\":true"), "{text}");
+        assert_eq!(parse_file(&text).unwrap().0, a);
+        assert!(!render(&meta("c"), "1").contains("readOnlyApproved"));
+    }
+
+    impl Meta {
+        fn brief_read_only_for_test(&self) -> bool {
+            SavedTest { meta: self.clone(), source: String::new(), path: PathBuf::new() }.brief().read_only
         }
     }
 
