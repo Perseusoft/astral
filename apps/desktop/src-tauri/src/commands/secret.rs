@@ -18,6 +18,11 @@
 //! what that screen needs, rather than sitting there in advance.
 
 use identity_broker::SecretStore;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+/// The keychain store's own bookkeeping entry (`identity-broker`'s `INDEX_KEY`).
+/// A webview that could write or delete it could corrupt the store's index.
+const RESERVED_KEY: &str = "__index";
 
 /// Scopes the webview may write to.
 ///
@@ -45,9 +50,10 @@ fn check_scope(scope: &str) -> Result<(), String> {
 ///
 /// The name becomes part of the OS keychain entry, so it must not be able to
 /// carry structure — separators, newlines, or anything that would let one entry
-/// be written under a name that reads as another.
+/// be written under a name that reads as another. The store's own `__index`
+/// entry is refused for the same reason.
 fn check_key(key: &str) -> Result<(), String> {
-    if key.is_empty() || key.len() > 128 {
+    if key.is_empty() || key.len() > 128 || key == RESERVED_KEY {
         return Err("invalid key".to_string());
     }
     if !key
@@ -59,18 +65,63 @@ fn check_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Ask the user, with a native dialog drawn by Rust, whether to go ahead.
+///
+/// A dialog the webview cannot click or answer is what makes "the user agreed"
+/// something script in the webview cannot forge. Cancel, close or any failure to
+/// show it is a refusal.
+async fn confirm<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    title: &str,
+    message: String,
+) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Continue".to_string(),
+            "Cancel".to_string(),
+        ))
+        .show(move |ok| {
+            let _ = tx.send(ok);
+        });
+    rx.await.unwrap_or(false)
+}
+
+/// Whether a value is already stored, read off the async workers.
+async fn exists(scope: &str, key: &str) -> Result<bool, String> {
+    let (scope, key) = (scope.to_owned(), key.to_owned());
+    tokio::task::spawn_blocking(move || SecretStore::get(&scope, &key))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|v| v.is_some())
+        .map_err(|e| e.to_string())
+}
+
+/// Drop `llm-client`'s memory of which providers have a key.
+fn invalidate(scope: &str, key: &str) {
+    if scope == "byok" {
+        llm_client::invalidate_key_cache(Some(key));
+    }
+}
+
 /// Store a secret.
 ///
 /// This must stay reachable from the webview: typing a key into Settings is the
-/// only way a key gets in, and the UI that does it runs there. Note what that
-/// means, because it is the residual risk and no amount of validation here
-/// removes it — anything executing in the main webview can *replace* the user's
-/// key with another. It cannot read the old one, but a swapped key sends the
-/// user's prompts to, and bills them to, someone else, silently. The defence
-/// for that is the CSP in `tauri.conf.json` keeping foreign script out of the
-/// webview in the first place, not this function.
+/// only way a key gets in, and the UI that does it runs there. A first-time set
+/// needs nothing more. *Replacing* a stored key is different: a swapped key
+/// would silently send the user's prompts to, and bill them to, someone else,
+/// and script in the webview could do it. So replacing asks the user through a
+/// native dialog that Rust shows and only the user can answer.
 #[tauri::command]
-pub async fn secret_set(scope: String, key: String, value: String) -> Result<(), String> {
+pub async fn secret_set(
+    app: tauri::AppHandle,
+    scope: String,
+    key: String,
+    value: String,
+) -> Result<(), String> {
     check_scope(&scope)?;
     check_key(&key)?;
     if value.is_empty() {
@@ -79,15 +130,44 @@ pub async fn secret_set(scope: String, key: String, value: String) -> Result<(),
     if value.len() > MAX_SECRET_LEN {
         return Err("value is too long".to_string());
     }
-    SecretStore::set(&scope, &key, &value).map_err(|e| e.to_string())
+    if exists(&scope, &key).await? {
+        let message = format!("Replace the stored \"{key}\" key ({scope}) with a new value?");
+        if !confirm(&app, "Replace stored key", message).await {
+            return Err("cancelled by the user".to_string());
+        }
+    }
+    let (s, k) = (scope.clone(), key.clone());
+    let result = tokio::task::spawn_blocking(move || SecretStore::set(&s, &k, &value))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string());
+    invalidate(&scope, &key);
+    result
 }
 
-/// Remove a secret. The "Delete key" button in BYOK settings.
+/// Remove a secret. The "Delete key" button in BYOK settings. Asks the user
+/// through a native dialog first, for the same reason `secret_set` does.
 #[tauri::command]
-pub async fn secret_delete(scope: String, key: String) -> Result<(), String> {
+pub async fn secret_delete(
+    app: tauri::AppHandle,
+    scope: String,
+    key: String,
+) -> Result<(), String> {
     check_scope(&scope)?;
     check_key(&key)?;
-    SecretStore::delete(&scope, &key).map_err(|e| e.to_string())
+    if exists(&scope, &key).await? {
+        let message = format!("Delete the stored \"{key}\" key ({scope})?");
+        if !confirm(&app, "Delete stored key", message).await {
+            return Err("cancelled by the user".to_string());
+        }
+    }
+    let (s, k) = (scope.clone(), key.clone());
+    let result = tokio::task::spawn_blocking(move || SecretStore::delete(&s, &k))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string());
+    invalidate(&scope, &key);
+    result
 }
 
 #[cfg(test)]
@@ -122,5 +202,13 @@ mod tests {
         ] {
             assert!(check_key(bad).is_err(), "accepted key {bad:?}");
         }
+    }
+
+    #[test]
+    fn the_stores_index_entry_is_not_a_writable_key() {
+        assert!(check_key("__index").is_err());
+        // Only the exact reserved name is refused, not names that merely contain it.
+        assert!(check_key("__index2").is_ok());
+        assert!(check_key("my__index").is_ok());
     }
 }

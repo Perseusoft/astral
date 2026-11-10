@@ -24,7 +24,6 @@ identity-broker = { path = "../../../crates/identity-broker" }
 llm-client = { path = "../../../crates/llm-client" }
 uadp-client = { path = "../../../crates/uadp-client" }
 prism = { path = "../../../crates/prism" }
-agent-runtime = { path = "../../../crates/agent-runtime" }
 # Developer mode (`src/devmcp/`): the MCP engine, permission matrix, capture
 # validation and page scripts. The platform half lives in this crate.
 astral-mcp = { path = "../../../crates/astral-mcp" }

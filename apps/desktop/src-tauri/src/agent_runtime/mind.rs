@@ -652,10 +652,11 @@ const COSMOS_SERVICES: &[(&str, u16)] = &[
 /// question of the session is held for half a minute behind a host that is never
 /// going to answer, because discovery sits on the turn's critical path.
 ///
-/// Ten seconds is the compromise, and it is affordable now that a round which
-/// reached nothing is retried on a later turn instead of latching for the life
-/// of the process.
-const MANIFEST_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Three seconds: discovery now runs in the background from startup and turns
+/// are served from the cached registry meanwhile, so a slow host costs no one a
+/// wait, and a round that reached nothing is retried on a later turn instead of
+/// latching for the life of the process.
+const MANIFEST_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long to wait before probing again after a round where nothing answered,
 /// indexed by consecutive failed rounds. The last entry is the ceiling.
@@ -848,6 +849,29 @@ struct UadpAuth {
     session_secret: String,
     token: String,
     expires_at: u64,
+    /// When the last authentication attempt failed. While it is recent no new
+    /// attempt is made, so a dead auth server costs one round trip per
+    /// [`AUTH_NEGATIVE_CACHE`] instead of one per call.
+    failed_at: Option<Instant>,
+}
+
+/// How long a failed authentication attempt is remembered before another one is
+/// made.
+const AUTH_NEGATIVE_CACHE: Duration = Duration::from_secs(30);
+
+/// How long a cache-loaded registry is routed against without a network round
+/// in the turn's critical path. The startup task refreshes it in the
+/// background; this only bounds how long a turn trusts the cache when that
+/// refresh has not completed.
+const REGISTRY_FRESH_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// The `Authorization` value a request to a service of `source` may carry.
+///
+/// The UADP session token is issued by the reference deployment and is only
+/// ever meant for it. A service found on the open web gets no credential, and
+/// neither does a request made before a token exists.
+fn bearer_for(source: &ServiceSource, token: &str) -> Option<String> {
+    (*source == ServiceSource::Cosmos && !token.is_empty()).then(|| format!("Bearer {token}"))
 }
 
 /// What discovery has concluded so far this run.
@@ -1191,6 +1215,9 @@ pub struct AstralMind {
     /// an installation with no data directory to cache into.
     manifests_confirmed_at: Arc<RwLock<Option<u64>>>,
     auth: Arc<RwLock<UadpAuth>>,
+    /// Single-flight guard for `ensure_auth`: the network round trips run
+    /// outside the `auth` lock, so two callers could otherwise both run them.
+    auth_flight: Arc<tokio::sync::Mutex<()>>,
     model_override: Arc<RwLock<Option<String>>>,
     /// Conversation history — keeps last N user messages for context
     history: Arc<RwLock<Vec<String>>>,
@@ -1230,15 +1257,27 @@ impl AstralMind {
         let registry_path: Option<std::path::PathBuf> = dirs::data_dir()
             .map(|d| d.join("astral").join("uadp_registry.json"));
 
+        // Explicit override only. Otherwise the identity is derived from the
+        // device id on first use (`resolve_auth_email`), which is a keychain
+        // read and so does not belong in the constructor.
         let auth_email = std::env::var("UADP_USER_EMAIL")
-            .unwrap_or_else(|_| {
-                tracing::info!("UADP_USER_EMAIL not set, using Cosmos demo account");
-                "jose.espana@perseusoft.tech".into()
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_default();
+
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|e| {
+                tracing::warn!("[mind] could not build the configured HTTP client ({e}); using defaults");
+                reqwest::Client::new()
             });
 
         Self {
             config,
-            http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap(),
+            http,
+            auth_flight: Arc::new(tokio::sync::Mutex::new(())),
             registry: Arc::new(RwLock::new(ServiceRegistry::default())),
             discovery: Arc::new(tokio::sync::Mutex::new(DiscoveryState::default())),
             registry_path,
@@ -1390,38 +1429,80 @@ impl AstralMind {
 
     // ── UADP Authentication ───────────────────────────────────────────────
 
-    /// Ensure we have a valid auth token. Registers + logs in if needed.
-    async fn ensure_auth(&self) {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    /// The email the UADP register/login pair is keyed on: the explicit
+    /// `UADP_USER_EMAIL` override if one was set, else a per-install identity
+    /// derived from the device id. The keychain read behind the device id runs
+    /// on a blocking thread.
+    async fn resolve_auth_email(&self) -> String {
         {
             let auth = self.auth.read().await;
-            if !auth.token.is_empty() && auth.expires_at > now + 60 {
-                return; // Token still valid
+            if !auth.email.is_empty() {
+                return auth.email.clone();
             }
         }
+        let id = tokio::task::spawn_blocking(crate::device::device_id)
+            .await
+            .unwrap_or_default();
+        let email = crate::device::install_email(&id);
+        let mut auth = self.auth.write().await;
+        if auth.email.is_empty() {
+            auth.email = email;
+        }
+        auth.email.clone()
+    }
+
+    /// Ensure we have a valid auth token. Registers + logs in if needed.
+    ///
+    /// The HTTP runs outside the `auth` lock (a stalled server must not block
+    /// `get_token` readers) and the result is swapped in. A failure is logged
+    /// and remembered for [`AUTH_NEGATIVE_CACHE`].
+    async fn ensure_auth(&self) {
+        let now = Self::unix_now();
+        let token_valid = |auth: &UadpAuth| !auth.token.is_empty() && auth.expires_at > now + 60;
+        if token_valid(&*self.auth.read().await) {
+            return;
+        }
+
+        let _flight = self.auth_flight.lock().await;
+        // Another caller may have finished while this one waited.
+        let secret = {
+            let auth = self.auth.read().await;
+            if token_valid(&auth) {
+                return;
+            }
+            if auth.failed_at.is_some_and(|at| at.elapsed() < AUTH_NEGATIVE_CACHE) {
+                return;
+            }
+            auth.session_secret.clone()
+        };
 
         tracing::debug!("[auth] authenticating...");
-        let mut auth = self.auth.write().await;
-
+        let email = self.resolve_auth_email().await;
         let base = self.auth_base_url().await;
 
         // Step 1: Register (idempotent — server returns the shared secret,
         // wire-named "passkey", even if the email was already registered).
-        if auth.session_secret.is_empty() {
+        let mut session_secret = secret;
+        if session_secret.is_empty() {
             let reg_url = format!("{}/uadp/v1/auth/register", base);
-            let body = serde_json::json!({ "email": auth.email });
-            if let Ok(resp) = self.http.post(&reg_url).json(&body).send().await {
-                if let Ok(data) = resp.json::<serde_json::Value>().await {
-                    if let Some(pk) = data["passkey"].as_str() {
-                        auth.session_secret = pk.to_string();
-                        tracing::debug!("[auth] registered — got session secret");
+            let body = serde_json::json!({ "email": email });
+            match self.http.post(&reg_url).json(&body).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(data) = resp.json::<serde_json::Value>().await {
+                        if let Some(pk) = data["passkey"].as_str() {
+                            session_secret = pk.to_string();
+                            tracing::debug!("[auth] registered — got session secret");
+                        }
                     }
                 }
+                Ok(resp) => tracing::warn!("[auth] register failed: HTTP {}", resp.status()),
+                Err(e) => tracing::warn!("[auth] register failed: {e}"),
             }
         }
 
-        if auth.session_secret.is_empty() {
-            tracing::debug!("[auth] failed to get session secret");
+        if session_secret.is_empty() {
+            tracing::warn!("[auth] no session secret; not retrying for {}s", AUTH_NEGATIVE_CACHE.as_secs());
+            self.auth.write().await.failed_at = Some(Instant::now());
             return;
         }
 
@@ -1429,15 +1510,33 @@ impl AstralMind {
         // name "passkey" on the wire — that is its API contract, not a
         // claim that this is a real WebAuthn passkey.
         let login_url = format!("{}/uadp/v1/auth/login", base);
-        let body = serde_json::json!({ "email": auth.email, "passkey": auth.session_secret });
-        if let Ok(resp) = self.http.post(&login_url).json(&body).send().await {
-            if let Ok(data) = resp.json::<serde_json::Value>().await {
-                if let Some(token) = data["token"].as_str() {
-                    auth.token = token.to_string();
-                    let expires_in = data["expires_in"].as_u64().unwrap_or(3600);
-                    auth.expires_at = now + expires_in;
-                    tracing::debug!("[auth] logged in — token valid for {}s", expires_in);
+        let body = serde_json::json!({ "email": email, "passkey": session_secret });
+        let mut issued: Option<(String, u64)> = None;
+        match self.http.post(&login_url).json(&body).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(data) = resp.json::<serde_json::Value>().await {
+                    if let Some(token) = data["token"].as_str() {
+                        let expires_in = data["expires_in"].as_u64().unwrap_or(3600);
+                        issued = Some((token.to_string(), expires_in));
+                    }
                 }
+            }
+            Ok(resp) => tracing::warn!("[auth] login failed: HTTP {}", resp.status()),
+            Err(e) => tracing::warn!("[auth] login failed: {e}"),
+        }
+
+        let mut auth = self.auth.write().await;
+        auth.session_secret = session_secret;
+        match issued {
+            Some((token, expires_in)) => {
+                auth.token = token;
+                auth.expires_at = now + expires_in;
+                auth.failed_at = None;
+                tracing::debug!("[auth] logged in — token valid for {}s", expires_in);
+            }
+            None => {
+                tracing::warn!("[auth] login returned no token; not retrying for {}s", AUTH_NEGATIVE_CACHE.as_secs());
+                auth.failed_at = Some(Instant::now());
             }
         }
     }
@@ -1491,6 +1590,7 @@ impl AstralMind {
             let mut auth = self.auth.write().await;
             auth.token.clear();
             auth.expires_at = 0;
+            auth.failed_at = None;
         }
         self.ensure_auth().await;
     }
@@ -1803,7 +1903,28 @@ impl AstralMind {
     /// backoff has not elapsed this returns immediately, so a turn that could be
     /// answered out of the cache pays no network cost for the host's outage.
     async fn ensure_discovered(&self) {
-        let mut state = self.discovery.lock().await;
+        self.discover_round(false).await;
+    }
+
+    /// Startup warm-up, spawned from `setup` once the window exists: load the
+    /// cached registry, run the discovery round and authenticate, all off the
+    /// critical path. Turns that arrive meanwhile are served from the cache.
+    pub async fn warm_up(&self) {
+        self.discover_round(true).await;
+        self.ensure_auth().await;
+    }
+
+    /// One discovery round. `refresh` is the background caller: it always runs
+    /// the round. A turn (`refresh == false`) is stale-while-revalidate: if a
+    /// background round holds the lock and there is a cached registry it routes
+    /// from that at once, and a recently confirmed cache is trusted without a
+    /// round at all.
+    async fn discover_round(&self, refresh: bool) {
+        let mut state = match self.discovery.try_lock() {
+            Ok(state) => state,
+            Err(_) if !refresh && !self.registry.read().await.services.is_empty() => return,
+            Err(_) => self.discovery.lock().await,
+        };
         if state.settled || !state.may_retry() {
             return;
         }
@@ -1811,6 +1932,15 @@ impl AstralMind {
         if !state.cache_loaded {
             self.load_registry().await;
             state.cache_loaded = true;
+        }
+
+        if !refresh && !self.registry.read().await.services.is_empty() {
+            let confirmed = *self.manifests_confirmed_at.read().await;
+            let fresh = confirmed
+                .is_some_and(|at| Self::unix_now().saturating_sub(at) <= REGISTRY_FRESH_FOR.as_secs());
+            if fresh {
+                return;
+            }
         }
 
         tracing::debug!("[mind] discovering UADP services (attempt {})...", state.failures + 1);
@@ -3223,7 +3353,9 @@ impl AstralMind {
             let svc = svc.clone();
             let q = query.to_string();
             let http = self.http.clone();
-            let auth_token = token.clone();
+            // Only the reference deployment's services ever see the session
+            // token; an externally discovered service gets none.
+            let auth_header = bearer_for(&svc.source, &token);
             let preference = preference.clone();
             async move {
                 let base = &svc.base_url;
@@ -3242,13 +3374,15 @@ impl AstralMind {
                 // settled it.
                 let fetch = |url: uadp_client::Url| {
                     let http = http.clone();
-                    let token = auth_token.clone();
+                    let auth_header = auth_header.clone();
                     let preference = preference.clone();
                     let declared = declared.clone();
                     async move {
-                        let request = http.get(url)
-                            .header("Authorization", format!("Bearer {}", token))
+                        let mut request = http.get(url)
                             .timeout(std::time::Duration::from_secs(5));
+                        if let Some(value) = auth_header {
+                            request = request.header("Authorization", value);
+                        }
                         let response = uadp_client::with_accept_language(
                             request,
                             preference.as_ref(),
@@ -6638,7 +6772,23 @@ mod discovery_tests {
             SentinelClient::new("http://127.0.0.1:1", "test-device"),
         );
         mind.registry_path = None;
+        // A fixed identity, so a test never reaches the keychain through
+        // `resolve_auth_email`.
+        mind.auth = Arc::new(RwLock::new(UadpAuth {
+            email: "device-test@install.astral.local".into(),
+            ..Default::default()
+        }));
         mind
+    }
+
+    #[test]
+    fn the_session_token_goes_to_reference_services_only() {
+        assert_eq!(
+            bearer_for(&ServiceSource::Cosmos, "tok").as_deref(),
+            Some("Bearer tok")
+        );
+        assert_eq!(bearer_for(&ServiceSource::External, "tok"), None);
+        assert_eq!(bearer_for(&ServiceSource::Cosmos, ""), None);
     }
 
     /// The node ids a registry entry currently knows about.
@@ -8157,8 +8307,8 @@ mod discovery_tests {
     /// them rather than drift past them.
     #[test]
     fn a_manifest_probe_is_bounded_by_the_turn_it_is_on() {
-        assert!(MANIFEST_PROBE_TIMEOUT >= Duration::from_secs(8), "too thin for a cold host");
-        assert!(MANIFEST_PROBE_TIMEOUT <= Duration::from_secs(12), "too long to hold a turn");
+        assert!(MANIFEST_PROBE_TIMEOUT >= Duration::from_secs(2), "too thin for a cold host");
+        assert!(MANIFEST_PROBE_TIMEOUT <= Duration::from_secs(5), "too long to hold a turn");
         // The backoff ceiling has to outlast a probe round, or a retry would be
         // due before the round that is still running had finished.
         assert!(DISCOVERY_RETRY_BACKOFF.last().expect("a ceiling") > &MANIFEST_PROBE_TIMEOUT);
@@ -9633,6 +9783,10 @@ mod web_search_tests {
             SentinelClient::new("http://127.0.0.1:1", "test-device"),
         );
         mind.registry_path = None;
+        mind.auth = Arc::new(RwLock::new(UadpAuth {
+            email: "device-test@install.astral.local".into(),
+            ..Default::default()
+        }));
         mind.gateway_override = Some(gateway.to_string());
         mind
     }

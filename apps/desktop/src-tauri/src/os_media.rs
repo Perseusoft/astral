@@ -184,12 +184,20 @@ mod mac {
     }
 
     async fn fetch_artwork(url: &str) -> Option<Vec<u8>> {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::limited(3))
-            .https_only(true)
-            .build()
-            .ok()?;
+        // One client for every artwork fetch, so the pool and TLS config are
+        // reused. Its resolver refuses private addresses, redirects included.
+        static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(5))
+                    .redirect(reqwest::redirect::Policy::limited(3))
+                    .https_only(true)
+                    .dns_resolver(std::sync::Arc::new(crate::commands::fetch_url::PublicOnlyResolver))
+                    .build()
+                    .ok()
+            })
+            .as_ref()?;
         let mut resp = client.get(url).send().await.ok()?;
         if !resp.status().is_success() {
             return None;

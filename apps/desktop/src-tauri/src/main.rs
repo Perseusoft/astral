@@ -53,6 +53,44 @@ use agent_runtime::AgentState;
 /// Default level is `info` for Astral's own crates and `warn` for everything
 /// else, so a log is useful without being a transcript of every HTTP header.
 /// `RUST_LOG` overrides it entirely.
+/// Create the app data directory (and parents) if needed. On Unix a directory
+/// created here is `0700`; one that already exists is left as it is.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+/// Create (truncate) a file the user alone may read: `0600` on Unix. The log
+/// holds what services were asked and what came back.
+fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Route panics through `tracing`, so a crash leaves its message and a
+/// backtrace in `astral.log` (a bundled app has no terminal). The previous hook
+/// still runs, so stderr in `cargo tauri dev` is unchanged.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(panic = %info, backtrace = %backtrace, "astral panicked");
+        previous(info);
+    }));
+}
+
 fn start_logging() -> Option<std::path::PathBuf> {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -64,12 +102,12 @@ fn start_logging() -> Option<std::path::PathBuf> {
 
     let dir = dirs::data_dir().map(|d| d.join("astral"));
     let path = dir.as_ref().and_then(|dir| {
-        std::fs::create_dir_all(dir).ok()?;
+        create_private_dir(dir).ok()?;
         let path = dir.join("astral.log");
         if path.exists() {
             let _ = std::fs::rename(&path, dir.join("astral.log.1"));
         }
-        let file = std::fs::File::create(&path).ok()?;
+        let file = create_private_file(&path).ok()?;
         Some((path, file))
     });
 
@@ -99,16 +137,21 @@ fn main() {
     // device id, and both are worth having in the file when they are the thing
     // that went wrong.
     let log_path = start_logging();
+    install_panic_hook();
 
-    // Load .env file for development
-    // Try multiple locations: cwd, parent dirs, and the src-tauri dir
-    dotenvy::dotenv().ok();
-    // Also try apps/desktop/.env (when running from repo root via cargo tauri dev)
-    let _ = dotenvy::from_filename("apps/desktop/.env");
-    let _ = dotenvy::from_filename("../../apps/desktop/.env");
-    // Also try the src-tauri .env
-    let _ = dotenvy::from_filename("apps/desktop/src-tauri/.env");
-    let _ = dotenvy::from_filename("../../apps/desktop/src-tauri/.env");
+    // Load .env file for development. Debug builds only: a release build must
+    // not read a `.env` from whatever directory it happens to be launched in.
+    #[cfg(debug_assertions)]
+    {
+        // Try multiple locations: cwd, parent dirs, and the src-tauri dir
+        dotenvy::dotenv().ok();
+        // Also try apps/desktop/.env (when running from repo root via cargo tauri dev)
+        let _ = dotenvy::from_filename("apps/desktop/.env");
+        let _ = dotenvy::from_filename("../../apps/desktop/.env");
+        // Also try the src-tauri .env
+        let _ = dotenvy::from_filename("apps/desktop/src-tauri/.env");
+        let _ = dotenvy::from_filename("../../apps/desktop/src-tauri/.env");
+    }
 
     // Load agent configuration from environment variables.
     let config = MindConfig::from_env();
@@ -124,15 +167,12 @@ fn main() {
     let sentinel_base = std::env::var("SENTINEL_BASE_URL")
         .unwrap_or_else(|_| DEFAULT_SENTINEL_BASE_URL.to_string());
 
-    // Stable per-installation id: a random UUID v4 kept in the OS keychain.
-    // Used both as the sentinel device header and as the gateway's free-tier
-    // metering key (`X-Astral-Device-Id`). Resolving it here means the very
-    // first run generates and persists it before any request goes out.
-    // `device::device_id()` honours `ASTRAL_DEVICE_ID` itself, so there is no
-    // separate env lookup here.
-    let device_id = device::device_id();
-
-    let sentinel = sentinel::SentinelClient::new(&sentinel_base, &device_id);
+    // The stable per-installation id (`device::device_id()`, a keychain read) is
+    // deliberately not resolved here: it would hold the window back behind the
+    // keychain. It resolves on first use, and `setup` warms it from a
+    // background task. `AstralMind::new` takes the sentinel client but does not
+    // use it (`_sentinel`), so it is built without the id.
+    let sentinel = sentinel::SentinelClient::new(&sentinel_base, "");
 
     // The first lines of every log, and the three facts that would have made the
     // "no panel ever appeared" report readable on sight: which build, where the
@@ -153,7 +193,7 @@ fn main() {
     // Create the AstralMind orchestrator.
     let mind = AstralMind::new(config, sentinel);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         // The native folder picker for Settings → Developer → Projects. The
         // capability grants `dialog:allow-open` only; the chosen path is
@@ -181,6 +221,17 @@ fn main() {
             commands::browser_profile::init(app.handle());
             // Local app plugins: registry scan and paired plugins' streams.
             commands::plugins::init(app.handle());
+
+            // The window exists now. Everything slow that a first turn would
+            // otherwise wait for runs in the background: the device id (a
+            // keychain read) and UADP discovery plus auth. Turns that arrive
+            // meanwhile are served from the cached registry.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = tokio::task::spawn_blocking(device::device_id).await;
+                use tauri::Manager;
+                handle.state::<AgentState>().mind.warm_up().await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -345,9 +396,18 @@ fn main() {
             commands::bookmarks::bookmarks_import,
             commands::bookmarks::bookmarks_export_html,
         ])
-        .build(tauri::generate_context!())
-        .expect("error building tauri")
-        .run(|_app, event| {
+        .build(tauri::generate_context!());
+
+    let app = match app {
+        Ok(app) => app,
+        Err(error) => {
+            tracing::error!(%error, "could not build the Tauri application");
+            eprintln!("astral: could not build the Tauri application: {error}");
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|_app, event| {
             // No socket or token may outlive the app.
             if let tauri::RunEvent::Exit = event {
                 devmcp::shutdown();

@@ -199,7 +199,6 @@ dependencies = [
 name = "astral-desktop"
 version = "0.2.1"
 dependencies = [
- "agent-runtime",
  "astral-mcp",
  "astral-plugins",
  "base64 0.22.1",

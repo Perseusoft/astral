@@ -7,7 +7,10 @@ use futures_util::Stream;
 use identity_broker::SecretStore;
 use reqwest::Client;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::str::FromStr;
 use zeroize::Zeroizing;
 
@@ -163,6 +166,63 @@ pub fn validate_model_id(raw: &str) -> Result<&str, String> {
     Ok(model)
 }
 
+/// Whether a BYOK key exists, per provider, as last observed.
+///
+/// A keychain read is a synchronous OS call (and on macOS may block on a consent
+/// dialog), so it must not run on an async worker for every request. This
+/// remembers the answer. Only a *completed* lookup is stored, never an error, and
+/// [`invalidate_key_cache`] clears it when a key is written or deleted.
+static KEY_PRESENCE: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+
+/// Bumped by every invalidation, so a lookup that raced with a `secret_set` does
+/// not store the answer it read before the write.
+static KEY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn presence_get(provider: &str) -> Option<bool> {
+    let guard = KEY_PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().and_then(|m| m.get(provider).copied())
+}
+
+fn presence_put(provider: &str, present: bool, generation: u64) {
+    let mut guard = KEY_PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+    if KEY_GENERATION.load(Ordering::SeqCst) == generation {
+        guard
+            .get_or_insert_with(HashMap::new)
+            .insert(provider.to_owned(), present);
+    }
+}
+
+/// Forget what is known about BYOK keys. Call after any write to or delete from
+/// the `byok` scope of the keychain. `provider` limits it to one provider id;
+/// `None` clears all of them.
+pub fn invalidate_key_cache(provider: Option<&str>) {
+    let mut guard = KEY_PRESENCE.lock().unwrap_or_else(|e| e.into_inner());
+    KEY_GENERATION.fetch_add(1, Ordering::SeqCst);
+    match (provider, guard.as_mut()) {
+        (Some(p), Some(map)) => {
+            map.remove(p);
+        }
+        (None, _) => *guard = None,
+        _ => {}
+    }
+}
+
+/// Read the provider's key, off the async workers, and only when one exists.
+async fn load_key(provider: &Provider) -> Result<Option<Zeroizing<String>>, LlmError> {
+    let name = provider.as_str();
+    if presence_get(name) == Some(false) {
+        return Ok(None);
+    }
+    let generation = KEY_GENERATION.load(Ordering::SeqCst);
+    let owned = name.to_owned();
+    let found = tokio::task::spawn_blocking(move || SecretStore::get("byok", &owned))
+        .await
+        .map_err(|e| LlmError::Keychain(e.to_string()))?
+        .map_err(|e| LlmError::Keychain(e.to_string()))?;
+    presence_put(name, found.is_some(), generation);
+    Ok(found.map(Zeroizing::new))
+}
+
 /// Reusable HTTP client for all LLM providers.
 ///
 /// One instance should be shared for the lifetime of the application so the
@@ -201,9 +261,7 @@ impl LlmClient {
         provider: Provider,
         body: Value,
     ) -> Result<Value, LlmError> {
-        let key = SecretStore::get("byok", provider.as_str())
-            .map_err(|e| LlmError::Keychain(e.to_string()))?
-            .map(Zeroizing::new);
+        let key = load_key(&provider).await?;
 
         if provider.requires_auth() && key.is_none() {
             return Err(LlmError::MissingKey(provider.as_str().to_owned()));
@@ -353,6 +411,22 @@ mod tests {
         assert_eq!(Provider::Anthropic.base_url(), "https://api.anthropic.com/v1");
         assert_eq!(Provider::Nvidia.base_url(), "https://integrate.api.nvidia.com/v1");
         assert_eq!(Provider::Ollama.base_url(), "http://localhost:11434/v1");
+    }
+
+    #[test]
+    fn the_presence_cache_is_cleared_by_invalidation_and_ignores_racing_reads() {
+        // Unique provider names: the cache is process-wide and tests run in parallel.
+        let p = "cache-test-a";
+        let generation = KEY_GENERATION.load(Ordering::SeqCst);
+        presence_put(p, false, generation);
+        assert_eq!(presence_get(p), Some(false));
+
+        invalidate_key_cache(Some(p));
+        assert_eq!(presence_get(p), None, "a key write must clear the answer");
+
+        // A lookup that began before the invalidation must not store its result.
+        presence_put(p, false, generation);
+        assert_eq!(presence_get(p), None, "a stale read must not be cached");
     }
 
     #[test]
