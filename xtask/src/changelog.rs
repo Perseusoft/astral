@@ -66,6 +66,32 @@ pub fn has_entries(body: &str) -> bool {
     })
 }
 
+/// Backstop on the size of the notes that go into `latest.json`. The extraction
+/// stops at the next `## ` heading, so this only catches a runaway one; it must
+/// stay above any legitimate section (0.2.1's is about 9000 characters).
+pub const NOTES_MAX_CHARS: usize = 32_000;
+
+/// The release workflow's judgement of a notes body, run before any build: no
+/// `## ` heading inside it (the extraction ran past its section) and within
+/// [`NOTES_MAX_CHARS`]. An empty body is allowed: the manifest then falls back
+/// to the commit subject.
+///
+/// # Errors
+///
+/// Saying which rule failed.
+pub fn validate_notes(notes: &str) -> Result<(), String> {
+    if notes.lines().any(|l| l.starts_with("## ")) {
+        return Err("contains another version's `## ` heading; the extraction ran past its section".into());
+    }
+    let len = notes.chars().count();
+    if len > NOTES_MAX_CHARS {
+        return Err(format!(
+            "is {len} characters (limit {NOTES_MAX_CHARS}); the extraction ran past its section"
+        ));
+    }
+    Ok(())
+}
+
 /// Turn `[Unreleased]` into `[version] - date` and open a fresh, empty
 /// `[Unreleased]` above it. Updates the compare links at the bottom when the
 /// file has them.
@@ -155,6 +181,15 @@ Intro.
             "### Added\n\n- New thing.\n\n### Fixed\n\n- Old bug."
         );
         assert!(section(SAMPLE, "9.9.9").is_none());
+    }
+
+    #[test]
+    fn notes_with_a_version_heading_or_too_long_are_refused() {
+        assert!(validate_notes("").is_ok());
+        assert!(validate_notes("### Added\n- A.").is_ok());
+        assert!(validate_notes("- A.\n## [0.1.0] - 2026-01-01\n- B.").is_err());
+        assert!(validate_notes(&"x".repeat(NOTES_MAX_CHARS)).is_ok());
+        assert!(validate_notes(&"x".repeat(NOTES_MAX_CHARS + 1)).is_err());
     }
 
     #[test]

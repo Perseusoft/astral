@@ -20,10 +20,12 @@ Commands:
       [Unreleased]. --check (alias --dry-run) prints the plan and writes nothing.
 
   release-notes <X.Y.Z> [--changelog PATH]
-      Print that version's CHANGELOG section (exit 1 if there is none).
+      Print that version's CHANGELOG section (exit 1 if there is none, or if it
+      has a stray `## ` heading or is over the size backstop).
 
-  preflight [--staged | --range <git-range>]
-      Check the version sources agree, then run gitleaks on the staged changes
+  preflight [--staged | --checks-only | --range <git-range>]
+      Check the version sources agree, the release notes extract cleanly, and
+      the Tauri crates and @tauri-apps packages agree in major.minor, then run gitleaks on the staged changes
       and on the commits since the last v* tag (or only what is named).
 ";
 
@@ -90,6 +92,8 @@ fn cmd_release_notes(args: &[String]) -> Result<(), String> {
     let body = changelog::section(&text, &version.to_string())
         .filter(|b| !b.is_empty())
         .ok_or_else(|| format!("CHANGELOG has no notes for [{version}]"))?;
+    // The same judgement the release workflow's preflight job relies on.
+    changelog::validate_notes(&body).map_err(|e| format!("CHANGELOG [{version}] notes {e}"))?;
     println!("{body}");
     Ok(())
 }
@@ -98,8 +102,9 @@ fn cmd_preflight(args: &[String]) -> Result<(), String> {
     let scope = match args {
         [] => preflight::Scope::Default,
         [flag] if flag == "--staged" => preflight::Scope::Staged,
+        [flag] if flag == "--checks-only" => preflight::Scope::ChecksOnly,
         [flag, range] if flag == "--range" => preflight::Scope::Range(range.clone()),
-        _ => return Err("usage: cargo xtask preflight [--staged | --range <git-range>]".into()),
+        _ => return Err("usage: cargo xtask preflight [--staged | --checks-only | --range <git-range>]".into()),
     };
     preflight::run(&repo_root(), &scope)
 }

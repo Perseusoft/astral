@@ -1,7 +1,8 @@
 # Required GitHub Actions secrets:
 #   LANDING_SSH_HOST       — VPS hostname or IP
 #   LANDING_SSH_USER       — SSH user
-#   LANDING_SSH_PASSWORD   — SSH password
+#   LANDING_SSH_PASSWORD   — SSH password (optional when the SSH_KEY secret is set)
+#   LANDING_SSH_KEY       — SSH private key (optional; used when set, the password is the fallback)
 #   LANDING_SSH_PORT       — SSH port (optional, default 22)
 #   LANDING_DEPLOY_PATH    — absolute path to the cloned repo on the VPS
 #
@@ -19,25 +20,65 @@ on:
       - '.github/workflows/deploy-landing.yml'
   workflow_dispatch:
 
+concurrency:
+  group: deploy-landing
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
+      - name: Require the deploy secrets
+        # A missing secret otherwise surfaces as an opaque SSH error from the
+        # action. Names only are printed, never values.
+        env:
+          LANDING_SSH_HOST: ${{ secrets.LANDING_SSH_HOST }}
+          LANDING_SSH_USER: ${{ secrets.LANDING_SSH_USER }}
+          LANDING_SSH_KEY: ${{ secrets.LANDING_SSH_KEY }}
+          LANDING_SSH_PASSWORD: ${{ secrets.LANDING_SSH_PASSWORD }}
+          LANDING_DEPLOY_PATH: ${{ secrets.LANDING_DEPLOY_PATH }}
+        shell: bash
+        run: |
+          missing=0
+          for name in LANDING_SSH_HOST LANDING_SSH_USER LANDING_DEPLOY_PATH; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Required secret $name is empty or not set."
+              missing=1
+            fi
+          done
+          if [ -z "${LANDING_SSH_KEY:-}" ] && [ -z "${LANDING_SSH_PASSWORD:-}" ]; then
+            echo "::error::Neither LANDING_SSH_KEY nor LANDING_SSH_PASSWORD is set; one of them is required."
+            missing=1
+          fi
+          exit "$missing"
+
       - name: SSH deploy
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.LANDING_SSH_HOST }}
           username: ${{ secrets.LANDING_SSH_USER }}
+          # Key auth when LANDING_SSH_KEY is set; the password is the fallback. An
+          # empty value is ignored by the action, so both lines can stay.
+          key: ${{ secrets.LANDING_SSH_KEY }}
           password: ${{ secrets.LANDING_SSH_PASSWORD }}
           port: ${{ secrets.LANDING_SSH_PORT || 22 }}
           script: |
             set -e
             cd "${{ secrets.LANDING_DEPLOY_PATH }}"
             git pull --ff-only origin main
-            # Tear down any existing landing container — including ones started
-            # outside compose (manual `docker run`) that would otherwise conflict
-            # on the fixed container_name `astral-landing`.
-            docker compose -f apps/landing/docker-compose.yml down --remove-orphans || true
-            docker rm -f astral-landing 2>/dev/null || true
-            docker compose -f apps/landing/docker-compose.yml up -d --build
+            # A container of this name started outside compose (manual `docker run`)
+            # would conflict on the fixed container_name; compose-owned ones are
+            # recreated in place by `up -d`, so only a non-compose one is removed.
+            if docker inspect astral-landing >/dev/null 2>&1 \
+               && [ -z "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' astral-landing)" ]; then
+              docker rm -f astral-landing
+            fi
+            # Build first, then swap: the running container stays up while the
+            # image builds, and a failed build leaves it untouched.
+            docker compose -f apps/landing/docker-compose.yml build
+            docker compose -f apps/landing/docker-compose.yml up -d --remove-orphans
+            # Health check from the VPS itself: the port is published on 127.0.0.1 only.
+            curl -fsS --retry 12 --retry-delay 5 --retry-connrefused --max-time 10 http://127.0.0.1:58420/ >/dev/null
+            echo "health check ok: http://127.0.0.1:58420/"
             docker image prune -f

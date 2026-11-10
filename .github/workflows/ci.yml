@@ -7,6 +7,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A newer push to the same ref supersedes the run in flight (the pull request
+# or main branch it belongs to). The results of the older commit are no longer
+# the ones anybody is waiting for.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Secrets in what this push or pull request adds — not the whole history,
   # which holds old, known-fake findings (.gitleaks.toml / .gitleaksignore).
@@ -14,6 +21,7 @@ jobs:
   # `cargo xtask preflight`.
   gitleaks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -55,6 +63,7 @@ jobs:
 
   test-rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -74,7 +83,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: stable
+          toolchain: 1.99.1
+          components: clippy
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -90,6 +100,15 @@ jobs:
 
       - name: Tests
         run: cargo test --all
+
+      # Informational: a known advisory in a dependency we do not control must
+      # not block a pull request, but it should be visible in the log. `cargo
+      # audit` reads Cargo.lock against the RustSec database.
+      - name: Dependency advisories (cargo audit, informational)
+        continue-on-error: true
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
 
   # Windows and macOS compile only in release.yml otherwise, so a cfg(windows)
   # or cfg(target_os = "macos") break would surface at tag time (#34). Check,
@@ -118,12 +137,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Informational until Windows is verified, see #34 (comment above).
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: stable
+          toolchain: 1.99.1
           components: clippy
 
       - name: Cache Cargo
@@ -148,11 +168,11 @@ jobs:
 
   test-ts:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The pnpm version is package.json's `packageManager` (action-setup reads it).
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
@@ -160,6 +180,16 @@ jobs:
       - run: pnpm install
       - run: pnpm type-check
       - run: pnpm test
+      # The Solid components run under their own vitest config (the JSX
+      # transform differs from the React shell's), so `pnpm test` does not
+      # include them. Same command as `pnpm test:components`.
+      - name: Solid component tests
+        run: pnpm vitest run --config apps/desktop/vitest.solid.config.ts
+      # Informational, like cargo audit: shows known advisories in production
+      # dependencies without blocking the pull request.
+      - name: Dependency advisories (pnpm audit, informational)
+        continue-on-error: true
+        run: pnpm audit --prod
       # Local plugins (#30): the music mock must keep passing the conformance
       # suite, and the suite must keep catching broken plugins. Plain Node, no deps.
       - name: Plugin mock conformance
@@ -183,6 +213,7 @@ jobs:
   # it. When it gets some, it gets a step here.
   test-gateway:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -190,9 +221,8 @@ jobs:
       # pnpm-managed (pnpm-lock.yaml, pnpm-workspace.yaml, and the `workspace:*`
       # link to @astral/uadp-core). The committed packages/astral-gateway/bun.lock
       # is not what a working local tree is built from.
+      # The pnpm version is package.json's `packageManager` (action-setup reads it).
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
@@ -222,11 +252,11 @@ jobs:
 
   build-landing:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # The pnpm version is package.json's `packageManager` (action-setup reads it).
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: 10
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
@@ -283,7 +313,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: stable
+          toolchain: 1.99.1
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -371,7 +401,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: stable
+          toolchain: 1.99.1
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
