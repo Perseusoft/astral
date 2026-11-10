@@ -401,6 +401,15 @@ async fn native_input(webview: &tauri::Webview, input: NativeInput) -> Result<Na
     on_webview(webview, Duration::from_secs(20), move |wk, mtm, tx| reply(&tx, deliver(wk, mtm, &input))).await
 }
 
+/// TIFF bytes to PNG bytes. Pure data in, pure data out: safe off the main thread.
+fn encode_png(tiff: &[u8]) -> Option<Vec<u8>> {
+    let data = objc2_foundation::NSData::with_bytes(tiff);
+    let rep = NSBitmapImageRep::imageRepWithData(&data)?;
+    // SAFETY: an empty properties dictionary; `rep` is owned by this thread.
+    let png = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    Some(png.to_vec())
+}
+
 async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<Vec<u8>, String> {
     on_webview(webview, Duration::from_secs(15), move |wk, mtm, tx| {
         // SAFETY: main thread; a fresh configuration; the block is
@@ -418,12 +427,24 @@ async fn snapshot(webview: &tauri::Webview, full_height: Option<f64>) -> Result<
                     return;
                 }
                 let image = &*image;
-                let png = image
-                    .TIFFRepresentation()
-                    .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
-                    .and_then(|rep| rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()))
-                    .map(|data| data.to_vec());
-                reply(&tx, png.ok_or_else(|| "could not encode the screenshot as PNG".to_owned()));
+                // Only the NSImage read stays on the main thread (an NSImage is
+                // not thread-safe); the bitmap decode and PNG encode run on a
+                // worker so the recorder's 4 fps does not stall the UI.
+                let Some(tiff) = image.TIFFRepresentation().map(|d| d.to_vec()) else {
+                    reply(&tx, Err("could not encode the screenshot as PNG".to_owned()));
+                    return;
+                };
+                let tx = Arc::clone(&tx);
+                let spawned = std::thread::Builder::new().name("astral-snapshot-png".into()).spawn({
+                    let tx = Arc::clone(&tx);
+                    move || {
+                        let png = encode_png(&tiff);
+                        reply(&tx, png.ok_or_else(|| "could not encode the screenshot as PNG".to_owned()));
+                    }
+                });
+                if spawned.is_err() {
+                    reply(&tx, Err("could not start the screenshot encoder".to_owned()));
+                }
             });
             wk.takeSnapshotWithConfiguration_completionHandler(Some(&cfg), &block);
         }

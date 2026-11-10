@@ -487,7 +487,7 @@ pub async fn browser_tab_open(
             let (resolved, label) = p.resolve()?;
             (Some(resolved), label)
         }
-        None => (None, None),
+        None => (chat_profile_for(&tab_id), None),
     };
 
     if let Some(webview) = app.get_webview(&label) {
@@ -647,6 +647,47 @@ pub async fn browser_tab_open(
     Ok(())
 }
 
+/// The profile a tab gets when the caller names none. A tab Astral's chat
+/// opened for itself (`panel-chat-*`, see `devmcp::open_tab_as`) is ephemeral,
+/// so it never shares cookies with the user's signed-in panels; every other
+/// tab stays `None`, i.e. the shared default store.
+fn chat_profile_for(tab_id: &str) -> Option<astral_mcp::server::TabProfile> {
+    tab_id.starts_with("panel-chat-").then_some(astral_mcp::server::TabProfile::Ephemeral)
+}
+
+/// Move a panel off-screen AND hide it, so WebKit/WebView2 stop rendering and
+/// throttle timers instead of running the page at full speed out of sight.
+///
+/// Linux keeps the off-screen move only: its panels live in a GtkOverlay whose
+/// placement `linux_panels` owns, and `linux_panels_probe` has not been run
+/// against a hidden child (not verified on Linux).
+fn park_webview(webview: &tauri::Webview<tauri::Wry>) -> Result<(), String> {
+    webview
+        .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
+        .map_err(|e| format!("set_position: {e}"))?;
+    #[cfg(target_os = "linux")]
+    crate::linux_panels::set_position(webview, HIDDEN_X, HIDDEN_Y);
+    // A mounted streaming surface keeps playing audio out of sight (Mini TV),
+    // so it is only moved, never hidden.
+    #[cfg(not(target_os = "linux"))]
+    if !webview.label().starts_with("astral-tab-streaming-app-") {
+        if let Err(e) = webview.hide() {
+            tracing::debug!("browser: webview.hide failed: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Undo [`park_webview`] once real bounds are set again.
+fn unpark_webview(webview: &tauri::Webview<tauri::Wry>) {
+    #[cfg(not(target_os = "linux"))]
+    if let Err(e) = webview.show() {
+        tracing::debug!("browser: webview.show failed: {e}");
+    }
+    #[cfg(target_os = "linux")]
+    let _ = webview;
+}
+
 /// Hide a specific tab's webview by moving it off-screen.
 #[tauri::command]
 pub async fn browser_tab_hide(app: AppHandle, tab_id: String) -> Result<(), String> {
@@ -660,11 +701,7 @@ pub async fn browser_tab_hide(app: AppHandle, tab_id: String) -> Result<(), Stri
         return Ok(());
     }
     if let Some(webview) = app.get_webview(&label) {
-        webview
-            .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
-            .map_err(|e| format!("set_position: {e}"))?;
-        #[cfg(target_os = "linux")]
-        crate::linux_panels::set_position(&webview, HIDDEN_X, HIDDEN_Y);
+        park_webview(&webview)?;
     }
     Ok(())
 }
@@ -681,11 +718,7 @@ pub async fn browser_tabs_hide_all(app: AppHandle) -> Result<(), String> {
             continue;
         }
         if let Some(webview) = app.get_webview(&label) {
-            webview
-                .set_position(LogicalPosition::new(HIDDEN_X, HIDDEN_Y))
-                .map_err(|e| format!("set_position: {e}"))?;
-            #[cfg(target_os = "linux")]
-            crate::linux_panels::set_position(&webview, HIDDEN_X, HIDDEN_Y);
+            park_webview(&webview)?;
         }
     }
     Ok(())
@@ -775,6 +808,7 @@ pub async fn browser_tab_set_bounds(
             .map_err(|e| format!("set_size: {e}"))?;
         #[cfg(target_os = "linux")]
         crate::linux_panels::set_bounds(&webview, x, y, w.max(1.0), h.max(1.0));
+        unpark_webview(&webview);
     }
     Ok(())
 }
@@ -813,6 +847,7 @@ pub async fn browser_tab_close(app: AppHandle, tab_id: String) -> Result<(), Str
     }
     #[cfg(target_os = "linux")]
     crate::linux_panels::forget(&label);
+    crate::devmcp::engine::forget(&label);
     super::streaming_app::forget_surface(&label);
     super::streaming_media::forget_mini(&label);
     super::streaming_media::forget(&app, &label);
@@ -874,7 +909,15 @@ fn inspector_opens_detached() {}
 
 #[cfg(test)]
 mod tests {
-    use super::{browser_ua, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
+    use super::{browser_ua, chat_profile_for, plist_short_version, FALLBACK_SAFARI_VERSION, WEBKIT_UA_PREFIX};
+    use astral_mcp::server::TabProfile;
+
+    #[test]
+    fn chat_tabs_default_to_an_ephemeral_profile() {
+        assert_eq!(chat_profile_for("panel-chat-0123456789"), Some(TabProfile::Ephemeral));
+        assert_eq!(chat_profile_for("panel-mcp-0123456789"), None);
+        assert_eq!(chat_profile_for("panel-1"), None);
+    }
 
     /// The shape of Safari's own `Info.plist`, which is XML — checked with
     /// `file(1)` rather than assumed, because a binary plist would make this

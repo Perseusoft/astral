@@ -327,6 +327,8 @@ pub struct DevMcp {
     /// to be sent once the throttle allows (`Some` = a send is scheduled).
     errors_throttle: Mutex<HashMap<String, (std::time::Instant, Option<ErrorGroup>)>>,
     pending_opens: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+    /// Wakes the drain ticker when it is parked (Developer mode off and no tab watched).
+    drain_wake: tokio::sync::Notify,
     server: tokio::sync::Mutex<Option<McpServer<DevMcp>>>,
     listening: Mutex<bool>,
     clients_cache: Mutex<Vec<ClientInfo>>,
@@ -1137,6 +1139,7 @@ pub fn init(app: &AppHandle) {
         installed: Mutex::new(HashMap::new()),
         errors_throttle: Mutex::new(HashMap::new()),
         pending_opens: Mutex::new(HashMap::new()),
+        drain_wake: tokio::sync::Notify::new(),
         server: tokio::sync::Mutex::new(None),
         listening: Mutex::new(false),
         clients_cache: Mutex::new(Vec::new()),
@@ -1164,12 +1167,16 @@ pub fn init(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut tick: u32 = 0;
         loop {
-            tokio::time::sleep(DRAIN_WATCHED_EVERY).await;
-            // Developer mode off: only tabs the drawer watches are captured.
+            // Parked (no timer at all) while Developer mode is off and no tab
+            // is watched; `drain_wake` is signalled by whatever changes that.
+            // A permit stored before this point makes `notified()` return
+            // at once, so a wake is never lost.
             let enabled = Host::settings(&*st).enabled;
             if !enabled && lock(&st.watched).is_empty() {
+                st.drain_wake.notified().await;
                 continue;
             }
+            tokio::time::sleep(DRAIN_WATCHED_EVERY).await;
             tick = tick.wrapping_add(1);
             let everyone = enabled && tick.is_multiple_of(DRAIN_OTHERS_EVERY_TICKS);
             let ids: Vec<String> = lock(&st.installed).keys().filter(|id| everyone || st.is_watched(id)).cloned().collect();
@@ -1316,6 +1323,7 @@ pub async fn apply_settings(settings: Settings) -> Result<DevMcpStatus, String> 
     let st = Arc::clone(state()?);
     save_settings(st.settings_path.as_ref(), &settings)?;
     *st.settings.write().unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
+    st.drain_wake.notify_one();
     st.apply_server().await;
     st.sync_capture();
     st.notify_resources_changed();
@@ -1466,6 +1474,7 @@ pub fn devtools_watch(webview: tauri::Webview, tab_id: String, on: bool) -> Resu
     if on {
         let label = label_of_tab(&tab_id).ok_or_else(|| format!("{tab_id} is not a tab"))?;
         lock(&st.watched).insert(tab_id.clone());
+        st.drain_wake.notify_one();
         // The document already showing never reported its navigation to the
         // feed (an errors-only tab's marks are kept, so usually it did).
         if let Some(url) = st.app.get_webview(&label).and_then(|wv| wv.url().ok()) {
@@ -1666,6 +1675,7 @@ pub fn watch(tab_id: &str, on: bool) -> Result<(), String> {
     if on {
         label_of_tab(tab_id).ok_or_else(|| format!("{tab_id} is not a tab"))?;
         lock(&st.watched).insert(tab_id.to_owned());
+        st.drain_wake.notify_one();
     } else {
         lock(&st.watched).remove(tab_id);
     }

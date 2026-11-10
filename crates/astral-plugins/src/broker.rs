@@ -350,6 +350,19 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tokio::task::spawn_blocking(f).await.map_err(|e| PluginError::Storage(e.to_string()))
 }
 
+/// `Ok` when `pid` is alive and (where the platform can tell) owns the
+/// listening socket on `port`; the bearer may then be sent there.
+fn owner_check(id: &str, pid: u32, port: u16) -> Result<(), PluginError> {
+    match registry::port_owner(pid, port) {
+        o if o.trusted() => Ok(()),
+        registry::Owner::Dead => Err(PluginError::NotRunning(id.to_owned())),
+        _ => Err(PluginError::Unreachable {
+            plugin: id.to_owned(),
+            reason: "the registry's process does not own the port; nothing was sent".to_owned(),
+        }),
+    }
+}
+
 fn subset(needed: &[String], held: &[String]) -> bool {
     needed.iter().all(|n| held.contains(n))
 }
@@ -614,6 +627,22 @@ impl PluginBroker {
         self.emit_presence(id, t, PluginStatus::Absent);
     }
 
+    /// Who owns `port` for the entry's registry pid; [`registry::Owner::Dead`]
+    /// when the entry has no registry file any more.
+    fn registry_owner(&self, id: &str, port: u16) -> registry::Owner {
+        let pid = lock(&self.inner.entries).get(id).and_then(|e| e.registry.as_ref()).map(|r| r.pid);
+        pid.map_or(registry::Owner::Dead, |pid| registry::port_owner(pid, port))
+    }
+
+    /// [`Self::mark_absent`] for the connection `generation`, unless a newer
+    /// connection has replaced it meanwhile.
+    fn mark_absent_if_current(&self, id: &str, generation: u64) {
+        let current = lock(&self.inner.entries).get(id).is_some_and(|e| e.conn.as_ref().map(|c| c.generation) == Some(generation));
+        if current {
+            self.mark_absent(id);
+        }
+    }
+
     fn expire_pairings(&self) {
         let now = Instant::now();
         let expired: Vec<(String, PluginType)> = {
@@ -830,7 +859,12 @@ impl PluginBroker {
             if !entries.contains_key(id) && !is_paired {
                 return Err(PluginError::UnknownPlugin(id.to_owned()));
             }
-            entries.get(id).and_then(|e| e.registry.as_ref()).map(|r| r.port)
+            // Best-effort unpair sends the bearer: only to a verified owner.
+            entries
+                .get(id)
+                .and_then(|e| e.registry.as_ref())
+                .filter(|r| owner_check(id, r.pid, r.port).is_ok())
+                .map(|r| r.port)
         };
         let vault = Arc::clone(&self.inner.vault);
         let token = {
@@ -886,14 +920,22 @@ impl PluginBroker {
     // ── Reading ──────────────────────────────────────────────────────────
 
     /// Port and manifest of a running, verified plugin.
+    ///
+    /// Every caller sends something to `127.0.0.1:<port>` next (the pairing
+    /// code, or the bearer), so this is where the registry's pid is checked:
+    /// alive and owning the listening socket, or the port may be squatted.
     fn present(&self, id: &str) -> Result<(u16, Arc<PluginManifest>), PluginError> {
-        let entries = lock(&self.inner.entries);
-        let e = entries.get(id).ok_or_else(|| PluginError::UnknownPlugin(id.to_owned()))?;
-        let reg = e.registry.as_ref().ok_or_else(|| PluginError::NotRunning(id.to_owned()))?;
-        let m = e.manifest.clone().ok_or_else(|| {
-            PluginError::Contract(e.error.clone().unwrap_or_else(|| format!("{id} has no valid manifest")))
-        })?;
-        Ok((reg.port, m))
+        let (pid, port, m) = {
+            let entries = lock(&self.inner.entries);
+            let e = entries.get(id).ok_or_else(|| PluginError::UnknownPlugin(id.to_owned()))?;
+            let reg = e.registry.as_ref().ok_or_else(|| PluginError::NotRunning(id.to_owned()))?;
+            let m = e.manifest.clone().ok_or_else(|| {
+                PluginError::Contract(e.error.clone().unwrap_or_else(|| format!("{id} has no valid manifest")))
+            })?;
+            (reg.pid, reg.port, m)
+        };
+        owner_check(id, pid, port)?;
+        Ok((port, m))
     }
 
     /// Every plugin: discovered, pairing, connected, and paired-but-absent.
@@ -1433,6 +1475,21 @@ async fn connection(weak: Weak<Inner>, id: String, port: u16, m: Arc<PluginManif
         let broker = PluginBroker { inner };
         let cfg = broker.inner.cfg.clone();
         let client = broker.client(&id, port);
+
+        // Dead pid: stop now. Live pid not owning the port: back off, send nothing.
+        let owner = broker.registry_owner(&id, port);
+        if owner == registry::Owner::Dead {
+            broker.mark_absent_if_current(&id, generation);
+            return;
+        }
+        if !owner.trusted() {
+            broker.set_status(&id, PluginStatus::Unreachable, Some(generation), Some("the registry's process does not own the port".into()));
+            let delay = backoff.map_or(cfg.reconnect_initial, |d| (d * 2).min(cfg.reconnect_max));
+            backoff = Some(delay);
+            drop(broker);
+            tokio::time::sleep(delay).await;
+            continue;
+        }
 
         broker.record_request(&id);
         let mut first = fetch_state(&client, &m, &token).await;
