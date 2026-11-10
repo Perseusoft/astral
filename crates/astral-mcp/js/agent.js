@@ -1414,6 +1414,48 @@ if (!globalThis.__astralDev) {
       const effect = key(el, combo);
       return { pressed: combo, effect, doc: DOC_ID, fingerprint: (args.ref || args.locator) ? fingerprint(el) : null };
     }
+    // Would this action submit a form? Read-only: in-process callers (Astral's
+    // own chat) ask the user before a click, Enter or Space submits something.
+    // args: {ref|locator, key?}. A target that does not resolve is reported as
+    // not submitting: the action itself then fails with its own error.
+    function submitCheck(args) {
+      const keyed = typeof args.key === 'string' && args.key !== '';
+      let el = null;
+      if (args.ref || args.locator) {
+        try { el = target(args); } catch (_) { return { submits: false, unresolved: true }; }
+      } else if (keyed) {
+        el = document.activeElement;
+      }
+      if (!el || el.nodeType !== 1) return { submits: false };
+      const submitterOf = (e) => {
+        const c = e.closest ? e.closest('button, input') : null;
+        if (!c || !c.form || c.disabled) return null;
+        if (c.localName === 'button') return c.type === 'submit' ? c : null;
+        return (c.type === 'submit' || c.type === 'image') ? c : null;
+      };
+      const NON_TEXT = new Set(['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden']);
+      let control = null;
+      if (!keyed) {
+        control = submitterOf(el);
+      } else if (/(^|\+)(enter|return)$/i.test(args.key)) {
+        control = submitterOf(el);
+        if (!control && el.localName === 'input' && el.form && !NON_TEXT.has(el.type)) control = el;
+      } else if (/(^|\+)(space|spacebar)$/i.test(args.key) || args.key === ' ') {
+        control = submitterOf(el);
+      }
+      const form = control && control.form;
+      if (!control || !form) return { submits: false };
+      const textual = control.localName === 'input' && !NON_TEXT.has(control.type);
+      const label = clean(textual ? (control.getAttribute('aria-label') || control.name || control.type) : (control.value || textOf(control, 0) || control.getAttribute('aria-label') || control.title || ''), 60);
+      let action = '';
+      try { const u = new URL(form.action, location.href); action = u.origin + u.pathname; } catch (_) {}
+      const how = keyed ? 'Press ' + clean(args.key, 20) + ' in' : 'Click';
+      const fname = clean(form.getAttribute('aria-label') || form.getAttribute('name') || form.id || '', 40);
+      return {
+        submits: true,
+        description: how + ' ' + (label ? '"' + label + '"' : 'a control') + ' to submit the form' + (fname ? ' "' + fname + '"' : '') + ' (' + String(form.method || 'get').toUpperCase() + (action ? ' ' + clean(action, 120) : '') + ')',
+      };
+    }
     // Native key presses, step 1: focus the target (if any) and arm the probe.
     function focusTarget(args) {
       let el = null;
@@ -1766,7 +1808,7 @@ if (!globalThis.__astralDev) {
     }
 
     const OPS = {
-      snapshot, find, point, click, type, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
+      snapshot, find, point, click, type, submitCheck, focusField, checkField, select, pressKey, focusTarget, scroll, waitFor,
       verifyText, verifyElement, verifyValue, readable, html, drainResources, info, evaluate, probe: probeResult,
       markAction, clearMarks,
       // The responsive layout probe (js/layout.js, appended to this library
@@ -1795,7 +1837,7 @@ if (!globalThis.__astralDev) {
     }
     const api = { call };
     if (globalThis.__ASTRAL_DEVMCP_TEST__ === true) {
-      api.__test = { shape, onlyInteractive, serialize, mergeTexts, describe, fnv1a, stableToken, matchText, KEY_RE, inpAdd, inpValue, clsAdd, perfSnapshot };
+      api.__test = { submitCheck, shape, onlyInteractive, serialize, mergeTexts, describe, fnv1a, stableToken, matchText, KEY_RE, inpAdd, inpValue, clsAdd, perfSnapshot };
     }
     return Object.freeze(api);
   })();
