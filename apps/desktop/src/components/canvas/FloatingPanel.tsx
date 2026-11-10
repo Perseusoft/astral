@@ -77,6 +77,7 @@ const ErrorBadge = lazy(() => import('../dev/ErrorInbox').then((m) => ({ default
 import { streamingStore } from '../../store/streaming';
 import { language } from '../../store/language';
 import { registerLocalPlayer, reportLocalPlayer } from '../../store/streaming-media';
+import { gatewayFetch } from '../../lib/gateway-fetch';
 import { formatDate, formatDateTime, formatNumber } from '../../lib/format-locale';
 import { AlertTriangleIcon, HeartIcon, MessageCircleIcon, BookmarkIcon, EyeIcon, PackageIcon, RepeatIcon, RepeatOneIcon, CheckIcon, SparkleIcon, StarFilledIcon } from '../../lib/icons';
 
@@ -5510,7 +5511,7 @@ const NoteEditorBody: Component<{ panel: PanelType; color: string }> = (props) =
 
     try {
       const body = note()?.content ?? noteData()?.body ?? '';
-      const res = await fetch(`${gatewayUrl()}/v1/agent/action`, {
+      const res = await gatewayFetch(`${gatewayUrl()}/v1/agent/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6462,7 +6463,7 @@ const ChartView: Component<{ parsed: { title: string; chart: ChartSpec; insight:
     }) : undefined;
 
     try {
-      const res = await fetch(`${gw}/v1/agent/chart-modify`, {
+      const res = await gatewayFetch(`${gw}/v1/agent/chart-modify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

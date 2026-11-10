@@ -8,6 +8,7 @@ import { t } from '../../i18n';
 import { isTauri } from '../../lib/platform';
 import { TALK_MODE_ENABLED } from '../../lib/features';
 import { agentSendText, agentSetModel } from '../../lib/commands';
+import { gatewayFetch } from '../../lib/gateway-fetch';
 import { applyModelSwitch } from '../../lib/model-switch';
 import { searchMode, setMode } from '../../store/search-mode';
 import { demoMode } from '../../store/demoMode';
@@ -364,7 +365,7 @@ const InputBar: Component = () => {
     // Dynamic greeting from the LLM on first open (not hardcoded)
     if (chatStore.messages.length === 0 && !isTauri()) {
       const greetingId = chatStore.addMessage('assistant', '');
-      fetch(`${GATEWAY_URL}/v1/chat`, {
+      gatewayFetch(`${GATEWAY_URL}/v1/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -436,7 +437,7 @@ const InputBar: Component = () => {
       const timeout = setTimeout(() => controller.abort(), 90000);
 
       const choice = modelChoice();
-      const res = await fetch(`${GATEWAY_URL}/v1/chat`, {
+      const res = await gatewayFetch(`${GATEWAY_URL}/v1/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

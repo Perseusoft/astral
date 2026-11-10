@@ -56,19 +56,25 @@ export const uadpRegisterDomain = (domain: string): Promise<void> =>
   invoke('uadp_register_domain', { domain });
 
 /**
- * Fresh X-Gateway-Sig value for the gateway's cost-bearing routes
- * (/v1/agent/action, /v1/tts). Signed in Rust — the key never reaches TS;
- * the signature itself expires in 30s. Empty string when no key configured
- * or outside Tauri (web mode has no key and the gateway skips verification).
+ * Gateway auth (astral-gw/2). Rust owns the app key and the install key; these
+ * wrappers only carry the request shape and get headers back. `body` must be
+ * the exact string the request will send. `path` is the path plus query,
+ * starting with `/v1/`. Tauri maps `serverTime` to Rust's `server_time`.
  */
-export async function gatewaySigHeaders(): Promise<Record<string, string>> {
-  try {
-    const sig = await invoke<string>('gateway_sign');
-    return sig ? { 'x-gateway-sig': sig } : {};
-  } catch {
-    return {};
-  }
-}
+export const gatewayAuthHeaders = (
+  method: string,
+  path: string,
+  body: string,
+): Promise<Record<string, string>> =>
+  invoke<Record<string, string>>('gateway_auth_headers', { method, path, body });
+
+/** `reason` is the 401 body's `retry` value. True means a retry is worthwhile. */
+export const gatewayAuthInvalidate = (reason: string): Promise<boolean> =>
+  invoke<boolean>('gateway_auth_invalidate', { reason });
+
+/** Record the clock offset from a `clock_skew` refusal. */
+export const gatewayAuthClock = (serverTime: number): Promise<void> =>
+  invoke<void>('gateway_auth_clock', { serverTime });
 
 export const uadpListServices = (): Promise<unknown[]> =>
   invoke('uadp_list_services');

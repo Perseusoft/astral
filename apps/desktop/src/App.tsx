@@ -203,7 +203,6 @@ const App: Component = () => {
         // means "do it here", which is what every step below does.
         try {
           const { refractViaGateway } = await import('./lib/prism-remote');
-          const { gatewaySigHeaders } = await import('./lib/commands');
           const { language, resolveLanguage } = await import('./store/language');
           let shareable: ((u: string) => Promise<boolean>) | null = null;
           try {
@@ -216,7 +215,6 @@ const App: Component = () => {
             gatewayUrl: gw,
             language: resolveLanguage(language()),
             shareable,
-            signHeaders: gatewaySigHeaders,
           });
           if (import.meta.env.DEV) console.log(`[agentic] gateway prism: ${remote.status}${remote.detail ? ` (${remote.detail})` : ''}`);
           if (remote.object) {
@@ -274,10 +272,10 @@ const App: Component = () => {
         // something. Here the cost is its network position: `{ url }` with no
         // `html` makes the GATEWAY fetch, and a server that fetches what it is
         // told is a capability worth keeping strangers away from.
-        const { gatewaySigHeaders } = await import('./lib/commands');
-        const res = await fetch(`${gw}/v1/agent/readability`, {
+        const { gatewayFetch } = await import('./lib/gateway-fetch');
+        const res = await gatewayFetch(`${gw}/v1/agent/readability`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(html ? { url, html } : { url }),
         });
         const json = await res.json();

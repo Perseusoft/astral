@@ -29,6 +29,8 @@ export type PrismOutcome =
   | { ok: true; cached: boolean; age_s: number; object: Record<string, unknown> }
   | { ok: false; reason: string; detail?: string };
 
+import { gatewayFetch } from './gateway-fetch';
+
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 /** How this attempt ended, for the status line and the dev console. */
@@ -57,7 +59,6 @@ export interface RemoteOptions {
   language: string;
   /** `prism_shareable` via Tauri; `null` when invoke is unavailable (playground). */
   shareable: ((url: string) => Promise<boolean>) | null;
-  signHeaders: () => Promise<Record<string, string>>;
   fetchImpl?: FetchLike;
   timeoutMs?: number;
 }
@@ -73,12 +74,12 @@ export async function refractViaGateway(url: string, opts: RemoteOptions): Promi
     if (!shareable) return { status: 'kept_local', object: null };
   }
 
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl ?? gatewayFetch;
   let outcome: PrismOutcome;
   try {
     const res = await fetchImpl(`${opts.gatewayUrl.replace(/\/+$/, '')}/v1/prism/refract`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await opts.signHeaders()) },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url, language: opts.language }),
       signal: AbortSignal.timeout(opts.timeoutMs ?? REMOTE_TIMEOUT_MS),
     });

@@ -5,7 +5,7 @@
 
 import { dataStore } from '../store/data';
 import type { DataItem } from '../store/data';
-import { gatewaySigHeaders } from './commands';
+import { gatewayFetch } from './gateway-fetch';
 import { language } from '../store/language';
 import { t } from '../i18n';
 
@@ -47,9 +47,9 @@ export async function runAgentAction(
     : undefined;
   const panelId = dataStore.spawnSynthesisPanel(action, sources, title);
   try {
-    const res = await fetch(`${gatewayUrl()}/v1/agent/action`, {
+    const res = await gatewayFetch(`${gatewayUrl()}/v1/agent/action`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action,
         items: sources.map(s => ({ id: s.id, ...extractBody(s) })),

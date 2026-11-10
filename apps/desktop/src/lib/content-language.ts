@@ -20,7 +20,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { t } from '../i18n';
 import { LANGUAGES, language, resolveLanguage } from '../store/language';
-import { gatewaySigHeaders } from './commands';
+import { gatewayFetch } from './gateway-fetch';
 
 /* ────────────────────────────────────────────────────────────────────
  * The wire shape (mirrors the Rust uadp-client and the gateway)
@@ -484,9 +484,9 @@ export async function requestTranslation(input: {
   const to = input.to ?? resolveLanguage(language());
   const untouched: TranslateResult['translation'] = { translated: 0, candidates: 0, cached: 0 };
   try {
-    const res = await fetch(`${GATEWAY_URL}/v1/uadp/translate`, {
+    const res = await gatewayFetch(`${GATEWAY_URL}/v1/uadp/translate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await gatewaySigHeaders()) },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         service_id: input.serviceId,
         from: input.from,
