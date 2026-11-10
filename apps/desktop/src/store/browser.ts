@@ -27,6 +27,13 @@ export interface BrowserPanelState {
    * profile on macOS before 14. Shown by the panel instead of a blank page.
    */
   openError?: string;
+  /**
+   * Why the last navigation (navigate, back, forward, reload) was refused by
+   * Rust. Cleared when the next one starts or a page loads. `failedUrl` is what
+   * a retry goes to.
+   */
+  error?: string;
+  failedUrl?: string;
 }
 
 interface State {
@@ -98,6 +105,40 @@ const opened = new Set<string>();
 /** Where Rust parks a hidden webview (`commands/browser.rs` `HIDDEN_X/Y`). */
 const OFF_SCREEN = -100_000;
 
+type Bounds = { x: number; y: number; w: number; h: number };
+
+/**
+ * What Rust was last told about each tab's frame, so an unchanged frame is not
+ * sent again (the sync runs on every animation frame while a panel is dragged
+ * and whenever any panel moves). `hiddenTabs` is the same for `browser_tab_hide`.
+ * Not reactive: only read to skip an IPC call.
+ */
+const lastBounds = new Map<string, Bounds>();
+const hiddenTabs = new Set<string>();
+
+function sameBounds(a: Bounds, b: Bounds): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+function describeError(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Point a tab at `url`, and on a refusal undo what the caller changed: stop
+ * the spinner, run `rollback`, and record the error for the panel to show.
+ */
+async function navigateOrFail(panelId: string, url: string, rollback?: () => void): Promise<void> {
+  try {
+    await browserTabNavigate(panelId, url);
+  } catch (e) {
+    if (!state.panels[panelId]) return;
+    console.error('[browser] navigation failed:', e);
+    rollback?.();
+    setState('panels', panelId, { isLoading: false, error: describeError(e), failedUrl: url });
+  }
+}
+
 export const browserStore = {
   getPanel(id: string): BrowserPanelState | undefined {
     return state.panels[id];
@@ -133,10 +174,13 @@ export const browserStore = {
       });
     }
     opened.add(panelId);
+    lastBounds.set(panelId, bounds);
+    hiddenTabs.delete(panelId);
     try {
       await browserTabOpen({ tabId: panelId, url, ...bounds, profile });
     } catch (e) {
       opened.delete(panelId);
+      lastBounds.delete(panelId);
       if (state.panels[panelId]) setState('panels', panelId, { isLoading: false, openError: String(e) });
       console.error('[browser] mount failed:', e);
     }
@@ -152,50 +196,81 @@ export const browserStore = {
    * Settings sheet is open. The body then finds the tab open and only moves it
    * into place (`setBounds`), so the page is not loaded twice.
    */
-  async mountHidden(panelId: string, initialUrl: string, size: { w: number; h: number } = { w: 900, h: 600 }) {
+  async mountHidden(
+    panelId: string,
+    initialUrl: string,
+    size: { w: number; h: number } = { w: 900, h: 600 },
+    profile?: TabProfile,
+  ) {
     if (opened.has(panelId)) return;
-    await browserStore.mount(panelId, initialUrl, { x: OFF_SCREEN, y: OFF_SCREEN, w: size.w, h: size.h });
+    await browserStore.mount(panelId, initialUrl, { x: OFF_SCREEN, y: OFF_SCREEN, w: size.w, h: size.h }, profile);
   },
 
-  async setBounds(panelId: string, bounds: { x: number; y: number; w: number; h: number }) {
+  /** Move/show the tab. Skipped when Rust already has exactly this frame. */
+  async setBounds(panelId: string, bounds: Bounds) {
     if (!state.panels[panelId]) return;
-    await browserTabSetBounds({ tabId: panelId, ...bounds }).catch(() => {});
+    const last = lastBounds.get(panelId);
+    if (last && sameBounds(last, bounds) && !hiddenTabs.has(panelId)) return;
+    lastBounds.set(panelId, bounds);
+    hiddenTabs.delete(panelId);
+    await browserTabSetBounds({ tabId: panelId, ...bounds }).catch((e) => {
+      // Forget it so the next sync sends the frame again.
+      lastBounds.delete(panelId);
+      console.warn('[browser] set bounds failed:', e);
+    });
   },
 
   async navigate(panelId: string, rawUrl: string) {
     const url = normalizeUserUrl(rawUrl);
     const p = state.panels[panelId];
     if (!p) return;
+    const before = { history: p.history, current: p.current };
+    const pushed = before.current + 1;
     setState('panels', panelId, (prev) => ({
       ...prev,
       history: [...prev.history.slice(0, prev.current + 1), url],
-      current: prev.current + 1,
+      current: pushed,
       isLoading: true,
+      error: undefined,
+      failedUrl: undefined,
     }));
-    await browserTabNavigate(panelId, url).catch(() => {});
+    await navigateOrFail(panelId, url, () => {
+      // Roll the push back, unless a page-loaded event has moved on already.
+      const now = state.panels[panelId];
+      if (now && now.current === pushed && now.history.length === pushed + 1) {
+        setState('panels', panelId, { history: before.history, current: before.current });
+      }
+    });
+  },
+
+  /** Try the navigation that failed again. */
+  async retry(panelId: string) {
+    const url = state.panels[panelId]?.failedUrl;
+    if (!url) return;
+    await browserStore.navigate(panelId, url);
   },
 
   async back(panelId: string) {
     const p = state.panels[panelId];
     if (!p || p.current <= 0) return;
-    setState('panels', panelId, 'current', p.current - 1);
-    setState('panels', panelId, 'isLoading', true);
-    await browserTabNavigate(panelId, p.history[p.current - 1]).catch(() => {});
+    const from = p.current;
+    setState('panels', panelId, { current: from - 1, isLoading: true, error: undefined, failedUrl: undefined });
+    await navigateOrFail(panelId, p.history[from - 1], () => setState('panels', panelId, 'current', from));
   },
 
   async forward(panelId: string) {
     const p = state.panels[panelId];
     if (!p || p.current >= p.history.length - 1) return;
-    setState('panels', panelId, 'current', p.current + 1);
-    setState('panels', panelId, 'isLoading', true);
-    await browserTabNavigate(panelId, p.history[p.current + 1]).catch(() => {});
+    const from = p.current;
+    setState('panels', panelId, { current: from + 1, isLoading: true, error: undefined, failedUrl: undefined });
+    await navigateOrFail(panelId, p.history[from + 1], () => setState('panels', panelId, 'current', from));
   },
 
   async reload(panelId: string) {
     const p = state.panels[panelId];
     if (!p) return;
-    setState('panels', panelId, 'isLoading', true);
-    await browserTabNavigate(panelId, p.history[p.current]).catch(() => {});
+    setState('panels', panelId, { isLoading: true, error: undefined, failedUrl: undefined });
+    await navigateOrFail(panelId, p.history[p.current]);
   },
 
   /**
@@ -216,15 +291,23 @@ export const browserStore = {
   },
 
   async toggleDevtools(panelId: string) {
-    await browserTabToggleDevtools(panelId).catch(() => {});
+    await browserTabToggleDevtools(panelId).catch((e) => console.warn('[browser] devtools toggle failed:', e));
   },
 
+  /** Park the tab off-screen. Skipped when it is already hidden. */
   async hide(panelId: string) {
-    await browserTabHide(panelId).catch(() => {});
+    if (hiddenTabs.has(panelId)) return;
+    hiddenTabs.add(panelId);
+    await browserTabHide(panelId).catch((e) => {
+      hiddenTabs.delete(panelId);
+      console.warn('[browser] hide failed:', e);
+    });
   },
 
   async close(panelId: string) {
     opened.delete(panelId);
+    lastBounds.delete(panelId);
+    hiddenTabs.delete(panelId);
     await browserTabClose(panelId).catch(() => {});
     setState('panels', (prev) => {
       const next = { ...prev };
@@ -304,6 +387,6 @@ listen<{ tab_id: string; url: string }>('browser:page-loaded', (event) => {
 
     let title = prev.title;
     try { title = new URL(url).hostname.replace(/^www\./, ''); } catch {}
-    return { ...prev, isLoading: false, history, current, title };
+    return { ...prev, isLoading: false, history, current, title, error: undefined, failedUrl: undefined };
   });
 }).catch(() => {});

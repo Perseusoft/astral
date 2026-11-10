@@ -37,7 +37,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataStore } from './data';
 import {
-  MINITV_OWNER_EVENT,
+  PLAYBACK_YIELD_EVENT,
+  PIP_CLOSED_EVENT,
   MINITV_POPOUT_EVENT,
   adoptMiniTvPlayback,
   applyMiniTvOwner,
@@ -503,7 +504,8 @@ describe('popping out', () => {
 
   it('names the event the other side has to listen for', () => {
     expect(MINITV_POPOUT_EVENT).toBe('astral:minitv-popout');
-    expect(MINITV_OWNER_EVENT).toBe('minitv:playback-owner');
+    expect(PLAYBACK_YIELD_EVENT).toBe('playback:yield');
+    expect(PIP_CLOSED_EVENT).toBe('pip:closed');
   });
 });
 

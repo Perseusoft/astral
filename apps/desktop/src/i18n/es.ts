@@ -2462,4 +2462,9 @@ export default {
   'bookmarks.export.done': 'Se exportaron {n} marcadores.',
   'settings.bookmarks.title': 'Marcadores',
   'settings.bookmarks.desc': 'Trae marcadores de Chrome, Edge, Brave, Arc, Firefox, Safari o un archivo HTML, o exporta los tuyos a HTML. Se quedan en este dispositivo.',
+  'browser.nav_failed': 'No se pudo cargar la página: {error}',
+  'browser.retry': 'Reintentar',
+  'root.error_title': 'Astral ha tenido un error inesperado',
+  'root.error_body': 'Recargar suele solucionarlo. Tus datos están guardados en este dispositivo.',
+  'root.error_reload': 'Recargar',
 } as Record<string, string>;

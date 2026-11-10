@@ -51,6 +51,7 @@ import {
   type DevMcpStatus,
   type DevMcpTabSharedEvent,
 } from '../lib/commands';
+import type { TabProfile } from '../lib/commands';
 import { isChatSession } from '../lib/browser-agent';
 import { isTauri } from '../lib/platform';
 import { t } from '../i18n';
@@ -303,7 +304,11 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
     console.warn('[devmcp] ignored an open-tab request with an unknown owner:', req);
     return null;
   }
-  const id = dataStore.spawnBrowserPanel(req.url, { id: req.tabId });
+  // The in-app chat's tab gets a throwaway jar, so what the chat browses never
+  // shares cookies or logins with the user's own tabs. An external agent's tab
+  // (no chat owner) keeps the default profile, as before.
+  const profile: TabProfile | undefined = chatOwner !== null ? { kind: 'ephemeral' } : undefined;
+  const id = dataStore.spawnBrowserPanel(req.url, { id: req.tabId, ...(profile ? { profile } : {}) });
   const panel = dataStore.panels.find((p) => p.id === id);
   if (panel?.hidden) dataStore.showPanel(id);
   if (chatOwner !== null) {
@@ -315,7 +320,7 @@ export function handleOpenTabRequest(req: DevMcpOpenTabRequest): string | null {
   setTimeout(() => {
     const still = dataStore.panels.find((p) => p.id === id);
     if (!still || browserStore.isOpen(id)) return;
-    void browserStore.mountHidden(id, req.url, { w: Math.max(320, still.width - 12), h: Math.max(200, still.height - 90) });
+    void browserStore.mountHidden(id, req.url, { w: Math.max(320, still.width - 12), h: Math.max(200, still.height - 90) }, profile);
   }, OPEN_TAB_FALLBACK_MS);
   return id;
 }

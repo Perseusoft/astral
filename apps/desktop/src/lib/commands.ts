@@ -96,14 +96,8 @@ export type SecretScope = 'byok' | 'uadp' | 'session';
 export const secretSet = (scope: SecretScope, key: string, value: string): Promise<void> =>
   invoke('secret_set', { scope, key, value });
 
-export const secretGet = (scope: SecretScope, key: string): Promise<string | null> =>
-  invoke('secret_get', { scope, key });
-
 export const secretDelete = (scope: SecretScope, key: string): Promise<void> =>
   invoke('secret_delete', { scope, key });
-
-export const secretList = (scope: SecretScope): Promise<string[]> =>
-  invoke('secret_list', { scope });
 
 // ── Browser commands ──────────────────────────────────────────────────────────
 
