@@ -64,7 +64,19 @@ jobs:
   test-rust:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The debug build of every test binary (webkit2gtk and friends) with full
+    # debuginfo filled the runner's disk ("No space left on device" from
+    # rustc-LLVM). No debuginfo and no incremental cache keep it small.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Linux dependencies
@@ -90,6 +102,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> target"
+          # Its own cache: this job builds with different profile settings.
+          shared-key: test-rust-nodebug
 
       - name: Clippy
         # Pre-alpha: allow dead_code + unused_imports (scaffolded modules not yet
