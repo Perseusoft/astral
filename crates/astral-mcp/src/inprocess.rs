@@ -29,12 +29,32 @@
 //! ## Confirmation gate
 //!
 //! "Ask the user before you submit, pay, delete or send" is enforced here,
-//! not only in the prompt. A `click` on a submit control (`button` without
-//! `type=button` inside a form, `input[type=submit|image]`), Enter in a form
-//! field, Space on a submit button, `type` with `submit` (or a newline), and
-//! the same steps inside a `batch`, do **not** run on their own: the call
-//! ends with code `needs_confirmation` and a [`Confirmation`] (a human-readable
-//! description plus a one-time token). Use [`InProcess::call_checked`] to get it.
+//! not only in the prompt, for the in-app chat only (external MCP clients and
+//! saved tests never go through this gate). What the page's `submitCheck`
+//! (`js/agent.js`) says needs the user, and so does **not** run on its own:
+//!
+//! * a `click` on a `<label>` (wrapping or `for=`) resolves to its control first;
+//! * a native submit: a `click` on a submit `button` or `input[type=submit|image]`
+//!   inside a form, Enter in a form's text field, Enter or Space on that button;
+//! * a `click` (or Enter or Space) on a `button` (any type), `[role=button]`,
+//!   link or `input[type=button]` whose visible label or `aria-label` starts
+//!   with send, submit, pay, buy, purchase, order, place order, checkout, delete,
+//!   remove, confirm, transfer, publish, post, sign, accept, unsubscribe or
+//!   cancel subscription, or enviar, pagar, comprar, pedir, eliminar, borrar,
+//!   confirmar, transferir, publicar, firmar, aceptar;
+//! * Enter (without Shift) in a `<textarea>` or `[contenteditable]` outside a form;
+//! * `type` with `submit` (or a newline in the text), which presses Enter;
+//! * the same steps inside a `batch`.
+//!
+//! **Not gated**: a page script that calls `fetch` or `XMLHttpRequest` by
+//! itself, a `<select>` `onchange`, navigating to a GET URL (a link whose label
+//! is not in the list above, or the `navigate` tool, which is only fenced by
+//! origin), and any control whose label is not in the list. A false positive
+//! only costs a prompt, so the list errs toward asking.
+//!
+//! A gated call ends with code `needs_confirmation` and a [`Confirmation`] (a
+//! human-readable description, with no field values, plus a one-time token).
+//! Use [`InProcess::call_checked`] to get it.
 //! The host asks the user, then either re-issues the *same* call with the
 //! token (`call_checked(.., Some(token))`) or calls [`InProcess::decline`].
 //! The token is bound to this caller, this action and what the user was shown,

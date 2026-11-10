@@ -212,9 +212,21 @@ test('a snapshot without observers says what is unsupported instead of 0', () =>
 function fakeForm(extra = {}) {
   return { method: 'post', action: 'https://shop.example/pay?x=1', getAttribute: (k) => (k === 'name' ? 'checkout' : null), id: '', ...extra };
 }
+// `closest` understands the plain selectors submitCheck uses: tag, [role=button], input[type=x], and lists of them.
 function fakeEl(localName, type, form, extra = {}) {
-  const el = { nodeType: 1, localName, type, form, disabled: false, value: '', name: '', title: '', getAttribute: () => null, ...extra };
-  el.closest = (sel) => (sel === 'button, input' && (localName === 'button' || localName === 'input') ? el : null);
+  const { text, ...rest } = extra;
+  const el = { nodeType: 1, localName, type, form, disabled: false, value: '', name: '', title: '', getAttribute: (k) => (rest.attrs && rest.attrs[k]) || null, childNodes: text ? [{ nodeType: 3, nodeValue: text }] : [], ...rest };
+  const matches = (sel) => {
+    const m = /^([a-z]*)(?:\[([a-z-]+)(?:=([a-z]+))?\])?$/.exec(sel.trim());
+    if (!m) return false;
+    const [, tag, attr, val] = m;
+    if (tag && tag !== localName) return false;
+    if (!attr) return true;
+    if (attr === 'type') return type === val;
+    if (attr === 'role') return (rest.attrs && rest.attrs.role) === val;
+    return false;
+  };
+  el.closest = (sel) => (rest.closestMap && rest.closestMap[sel]) || (sel.split(',').some(matches) ? el : null);
   return el;
 }
 function check(el, key) {
@@ -238,4 +250,66 @@ test('submitCheck: Enter in a form field and a submit button submit; type=button
   assert.equal(check(field, 'Space').submits, false, 'Space in a text field types a space');
   assert.equal(check(fakeEl('button', 'button', f, { value: 'Cancel' }), 'Enter').submits, false);
   assert.equal(check(fakeEl('button', 'submit', f, { disabled: true }), 'Enter').submits, false);
+});
+
+// A click: submitCheckEl with the element a ref would have resolved to.
+function click(el) {
+  ctx.location = { href: 'https://shop.example/cart' };
+  ctx.document = { activeElement: null };
+  return T.submitCheckEl(el, {}, false);
+}
+
+test('submitCheck: a button-like control with a risky label is gated, in English and Spanish', () => {
+  for (const label of ['Send', 'Pay now', 'Buy it', 'Place order', 'Delete account', 'Remove', 'Confirm', 'Transfer funds', 'Publish', 'Post', 'Sign out', 'Accept all', 'Unsubscribe', 'Cancel subscription', 'Enviar', 'Pagar ahora', 'Comprar', 'Eliminar', 'Borrar', 'Confirmar', 'Firmar', 'Aceptar']) {
+    for (const [tag, type, attrs] of [['button', 'button', {}], ['div', '', { role: 'button' }], ['a', '', {}], ['input', 'button', {}]]) {
+      const el = fakeEl(tag, type, null, tag === 'input' ? { value: label, attrs } : { text: label, attrs });
+      const r = check(el, 'Enter');
+      assert.equal(r.submits, true, `${tag}[${label}]`);
+      assert.match(r.description, /^Press Enter on ".+" \(a control whose label suggests/);
+      const c = click(el);
+      assert.equal(c.submits, true, `click ${tag}[${label}]`);
+      assert.match(c.description, /^Click ".+" \(a control whose label suggests/);
+    }
+  }
+  // aria-label counts too, and the description never carries a field value.
+  const named = fakeEl('button', 'button', null, { attrs: { 'aria-label': '  DELETE item ' }, value: '' });
+  assert.equal(check(named, 'Enter').submits, true);
+  const sneaky = fakeEl('input', 'text', null, { value: 'delete me' });
+  assert.equal(check(sneaky, 'Enter').submits, false, 'a text field value is not a label');
+});
+
+test('submitCheck: a plain navigation link, a Next button and an unrelated control are not gated', () => {
+  for (const label of ['Next', 'Next page', 'Home', 'Previous', 'Details', 'Show more', 'Search']) {
+    assert.equal(check(fakeEl('a', '', null, { text: label }), 'Enter').submits, false, label);
+    assert.equal(check(fakeEl('button', 'button', null, { text: label }), 'Enter').submits, false, label);
+    assert.equal(click(fakeEl('a', '', null, { text: label })).submits, false, `click ${label}`);
+  }
+  assert.equal(check(fakeEl('button', 'button', null, { text: 'Delete', disabled: true }), 'Enter').submits, false, 'disabled');
+});
+
+test('submitCheck: Enter in a textarea or editable region outside a form is gated, with a form or Shift it is not', () => {
+  const area = fakeEl('textarea', 'textarea', null);
+  const r = check(area, 'Enter');
+  assert.equal(r.submits, true);
+  assert.match(r.description, /Press Enter in a text box that is not part of a form/);
+  assert.equal(check(area, 'Shift+Enter').submits, false, 'Shift+Enter is a newline');
+  assert.equal(check(fakeEl('textarea', 'textarea', fakeForm()), 'Enter').submits, false, 'inside a form Enter is a newline');
+  assert.equal(check(fakeEl('div', '', null, { isContentEditable: true }), 'Enter').submits, true);
+  assert.equal(check(fakeEl('div', '', null, { isContentEditable: true, closestMap: { form: fakeForm() } }), 'Enter').submits, false);
+  assert.equal(check(fakeEl('div', '', null, { isContentEditable: false }), 'Enter').submits, false);
+  assert.equal(check(area, 'a').submits, false, 'only Enter');
+});
+
+test('submitCheck: a label that wraps or points at a submit control resolves to it', () => {
+  const f = fakeForm();
+  const submit = fakeEl('button', 'submit', f, { value: 'Pay now' });
+  const label = fakeEl('label', '', null, { control: submit });
+  const el = fakeEl('span', '', null, { closestMap: { label } });
+  const out = click(el);
+  assert.equal(out.submits, true);
+  assert.match(out.description, /^Click "Pay now" to submit the form "checkout" \(POST /);
+  // A label of an ordinary field is not a submit.
+  const field = fakeEl('input', 'text', f, { name: 'q' });
+  const l2 = fakeEl('label', '', null, { control: field });
+  assert.equal(click(fakeEl('span', '', null, { closestMap: { label: l2 } })).submits, false);
 });

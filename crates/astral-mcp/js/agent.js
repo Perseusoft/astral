@@ -1414,10 +1414,26 @@ if (!globalThis.__astralDev) {
       const effect = key(el, combo);
       return { pressed: combo, effect, doc: DOC_ID, fingerprint: (args.ref || args.locator) ? fingerprint(el) : null };
     }
-    // Would this action submit a form? Read-only: in-process callers (Astral's
-    // own chat) ask the user before a click, Enter or Space submits something.
+    // Would this action submit something? Read-only: in-process callers
+    // (Astral's own chat) ask the user before an action that may submit a
+    // form, send, pay, delete or post. Gated, in this order:
+    //   1. a click on a <label> that resolves to a submit control (the control);
+    //   2. a native submit: a submit button / <input type=submit|image> with a
+    //      form, Enter in a form's text field, Enter or Space on that button;
+    //   3. a button, [role=button], link or <input type=button> whose visible
+    //      label or aria-label starts with a RISKY word (send, pay, delete, ...);
+    //   4. Enter (without Shift) in a <textarea> or [contenteditable] that is
+    //      not inside a form.
+    // NOT gated: a page script that calls fetch on its own, a <select>
+    // onchange, navigating to a GET URL (a link whose label is not risky, the
+    // navigate tool). A false positive only costs a prompt, so it asks.
     // args: {ref|locator, key?}. A target that does not resolve is reported as
     // not submitting: the action itself then fails with its own error.
+    const RISKY_WORDS = [
+      'send', 'submit', 'pay', 'buy', 'purchase', 'order', 'place order', 'checkout', 'delete', 'remove', 'confirm', 'transfer', 'publish', 'post', 'sign', 'accept', 'unsubscribe', 'cancel subscription',
+      'enviar', 'pagar', 'comprar', 'pedir', 'eliminar', 'borrar', 'confirmar', 'transferir', 'publicar', 'firmar', 'aceptar',
+    ];
+    const PRESSABLE = 'button, [role=button], a, input[type=button], input[type=submit], input[type=image]';
     function submitCheck(args) {
       const keyed = typeof args.key === 'string' && args.key !== '';
       let el = null;
@@ -1426,25 +1442,63 @@ if (!globalThis.__astralDev) {
       } else if (keyed) {
         el = document.activeElement;
       }
+      return submitCheckEl(el, args, keyed);
+    }
+    function submitCheckEl(el, args, keyed) {
       if (!el || el.nodeType !== 1) return { submits: false };
+      // A click on a label (for= or wrapping) is a click on its control.
+      if (!keyed && el.closest) {
+        const lab = el.closest('label');
+        if (lab && lab.control && lab.control.nodeType === 1) el = lab.control;
+      }
       const submitterOf = (e) => {
         const c = e.closest ? e.closest('button, input') : null;
         if (!c || !c.form || c.disabled) return null;
         if (c.localName === 'button') return c.type === 'submit' ? c : null;
         return (c.type === 'submit' || c.type === 'image') ? c : null;
       };
+      const labelsOf = (c) => {
+        let visible = '';
+        try { visible = textOf(c, 0); } catch (_) {}
+        return [c.getAttribute && c.getAttribute('aria-label'), visible, c.value, c.title].map((t) => clean(t, 80)).filter(Boolean);
+      };
+      const riskyControl = (e) => {
+        const c = e.closest ? e.closest(PRESSABLE) : null;
+        if (!c || c.disabled) return null;
+        const labels = labelsOf(c);
+        const hit = labels.find((t) => { const l = t.toLowerCase(); return RISKY_WORDS.some((w) => l.startsWith(w)); });
+        return hit ? { control: c, label: hit } : null;
+      };
       const NON_TEXT = new Set(['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'range', 'color', 'hidden']);
+      const isEnter = keyed && /(^|\+)(enter|return)$/i.test(args.key);
+      const isSpace = keyed && (/(^|\+)(space|spacebar)$/i.test(args.key) || args.key === ' ');
       let control = null;
       if (!keyed) {
         control = submitterOf(el);
-      } else if (/(^|\+)(enter|return)$/i.test(args.key)) {
+      } else if (isEnter) {
         control = submitterOf(el);
         if (!control && el.localName === 'input' && el.form && !NON_TEXT.has(el.type)) control = el;
-      } else if (/(^|\+)(space|spacebar)$/i.test(args.key) || args.key === ' ') {
+      } else if (isSpace) {
         control = submitterOf(el);
       }
       const form = control && control.form;
-      if (!control || !form) return { submits: false };
+      if (!control || !form) {
+        // Not a native submit. A button-like control with a risky label.
+        if (!keyed || isEnter || isSpace) {
+          const r = riskyControl(el);
+          if (r) {
+            const how = keyed ? 'Press ' + clean(args.key, 20) + ' on' : 'Click';
+            return { submits: true, description: how + ' "' + clean(r.label, 60) + '" (a control whose label suggests it sends, pays, deletes or otherwise changes something)' };
+          }
+        }
+        // Enter (no Shift) in a text area or editable region that is not in a form.
+        if (isEnter && !/shift\+/i.test(args.key)) {
+          const editable = el.localName === 'textarea' || el.isContentEditable === true;
+          const inForm = el.form || (el.closest ? el.closest('form') : null);
+          if (editable && !inForm) return { submits: true, description: 'Press ' + clean(args.key, 20) + ' in a text box that is not part of a form (it may send or post what is typed)' };
+        }
+        return { submits: false };
+      }
       const textual = control.localName === 'input' && !NON_TEXT.has(control.type);
       const label = clean(textual ? (control.getAttribute('aria-label') || control.name || control.type) : (control.value || textOf(control, 0) || control.getAttribute('aria-label') || control.title || ''), 60);
       let action = '';
@@ -1837,7 +1891,7 @@ if (!globalThis.__astralDev) {
     }
     const api = { call };
     if (globalThis.__ASTRAL_DEVMCP_TEST__ === true) {
-      api.__test = { submitCheck, shape, onlyInteractive, serialize, mergeTexts, describe, fnv1a, stableToken, matchText, KEY_RE, inpAdd, inpValue, clsAdd, perfSnapshot };
+      api.__test = { submitCheck, submitCheckEl, shape, onlyInteractive, serialize, mergeTexts, describe, fnv1a, stableToken, matchText, KEY_RE, inpAdd, inpValue, clsAdd, perfSnapshot };
     }
     return Object.freeze(api);
   })();
