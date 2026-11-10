@@ -476,12 +476,12 @@ different amounts:
 
 | Mechanism | What it is | Where |
 |---|---|---|
-| \`X-Astral-Install\` | A credential **this gateway issued** at \`/v1/install/enroll\`. Identifies which install to charge and which one to revoke. Does **not** prove the caller is Astral — enrolment is open | every paid path, enforced per \`GATEWAY_INSTALL_MODE\` |
+| \`X-Astral-Install\` | A credential **this gateway issued** at \`/v1/install/enroll\`. Identifies which install to charge and which one to revoke. Does **not** prove the caller is Astral — enrolment is open | every paid path, and the fetch-bearing \`/v1/agent/readability\`, \`/v1/mark/resolve\`, \`/v1/web/search\` and \`/v1/prism/refract\` (which spend no paid request but are rate-bounded per install); enforced per \`GATEWAY_INSTALL_MODE\` |
 | \`Authorization: Bearer <jwt>\` | Real user auth, and **optional** — no token means anonymous, not rejected | the \`/v1/chat\` surface |
 | \`X-Astral-Admin-Token\` | The operator's own secret, never shipped in a client — real auth | revoke, restore, recent, and the money figures in \`/v1/quota\` |
 | \`X-Gateway-Sig\` | A signature over method, path, time and body hash with an app key compiled into Astral builds. A gate, **not auth** — a key in a binary can be extracted; it makes a bare URL useless and rotates per release. Skipped entirely when no app key is configured | the cost- and fetch-bearing POSTs, and enrolment |
 | \`X-Astral-Install-Sig\` | Ed25519 proof that the caller holds the private key of the install its token names (enrolled as \`public_key\`). Enforced for any install that has a key, and for all paid calls under \`GATEWAY_INSTALL_POP=required\` | the paid paths and \`/v1/install/refresh\` |
-| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\` (redacted), the listing GETs, \`GET /v1/mark/{key}\`, \`/v1/agent/readability\`, \`/v1/mark/resolve\`, \`/v1/web/search\` |
+| nothing | genuinely anonymous | \`/health\`, \`/v1/quota\` (redacted), the listing GETs, \`GET /v1/mark/{key}\` |
 
 ## What limits spend, and what identity did and did not buy
 
