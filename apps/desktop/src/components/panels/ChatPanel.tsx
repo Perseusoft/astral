@@ -9,6 +9,7 @@ import { exampleQueries } from '../../lib/example-queries';
 import ThoughtTrace from '../chat/ThoughtTrace';
 import BrowserTurn from '../chat/BrowserTurn';
 import BrowseModeBar from '../chat/BrowseModeBar';
+import ChatConfirm from '../chat/ChatConfirm';
 import { browseEnabled, newBrowserConversation, stopBrowserTurn } from '../../store/browser-agent';
 import { asContentLanguageReport } from '../../lib/content-language';
 import { serviceMapFrom } from '../../lib/service-map';
@@ -994,6 +995,8 @@ const ChatPanel: Component<Props> = (props) => {
             }}
           </For>
         </Show>
+        {/* The browsing agent asks before it acts (#22). */}
+        <ChatConfirm />
       </div>
 
       {/* Browser mode (#17): the site(s) this chat controls, Reset, Off. */}

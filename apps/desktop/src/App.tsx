@@ -9,6 +9,7 @@ import { installMiniTvPopoutBridge } from './lib/minitv-popout';
 import { installStreamingMediaBridge } from './store/streaming-media';
 import { installDevMcpBridge } from './store/devmcp';
 import { SHOW_CHAT_EVENT, installBrowserAgentBridge } from './store/browser-agent';
+import { installChatConfirmBridge } from './store/chat-confirm';
 import { installDevtoolsErrorsBridge } from './store/devtools-errors';
 import { installDevtoolsActivityBridge, toggleDrawer } from './store/devtools-activity';
 import { installPluginsBridge } from './store/plugins';
@@ -351,6 +352,8 @@ const App: Component = () => {
     // The chat's browser mode (#17): live `chat-browser:step` events, and
     // "show the chat" when the mode is turned on, since its steps render there.
     onCleanup(installBrowserAgentBridge());
+    // The browsing agent's "allow this?" prompts (`chat:confirm-request`).
+    onCleanup(installChatConfirmBridge());
     const showChat = () => setChatMode('sidebar');
     window.addEventListener(SHOW_CHAT_EVENT, showChat);
     onCleanup(() => window.removeEventListener(SHOW_CHAT_EVENT, showChat));
