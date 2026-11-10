@@ -117,11 +117,15 @@ fn invalidate(scope: &str, key: &str) {
 /// native dialog that Rust shows and only the user can answer.
 #[tauri::command]
 pub async fn secret_set(
+    webview: tauri::Webview,
     app: tauri::AppHandle,
     scope: String,
     key: String,
     value: String,
 ) -> Result<(), String> {
+    // Defence in depth: the ACL grants these to the main webview only, and the
+    // command re-checks the caller's label as the chat confirmation does.
+    crate::devmcp::main_only(&webview)?;
     check_scope(&scope)?;
     check_key(&key)?;
     if value.is_empty() {
@@ -152,10 +156,14 @@ pub async fn secret_set(
 /// through a native dialog first, for the same reason `secret_set` does.
 #[tauri::command]
 pub async fn secret_delete(
+    webview: tauri::Webview,
     app: tauri::AppHandle,
     scope: String,
     key: String,
 ) -> Result<(), String> {
+    // Defence in depth: the ACL grants these to the main webview only, and the
+    // command re-checks the caller's label as the chat confirmation does.
+    crate::devmcp::main_only(&webview)?;
     check_scope(&scope)?;
     check_key(&key)?;
     if exists(&scope, &key).await? {

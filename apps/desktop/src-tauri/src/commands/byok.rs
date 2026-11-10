@@ -65,7 +65,8 @@ fn probe_body(model: String) -> Value {
 /// reply of at most five tokens carries nothing the caller did not already
 /// know it asked for.
 #[tauri::command]
-pub async fn byok_llm_complete(provider: String, body: Value) -> Result<Value, String> {
+pub async fn byok_llm_complete(webview: tauri::Webview, provider: String, body: Value) -> Result<Value, String> {
+    crate::devmcp::main_only(&webview)?;
     let p = Provider::from_str(&provider).map_err(|e| e.to_string())?;
     let model = validated_model(&body)?;
     client()
@@ -76,7 +77,8 @@ pub async fn byok_llm_complete(provider: String, body: Value) -> Result<Value, S
 
 /// Whether a key is stored for `provider`. Returns a boolean, never the key.
 #[tauri::command]
-pub async fn byok_llm_has_key(provider: String) -> Result<bool, String> {
+pub async fn byok_llm_has_key(webview: tauri::Webview, provider: String) -> Result<bool, String> {
+    crate::devmcp::main_only(&webview)?;
     // Validate the provider string first so callers get a clear error on typo.
     let p = Provider::from_str(&provider).map_err(|e| e.to_string())?;
     // A keychain read is a synchronous OS call (on macOS it may wait on a consent

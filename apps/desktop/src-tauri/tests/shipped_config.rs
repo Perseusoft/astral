@@ -1213,6 +1213,34 @@ fn only_the_main_window_may_answer_the_chats_confirmation() {
     assert_eq!(code.matches("main_only(&webview)?;").count(), 1, "the command re-checks the caller's label");
 }
 
+/// The key commands (BYOK and the keychain writer) are for the main webview
+/// only: Settings and onboarding live there, nothing else calls them. The ACL
+/// already says so (`default.json` is for `main`); each command also re-checks
+/// the caller's label, as the chat confirmation does.
+#[test]
+fn the_key_commands_are_main_window_only_and_recheck_the_caller() {
+    let default = granted_by("capabilities/default.json");
+    for (file, command, grant) in [
+        ("src/commands/secret.rs", "secret_set", "secret-set"),
+        ("src/commands/secret.rs", "secret_delete", "secret-delete"),
+        ("src/commands/byok.rs", "byok_llm_complete", "byok-llm-complete"),
+        ("src/commands/byok.rs", "byok_llm_has_key", "byok-llm-has-key"),
+    ] {
+        assert!(default.contains(grant), "default.json must grant {grant}");
+        for other in ["capabilities/streaming-media.json", "capabilities/pip.json"] {
+            assert!(!granted_by(other).contains(grant), "{other} grants {grant}");
+        }
+        let source = std::fs::read_to_string(src_tauri().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let code = strip_comments(&source);
+        let start = code.find(&format!("pub async fn {command}(")).unwrap_or_else(|| panic!("{command} not found in {file}"));
+        let body = &code[start..];
+        let body = &body[..body.find("#[tauri::command]").unwrap_or(body.len())];
+        let signature = &body[..body.find("{\n").expect("a body")];
+        assert!(signature.contains("webview: tauri::Webview"), "{command} must take the calling webview");
+        assert!(body.contains("main_only(&webview)?;"), "{command} must re-check the caller's label");
+    }
+}
+
 /// Bookmarks (#35): main window only, every command re-checks the caller's
 /// label, `dialog:allow-save` is granted for the HTML export, and the only
 /// path-taking commands go through the `.html`/`.htm` check.
