@@ -40,6 +40,9 @@ import {
   testsHistoryRecent,
   testsOpenCollectionReport,
   testsList,
+  testsApproveReadOnly,
+  testsRevokeReadOnly,
+  isReadOnlyCancel,
   testsOpenReport,
   testsPause,
   testsResume,
@@ -228,10 +231,43 @@ export const savedTests = {
   collectionError,
   envSaveError,
   envSaving,
+  approvalError: (id: string): string | undefined => approvalErrors()[id],
+  approvalBusy: (id: string): boolean => approvalBusy().has(id),
 };
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Why the last approve/revoke failed, per test id (a cancel is not an error). */
+const [approvalErrors, setApprovalErrors] = createSignal<Record<string, string>>({});
+const [approvalBusy, setApprovalBusy] = createSignal<ReadonlySet<string>>(new Set());
+
+/**
+ * Approve or revoke a saved test's `readOnly` claim. Rust shows the native
+ * confirmation; the returned `SavedTest` replaces the row. Cancelling the
+ * dialog is silent.
+ */
+export async function setReadOnlyApproval(test: SavedTest, approve: boolean): Promise<void> {
+  const id = test.id;
+  if (approvalBusy().has(id)) return;
+  setApprovalBusy((s) => new Set(s).add(id));
+  setApprovalErrors((e) => {
+    const { [id]: _drop, ...rest } = e;
+    return rest;
+  });
+  try {
+    const updated = approve ? await testsApproveReadOnly(id, test.projectRoot) : await testsRevokeReadOnly(id, test.projectRoot);
+    setTests((list) => list.map((t) => (t.id === id ? updated : t)));
+  } catch (error) {
+    if (!isReadOnlyCancel(error)) setApprovalErrors((e) => ({ ...e, [id]: message(error) }));
+  } finally {
+    setApprovalBusy((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    });
+  }
 }
 
 export function setRunOptions(patch: Partial<RunOptions>): void {

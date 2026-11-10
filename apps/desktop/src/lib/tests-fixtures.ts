@@ -88,6 +88,8 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         credentials: ['devlab.demo'],
         author: 'agent',
         readOnly: false,
+        readOnlyDeclared: false,
+        readOnlyApproved: false,
         createdAt: now - 2 * HOUR,
         updatedAt: now - 2 * HOUR,
         path: `${FIXTURE_PROJECT}/.astral/tests/login-demo.astral.js`,
@@ -110,6 +112,8 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         credentials: [],
         author: 'agent',
         readOnly: false,
+        readOnlyDeclared: false,
+        readOnlyApproved: false,
         createdAt: now - HOUR,
         lastRun: { runId: 'r-old-2', status: 'failed', at: now - 30 * 60_000, durationMs: 5_100 },
       },
@@ -128,6 +132,8 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         credentials: [],
         author: 'human',
         readOnly: true,
+        readOnlyDeclared: true,
+        readOnlyApproved: true,
         createdAt: now - 48 * HOUR,
       },
       steps: smoke,
@@ -583,6 +589,15 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
         if (typeof args.projectRoot === 'string') list = list.filter((t) => t.projectRoot === args.projectRoot);
         if (typeof args.ticket === 'string') list = list.filter((t) => (t.ticket ?? '').includes(String(args.ticket)));
         return answer(list) as Promise<T>;
+      }
+      case 'tests_approve_read_only':
+      case 'tests_revoke_read_only': {
+        const s = scripts.find((x) => x.test.id === args.id);
+        if (!s) throw new Error(`no test ${String(args.id)}`);
+        const approve = command === 'tests_approve_read_only';
+        if (approve && !s.test.readOnlyDeclared) throw new Error('the test does not declare readOnly');
+        s.test = { ...s.test, readOnlyApproved: approve, readOnly: approve };
+        return answer(s.test) as Promise<T>;
       }
       case 'tests_get': {
         const s = scripts.find((x) => x.test.id === args.id);

@@ -46,6 +46,8 @@ const test = (over: Partial<SavedTest>): SavedTest => ({
   credentials: [],
   author: 'agent',
   readOnly: false,
+  readOnlyDeclared: false,
+  readOnlyApproved: false,
   createdAt: 1_000,
   ...over,
 });

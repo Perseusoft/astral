@@ -1438,6 +1438,10 @@ export interface SavedTest {
    * Rust refuses every other test (`tests_run`) and collections skip them.
    */
   readOnly: boolean;
+  /** The script's own header claims `readOnly` (a claim, not a permission). */
+  readOnlyDeclared: boolean;
+  /** The user approved that claim in a native dialog; only then does `readOnly` hold. */
+  readOnlyApproved: boolean;
   /** Epoch ms (or ISO). */
   createdAt: number | string;
   updatedAt?: number | string;
@@ -1762,6 +1766,17 @@ function defined(args: Record<string, unknown>): Record<string, unknown> {
 export const testsList = (filter: { projectRoot?: string; ticket?: string } = {}): Promise<SavedTest[]> =>
   testsBackend.invoke<SavedTest[]>('tests_list', defined(filter));
 
+/** Rust asks the user in a native dialog; cancelling rejects with `cancelled by the user`. */
+export const testsApproveReadOnly = (id: string, projectRoot?: string): Promise<SavedTest> =>
+  testsBackend.invoke<SavedTest>('tests_approve_read_only', defined({ id, projectRoot }));
+
+export const testsRevokeReadOnly = (id: string, projectRoot?: string): Promise<SavedTest> =>
+  testsBackend.invoke<SavedTest>('tests_revoke_read_only', defined({ id, projectRoot }));
+
+/** The rejection `tests_approve_read_only` gives when the user cancels the dialog. */
+export const isReadOnlyCancel = (error: unknown): boolean =>
+  (error instanceof Error ? error.message : String(error)).includes('cancelled by the user');
+
 export const testsGet = (id: string, projectRoot?: string): Promise<SavedTestDetail> =>
   testsBackend.invoke<SavedTestDetail>('tests_get', defined({ id, projectRoot }));
 
@@ -1906,6 +1921,28 @@ export interface BrowserStepEvent {
 }
 
 export const CHAT_BROWSER_STEP_EVENT = 'chat-browser:step';
+
+/** In-chat confirmation (`agent_runtime/chat_confirm.rs`). */
+export const CHAT_CONFIRM_REQUEST_EVENT = 'chat:confirm-request';
+export const CHAT_CONFIRM_RESOLVED_EVENT = 'chat:confirm-resolved';
+
+export interface ChatConfirmRequest {
+  id: string;
+  tool: string;
+  /** Contains page-controlled words: render as plain text only. */
+  summary: string;
+  origin: string | null;
+}
+
+export type ChatConfirmOutcome = 'allowed' | 'declined' | 'timeout';
+
+export interface ChatConfirmResolved {
+  id: string;
+  outcome: ChatConfirmOutcome;
+}
+
+export const chatConfirmRespond = (id: string, allow: boolean): Promise<void> =>
+  invoke<void>('chat_confirm_respond', { id, allow });
 
 /** One browser turn. Resolves with the model's final answer. */
 export const agentBrowserTurn = (args: BrowserTurnArgs): Promise<BrowserTurnResult> =>

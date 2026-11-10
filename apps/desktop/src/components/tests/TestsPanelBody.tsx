@@ -73,6 +73,7 @@ import {
   openEnvEditor,
   openRunReport,
   openTicketUrl,
+  setReadOnlyApproval,
   pauseRun,
   refreshTests,
   requestPlayCollection,
@@ -348,7 +349,62 @@ const TestRow: Component<{ test: SavedTest; willSkip?: boolean }> = (props) => {
           <TemporaryBadge test={test()} />
         </Show>
       </button>
+      <ReadOnlyApproval test={test()} />
     </li>
+  );
+};
+
+/**
+ * The test's own `readOnly` claim is not enough to run on a protected env: the
+ * user approves it here (Rust asks in a native dialog). Nothing renders for a
+ * test that does not declare it.
+ */
+const ReadOnlyApproval: Component<{ test: SavedTest }> = (props) => {
+  const busy = () => savedTests.approvalBusy(props.test.id);
+  return (
+    <Show when={props.test.readOnlyDeclared || props.test.readOnlyApproved}>
+      <div data-tests-approval={props.test.id} style={{ padding: '0 12px 6px 42px', display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+        <Show
+          when={props.test.readOnlyApproved}
+          fallback={
+            <>
+              <div style={{ 'font-size': '10px', color: 'var(--text-ghost)' }}>{t('tests.approve.explain')}</div>
+              <div>
+                <button
+                  type="button"
+                  data-tests-approve={props.test.id}
+                  disabled={busy()}
+                  style={LINK_BTN}
+                  onClick={() => void setReadOnlyApproval(props.test, true)}
+                >
+                  {t('tests.approve.action')}
+                </button>
+              </div>
+            </>
+          }
+        >
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-size': '10px', color: 'var(--text-muted)' }}>
+            <span data-tests-approved={props.test.id}>{t('tests.approve.approved')}</span>
+            <button
+              type="button"
+              data-tests-revoke={props.test.id}
+              disabled={busy()}
+              style={LINK_BTN}
+              onClick={() => void setReadOnlyApproval(props.test, false)}
+            >
+              {t('tests.approve.revoke')}
+            </button>
+          </div>
+        </Show>
+        <Show when={savedTests.approvalError(props.test.id)}>
+          {(err) => (
+            <div role="alert" data-tests-approval-error style={{ 'font-size': '10px', color: WARN }}>
+              {err()}
+            </div>
+          )}
+        </Show>
+      </div>
+    </Show>
   );
 };
 
