@@ -208,3 +208,23 @@ describe('the bridge and the reset', () => {
     expect(store.savedTests.configs()).toEqual([]);
   });
 });
+
+describe('read-only approval rows', () => {
+  it('replaces only the row of the same id in the same project', async () => {
+    const mk = (root: string, over: Record<string, unknown> = {}) => ({
+      id: 'dup', slug: 'dup', name: 'Dup', projectRoot: root, temporary: false, record: 'off', credentials: [],
+      author: 'human', readOnly: false, readOnlyDeclared: true, readOnlyApproved: false, contentHash: 'h1', createdAt: 1, ...over,
+    });
+    const rows = [mk('/p/a'), mk('/p/b')];
+    spy.mockImplementation(async (cmd: string) => {
+      if (cmd === 'tests_list') return rows;
+      if (cmd === 'tests_approve_read_only') return mk('/p/a', { readOnly: true, readOnlyApproved: true });
+      return backend.invoke(cmd);
+    });
+    await store.refreshTests();
+    const dup = () => store.savedTests.list().filter((t) => t.id === 'dup');
+    await store.setReadOnlyApproval(dup()[0], true);
+    expect(dup().map((t) => [t.projectRoot, t.readOnlyApproved])).toEqual([['/p/a', true], ['/p/b', false]]);
+    expect(calls('tests_approve_read_only')[0]).toEqual({ id: 'dup', projectRoot: '/p/a', seenHash: 'h1' });
+  });
+});

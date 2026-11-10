@@ -1442,6 +1442,8 @@ export interface SavedTest {
   readOnlyDeclared: boolean;
   /** The user approved that claim in a native dialog; only then does `readOnly` hold. */
   readOnlyApproved: boolean;
+  /** Hash of the script as Rust read it; sent back as `seenHash` when approving. */
+  contentHash: string;
   /** Epoch ms (or ISO). */
   createdAt: number | string;
   updatedAt?: number | string;
@@ -1767,11 +1769,15 @@ export const testsList = (filter: { projectRoot?: string; ticket?: string } = {}
   testsBackend.invoke<SavedTest[]>('tests_list', defined(filter));
 
 /** Rust asks the user in a native dialog; cancelling rejects with `cancelled by the user`. */
-export const testsApproveReadOnly = (id: string, projectRoot?: string): Promise<SavedTest> =>
-  testsBackend.invoke<SavedTest>('tests_approve_read_only', defined({ id, projectRoot }));
+export const testsApproveReadOnly = (id: string, seenHash: string, projectRoot?: string): Promise<SavedTest> =>
+  testsBackend.invoke<SavedTest>('tests_approve_read_only', defined({ id, projectRoot, seenHash }));
 
 export const testsRevokeReadOnly = (id: string, projectRoot?: string): Promise<SavedTest> =>
   testsBackend.invoke<SavedTest>('tests_revoke_read_only', defined({ id, projectRoot }));
+
+/** The rejection `tests_approve_read_only` gives when the file changed after the user opened the row. */
+export const isReadOnlyStale = (error: unknown): boolean =>
+  (error instanceof Error ? error.message : String(error)).includes('changed since you opened it');
 
 /** The rejection `tests_approve_read_only` gives when the user cancels the dialog. */
 export const isReadOnlyCancel = (error: unknown): boolean =>

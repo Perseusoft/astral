@@ -48,6 +48,7 @@ const test = (over: Partial<SavedTest>): SavedTest => ({
   readOnly: false,
   readOnlyDeclared: false,
   readOnlyApproved: false,
+  contentHash: 'h',
   createdAt: 1_000,
   ...over,
 });

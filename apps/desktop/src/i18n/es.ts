@@ -2245,6 +2245,7 @@ export default {
   'tests.approve.action': 'Aprobar como solo lectura',
   'tests.approve.approved': 'Aprobada como solo lectura',
   'tests.approve.revoke': 'Quitar aprobación',
+  'tests.approve.stale': 'La prueba cambió desde que la abriste. Revisa la versión nueva y vuelve a aprobarla.',
   'chat.confirm.title': 'Confirma una acción',
   'chat.confirm.origin': 'Sitio: {origin}',
   'chat.confirm.allow': 'Permitir',

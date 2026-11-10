@@ -90,6 +90,7 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         readOnly: false,
         readOnlyDeclared: false,
         readOnlyApproved: false,
+        contentHash: 'hash-t-login-1',
         createdAt: now - 2 * HOUR,
         updatedAt: now - 2 * HOUR,
         path: `${FIXTURE_PROJECT}/.astral/tests/login-demo.astral.js`,
@@ -114,6 +115,7 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         readOnly: false,
         readOnlyDeclared: false,
         readOnlyApproved: false,
+        contentHash: 'hash-t-cart-1',
         createdAt: now - HOUR,
         lastRun: { runId: 'r-old-2', status: 'failed', at: now - 30 * 60_000, durationMs: 5_100 },
       },
@@ -134,6 +136,7 @@ export function fixtureScripts(now = FIXTURE_NOW): FixtureScript[] {
         readOnly: true,
         readOnlyDeclared: true,
         readOnlyApproved: true,
+        contentHash: 'hash-t-smoke-1',
         createdAt: now - 48 * HOUR,
       },
       steps: smoke,
@@ -244,6 +247,8 @@ export interface TestsFixtureBackend extends TestsBackend {
   runCollectionAsAgent(collectionId: string, startedBy: string, env?: string): string;
   /** Every collection run state emitted, in order. */
   collectionEvents: CollectionRun[];
+  /** The script file changed on disk: new `contentHash`, and the approval (if any) is gone. */
+  editTest(testId: string): void;
   /** Turn Developer mode (scripts, tests) off/on: off, `tests_run` refuses as Rust does. */
   setDeveloperMode(on: boolean): void;
   /** Every `invoke`, in order, with its arguments. */
@@ -592,10 +597,13 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
       }
       case 'tests_approve_read_only':
       case 'tests_revoke_read_only': {
-        const s = scripts.find((x) => x.test.id === args.id);
+        const s = scripts.find((x) => x.test.id === args.id && (args.projectRoot == null || x.test.projectRoot === args.projectRoot));
         if (!s) throw new Error(`no test ${String(args.id)}`);
         const approve = command === 'tests_approve_read_only';
         if (approve && !s.test.readOnlyDeclared) throw new Error('the test does not declare readOnly');
+        if (approve && args.seenHash !== s.test.contentHash) {
+          throw new Error('the test changed since you opened it: review it again');
+        }
         s.test = { ...s.test, readOnlyApproved: approve, readOnly: approve };
         return answer(s.test) as Promise<T>;
       }
@@ -768,6 +776,11 @@ export function createTestsFixtureBackend(opts: { tickMs?: number; now?: () => n
     runCollectionAsAgent: (collectionId, startedBy, env) =>
       startCollection({ projectRoot: FIXTURE_PROJECT, collectionId, ...(env ? { env } : {}) }, startedBy),
     collectionEvents,
+    editTest: (testId) => {
+      const s = scripts.find((x) => x.test.id === testId);
+      if (!s) return;
+      s.test = { ...s.test, contentHash: `${s.test.contentHash}-edited`, readOnlyApproved: false, readOnly: false };
+    },
     setDeveloperMode: (on) => {
       developerMode = on;
     },

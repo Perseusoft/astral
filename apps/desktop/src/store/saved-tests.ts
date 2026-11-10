@@ -43,6 +43,7 @@ import {
   testsApproveReadOnly,
   testsRevokeReadOnly,
   isReadOnlyCancel,
+  isReadOnlyStale,
   testsOpenReport,
   testsPause,
   testsResume,
@@ -243,6 +244,25 @@ function message(error: unknown): string {
 const [approvalErrors, setApprovalErrors] = createSignal<Record<string, string>>({});
 const [approvalBusy, setApprovalBusy] = createSignal<ReadonlySet<string>>(new Set());
 
+/** Replace the row of `updated`: same id in the same project (two projects may share an id). */
+function replaceTest(list: readonly SavedTest[], updated: SavedTest): SavedTest[] {
+  return list.map((row) => (isSameTest(row, updated) ? updated : row));
+}
+
+function isSameTest(a: SavedTest, b: SavedTest): boolean {
+  return a.id === b.id && (a.projectRoot ? sameRoot(a.projectRoot, b.projectRoot) : !b.projectRoot);
+}
+
+/** Re-read one test from Rust so the row shows the version on disk. */
+async function reloadTest(test: SavedTest): Promise<void> {
+  try {
+    const fresh = (await testsList(test.projectRoot ? { projectRoot: test.projectRoot } : {})).find((row) => isSameTest(row, test));
+    if (fresh) setTests((list) => replaceTest(list, fresh));
+  } catch {
+    // The inline message already tells the user; a later refresh picks it up.
+  }
+}
+
 /**
  * Approve or revoke a saved test's `readOnly` claim. Rust shows the native
  * confirmation; the returned `SavedTest` replaces the row. Cancelling the
@@ -257,10 +277,15 @@ export async function setReadOnlyApproval(test: SavedTest, approve: boolean): Pr
     return rest;
   });
   try {
-    const updated = approve ? await testsApproveReadOnly(id, test.projectRoot) : await testsRevokeReadOnly(id, test.projectRoot);
-    setTests((list) => list.map((t) => (t.id === id ? updated : t)));
+    const updated = approve
+      ? await testsApproveReadOnly(id, test.contentHash, test.projectRoot)
+      : await testsRevokeReadOnly(id, test.projectRoot);
+    setTests((list) => replaceTest(list, updated));
   } catch (error) {
-    if (!isReadOnlyCancel(error)) setApprovalErrors((e) => ({ ...e, [id]: message(error) }));
+    if (isReadOnlyStale(error)) {
+      setApprovalErrors((e) => ({ ...e, [id]: t('tests.approve.stale') }));
+      await reloadTest(test);
+    } else if (!isReadOnlyCancel(error)) setApprovalErrors((e) => ({ ...e, [id]: message(error) }));
   } finally {
     setApprovalBusy((s) => {
       const next = new Set(s);

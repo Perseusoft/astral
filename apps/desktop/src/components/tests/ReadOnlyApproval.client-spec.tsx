@@ -41,6 +41,7 @@ const base = (over: Partial<SavedTest>): SavedTest => ({
   readOnly: false,
   readOnlyDeclared: false,
   readOnlyApproved: false,
+  contentHash: 'h',
   createdAt: 1,
   ...over,
 });
@@ -52,7 +53,7 @@ beforeEach(async () => {
   const backend = fixtures.createTestsFixtureBackend();
   tests = [
     base({ id: 'plain', name: 'Plain' }),
-    base({ id: 'claims', name: 'Claims', readOnlyDeclared: true }),
+    base({ id: 'claims', name: 'Claims', readOnlyDeclared: true, contentHash: 'seen-1' }),
     base({ id: 'approved', name: 'Approved', readOnly: true, readOnlyDeclared: true, readOnlyApproved: true }),
   ];
   spy = vi.fn((cmd: string, args?: Record<string, unknown>) => {
@@ -87,7 +88,7 @@ describe('read-only approval', () => {
   it('approving updates the row from the returned test', async () => {
     q('[data-tests-approve="claims"]')!.click();
     await settle();
-    expect(spy).toHaveBeenCalledWith('tests_approve_read_only', { id: 'claims' });
+    expect(spy).toHaveBeenCalledWith('tests_approve_read_only', { id: 'claims', seenHash: 'seen-1' });
     expect(q('[data-tests-approved="claims"]')).not.toBeNull();
     expect(q('[data-tests-approve="claims"]')).toBeNull();
   });
@@ -119,5 +120,26 @@ describe('read-only approval', () => {
     q('[data-tests-approve="claims"]')!.click();
     await settle();
     expect(q('[data-tests-approval-error]')!.textContent).toContain('not writable');
+  });
+
+  it('a test that changed since it was opened shows a message and reloads the row', async () => {
+    const orig = spy.getMockImplementation()!;
+    spy.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'tests_approve_read_only') {
+        tests = tests.map((t) => (t.id === 'claims' ? { ...t, contentHash: 'seen-2', name: 'Claims v2' } : t));
+        return Promise.reject('the test changed since you opened it: review it again');
+      }
+      return orig(cmd, args);
+    });
+    q('[data-tests-approve="claims"]')!.click();
+    await settle();
+    expect(q('[data-tests-approval-error]')!.textContent).toContain('changed since you opened it');
+    expect(host.textContent).toContain('Claims v2');
+    expect(q('[data-tests-approve="claims"]')).not.toBeNull();
+    // The next click sends the hash of the reloaded row.
+    spy.mockClear();
+    q('[data-tests-approve="claims"]')!.click();
+    await settle();
+    expect(spy).toHaveBeenCalledWith('tests_approve_read_only', { id: 'claims', seenHash: 'seen-2' });
   });
 });

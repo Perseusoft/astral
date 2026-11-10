@@ -2297,6 +2297,7 @@ export default {
   'tests.approve.action': 'Approve as read-only',
   'tests.approve.approved': 'Approved read-only',
   'tests.approve.revoke': 'Remove approval',
+  'tests.approve.stale': 'The test changed since you opened it. Review the new version and approve again.',
   'chat.confirm.title': 'Confirm an action',
   'chat.confirm.origin': 'Site: {origin}',
   'chat.confirm.allow': 'Allow',
