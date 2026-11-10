@@ -323,7 +323,7 @@ impl SentinelClient {
                 let refusal: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
                 if refusal["error"] == "bad_signature" && refusal["reason"] == "clock_skew" {
                     if let Some(server_time) = refusal["server_time"].as_f64() {
-                        if self.signer.set_clock(server_time).is_ok() {
+                        if self.signer.set_clock_for(crate::gateway_auth::Service::Sentinel, server_time).is_ok() {
                             continue;
                         }
                     }

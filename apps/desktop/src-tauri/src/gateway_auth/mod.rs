@@ -297,8 +297,12 @@ pub struct GatewayAuth {
     init: OnceCell<()>,
     /// `server_now - local_now` in ms, learned by Rust (a `clock_skew` refusal
     /// to a request it made, or the `Date` header of `/health`); never set by
-    /// the webview. Bounded by [`MAX_CLOCK_OFFSET_MS`].
+    /// the webview. Bounded by [`MAX_CLOCK_OFFSET_MS`]. This is the gateway's;
+    /// Sentinel runs on another host with its own clock, so it has its own
+    /// offset (`sentinel_offset_ms`): one shared value would be corrected back
+    /// and forth by two hosts that disagree.
     offset_ms: AtomicI64,
+    sentinel_offset_ms: AtomicI64,
     /// When the webview last asked for a resync, and whether that one worked.
     /// Held across the request, so concurrent callers share one resync.
     last_resync: tokio::sync::Mutex<Option<(Instant, bool)>>,
@@ -344,6 +348,7 @@ impl GatewayAuth {
             state: Arc::default(),
             init: OnceCell::new(),
             offset_ms: AtomicI64::new(0),
+            sentinel_offset_ms: AtomicI64::new(0),
             last_resync: tokio::sync::Mutex::new(None),
             tuning: Tuning::default(),
             enabled: true,
@@ -372,8 +377,21 @@ impl GatewayAuth {
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
     }
 
+    fn offset_of(&self, service: Service) -> &AtomicI64 {
+        match service {
+            Service::Gateway => &self.offset_ms,
+            Service::Sentinel => &self.sentinel_offset_ms,
+        }
+    }
+
+    /// The time to sign with for `service`: this device's clock plus that
+    /// service's own learned offset.
+    fn now_ms_for(&self, service: Service) -> u64 {
+        Self::local_ms().saturating_add(self.offset_of(service).load(Ordering::Relaxed)).max(0) as u64
+    }
+
     fn now_ms(&self) -> u64 {
-        Self::local_ms().saturating_add(self.offset_ms.load(Ordering::Relaxed)).max(0) as u64
+        self.now_ms_for(Service::Gateway)
     }
 
     /// Adopt the server's clock (unix ms) as an offset from this device's.
@@ -381,6 +399,11 @@ impl GatewayAuth {
     /// hours from the local clock (the offset is applied with saturating
     /// arithmetic besides, so no value can overflow it).
     pub(crate) fn set_clock(&self, server_time_ms: f64) -> Result<(), String> {
+        self.set_clock_for(Service::Gateway, server_time_ms)
+    }
+
+    /// [`Self::set_clock`] for the clock of one service.
+    pub(crate) fn set_clock_for(&self, service: Service, server_time_ms: f64) -> Result<(), String> {
         if !server_time_ms.is_finite() || server_time_ms <= 0.0 {
             return Err("the server time must be a positive number of milliseconds".into());
         }
@@ -390,7 +413,7 @@ impl GatewayAuth {
             tracing::warn!("[gateway] ignored a server clock that is more than 24 h from this device's clock");
             return Err("the server clock is too far from this device's clock".into());
         };
-        self.offset_ms.store(offset, Ordering::Relaxed);
+        self.offset_of(service).store(offset, Ordering::Relaxed);
         Ok(())
     }
 
@@ -438,7 +461,7 @@ impl GatewayAuth {
 
     /// Every proof header for one request, signed at one `unix_ms`.
     fn build_headers(&self, service: Service, method: &str, path: &str, body: &[u8], who: &SignAs) -> Vec<(String, String)> {
-        let ts = self.now_ms();
+        let ts = self.now_ms_for(service);
         let install_id = who.install.as_ref().map_or("", |(id, _)| id.as_str());
         let canonical = sign::canonical(service, method, path, ts, body, install_id);
         let mut out = Vec::with_capacity(3);

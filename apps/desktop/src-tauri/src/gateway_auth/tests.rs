@@ -942,3 +942,27 @@ async fn the_matching_origin_gets_the_three_headers_whatever_its_spelling() {
         assert_eq!(headers.len(), 3, "{origin}");
     }
 }
+
+// -- each service has its own clock (review N2) ------------------------------------
+
+/// Two hosts with different clocks: what Sentinel's `clock_skew` taught the signer
+/// must not move the time the gateway's requests are signed with, or each service
+/// would correct the other's offset in turn.
+#[tokio::test]
+async fn the_gateways_and_sentinels_clock_offsets_are_independent() {
+    let auth = signer(Arc::new(MemStore::default()), true);
+    let ts = |service: Service| {
+        let sig = auth.build_headers(service, "POST", "/v1/x", b"{}", &SignAs::default()).into_iter().find(|(n, _)| n == "X-Gateway-Sig").expect("app proof").1;
+        sig.split('.').nth(2).expect("ts").parse::<i64>().expect("numeric ts")
+    };
+    let near = |a: i64, b: i64| (a - b).abs() < 5_000;
+    auth.set_clock_for(Service::Gateway, local_ms() as f64 + 600_000.0).expect("gateway +10 min");
+    auth.set_clock_for(Service::Sentinel, local_ms() as f64 - 1_200_000.0).expect("sentinel -20 min");
+    assert!(near(ts(Service::Gateway), local_ms() as i64 + 600_000), "the gateway keeps its offset");
+    assert!(near(ts(Service::Sentinel), local_ms() as i64 - 1_200_000), "Sentinel has its own");
+    // Learning Sentinel's again leaves the gateway's alone, and the reverse.
+    auth.set_clock_for(Service::Sentinel, local_ms() as f64 + 30_000.0).expect("sentinel");
+    assert!(near(ts(Service::Gateway), local_ms() as i64 + 600_000));
+    auth.set_clock(local_ms() as f64 - 90_000.0).expect("gateway");
+    assert!(near(ts(Service::Sentinel), local_ms() as i64 + 30_000));
+}
