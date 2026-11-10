@@ -125,9 +125,13 @@ user can open as `report.html`.
 - `test_history({id})`: a test's past runs, to tell a new failure from a flaky
   one.
 - `envs.<name>.protected: true` marks a production-like env: only tests whose
-  header has `readOnly: true` run there. Do not edit `protected` or add
-  `readOnly` to get a test through, and do not pass `readOnly` to `test_save`
-  to make a test fit a protected env: that decision is the user's. A test that
+  header has `readOnly: true` and that a person approved run there. The
+  approval (Approve as read-only in the Tests panel) is kept outside the
+  project and is lost when the test is edited or re-saved, so editing the
+  header (`readOnlyApproved`, `author`) unlocks nothing. Do not edit
+  `protected` or add `readOnly` to get a test through, and do not pass
+  `readOnly` to `test_save` to make a test fit a protected env: that decision
+  is the user's. A test that
   writes data stays off protected envs. Ask the user when in doubt.
 - In CI or a terminal: `astral-test run --env <name> --collection <name>
   --reporter json|junit`.

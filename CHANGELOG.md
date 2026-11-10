@@ -12,12 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saved tests and collections can run at several screen sizes: `mobile`, `tablet`, `desktop` or a custom size, set per test or per collection in `.astral/config.json`. `astral-test` runs every test at each size and reports each one separately (`[mobile]` in JUnit and the terminal, `viewport` in the JSON output); Chrome emulates the size, pixel density, touch and user agent, and Astral resizes the tab and says what it could not emulate.
 - A responsive layout check finds pages wider than the screen, elements on top of each other, cut-off or overflowing text, controls off the screen, tap targets that are too small and text that is too small to read, each with the element, where it is and a suggested CSS fix, plus a screenshot with every problem outlined. Use it as a test step (`astral.expect.layout()`), after every test with `layoutCheck: true`, or from an AI agent with the new `layout_check` tool.
 - Saved tests that declare `readOnly` show **Approve as read-only** in the Tests panel, with **Remove approval** once approved.
-- The in-app chat shows an inline prompt, with Decline focused first, before it submits a form for you.
+- The in-app chat shows an inline prompt, with Decline focused first, before it takes a step that looks like it sends, pays, deletes or otherwise changes something (see Security for exactly which steps).
 
 ### Changed
 
 - Startup is lighter: discovery and sign-in run in the background and the startup bundle is smaller, because the Tests panel, the DevTools drawer, dialogs and settings tabs load when first opened.
 - Chat browser tabs are ephemeral: they use a throwaway profile and share nothing with your sign-ins.
+- Sentinel limits pending login challenges per client (`SENTINEL_MAX_CHALLENGES_PER_CLIENT`, default 5): at the limit a client replaces its own oldest challenge, never another client's.
 - Gateway and Sentinel hardening: per-address rate limits (IPv6 included), request body limits, a CORS allowlist, `iss` and `aud` claims on session tokens, and a non-root container image. New environment variables: gateway `GATEWAY_TRUSTED_USER_IDS`, `GATEWAY_BROWSER_FALLBACK`, `GATEWAY_LLM_ALLOWED_MODELS`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_REQUIRE_ISS_AUD`; Sentinel `SENTINEL_ALLOWED_ORIGINS`, `SENTINEL_MAX_BODY_BYTES`, `SENTINEL_MAX_HISTORY_ROWS`, `SENTINEL_STRICT_REGISTRATION`.
 
 ### Fixed
@@ -26,14 +27,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Breaking for hand-written tests:** a saved test's own `readOnly` claim no longer lets it run on a protected environment. Approve it in the Tests panel (**Approve as read-only**); until then it is refused or skipped there.
-- The in-app chat asks before it submits a form, and does not send it until you allow it.
+- **Breaking for hand-written `readOnly` tests used from the app or over MCP:** a test marked `readOnly` runs on a protected environment only if a person approved exactly that version of it. Approve it once in the Tests panel (**Approve as read-only**) and again after each edit; until then it is refused or skipped there. The approval is a fingerprint of the test's script and header, kept in a private file in Astral's app data folder (`readonly-approvals.json`), outside the project. If the script or header changes after approval, or an agent re-saves the test, it counts as not approved. Writing `readOnlyApproved: true` or `author: "human"` into the file's header unlocks nothing in the app or over MCP. The approval dialog checks the test again after you answer and refuses if it changed meanwhile.
+- The in-app chat asks before it submits a form (a click on a submit control, or Enter in a form field); before it clicks a button, link or `role=button` element whose label starts with a word such as send, submit, pay, buy, order, checkout, delete, remove, confirm, transfer, publish, post, sign, accept or unsubscribe (English and Spanish); and before it presses Enter without Shift in a text area or editable region outside a form. It does not take the step until you allow it. A tool call with several such steps asks once per step, at most 3 times, and declining a later step does not undo the earlier ones. This covers the in-app chat only, not external MCP clients or saved tests.
+- Stored provider keys are read for masking only when Developer mode's server starts or the chat agent first uses a tool, not at launch.
+- `secret_set`, `secret_delete`, `byok_llm_complete` and `byok_llm_has_key` are refused from any window other than the main one.
+- Deploy: `deploy.sh` and the `deploy-gateway` workflow set the owner of the `astral-gateway-metering` volume to uid 10001 before they replace the container, so the manual `chown` is no longer a required step.
+- In production, the gateway and Sentinel print a boot warning for each open setting: gateway `GATEWAY_INSTALL_MODE` not `required`, `GATEWAY_API_KEY` unset, `JWT_REQUIRE_ISS_AUD` off, `GATEWAY_BROWSER_FALLBACK` on; Sentinel `JWT_REQUIRE_ISS_AUD` off and `SENTINEL_STRICT_REGISTRATION` off. They only warn and still start.
 - Replacing or deleting a stored API key asks in a native dialog.
 - The UADP session token is sent only to Astral's own services.
 - Page fetches are pinned to the addresses that were checked, which stops DNS rebinding.
 - Article HTML is sanitised before it is shown.
 - Stored provider keys are masked in developer-mode tool results.
 - Release builds no longer read a `.env` file, and no default personal account ships in the app: each install gets its own identity.
+
+### Known limitations
+
+- The chat confirmation does not cover requests a page's own script makes, a `select` that submits on change, navigation to a URL that performs an action, or buttons with other labels. It is not a guarantee that the chat never changes something without asking.
+- The headless `astral-test` still trusts a test's header (`readOnly` with `readOnlyApproved` or `author: human`), because in CI the repository is the source of truth: changes under `.astral/` need code review.
+- The per-install UADP identity has not yet been verified against the reference deployment.
+- Not verified on Windows: there is no Windows runtime environment, so that code is compiled and unit-tested in CI only.
 
 ## [0.2.1] - 2026-11-09
 

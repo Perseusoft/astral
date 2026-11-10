@@ -221,10 +221,29 @@ por eso puede ejecutarse en producción. Se marca con
 
 La marca de la cabecera es sólo una **declaración**: no basta para pasar un
 entorno protegido. `SavedTest` (`tests_list`) trae `readOnlyDeclared` (la
-cabecera la declara), `readOnlyApproved` (una persona la aprobó) y `readOnly`,
-que es verdadero sólo si ambas se cumplen y es lo que Rust comprueba al ejecutar.
+cabecera la declara), `readOnlyApproved` (una persona aprobó esta versión) y
+`readOnly`, que es verdadero sólo si ambas se cumplen y es lo que Rust
+comprueba al ejecutar.
+
+**Dónde vive la aprobación.** En la app y por MCP, la aprobación no está en la
+cabecera: es una huella (SHA-256) del script y de la cabecera de la prueba,
+guardada en un archivo privado de la carpeta de datos de Astral
+(`readonly-approvals.json`), fuera del proyecto, ligada al proyecto y al id de
+la prueba. Si el script o la cabecera cambian después de aprobar, o un agente
+vuelve a guardar la prueba, deja de estar aprobada hasta que una persona la
+apruebe otra vez. Escribir `readOnlyApproved: true` o `author: "human"` en la
+cabecera no desbloquea nada en la app ni por MCP. El diálogo de aprobación
+vuelve a comprobar la prueba cuando la persona responde y se niega si cambió
+mientras tanto.
+
+**`astral-test` es distinto**: el ejecutor sin interfaz sigue confiando en la
+cabecera (`readOnly` con `readOnlyApproved` o `author: human`), porque en CI el
+repositorio es la fuente de verdad y no hay carpeta de datos de la app. Por eso
+un cambio bajo `.astral/` necesita revisión de código.
+
 **Cambio incompatible**: una prueba escrita a mano con `readOnly: true` deja de
-correr en un entorno protegido hasta que se apruebe.
+correr en un entorno protegido desde la app o por MCP hasta que se apruebe en el
+panel de Pruebas, y otra vez tras cada edición.
 
 En el panel de Pruebas, una prueba que declara `readOnly` sin aprobar ofrece
 **Aprobar como solo lectura** (`tests_approve_read_only`: Rust muestra un
@@ -234,8 +253,25 @@ aprobación** (`tests_revoke_read_only`, sin diálogo porque sólo quita un
 permiso). La fila se actualiza con el `SavedTest` que devuelve el comando.
 Un agente por MCP no puede aprobar.
 
-El chat de la app (modo Browse) pide confirmación al usuario antes de enviar
-un formulario: evento `chat:confirm-request`, aviso en línea con el resumen
+El chat de la app (modo Browse) pide confirmación al usuario antes de:
+
+- enviar un formulario nativo (clic en un control de envío, o Intro en un campo
+  de un formulario);
+- pulsar un botón, enlace o elemento `role=button` cuya etiqueta empieza por una
+  palabra de enviar, pagar, comprar, pedir, borrar, eliminar, confirmar,
+  transferir, publicar, firmar, aceptar o darse de baja, en inglés o español
+  (send, submit, pay, buy, order, checkout, delete, remove, confirm, transfer,
+  publish, post, sign, accept, unsubscribe); una etiqueta se resuelve a su
+  control;
+- pulsar Intro sin Mayús en un área de texto o región editable fuera de un
+  formulario.
+
+**No cubre**: las peticiones que hace el propio script de la página, un
+`select` que envía al cambiar, la navegación a una URL que ejecuta una acción
+ni los botones con otras etiquetas. Una llamada con varios pasos así pregunta
+una vez por paso, como máximo 3 veces, y rechazar un paso posterior no deshace
+los anteriores. Sólo vale para el chat de la app: no para clientes MCP externos
+ni para pruebas guardadas. Mecánica: evento `chat:confirm-request`, aviso en línea con el resumen
 como texto plano (nunca HTML), el sitio y **Rechazar** (enfocado por defecto) y
 **Permitir** (`chat_confirm_respond`). `chat:confirm-resolved` lo cierra y deja
 «Permitida», «Rechazada» o «Tiempo agotado»; si el id ya caducó, «Caducada».

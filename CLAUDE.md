@@ -314,6 +314,8 @@ production host (systemd unit / container env / hosting panel), never commit the
 | `GATEWAY_MAX_UADP_BYTES` | `10485760` | 10 MB cap on UADP response bodies (DoS protection). |
 | `GATEWAY_MAX_HISTORY` | `20` | Sliding window of user/assistant turns kept per agent call. |
 | `GATEWAY_LLM_MAX_TOKENS` | `2000` | |
+| `GATEWAY_INSTALL_MODE` | `optional` | `off`, `optional` or `required`. `required` demands the install credential on paid paths; see the posture below. |
+| `GATEWAY_BROWSER_FALLBACK` | `true` | `false` disables the headless-browser fallback that renders caller-named pages inside the container. |
 | `GATEWAY_LLM_TEMPERATURE` | `0.3` | |
 | `GATEWAY_TRUSTED_USER_IDS` | empty | Comma-separated Sentinel user ids treated as paid/trusted. A valid Sentinel JWT alone does not lift the free-tier limits (registration is free); only listed ids do. |
 | `GATEWAY_BROWSER_FALLBACK` | `true` | `false` switches off the headless-Chromium fallback that renders caller-named pages inside the gateway container. |
@@ -331,6 +333,7 @@ production host (systemd unit / container env / hosting panel), never commit the
 | `SENTINEL_MAX_BODY_BYTES` | `1048576` | Server-wide request body cap (1 MB). |
 | `SENTINEL_MAX_HISTORY_ROWS` | `5000` | Per-user cap on stored history rows; the oldest are pruned past it. |
 | `SENTINEL_STRICT_REGISTRATION` | `false` | `true` requires full WebAuthn attestation verification on `/auth/register`. |
+| `SENTINEL_MAX_CHALLENGES_PER_CLIENT` | `5` | Pending login challenges per client; at the cap a client replaces its own oldest one, never another client's. |
 
 ### Optional / anti-bot
 
@@ -363,7 +366,8 @@ echo "$NEW"
 1. Provision `JWT_SECRET` on the gateway AND `astral-sentinel` — same value.
 2. Provision LLM provider keys.
 3. Set `NODE_ENV=production` and `UADP_DEV_TOKEN=<real-uadp-bearer>` — production code refuses the `dev-token` fallback.
-4. Optionally set `GATEWAY_API_KEY` and mirror it into the desktop build.
+4. Recommended production posture: `GATEWAY_INSTALL_MODE=required`, `GATEWAY_API_KEY` set (and mirrored into the desktop build), and `JWT_REQUIRE_ISS_AUD=true` once both services set `JWT_ISSUER` and `JWT_AUDIENCE`. These are recommendations: the defaults stay permissive so installed desktops keep working, and in production the gateway only prints a boot warning for each open one (also `GATEWAY_BROWSER_FALLBACK` on); it does not refuse to boot. Sentinel warns the same way for `JWT_REQUIRE_ISS_AUD` and `SENTINEL_STRICT_REGISTRATION`.
 5. Add the client origins (desktop Tauri, playground) to `GATEWAY_ALLOWED_ORIGINS`.
-6. Confirm `/health` returns 200 and `/v1/chat/providers` lists the configured providers.
-7. `cargo build --release` works without extra feature flags — `identity-broker` now uses the `keyring` crate (v3) for real OS keychain storage and no longer requires `--features identity-broker/stub`.
+6. The metering volume `astral-gateway-metering` must be writable by uid 10001. `deploy.sh` and `deploy-gateway.yml` set that before they replace the container; if a manual `docker run` leaves it unwritable, run `docker run --rm -v astral-gateway-metering:/v alpine chown -R 10001:10001 /v` as a fallback.
+7. Confirm `/health` returns 200 and `/v1/chat/providers` lists the configured providers.
+8. `cargo build --release` works without extra feature flags — `identity-broker` now uses the `keyring` crate (v3) for real OS keychain storage and no longer requires `--features identity-broker/stub`.

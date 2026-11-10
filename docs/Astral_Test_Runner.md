@@ -123,7 +123,13 @@ Se usan las funciones de `astral_mcp` (`load_config_checked`,
 la app:
 
 - En un entorno `protected` (o una URL con su mismo origen) sólo corren las
-  pruebas con `"readOnly": true` en su cabecera.
+  pruebas con `"readOnly": true` en su cabecera y aprobadas en ella
+  (`readOnlyApproved: true` o `author: "human"`).
+- A diferencia de la app y de MCP, `astral-test` **confía en la cabecera**: no
+  usa el archivo de aprobaciones de la app (`readonly-approvals.json`), que no
+  existe en CI. En CI el repositorio es la fuente de verdad, así que un cambio
+  bajo `.astral/` (una prueba, su cabecera o `config.json`) necesita revisión de
+  código.
 - En una colección o en una ejecución de todas, las demás se informan
   `skipped` con el rechazo como motivo (NDJSON `skipReason`, JUnit
   `<skipped message="…">`).

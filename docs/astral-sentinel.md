@@ -395,7 +395,13 @@ HISTORY_ENCRYPTION=false         # true para e2e en producción
 MAX_CONNECTORS_PER_USER=50
 MAX_AGENTS_PER_USER=20
 MAX_SHORTCUTS_PER_USER=100
+SENTINEL_MAX_CHALLENGES_PER_CLIENT=5   # retos de login pendientes por cliente; al llegar al tope, un cliente reemplaza su propio reto más antiguo, nunca el de otro
 ```
+
+En producción (`NODE_ENV=production`) Sentinel avisa al arrancar, sin negarse a
+arrancar, si `JWT_REQUIRE_ISS_AUD` o `SENTINEL_STRICT_REGISTRATION` no están en
+`true`. Postura recomendada: ambas en `true` (la primera cuando Sentinel y el
+gateway ya fijan `JWT_ISSUER` y `JWT_AUDIENCE`).
 
 ---
 

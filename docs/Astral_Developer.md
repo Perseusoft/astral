@@ -87,9 +87,10 @@ usuario la inicia con **▶ Play** (cámara lenta, pausa, paso a paso, detener).
 secretos viven en el llavero del sistema o en variables de entorno, el agente
 nunca los ve y los informes los enmascaran. Una prueba guardada por un agente
 no puede marcarse a sí misma como `readOnly` para un entorno protegido: la
-cabecera `readOnly` es sólo una declaración, y el usuario la aprueba con
-**Aprobar como solo lectura** en el panel de Pruebas (diálogo nativo de
-Astral). Ver «`readOnly`» en [Astral_Tests.md](Astral_Tests.md).
+cabecera `readOnly` es sólo una declaración, y el usuario aprueba esa versión
+exacta de la prueba con **Aprobar como solo lectura** en el panel de Pruebas
+(diálogo nativo de Astral). La aprobación se guarda fuera del proyecto y se
+pierde si la prueba se edita. Ver «`readOnly`» en [Astral_Tests.md](Astral_Tests.md).
 
 Detalle completo: [Astral_Tests.md](Astral_Tests.md). Proyecto de ejemplo:
 `tools/devlab/.astral`.
@@ -108,10 +109,12 @@ Detalle: [Astral_Tests.md → Rendimiento de las páginas](Astral_Tests.md#rendi
 El chat lateral puede manejar una pestaña sin agente externo: activar
 **Browse** en el composer. El bucle de herramientas corre en el dispositivo
 con las mismas herramientas del MCP (no necesita el modo Desarrollador
-encendido). Antes de enviar un formulario, el chat pide confirmación al usuario
-y no lo envía hasta que la da: aparece un aviso en la conversación con el
+encendido). Antes de dar ciertos pasos, el chat pide confirmación al usuario
+y no los da hasta que la da: aparece un aviso en la conversación con el
 resumen de la acción, el sitio y los botones **Rechazar** (el enfocado) y
-**Permitir**; sin respuesta en 120 s se rechaza. Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
+**Permitir**; sin respuesta en 120 s se rechaza. Los pasos que preguntan están
+en [Astral_Tests.md](Astral_Tests.md#readonly); la lista no es exhaustiva, así
+que esto no garantiza que el chat nunca haga algo sin preguntar. Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
 un origen por chat, límite de 25 llamadas o 5 minutos por mensaje, pasos en
 vivo con Stop, y auditoría como `astral-chat:<id>`. Las pestañas del chat no
 se comparten con agentes MCP.

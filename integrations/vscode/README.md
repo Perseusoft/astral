@@ -31,7 +31,7 @@ Works in VS Code and in editors that install from
   the accessibility-tree excerpt around the target, failing requests, console
   errors and the screenshot / DOM snapshot paths.
 - **Env picker** (status bar): the project's envs from `.astral/config.json`;
-  protected ones show a lock icon. On a protected env only `readOnly` tests run: the
+  protected ones show a lock icon. On a protected env only `readOnly` tests that are approved in their header run (the extension uses `astral-test`, which trusts the header): the
   others are never sent and show up as skipped with the reason, and running
   `readOnly` tests there asks for confirmation first.
 - **CodeLens** on saved tests: ▶ Run · ▶ Open in Astral (Astral shows the test

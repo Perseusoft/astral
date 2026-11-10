@@ -76,7 +76,10 @@ client must be set up (`astral-mcp setup --client <name>`).
   `collection_run({id, env?})` run a group; `test_history({id})` shows a
   test's past runs.
 - An env with `envs.<name>.protected: true` (production-like) only runs tests
-  whose header has `readOnly: true`. Never remove `protected` or mark a test
+  whose header has `readOnly: true` and that a person approved. In the app
+  and over MCP the approval is kept outside the project and lost when the test
+  is edited or re-saved, so writing `readOnlyApproved` or `author` in the
+  header does not unlock anything. Never remove `protected` or mark a test
   `readOnly` to get past the check: ask the user.
 - CI and terminals: `astral-test run --env <name> --collection <name>
   --reporter json|junit`.
