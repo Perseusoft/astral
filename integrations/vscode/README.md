@@ -49,6 +49,10 @@ Works in VS Code and in editors that install from
 |---|---|---|
 | `astral.testBinary` | *(PATH)* | Path to `astral-test` |
 | `astral.mcpBinary` | *(PATH, then the app's copy)* | Path to `astral-mcp` |
+
+Both binary paths have `machine` scope: they are read from your user settings
+only, so a workspace (`.vscode/settings.json`) cannot choose which program the
+extension runs.
 | `astral.engine` | `auto` | `auto` \| `lite` \| `cdp` for Run |
 | `astral.defaultEnv` | *(empty)* | Env used when none is picked in the status bar |
 

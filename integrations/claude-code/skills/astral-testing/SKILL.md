@@ -117,19 +117,31 @@ user can open as `report.html`.
   Astral, the safest), `{"env": "ASTRAL_TEST_<NAME>"}`, or `{"local": "<key>"}`
   in `.astral/secrets.local.json`, which must be gitignored.
 
-## Collections, protected envs, history and CI (requires Astral ≥ next release)
-
-Being built in Perseusoft/astral#36 and #37. Use these only if the tools
-exist in your session; otherwise fall back to `test_list` / `test_run`.
+## Collections, protected envs, history and CI
 
 - `collections` in `.astral/config.json` group tests: `collections_list()`
-  lists them, `collection_run({collection, env?})` runs one and returns a
-  summary per test.
+  lists them, `collection_run({id, env?})` runs one and returns a summary per
+  test.
 - `test_history({id})`: a test's past runs, to tell a new failure from a flaky
   one.
 - `envs.<name>.protected: true` marks a production-like env: only tests whose
   header has `readOnly: true` run there. Do not edit `protected` or add
-  `readOnly` to get a test through; a test that writes data stays off
-  protected envs. Ask the user when in doubt.
+  `readOnly` to get a test through, and do not pass `readOnly` to `test_save`
+  to make a test fit a protected env: that decision is the user's. A test that
+  writes data stays off protected envs. Ask the user when in doubt.
 - In CI or a terminal: `astral-test run --env <name> --collection <name>
   --reporter json|junit`.
+
+## Viewports and layout checks
+
+- Run a test at several sizes: `viewports` in the test header, in
+  `tests.<id>` or in a collection of `.astral/config.json`, or `viewports` /
+  `viewport` on `test_save` / `test_run`. Presets: `mobile`, `tablet`,
+  `desktop`, or `{width, height, dpr?, touch?, name?}`.
+- `layoutCheck: true` (header, `tests.<id>` or collection) adds a
+  `Layout check [<viewport>]` step to a passing test. Inside a test:
+  `await astral.expect.layout({rules?, ignore?})` (alias
+  `astral.assertLayout`).
+- To find and fix a layout bug: `layout_check({tabId, viewport?})` returns
+  findings (rule, selector, rect, suggested CSS); fix the CSS and call it
+  again. `status: skipped` is not a pass. Details: `docs/Astral_Tests.md`.

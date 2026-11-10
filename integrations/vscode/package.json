@@ -54,13 +54,13 @@
         "astral.testBinary": {
           "type": "string",
           "default": "",
-          "scope": "machine-overridable",
+          "scope": "machine",
           "markdownDescription": "%config.testBinary%"
         },
         "astral.mcpBinary": {
           "type": "string",
           "default": "",
-          "scope": "machine-overridable",
+          "scope": "machine",
           "markdownDescription": "%config.mcpBinary%"
         },
         "astral.engine": {

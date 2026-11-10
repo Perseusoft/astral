@@ -5,7 +5,7 @@ resume una pieza y enlaza a su documento o código de referencia.
 
 > **Plataforma**: el modo Desarrollador (servidor MCP, DevTools, test runs,
 > pruebas guardadas, colecciones) funciona en **macOS** (WebKit), **Linux**
-> (WebKitGTK 2.40 o posterior) y **Windows** (WebView2; pendiente de
+> (WebKitGTK 2.40 o posterior; verificado en X11, Wayland no verificado) y **Windows** (WebView2; pendiente de
 > verificar en una máquina real). `platformSupported` es falso en otros
 > sistemas y en Linux con un WebKitGTK anterior a 2.40. La grabación en MP4
 > usa AVFoundation y es sólo macOS; en el resto queda el PNG animado. Detalle
@@ -85,7 +85,11 @@ puede abrirla en el panel de Pruebas (`test_open_in_astral`), pero sólo el
 usuario la inicia con **▶ Play** (cámara lenta, pausa, paso a paso, detener).
 `.astral/config.json` declara entornos y credenciales **por nombre**; los
 secretos viven en el llavero del sistema o en variables de entorno, el agente
-nunca los ve y los informes los enmascaran.
+nunca los ve y los informes los enmascaran. Una prueba guardada por un agente
+no puede marcarse a sí misma como `readOnly` para un entorno protegido: esa
+marca la decide el usuario (comportamiento previsto; lo implementa otra rama,
+pendiente de confirmar en la integración). Ver «`readOnly`» en
+[Astral_Tests.md](Astral_Tests.md).
 
 Detalle completo: [Astral_Tests.md](Astral_Tests.md). Proyecto de ejemplo:
 `tools/devlab/.astral`.
@@ -104,7 +108,9 @@ Detalle: [Astral_Tests.md → Rendimiento de las páginas](Astral_Tests.md#rendi
 El chat lateral puede manejar una pestaña sin agente externo: activar
 **Browse** en el composer. El bucle de herramientas corre en el dispositivo
 con las mismas herramientas del MCP (no necesita el modo Desarrollador
-encendido). Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
+encendido). Antes de enviar un formulario, el chat pide confirmación al usuario
+y no lo envía hasta que la da (comportamiento previsto; lo implementa otra
+rama, pendiente de confirmar en la integración). Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
 un origen por chat, límite de 25 llamadas o 5 minutos por mensaje, pasos en
 vivo con Stop, y auditoría como `astral-chat:<id>`. Las pestañas del chat no
 se comparten con agentes MCP.

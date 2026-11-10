@@ -2,6 +2,8 @@
 
 Guía completa para configurar el entorno de desarrollo de Astral en Ubuntu 22.04 / 24.04 LTS.
 
+Soporte de Linux: verificado en X11; Wayland no verificado.
+
 ---
 
 ## Requisitos del sistema
@@ -286,7 +288,7 @@ cargo tauri dev
 ```
 
 La ventana de Astral debería abrirse. Hot reload activo:
-- Cambios en React/TypeScript → recarga instantánea (Vite HMR)
+- Cambios en TypeScript/Solid → recarga instantánea (Vite HMR)
 - Cambios en Rust → recompila automáticamente (~15-30 segundos)
 
 ---

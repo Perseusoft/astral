@@ -219,6 +219,12 @@ la prueba no cambia nada en el servidor (no registra, no compra, no edita) y
 por eso puede ejecutarse en producción. Se marca con
 `test_save({…, readOnly: true})`.
 
+Una prueba guardada por un agente no puede marcarse a sí misma `readOnly` para
+pasar un entorno protegido: `readOnly` es una decisión del usuario (comportamiento
+previsto; lo implementa otra rama, pendiente de confirmar en la integración).
+El chat de la app (modo Browse) pide confirmación al usuario antes de enviar
+un formulario.
+
 ### Entorno protegido
 
 - **Agentes (MCP) y ejecutores sin interfaz**: `test_run` (y cualquier
@@ -482,7 +488,8 @@ su fila; si es de otro origen sin `Timing-Allow-Origin`, lo dice.
 
 Windows: compilado y con pruebas unitarias en CI; la verificación en una
 máquina real sigue pendiente (#34). macOS y Linux: verificados de extremo a
-extremo (ver «Verificación en Linux»).
+extremo (ver «Verificación en Linux»). En Linux, verificado en X11 (Xvfb);
+Wayland no verificado.
 
 **Canal en Windows.** El pipe se llama `\\.\pipe\astral-dev-mcp-<hash>`,
 derivado de la carpeta `dev` (la misma que guarda el token), así que el
@@ -577,6 +584,8 @@ límites pedidos con los que GTK asignó, y hace clics X reales con `xdotool`
 sobre la vista principal y sobre un panel.
 
 ### Verificación en Linux
+
+Verificado en X11 (bajo Xvfb). Wayland no verificado.
 
 Contenedor `rust:1-trixie` (WebKitGTK 2.54, Chromium 156) con los paquetes
 del job de CI más `xvfb`, `dbus-x11` y `gnome-keyring`; los ejemplos de
