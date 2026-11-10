@@ -90,6 +90,13 @@ pub fn device_id() -> String {
         .clone()
 }
 
+/// [`device_id`] for async code: the first call may read the keychain, which is
+/// a blocking OS call (on macOS it may wait on a consent dialog), so it runs on
+/// a blocking thread. After the first call it is a cached string.
+pub async fn device_id_async() -> String {
+    tokio::task::spawn_blocking(device_id).await.unwrap_or_default()
+}
+
 /// The per-install account identity used with the UADP register/login pair:
 /// `device-<id>@install.astral.local`.
 ///

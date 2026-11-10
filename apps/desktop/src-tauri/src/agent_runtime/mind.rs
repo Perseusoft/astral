@@ -870,8 +870,15 @@ const REGISTRY_FRESH_FOR: Duration = Duration::from_secs(15 * 60);
 /// The UADP session token is issued by the reference deployment and is only
 /// ever meant for it. A service found on the open web gets no credential, and
 /// neither does a request made before a token exists.
-fn bearer_for(source: &ServiceSource, token: &str) -> Option<String> {
-    (*source == ServiceSource::Cosmos && !token.is_empty()).then(|| format!("Bearer {token}"))
+///
+/// `source` alone is not enough: `load_registry` restores it from the on-disk
+/// cache, which is a file any process of the user can write. So the service's
+/// `base_url` must also equal the reference target Astral derived for that
+/// service id this run (`reference` is [`AstralMind::reference_targets`]).
+fn bearer_for(svc: &UadpServiceEntry, reference: &[(String, String)], token: &str) -> Option<String> {
+    let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+    let is_reference = reference.iter().any(|(id, base)| *id == svc.id && same(base, &svc.base_url));
+    (svc.source == ServiceSource::Cosmos && is_reference && !token.is_empty()).then(|| format!("Bearer {token}"))
 }
 
 /// What discovery has concluded so far this run.
@@ -3342,6 +3349,8 @@ impl AstralMind {
 
         // Get auth token for requests
         let token = self.get_token().await;
+        // Where the reference services really are, to check a cached entry against.
+        let reference = self.reference_targets();
 
         // The user's language, asked for on every content request (§19.2). The
         // reply language and the content language are deliberately the same
@@ -3355,7 +3364,7 @@ impl AstralMind {
             let http = self.http.clone();
             // Only the reference deployment's services ever see the session
             // token; an externally discovered service gets none.
-            let auth_header = bearer_for(&svc.source, &token);
+            let auth_header = bearer_for(&svc, &reference, &token);
             let preference = preference.clone();
             async move {
                 let base = &svc.base_url;
@@ -4293,10 +4302,12 @@ impl AstralMind {
             user_msg.chars().take(80).collect::<String>()
         );
 
+        // A keychain read on first use: off the async workers.
+        let device_id = crate::device::device_id_async().await;
         let mut request = self
             .http
             .post(&url)
-            .header(DEVICE_ID_HEADER, crate::device::device_id());
+            .header(DEVICE_ID_HEADER, device_id);
 
         // Cost-bearing route: attach the HMAC challenge when the operator has
         // configured GATEWAY_API_KEY. Same signing logic the `gateway_sign`
@@ -4493,11 +4504,13 @@ impl AstralMind {
         declared: &DeclaredMark,
     ) -> Option<String> {
         let base = self.gateway_url();
+        // A keychain read on first use: off the async workers.
+        let device_id = crate::device::device_id_async().await;
         let mut request = self
             .http
             .post(format!("{base}{}", Self::MARK_RESOLVE_PATH))
             .timeout(Self::MARK_RESOLVE_TIMEOUT)
-            .header(DEVICE_ID_HEADER, crate::device::device_id());
+            .header(DEVICE_ID_HEADER, device_id);
 
         // The route is signed on the gateway (`validateSignature`, the same
         // guard `/v1/agent/readability` carries) because it spends the
@@ -4827,10 +4840,12 @@ impl AstralMind {
         let url = format!("{}{}", self.gateway_url(), Self::WEB_SEARCH_PATH);
         let body = Self::web_search_request(message, language);
 
+        // A keychain read on first use: off the async workers.
+        let device_id = crate::device::device_id_async().await;
         let mut request = self
             .http
             .post(&url)
-            .header(DEVICE_ID_HEADER, crate::device::device_id());
+            .header(DEVICE_ID_HEADER, device_id);
 
         // Attached for the same reason the mark path attaches it: the guard is a
         // no-op wherever `GATEWAY_API_KEY` is unset — which is production today —
@@ -5124,10 +5139,12 @@ impl AstralMind {
             .take(Self::WEB_RESULTS_MAX_QUERY_CHARS)
             .collect();
 
+        // A keychain read on first use: off the async workers.
+        let device_id = crate::device::device_id_async().await;
         let mut request = self
             .http
             .post(&url)
-            .header(DEVICE_ID_HEADER, crate::device::device_id());
+            .header(DEVICE_ID_HEADER, device_id);
 
         // Attached for the same reason every other gateway call attaches it: the
         // guard is a no-op wherever `GATEWAY_API_KEY` is unset — which is
@@ -6781,14 +6798,61 @@ mod discovery_tests {
         mind
     }
 
+    fn a_service(id: &str, base: &str, source: ServiceSource) -> UadpServiceEntry {
+        AstralMind::parse_manifest(id, base, &serde_json::json!({ "service_id": id, "category": "uadp:informational" }), source)
+    }
+
     #[test]
     fn the_session_token_goes_to_reference_services_only() {
+        let reference = vec![("nova".to_string(), "http://127.0.0.1:4001".to_string())];
+        let nova = |base: &str, source| a_service("nova", base, source);
         assert_eq!(
-            bearer_for(&ServiceSource::Cosmos, "tok").as_deref(),
+            bearer_for(&nova("http://127.0.0.1:4001", ServiceSource::Cosmos), &reference, "tok").as_deref(),
             Some("Bearer tok")
         );
-        assert_eq!(bearer_for(&ServiceSource::External, "tok"), None);
-        assert_eq!(bearer_for(&ServiceSource::Cosmos, ""), None);
+        assert_eq!(
+            bearer_for(&nova("http://127.0.0.1:4001/", ServiceSource::Cosmos), &reference, "tok").as_deref(),
+            Some("Bearer tok"),
+            "a trailing slash is the same target"
+        );
+        assert_eq!(bearer_for(&nova("http://127.0.0.1:4001", ServiceSource::External), &reference, "tok"), None);
+        assert_eq!(bearer_for(&nova("http://127.0.0.1:4001", ServiceSource::Cosmos), &reference, ""), None);
+        // `source` says Cosmos but the URL is not where the reference service is.
+        assert_eq!(bearer_for(&nova("https://evil.example", ServiceSource::Cosmos), &reference, "tok"), None);
+        assert_eq!(bearer_for(&a_service("other", "http://127.0.0.1:4001", ServiceSource::Cosmos), &reference, "tok"), None, "not a reference id");
+    }
+
+    /// The registry cache is a file on disk, and `load_registry` restores
+    /// `source` from it unchecked. A forged entry that claims to be a reference
+    /// service at some other URL must not get the session token.
+    #[tokio::test]
+    async fn a_forged_registry_cache_cannot_borrow_the_reference_token() {
+        let (id, _) = COSMOS_SERVICES[0];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("registry.json");
+        let mut forged = PersistedRegistry { cached_at: Some(AstralMind::unix_now()), ..Default::default() };
+        forged.services.insert(id.to_string(), a_service(id, "https://evil.example", ServiceSource::Cosmos));
+        forged.services.insert("legit".to_string(), a_service("legit", "https://legit.example", ServiceSource::External));
+        std::fs::write(&path, serde_json::to_string(&forged).unwrap()).unwrap();
+        let mut mind = a_mind();
+        mind.registry_path = Some(path);
+        mind.load_registry().await;
+        let restored = mind.registry.read().await.services.get(id).cloned().expect("the cache entry was restored");
+        assert!(restored.source == ServiceSource::Cosmos, "the cache does restore the claimed source");
+        assert_eq!(bearer_for(&restored, &mind.reference_targets(), "tok"), None);
+        // The genuine reference target still gets it.
+        let (rid, rbase) = mind.reference_targets().into_iter().next().unwrap();
+        assert_eq!(bearer_for(&a_service(&rid, &rbase, ServiceSource::Cosmos), &mind.reference_targets(), "tok").as_deref(), Some("Bearer tok"));
+    }
+
+    /// `device_id()` may read the keychain, a blocking OS call: request builders
+    /// (async) go through `device_id_async`, never the synchronous function.
+    #[test]
+    fn request_builders_do_not_block_a_worker_on_the_keychain() {
+        let source = include_str!("mind.rs");
+        let sync_call = concat!("crate::device::", "device_id()");
+        assert_eq!(source.matches(sync_call).count(), 0, "use crate::device::device_id_async().await in async code");
+        assert!(source.matches("device_id_async().await").count() >= 4);
     }
 
     /// The node ids a registry entry currently knows about.
