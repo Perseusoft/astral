@@ -65,6 +65,8 @@ node scripts/check-gateway-contract.mjs --drill               # watch the gate f
 (`.github/workflows/deploy-gateway.yml`), confirm the route answers, re-run the
 release. Never the other way round.
 
+The deploy scripts (`deploy.sh` and the `deploy-gateway` workflow) fix the ownership of the `astral-gateway-metering` volume themselves, with the image they just built; there is no manual `chown` step.
+
 ### What this does not cover
 
 - **An older installed build against a newer gateway.** The other direction of

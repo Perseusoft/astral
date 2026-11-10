@@ -243,7 +243,19 @@ un cambio bajo `.astral/` necesita revisión de código.
 
 **Cambio incompatible**: una prueba escrita a mano con `readOnly: true` deja de
 correr en un entorno protegido desde la app o por MCP hasta que se apruebe en el
-panel de Pruebas, y otra vez tras cada edición.
+panel de Pruebas, y otra vez tras cada edición. Esto incluye las que en 0.2.1
+corrían ahí con `author: "human"` o `readOnlyApproved`; `astral-test` no
+cambia.
+
+**Límite conocido**: el archivo de aprobaciones vive en la carpeta de datos del
+usuario y cualquier programa que corra como ese usuario puede escribirlo. Protege
+frente a un agente confinado al proyecto, no frente a uno con acceso a toda la
+carpeta personal.
+
+La aprobación es sobre lo que viste: la fila envía su `contentHash` como
+`seenHash` a `tests_approve_read_only`, y Rust se niega si el archivo cambió
+desde que se abrió la fila («the test changed since you opened it»). El panel
+muestra un aviso en línea y recarga esa prueba.
 
 En el panel de Pruebas, una prueba que declara `readOnly` sin aprobar ofrece
 **Aprobar como solo lectura** (`tests_approve_read_only`: Rust muestra un
@@ -257,18 +269,22 @@ El chat de la app (modo Browse) pide confirmación al usuario antes de:
 
 - enviar un formulario nativo (clic en un control de envío, o Intro en un campo
   de un formulario);
-- pulsar un botón, enlace o elemento `role=button` cuya etiqueta empieza por una
-  palabra de enviar, pagar, comprar, pedir, borrar, eliminar, confirmar,
-  transferir, publicar, firmar, aceptar o darse de baja, en inglés o español
+- pulsar un botón, enlace, elemento de menú, elemento `role=button` o elemento
+  con un manejador de clic cuya etiqueta tiene una palabra de enviar, pagar,
+  comprar, pedir, borrar, eliminar, confirmar, transferir, publicar, firmar,
+  aceptar o darse de baja entre sus primeras palabras, en inglés o español
   (send, submit, pay, buy, order, checkout, delete, remove, confirm, transfer,
-  publish, post, sign, accept, unsubscribe); una etiqueta se resuelve a su
-  control;
-- pulsar Intro sin Mayús en un área de texto o región editable fuera de un
-  formulario.
+  publish, post, sign, accept, unsubscribe). La etiqueta se normaliza (se
+  ignoran los caracteres invisibles y los símbolos iniciales) y una etiqueta
+  se resuelve a su control;
+- pulsar Intro (también Ctrl/Cmd+Intro) en cualquier área de texto o región
+  editable, dentro de un formulario o fuera de él.
 
 **No cubre**: las peticiones que hace el propio script de la página, un
 `select` que envía al cambiar, la navegación a una URL que ejecuta una acción
-ni los botones con otras etiquetas. Una llamada con varios pasos así pregunta
+ni los botones con otras etiquetas. Tampoco Intro en un campo de una sola línea
+fuera de un formulario (cuadros de búsqueda), y como se compara la etiqueta
+visible, un control sin etiqueta o con una etiqueta rara puede pasar. Una llamada con varios pasos así pregunta
 una vez por paso, como máximo 3 veces, y rechazar un paso posterior no deshace
 los anteriores. Sólo vale para el chat de la app: no para clientes MCP externos
 ni para pruebas guardadas. Mecánica: evento `chat:confirm-request`, aviso en línea con el resumen

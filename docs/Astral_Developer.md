@@ -113,7 +113,8 @@ encendido). Antes de dar ciertos pasos, el chat pide confirmación al usuario
 y no los da hasta que la da: aparece un aviso en la conversación con el
 resumen de la acción, el sitio y los botones **Rechazar** (el enfocado) y
 **Permitir**; sin respuesta en 120 s se rechaza. Los pasos que preguntan están
-en [Astral_Tests.md](Astral_Tests.md#readonly); la lista no es exhaustiva, así
+en [Astral_Tests.md](Astral_Tests.md#readonly); la lista (etiquetas normalizadas, elementos de menú y con manejador de clic,
+Intro en cualquier área de texto o región editable) no es exhaustiva, así
 que esto no garantiza que el chat nunca haga algo sin preguntar. Requiere una clave propia de **OpenRouter** (BYOK). Una pestaña y
 un origen por chat, límite de 25 llamadas o 5 minutos por mensaje, pasos en
 vivo con Stop, y auditoría como `astral-chat:<id>`. Las pestañas del chat no
