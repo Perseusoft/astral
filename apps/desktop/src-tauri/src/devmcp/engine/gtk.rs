@@ -131,6 +131,8 @@ fn fire_and_forget(webview: &tauri::Webview, f: impl FnOnce(&WebView) + Send + '
         .with_webview(move |platform| {
             if gtk::is_initialized_main_thread() {
                 f(&platform.inner());
+            } else {
+                tracing::warn!("devmcp: the GTK main thread is not initialised; the request was dropped");
             }
         })
         .map_err(|e| e.to_string())
@@ -291,7 +293,7 @@ fn install(webview: &tauri::Webview, capture: &str, agent: &str) -> Result<(), S
     let (capture, agent) = (capture.to_owned(), agent.to_owned());
     fire_and_forget(webview, move |wv| {
         let Some(ucm) = wv.user_content_manager() else {
-            tracing::debug!("devmcp: the tab has no user content manager; scripts not installed");
+            tracing::warn!("devmcp: the tab has no user content manager; scripts not installed");
             return;
         };
         strip_ours(&ucm);

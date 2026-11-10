@@ -106,6 +106,11 @@ fn tab(webview: &tauri::Webview) -> Arc<Tab> {
     Arc::clone(tabs.entry(webview.label().to_owned()).or_default())
 }
 
+/// Drop a closed webview's entry (called from `browser_tab_close`).
+pub fn forget(label: &str) {
+    TABS.lock().unwrap_or_else(PoisonError::into_inner).remove(label);
+}
+
 /// Forward `Page.frameNavigated` to the session state, so a navigation drops
 /// the cached isolated-world context before the next call trips over it.
 fn subscribe(webview: &tauri::Webview, state: Arc<SessionState>) -> Result<(), String> {
@@ -198,7 +203,7 @@ impl super::Engine for Cdp {
             })
             .await;
             if let Err(e) = r {
-                tracing::debug!(tab = %wv.label(), error = %e, "devmcp: CDP install failed");
+                tracing::warn!(tab = %wv.label(), error = %e, "devmcp: CDP install failed");
             }
         });
         Ok(())
@@ -259,13 +264,17 @@ impl super::Engine for Cdp {
 
     async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
         let url = webview.url().map_err(|e| format!("could not read the tab's URL: {e}"))?;
+        // The storage origin comes from the tab, so `host` must be the tab's
+        // own: a mismatch would clear one site's storage and another's cookies.
+        if !super::host_matches_tab(&host, url.host_str()) {
+            return Err(format!("the tab is on {}, not {host}", url.host_str().unwrap_or("no host")));
+        }
         let origin = url.origin().ascii_serialization();
         within(Duration::from_secs(20), async {
             let (s, _) = session(webview).await?;
             let mut cleared: Vec<String> = Vec::new();
             let all = kinds.contains(&SiteDataKind::All);
-            let mut types: Vec<&str> = kinds.iter().flat_map(|k| k.cdp_storage_types().iter().copied()).collect();
-            types.dedup();
+            let types: Vec<&str> = super::sorted_unique(kinds.iter().flat_map(|k| k.cdp_storage_types().iter().copied()).collect());
             if !types.is_empty() {
                 s.clear_origin(&origin, &types).await?;
                 cleared.push(origin.clone());

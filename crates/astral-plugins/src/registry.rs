@@ -202,9 +202,141 @@ pub fn pid_alive(_pid: u32) -> bool {
     true
 }
 
+/// Whether the process in a registry file really is what answers on its port.
+///
+/// A registry file is writable by any local process of the user, so before the
+/// pairing token goes to `127.0.0.1:<port>` the pid must be alive AND own the
+/// listening socket on that port; otherwise another process could squat the
+/// port and read the bearer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    /// The pid is alive and owns a listening socket on the port.
+    Verified,
+    /// The pid is alive, but this platform (or this process's permissions)
+    /// cannot tell who owns the port. Only the liveness half was checked.
+    Unverified,
+    /// The pid is dead.
+    Dead,
+    /// The pid is alive but does not own a listening socket on the port.
+    NotOwner,
+}
+
+impl Owner {
+    /// Whether a bearer may be sent to the port.
+    #[must_use]
+    pub fn trusted(self) -> bool {
+        matches!(self, Self::Verified | Self::Unverified)
+    }
+}
+
+/// Check a registry entry's `pid` against its `port`.
+///
+/// Linux reads `/proc/net/tcp{,6}` and `/proc/<pid>/fd`. macOS has no
+/// ownership check without a hand-declared `socket_fdinfo` layout, and Windows
+/// is not done yet (TODO: `GetExtendedTcpTable` with `TCP_TABLE_OWNER_PID_LISTENER`),
+/// so both report [`Owner::Unverified`] for a live pid.
+#[must_use]
+pub fn port_owner(pid: u32, port: u16) -> Owner {
+    if !pid_alive(pid) {
+        return Owner::Dead;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_owner(pid, port)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = port;
+        Owner::Unverified
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_owner(pid: u32, port: u16) -> Owner {
+    let mut inodes: Vec<u64> = Vec::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        if let Ok(text) = std::fs::read_to_string(table) {
+            inodes.extend(listening_inodes(&text, port));
+        }
+    }
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        // Another user's process, or it just exited: cannot tell.
+        return if pid_alive(pid) { Owner::Unverified } else { Owner::Dead };
+    };
+    let owns = fds
+        .filter_map(Result::ok)
+        .filter_map(|e| std::fs::read_link(e.path()).ok())
+        .filter_map(|l| socket_inode(&l.to_string_lossy()))
+        .any(|i| inodes.contains(&i));
+    if owns {
+        Owner::Verified
+    } else {
+        Owner::NotOwner
+    }
+}
+
+/// Inodes of the sockets in a `/proc/net/tcp`-style table that are listening
+/// on `port` (`st` = `0A`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn listening_inodes(table: &str, port: u16) -> Vec<u64> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let local = f.get(1)?;
+            let state = f.get(3)?;
+            let inode = f.get(9)?.parse::<u64>().ok()?;
+            let local_port = u16::from_str_radix(local.rsplit(':').next()?, 16).ok()?;
+            (*state == "0A" && local_port == port && inode != 0).then_some(inode)
+        })
+        .collect()
+}
+
+/// `socket:[12345]` → `12345`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn socket_inode(link: &str) -> Option<u64> {
+    link.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proc_net_tcp_parsing_finds_only_listeners_on_the_port() {
+        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+   0: 0100007F:C243 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 55555 1 0 100 0\n\
+   1: 0100007F:C243 0100007F:9999 01 00000000:00000000 00:00000000 00000000  1000        0 66666 1 0 100 0\n\
+   2: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 77777 1 0 100 0\n";
+        assert_eq!(listening_inodes(table, 0xC243), vec![55555]);
+        assert!(listening_inodes(table, 1).is_empty());
+        assert_eq!(socket_inode("socket:[55555]"), Some(55555));
+        assert_eq!(socket_inode("/dev/null"), None);
+    }
+
+    #[test]
+    fn a_dead_pid_is_not_trusted_and_a_live_one_is_not_dead() {
+        assert_eq!(port_owner(0, 49731), Owner::Dead);
+        assert!(!port_owner(u32::MAX, 49731).trusted());
+        // Our own process owns no listener on this port: never `Dead`, and on
+        // Linux it is positively `NotOwner`.
+        let own = port_owner(std::process::id(), 1);
+        assert_ne!(own, Owner::Dead);
+        #[cfg(target_os = "linux")]
+        assert_eq!(own, Owner::NotOwner);
+    }
+
+    #[test]
+    fn a_reaped_child_is_dead() {
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
+            .args(if cfg!(windows) { vec!["/C", "exit"] } else { vec![] })
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        assert_eq!(port_owner(pid, 49731), Owner::Dead);
+    }
 
     fn write(dir: &Path, name: &str, v: &serde_json::Value) -> PathBuf {
         let p = dir.join(name);

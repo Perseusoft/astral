@@ -227,3 +227,44 @@ pub async fn hard_reload(webview: &tauri::Webview) -> Result<(), String> {
 pub async fn clear_site_data(webview: &tauri::Webview, host: String, kinds: Vec<SiteDataKind>) -> Result<Vec<String>, String> {
     Current::clear_site_data(webview, host, kinds).await
 }
+
+/// Drop the engine's per-tab bookkeeping for a closed webview. Only the
+/// WebView2 backend keeps any (`cdp::TABS`); the others have nothing to drop.
+pub fn forget(label: &str) {
+    #[cfg(windows)]
+    cdp::forget(label);
+    #[cfg(not(windows))]
+    let _ = label;
+}
+
+/// Sort then remove duplicates (`Vec::dedup` alone only drops *adjacent* ones).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn sorted_unique<T: Ord>(mut v: Vec<T>) -> Vec<T> {
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Whether the host a caller asked to clear is the host the tab is on.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn host_matches_tab(asked: &str, tab_host: Option<&str>) -> bool {
+    tab_host.is_some_and(|h| h.eq_ignore_ascii_case(asked.trim_end_matches('.')))
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn sorted_unique_drops_non_adjacent_duplicates() {
+        assert_eq!(sorted_unique(vec!["b", "a", "b", "a"]), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn host_must_match_the_tab() {
+        assert!(host_matches_tab("Example.com", Some("example.com")));
+        assert!(host_matches_tab("example.com.", Some("example.com")));
+        assert!(!host_matches_tab("evil.com", Some("example.com")));
+        assert!(!host_matches_tab("example.com", None));
+    }
+}
