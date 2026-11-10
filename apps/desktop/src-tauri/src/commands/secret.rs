@@ -70,7 +70,7 @@ fn check_key(key: &str) -> Result<(), String> {
 /// A dialog the webview cannot click or answer is what makes "the user agreed"
 /// something script in the webview cannot forge. Cancel, close or any failure to
 /// show it is a refusal.
-async fn confirm<R: tauri::Runtime>(
+pub(crate) async fn confirm<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     title: &str,
     message: String,
@@ -142,6 +142,9 @@ pub async fn secret_set(
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string());
     invalidate(&scope, &key);
+    if result.is_ok() {
+        refresh_literals(&scope).await;
+    }
     result
 }
 
@@ -167,7 +170,48 @@ pub async fn secret_delete(
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string());
     invalidate(&scope, &key);
+    if result.is_ok() {
+        refresh_literals(&scope).await;
+    }
     result
+}
+
+/// After a write to the `byok` scope, re-register the stored key values for
+/// literal redaction in MCP output. Other scopes are not registered.
+async fn refresh_literals(scope: &str) {
+    if scope == "byok" {
+        register_byok_literals().await;
+    }
+}
+
+/// Read every stored BYOK key (off the async workers) and register the values
+/// with `astral_mcp::redact::set_literal_secrets("byok", ..)`, so a key that a
+/// page, a tool result or a log line echoes back is masked even though it has
+/// no recognisable shape. The values stay in memory inside `astral-mcp`; they
+/// are never logged or returned. A keychain failure leaves the set empty.
+pub async fn register_byok_literals() {
+    let read = tokio::task::spawn_blocking(|| -> Result<Vec<String>, String> {
+        let names = SecretStore::list("byok").map_err(|e| e.to_string())?;
+        let mut values = Vec::with_capacity(names.len());
+        for n in names.iter().filter(|n| check_key(n).is_ok()) {
+            if let Some(v) = SecretStore::get("byok", n).map_err(|e| e.to_string())? {
+                values.push(v);
+            }
+        }
+        Ok(values)
+    })
+    .await;
+    match read {
+        Ok(Ok(values)) => astral_mcp::redact::set_literal_secrets("byok", values),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "could not read the BYOK keys for output redaction; the literal set is empty");
+            astral_mcp::redact::set_literal_secrets("byok", Vec::<String>::new());
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "the BYOK key read for output redaction did not finish; the literal set is empty");
+            astral_mcp::redact::set_literal_secrets("byok", Vec::<String>::new());
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-confirm-respond"
+description = "Enables the chat_confirm_respond command without any pre-configured scope."
+commands.allow = ["chat_confirm_respond"]
+
+[[permission]]
+identifier = "deny-chat-confirm-respond"
+description = "Denies the chat_confirm_respond command without any pre-configured scope."
+commands.deny = ["chat_confirm_respond"]

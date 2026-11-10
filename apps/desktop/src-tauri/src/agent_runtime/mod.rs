@@ -6,6 +6,7 @@
 
 pub mod agent_error;
 pub mod browser_agent;
+pub mod chat_confirm;
 pub mod commands;
 pub mod connectors;
 pub mod context;

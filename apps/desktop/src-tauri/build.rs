@@ -106,6 +106,9 @@ fn main() {
                 "agent_browser_turn",
                 "agent_browser_stop",
                 "agent_browser_reset",
+                // `agent_runtime/chat_confirm.rs`: the user's answer to the chat's
+                // "allow this submit?" prompt. Main window only.
+                "chat_confirm_respond",
                 "uadp_register_domain",
                 "uadp_list_services",
                 "uadp_services",
@@ -158,6 +161,8 @@ fn main() {
                 // command returns a secret value.
                 "tests_list",
                 "tests_get",
+                "tests_approve_read_only",
+                "tests_revoke_read_only",
                 "tests_run",
                 "tests_pause",
                 "tests_resume",

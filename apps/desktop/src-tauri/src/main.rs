@@ -229,6 +229,8 @@ fn main() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = tokio::task::spawn_blocking(device::device_id).await;
+                // BYOK key values: registered for literal redaction in MCP output.
+                commands::secret::register_byok_literals().await;
                 use tauri::Manager;
                 handle.state::<AgentState>().mind.warm_up().await;
             });
@@ -308,6 +310,7 @@ fn main() {
             agent_runtime::browser_agent::agent_browser_turn,
             agent_runtime::browser_agent::agent_browser_stop,
             agent_runtime::browser_agent::agent_browser_reset,
+            agent_runtime::chat_confirm::chat_confirm_respond,
             uadp_register_domain,
             uadp_list_services,
             uadp_services,
@@ -343,6 +346,8 @@ fn main() {
             // (`devmcp/saved_tests.rs`). Main window only.
             devmcp::saved_tests::tests_list,
             devmcp::saved_tests::tests_get,
+            devmcp::saved_tests::tests_approve_read_only,
+            devmcp::saved_tests::tests_revoke_read_only,
             devmcp::saved_tests::tests_run,
             devmcp::saved_tests::tests_pause,
             devmcp::saved_tests::tests_resume,

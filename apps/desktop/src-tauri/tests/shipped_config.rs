@@ -1176,6 +1176,9 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
         "tests-open-collection-report",
         "tests-history",
         "tests-history-recent",
+        // Read-only approval: the approve command asks through a native dialog.
+        "tests-approve-read-only",
+        "tests-revoke-read-only",
     ];
     for cmd in commands {
         assert!(default.contains(cmd), "default.json must grant {cmd}");
@@ -1191,6 +1194,23 @@ fn the_saved_test_commands_are_main_window_only_and_never_return_a_secret() {
     // The only keychain read is the host hook, never a command's return value.
     assert_eq!(code.matches("SecretStore::get").count(), 1, "one keychain read: keychain_get");
     assert!(!code.contains("-> Result<String, String>"), "no saved-test command returns a bare string (a secret could hide there)");
+}
+
+/// The chat's confirmation prompt (#22): only the main window may answer it, so
+/// a page (a browser panel, PiP, a streaming page) cannot approve a submit, and
+/// the command re-checks the caller's label.
+#[test]
+fn only_the_main_window_may_answer_the_chats_confirmation() {
+    assert!(granted_by("capabilities/default.json").contains("chat-confirm-respond"));
+    for other in ["capabilities/streaming-media.json", "capabilities/pip.json"] {
+        assert!(!granted_by(other).contains("chat-confirm"), "{other} grants the chat confirmation");
+    }
+    let default: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(src_tauri().join("capabilities/default.json")).expect("default.json")).expect("json");
+    assert_eq!(default["webviews"], serde_json::json!(["main"]), "default.json is for the main webview only");
+    let source = std::fs::read_to_string(src_tauri().join("src/agent_runtime/chat_confirm.rs")).expect("chat_confirm.rs");
+    let code = strip_comments(&source);
+    assert_eq!(code.matches("#[tauri::command]").count(), 1);
+    assert_eq!(code.matches("main_only(&webview)?;").count(), 1, "the command re-checks the caller's label");
 }
 
 /// Bookmarks (#35): main window only, every command re-checks the caller's

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tests-approve-read-only"
+description = "Enables the tests_approve_read_only command without any pre-configured scope."
+commands.allow = ["tests_approve_read_only"]
+
+[[permission]]
+identifier = "deny-tests-approve-read-only"
+description = "Denies the tests_approve_read_only command without any pre-configured scope."
+commands.deny = ["tests_approve_read_only"]

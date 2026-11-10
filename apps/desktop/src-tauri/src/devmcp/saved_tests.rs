@@ -27,6 +27,11 @@
 //! await invoke('tests_pause' | 'tests_resume' | 'tests_step' | 'tests_stop', { runId });
 //!   // pause: before the next action. step: run the next astral.step, then wait before the one after (step mode).
 //!   // resume: run on, leaving step mode. stop: end the run (report marked stopped).
+//! // Read-only approval: `readOnly` (above) is true only for a test a person stands behind. SavedTest also carries
+//! // `readOnlyDeclared: boolean` (the header claims readOnly) and `readOnlyApproved: boolean` (a person approved it).
+//! // Offer "Approve as read-only" when readOnlyDeclared && !readOnlyApproved; "Remove approval" when readOnlyApproved.
+//! await invoke<SavedTest>('tests_approve_read_only', { id, projectRoot? });  // native Rust dialog naming the test; cancel = Error 'cancelled by the user'
+//! await invoke<SavedTest>('tests_revoke_read_only', { id, projectRoot? });   // no dialog: it only takes a permission away
 //! await invoke('tests_open_report', { runId /* play id or run folder id */, reveal?, video? });
 //!
 //! listen<{ runId, testId, stepIndex /* 0 before the first step */, stepName, status: 'running'|'passed'|'failed'|'paused',
@@ -176,6 +181,59 @@ pub async fn tests_get(webview: tauri::Webview, id: String, project_root: Option
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Mark a test's `readOnly` claim as approved by a person, so a protected env
+/// (production) runs it. Asks through a native dialog Rust draws (the webview
+/// cannot answer it) that names the test. The MCP side cannot do this: `test_save`
+/// always writes the approval as false and replacing a test clears it.
+///
+/// # Errors
+///
+/// Not the main window; unknown test; the test does not declare `readOnly`;
+/// "cancelled by the user".
+#[tauri::command]
+pub async fn tests_approve_read_only(webview: tauri::Webview, app: tauri::AppHandle, id: String, project_root: Option<String>) -> Result<TestBrief, String> {
+    main_only(&webview)?;
+    let (t, root) = locate(&id, project_root.as_deref()).await?;
+    if !t.meta.read_only {
+        return Err(format!("{id} does not declare readOnly: only a test that changes nothing on the server can be approved"));
+    }
+    let name = astral_mcp::capture::clean_text(&t.meta.name, 80, false);
+    let message = format!(
+        "Approve \"{name}\" ({id}) as read-only?\n\nProtected environments, such as production, will run this test. Approve it only if it changes nothing on the server."
+    );
+    if !crate::commands::secret::confirm(&app, "Approve read-only test", message).await {
+        return Err("cancelled by the user".into());
+    }
+    set_approval(&t, root, true).await
+}
+
+/// Withdraw the approval: the test no longer runs on protected envs.
+///
+/// # Errors
+///
+/// Not the main window; unknown test.
+#[tauri::command]
+pub async fn tests_revoke_read_only(webview: tauri::Webview, id: String, project_root: Option<String>) -> Result<TestBrief, String> {
+    main_only(&webview)?;
+    let (t, root) = locate(&id, project_root.as_deref()).await?;
+    set_approval(&t, root, false).await
+}
+
+async fn locate(id: &str, project_root: Option<&str>) -> Result<(astral_mcp::saved::SavedTest, Option<PathBuf>), String> {
+    let projects = known().await;
+    let hint = project_root.map(|r| checked_root(&projects, r)).transpose()?.map(|(p, _)| p);
+    let (id, tmp) = (id.to_owned(), tests_dir());
+    tokio::task::spawn_blocking(move || savedexec::find_test(&id, hint.as_deref(), &projects, tmp.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+async fn set_approval(t: &astral_mcp::saved::SavedTest, root: Option<PathBuf>, approved: bool) -> Result<TestBrief, String> {
+    let (dir, id) = (t.path.parent().map(Path::to_path_buf).ok_or("the test has no folder")?, t.meta.id.clone());
+    let updated = tokio::task::spawn_blocking(move || astral_mcp::saved::set_read_only_approval(&dir, &id, approved)).await.map_err(|e| e.to_string())??;
+    let mut brief = updated.brief();
+    brief.project_root = root.map(|r| r.display().to_string()).or(brief.project_root);
+    Ok(brief)
 }
 
 #[derive(Debug, Clone, Serialize)]

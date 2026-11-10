@@ -79,7 +79,12 @@ pub async fn byok_llm_complete(provider: String, body: Value) -> Result<Value, S
 pub async fn byok_llm_has_key(provider: String) -> Result<bool, String> {
     // Validate the provider string first so callers get a clear error on typo.
     let p = Provider::from_str(&provider).map_err(|e| e.to_string())?;
-    let result = identity_broker::SecretStore::get("byok", p.as_str())
+    // A keychain read is a synchronous OS call (on macOS it may wait on a consent
+    // dialog): keep it off the async workers.
+    let name = p.as_str();
+    let result = tokio::task::spawn_blocking(move || identity_broker::SecretStore::get("byok", name))
+        .await
+        .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
     Ok(result.is_some())
 }
