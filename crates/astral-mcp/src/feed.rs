@@ -672,9 +672,7 @@ impl DevFeed {
     pub fn network(&self, tab: &str, since: u64, limit: Option<usize>) -> (Vec<NetRequest>, u64) {
         self.read(tab, |t| {
             let Some(t) = t else { return (Vec::new(), 0) };
-            let mut v: Vec<NetRequest> = t.requests.iter().filter(|r| r.seq > since).cloned().collect();
-            v.sort_by_key(|r| r.seq);
-            (tail(v, limit.unwrap_or(MAX_REQUESTS)), t.last)
+            (newest_after(&t.requests, |r| r.seq, since, limit.unwrap_or(MAX_REQUESTS)), t.last)
         })
     }
 
@@ -683,7 +681,7 @@ impl DevFeed {
     pub fn console(&self, tab: &str, since: u64, limit: Option<usize>) -> (Vec<FeedConsoleEntry>, u64) {
         self.read(tab, |t| {
             let Some(t) = t else { return (Vec::new(), 0) };
-            (tail(t.console.iter().filter(|c| c.seq > since).cloned().collect(), limit.unwrap_or(MAX_CONSOLE)), t.last)
+            (newest_after(&t.console, |c| c.seq, since, limit.unwrap_or(MAX_CONSOLE)), t.last)
         })
     }
 
@@ -733,12 +731,23 @@ impl DevFeed {
     }
 }
 
-fn tail<T>(mut v: Vec<T>, limit: usize) -> Vec<T> {
+/// The newest `limit` items with `seq > since`, oldest first, cloning only
+/// those: a buffer of thousands is not copied to return the last twenty.
+/// Items are stored in `seq` order unless a caller supplied its own `seq`; the
+/// sorted case walks from the back and stops early, the other sorts references.
+fn newest_after<T: Clone>(items: &VecDeque<T>, seq_of: impl Fn(&T) -> u64, since: u64, limit: usize) -> Vec<T> {
     let limit = limit.max(1);
-    if v.len() > limit {
-        v.drain(..v.len() - limit);
-    }
-    v
+    let sorted = items.iter().zip(items.iter().skip(1)).all(|(a, b)| seq_of(a) <= seq_of(b));
+    let mut out: Vec<T> = if sorted {
+        items.iter().rev().take_while(|x| seq_of(x) > since).take(limit).cloned().collect()
+    } else {
+        let mut refs: Vec<&T> = items.iter().filter(|x| seq_of(x) > since).collect();
+        refs.sort_by_key(|x| seq_of(x));
+        let skip = refs.len().saturating_sub(limit);
+        refs.into_iter().skip(skip).rev().cloned().collect()
+    };
+    out.reverse();
+    out
 }
 
 /// A body preview: already redacted by `capture.rs`, cut to [`PREVIEW_BYTES`].
@@ -860,6 +869,22 @@ fn resource_kind(initiator: &str, url: &str) -> RequestKind {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn newest_after_returns_the_last_items_in_order_sorted_or_not() {
+        use super::newest_after;
+        use std::collections::VecDeque;
+        let sorted: VecDeque<u64> = (1..=10).collect();
+        let id = |x: &u64| *x;
+        assert_eq!(newest_after(&sorted, id, 0, 3), [8, 9, 10]);
+        assert_eq!(newest_after(&sorted, id, 8, 5), [9, 10]);
+        assert_eq!(newest_after(&sorted, id, 10, 5), Vec::<u64>::new());
+        assert_eq!(newest_after(&sorted, id, 0, 0), [10], "a limit of 0 is 1, as before");
+        // A caller-supplied seq can put an item out of order.
+        let mixed: VecDeque<u64> = [1, 2, 7, 3, 4, 9, 5].into_iter().collect();
+        assert_eq!(newest_after(&mixed, id, 2, 3), [5, 7, 9]);
+        assert_eq!(newest_after(&mixed, id, 0, 100), [1, 2, 3, 4, 5, 7, 9]);
+    }
+
     use super::*;
     use crate::capture::{parse_page_drain, parse_resource_drain};
     use serde_json::{json, Value};
