@@ -125,6 +125,13 @@ docker run -d \
   -e VALKEY_URL=redis://astral-valkey:6379/0 \
   astral-prism
 
+# Idempotent: hand the metering volume to the gateway's unprivileged user. A
+# volume created by the old root image is root-owned and SQLite could not open
+# its database. GATEWAY_UID must match the uid in packages/astral-gateway/Dockerfile
+# (useradd --uid 10001).
+GATEWAY_UID=10001
+docker run --rm -v astral-gateway-metering:/v alpine chown -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
+
 # The gateway runs as uid 10001 (not root) and the image sets
 # PLAYWRIGHT_BROWSERS_PATH=/ms-playwright, so the host cache is mounted there.
 # (The metering volume must be owned by 10001: see packages/astral-gateway/Dockerfile.)

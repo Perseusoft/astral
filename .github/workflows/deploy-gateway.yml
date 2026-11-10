@@ -86,8 +86,19 @@ jobs:
             # Build first, then swap: the running container stays up while the
             # image builds, and a failed build leaves it untouched.
             docker compose -f packages/astral-gateway/docker-compose.yml build
+            # Idempotent: hand the metering volume to the gateway's unprivileged user
+            # BEFORE the container is replaced. A volume created by the old root
+            # image is root-owned and SQLite could not open its database. The uid
+            # must match packages/astral-gateway/Dockerfile (useradd --uid 10001).
+            # The name is pinned by `name:` in docker-compose.yml (no project prefix).
+            GATEWAY_UID=10001
+            docker run --rm -v astral-gateway-metering:/v alpine chown -R "${GATEWAY_UID}:${GATEWAY_UID}" /v
             docker compose -f packages/astral-gateway/docker-compose.yml up -d --remove-orphans
             # Health check from the VPS itself: the port is published on 127.0.0.1 only.
-            curl -fsS --retry 12 --retry-delay 5 --retry-connrefused --max-time 10 http://127.0.0.1:47893/health >/dev/null
+            if ! curl -fsS --retry 12 --retry-delay 5 --retry-connrefused --max-time 10 http://127.0.0.1:47893/health >/dev/null; then
+              echo "health check FAILED; last 50 log lines of astral-gateway:"
+              docker logs --tail 50 astral-gateway 2>&1 || true
+              exit 1
+            fi
             echo "health check ok: http://127.0.0.1:47893/health"
             docker image prune -f
