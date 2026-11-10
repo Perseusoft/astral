@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-10
+
 ### Added
 
 - Saved tests and collections can run at several screen sizes: `mobile`, `tablet`, `desktop` or a custom size, set per test or per collection in `.astral/config.json`. `astral-test` runs every test at each size and reports each one separately (`[mobile]` in JUnit and the terminal, `viewport` in the JSON output); Chrome emulates the size, pixel density, touch and user agent, and Astral resizes the tab and says what it could not emulate.
@@ -294,7 +296,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/Perseusoft/astral/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Perseusoft/astral/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Perseusoft/astral/compare/v0.1.10...v0.2.0
 [0.1.10]: https://github.com/Perseusoft/astral/compare/v0.1.9...v0.1.10

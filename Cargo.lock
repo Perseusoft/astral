@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-runtime"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "astral-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "astral-mcp",
  "astral-plugins",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "astral-mcp"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "astral-mobile"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "astral-mobile-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "astral-plugins"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "astral-test"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "astral-mcp",
  "clap",
@@ -2679,7 +2679,7 @@ checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
 name = "identity-broker"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "keyring",
@@ -3105,7 +3105,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llm-client"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "futures-util",
  "identity-broker",
@@ -4122,7 +4122,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prism"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "flate2",
@@ -4137,7 +4137,7 @@ dependencies = [
 
 [[package]]
 name = "prism-service"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "flate2",
@@ -6762,7 +6762,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uadp-client"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "reqwest 0.12.28",
  "scraper",
