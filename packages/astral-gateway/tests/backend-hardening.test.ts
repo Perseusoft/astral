@@ -159,6 +159,18 @@ describe("boot posture warnings", () => {
     const w = postureWarnings({ NODE_ENV: "production" }).join("\n");
     expect(w).toContain("GATEWAY_API_KEY");
     expect(w).toContain("GATEWAY_INSTALL_MODE=optional");
+    expect(w).toContain("JWT_REQUIRE_ISS_AUD");
+    expect(w).toContain("GATEWAY_BROWSER_FALLBACK");
+  });
+  it("warns when the install mode is anything but required", () => {
+    const base = {
+      NODE_ENV: "production",
+      GATEWAY_API_KEY: "k".repeat(32),
+      JWT_REQUIRE_ISS_AUD: "true",
+      GATEWAY_BROWSER_FALLBACK: "false",
+    };
+    expect(postureWarnings({ ...base, GATEWAY_INSTALL_MODE: "bogus" }).join()).toContain("GATEWAY_INSTALL_MODE=bogus");
+    expect(postureWarnings({ ...base, GATEWAY_INSTALL_MODE: "required" })).toEqual([]);
   });
   it("is quiet outside production and when hardened", () => {
     expect(postureWarnings({})).toEqual([]);
@@ -167,6 +179,7 @@ describe("boot posture warnings", () => {
         NODE_ENV: "production",
         GATEWAY_API_KEY: "k".repeat(32),
         GATEWAY_INSTALL_MODE: "required",
+        JWT_REQUIRE_ISS_AUD: "true",
         GATEWAY_BROWSER_FALLBACK: "false",
       })
     ).toEqual([]);

@@ -18,10 +18,17 @@ export function postureWarnings(env: Record<string, string | undefined>): string
   }
 
   const mode = (env.GATEWAY_INSTALL_MODE ?? "optional").trim().toLowerCase();
-  if (mode === "optional" || mode === "off") {
+  if (mode !== "required") {
     out.push(
       `GATEWAY_INSTALL_MODE=${mode}: paid paths accept requests with no install credential ` +
         "(device/IP keying only). Move to 'required' once every supported desktop build enrols."
+    );
+  }
+
+  if (env.JWT_REQUIRE_ISS_AUD !== "true") {
+    out.push(
+      "JWT_REQUIRE_ISS_AUD is off: tokens without iss/aud claims are still accepted. " +
+        "Turn it on once every token in circulation carries them."
     );
   }
 

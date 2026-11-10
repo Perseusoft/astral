@@ -10,6 +10,7 @@ import { agentRoutes } from "./routes/agents.js";
 import { shortcutRoutes } from "./routes/shortcuts.js";
 import { historyRoutes } from "./routes/history.js";
 import { ALLOWED_ORIGINS, MAX_BODY_BYTES } from "./config.js";
+import { logPostureWarnings } from "./security-posture.js";
 import { publicErrorBody } from "./errors.js";
 
 const PORT = parseInt(process.env.SENTINEL_PORT ?? "4009", 10);
@@ -71,5 +72,7 @@ console.log(`
   ║  API:   /v1/*                                ║
   ╚══════════════════════════════════════════════╝
 `);
+
+logPostureWarnings();
 
 export type App = typeof app;
