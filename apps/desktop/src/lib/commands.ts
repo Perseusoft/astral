@@ -59,14 +59,17 @@ export const uadpRegisterDomain = (domain: string): Promise<void> =>
  * Gateway auth (astral-gw/2). Rust owns the app key and the install key; these
  * wrappers only carry the request shape and get headers back. `body` must be
  * the exact string the request will send. `path` is the path plus query,
- * starting with `/v1/`.
+ * starting with `/v1/`. `origin` is `new URL(url).origin` of the URL about to
+ * be called: Rust answers only for the gateway it talks to itself, and rejects
+ * any other origin (no headers, nothing enrolled or discarded).
  */
 export const gatewayAuthHeaders = (
   method: string,
   path: string,
   body: string,
+  origin: string,
 ): Promise<Record<string, string>> =>
-  invoke<Record<string, string>>('gateway_auth_headers', { method, path, body });
+  invoke<Record<string, string>>('gateway_auth_headers', { method, path, body, origin });
 
 /** `reason` is the 401 body's `retry` value. True means a retry is worthwhile. */
 export const gatewayAuthInvalidate = (reason: string): Promise<boolean> =>

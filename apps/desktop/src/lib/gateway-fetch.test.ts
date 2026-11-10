@@ -32,6 +32,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const SIGNED = { 'X-Gateway-Sig': 'v2.k.1.aa', 'X-Astral-Install': 'tok' };
 const sentHeaders = (call: number) => new Headers((fetchMock.mock.calls[call][1] as RequestInit).headers);
 const cmds = () => invoke.mock.calls.map((c) => c[0]);
 
@@ -56,14 +57,14 @@ describe('gatewayFetch', () => {
     const body = JSON.stringify({ text: 'ñandú 日本語 \u{1F600}' });
     await gatewayFetch(URL_, { method: 'post', body });
     const args = invoke.mock.calls.find((c) => c[0] === 'gateway_auth_headers')![1];
-    expect(args).toEqual({ method: 'POST', path: '/v1/agent/action?x=1', body });
+    expect(args).toEqual({ method: 'POST', path: '/v1/agent/action?x=1', body, origin: 'http://gw.test' });
     expect(args.body).toBe((fetchMock.mock.calls[0][1] as RequestInit).body);
   });
 
   it('signs an empty body for a request without one', async () => {
     fetchMock.mockResolvedValue(json(200, {}));
     await gatewayFetch('http://gw.test/v1/quota');
-    expect(invoke).toHaveBeenCalledWith('gateway_auth_headers', { method: 'GET', path: '/v1/quota', body: '' });
+    expect(invoke).toHaveBeenCalledWith('gateway_auth_headers', { method: 'GET', path: '/v1/quota', body: '', origin: 'http://gw.test' });
   });
 
   it('returns a successful response untouched', async () => {
@@ -87,8 +88,8 @@ describe('gatewayFetch', () => {
 
   it('does not retry when the clock resync is refused (rate limited)', async () => {
     invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === 'gateway_auth_clock') throw 'the clock was synced a moment ago';
-      return {};
+      if (cmd === 'gateway_auth_clock') throw 'the last attempt to read the gateway\'s clock failed a moment ago';
+      return SIGNED;
     });
     fetchMock.mockResolvedValue(json(401, { error: 'bad_signature', reason: 'clock_skew', server_time: 1234 }));
     const res = await gatewayFetch(URL_, { method: 'POST', body: '{}' });
@@ -107,7 +108,7 @@ describe('gatewayFetch', () => {
   });
 
   it('does not retry when invalidate says it is not worthwhile', async () => {
-    invoke.mockImplementation(async (cmd: string) => (cmd === 'gateway_auth_invalidate' ? false : {}));
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'gateway_auth_invalidate' ? false : SIGNED));
     fetchMock.mockResolvedValue(json(401, { error: 'install_invalid', retry: 'enrol' }));
     const res = await gatewayFetch(URL_, { method: 'POST', body: '{}' });
     expect(res.status).toBe(401);
@@ -124,7 +125,7 @@ describe('gatewayFetch', () => {
 
   it('retry never: marks revoked, no retry, the caller reads the message', async () => {
     fetchMock.mockResolvedValue(json(401, { error: 'install_invalid', retry: 'never', message: 'Use your own key' }));
-    invoke.mockImplementation(async (cmd: string) => (cmd === 'gateway_auth_invalidate' ? false : {}));
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'gateway_auth_invalidate' ? false : SIGNED));
     const res = await gatewayFetch(URL_, { method: 'POST', body: '{}' });
     expect(invoke).toHaveBeenCalledWith('gateway_auth_invalidate', { reason: 'never' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -146,6 +147,41 @@ describe('gatewayFetch', () => {
     const h = sentHeaders(0);
     expect(h.get('x-gateway-sig')).toBeNull();
     expect(h.get('x-a')).toBe('1');
+  });
+
+  it('passes the origin of the URL it is about to call, normalised by URL', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await gatewayFetch('HTTPS://GW.Example.test:443/v1/llm', { method: 'POST', body: '{}' });
+    expect(invoke).toHaveBeenCalledWith('gateway_auth_headers', { method: 'POST', path: '/v1/llm', body: '{}', origin: 'https://gw.example.test' });
+  });
+
+  // The dev setup: Rust is enrolled at one gateway, the webview calls another.
+  // Rust refuses the origin, the request goes out unsigned, and its 401 is the
+  // caller's: nothing is invalidated, resynced or retried.
+  it.each([
+    { error: 'install_required', retry: 'enrol' },
+    { error: 'install_invalid', retry: 'enrol' },
+    { error: 'install_invalid', retry: 'never' },
+    { error: 'bad_signature', reason: 'clock_skew', server_time: 9 },
+  ])('a 401 on an unsigned (origin mismatch) request triggers no invalidate, no resync and no retry: %j', async (refusal) => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'gateway_auth_headers') throw 'this request is not for the gateway this install is enrolled at';
+      return true;
+    });
+    fetchMock.mockResolvedValue(json(401, refusal));
+    const res = await gatewayFetch('http://localhost:4030/v1/llm', { method: 'POST', body: '{}' });
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toBe(refusal.error);
+    expect(cmds()).toEqual(['gateway_auth_headers']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentHeaders(0).get('x-gateway-sig')).toBeNull();
+  });
+
+  it('a 401 on a request that was signed is still handled (the matching origin keeps working)', async () => {
+    fetchMock.mockResolvedValueOnce(json(401, { error: 'install_invalid', retry: 'enrol' })).mockResolvedValueOnce(json(200, {}));
+    const res = await gatewayFetch(URL_, { method: 'POST', body: '{}' });
+    expect(res.status).toBe(200);
+    expect(cmds()).toEqual(['gateway_auth_headers', 'gateway_auth_invalidate', 'gateway_auth_headers']);
   });
 
   it('still sends the request when gateway_auth_headers rejects', async () => {

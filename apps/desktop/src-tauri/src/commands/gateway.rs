@@ -42,18 +42,23 @@ fn check_request(method: &str, path: &str, body: &str) -> Result<String, String>
 /// Every header to add to one gateway request: `X-Gateway-Sig` (when this build
 /// carries the app key), `X-Astral-Install` and `X-Astral-Install-Sig` (those
 /// available; the first call enrols the install). `body` is the exact string the
-/// frontend will send, empty for none.
+/// frontend will send, empty for none. `origin` is the scheme://host[:port] of
+/// the URL the webview is about to call: only the gateway this build talks to
+/// gets headers (anything else is an error, and nothing is enrolled or touched),
+/// so a dev webview pointed at a local gateway cannot make Rust present, and then
+/// discard, a production token there.
 #[tauri::command]
 pub async fn gateway_auth_headers(
     webview: tauri::Webview,
     method: String,
     path: String,
     body: String,
+    origin: String,
 ) -> Result<HashMap<String, String>, String> {
     crate::devmcp::main_only(&webview)?;
     let method = check_request(&method, &path, &body)?;
     let base = crate::agent_runtime::mind::AstralMind::gateway_base_url();
-    let headers = crate::gateway_auth::global().headers_for(&base, &method, &path, body.as_bytes()).await?;
+    let headers = crate::gateway_auth::global().headers_for_origin(&base, &origin, &method, &path, body.as_bytes()).await?;
     Ok(headers.into_iter().collect())
 }
 

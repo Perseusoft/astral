@@ -469,6 +469,19 @@ impl GatewayAuth {
         Ok(self.build_headers(Service::Gateway, method, path, body, &who))
     }
 
+    /// [`Self::headers_for`] for a request the webview is about to send to
+    /// `origin` (scheme://host[:port]). It answers only for the gateway this
+    /// build talks to (`base`): for any other origin it is an error, with no
+    /// header, no enrolment and nothing touched. Otherwise a token minted for one
+    /// gateway would be presented to another, which answers `install_invalid` and
+    /// has the helper discard a good credential and enrol again.
+    pub async fn headers_for_origin(&self, base: &str, origin: &str, method: &str, path: &str, body: &[u8]) -> Result<Vec<(String, String)>, String> {
+        if !same_origin(base, origin) {
+            return Err("this request is not for the gateway this install is enrolled at".into());
+        }
+        self.headers_for(base, method, path, body).await
+    }
+
     fn no_credential_message(&self) -> String {
         match &self.st().revoked {
             Some(why) => why.clone(),
@@ -972,6 +985,30 @@ impl GatewayAuth {
             Err(e) => tracing::warn!("[gateway] refresh could not reach the gateway: {e}"),
         }
         RefreshOutcome::Failed
+    }
+}
+
+/// `true` when `origin` (what the webview is about to call: scheme://host[:port])
+/// and `base` (the gateway URL this build uses) name the same origin, compared
+/// after normalisation: scheme and host case, default ports, a trailing slash. A
+/// string that is not an http(s) origin matches nothing.
+pub fn same_origin(base: &str, origin: &str) -> bool {
+    fn parse(s: &str) -> Option<url::Origin> {
+        let u = url::Url::parse(s.trim()).ok()?;
+        if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+            return None;
+        }
+        Some(u.origin())
+    }
+    let origin_url = url::Url::parse(origin.trim()).ok();
+    // The webview sends an origin, not a URL: anything with a path, query or
+    // fragment is not one.
+    if !origin_url.is_some_and(|u| u.path() == "/" && u.query().is_none() && u.fragment().is_none() && u.username().is_empty() && u.password().is_none()) {
+        return false;
+    }
+    match (parse(base), parse(origin)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
     }
 }
 

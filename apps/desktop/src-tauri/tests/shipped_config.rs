@@ -1298,6 +1298,12 @@ fn the_gateway_signer_exposes_headers_only_and_release_builds_do_not_read_the_ke
     assert_eq!(commands.matches("#[tauri::command]").count(), 3);
     assert!(commands.contains("check_request(&method, &path, &body)?"), "gateway_auth_headers validates the path before signing");
     assert!(commands.contains("path.starts_with(\"/v1/\")"), "the path must start with /v1/");
+    // Headers are given only for the gateway this build talks to: the command takes
+    // the origin the webview is about to call and goes through the origin check.
+    let headers = commands.find("pub async fn gateway_auth_headers(").expect("gateway_auth_headers");
+    let headers_signature = &commands[headers..headers + commands[headers..].find("{\n").expect("a body")];
+    assert!(headers_signature.contains("origin: String"), "gateway_auth_headers takes the origin: {headers_signature}");
+    assert!(commands.contains(".headers_for_origin(&base, &origin,"), "and answers only for the gateway's own origin");
     // The webview does not set the signer's clock: `gateway_auth_clock` takes
     // no time, Rust reads the gateway's own clock (a time the page picked would
     // date signatures into the future).

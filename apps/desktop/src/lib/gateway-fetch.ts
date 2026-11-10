@@ -5,7 +5,11 @@
  * handed to `gateway_auth_headers` (which signs its SHA-256) and to `fetch`, so
  * the signed bytes and the sent bytes cannot differ. Outside Tauri, or when the
  * backend cannot produce headers, the request goes out unsigned and the
- * gateway's own answer reaches the caller.
+ * gateway's own answer reaches the caller. A request for an origin other than
+ * the gateway Rust is enrolled at (the dev webview pointed at a local gateway)
+ * gets no headers from Rust; it goes out unsigned, and a 401 on it is the
+ * caller's: it does not ask Rust to discard a credential, resync a clock or
+ * retry, because the credential was never presented.
  *
  * 401 handling, at most ONE retry per request:
  *  - bad_signature / clock_skew  -> ask Rust to resync its clock (the 401's
@@ -31,7 +35,7 @@ async function authHeaders(method: string, url: string, body: string): Promise<R
   if (!inTauri()) return {};
   try {
     const u = new URL(url);
-    return (await gatewayAuthHeaders(method, u.pathname + u.search, body)) ?? {};
+    return (await gatewayAuthHeaders(method, u.pathname + u.search, body, u.origin)) ?? {};
   } catch {
     // Free tier unavailable or enrolment refused: send unsigned and let the
     // gateway answer. BYOK flows never come through here.
@@ -81,14 +85,21 @@ export async function gatewayFetch(url: string, init: RequestInit = {}): Promise
   }
   const body = typeof init.body === 'string' ? init.body : '';
 
+  // Whether the request that was just sent carried the install's proofs.
+  let signed = false;
   const send = async (): Promise<Response> => {
     const headers = new Headers(init.headers);
-    for (const [k, v] of Object.entries(await authHeaders(method, url, body))) headers.set(k, v);
+    const auth = await authHeaders(method, url, body);
+    signed = Object.keys(auth).length > 0;
+    for (const [k, v] of Object.entries(auth)) headers.set(k, v);
     return fetch(url, { ...init, headers });
   };
 
   const res = await send();
   if (res.status !== 401) return res;
+  // An unsigned request (another origin, or no credential) is not a refusal of
+  // the install: there is nothing to invalidate, resync or retry.
+  if (!signed) return res;
   const refusal = await readRefusal(res);
   if (refusal && inTauri() && (await handleRefusal(refusal))) return send();
   return res;

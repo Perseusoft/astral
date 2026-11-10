@@ -865,3 +865,80 @@ async fn a_cancelled_leader_does_not_strand_the_waiters() {
     let status = tokio::time::timeout(Duration::from_secs(5), waiter).await.expect("the waiter is not stranded").expect("joined");
     assert_eq!(status, 200);
 }
+
+// -- the webview and Rust must mean the same gateway (review S1) ------------------
+
+#[test]
+fn origins_are_compared_after_normalisation() {
+    for (base, origin) in [
+        ("https://gw.example.test", "https://gw.example.test"),
+        ("https://gw.example.test/", "https://gw.example.test"),
+        ("https://GW.Example.test", "https://gw.example.test"),
+        ("https://gw.example.test", "HTTPS://gw.example.test:443"),
+        ("https://gw.example.test:443", "https://gw.example.test/"),
+        ("http://127.0.0.1:4030", "http://127.0.0.1:4030"),
+        ("http://localhost:80", "http://localhost"),
+    ] {
+        assert!(same_origin(base, origin), "{base} and {origin} are the same origin");
+    }
+    for (base, origin) in [
+        ("https://gw.example.test", "http://gw.example.test"),
+        ("https://gw.example.test", "https://gw.example.test:8443"),
+        ("https://gw.example.test", "https://evil.example.test"),
+        ("https://gw.example.test", "https://gw.example.test.evil.test"),
+        ("https://gw.example.test", "https://gw.example.test@evil.test"),
+        ("http://127.0.0.1:4030", "http://localhost:4030"),
+        ("http://127.0.0.1:4030", "http://127.0.0.1:4031"),
+        ("https://gw.example.test", "https://gw.example.test/v1/llm"),
+        ("https://gw.example.test", "https://gw.example.test/?x=1"),
+        ("https://gw.example.test", "https://user:pw@gw.example.test"),
+        ("https://gw.example.test", ""),
+        ("https://gw.example.test", "null"),
+        ("https://gw.example.test", "file:///etc/passwd"),
+        ("https://gw.example.test", "gw.example.test"),
+        ("not a url", "not a url"),
+        ("", ""),
+    ] {
+        assert!(!same_origin(base, origin), "{base} and {origin:?} are different origins");
+    }
+}
+
+/// The dev setup of the review: the webview calls a local gateway while Rust is
+/// enrolled at another. A request for the other origin gets no headers, makes no
+/// network call (so no enrolment, not even to the gateway Rust talks to), and
+/// touches nothing in the keychain.
+#[tokio::test]
+async fn a_request_for_another_origin_gets_no_headers_no_network_call_and_changes_nothing() {
+    let mock = Mock::start(well_behaved()).await;
+    let store = Arc::new(MemStore::default());
+    let auth = signer(store.clone(), true);
+
+    // Fresh install: nothing is enrolled, nothing is generated.
+    let err = auth.headers_for_origin(&mock.base, "http://127.0.0.1:4030", "POST", "/v1/llm", b"{}").await.expect_err("another origin");
+    assert!(!err.is_empty());
+    assert!(mock.seen(ENROL_PATH).is_empty() && mock.seen("/v1/llm").is_empty() && mock.seen("/health").is_empty(), "the gateway saw nothing");
+    assert!(snapshot(&store).is_empty(), "and the keychain was not written");
+
+    // An enrolled install: the stored credential is not deleted or rotated by the mismatch.
+    auth.headers_for_origin(&mock.base, &mock.base, "POST", "/v1/llm", b"{}").await.expect("the matching origin works");
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1);
+    let before = snapshot(&store);
+    for other in ["http://localhost:4030", "https://gw.example.test", "http://127.0.0.1:9", "null", ""] {
+        assert!(auth.headers_for_origin(&mock.base, other, "POST", "/v1/llm", b"{}").await.is_err(), "{other:?}");
+    }
+    assert_eq!(snapshot(&store), before, "nothing deleted, nothing rewritten");
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1, "no enrolment either");
+    assert!(auth.headers_for_origin(&mock.base, &mock.base, "POST", "/v1/llm", b"{}").await.is_ok(), "and the credential still works");
+    assert_eq!(mock.seen(ENROL_PATH).len(), 1);
+}
+
+#[tokio::test]
+async fn the_matching_origin_gets_the_three_headers_whatever_its_spelling() {
+    let mock = Mock::start(well_behaved()).await;
+    let auth = signer(Arc::new(MemStore::default()), true);
+    let upper = mock.base.replacen("http://", "HTTP://", 1);
+    for origin in [mock.base.clone(), format!("{}/", mock.base), upper] {
+        let headers = auth.headers_for_origin(&mock.base, &origin, "POST", "/v1/llm", b"{}").await.expect("same origin");
+        assert_eq!(headers.len(), 3, "{origin}");
+    }
+}
