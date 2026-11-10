@@ -27,6 +27,8 @@
 // the example builds to a stub so `cargo check --all-targets` stays green (#34).
 #[cfg(not(target_os = "macos"))]
 fn main() {
+    // No gateway or Sentinel call of an example may leave this machine.
+    astral_desktop::gateway_auth::keep_examples_offline();
     eprintln!("profiles_e2e drives WKWebView data stores and runs on macOS only");
 }
 
@@ -248,6 +250,8 @@ async fn scenario(app: tauri::AppHandle) {
 
 #[cfg(target_os = "macos")]
 fn main() {
+    // No gateway or Sentinel call of an example may leave this machine.
+    astral_desktop::gateway_auth::keep_examples_offline();
     tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle().clone();

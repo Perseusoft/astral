@@ -63,6 +63,8 @@ async fn scenario(app: tauri::AppHandle) {
 }
 
 fn main() {
+    // No gateway or Sentinel call of an example may leave this machine.
+    astral_desktop::gateway_auth::keep_examples_offline();
     tauri::Builder::default()
         .setup(|app| {
             let h = app.handle().clone();

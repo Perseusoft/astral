@@ -1012,6 +1012,23 @@ pub fn same_origin(base: &str, origin: &str) -> bool {
     }
 }
 
+/// A closed loopback port (the discard port): nothing listens, so a request to it
+/// fails at once and nothing leaves the machine.
+pub const CLOSED_PORT: &str = "http://127.0.0.1:9";
+
+/// For the `examples/*_e2e.rs` apps and probes, which can be run bare: point the
+/// gateway and Sentinel at a closed loopback port unless the caller chose an
+/// address. The examples build their own Tauri app and make no gateway call
+/// today, but a call added later would otherwise enrol at the production gateway
+/// (the default) and spend one of the owner's daily enrolments per run.
+pub fn keep_examples_offline() {
+    for (var, value) in [("ASTRAL_GATEWAY_URL", CLOSED_PORT.to_owned()), ("SENTINEL_BASE_URL", format!("{CLOSED_PORT}/v1"))] {
+        if std::env::var_os(var).is_none() {
+            std::env::set_var(var, value);
+        }
+    }
+}
+
 fn unix_secs(ms: u64) -> u64 {
     ms / 1000
 }

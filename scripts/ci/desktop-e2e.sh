@@ -25,6 +25,10 @@
 #   `<dir>/mcp.sock` and a Unix socket path is capped at ~104 bytes, so the
 #   dir lives directly under /tmp. On Windows it is a named pipe whose name is
 #   derived from the dir, so any path works.
+# * No network beyond DevLab: ASTRAL_GATEWAY_URL and SENTINEL_BASE_URL point at
+#   a closed loopback port, so no example can enrol at the production gateway
+#   (the default address) or reach Sentinel. The examples make no such call
+#   today; this keeps it that way when one starts to.
 # * The bridge: SAVED_TESTS_E2E_BRIDGE points at a debug astral-mcp built here.
 # * DevLab on :4555 (SAVED_TESTS_E2E_URL).
 # * Linux only (WebKitGTK engine, verified in a Debian trixie container):
@@ -123,6 +127,8 @@ echo "HOME=$HOME_NATIVE ASTRAL_DEV_DIR=$DEV_DIR bridge=$BRIDGE example=$EXAMPLE"
 set +e
 HOME="$HOME_NATIVE" \
 ASTRAL_DEV_DIR="$DEV_DIR" \
+ASTRAL_GATEWAY_URL="http://127.0.0.1:9" \
+SENTINEL_BASE_URL="http://127.0.0.1:9/v1" \
 SAVED_TESTS_E2E_URL="$DEVLAB_URL" \
 SAVED_TESTS_E2E_BRIDGE="$BRIDGE" \
   "$EXAMPLE_BIN" 2>&1 | tee "$OUT/$EXAMPLE.log"

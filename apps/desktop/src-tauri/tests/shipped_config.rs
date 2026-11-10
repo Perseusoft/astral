@@ -1361,3 +1361,28 @@ fn the_release_build_neither_caches_nor_keeps_the_generated_app_key() {
     // Inside release.yml, only the Tauri build step sets it.
     assert_eq!(release.matches("ASTRAL_GATEWAY_APP_KEY: ${{ secrets.").count(), 1, "one step receives the secret");
 }
+
+/// An e2e run must never enrol at the production gateway (#46): the script points
+/// the gateway and Sentinel at a closed loopback port, and every example that can
+/// be run bare does the same for itself.
+#[test]
+fn the_e2e_examples_and_their_script_never_reach_the_production_gateway() {
+    let script = std::fs::read_to_string(src_tauri().join("../../../scripts/ci/desktop-e2e.sh")).expect("desktop-e2e.sh");
+    assert!(script.contains("ASTRAL_GATEWAY_URL=\"http://127.0.0.1:9\""), "the script closes the gateway address");
+    assert!(script.contains("SENTINEL_BASE_URL=\"http://127.0.0.1:9/v1\""), "and Sentinel's");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(src_tauri().join("examples")).expect("examples") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let code = std::fs::read_to_string(&path).expect("example");
+        let mains = code.matches("\nfn main() {\n").count();
+        let guards = code.matches("astral_desktop::gateway_auth::keep_examples_offline();").count();
+        assert_eq!(mains, guards, "{} must call keep_examples_offline() first in each main", path.display());
+        seen += mains;
+    }
+    assert!(seen >= 10, "the examples were found");
+    let lib = std::fs::read_to_string(src_tauri().join("src/gateway_auth/mod.rs")).expect("gateway_auth");
+    assert!(lib.contains("pub const CLOSED_PORT: &str = \"http://127.0.0.1:9\";"));
+}

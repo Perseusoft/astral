@@ -215,6 +215,8 @@ async fn scenario(home: PathBuf) {
 }
 
 fn main() {
+    // No gateway or Sentinel call of an example may leave this machine.
+    astral_desktop::gateway_auth::keep_examples_offline();
     let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
     let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();

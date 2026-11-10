@@ -451,6 +451,8 @@ async fn phase_errors(mcp: &mut Mcp, app: &tauri::AppHandle, base: &str) {
 }
 
 fn main() {
+    // No gateway or Sentinel call of an example may leave this machine.
+    astral_desktop::gateway_auth::keep_examples_offline();
     assert!(std::env::var_os("HOME").is_some(), "run with a scratch HOME");
     let settings_dir = dirs::data_dir().expect("a data directory under HOME").join("astral");
     std::fs::create_dir_all(&settings_dir).unwrap();
