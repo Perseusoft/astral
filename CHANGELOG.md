@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The action marker (box, click ripple and caption) shown during a test run now follows its element while it is displayed. When a click moved the page, for example an error message pushing a button down, the marker used to stay at the old position over the wrong element; now it moves with the element and hides if the element is removed.
+
+### Changed
+
+- The markdown summary of a test run can be pasted into any ticket tool as is: it no longer contains paths from your computer. It names the report, the recording and the screenshots by file name in the run folder, and lists the screenshots to attach (the failed step's first, up to 10).
+
 ## [0.2.2] - 2026-11-10
 
 ### Added

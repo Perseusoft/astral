@@ -1818,11 +1818,13 @@ if (!globalThis.__astralDev) {
     // screenshots. It lives in a CLOSED shadow root under an aria-hidden,
     // pointer-events:none host, and the caption is CSS generated content, so
     // snapshots, find/verify* and hit-testing (elementFromPoint, the click
-    // occlusion check) never see it. It removes itself after holdMs and on
+    // occlusion check) never see it. It follows its element (requestAnimationFrame
+    // loop, cancelled by clearMarks), removes itself after holdMs and on
     // clearMarks (end of the run); a navigation takes it away with the page.
     let markHost = null;
     let markRootEl = null;
     let markTimer = 0;
+    let markFrame = 0;
     const MARK_CSS = ':host{all:initial}' +
       '.box{position:fixed;border:3px solid #ff3b6b;border-radius:6px;box-shadow:0 0 0 4px rgba(255,59,107,.25);transition:opacity .3s}' +
       '.dot{position:fixed;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff3b6b;box-shadow:0 0 0 3px #fff}' +
@@ -1842,6 +1844,8 @@ if (!globalThis.__astralDev) {
     }
     function clearMarks() {
       clearTimeout(markTimer);
+      if (markFrame) cancelAnimationFrame(markFrame);
+      markFrame = 0;
       if (markHost) markHost.remove();
       markHost = null;
       markRootEl = null;
@@ -1850,6 +1854,9 @@ if (!globalThis.__astralDev) {
     function markAction(args) {
       let rect = null;
       let sensitive = false;
+      let markEl = null;
+      if (markFrame) cancelAnimationFrame(markFrame);
+      markFrame = 0;
       if (args.ref || args.locator) {
         try {
           const el = target(args);
@@ -1857,7 +1864,7 @@ if (!globalThis.__astralDev) {
           if (el.ownerDocument === document) {
             bringIntoView(el);
             const r = el.getBoundingClientRect();
-            if (r.width > 0 || r.height > 0) rect = r;
+            if (r.width > 0 || r.height > 0) { rect = r; markEl = el; }
           }
         } catch (_) {}
       }
@@ -1867,6 +1874,10 @@ if (!globalThis.__astralDev) {
       style.textContent = MARK_CSS;
       root.appendChild(style);
       const add = (cls, css) => { const d = document.createElement('div'); d.className = cls; d.style.cssText = css; root.appendChild(d); return d; };
+      let boxEl = null;
+      let dotEl = null;
+      let ringEl = null;
+      let capEl = null;
       const vw = innerWidth;
       const vh = innerHeight;
       let x = null;
@@ -1874,20 +1885,54 @@ if (!globalThis.__astralDev) {
       if (rect) {
         x = Math.round(rect.left + rect.width / 2);
         y = Math.round(rect.top + rect.height / 2);
-        add('box', `left:${rect.left - 4}px;top:${rect.top - 4}px;width:${rect.width + 8}px;height:${rect.height + 8}px`);
+        boxEl = add('box', `left:${rect.left - 4}px;top:${rect.top - 4}px;width:${rect.width + 8}px;height:${rect.height + 8}px`);
         if (args.pointer !== false) {
-          add('ring', `left:${x}px;top:${y}px`);
-          add('dot', `left:${x}px;top:${y}px`);
+          ringEl = add('ring', `left:${x}px;top:${y}px`);
+          dotEl = add('dot', `left:${x}px;top:${y}px`);
         }
       }
       // {text} is what is being typed: masked for a password or other
       // sensitive field, which the caller learns from `sensitive`.
       const typed = sensitive ? '••••••' : String(args.typed == null ? '' : args.typed).slice(0, 60);
       const caption = String(args.caption || '').replace('{text}', typed).slice(0, 160);
+      const capPos = (r) => ({
+        top: r ? (r.bottom + 44 < innerHeight ? r.bottom + 12 : Math.max(8, r.top - 40)) : 12,
+        left: r ? Math.max(8, Math.min(r.left, innerWidth - 320)) : 12,
+      });
       if (caption) {
-        const top = rect ? (rect.bottom + 44 < vh ? rect.bottom + 12 : Math.max(8, rect.top - 40)) : 12;
-        const left = rect ? Math.max(8, Math.min(rect.left, vw - 320)) : 12;
-        add('cap', `left:${left}px;top:${top}px`).setAttribute('data-caption', caption);
+        const p = capPos(rect);
+        capEl = add('cap', `left:${p.left}px;top:${p.top}px`);
+        capEl.setAttribute('data-caption', caption);
+      }
+      // Follow the element while the marker is shown: the action may change
+      // the layout (an error message pushes the button down). Each frame the
+      // marker is re-placed from a fresh rect. If the element leaves the DOM
+      // (or has no box any more) the marker is hidden, not left behind: a
+      // box over the wrong element misleads more than no box. The loop is
+      // cancelled by clearMarks and when the hold ends.
+      if (markEl) {
+        const follow = () => {
+          markFrame = 0;
+          if (!markHost || !markRootEl) return;
+          const show = markEl.isConnected;
+          const r = show ? markEl.getBoundingClientRect() : null;
+          const visible = !!r && (r.width > 0 || r.height > 0);
+          for (const d of [boxEl, dotEl, ringEl, capEl]) if (d) d.style.visibility = visible ? '' : 'hidden';
+          if (visible) {
+            const cx = Math.round(r.left + r.width / 2);
+            const cy = Math.round(r.top + r.height / 2);
+            if (boxEl) {
+              boxEl.style.left = (r.left - 4) + 'px';
+              boxEl.style.top = (r.top - 4) + 'px';
+              boxEl.style.width = (r.width + 8) + 'px';
+              boxEl.style.height = (r.height + 8) + 'px';
+            }
+            for (const d of [dotEl, ringEl]) if (d) { d.style.left = cx + 'px'; d.style.top = cy + 'px'; }
+            if (capEl) { const p = capPos(r); capEl.style.left = p.left + 'px'; capEl.style.top = p.top + 'px'; }
+          }
+          markFrame = requestAnimationFrame(follow);
+        };
+        markFrame = requestAnimationFrame(follow);
       }
       clearTimeout(markTimer);
       const hold = Math.min(Math.max(Number(args.holdMs) || 2500, 300), 15000);

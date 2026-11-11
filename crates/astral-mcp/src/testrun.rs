@@ -30,6 +30,9 @@ use crate::redact;
 pub const REPORT_VERSION: u32 = 1;
 /// Steps recorded per run; more is an error.
 pub const MAX_STEPS: usize = 100;
+/// Screenshot names listed in the markdown summary.
+const MAX_LISTED_SHOTS: usize = 10;
+
 /// Screenshots saved per run (automatic and explicit).
 pub const MAX_SCREENSHOTS: usize = 60;
 /// Actions remembered per step.
@@ -471,10 +474,11 @@ impl Report {
     }
 
     /// The markdown [`Report::summary`]: a heading with the verdict, one table
-    /// row per step, the first failure, and where the report and the
-    /// recording are.
+    /// row per step, the first failure, and the run's files by name, relative
+    /// to the run folder (never an absolute or home-directory path), so it can
+    /// be pasted as is into any ticket tool.
     #[must_use]
-    pub fn markdown(&self, dir: &Path) -> String {
+    pub fn markdown(&self, _dir: &Path) -> String {
         use std::fmt::Write as _;
         let verdict = match self.status {
             Status::Passed => "PASSED",
@@ -546,10 +550,20 @@ impl Report {
                 let _ = writeln!(m, "  - {}", cell(&f.line()));
             }
         }
-        let _ = writeln!(m, "- Report: `{}`", dir.join("report.html").display());
+        let _ = writeln!(m, "- Report: `report.html` (in the run folder)");
         if let Some(v) = &self.video {
             if let Some(f) = v.mp4.as_ref().or(v.file.as_ref()) {
-                let _ = writeln!(m, "- Recording: `{}`", dir.join(f).display());
+                let _ = writeln!(m, "- Recording: `{}` (in the run folder)", cell(f));
+            }
+        }
+        let shots = self.screenshot_files();
+        if !shots.is_empty() {
+            let _ = writeln!(m, "- Screenshots (in the run folder, attach them to the ticket):");
+            for f in shots.iter().take(MAX_LISTED_SHOTS) {
+                let _ = writeln!(m, "  - `{}`", cell(f));
+            }
+            if shots.len() > MAX_LISTED_SHOTS {
+                let _ = writeln!(m, "  - and {} more", shots.len() - MAX_LISTED_SHOTS);
             }
         }
         if let Some(t) = &self.test_id {
@@ -563,6 +577,35 @@ impl Report {
         }
         let _ = writeln!(m, "- Id: `{}` (test_run_get)", self.id);
         m
+    }
+
+    /// Screenshot file names, the failed steps' first, without duplicates.
+    fn screenshot_files(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut push = |f: &str| {
+            if !f.is_empty() && !out.iter().any(|o| o == f) {
+                out.push(f.to_owned());
+            }
+        };
+        let step_files = |st: &Step| -> Vec<String> {
+            st.evidence.screenshots.iter().map(|x| x.file.clone()).chain(st.actions.iter().filter_map(|a| a.shot.clone())).collect()
+        };
+        for st in self.steps.iter().filter(|s| s.status == Status::Failed) {
+            for f in step_files(st) {
+                push(&f);
+            }
+        }
+        if let Some(e) = &self.evidence {
+            for x in &e.screenshots {
+                push(&x.file);
+            }
+        }
+        for st in self.steps.iter().filter(|s| s.status != Status::Failed) {
+            for f in step_files(st) {
+                push(&f);
+            }
+        }
+        out
     }
 
     /// The short form `test_runs_list`, `run_script` and the app use.
@@ -1033,6 +1076,24 @@ mod tests {
             evidence: Evidence { screenshots: vec![Shot { file: "02-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0 }], ..Evidence::default() },
         });
         r
+    }
+
+    #[test]
+    fn summary_has_no_absolute_paths_lists_screenshots_and_stays_scrubbed() {
+        let mut r = sample();
+        r.finish(1_793_806_214_000);
+        let dir = std::path::Path::new("/Users/someone/Library/Application Support/astral/runs/x");
+        let md = r.markdown(dir);
+        assert!(!md.contains("/Users/") && !md.contains("Application Support"), "{md}");
+        assert!(md.contains("`report.html`") && md.contains("`02-step2-failure.png`"), "{md}");
+        let sealed = r.sealed(&["hunter22".into()]).markdown(dir);
+        assert!(!sealed.contains("hunter22"), "{sealed}");
+        // The cap: the failed step's shots come first, then "and N more".
+        let mut many = sample();
+        many.steps[0].evidence.screenshots = (0..14).map(|i| Shot { file: format!("a{i}.png"), name: "n".into(), auto: false, bytes: 1, ts: 0 }).collect();
+        many.finish(1_793_806_214_000);
+        let md = many.markdown(dir);
+        assert!(md.contains("`02-step2-failure.png`") && md.contains("and 5 more") && !md.contains("`a9.png`"), "{md}");
     }
 
     #[test]
