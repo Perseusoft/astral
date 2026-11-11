@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-11
+
 ### Fixed
 
 - The action marker (box, click ripple and caption) shown during a test run now follows its element while it is displayed. When a click moved the page, for example an error message pushing a button down, the marker used to stay at the old position over the wrong element; now it moves with the element and hides if the element is removed.
@@ -304,7 +306,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/Perseusoft/astral/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Perseusoft/astral/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Perseusoft/astral/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Perseusoft/astral/compare/v0.1.10...v0.2.0
