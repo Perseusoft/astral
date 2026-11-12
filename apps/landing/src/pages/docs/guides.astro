@@ -11,29 +11,43 @@ const guideCode = `await astral.test('Create a customer', async () => {
   guide: {lang: 'es', title: 'Crear un cliente', intro: 'Cómo dar de alta un cliente nuevo.'}
 });`;
 
-const guideMd = `# Crear un cliente
+const guideMd = `# Cómo crear una cuenta
 
-Cómo dar de alta un cliente nuevo.
+Esta guía te lleva por el registro paso a paso.
 
-## 1. Abrir la página de clientes
+## 1. Abre la página de registro
 
-1. Abre «http://127.0.0.1:4555/».
+1. Ve a https://your-app.example/register
 
    ![Captura de pantalla](01-step1-navigate.png)
 
-## 2. Iniciar sesión
+## 2. Rellena tus datos
 
-1. Escribe tu correo en «Email».
+1. Escribe «Ana Guía» en «Name»
 
    ![Captura de pantalla](03-step2-type.png)
 
-2. Escribe tu contraseña en «Password».
+2. Escribe «ana@devlab.test» en «Email»
 
    ![Captura de pantalla](04-step2-type.png)
 
+3. Escribe tu contraseña en «Password»
+
+   ![Captura de pantalla](05-step2-type.png)
+
+4. Escribe tu contraseña en «Confirm password»
+
+   ![Captura de pantalla](06-step2-type.png)
+
+## 3. Crea la cuenta
+
+1. Haz clic en «Create account»
+
+   ![Captura de pantalla](08-step3-click-before.png)
+
 ## Resultado
 
-![Resultado final](05-step2-final.png)
+![Resultado final](10-step3-final.png)
 
 [Ver la grabación](recording.mp4)`;
 ---
@@ -108,8 +122,9 @@ Cómo dar de alta un cliente nuevo.
   </p>
 
   <h2 id="example">What it looks like</h2>
-  <p>The <code>guide.md</code> of a run like the one above, shortened (the DevLab demo app):</p>
+  <p>The <code>guide.md</code> of a real run against the DevLab demo app (only the address is replaced):</p>
   <Code code={guideMd} />
+  <p>The field names come from the app's own labels, so an English app gives «Email» inside Spanish sentences.</p>
 
   <h2 id="platforms">Platforms</h2>
   <p>
