@@ -3,7 +3,8 @@
 //!
 //! The document lists the FULL catalogue: every group on (including
 //! `evaluate` and `script`) and code mode off, so nothing is hidden by a
-//! user's settings. It needs no running app and no network, and holds only
+//! user's settings. It carries no version, so a version bump never makes
+//! the committed copy stale. It needs no running app and no network, and holds only
 //! static catalogue text: no paths, user names or environment values.
 
 use serde_json::{json, Value};
@@ -84,7 +85,6 @@ pub fn render() -> Value {
         .collect();
 
     json!({
-        "version": env!("CARGO_PKG_VERSION"),
         "groups": GROUPS.iter().map(|(id, g, title, desc)| json!({
             "id": id, "title": title, "description": desc, "defaultOn": group_default_on(*g),
         })).collect::<Vec<_>>(),
