@@ -82,6 +82,27 @@
       ],
       "description": "Write and save a reproducible Astral test for a ticket, then open it in Astral so the user can watch it with ▶ Play",
       "name": "create-test-for-ticket"
+    },
+    {
+      "arguments": [
+        {
+          "description": "What the guide teaches, e.g. \"how to create an account\"",
+          "name": "task",
+          "required": true
+        },
+        {
+          "description": "The guide's language as a code, e.g. es or en (default en)",
+          "name": "lang",
+          "required": false
+        },
+        {
+          "description": "Where the walkthrough starts (optional: the current tab otherwise)",
+          "name": "url",
+          "required": false
+        }
+      ],
+      "description": "Walk through a web app and write a user guide of it (Markdown and HTML, with screenshots and a recording) in a language",
+      "name": "write_guide"
     }
   ],
   "tools": [
