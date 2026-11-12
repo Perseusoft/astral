@@ -1,0 +1,298 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import Code from "../../components/docs/Code.astro";
+
+// Source of truth: docs/Astral_Integrations.md and crates/astral-mcp/src/setup/clients.rs
+// (locations verified against each client's docs on 2026-11-09).
+const BIN = "/Applications/Astral.app/Contents/MacOS/astral-mcp";
+const json = (key: string, typed: boolean) =>
+  `{\n  "${key}": {\n    "astral": {\n${typed ? '      "type": "stdio",\n' : ""}      "command": "${BIN}",\n      "args": []\n    }\n  }\n}`;
+
+interface Client {
+  id: string;
+  name: string;
+  command: string;
+  where: string;
+  file: string;
+  snippet: string;
+  note?: string;
+  source: { label: string; href: string }[];
+}
+
+const clients: Client[] = [
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    command: "astral-mcp setup --client claude-code --project .",
+    where:
+      "Writes .mcp.json in the project. Without --project it prints the official command for the user scope instead of editing ~/.claude.json, which Claude Code rewrites on every session.",
+    file: ".mcp.json (project), or the command below for every project",
+    snippet: `${json("mcpServers", true)}\n\n# user scope, every project:\nclaude mcp add --scope user astral -- ${BIN}`,
+    note: "Claude Code asks you to approve a project server from .mcp.json the first time you start claude there.",
+    source: [{ label: "Claude Code: MCP", href: "https://code.claude.com/docs/en/mcp" }],
+  },
+  {
+    id: "codex",
+    name: "Codex (CLI and IDE)",
+    command: "astral-mcp setup --client codex",
+    where:
+      "Adds [mcp_servers.astral] to ~/.codex/config.toml (or $CODEX_HOME/config.toml), keeping comments and formatting. With --project it writes .codex/config.toml, which Codex only reads in trusted projects.",
+    file: "~/.codex/config.toml",
+    snippet: `[mcp_servers.astral]\ncommand = "${BIN}"\nargs = []`,
+    source: [{ label: "Codex: MCP", href: "https://developers.openai.com/codex/mcp" }],
+  },
+  {
+    id: "vscode",
+    name: "VS Code and GitHub Copilot",
+    command: "astral-mcp setup --client vscode --project .",
+    where:
+      "Writes .vscode/mcp.json, read by VS Code and by Copilot's agent mode. Without --project it writes ~/.copilot/mcp-config.json (the Copilot global file, also read by GitHub Copilot CLI), which uses mcpServers instead of servers.",
+    file: ".vscode/mcp.json",
+    snippet: json("servers", true),
+    note: "Start the server from the CodeLens above it in the file, or from the MCP: List Servers command.",
+    source: [
+      { label: "VS Code: MCP configuration reference", href: "https://code.visualstudio.com/docs/agents/reference/mcp-configuration" },
+      { label: "VS Code: Add MCP servers", href: "https://code.visualstudio.com/docs/agent-customization/mcp-servers" },
+    ],
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    command: "astral-mcp setup --client cursor",
+    where: "Writes ~/.cursor/mcp.json. With --project it writes .cursor/mcp.json.",
+    file: "~/.cursor/mcp.json",
+    snippet: json("mcpServers", false),
+    note: "Reload the MCP servers or restart Cursor to pick it up.",
+    source: [{ label: "Cursor: MCP", href: "https://cursor.com/docs/mcp" }],
+  },
+  {
+    id: "windsurf",
+    name: "Windsurf",
+    command: "astral-mcp setup --client windsurf",
+    where: "Writes ~/.codeium/windsurf/mcp_config.json. Windsurf has no per-project MCP config.",
+    file: "~/.codeium/windsurf/mcp_config.json",
+    snippet: json("mcpServers", false),
+    note: "Reload the MCP servers or restart Windsurf. The next and insiders channels use other folders (~/.codeium/windsurf-next, ~/.codeium/windsurf-insiders) that setup does not write.",
+    source: [
+      { label: "Devin CLI: configuration import", href: "https://docs.devin.ai/cli/reference/configuration/read-config-from" },
+      { label: "VS Code: MCP configuration reference", href: "https://code.visualstudio.com/docs/agents/reference/mcp-configuration" },
+    ],
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    command: "astral-mcp setup --client antigravity",
+    where: "Writes ~/.gemini/config/mcp_config.json. With --project it writes .agents/mcp_config.json.",
+    file: "~/.gemini/config/mcp_config.json",
+    snippet: json("mcpServers", false),
+    note: "Reload the MCP servers or restart Antigravity. Older installs used ~/.gemini/antigravity/mcp_config.json.",
+    source: [{ label: "Antigravity: MCP", href: "https://antigravity.google/docs/mcp" }],
+  },
+  {
+    id: "gemini-cli",
+    name: "Gemini CLI",
+    command: "astral-mcp setup --client gemini-cli",
+    where:
+      "Merges an mcpServers entry into ~/.gemini/settings.json and keeps the rest of your settings. With --project it writes .gemini/settings.json.",
+    file: "~/.gemini/settings.json",
+    snippet: json("mcpServers", false),
+    note: "Run /mcp inside gemini to check it.",
+    source: [
+      { label: "Gemini CLI: MCP servers", href: "https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md" },
+      { label: "Gemini CLI: configuration", href: "https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/configuration.md" },
+    ],
+  },
+  {
+    id: "jetbrains",
+    name: "JetBrains AI Assistant",
+    command: "astral-mcp setup --client jetbrains --print",
+    where:
+      "JetBrains keeps MCP servers in the IDE settings, not in a documented file, so setup prints the JSON instead of writing it. In Settings | Tools | AI Assistant | Model Context Protocol (MCP), choose Add, then JSON configuration, paste it and pick the server level (global or this project).",
+    file: "IDE settings (no file)",
+    snippet: json("mcpServers", false),
+    source: [{ label: "JetBrains: AI Assistant MCP", href: "https://www.jetbrains.com/help/ai-assistant/mcp.html" }],
+  },
+  {
+    id: "orca",
+    name: "Orca",
+    command: "astral-mcp setup --client orca --print",
+    where:
+      "Orca runs other agents (Claude Code, Codex and so on) and forwards the MCP servers registered in Settings → Integrations → MCP to them. Register the astral-mcp path there, or set up the agent you run inside Orca, for example --client claude-code --project <worktree>.",
+    file: "Orca settings (no file)",
+    snippet: `# Settings → Integrations → MCP → command:\n${BIN}`,
+    source: [{ label: "Orca docs", href: "https://www.onorca.dev/docs/cli/skills" }],
+  },
+];
+
+const opencodeV2 = `{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "astral": {
+        "type": "local",
+        "command": ["${BIN}"]
+      }
+    }
+  }
+}`;
+const opencodeV1 = `{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "astral": {
+      "type": "local",
+      "command": ["${BIN}"],
+      "enabled": true
+    }
+  }
+}`;
+---
+
+<DocsLayout
+  title="Connect your agent"
+  description="Connect Astral's local MCP server to Claude Code, Codex, VS Code and Copilot, Cursor, Windsurf, Antigravity, Gemini CLI, JetBrains, Orca, OpenCode or any other MCP client."
+>
+  <h1>Connect your agent</h1>
+  <p class="lead">
+    Astral's MCP server is a local one: your coding agent starts <code>astral-mcp</code>, which talks to the open app.
+    Every client below needs the same thing, the path to that binary. <code>astral-mcp setup</code> writes it for you.
+  </p>
+
+  <h2 id="before">Before you start</h2>
+  <ul>
+    <li>
+      <strong>Astral is open, with Developer mode and MCP turned on</strong> (Settings → Developer). The agent talks
+      to the running app; with Astral closed the bridge reports an error.
+    </li>
+    <li>
+      <strong>No API key and no environment variables.</strong> The bridge authenticates with a token from the local
+      socket at run time. <code>setup</code> only writes the binary path and an empty <code>args</code> list.
+    </li>
+    <li>
+      <strong>The binary ships inside the installer.</strong> On macOS it is
+      <code>{BIN}</code>. The <strong>Connection</strong> card in Settings → Developer shows the exact path on your
+      machine. The Windows and Linux install paths are not documented here, and the Windows build is not verified on a
+      real machine.
+    </li>
+    <li>
+      Developer mode is tested on macOS and Linux (X11) and compiled but not verified on Windows; see
+      <a href="/docs/platforms">Platforms</a>.
+    </li>
+  </ul>
+
+  <h2 id="setup">The setup command</h2>
+  <p>Run it with the binary's full path (it is not on your <code>PATH</code>), or add that folder to <code>PATH</code>:</p>
+  <Code code={`"${BIN}" setup --client <name> [--project [DIR] | --global] [--print] [--dry-run] [--instructions] [--binary PATH]\n"${BIN}" setup --client all-detected --dry-run\n"${BIN}" setup --list`} />
+  <p>The examples below write <code>astral-mcp</code> for short.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Option</th><th>Effect</th></tr></thead>
+      <tbody>
+        <tr><td><code>--client</code></td><td><code>claude-code</code>, <code>codex</code>, <code>vscode</code> (also Copilot), <code>cursor</code>, <code>windsurf</code>, <code>antigravity</code>, <code>jetbrains</code>, <code>gemini-cli</code>, <code>orca</code>, or <code>all-detected</code>. Several can be separated by commas.</td></tr>
+        <tr><td><code>--project [DIR]</code></td><td>The project's config (the current directory by default).</td></tr>
+        <tr><td><code>--global</code></td><td>The user's config, for every project. It is the default when the client has a documented global file.</td></tr>
+        <tr><td><code>--print</code></td><td>Shows the snippet and where it goes; writes nothing.</td></tr>
+        <tr><td><code>--dry-run</code></td><td>Shows the diff; writes nothing.</td></tr>
+        <tr><td><code>--instructions</code></td><td>Also adds Astral's section to the project's <code>AGENTS.md</code> (<code>GEMINI.md</code> for Gemini CLI).</td></tr>
+        <tr><td><code>--binary PATH</code></td><td>Registers that <code>astral-mcp</code> instead of the one running.</td></tr>
+        <tr><td><code>--list</code></td><td>Lists the clients, their files and whether each is found on this machine.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Setup merges into the file instead of overwriting it: other servers and keys are kept, only the <code>astral</code>
+    entry changes, a file that already has it right is left alone, and an existing file is copied to
+    <code>&lt;file&gt;.astral-backup-&lt;timestamp&gt;</code> first. A malformed file is reported with its line and
+    column and nothing is written. <code>all-detected</code> is a heuristic: a client counts as installed if its config
+    folder exists or its command is on <code>PATH</code>.
+  </p>
+
+  <h2 id="clients">By client</h2>
+  <ul>
+    {clients.map((c) => <li><a href={`#${c.id}`}>{c.name}</a></li>)}
+    <li><a href="#opencode">OpenCode</a></li>
+    <li><a href="#any">Any other MCP client</a></li>
+  </ul>
+
+  {clients.map((c) => (
+    <>
+      <h3 id={c.id}>{c.name}</h3>
+      <Code code={c.command} />
+      <p>{c.where}</p>
+      <details>
+        <summary>Manual config: {c.file}</summary>
+        <Code code={c.snippet} />
+        <p>The path above is the macOS one; use the path of <code>astral-mcp</code> on your machine.</p>
+      </details>
+      {c.note && <p>{c.note}</p>}
+      <p>
+        Source:{" "}
+        {c.source.map((s, i) => (
+          <>{i > 0 && ", "}<a href={s.href}>{s.label}</a></>
+        ))}
+        .
+      </p>
+    </>
+  ))}
+
+  <h3 id="opencode">OpenCode</h3>
+  <p>
+    <code>astral-mcp setup</code> does not support OpenCode, so configure it by hand. OpenCode's docs describe a local
+    server as a command it starts over stdio. Its latest docs (V2) add one from the terminal:
+  </p>
+  <Code code={`opencode mcp add astral -- ${BIN}\nopencode mcp list`} />
+  <p>
+    Add <code>--global</code> to make it available in every project; without it the server goes in the project's
+    configuration. By hand, in <code>opencode.jsonc</code>:
+  </p>
+  <details>
+    <summary>Manual config: opencode.jsonc (V2, latest docs)</summary>
+    <Code code={opencodeV2} />
+  </details>
+  <details>
+    <summary>Manual config: opencode.jsonc (V1 docs)</summary>
+    <Code code={opencodeV1} />
+    <p>V1 puts the server directly under <code>mcp</code>; V2 puts it under <code>mcp.servers</code>. Use the one that matches your OpenCode version.</p>
+  </details>
+  <p>
+    Source: <a href="https://opencode.ai/docs/mcp-servers/">OpenCode: MCP servers</a> (V2) and
+    <a href="https://opencode.ai/v1/docs/mcp-servers/">the V1 page</a>. Not tested against a running OpenCode.
+  </p>
+
+  <h3 id="any">Any other MCP client</h3>
+  <p>
+    Astral's server is a standard stdio MCP server. In any client that can launch one, register:
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Field</th><th>Value</th></tr></thead>
+      <tbody>
+        <tr><td>Transport</td><td>stdio</td></tr>
+        <tr><td>Command</td><td>the path to <code>astral-mcp</code> (macOS: <code>{BIN}</code>)</td></tr>
+        <tr><td>Arguments</td><td>none</td></tr>
+        <tr><td>Environment</td><td>none</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Most clients take that as JSON with a <code>command</code> and an <code>args</code> list, as in the snippets above.
+    Check your client's own MCP page for the file name and the top-level key.
+  </p>
+
+  <h2 id="verify">Check that it works</h2>
+  <p>With Astral open and Developer mode on, restart or reload the agent's MCP servers and ask:</p>
+  <pre><code>List the tools you have from the Astral MCP server.</code></pre>
+  <p>
+    You should see the tools from the <a href="/docs/tools">tool reference</a>. For a call that touches the app, ask
+    it to run <code>test_list</code> in your project: it returns your saved tests, or an empty list. In Gemini CLI,
+    <code>/mcp</code> shows the server and its status.
+  </p>
+
+  <h3 id="troubleshooting">If it does not show up</h3>
+  <ul>
+    <li>Make sure Astral is running and Developer → MCP is on, then reload the client's MCP servers.</li>
+    <li>Run <code>astral-mcp setup --list</code> to see where each client's file is and whether it was detected.</li>
+    <li>Run the same command with <code>--dry-run</code> to see what would change, or <code>--print</code> for the snippet.</li>
+    <li>Rerunning setup is safe: it changes nothing if the entry is already right.</li>
+    <li>Add <code>--instructions</code> so the agent also gets Astral's short usage guide in <code>AGENTS.md</code>.</li>
+  </ul>
+</DocsLayout>
