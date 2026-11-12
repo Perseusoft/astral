@@ -102,7 +102,7 @@
         }
       ],
       "description": "Walk through a web app and write a user guide of it (Markdown and HTML, with screenshots and a recording) in a language",
-      "name": "write_guide"
+      "name": "write-guide"
     }
   ],
   "tools": [
@@ -1402,7 +1402,34 @@
               "continueOnFailure": {
                 "type": "boolean"
               },
+              "guide": {
+                "additionalProperties": false,
+                "description": "Also write guide.md and guide.html, a user guide of the walkthrough; implies record actions at least",
+                "properties": {
+                  "intro": {
+                    "type": "string"
+                  },
+                  "lang": {
+                    "description": "BCP-47-ish code, e.g. es or en: captions are translated for en and es",
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
               "name": {
+                "type": "string"
+              },
+              "record": {
+                "description": "What to capture (default steps)",
+                "enum": [
+                  "off",
+                  "steps",
+                  "actions",
+                  "video"
+                ],
                 "type": "string"
               },
               "screenshots": {

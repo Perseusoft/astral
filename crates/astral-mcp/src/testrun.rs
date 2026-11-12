@@ -978,9 +978,9 @@ pub fn write_report(dir: &Path, report: &Report, secrets: &[String], html: bool)
     write_private(&dir.join("report.json"), &json)?;
     if html {
         write_private(&dir.join("report.html"), crate::report_html::render(&sealed).as_bytes())?;
-        if let Some(g) = &sealed.guide {
-            write_private(&dir.join(&g.md), crate::guide::markdown(&sealed).as_bytes())?;
-            write_private(&dir.join(&g.html), crate::guide::html(&sealed).as_bytes())?;
+        if sealed.guide.is_some() {
+            write_private(&dir.join(crate::guide::GUIDE_MD), crate::guide::markdown(&sealed).as_bytes())?;
+            write_private(&dir.join(crate::guide::GUIDE_HTML), crate::guide::html(&sealed).as_bytes())?;
         }
     }
     Ok(sealed)

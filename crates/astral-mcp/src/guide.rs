@@ -118,6 +118,7 @@ pub fn sentence_case(s: &str) -> String {
 
 /// One screenshot as the guide names it: a plain file name or a relative path
 /// inside the run folder, never absolute and never leaving it.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // Astral writes lowercase names
 fn safe_file(f: &str) -> Option<&str> {
     let ok = !f.is_empty()
         && !f.starts_with('/')
@@ -126,7 +127,44 @@ fn safe_file(f: &str) -> Option<&str> {
         && !f.contains(':')
         && f.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/'));
-    ok.then_some(f)
+    (ok && f.ends_with(".png")).then_some(f)
+}
+
+/// Text as Markdown shows it literally: `<` and `>` as entities (no raw HTML),
+/// markup characters backslash-escaped, a leading `#` too.
+fn md(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for (i, l) in s.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let l = l.trim_end_matches('\r');
+        if l.trim_start().starts_with('#') {
+            out.push('\\');
+        }
+        for c in l.chars() {
+            match c {
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '\\' | '[' | ']' | '!' | '`' | '*' | '_' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                _ => out.push(c),
+            }
+        }
+    }
+    out
+}
+
+/// Do the shots of this run stand in for screenshots (an engine that does not render)?
+fn no_screenshots(r: &Report) -> bool {
+    let dom = |f: &str| f.ends_with(".dom.txt");
+    r.steps.iter().any(|st| st.actions.iter().any(|a| a.shot.as_deref().is_some_and(dom) || a.guide_shot.as_deref().is_some_and(dom)) || st.evidence.screenshots.iter().any(|s| dom(&s.file)))
+}
+
+fn no_screenshots_note(lang: Lang) -> &'static str {
+    lang.pick("Screenshots are not available: the browser engine of this run does not render pages.", "No hay capturas de pantalla: el motor del navegador de esta ejecución no dibuja páginas.")
 }
 
 /// Markdown-safe single line (no line breaks, no leading `#`).
@@ -219,19 +257,22 @@ fn lang_of(r: &Report) -> Lang {
 pub fn markdown(r: &Report) -> String {
     let lang = lang_of(r);
     let (title, intro) = head(r);
-    let mut m = format!("# {title}\n\n");
+    let mut m = format!("# {}\n\n", md(&title));
     if let Some(w) = warning(r, lang) {
         let _ = write!(m, "> **{}** {w}\n\n", lang.pick("Warning.", "Aviso."));
     }
     if let Some(i) = intro {
-        let _ = write!(m, "{}\n\n", i.trim());
+        let _ = write!(m, "{}\n\n", md(i.trim()));
+    }
+    if no_screenshots(r) {
+        let _ = write!(m, "> {}\n\n", no_screenshots_note(lang));
     }
     let mut last_shot = None;
     for st in &r.steps {
-        let _ = write!(m, "## {}. {}\n\n", st.index, step_title(st, lang));
+        let _ = write!(m, "## {}. {}\n\n", st.index, md(&step_title(st, lang)));
         let its = items(st);
         for (i, it) in its.iter().enumerate() {
-            let _ = write!(m, "{}. {}\n\n", i + 1, it.text);
+            let _ = write!(m, "{}. {}\n\n", i + 1, md(&it.text));
             if let Some(f) = it.shot {
                 let _ = write!(
                     m,
@@ -319,6 +360,9 @@ pub fn html(r: &Report) -> String {
     }
     if let Some(i) = intro {
         let _ = write!(h, "<p class=\"intro\">{}</p>", esc(i.trim()));
+    }
+    if no_screenshots(r) {
+        let _ = write!(h, "<p class=\"warn\">{}</p>", esc(no_screenshots_note(lang)));
     }
     let mut last_shot = None;
     for st in &r.steps {
@@ -521,6 +565,33 @@ mod tests {
         assert_eq!(secret_caption(Lang::En, true, "Password"), "type your password in «Password»");
         assert_eq!(secret_caption(Lang::En, false, "Code"), "type the value in «Code»");
         assert_eq!(secret_caption(Lang::Es, false, "Código"), "escribe el valor en «Código»");
+    }
+
+    #[test]
+    fn markdown_is_literal_and_html_is_not_injectable() {
+        let mut r = run("en", Status::Passed);
+        let evil = "<img src=x onerror=alert(1)> ![](http://evil.test/p.png) `x` *y* _z_ [a](b)";
+        r.name = evil.into();
+        r.guide.as_mut().unwrap().title = Some(evil.into());
+        r.guide.as_mut().unwrap().intro = Some(format!("# {evil}\n{evil}"));
+        r.steps[0].name = evil.into();
+        r.steps[0].actions[0].caption = Some(format!("click «{evil}»"));
+        let md = markdown(&r);
+        assert!(!md.contains("<img") && !md.contains("![](") && !md.contains("[a](b)") && !md.contains("onerror=alert(1)>"), "{md}");
+        assert!(md.contains("&lt;img src=x onerror=alert(1)&gt;") && md.contains("\\!\\[\\](http://evil.test/p.png)"), "{md}");
+        assert!(md.contains("\\# &lt;img"), "{md}");
+        let h = html(&r);
+        assert!(!h.contains("<img src=x"), "{h}");
+    }
+
+    #[test]
+    fn only_png_shots_and_a_note_when_nothing_renders() {
+        let mut r = run("es", Status::Passed);
+        r.steps[0].actions[0].shot = Some("01-step1-navigate.dom.txt".into());
+        r.steps[0].evidence.screenshots[0].file = "02-step1-final.dom.txt".into();
+        let md = markdown(&r);
+        assert!(!md.contains(".dom.txt") && md.contains("No hay capturas de pantalla"), "{md}");
+        assert!(html(&r).contains("No hay capturas de pantalla") && !html(&r).contains(".dom.txt"));
     }
 
     #[test]

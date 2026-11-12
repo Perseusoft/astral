@@ -179,7 +179,12 @@ fn caption_name(args: &Value, result: Option<&Value>) -> String {
 /// The caption shown on the page before an action. `{text}` is replaced
 /// page-side by what is typed, or a mask for a sensitive field.
 fn caption_for(tool: &str, args: &Value, lang: Lang) -> String {
-    let name = caption_name(args, None);
+    caption_with(tool, args, lang, None)
+}
+
+/// [`caption_for`], naming a ref-targeted element from the call's result.
+fn caption_with(tool: &str, args: &Value, lang: Lang, result: Option<&Value>) -> String {
+    let name = caption_name(args, result);
     let es = lang == Lang::Es;
     match tool {
         "click" => {
@@ -220,6 +225,14 @@ fn caption_for(tool: &str, args: &Value, lang: Lang) -> String {
         "reload" | "hard_reload" => if es { "recarga la página" } else { "reload" }.into(),
         other => other.to_owned(),
     }
+}
+
+/// Screenshots a guide keeps free for step finals and failure shots.
+const GUIDE_SHOT_RESERVE: usize = 5;
+
+/// Is there room for a guide's before-action shot?
+fn pre_shot_room(taken: usize) -> bool {
+    testrun::MAX_SCREENSHOTS.saturating_sub(taken) >= GUIDE_SHOT_RESERVE
 }
 
 /// Does a field name say it is a password (rather than another secret)?
@@ -918,8 +931,11 @@ impl<H: Host> Handler<H> {
         let mut guide_shot = None;
         let guided = r.report.guide.is_some();
         let field = caption_name(&args, None);
-        // A secret typed by credential is known before the page answers.
-        let caption = if guided && matches!(cred_shown, Some((true, _))) {
+        // A secret known before the page answers (the script said so, the field's
+        // name says so, or it is a secret credential): its text never reaches the page.
+        let known_secret = tool_name == "type"
+            && (matches!(cred_shown, Some((true, _))) || args.get("secret").and_then(Value::as_bool) == Some(true) || target_desc(&args).is_some_and(|d| testrun::names_a_secret(&d)));
+        let caption = if guided && known_secret {
             crate::guide::secret_caption(lang, names_password(&field), &field)
         } else {
             caption
@@ -934,6 +950,7 @@ impl<H: Host> Handler<H> {
                     }
                     if tool_name == "type" {
                         let typed = match &cred_shown {
+                            _ if known_secret => json!(MASK),
                             Some((true, _)) => json!(MASK),
                             Some((false, shown)) => json!(shown),
                             None => args.get("text").cloned().unwrap_or(Value::Null),
@@ -953,7 +970,7 @@ impl<H: Host> Handler<H> {
                         tokio::time::sleep(MARK_LEAD).await;
                         // Guide mode: an action that changes the page is photographed
                         // before it runs, while the marker shows its target.
-                        if guided && r.report.record.action_shots() && matches!(tool_name, "click" | "press_key" | "select") {
+                        if guided && r.report.record.action_shots() && matches!(tool_name, "click" | "press_key" | "select") && pre_shot_room(r.shots) {
                             let label = r.step.as_ref().map_or(0, |o| o.step.index);
                             if let Ok(sh) = self.save_shot(r, label, &format!("{tool_name}-before"), true, false, run).await {
                                 guide_shot = Some(sh.file);
@@ -1035,10 +1052,17 @@ impl<H: Host> Handler<H> {
             shot,
             navigated,
             guide_shot,
-            guide_caption: (guided && tool_name == "type" && secret).then(|| {
+            guide_caption: if !guided {
+                None
+            } else if tool_name == "type" && secret {
                 let n = caption_name(&args, result.as_ref().ok());
-                crate::guide::secret_caption(lang, page_password || names_password(&n), &n)
-            }),
+                Some(crate::guide::secret_caption(lang, page_password || names_password(&n), &n))
+            } else if tool_name != "type" && marked && args.get("ref").is_some() {
+                // A ref says nothing to a reader: name the element from the result.
+                Some(caption_with(tool_name, &args, lang, result.as_ref().ok()))
+            } else {
+                None
+            },
         };
         // From the script's own arguments only (see `step_end`).
         let typed = if secret { MASK.to_owned() } else { action.detail.clone().unwrap_or_default() };
@@ -1670,6 +1694,21 @@ mod tests {
         assert!(caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"}), Lang::En).starts_with("go to https://x.test/"));
         assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"}), Lang::En).contains("SECRETSECRET123"));
         assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"}), Lang::Es).contains("SECRETSECRET123"));
+    }
+
+    #[test]
+    fn guide_keeps_room_for_final_and_failure_shots() {
+        assert!(pre_shot_room(0));
+        assert!(pre_shot_room(testrun::MAX_SCREENSHOTS - GUIDE_SHOT_RESERVE));
+        assert!(!pre_shot_room(testrun::MAX_SCREENSHOTS - GUIDE_SHOT_RESERVE + 1));
+        assert!(!pre_shot_room(testrun::MAX_SCREENSHOTS + 10));
+    }
+
+    #[test]
+    fn a_ref_is_named_from_the_result() {
+        let r = json!({"target": {"name": "Create account"}});
+        assert_eq!(caption_with("click", &json!({"ref": "e12"}), Lang::Es, Some(&r)), "haz clic en «Create account»");
+        assert_eq!(caption_with("click", &json!({"ref": "e12"}), Lang::Es, None), "haz clic en «e12»");
     }
 
     #[test]

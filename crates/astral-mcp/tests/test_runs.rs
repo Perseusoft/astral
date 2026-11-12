@@ -454,3 +454,22 @@ async fn guide_mode_writes_a_spanish_guide_and_masks_the_password() {
     // The secret field's on-page caption is the guide wording (the page fills it in for a sensitive field).
     assert!(host.page.lock().unwrap().marks.iter().any(|m| m["secretCaptions"]["password"].as_str().is_some_and(|c| c.starts_with("escribe tu contraseña en «"))));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_secret_named_field_never_sends_its_text_to_the_page() {
+    for guide in [false, true] {
+        let (host, _server, mut c, dir) = connect().await;
+        let opts = if guide { "{tabId: 'p1', guide: {lang: 'es'}}" } else { "{tabId: 'p1'}" };
+        let code = format!("return await astral.test('PIN', async () => {{ await astral.step('Enter the PIN', async () => {{ await astral.type({{locator: {{name: 'PIN'}}, text: '123456'}}); }}); }}, {opts});");
+        let v = body(&c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await);
+        assert_eq!(v["result"]["status"], "passed", "{v}");
+        let marks = host.page.lock().unwrap().marks.clone();
+        assert!(!marks.is_empty());
+        assert!(!serde_json::to_string(&marks).unwrap().contains("123456"), "the page was sent the PIN: {marks:?}");
+        assert_eq!(marks[0]["typed"], "••••••");
+        if guide {
+            assert_eq!(marks[0]["caption"], "escribe el valor en «PIN»", "{marks:?}");
+        }
+        assert!(!all_text(&dir.path().join("test-runs")).contains("123456"));
+    }
+}

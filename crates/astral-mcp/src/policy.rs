@@ -597,7 +597,7 @@ pub const CATALOG: &[ToolSpec] = &[
             ("timeoutMs", r#"{"type":"integer","minimum":1000,"maximum":120000,"description":"Wall-clock limit (default 30000)"}"#, false),
             (
                 "test",
-                r#"{"type":"object","description":"Run the whole script as one test run (same as wrapping it in astral.test(name, fn, options)): a report with per-step evidence is written and the result carries testRuns","properties":{"name":{"type":"string"},"continueOnFailure":{"type":"boolean"},"screenshots":{"type":"string","enum":["always","onFailure","never"]}},"required":["name"],"additionalProperties":false}"#,
+                r#"{"type":"object","description":"Run the whole script as one test run (same as wrapping it in astral.test(name, fn, options)): a report with per-step evidence is written and the result carries testRuns","properties":{"name":{"type":"string"},"continueOnFailure":{"type":"boolean"},"record":{"type":"string","enum":["off","steps","actions","video"],"description":"What to capture (default steps)"},"guide":{"type":"object","description":"Also write guide.md and guide.html, a user guide of the walkthrough; implies record actions at least","properties":{"lang":{"type":"string","description":"BCP-47-ish code, e.g. es or en: captions are translated for en and es"},"title":{"type":"string"},"intro":{"type":"string"}},"additionalProperties":false},"screenshots":{"type":"string","enum":["always","onFailure","never"]}},"required":["name"],"additionalProperties":false}"#,
                 false,
             ),
             PROJECT,

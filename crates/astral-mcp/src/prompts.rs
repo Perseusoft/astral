@@ -2,14 +2,14 @@
 //!
 //! * `create-test-for-ticket` — turn a ticket into a saved, reproducible test
 //!   the user can watch with ▶ Play in Astral (#32).
-//! * `write_guide` — turn a real walkthrough of a web app into a user guide
+//! * `write-guide` — turn a real walkthrough of a web app into a user guide
 //!   (Markdown + HTML, screenshots, a recording) in a requested language (#48).
 
 use rmcp::model::{GetPromptResult, Prompt, PromptArgument, PromptMessage, Role};
 use serde_json::{Map, Value};
 
 pub const CREATE_TEST_FOR_TICKET: &str = "create-test-for-ticket";
-pub const WRITE_GUIDE: &str = "write_guide";
+pub const WRITE_GUIDE: &str = "write-guide";
 
 #[must_use]
 pub fn list() -> Vec<Prompt> {
