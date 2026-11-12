@@ -1,0 +1,119 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import Code from "../../components/docs/Code.astro";
+
+const exampleCode = `return await astral.test('Login demo', async () => {
+  await astral.step('Open the store', () => astral.navigate({url: 'http://localhost:3000/'}));
+  await astral.step('Sign in', async () => {
+    await astral.type({locator: {role: 'textbox', name: 'Username'}, text: 'demo'});
+    await astral.type({locator: {role: 'textbox', name: 'Password'}, text: 'demo', submit: true});
+    await astral.expect.visible({role: 'button', name: 'Sign out'});
+    await astral.expect.noErrors();
+  });
+  await astral.step('Pay', async () => {
+    await astral.click({locator: {role: 'button', name: 'Pay'}});
+    await astral.expect.request({urlContains: '/api/', method: 'POST', status: '2xx'});
+  });
+}, {continueOnFailure: true, record: 'actions'});`;
+---
+
+<DocsLayout
+  title="Test runs"
+  description="How an agent turns a flow into a test run in Astral: astral.test, steps, expectations, record modes, and the evidence each run leaves for a ticket."
+>
+  <h1>Test runs</h1>
+  <p class="lead">
+    A test run turns a script into evidence. The agent wraps a flow in <code>astral.test</code>, splits it into
+    steps, states what should be true, and Astral records what happened.
+  </p>
+  <p>
+    Test runs use the <code>run_script</code> tool, which runs agent-written JavaScript in a sandbox that calls the other
+    tools. The <code>script</code> group is off by default; the <code>tests</code> group is on by default but only
+    takes effect while <code>script</code> is on. See <a href="/docs/tools#group-script">the script group</a>.
+  </p>
+
+  <h2 id="example">An example</h2>
+  <Code code={exampleCode} />
+  <p>
+    Give <code>run_script</code> a <code>timeoutMs</code> of 60000 to 120000 for a test: evidence takes time.
+  </p>
+
+  <h2 id="test-and-step">astral.test and astral.step</h2>
+  <p>
+    <code>astral.test(name, fn, options)</code> options: <code>tabId</code>, <code>continueOnFailure</code> (default
+    false) and <code>record</code>. It does not throw when a step fails: check the <code>status</code> in the result,
+    which also has the totals, a Markdown <code>summary</code>, and the paths of the report.
+  </p>
+  <p>
+    <code>astral.step(name, fn)</code> groups actions. At its end, and always on failure, Astral saves a screenshot, the
+    URL and title, the requests made during the step (failing ones with headers and bodies redacted), console
+    errors and warnings, and any new error groups. A step fails when its function throws or an expectation in it
+    fails. Without <code>continueOnFailure</code> the test stops at the first failed step.
+  </p>
+  <p>
+    <code>run_script</code> also accepts <code>test: {'{'}name, continueOnFailure, ...{'}'}</code> to treat the whole script as one test.
+  </p>
+
+  <h2 id="expect">Expectations</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Call</th><th>Passes when</th></tr></thead>
+      <tbody>
+        <tr><td><code>expect.visible(locator)</code></td><td>The element is visible, waiting up to <code>timeoutMs</code> (default 5000).</td></tr>
+        <tr><td><code>expect.hidden(locator)</code></td><td>The element is not visible.</td></tr>
+        <tr><td><code>expect.text(locator, 'contains')</code> or <code>expect.text('text')</code></td><td>The element contains the text, or the text appears anywhere on the page.</td></tr>
+        <tr><td><code>expect.url('/dashboard')</code> or <code>expect.url(/regex/)</code></td><td>The tab's URL matches.</td></tr>
+        <tr><td><code>expect.request({'{'}urlContains, method, status{'}'})</code></td><td>A matching request was made since the step started. <code>status</code> is a number, <code>'2xx'</code> or <code>'error'</code>.</td></tr>
+        <tr><td><code>expect.noErrors({'{'}kinds, waitMs, ignoreStatus, ignore{'}'})</code></td><td>No new error group appeared since the step started. Ignore statuses like 401 or messages by substring.</td></tr>
+        <tr><td><code>expect.layout({'{'}rules, ignore{'}'})</code></td><td>The page's responsive layout has no errors at the run's viewport. See <a href="/docs/saved-tests#layout">the layout check</a>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    A locator is <code>{'{'}role, name, text, nth, exact{'}'}</code>, a snapshot ref such as <code>"e12"</code>, or a text.
+    A failed expectation throws an assertion error with what was expected and what was found, and the report shows it.
+    <code>astral.screenshot({'{'}name, fullPage{'}'})</code> inside a test adds a named screenshot to the current step.
+  </p>
+
+  <h2 id="record">Record modes</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Mode</th><th>What is captured</th></tr></thead>
+      <tbody>
+        <tr><td><code>'off'</code></td><td>Screenshots only of failures.</td></tr>
+        <tr><td><code>'steps'</code> (default)</td><td>One screenshot at the end of every step.</td></tr>
+        <tr><td><code>'actions'</code></td><td>Also one after every click, type, select, key press and navigation, taken while a marker shows the target: a box, a ripple at the click point and a caption such as <em>click "Sign in"</em>.</td></tr>
+        <tr><td><code>'video'</code></td><td>Also frames of the tab at 4 per second (up to 5 minutes or 200 MB), saved as an animated <code>recording.png</code>, and <code>recording.mp4</code> where Astral can encode one (macOS), with a frame player in the report.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Markers are drawn in every mode except <code>'off'</code>, disappear after 2.5 seconds and at the end of the run, and
+    never catch clicks. Text typed into a password, one-time-code or card field is never written: captions show
+    •••••• and the value is masked everywhere else in the report. See <a href="/docs/platforms">Platforms</a> for
+    video support.
+  </p>
+
+  <h2 id="evidence">What a run leaves</h2>
+  <p>Each run writes a folder in Astral's data directory containing:</p>
+  <ul>
+    <li><code>report.html</code>: a readable report with a summary, a card per step with its screenshots, the failed assertion, failing requests, console errors, grouped page errors, an actions timeline and a performance section.</li>
+    <li><code>report.json</code>: the same data, plus a Markdown summary written to be pasted into an issue.</li>
+    <li>The screenshots as PNG files, and the recording if you asked for one.</li>
+  </ul>
+  <p>
+    The newest 50 runs are kept (configurable in Settings → Developer, where test runs can also be turned off). The
+    agent reads runs back with <code>test_runs_list</code> and <code>test_run_get</code>.
+  </p>
+
+  <h2 id="tickets">Evidence for tickets</h2>
+  <p>
+    The Markdown summary is meant to be pasted into an issue, next to the screenshots and the report. If your agent
+    is connected to your ticket tool, it can post that evidence there for you. Astral itself does not integrate with
+    any ticket tool: it writes the evidence and leaves the posting to you or your agent.
+  </p>
+  <p>
+    Test names, steps, screenshot names and everything Astral writes about a run are in English, whatever language
+    you, the ticket or the page use. Only locators keep the page's own text.
+  </p>
+</DocsLayout>

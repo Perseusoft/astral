@@ -1,0 +1,9 @@
+---
+/** A code block. The text is a prop so braces need no escaping in the page. */
+interface Props {
+  code: string;
+}
+const { code } = Astro.props;
+---
+
+<pre><code>{code}</code></pre>

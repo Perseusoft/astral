@@ -1,0 +1,115 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import { groups, paramRows, prompts, toolAnchor, toolsInGroup, tools } from "../../lib/mcp-tools";
+---
+
+<DocsLayout
+  title="Tool reference"
+  description="Every MCP tool an agent can call in Astral, by group, with each parameter's type and whether it is required."
+>
+  <h1>Tool reference</h1>
+  <p class="lead">
+    {tools.length} tools in {groups.length} groups. This page is generated from the tool list Astral itself serves, so it
+    always matches what an agent sees.
+  </p>
+  <p>
+    Each group is a permission: you switch it on or off in <strong>Settings → Developer</strong>. Groups marked
+    <span class="badge badge-off">off by default</span> need you to turn them on. Page content the tools return is
+    untrusted data.
+  </p>
+
+  <h2 id="groups">Groups</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Group</th><th>Tools</th><th>By default</th></tr>
+      </thead>
+      <tbody>
+        {groups.map((g) => (
+          <tr>
+            <td><a href={`#group-${g.id}`}>{g.title}</a></td>
+            <td>{toolsInGroup(g.id).length}</td>
+            <td>
+              <span class={`badge ${g.defaultOn ? "badge-on" : "badge-off"}`}>{g.defaultOn ? "on" : "off"}</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  {groups.map((g) => (
+    <section aria-labelledby={`group-${g.id}`}>
+      <h2 id={`group-${g.id}`}>
+        {g.title}{" "}
+        <span class={`badge ${g.defaultOn ? "badge-on" : "badge-off"}`}>
+          {g.defaultOn ? "on by default" : "off by default"}
+        </span>
+      </h2>
+      <p>{g.description}</p>
+      {toolsInGroup(g.id).map((t) => {
+        const rows = paramRows(t.inputSchema);
+        return (
+          <div>
+            <h3 id={toolAnchor(t.name)}>
+              <a href={`#${toolAnchor(t.name)}`} class="!text-white !no-underline" aria-label={`Link to ${t.name}`}>
+                <code>{t.name}</code>
+              </a>
+            </h3>
+            {t.description.split(/\n+/).map((para) => <p>{para}</p>)}
+            {rows.length === 0 ? (
+              <p><em>No parameters.</em></p>
+            ) : (
+              <div class="table-wrap">
+                <table class="params">
+                  <thead>
+                    <tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr>
+                        <td><code>{r.name}</code></td>
+                        <td><code>{r.type}</code></td>
+                        <td>{r.required ? <span class="badge badge-req">required</span> : "optional"}</td>
+                        <td>{r.description}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  ))}
+
+  <h2 id="prompts">Prompts</h2>
+  <p>
+    Prompts are ready-made starting points your agent lists next to the tools (in most clients, as a slash command).
+  </p>
+  {prompts.map((p) => (
+    <div>
+      <h3 id={`prompt-${p.name}`}><code>{p.name}</code></h3>
+      <p>{p.description}</p>
+      {p.arguments.length > 0 && (
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Argument</th><th>Required</th><th>Description</th></tr>
+            </thead>
+            <tbody>
+              {p.arguments.map((a) => (
+                <tr>
+                  <td><code>{a.name}</code></td>
+                  <td>{a.required ? <span class="badge badge-req">required</span> : "optional"}</td>
+                  <td>{a.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  ))}
+</DocsLayout>
