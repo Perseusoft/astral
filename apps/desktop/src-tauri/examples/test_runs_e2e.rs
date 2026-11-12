@@ -300,10 +300,13 @@ return await astral.test('Create an account', async () => {{
     let ghtml = std::fs::read_to_string(gdir.join("guide.html")).unwrap_or_default();
     check("guide: guide.md has the title, the intro and the steps", gmd.starts_with("# Cómo crear una cuenta") && gmd.contains("Esta guía te lleva") && gmd.contains("## 2. Rellena tus datos"), &gmd);
     check("guide: instructions are in Spanish", gmd.contains("Haz clic en «Create account»") && gmd.contains("Escribe «Ana Guía» en «Name»") && gmd.contains("Ve a "), &gmd);
-    check("guide: the password is masked", gmd.contains("Escribe «••••••» en «Password»") && !gmd.contains("Nueva5678") && !ghtml.contains("Nueva5678"), &gmd);
+    check("guide: the password is masked", gmd.contains("Escribe tu contraseña en «Password»") && !gmd.contains("••••••") && !gmd.contains("Nueva5678") && !ghtml.contains("Nueva5678"), &gmd);
     check("guide: guide.html is the same guide", ghtml.contains("Haz clic en «Create account»") && ghtml.contains("<style>"), "");
     let imgs: Vec<&str> = gmd.split("](").skip(1).filter_map(|p| p.split(')').next()).collect();
     check("guide: every image is a file of the run folder (relative path)", !imgs.is_empty() && imgs.iter().all(|f| !f.starts_with('/') && !f.contains("://") && gdir.join(f).exists()), &format!("{imgs:?}"));
+    let click_img = gmd.split("Haz clic en «Create account»").nth(1).and_then(|t| t.split("](").nth(1)).and_then(|t| t.split(')').next()).unwrap_or_default().to_owned();
+    check("guide: the «Create account» click image is the pre-click shot", click_img.ends_with("click-before.png") && gdir.join(&click_img).exists(), &click_img);
+    println!("      click image: {}", gdir.join(&click_img).display());
     check("guide: the recording is linked", gmd.contains("](recording."), &gmd);
     println!("      guide.md:   {}", gdir.join("guide.md").display());
     println!("      guide.html: {}", gdir.join("guide.html").display());

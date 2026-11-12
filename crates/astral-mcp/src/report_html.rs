@@ -627,6 +627,8 @@ mod tests {
                 point: Some(crate::testrun::Point { x: 450.0, y: 350.0, vw: 900.0, vh: 700.0, bx: Some(400.0), by: Some(330.0), bw: Some(100.0), bh: Some(40.0) }),
                 shot: Some("02-pay-a1.png".into()),
                 navigated: false,
+                guide_shot: None,
+                guide_caption: None,
             }],
             evidence: Evidence {
                 url: Some("http://127.0.0.1:4555/".into()),

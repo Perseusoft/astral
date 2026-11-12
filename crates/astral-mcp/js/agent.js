@@ -1854,6 +1854,7 @@ if (!globalThis.__astralDev) {
     function markAction(args) {
       let rect = null;
       let sensitive = false;
+      let password = false;
       let markEl = null;
       if (markFrame) cancelAnimationFrame(markFrame);
       markFrame = 0;
@@ -1861,6 +1862,7 @@ if (!globalThis.__astralDev) {
         try {
           const el = target(args);
           sensitive = isSensitive(el);
+          password = isPassword(el);
           if (el.ownerDocument === document) {
             bringIntoView(el);
             const r = el.getBoundingClientRect();
@@ -1894,7 +1896,9 @@ if (!globalThis.__astralDev) {
       // {text} is what is being typed: masked for a password or other
       // sensitive field, which the caller learns from `sensitive`.
       const typed = sensitive ? '••••••' : String(args.typed == null ? '' : args.typed).slice(0, 60);
-      const caption = String(args.caption || '').replace('{text}', typed).slice(0, 160);
+      // Guide mode sends the wording to use for a sensitive field.
+      const sc = sensitive && args.secretCaptions;
+      const caption = (sc ? String(password ? sc.password : sc.other) : String(args.caption || '').replace('{text}', typed)).slice(0, 160);
       const capPos = (r) => ({
         top: r ? (r.bottom + 44 < innerHeight ? r.bottom + 12 : Math.max(8, r.top - 40)) : 12,
         left: r ? Math.max(8, Math.min(r.left, innerWidth - 320)) : 12,
@@ -1938,7 +1942,7 @@ if (!globalThis.__astralDev) {
       const hold = Math.min(Math.max(Number(args.holdMs) || 2500, 300), 15000);
       markTimer = setTimeout(clearMarks, hold);
       return {
-        found: !!rect, sensitive, x, y, vw, vh,
+        found: !!rect, sensitive, password, x, y, vw, vh,
         box: rect ? { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) } : null,
       };
     }

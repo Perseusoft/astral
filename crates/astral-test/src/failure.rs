@@ -224,7 +224,7 @@ mod tests {
     }
 
     fn action(target: &str, ok: bool) -> Action {
-        Action { tool: "click".into(), target: Some(target.into()), detail: None, ok, error: (!ok).then(|| "no element matches".into()), ms: 1, ts: 0, caption: None, point: None, shot: None, navigated: false }
+        Action { tool: "click".into(), target: Some(target.into()), detail: None, ok, error: (!ok).then(|| "no element matches".into()), ms: 1, ts: 0, caption: None, point: None, shot: None, navigated: false, guide_shot: None, guide_caption: None }
     }
 
     #[test]

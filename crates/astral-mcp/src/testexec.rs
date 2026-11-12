@@ -222,6 +222,12 @@ fn caption_for(tool: &str, args: &Value, lang: Lang) -> String {
     }
 }
 
+/// Does a field name say it is a password (rather than another secret)?
+fn names_password(name: &str) -> bool {
+    let l = name.to_lowercase();
+    ["pass", "contraseñ", "clave"].iter().any(|k| l.contains(k))
+}
+
 /// Does an `astral.type`/`fill` call type a secret? Conservative: the page
 /// said the field is sensitive, its name says so, the script said so, or the
 /// call failed (a refused password field included).
@@ -908,11 +914,24 @@ impl<H: Host> Handler<H> {
         let caption = caption_for(tool_name, &args, lang);
         let mut point = None;
         let mut sensitive = false;
+        let mut page_password = false;
+        let mut guide_shot = None;
+        let guided = r.report.guide.is_some();
+        let field = caption_name(&args, None);
+        // A secret typed by credential is known before the page answers.
+        let caption = if guided && matches!(cred_shown, Some((true, _))) {
+            crate::guide::secret_caption(lang, names_password(&field), &field)
+        } else {
+            caption
+        };
         if marked {
             if let Some(tab) = call_tab.as_deref() {
                 if self.allowed(tool_name, tab).await.is_ok() {
                     let mut m = crate::tools::target(args.as_object().unwrap_or(&Map::new()), false).unwrap_or_default();
                     m.insert("caption".into(), json!(caption));
+                    if guided {
+                        m.insert("secretCaptions".into(), json!({"password": crate::guide::secret_caption(lang, true, &field), "other": crate::guide::secret_caption(lang, false, &field)}));
+                    }
                     if tool_name == "type" {
                         let typed = match &cred_shown {
                             Some((true, _)) => json!(MASK),
@@ -923,6 +942,7 @@ impl<H: Host> Handler<H> {
                     }
                     if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(3), self.page(tab, "markAction", Value::Object(m), Duration::from_secs(3))).await {
                         sensitive = v.get("sensitive").and_then(Value::as_bool) == Some(true);
+                        page_password = v.get("password").and_then(Value::as_bool) == Some(true);
                         if v.get("found").and_then(Value::as_bool) == Some(true) {
                             let f = |k: &str| v.get(k).and_then(Value::as_f64);
                             let b = |k: &str| v.pointer(&format!("/box/{k}")).and_then(Value::as_f64);
@@ -931,6 +951,14 @@ impl<H: Host> Handler<H> {
                             }
                         }
                         tokio::time::sleep(MARK_LEAD).await;
+                        // Guide mode: an action that changes the page is photographed
+                        // before it runs, while the marker shows its target.
+                        if guided && r.report.record.action_shots() && matches!(tool_name, "click" | "press_key" | "select") {
+                            let label = r.step.as_ref().map_or(0, |o| o.step.index);
+                            if let Ok(sh) = self.save_shot(r, label, &format!("{tool_name}-before"), true, false, run).await {
+                                guide_shot = Some(sh.file);
+                            }
+                        }
                     }
                 }
             }
@@ -1006,6 +1034,11 @@ impl<H: Host> Handler<H> {
             point,
             shot,
             navigated,
+            guide_shot,
+            guide_caption: (guided && tool_name == "type" && secret).then(|| {
+                let n = caption_name(&args, result.as_ref().ok());
+                crate::guide::secret_caption(lang, page_password || names_password(&n), &n)
+            }),
         };
         // From the script's own arguments only (see `step_end`).
         let typed = if secret { MASK.to_owned() } else { action.detail.clone().unwrap_or_default() };

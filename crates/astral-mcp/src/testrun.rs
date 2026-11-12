@@ -214,6 +214,14 @@ pub struct Action {
     /// The action navigated (the marker belongs to the page before it).
     #[serde(default)]
     pub navigated: bool,
+    /// Guide mode: the screenshot taken before a page-changing action, while
+    /// the marker shows its target; the guide uses it for that instruction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide_shot: Option<String>,
+    /// Guide mode: the instruction for a secret field (`escribe tu contraseña
+    /// en «Password»`); the value is never in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide_caption: Option<String>,
 }
 
 /// A saved PNG.
@@ -466,7 +474,7 @@ impl Report {
             }
             s.assertions += st.assertions.len();
             s.assertions_failed += st.assertions.iter().filter(|a| !a.pass).count();
-            s.screenshots += st.evidence.screenshots.len() + st.actions.iter().filter(|a| a.shot.is_some()).count();
+            s.screenshots += st.evidence.screenshots.len() + st.actions.iter().map(|a| usize::from(a.shot.is_some()) + usize::from(a.guide_shot.is_some())).sum::<usize>();
         }
         s.assertions += self.assertions.len();
         s.assertions_failed += self.assertions.iter().filter(|a| !a.pass).count();
@@ -608,7 +616,7 @@ impl Report {
             }
         };
         let step_files = |st: &Step| -> Vec<String> {
-            st.evidence.screenshots.iter().map(|x| x.file.clone()).chain(st.actions.iter().filter_map(|a| a.shot.clone())).collect()
+            st.evidence.screenshots.iter().map(|x| x.file.clone()).chain(st.actions.iter().flat_map(|a| a.guide_shot.clone().into_iter().chain(a.shot.clone()))).collect()
         };
         for st in self.steps.iter().filter(|s| s.status == Status::Failed) {
             for f in step_files(st) {
@@ -1100,7 +1108,7 @@ mod tests {
                 ts: 0,
             }),
             assertions: vec![],
-            actions: vec![Action { tool: "type".into(), target: Some("textbox \"Contraseña\"".into()), detail: Some("hunter22".into()), ok: true, error: None, ms: 30, ts: 0, caption: None, point: None, shot: None, navigated: false }],
+            actions: vec![Action { tool: "type".into(), target: Some("textbox \"Contraseña\"".into()), detail: Some("hunter22".into()), ok: true, error: None, ms: 30, ts: 0, caption: None, point: None, shot: None, navigated: false, guide_shot: None, guide_caption: None }],
             evidence: Evidence { screenshots: vec![Shot { file: "02-step2-failure.png".into(), name: "failure".into(), auto: true, bytes: 10, ts: 0 }], ..Evidence::default() },
         });
         r

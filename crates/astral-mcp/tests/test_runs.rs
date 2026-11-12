@@ -429,7 +429,7 @@ async fn guide_mode_writes_a_spanish_guide_and_masks_the_password() {
     let md = std::fs::read_to_string(folder.join("guide.md")).unwrap();
     let html = std::fs::read_to_string(folder.join("guide.html")).unwrap();
     assert!(md.starts_with("# Cómo pagar") && md.contains("Inicia sesión y paga."), "{md}");
-    assert!(md.contains("Haz clic en «Iniciar sesión»") && md.contains("Escribe «••••••» en «Contraseña»") && md.contains("Escribe «demo-user» en «Usuario»"), "{md}");
+    assert!(md.contains("Haz clic en «Iniciar sesión»") && md.contains("Escribe tu contraseña en «Contraseña»") && !md.contains("••••••") && md.contains("Escribe «demo-user» en «Usuario»"), "{md}");
     assert!(md.contains("Este recorrido no se completó: falló el paso 2.") && md.contains("## Resultado"), "{md}");
     assert!(html.contains("Haz clic en «Iniciar sesión»") && html.contains("class=\"warn\""));
     assert!(!md.contains(PASSWORD) && !html.contains(PASSWORD) && !all_text(&folder).contains(PASSWORD));
@@ -442,6 +442,15 @@ async fn guide_mode_writes_a_spanish_guide_and_masks_the_password() {
     assert_eq!(report["guide"]["lang"], "es");
     assert_eq!(report["record"], "actions");
     assert!(std::fs::read_to_string(folder.join("report.html")).unwrap().contains("guide.html"));
+    // The report keeps the masked caption; the guide does not show it.
+    assert_eq!(report["steps"][0]["actions"][1]["caption"], "escribe «••••••» en «Contraseña»");
+    // A page-changing click is photographed before it runs, and the guide uses that shot.
+    let click = &report["steps"][0]["actions"][2];
+    let before = click["guideShot"].as_str().unwrap();
+    assert!(before.ends_with("click-before.png") && folder.join(before).exists() && click["shot"] != click["guideShot"], "{click}");
+    assert!(md.contains(&format!("({before})")) && !md.contains(&format!("({})", click["shot"].as_str().unwrap())), "{md}");
     // The marker on the page read in Spanish too.
     assert!(host.page.lock().unwrap().marks.iter().any(|m| m["caption"] == "haz clic en «Pagar»"));
+    // The secret field's on-page caption is the guide wording (the page fills it in for a sensitive field).
+    assert!(host.page.lock().unwrap().marks.iter().any(|m| m["secretCaptions"]["password"].as_str().is_some_and(|c| c.starts_with("escribe tu contraseña en «"))));
 }

@@ -95,6 +95,19 @@ pub fn parse_option(v: &Value) -> Result<Option<GuideInfo>, String> {
     }))
 }
 
+/// The instruction for typing into a secret field: never the value.
+/// `password` is a password field; anything else secret (one-time code, card)
+/// is "the value".
+#[must_use]
+pub fn secret_caption(lang: Lang, password: bool, name: &str) -> String {
+    match (lang, password) {
+        (Lang::En, true) => format!("type your password in «{name}»"),
+        (Lang::En, false) => format!("type the value in «{name}»"),
+        (Lang::Es, true) => format!("escribe tu contraseña en «{name}»"),
+        (Lang::Es, false) => format!("escribe el valor en «{name}»"),
+    }
+}
+
 /// Upper-case the first letter: `click «Save»` → `Click «Save»`.
 #[must_use]
 pub fn sentence_case(s: &str) -> String {
@@ -153,13 +166,14 @@ fn items(st: &Step) -> Vec<Item<'_>> {
         .iter()
         .filter_map(|a| {
             let cap = a
-                .caption
+                .guide_caption
                 .as_deref()
+                .or(a.caption.as_deref())
                 .map(str::trim)
                 .filter(|c| !c.is_empty())?;
             Some(Item {
                 text: sentence_case(&line(cap)),
-                shot: a.shot.as_deref().and_then(safe_file),
+                shot: a.guide_shot.as_deref().or(a.shot.as_deref()).and_then(safe_file),
             })
         })
         .collect()
@@ -401,6 +415,8 @@ mod tests {
             point: None,
             shot: shot.map(str::to_owned),
             navigated: false,
+            guide_shot: None,
+            guide_caption: None,
         }
     }
 
@@ -492,6 +508,19 @@ mod tests {
             md.contains("## Resultado") && md.contains("![Resultado final](04-step2-final.png)")
         );
         assert!(!md.contains("Aviso."));
+    }
+
+    #[test]
+    fn guide_shot_and_secret_wording_win_in_the_guide() {
+        let mut r = run("es", Status::Passed);
+        r.steps[1].actions[1].guide_caption = Some(secret_caption(Lang::Es, true, "Password"));
+        r.steps[0].actions[0].guide_shot = Some("01-step1-click-before.png".into());
+        let md = markdown(&r);
+        assert!(md.contains("2. Escribe tu contraseña en «Password»") && !md.contains("••••••"), "{md}");
+        assert!(md.contains("(01-step1-click-before.png)") && !md.contains("(01-step1-navigate.png)"), "{md}");
+        assert_eq!(secret_caption(Lang::En, true, "Password"), "type your password in «Password»");
+        assert_eq!(secret_caption(Lang::En, false, "Code"), "type the value in «Code»");
+        assert_eq!(secret_caption(Lang::Es, false, "Código"), "escribe el valor en «Código»");
     }
 
     #[test]
