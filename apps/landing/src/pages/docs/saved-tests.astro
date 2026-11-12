@@ -1,0 +1,190 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import Code from "../../components/docs/Code.astro";
+
+const configExample = `{
+  "project": "shop",
+  "envs": {
+    "local":   { "baseUrl": "http://localhost:3000" },
+    "staging": { "baseUrl": "https://staging.example.com" },
+    "prod":    { "baseUrl": "https://www.example.com", "protected": true }
+  },
+  "defaultEnv": "local",
+  "collections": {
+    "smoke": { "name": "Smoke", "tests": ["login", "checkout"] }
+  },
+  "credentials": {
+    "shop.demo": {
+      "username": "demo@example.com",
+      "password": { "keychain": "shop.demo.password" }
+    }
+  }
+}`;
+
+const testExample = `return await astral.test('Login', async () => {
+  await astral.step('Open the login page', () => astral.navigate({url: astral.url('/login')}));
+  await astral.step('Sign in', async () => {
+    await astral.fill({locator: {role: 'textbox', name: 'Email'}, credential: 'shop.demo', field: 'username'});
+    await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'shop.demo', field: 'password'});
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
+    await astral.expect.url('/account');
+  });
+}, {record: 'actions'});`;
+
+const layoutConfig = `{
+  "collections": {
+    "rwd": { "name": "Responsive", "tests": ["home", "checkout"], "viewports": ["mobile", "tablet", "desktop"], "layoutCheck": true }
+  },
+  "layout": { "ignore": [".chat-widget", "#cookie-banner"] }
+}`;
+
+const refShapes = `{ "keychain": "<id>" }
+{ "env": "ASTRAL_TEST_<NAME>" }
+{ "local": "<key>" }`;
+---
+
+<DocsLayout
+  title="Saved tests"
+  description="Save a tested flow as a reproducible test: .astral/config.json environments, credentials kept in the system keychain, protected environments, viewports and the layout check."
+>
+  <h1>Saved tests</h1>
+  <p class="lead">
+    A flow an agent has tested can be kept as a saved test: a script plus a few details (name, ticket, environment,
+    credentials it uses, record mode). Any agent can replay it, you can watch it, and CI can run it.
+  </p>
+
+  <h2 id="where">Where tests live</h2>
+  <ul>
+    <li>
+      <strong>Project tests</strong> are saved in <code>.astral/tests/&lt;id&gt;.astral.js</code> inside your project and
+      versioned with your repository. The id is a slug of the test's name.
+    </li>
+    <li>
+      <strong>Temporary tests</strong> are kept in Astral's data folder and expire after a number of days (7 by
+      default).
+    </li>
+  </ul>
+  <p>
+    The agent saves one with <code>test_save</code> and can link it to a ticket. A saved test replays the script, not
+    the model, so a replay spends no model tokens and runs the same steps every time.
+  </p>
+  <Code code={testExample} />
+
+  <h2 id="config">.astral/config.json</h2>
+  <p>
+    The project's <code>.astral/config.json</code> declares the environments your tests run against and the
+    credentials they may use, <strong>by name</strong>. Tests navigate with <code>astral.url('/login')</code>, so the
+    same test runs against local, staging or production.
+  </p>
+  <Code code={configExample} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Key</th><th>What it is</th></tr></thead>
+      <tbody>
+        <tr><td><code>envs</code></td><td>Named base URLs. <code>protected: true</code> marks an environment such as production. No user name or password in the URL.</td></tr>
+        <tr><td><code>defaultEnv</code></td><td>The environment used when none is given.</td></tr>
+        <tr><td><code>collections</code></td><td>Tests run in order as one group, with a pass or fail summary and a report linking each test's.</td></tr>
+        <tr><td><code>credentials</code></td><td>Named logins: a username, a password, a one-time-code seed and extra fields. Secrets are references, never values.</td></tr>
+        <tr><td><code>layout</code></td><td>Selectors the layout check ignores and its thresholds.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="credentials">Credentials and the keychain</h2>
+  <p>
+    A secret in <code>config.json</code> is a reference to where it lives, never the value. A plain-text password in
+    the file is rejected. A reference is one of:
+  </p>
+  <Code code={refShapes} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Reference</th><th>Where the value is</th></tr></thead>
+      <tbody>
+        <tr><td><code>keychain</code></td><td>Your system keychain. You set it in Astral; an agent can never read it back.</td></tr>
+        <tr><td><code>env</code></td><td>An environment variable whose name starts with <code>ASTRAL_TEST_</code>.</td></tr>
+        <tr><td><code>local</code></td><td><code>.astral/secrets.local.json</code>, which must be in <code>.gitignore</code>. Astral refuses to create it otherwise and warns if it already exists unignored.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li>
+      The agent only ever sees the credential's name and username. <code>astral.fill</code> resolves the value
+      itself and types it with real key strokes; the agent only learns that it was typed and masked.
+    </li>
+    <li>
+      A secret is typed only into a sensitive field (password, one-time code, card) on the environment's own origin, so
+      it cannot be read back or sent to another site. Reports show •••••• in its place.
+    </li>
+    <li>
+      A keychain secret is stored together with the environments' origins at that moment and only typed into those,
+      even if <code>config.json</code> is edited later. For sensitive logins, prefer the keychain.
+    </li>
+  </ul>
+
+  <h2 id="protected">Protected environments</h2>
+  <p>
+    On an environment marked <code>protected</code> (production, say), only tests declared <code>readOnly</code> run, and
+    only after a person approves that exact version of the test in Astral. An agent can ask for
+    <code>readOnly: true</code>, but that is a request, not an approval: you approve it with
+    <strong>Approve as read-only</strong> in the Tests panel, the approval is kept outside the project, and it is lost if the
+    test is edited. In a collection, tests that are not approved are skipped with the reason.
+  </p>
+
+  <h2 id="viewports">Viewports</h2>
+  <p>A test or a collection can run at one or several viewports, and Astral runs every test at each one.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Preset</th><th>Size (CSS px)</th><th>Pixel ratio</th><th>Touch</th></tr></thead>
+      <tbody>
+        <tr><td><code>mobile</code></td><td>390 × 844</td><td>3</td><td>yes</td></tr>
+        <tr><td><code>tablet</code></td><td>820 × 1180</td><td>2</td><td>yes</td></tr>
+        <tr><td><code>desktop</code></td><td>1440 × 900</td><td>1</td><td>no</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    A custom viewport has a width and a height from 200 to 4096 px, and optionally a pixel ratio, touch, a user agent
+    and a name. Inside Astral the tab's panel is resized to the viewport for the run and given back its own size
+    afterwards; pixel ratio, touch and user agent are not emulated there, and the run says so. The headless runner
+    with Chrome emulates all of them.
+  </p>
+
+  <h2 id="layout">The layout check</h2>
+  <p>
+    The layout check looks at the page as it is rendered and reports findings, each with a rule, a severity, a
+    selector, a rectangle, a message and a suggested CSS fix.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Rule</th><th>What it finds</th></tr></thead>
+      <tbody>
+        <tr><td><code>horizontal-overflow</code></td><td>The page is wider than the viewport; it names the element that escapes.</td></tr>
+        <tr><td><code>overlap</code></td><td>Visible text or controls on top of each other.</td></tr>
+        <tr><td><code>text-clipped</code></td><td>Text cut by overflow, or a long word spilling out of its box.</td></tr>
+        <tr><td><code>offscreen</code></td><td>A control outside the horizontal viewport.</td></tr>
+        <tr><td><code>tap-target</code></td><td>A touch target under 24 × 24 px is an error; under 44 × 44, a warning. Touch viewports only.</td></tr>
+        <tr><td><code>small-text</code></td><td>Text under 12 px on screens up to 600 px wide.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Three ways to use it:</p>
+  <ul>
+    <li>The <a href="/docs/tools#tool-layout_check"><code>layout_check</code></a> tool: the agent finds a problem, fixes the CSS and checks again.</li>
+    <li><code>astral.expect.layout()</code> as a step of a test.</li>
+    <li><code>layoutCheck: true</code> on a test or collection, to add a check at the end of each viewport run.</li>
+  </ul>
+  <Code code={layoutConfig} />
+  <p>
+    With a screenshot, the page is captured with every finding outlined. On an engine that does not lay pages out
+    the check is reported as skipped, never as passed.
+  </p>
+
+  <h2 id="replay">Replay with Play</h2>
+  <p>
+    The agent calls <code>test_open_in_astral</code> and Astral opens its Tests panel with the test loaded and paused. You
+    press <strong>Play</strong> to watch it run: slow motion, pause, step by step and stop. By default the agent cannot start
+    it: Play is also a safety control. For demos and reviews you asked it to drive, the agent can start it
+    with <code>play: true</code>; that needs the same permission as <code>test_run</code>, works only for tests saved in a
+    project you have allowed, and you keep Pause, Step and Stop.
+  </p>
+</DocsLayout>

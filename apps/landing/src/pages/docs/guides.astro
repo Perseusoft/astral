@@ -1,0 +1,57 @@
+---
+import DocsLayout from "../../layouts/DocsLayout.astro";
+import Code from "../../components/docs/Code.astro";
+
+const guideCode = `await astral.test('Create an invoice', async () => {
+  await astral.step('Open the invoices page', () =>
+    astral.navigate({url: 'https://app.example.com/invoices'}));
+  // ...the rest of the flow
+}, {
+  record: 'video',
+  guide: {lang: 'es', title: 'Create an invoice', intro: 'How to create and send your first invoice.'}
+});`;
+---
+
+<DocsLayout
+  title="Guide mode (coming in the next release)"
+  description="Coming in the next release: an agent walks through a flow in any web app and Astral writes a user guide with numbered steps, a screenshot per action and the recording."
+>
+  <h1>Guide mode</h1>
+  <p>
+    <span class="badge badge-off">Coming in the next release</span>
+  </p>
+  <div class="callout">
+    <p>
+      This page describes a feature that is <strong>not in the current release (0.2.3)</strong>. Names and options may
+      still change before it ships.
+    </p>
+  </div>
+
+  <p class="lead">
+    Walk an agent through a flow in any web app and Astral writes the user guide for you.
+  </p>
+
+  <h2 id="what-you-get">What you get</h2>
+  <p>A guide written from a recorded run:</p>
+  <ul>
+    <li><code>guide.md</code> and <code>guide.html</code>, with numbered steps.</li>
+    <li>One screenshot per action, with the target marked.</li>
+    <li>The recording of the run.</li>
+    <li>All of it in the language you ask for, whatever language the app is in.</li>
+  </ul>
+
+  <h2 id="how-it-will-work">How it will work</h2>
+  <p>
+    A guide is a recorded test run with a <code>guide</code> option. The agent drives the flow as in any
+    <a href="/docs/test-runs">test run</a>, and Astral turns the steps and screenshots into the guide:
+  </p>
+  <Code code={guideCode} />
+  <p>
+    An MCP prompt, <code>write_guide</code>, will start the same thing from your agent's prompt list: you say which
+    flow and which language, and the agent does the rest.
+  </p>
+  <p>
+    Until then, any run already leaves a <a href="/docs/test-runs#evidence">report with a screenshot per step</a>
+    that you can use as raw material.
+  </p>
+</DocsLayout>
