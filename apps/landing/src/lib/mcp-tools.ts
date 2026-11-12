@@ -109,7 +109,7 @@ export function paramRows(schema: JsonSchema, prefix = ""): ParamRow[] {
     const name = `${prefix}${key}`;
     const description = [prop.description?.trim() ?? "", constraints(prop)]
       .filter(Boolean)
-      .map((part) => (/[.!?)]$/.test(part) ? part : `${part}.`))
+      .map((part) => (/[.!?]$/.test(part) ? part : `${part}.`))
       .join(" ");
     rows.push({ name, type: typeLabel(prop), required: required.has(key), description });
     const nested = nestedObject(prop);

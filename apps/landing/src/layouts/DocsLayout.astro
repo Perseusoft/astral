@@ -104,7 +104,12 @@ const current = DOCS_PAGES[index]?.title ?? "Docs";
   .doc-prose th { text-align: left; font-weight: 600; color: #9ca3af; background: rgba(255,255,255,0.03); }
   .doc-prose th, .doc-prose td { padding: 0.5rem 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.06); vertical-align: top; }
   .doc-prose td, .doc-prose th { overflow-wrap: normal; word-break: normal; }
-  .doc-prose table.params { min-width: 34rem; }
+  .doc-prose table.params { min-width: 40rem; }
+  .doc-prose table.params th:nth-child(1), .doc-prose table.params td:nth-child(1) { min-width: 9rem; }
+  .doc-prose table.params th:nth-child(2), .doc-prose table.params td:nth-child(2) { min-width: 7rem; }
+  .doc-prose table.params th:nth-child(3), .doc-prose table.params td:nth-child(3) { min-width: 6rem; }
+  .doc-prose table.params code { white-space: nowrap; }
+  .doc-prose table.params td:nth-child(2) code { white-space: normal; }
   .doc-prose table.params td:nth-child(1), .doc-prose table.params th:nth-child(1),
   .doc-prose table.params td:nth-child(3), .doc-prose table.params th:nth-child(3) { white-space: nowrap; }
   .doc-prose tr:last-child td { border-bottom: 0; }

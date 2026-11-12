@@ -44,10 +44,10 @@ describe('Navigation — reference manifest', () => {
     expect(r.success, JSON.stringify(r.success ? null : r.error.issues)).toBe(true);
   });
 
-  it('exposes all ten pages of the landing, plus two structural groups', () => {
+  it('exposes all eleven pages of the landing, plus two structural groups', () => {
     const n = nav();
     const fetchable = n.nodes.filter((x) => x.endpoint);
-    expect(fetchable).toHaveLength(10);
+    expect(fetchable).toHaveLength(11);
     expect(n.nodes.filter((x) => !x.endpoint).map((x) => x.id).sort()).toEqual(['use-cases', 'vs']);
     expect(n.home).toBe('index');
   });
@@ -323,9 +323,9 @@ describe('Menu — reference manifest (§21)', () => {
     }));
   };
 
-  it('declares the menu the site actually draws: five entries, the site order, the site words', () => {
+  it('declares the menu the site actually draws: six entries, the site order, the site words', () => {
     const site = siteMenu();
-    expect(site.map((e) => e.label)).toEqual(['Developers', 'Features', 'Why Astral', 'UADP', 'Downloads']);
+    expect(site.map((e) => e.label)).toEqual(['Developers', 'Features', 'Why Astral', 'UADP', 'Docs', 'Downloads']);
 
     const menu = primaryMenu(nav());
     expect(menu.declared).toBe(true);
@@ -336,6 +336,7 @@ describe('Menu — reference manifest (§21)', () => {
       'index#features',
       'agentic-browser',
       'uadp',
+      'docs',
       'index#downloads',
     ]);
     // Each entry lands where the site's anchor lands.
@@ -363,8 +364,8 @@ describe('Menu — reference manifest (§21)', () => {
   it('every other node stays in the tree and reachable, and is not primary', () => {
     const n = nav();
     const primaryNodes = new Set(n.primary!.map((p) => p.node));
-    expect(primaryNodes).toEqual(new Set(['index', 'agentic-browser', 'uadp']));
-    expect(n.nodes).toHaveLength(12);
+    expect(primaryNodes).toEqual(new Set(['index', 'agentic-browser', 'uadp', 'docs']));
+    expect(n.nodes).toHaveLength(13);
     for (const node of n.nodes) expect(node.endpoint !== undefined || nodeChildren(n, node.id).length > 0).toBe(true);
   });
 
@@ -385,7 +386,7 @@ describe('Menu — reference manifest (§21)', () => {
   it('translates the menu through the existing i18n overlay, and the overlay validates', () => {
     const es = I18nOverlayLangSchema.parse(manifest.i18n.es);
     const menu = primaryMenu(nav(), es.navigation as Record<string, NodeTranslation>);
-    expect(menu.entries.map((e) => e.label)).toEqual(['Desarrolladores', 'Características', 'Por qué Astral', 'UADP', 'Descargas']);
+    expect(menu.entries.map((e) => e.label)).toEqual(['Desarrolladores', 'Características', 'Por qué Astral', 'UADP', 'Docs', 'Descargas']);
     // A tab or a breadcrumb for a non-primary node gets the translated short word, never the title.
     const byId = new Map(nav().nodes.map((n) => [n.id, n] as const));
     expect(nodeShortLabel(byId.get('use-cases/banking')!, es.navigation?.['use-cases/banking'])).toBe('Banca');

@@ -49,6 +49,19 @@ describe("paramRows", () => {
   });
 });
 
+describe("description punctuation", () => {
+  it("separates appended notes from the description with a full stop", () => {
+    const layout = paramRows(tools.find((t) => t.name === "layout_check")!.inputSchema);
+    expect(layout.find((r) => r.name === "ignore")?.description).toMatch(/widgets\. At most 100 items\.$/);
+    expect(layout.find((r) => r.name === "maxFindings")?.description).toMatch(/\(default 50\)\. Range 1 to 200\.$/);
+  });
+
+  it("does not add a second full stop when the description already ends in punctuation", () => {
+    const rows = paramRows({ type: "object", properties: { a: { type: "integer", description: "Count.", minimum: 1 } } });
+    expect(rows[0]!.description).toBe("Count. Minimum 1.");
+  });
+});
+
 describe("typeLabel", () => {
   it("labels arrays and enums", () => {
     expect(typeLabel({ type: "array", items: { type: "string" } })).toBe("string[]");

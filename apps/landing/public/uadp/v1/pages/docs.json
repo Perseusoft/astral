@@ -1,0 +1,52 @@
+{
+  "$comment": "Static UADP+JSON file served by nginx from apps/landing/public/uadp/v1/pages/. Copy is a summary of the docs section (src/pages/docs).",
+  "type": "uadp:feed",
+  "uadp_version": "1.0",
+  "service_id": "astral",
+  "node": "docs",
+  "lang": "en",
+  "total": 1,
+  "links": [
+    {
+      "rel": "canonical",
+      "href": "https://astral.perseusoft.tech/docs"
+    },
+    {
+      "rel": "up",
+      "node": "index",
+      "href": "/uadp/v1/page"
+    }
+  ],
+  "items": [
+    {
+      "uadp_type": "uadp:content_section",
+      "uadp_version": "1.0",
+      "id": "docs_intro",
+      "ts": 1790380800,
+      "label": "Astral docs",
+      "heading": "Astral docs",
+      "level": 1,
+      "body_md": "Connect an AI agent to Astral's MCP server so it can read pages, click and type, inspect the network and console, and run tests that leave a report with evidence. The docs cover getting started, the reference of every tool, test runs, saved tests, running them in CI and platform support.",
+      "links": [
+        {
+          "rel": "up",
+          "node": "docs",
+          "href": "/uadp/v1/pages/docs"
+        },
+        {
+          "rel": "canonical",
+          "href": "https://astral.perseusoft.tech/docs"
+        }
+      ],
+      "ext": {
+        "astral": {
+          "page": "docs",
+          "section": "intro",
+          "order": 0,
+          "kind": "intro",
+          "accent": "#00C9DB"
+        }
+      }
+    }
+  ]
+}
