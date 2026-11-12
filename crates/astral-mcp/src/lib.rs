@@ -80,6 +80,7 @@ pub mod sourcemaps;
 pub mod testexec;
 pub mod testrun;
 pub mod tools;
+pub mod tools_export;
 pub mod transport;
 pub mod ui;
 pub mod untrusted;
