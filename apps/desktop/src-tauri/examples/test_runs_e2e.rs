@@ -2,7 +2,8 @@
 //! DevLab: `run_script` + `astral.test` drives a login, a password reset
 //! through DevLab's mailbox and a failing checkout, and each run leaves a
 //! report folder with screenshots, evidence, an action timeline and (for one
-//! run) a recording.
+//! run) a recording; a fourth run is a guide (#48): a Spanish sign-up guide
+//! with `guide.md` and `guide.html`.
 //!
 //! Not a `cargo test`: it needs a window server and DevLab with the account
 //! pages (`tools/devlab`, `/login`, `/forgot-password`, `/__devlab/mailbox`).
@@ -271,6 +272,41 @@ return await astral.test('Pay in the store', async () => {{
     check("checkout: continueOnFailure ran the third step", report["steps"].as_array().is_some_and(|s| s.len() == 3), "");
     println!("      report: {}", dir.join("report.html").display());
     println!("      summary:\n{}", report["summary"].as_str().unwrap_or_default());
+
+    // ── (d) Guide mode: the sign-up flow written up as a Spanish user guide ──
+    let guide = format!(
+        r#"
+await astral.navigate({{url: '{base}/logout'}}); // earlier runs left the tab signed in
+return await astral.test('Create an account', async () => {{
+  await astral.step('Abre la página de registro', () => astral.navigate({{url: '{base}/register'}}));
+  await astral.step('Rellena tus datos', async () => {{
+    await astral.type({{locator: {{role: 'textbox', name: 'Name'}}, text: 'Ana Guía'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Email'}}, text: 'ana@devlab.test'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Password', exact: true}}, text: 'Nueva5678'}});
+    await astral.type({{locator: {{role: 'textbox', name: 'Confirm password'}}, text: 'Nueva5678'}});
+  }});
+  await astral.step('Crea la cuenta', async () => {{
+    await astral.click({{locator: {{role: 'button', name: 'Create account'}}}});
+    await astral.expect.url(/\/account$/, {{timeoutMs: 8000}});
+  }});
+}}, {{record: 'video', guide: {{lang: 'es', title: 'Cómo crear una cuenta', intro: 'Esta guía te lleva por el registro paso a paso.'}}}});
+"#
+    );
+    let (r, _) = mcp.script(&guide, 120_000).await;
+    let v = body(&r);
+    let (gdir, greport) = check_run("guide", &v["result"], "passed");
+    check("guide: the result and report.json name the guide files", v["result"]["guide"]["md"] == "guide.md" && v["result"]["guide"]["html"] == "guide.html" && v["result"]["guide"]["lang"] == "es" && greport["guide"]["lang"] == "es", &v["result"].to_string());
+    let gmd = std::fs::read_to_string(gdir.join("guide.md")).unwrap_or_default();
+    let ghtml = std::fs::read_to_string(gdir.join("guide.html")).unwrap_or_default();
+    check("guide: guide.md has the title, the intro and the steps", gmd.starts_with("# Cómo crear una cuenta") && gmd.contains("Esta guía te lleva") && gmd.contains("## 2. Rellena tus datos"), &gmd);
+    check("guide: instructions are in Spanish", gmd.contains("Haz clic en «Create account»") && gmd.contains("Escribe «Ana Guía» en «Name»") && gmd.contains("Ve a "), &gmd);
+    check("guide: the password is masked", gmd.contains("Escribe «••••••» en «Password»") && !gmd.contains("Nueva5678") && !ghtml.contains("Nueva5678"), &gmd);
+    check("guide: guide.html is the same guide", ghtml.contains("Haz clic en «Create account»") && ghtml.contains("<style>"), "");
+    let imgs: Vec<&str> = gmd.split("](").skip(1).filter_map(|p| p.split(')').next()).collect();
+    check("guide: every image is a file of the run folder (relative path)", !imgs.is_empty() && imgs.iter().all(|f| !f.starts_with('/') && !f.contains("://") && gdir.join(f).exists()), &format!("{imgs:?}"));
+    check("guide: the recording is linked", gmd.contains("](recording."), &gmd);
+    println!("      guide.md:   {}", gdir.join("guide.md").display());
+    println!("      guide.html: {}", gdir.join("guide.html").display());
 
     // ── the tools ──
     let l = mcp.call("test_runs_list", json!({})).await;

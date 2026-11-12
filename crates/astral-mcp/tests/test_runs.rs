@@ -414,3 +414,34 @@ async fn stop_on_failure_test_option_video_retention_and_the_switch() {
     let r = c.call("test_runs_list", json!({})).await;
     assert_eq!(r["isError"], true);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_mode_writes_a_spanish_guide_and_masks_the_password() {
+    let (host, _server, mut c, dir) = connect().await;
+    // `record` is not given: a guide implies 'actions'. The run fails at "Pay", so the guide is marked.
+    let code = format!(
+        "return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'es', title: 'Cómo pagar', intro: 'Inicia sesión y paga.'}}}});"
+    );
+    let v = body(&c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await);
+    let run = &v["result"];
+    assert_eq!(run["guide"], json!({"md": "guide.md", "html": "guide.html", "lang": "es", "title": "Cómo pagar", "intro": "Inicia sesión y paga."}), "{run}");
+    let folder = dir.path().join("test-runs").join(run["id"].as_str().unwrap());
+    let md = std::fs::read_to_string(folder.join("guide.md")).unwrap();
+    let html = std::fs::read_to_string(folder.join("guide.html")).unwrap();
+    assert!(md.starts_with("# Cómo pagar") && md.contains("Inicia sesión y paga."), "{md}");
+    assert!(md.contains("Haz clic en «Iniciar sesión»") && md.contains("Escribe «••••••» en «Contraseña»") && md.contains("Escribe «demo-user» en «Usuario»"), "{md}");
+    assert!(md.contains("Este recorrido no se completó: falló el paso 2.") && md.contains("## Resultado"), "{md}");
+    assert!(html.contains("Haz clic en «Iniciar sesión»") && html.contains("class=\"warn\""));
+    assert!(!md.contains(PASSWORD) && !html.contains(PASSWORD) && !all_text(&folder).contains(PASSWORD));
+    // Images are plain file names that exist in the run folder.
+    for part in md.split("](").skip(1) {
+        let f = part.split(')').next().unwrap();
+        assert!(!f.starts_with('/') && !f.contains("://") && folder.join(f).exists(), "{f}");
+    }
+    let report: Value = serde_json::from_slice(&std::fs::read(folder.join("report.json")).unwrap()).unwrap();
+    assert_eq!(report["guide"]["lang"], "es");
+    assert_eq!(report["record"], "actions");
+    assert!(std::fs::read_to_string(folder.join("report.html")).unwrap().contains("guide.html"));
+    // The marker on the page read in Spanish too.
+    assert!(host.page.lock().unwrap().marks.iter().any(|m| m["caption"] == "haz clic en «Pagar»"));
+}

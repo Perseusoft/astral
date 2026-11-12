@@ -204,10 +204,10 @@ const PRELUDE: &str = r#"(function (g, fns) {
   }
   astral.test = async function (name, fn, opts) {
     if (typeof name === 'function') { opts = fn; fn = name; name = 'test'; }
-    if (typeof fn !== 'function') throw new TypeError('astral.test(name, async () => {...}, {tabId, continueOnFailure, record})');
+    if (typeof fn !== 'function') throw new TypeError('astral.test(name, async () => {...}, {tabId, continueOnFailure, record, guide})');
     if (inTest) throw new Error('astral.test cannot be nested');
     opts = opts || {};
-    T('begin', { name: String(name), tabId: opts.tabId, continueOnFailure: !!opts.continueOnFailure, record: opts.record });
+    T('begin', { name: String(name), tabId: opts.tabId, continueOnFailure: !!opts.continueOnFailure, record: opts.record, guide: opts.guide });
     inTest = true;
     let fail = null;
     try { await fn(); } catch (e) { fail = failure(e); }

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::guide::Lang;
 use crate::capture::{clean_text, redact_url, ConsoleLevel};
 use crate::hub::{is_failed, ConsoleQuery, NetworkQuery};
 use crate::listing;
@@ -177,29 +178,46 @@ fn caption_name(args: &Value, result: Option<&Value>) -> String {
 
 /// The caption shown on the page before an action. `{text}` is replaced
 /// page-side by what is typed, or a mask for a sensitive field.
-fn caption_for(tool: &str, args: &Value) -> String {
+fn caption_for(tool: &str, args: &Value, lang: Lang) -> String {
     let name = caption_name(args, None);
+    let es = lang == Lang::Es;
     match tool {
         "click" => {
-            if args.get("doubleClick").and_then(Value::as_bool) == Some(true) {
-                format!("double-click «{name}»")
-            } else {
-                format!("click «{name}»")
+            let double = args.get("doubleClick").and_then(Value::as_bool) == Some(true);
+            match (es, double) {
+                (false, true) => format!("double-click «{name}»"),
+                (false, false) => format!("click «{name}»"),
+                (true, true) => format!("haz doble clic en «{name}»"),
+                (true, false) => format!("haz clic en «{name}»"),
             }
         }
-        "type" => format!("type «{{text}}» into «{name}»"),
+        "type" => {
+            if es {
+                format!("escribe «{{text}}» en «{name}»")
+            } else {
+                format!("type «{{text}}» into «{name}»")
+            }
+        }
         "select" => {
             let vals: Vec<String> = args.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|v| clean_text(v, 30, false)).collect()).unwrap_or_default();
-            format!("select «{}» in «{name}»", vals.join(", "))
+            if es { format!("selecciona «{}» en «{name}»", vals.join(", ")) } else { format!("select «{}» in «{name}»", vals.join(", ")) }
         }
         "press_key" => {
             let key = args.get("key").and_then(Value::as_str).map(|k| clean_text(k, 30, false)).unwrap_or_default();
-            if name.is_empty() { format!("press «{key}»") } else { format!("press «{key}» in «{name}»") }
+            match (es, name.is_empty()) {
+                (false, true) => format!("press «{key}»"),
+                (false, false) => format!("press «{key}» in «{name}»"),
+                (true, true) => format!("pulsa «{key}»"),
+                (true, false) => format!("pulsa «{key}» en «{name}»"),
+            }
         }
-        "navigate" => format!("go to {}", args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default()),
-        "back" => "back".into(),
-        "forward" => "forward".into(),
-        "reload" | "hard_reload" => "reload".into(),
+        "navigate" => {
+            let url = args.get("url").and_then(Value::as_str).map(redact_url).map(|u| clean_text(&u, 100, false)).unwrap_or_default();
+            if es { format!("ve a {url}") } else { format!("go to {url}") }
+        }
+        "back" => if es { "vuelve atrás" } else { "back" }.into(),
+        "forward" => if es { "avanza" } else { "forward" }.into(),
+        "reload" | "hard_reload" => if es { "recarga la página" } else { "reload" }.into(),
         other => other.to_owned(),
     }
 }
@@ -361,6 +379,9 @@ impl<H: Host> Handler<H> {
         };
         // A replay's record mode, when the user or agent picked one, wins.
         let record = s.saved.as_ref().and_then(|sv| sv.record).unwrap_or(record);
+        let guide = crate::guide::parse_option(args.get("guide").unwrap_or(&Value::Null))?;
+        // A guide needs a screenshot per action; a recording stays if asked for.
+        let record = if guide.is_some() && !record.action_shots() { RecordMode::Actions } else { record };
         let tab = s_of(args, "tabId").or_else(|| default_tab.map(str::to_owned));
         if let Some(t) = &tab {
             self.allowed("list_tabs", t).await.ok();
@@ -379,6 +400,7 @@ impl<H: Host> Handler<H> {
         report.tab_id.clone_from(&tab);
         report.continue_on_failure = args.get("continueOnFailure").and_then(Value::as_bool).unwrap_or(false);
         report.record = record;
+        report.guide = guide;
         report.client = self.shared.client_name(self.session);
         if let Some(sv) = &s.saved {
             report.test_id = Some(sv.test_id.clone());
@@ -882,7 +904,8 @@ impl<H: Host> Handler<H> {
             return self.script_call(tool, args, default.as_deref(), run).await;
         }
         let marked = MARKED.contains(&tool_name) && r.report.record.marks();
-        let caption = caption_for(tool_name, &args);
+        let lang = r.report.guide.as_ref().map_or(Lang::En, |g| Lang::from_code(&g.lang));
+        let caption = caption_for(tool_name, &args, lang);
         let mut point = None;
         let mut sensitive = false;
         if marked {
@@ -959,7 +982,8 @@ impl<H: Host> Handler<H> {
         }
         let shown_caption = if tool_name == "type" {
             let n = caption_name(&args, result.as_ref().ok());
-            Some(if secret { format!("type «{MASK}» into «{n}»") } else { format!("type «{}» into «{n}»", detail.clone().unwrap_or_default()) })
+            let shown = if secret { MASK.to_owned() } else { detail.clone().unwrap_or_default() };
+            Some(if lang == Lang::Es { format!("escribe «{shown}» en «{n}»") } else { format!("type «{shown}» into «{n}»") })
         } else if marked {
             Some(caption)
         } else {
@@ -985,7 +1009,7 @@ impl<H: Host> Handler<H> {
         };
         // From the script's own arguments only (see `step_end`).
         let typed = if secret { MASK.to_owned() } else { action.detail.clone().unwrap_or_default() };
-        let msg = format!("  {} {}", caption_for(tool_name, &args).replace("{text}", &typed), if action.ok { "ok" } else { "FAILED" });
+        let msg = format!("  {} {}", caption_for(tool_name, &args, lang).replace("{text}", &typed), if action.ok { "ok" } else { "FAILED" });
         if let Some(o) = r.step.as_mut() {
             if o.step.actions.len() < testrun::MAX_ACTIONS_PER_STEP {
                 o.step.actions.push(action);
@@ -1004,7 +1028,7 @@ impl<H: Host> Handler<H> {
         if let Some(sv) = &s.saved {
             if let Some(r) = s.active.as_ref() {
                 let (index, name) = r.step.as_ref().map_or((0, String::new()), |o| (o.step.index, o.step.name.clone()));
-                let label = testrun::scrub(caption_for(tool_name, &args).replace("{text}", &typed).trim(), &r.secrets);
+                let label = testrun::scrub(caption_for(tool_name, &args, lang).replace("{text}", &typed).trim(), &r.secrets);
                 let ok = r.step.as_ref().and_then(|o| o.step.actions.last()).is_none_or(|a| a.ok);
                 self.emit_progress(sv, index, &name, "running", Some(ProgressAction { kind: tool_name.to_owned(), label, ok }), None, Some(&r.report.id));
             }
@@ -1607,11 +1631,29 @@ mod tests {
 
     #[test]
     fn captions_and_targets() {
-        assert_eq!(caption_for("click", &json!({"locator": {"role": "button", "name": "Sign in"}})), "click «Sign in»");
-        assert_eq!(caption_for("type", &json!({"locator": {"role": "textbox", "name": "Email"}, "text": "a@b.c"})), "type «{text}» into «Email»");
-        assert_eq!(caption_for("press_key", &json!({"key": "Enter"})), "press «Enter»");
-        assert!(caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).starts_with("go to https://x.test/"));
-        assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"})).contains("SECRETSECRET123"));
+        assert_eq!(caption_for("click", &json!({"locator": {"role": "button", "name": "Sign in"}}), Lang::En), "click «Sign in»");
+        assert_eq!(caption_for("type", &json!({"locator": {"role": "textbox", "name": "Email"}, "text": "a@b.c"}), Lang::En), "type «{text}» into «Email»");
+        assert_eq!(caption_for("press_key", &json!({"key": "Enter"}), Lang::En), "press «Enter»");
+        assert!(caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"}), Lang::En).starts_with("go to https://x.test/"));
+        assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"}), Lang::En).contains("SECRETSECRET123"));
+        assert!(!caption_for("navigate", &json!({"url": "https://x.test/?access_token=SECRETSECRET123"}), Lang::Es).contains("SECRETSECRET123"));
+    }
+
+    #[test]
+    fn spanish_captions() {
+        let l = Lang::Es;
+        assert_eq!(caption_for("click", &json!({"locator": {"role": "button", "name": "Guardar"}}), l), "haz clic en «Guardar»");
+        assert_eq!(caption_for("click", &json!({"locator": {"name": "Guardar"}, "doubleClick": true}), l), "haz doble clic en «Guardar»");
+        assert_eq!(caption_for("type", &json!({"locator": {"name": "Email"}, "text": "a@b.c"}), l), "escribe «{text}» en «Email»");
+        assert_eq!(caption_for("press_key", &json!({"key": "Enter"}), l), "pulsa «Enter»");
+        assert_eq!(caption_for("press_key", &json!({"key": "Enter", "locator": {"name": "Buscar"}}), l), "pulsa «Enter» en «Buscar»");
+        assert_eq!(caption_for("select", &json!({"locator": {"name": "País"}, "values": ["España"]}), l), "selecciona «España» en «País»");
+        assert_eq!(caption_for("navigate", &json!({"url": "https://x.test/a"}), l), "ve a https://x.test/a");
+        assert_eq!(caption_for("back", &json!({}), l), "vuelve atrás");
+        assert_eq!(caption_for("forward", &json!({}), l), "avanza");
+        assert_eq!(caption_for("reload", &json!({}), l), "recarga la página");
+        assert_eq!(caption_for("type", &json!({"locator": {"name": "Password"}}), l).replace("{text}", MASK), "escribe «••••••» en «Password»");
+        assert_eq!(caption_for("type", &json!({"locator": {"name": "Password"}}), Lang::En).replace("{text}", MASK), "type «••••••» into «Password»");
         assert_eq!(target_desc(&json!({"ref": "e12"})).as_deref(), Some("ref e12"));
         assert_eq!(target_desc(&json!({"locator": {"role": "button", "name": "Pay", "nth": 1}})).as_deref(), Some("button \"Pay\" nth 1"));
     }

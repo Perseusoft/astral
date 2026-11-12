@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Guide mode: an AI agent connected to Astral can walk through any web app and write a user guide from it, in the language you ask for. Besides the usual test report, the run folder gets `guide.md` and `guide.html` with a numbered step-by-step walkthrough, a screenshot for each action, the final result and a link to the recording; the captions drawn on the page are written in that language too (English and Spanish), and passwords are never shown. If the walkthrough fails, the guide is marked so nobody publishes it by accident. The `write_guide` prompt walks any agent through it.
+
 ## [0.2.3] - 2026-11-11
 
 ### Fixed

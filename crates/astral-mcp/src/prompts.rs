@@ -2,23 +2,37 @@
 //!
 //! * `create-test-for-ticket` — turn a ticket into a saved, reproducible test
 //!   the user can watch with ▶ Play in Astral (#32).
+//! * `write_guide` — turn a real walkthrough of a web app into a user guide
+//!   (Markdown + HTML, screenshots, a recording) in a requested language (#48).
 
 use rmcp::model::{GetPromptResult, Prompt, PromptArgument, PromptMessage, Role};
 use serde_json::{Map, Value};
 
 pub const CREATE_TEST_FOR_TICKET: &str = "create-test-for-ticket";
+pub const WRITE_GUIDE: &str = "write_guide";
 
 #[must_use]
 pub fn list() -> Vec<Prompt> {
-    vec![Prompt::new(
-        CREATE_TEST_FOR_TICKET,
-        Some("Write and save a reproducible Astral test for a ticket, then open it in Astral so the user can watch it with ▶ Play"),
-        Some(vec![
-            PromptArgument::new("ticket").with_description("The ticket, e.g. Perseusoft/astral#31 or its URL").with_required(true),
-            PromptArgument::new("flow").with_description("What to test, in words (optional: otherwise read it from the ticket)").with_required(false),
-            PromptArgument::new("env").with_description("The env of .astral/config.json to use (optional)").with_required(false),
-        ]),
-    )]
+    vec![
+        Prompt::new(
+            CREATE_TEST_FOR_TICKET,
+            Some("Write and save a reproducible Astral test for a ticket, then open it in Astral so the user can watch it with ▶ Play"),
+            Some(vec![
+                PromptArgument::new("ticket").with_description("The ticket, e.g. Perseusoft/astral#31 or its URL").with_required(true),
+                PromptArgument::new("flow").with_description("What to test, in words (optional: otherwise read it from the ticket)").with_required(false),
+                PromptArgument::new("env").with_description("The env of .astral/config.json to use (optional)").with_required(false),
+            ]),
+        ),
+        Prompt::new(
+            WRITE_GUIDE,
+            Some("Walk through a web app and write a user guide of it (Markdown and HTML, with screenshots and a recording) in a language"),
+            Some(vec![
+                PromptArgument::new("task").with_description("What the guide teaches, e.g. \"how to create an account\"").with_required(true),
+                PromptArgument::new("lang").with_description("The guide's language as a code, e.g. es or en (default en)").with_required(false),
+                PromptArgument::new("url").with_description("Where the walkthrough starts (optional: the current tab otherwise)").with_required(false),
+            ]),
+        ),
+    ]
 }
 
 /// The prompt's text for these arguments.
@@ -27,10 +41,13 @@ pub fn list() -> Vec<Prompt> {
 ///
 /// An unknown prompt or a missing ticket.
 pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptResult, String> {
+    let arg = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(500).collect::<String>());
+    if name == WRITE_GUIDE {
+        return write_guide(&arg);
+    }
     if name != CREATE_TEST_FOR_TICKET {
         return Err(format!("unknown prompt {:?}", name.chars().take(60).collect::<String>()));
     }
-    let arg = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(500).collect::<String>());
     let ticket = arg("ticket").ok_or("the ticket argument is required")?;
     let flow = arg("flow").map_or_else(|| "the flow the ticket describes (read the ticket first)".to_owned(), |f| format!("this flow: {f}"));
     let env = arg("env").map_or_else(String::new, |e| format!(" Use env {e:?}."));
@@ -42,6 +59,22 @@ pub fn get(name: &str, args: Option<&Map<String, Value>>) -> Result<GetPromptRes
 4. Call test_open_in_astral({{id}}) and tell me it is ready: I will press ▶ Play in Astral to watch it. Then, if I ask, post the run's markdown summary (test_run_get) as a comment on the ticket and attach the screenshots it lists (they are in the run folder)."
     );
     Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(format!("Reproducible Astral test for {ticket}")))
+}
+
+/// The `write_guide` prompt.
+fn write_guide(arg: &dyn Fn(&str) -> Option<String>) -> Result<GetPromptResult, String> {
+    let task = arg("task").ok_or("the task argument is required")?;
+    let lang = arg("lang").unwrap_or_else(|| "en".to_owned());
+    let start = arg("url").map_or_else(|| "the tab I have open (list_tabs)".to_owned(), |u| format!("{u} (open it with astral.navigate)"));
+    let text = format!(
+        "Write a user guide: {task}. Language of the guide: {lang}. Start from {start}.\n\
+1. Plan the flow as the steps a user takes, in user-facing words (\"Open the sign-up page\", \"Fill in your details\", \"Confirm\"), not as test stages. Explore the app first if you do not know it (snapshot, find). Use a throwaway or demo account, never a real person's data, and never write a password anywhere: use astral.fill with a credential if one is declared (astral_project_info()).\n\
+2. Run it once with run_script and timeoutMs 120000: return await astral.test('<name>', async () => {{ await astral.step('<user-facing step name in {lang}>', async () => {{ … }}); … }}, {{record: 'video', guide: {{lang: '{lang}', title: '<guide title in {lang}>', intro: '<one or two sentences in {lang}: who the guide is for and what it achieves>'}}}}). Write the step names, the title and the intro in {lang}. Astral writes each action's instruction and screenshot, and the captions drawn on the page, in that language.\n\
+3. Check the result: if status is 'failed' the guide carries a warning, so fix the flow and run again; never hand over a guide with that warning. Read guide.md in the run folder (the result's dir) and check the screenshots show what the text says (read a few of them).\n\
+4. Improve the prose if it helps: you may edit the copy of guide.md you give me (clearer wording, a short note before a tricky step), but never add a step or an action the run did not do, and keep the image links. guide.html is the same guide as a self-contained page; tell me if you edited only the Markdown.\n\
+5. Report the files: guide.md, guide.html, report.html and the recording (recording.mp4 where Astral could encode one, otherwise recording.png), all in the run folder, with their absolute paths."
+    );
+    Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).with_description(format!("User guide: {task}")))
 }
 
 #[cfg(test)]
@@ -58,5 +91,16 @@ mod tests {
         assert!(v.contains("test_save") && v.contains("test_open_in_astral") && v.contains("Perseusoft/astral#31") && v.contains("credential") && v.contains("in English"), "{v}");
         assert!(get(CREATE_TEST_FOR_TICKET, None).is_err());
         assert!(get("nope", Some(&a)).is_err());
+    }
+
+    #[test]
+    fn the_guide_prompt() {
+        assert!(list().iter().any(|p| p.name == WRITE_GUIDE));
+        let mut a = Map::new();
+        a.insert("task".into(), Value::String("how to create an account".into()));
+        a.insert("lang".into(), Value::String("es".into()));
+        let v = serde_json::to_value(get(WRITE_GUIDE, Some(&a)).unwrap()).unwrap().to_string();
+        assert!(v.contains("guide: {lang: 'es'") && v.contains("record: 'video'") && v.contains("guide.md") && v.contains("never add a step"), "{v}");
+        assert!(get(WRITE_GUIDE, None).is_err());
     }
 }

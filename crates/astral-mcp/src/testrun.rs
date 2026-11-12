@@ -336,6 +336,22 @@ pub struct Summary {
     pub screenshots: usize,
 }
 
+/// Guide mode (`astral.test(..., {guide: {lang, title, intro}})`): the run
+/// also writes `guide.md` and `guide.html` next to its report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideInfo {
+    /// File names inside the run folder.
+    pub md: String,
+    pub html: String,
+    /// The language the captions are written in (as requested).
+    pub lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intro: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -399,6 +415,9 @@ pub struct Report {
     /// `layoutCheck`), in order (#39).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layout: Vec<crate::layout::LayoutCheck>,
+    /// Set when the run was asked for a user guide (guide mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<GuideInfo>,
 }
 
 impl Report {
@@ -432,6 +451,7 @@ impl Report {
             performance: Vec::new(),
             viewport: None,
             layout: Vec::new(),
+            guide: None,
         }
     }
 
@@ -627,6 +647,7 @@ impl Report {
             dir: dir.display().to_string(),
             report_html: dir.join("report.html").display().to_string(),
             report_json: dir.join("report.json").display().to_string(),
+            guide: self.guide.clone(),
         }
     }
 }
@@ -691,6 +712,9 @@ pub struct RunBrief {
     pub dir: String,
     pub report_html: String,
     pub report_json: String,
+    /// The guide's files (`guide.md`, `guide.html`) when the run was a guide run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<GuideInfo>,
 }
 
 impl RunBrief {
@@ -946,6 +970,10 @@ pub fn write_report(dir: &Path, report: &Report, secrets: &[String], html: bool)
     write_private(&dir.join("report.json"), &json)?;
     if html {
         write_private(&dir.join("report.html"), crate::report_html::render(&sealed).as_bytes())?;
+        if let Some(g) = &sealed.guide {
+            write_private(&dir.join(&g.md), crate::guide::markdown(&sealed).as_bytes())?;
+            write_private(&dir.join(&g.html), crate::guide::html(&sealed).as_bytes())?;
+        }
     }
     Ok(sealed)
 }

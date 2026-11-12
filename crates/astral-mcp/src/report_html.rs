@@ -149,6 +149,17 @@ pub fn render(r: &Report) -> String {
     if !r.summary.is_empty() {
         let _ = write!(h, "<details><summary>Markdown summary (to paste into an issue)</summary><pre>{}</pre></details>", esc(&r.summary));
     }
+    if let Some(g) = &r.guide {
+        let _ = write!(
+            h,
+            "<p class=\"meta\">User guide ({}): <a href=\"{}\">{}</a> · <a href=\"{}\">{}</a></p>",
+            esc(&g.lang),
+            esc(&g.html),
+            esc(&g.html),
+            esc(&g.md),
+            esc(&g.md)
+        );
+    }
     video(&mut h, r);
 
     if r.error.is_some() || r.failed_assertion.is_some() || !r.assertions.is_empty() {

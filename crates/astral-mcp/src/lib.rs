@@ -54,6 +54,7 @@ pub mod cdp;
 pub mod collections;
 pub mod errors;
 pub mod feed;
+pub mod guide;
 pub mod headless;
 pub mod history;
 pub mod hub;
