@@ -85,6 +85,8 @@ astral-test run [RUTA=.] [--env NOMBRE] [--test ID]... [--collection ID]
                 [--engine lite|cdp] [--cdp-url ws://…|http://…]
                 [--reporter pretty|json|junit]... [--out DIR=astral-test-results]
                 [--timeout-ms N=120000] [--bail] [--record off|steps|actions|video]
+                [--guide-export azure-devops-wiki --guide-export-dir DIR
+                 [--guide-wiki-path RUTA] [--guide-export-overwrite]]
 astral-test list [RUTA=.] [--json]
 astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--json]
 ```
@@ -102,6 +104,17 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
 - `--record`: la evidencia por prueba (`steps` por defecto: una captura por
   paso; `off` es lo más rápido; `actions` una por acción; `video` en `cdp`).
 - `--bail`: tras el primer fallo, el resto se informa como `skipped`.
+- `--guide-export azure-devops-wiki` con `--guide-export-dir DIR` (obligatorio):
+  al terminar todas las pruebas, exporta cada una que produjo una guía
+  (`astral.test(…, {guide})`), en orden de ejecución, como carpeta de wiki de
+  Azure DevOps (páginas, `.attachments/`, `.order`; ver
+  [Astral_Tests.md](Astral_Tests.md#exportar-una-guía-a-azure-devops-wiki)).
+  `--guide-wiki-path "Guías/Alta"` las cuelga de esas páginas padre;
+  `--guide-export-overwrite` permite reemplazar archivos existentes (sin él,
+  un conflicto no escribe nada). Las pruebas sin guía se omiten con un aviso en
+  stderr. Si la exportación falla, el resultado es el código 2 con el motivo en
+  `run_end.error`. Una prueba con varios `viewports` produce guías con el mismo
+  título y la exportación falla: usa pruebas con guía sin `viewports`. Las capturas de la guía necesitan el motor `cdp`.
 - Ctrl-C detiene la prueba en curso (su informe queda marcado como detenido) y
   salta el resto.
 

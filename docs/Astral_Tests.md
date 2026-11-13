@@ -370,13 +370,80 @@ secreto en Astral para permitirlo allí.
 | `collections_list({project?})` | Colecciones con sus pruebas en orden (`[readOnly]`, `[missing]`) y los entornos |
 | `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen en JSON (`perTest` con `runId` y `reportPath`) y escribe el informe de la colección |
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
+| `guide_export({runIds, format, outDir?, wikiPath?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)) |
 
 `test_run` y `collection_run` no se pueden llamar desde `run_script`.
 
-Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). Ayuda:
+Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
+`write-guide` (`task`, `lang?`, `url?`, `audience?`) acepta `audience`:
+`end-user` (por defecto: lenguaje llano, sin jerga interna, selectores ni ids) o
+`internal` (puede nombrar componentes, entornos e ids de pruebas). Ayuda:
 `astral.help('tests')`. Las instrucciones del servidor piden a cualquier
 agente que ofrezca guardar el flujo como prueba ligada al ticket, use
 credenciales por nombre y ofrezca `test_open_in_astral`.
+
+## Exportar una guía a Azure DevOps Wiki
+
+Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)
+deja `guide.md` y capturas en su carpeta. `guide_export` (grupo `tests`) las
+convierte en el árbol de archivos de una **wiki de Azure DevOps respaldada por git**
+(`<proyecto>.wiki`), para que una empresa lo suba con `git`.
+
+```text
+guide_export({
+  runIds: ["20261104-153012-sign-in", …],   // 1 a 50; su orden es el de las páginas
+  format: "azure-devops-wiki",              // el único formato por ahora
+  wikiPath: "Guías/Alta",                   // opcional: páginas padre, separadas por /
+  outDir: "/ruta/absoluta/al/proyecto/wiki",// opcional, ver abajo
+  overwrite: false                          // por defecto no pisa nada
+})
+```
+
+Resultado en `outDir`:
+
+```text
+Guías/Alta/Cómo-iniciar-sesión.md   una página por ejecución (título = el de la guía, o el nombre de la prueba)
+Guías/Alta/.order                   nombres de página sin `.md`, uno por línea, en el orden dado
+.attachments/<página>-<hash8>-<archivo>.png   capturas, en la raíz de la wiki
+```
+
+- Las páginas se regeneran desde `report.json` (secretos ya enmascarados), no
+  desde un `guide.md` editado a mano. Cada imagen enlaza a
+  `/.attachments/<nombre>` (absoluto desde la raíz de la wiki, como exige Azure
+  DevOps); `<hash8>` son 8 caracteres del hash del id de la ejecución, así que
+  dos guías con capturas del mismo nombre no chocan. El enlace a la grabación y
+  a `report.html` no se exportan.
+- Nombres de página: espacios → `-`, `-` → `%2D`, `:` → `%3A`, `<` → `%3C`,
+  `>` → `%3E`, `*` → `%2A`, `?` → `%3F`, `|` → `%7C`, `"` → `%22`. `/`, `\` y `#`
+  pasan a `-` antes de codificar; se recortan los `.` y espacios de los extremos
+  y el nombre se acorta si pasa de 235 caracteres. Igual para cada carpeta de
+  `wikiPath`. Dos guías con el mismo título en la misma carpeta son un error.
+- No se crea el `.md` de las páginas padre de `wikiPath`. Si `.order` ya existe,
+  se añaden los nombres que falten sin tocar el resto.
+- Nunca se sobrescribe una página o adjunto existente salvo `overwrite: true`;
+  sin él, falla nombrando el archivo **antes** de escribir nada. Una ejecución
+  sin guía es un error que nombra su id.
+- `outDir` debe ser absoluto, sin `..`, y quedar dentro de la raíz de un proyecto
+  conocido (o de una carpeta de él) o de la carpeta de exportaciones de Astral;
+  los enlaces simbólicos que salgan se rechazan. Por defecto:
+  `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-azure-devops-wiki/`.
+
+Desde `astral-test` (tras ejecutar todas las pruebas, exporta las que produjeron
+guía, en el orden de ejecución):
+
+```bash
+astral-test run --engine cdp --test guide-login \
+  --guide-export azure-devops-wiki --guide-export-dir ./wiki-out \
+  --guide-wiki-path "Guías/Alta" [--guide-export-overwrite]
+```
+
+Cómo publicarla: clona el repo de la wiki (`git clone
+https://dev.azure.com/<org>/<proyecto>/_git/<proyecto>.wiki`), copia el
+**contenido** de la carpeta exportada en su raíz (`.attachments/` debe quedar
+junto a las páginas, no dentro de una subcarpeta), y `git add -A && git commit
+&& git push`. También puede subirse con un MCP de Azure DevOps. Sin
+verificar contra una wiki real de Azure DevOps: la estructura sigue su
+formato documentado y se probó en local.
 
 ## Panel de Pruebas (comandos Tauri, ventana principal)
 
