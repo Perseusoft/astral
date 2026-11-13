@@ -40,6 +40,8 @@ prism = { path = "../prism" }
 rmcp = { version = "3.8", default-features = false, features = ["server"] }
 # Credential redaction of failed-response previews (errors.rs).
 regex = "1"
+# Page titles are compared in Unicode normal form (guide_export).
+unicode-normalization = "0.1"
 # Error Inbox: resolving a local dev server's stack frames to original source.
 sourcemap = { version = "9", default-features = false }
 # run_script: an embedded JavaScript engine (QuickJS, MIT) for agent scripts.

@@ -42,6 +42,8 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use unicode_normalization::UnicodeNormalization as _;
+
 use crate::testrun::Report;
 
 /// The only export format so far.
@@ -65,6 +67,7 @@ const MAX_ATTACHMENT_NAME: usize = 120;
 /// Page names (lower case, without `.md`) that tools read as instructions or
 /// that mean something in a repository.
 const RESERVED_PAGES: &[&str] = &[
+    "agent",
     "claude",
     "agents",
     "gemini",
@@ -98,6 +101,20 @@ pub enum ErrorKind {
 pub struct ExportError {
     pub kind: ErrorKind,
     pub message: String,
+    /// Existing files (relative to the output root) that a failed export had
+    /// already replaced and could not restore.
+    pub replaced: Vec<String>,
+}
+
+impl ExportError {
+    #[must_use]
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            replaced: Vec::new(),
+        }
+    }
 }
 
 impl std::fmt::Display for ExportError {
@@ -115,10 +132,7 @@ impl From<ExportError> for String {
 }
 
 fn err(kind: ErrorKind, message: impl Into<String>) -> ExportError {
-    ExportError {
-        kind,
-        message: message.into(),
-    }
+    ExportError::new(kind, message)
 }
 
 /// One run to export, in page order.
@@ -229,7 +243,12 @@ fn encode_chars(chars: &[char]) -> String {
 fn reserved_page(name: &str) -> bool {
     // The encoded name has `-` as `%2D`: compare the title's own dashes.
     let l = name.to_lowercase().replace("%2d", "-");
-    RESERVED_PAGES.contains(&l.as_str()) || l.ends_with(".instructions") || l.ends_with(".prompt")
+    // `CLAUDE.local` and `AGENTS.override` are as good as `CLAUDE` and `AGENTS`.
+    let stem = l.split('.').next().unwrap_or("");
+    RESERVED_PAGES.contains(&l.as_str())
+        || RESERVED_PAGES.contains(&stem)
+        || l.ends_with(".instructions")
+        || l.ends_with(".prompt")
 }
 
 /// The folders of a `wiki_path` (`Guides/Onboarding`), each encoded like a
@@ -458,10 +477,8 @@ pub fn export_azure_devops_wiki(
     let mut planned: Vec<Planned> = Vec::new();
     for run in runs {
         let p = plan_run(run, &page_dir, &rel_dir, &attach_dir)?;
-        if let Some(q) = planned
-            .iter()
-            .find(|q| q.name.to_lowercase() == p.name.to_lowercase())
-        {
+        let key = |n: &str| n.nfc().collect::<String>().to_lowercase();
+        if let Some(q) = planned.iter().find(|q| key(&q.name) == key(&p.name)) {
             return Err(err(
                 ErrorKind::Invalid,
                 format!("runs {} and {} have the same page title {:?}: titles must be unique in a wiki folder (give each guide its own title)", q.page.run_id, run.id, p.page.title),
@@ -471,11 +488,17 @@ pub fn export_azure_devops_wiki(
     }
     check_targets(&root, &folders, &attach_dir, &page_dir, &planned, overwrite)?;
 
+    let rel = |p: &Path| {
+        p.strip_prefix(&root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
     let mut w = Writer {
         root: root.clone(),
         ..Writer::default()
     };
-    if let Err(e) = write_all(&mut w, &page_dir, &attach_dir, &planned) {
+    if let Err(e) = write_all(&mut w, &page_dir, &attach_dir, &planned, overwrite) {
         let (removed, kept) = w.rollback();
         let mut message = format!(
             "{}; the {removed} file(s) this export had created were removed",
@@ -490,14 +513,9 @@ pub fn export_azure_devops_wiki(
         return Err(ExportError {
             kind: e.kind,
             message,
+            replaced: w.replaced.iter().map(|p| rel(p)).collect(),
         });
     }
-    let rel = |p: &Path| {
-        p.strip_prefix(&root)
-            .unwrap_or(p)
-            .to_string_lossy()
-            .replace('\\', "/")
-    };
     Ok(Exported {
         dir: root.clone(),
         attachments: planned.iter().map(|p| p.copies.len()).sum(),
@@ -612,6 +630,21 @@ fn check_targets(
         p.push(f);
         Some(p.clone())
     }));
+    // A wikiPath folder that exists must be a wiki folder (or empty), like the
+    // output root: an export must not write pages into a source folder.
+    for d in dirs.iter().skip(1) {
+        if let Ok(Some(m)) = lstat(d) {
+            if m.is_dir() && !m.file_type().is_symlink() {
+                let empty = std::fs::read_dir(d).is_ok_and(|mut r| r.next().is_none());
+                if !empty && !d.join(ORDER).exists() && !d.join(ATTACHMENTS).exists() {
+                    return Err(err(
+                        ErrorKind::Invalid,
+                        format!("{} exists and is neither empty nor a wiki folder (no {ORDER} or {ATTACHMENTS} in it): choose another wikiPath", d.display()),
+                    ));
+                }
+            }
+        }
+    }
     dirs.push(attach_dir.to_path_buf());
     for d in &dirs {
         if let Some(m) = lstat(d)? {
@@ -706,16 +739,14 @@ impl Writer {
             })?;
             self.dirs.push(m);
         }
-        let (Ok(canon), Ok(root)) = (
-            std::fs::canonicalize(dir),
-            std::fs::canonicalize(&self.root),
-        ) else {
+        // `self.root` is the already resolved output root.
+        let Ok(canon) = std::fs::canonicalize(dir) else {
             return Err(err(
                 ErrorKind::Io,
                 format!("could not resolve {}", dir.display()),
             ));
         };
-        if !canon.starts_with(&root) {
+        if !canon.starts_with(&self.root) {
             return Err(err(
                 ErrorKind::Invalid,
                 format!("{} resolves outside the output folder", dir.display()),
@@ -794,14 +825,15 @@ fn write_all(
     page_dir: &Path,
     attach_dir: &Path,
     planned: &[Planned],
+    overwrite: bool,
 ) -> Result<(), ExportError> {
     w.ensure_dir(page_dir)?;
     w.ensure_dir(attach_dir)?;
     for p in planned {
         for (dst, bytes) in &p.copies {
-            w.write(dst, bytes, true)?;
+            w.write(dst, bytes, overwrite)?;
         }
-        w.write(&p.page_path, p.markdown.as_bytes(), true)?;
+        w.write(&p.page_path, p.markdown.as_bytes(), overwrite)?;
     }
     let names: Vec<&str> = planned.iter().map(|p| p.name.as_str()).collect();
     let order = page_dir.join(ORDER);
@@ -817,6 +849,7 @@ fn write_all(
     };
     let text = merged_order(&existing, &names);
     if text != existing {
+        // `.order` is merged, so replacing the regular file that is there is the point.
         w.write(&order, text.as_bytes(), true)?;
     }
     Ok(())
@@ -1011,6 +1044,11 @@ mod tests {
     fn reserved_page_names_are_refused() {
         let t = tempfile::tempdir().unwrap();
         for title in [
+            "CLAUDE.local",
+            "AGENTS.override",
+            "AGENT",
+            "Readme.en",
+            "copilot-instructions.x",
             "readme",
             "CLAUDE",
             "Agents",
@@ -1304,6 +1342,151 @@ mod tests {
         );
         assert!(!out.exists());
         assert!(export_azure_devops_wiki(&[], None, &out, false).is_err());
+    }
+
+    #[test]
+    fn duplicate_titles_are_compared_in_nfc() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (
+            run("20261104-153014-c", Some("Cafe\u{301}"), &[], true),
+            run("20261104-153015-d", Some("Caf\u{e9}"), &[], true),
+        );
+        let dir = folder(t.path(), &a.id);
+        let out = t.path().join("w");
+        let e = export_azure_devops_wiki(
+            &[
+                RunInput {
+                    id: &a.id,
+                    dir: &dir,
+                    report: &a,
+                },
+                RunInput {
+                    id: &b.id,
+                    dir: &dir,
+                    report: &b,
+                },
+            ],
+            None,
+            &out,
+            false,
+        )
+        .unwrap_err();
+        assert!(e.message.contains("same page title"), "{e}");
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn a_file_that_appears_after_the_check_is_not_replaced_without_overwrite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let rr = run(
+            "20261104-153012-a",
+            Some("One"),
+            &["01-step1-click.png"],
+            true,
+        );
+        let dd = folder(tmp.path(), &rr.id);
+        let root = std::fs::canonicalize(tmp.path()).unwrap().join("w");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        let input = RunInput {
+            id: &rr.id,
+            dir: &dd,
+            report: &rr,
+        };
+        let attach = root.join(ATTACHMENTS);
+        let planned = vec![plan_run(&input, &root, "", &attach).unwrap()];
+        // The page shows up between the check and the write.
+        std::fs::write(root.join("One.md"), "theirs").unwrap();
+        let mut wr = Writer {
+            root: root.clone(),
+            ..Writer::default()
+        };
+        let e = write_all(&mut wr, &root, &attach, &planned, false).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Conflict);
+        assert_eq!(
+            std::fs::read_to_string(root.join("One.md")).unwrap(),
+            "theirs"
+        );
+        let (removed, kept) = wr.rollback();
+        assert_eq!(
+            (removed, kept),
+            (2, 0),
+            "only what this call created is removed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("One.md")).unwrap(),
+            "theirs"
+        );
+        assert!(!attach.exists());
+    }
+
+    #[test]
+    fn an_existing_wiki_path_folder_must_be_empty_or_a_wiki_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let r = run("20261104-153012-a", Some("One"), &[], true);
+        let d = folder(t.path(), &r.id);
+        let out = t.path().join("w");
+        std::fs::create_dir_all(out.join("src")).unwrap();
+        std::fs::write(out.join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::create_dir_all(out.join("Guides")).unwrap();
+        std::fs::write(out.join("Guides/.order"), "Old\n").unwrap();
+        std::fs::create_dir_all(out.join("Empty")).unwrap();
+        let input = [RunInput {
+            id: &r.id,
+            dir: &d,
+            report: &r,
+        }];
+        let e = export_azure_devops_wiki(&input, Some("src"), &out, true).unwrap_err();
+        assert!(e.message.contains("neither empty nor a wiki folder"), "{e}");
+        assert!(!out.join("src/One.md").exists());
+        export_azure_devops_wiki(&input, Some("Guides"), &out, true).unwrap();
+        export_azure_devops_wiki(&input, Some("Empty"), &out, true).unwrap();
+        export_azure_devops_wiki(&input, Some("Brand/New"), &out, true).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_export_reports_the_files_it_had_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let r = run(
+            "20261104-153012-a",
+            Some("One"),
+            &["01-step1-click.png"],
+            true,
+        );
+        let d = folder(t.path(), &r.id);
+        let out = t.path().join("wiki");
+        std::fs::create_dir_all(out.join("Guides")).unwrap();
+        std::fs::write(out.join("Guides/.order"), "Old\n").unwrap();
+        std::fs::create_dir_all(out.join(".attachments")).unwrap();
+        let att = attachment_name(&page_slug("One"), &r.id, "01-step1-click.png");
+        std::fs::write(out.join(".attachments").join(&att), "old").unwrap();
+        std::fs::set_permissions(out.join("Guides"), std::fs::Permissions::from_mode(0o555))
+            .unwrap();
+        if std::fs::write(out.join("Guides/probe"), "x").is_ok() {
+            return; // root: permissions do not stop it
+        }
+        let e = export_azure_devops_wiki(
+            &[RunInput {
+                id: &r.id,
+                dir: &d,
+                report: &r,
+            }],
+            Some("Guides"),
+            &out,
+            true,
+        )
+        .unwrap_err();
+        std::fs::set_permissions(out.join("Guides"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        assert_eq!(e.kind, ErrorKind::Io);
+        assert!(
+            e.replaced.iter().any(|p| p.ends_with(&att)),
+            "{:?}",
+            e.replaced
+        );
+        assert!(e.message.contains("not restored"), "{e}");
     }
 
     #[test]
@@ -1608,6 +1791,7 @@ mod tests {
         refused(
             |out, outside| {
                 std::fs::create_dir_all(out.join("Guides")).unwrap();
+                std::fs::write(out.join("Guides/.order"), "Old\n").unwrap();
                 symlink(
                     outside.join("planted"),
                     out.join("Guides/First%3A-guide.md"),

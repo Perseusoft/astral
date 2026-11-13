@@ -272,6 +272,7 @@ impl Out {
     /// As a value inside a script: parsed, never wrapped.
     pub(crate) fn into_script_value(self) -> Value {
         match self {
+            Out::Failed { message, .. } => serde_json::json!({ "error": message }),
             Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 if let Ok(mut v) = serde_json::from_str::<Value>(&body) {

@@ -153,12 +153,12 @@ fn md(s: &str) -> String {
         let digits = body.chars().take_while(char::is_ascii_digit).count();
         let mut at = 0;
         while let Some(c) = chars.next() {
-            let ordered_dot = c == '.' && digits > 0 && at == digits;
+            let ordered_dot = matches!(c, '.' | ')') && digits > 0 && at == digits;
             let hash_digit = c == '#' && chars.peek().is_some_and(char::is_ascii_digit);
             match c {
                 '<' => out.push_str("&lt;"),
                 '>' => out.push_str("&gt;"),
-                '\\' | '[' | ']' | '!' | '`' | '*' | '_' | '|' | '$' => {
+                '\\' | '[' | ']' | '!' | '`' | '*' | '_' | '|' | '$' | '~' => {
                     out.push('\\');
                     out.push(c);
                 }
@@ -166,7 +166,10 @@ fn md(s: &str) -> String {
                     out.push('\\');
                     out.push(c);
                 }
-                '.' if ordered_dot => out.push_str("\\."),
+                '.' | ')' if ordered_dot => {
+                    out.push('\\');
+                    out.push(c);
+                }
                 _ => out.push(c),
             }
             at += 1;
@@ -738,6 +741,9 @@ mod tests {
             ("=== x", "\\=== x"),
             ("1. first", "1\\. first"),
             ("12. first", "12\\. first"),
+            ("1) first", "1\\) first"),
+            ("a ~~b~~ c", "a \\~\\~b\\~\\~ c"),
+            ("see (1) there", "see (1) there"),
             ("version 1.2", "version 1.2"),
             ("line\n2. two", "line\n2\\. two"),
             ("end: ok - fine", "end: ok - fine"),

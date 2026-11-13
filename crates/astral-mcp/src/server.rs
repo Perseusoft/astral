@@ -981,12 +981,13 @@ impl<H: Host> ServerHandler for Handler<H> {
         let err_text = match &result {
             Err(e) => Some(e.clone()),
             Ok(Out::PageError { audit, .. }) => Some(audit.clone()),
+            Ok(Out::Failed { message, .. }) => Some(message.clone()),
             Ok(_) => None,
         };
         let detail = (tool == "guide_export").then(|| guide_export_audit(&args, &result));
         self.record_full(&tool, tab_id, err_text.as_deref(), None, detail.as_ref());
         Ok(match result {
-            Ok(out @ Out::PageError { .. }) => CallToolResult::error(out.into_content()),
+            Ok(out @ (Out::PageError { .. } | Out::Failed { .. })) => CallToolResult::error(out.into_content()),
             Ok(out) => CallToolResult::success(out.into_content()),
             Err(e) => CallToolResult::error(vec![text_block(e)]),
         }
@@ -1117,6 +1118,9 @@ pub(crate) enum Out {
     PageError { what: String, value: Value, audit: String },
     /// JSON with no page content in it.
     Plain(Value),
+    /// A failure that is ours (no page content) and carries structured
+    /// `detail` for the audit log (`guide_export` after a partial write).
+    Failed { message: String, detail: Value },
     Image(Vec<u8>),
     /// Page-derived JSON (wrapped) followed by an image (`test_run_get`).
     PageImage { what: String, value: Value, png: Vec<u8> },
@@ -1141,6 +1145,7 @@ impl Out {
                 vec![text_block(s)]
             }
             Out::Plain(v) => vec![text_block(json_compact(&v))],
+            Out::Failed { message, .. } => vec![text_block(message)],
             Out::Image(png) => vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")],
             Out::PageImage { what, value, png } => vec![
                 text_block(untrusted::wrap(&what, &capped(&json_compact(&value)))),
@@ -1161,6 +1166,7 @@ impl Out {
                 }
                 Value::Object(m)
             }
+            Out::Failed { message, .. } => serde_json::json!({ "error": message }),
             Out::Image(_) => Value::String("(image)".into()),
         }
     }
@@ -1177,12 +1183,17 @@ fn guide_export_audit(args: &Map<String, Value>, result: &ToolOut) -> Value {
         Ok(Out::Plain(v)) => Some(v),
         _ => None,
     };
+    // A failed export reports what it had already replaced.
+    let failed = match result {
+        Ok(Out::Failed { detail, .. }) => Some(detail),
+        _ => None,
+    };
     let out_dir = done.and_then(|v| v.get("outDir")).and_then(Value::as_str).or_else(|| arg_str(args, "outDir")).map(|d| clean_text(d, 300, false));
     serde_json::json!({
         "outDir": out_dir,
         "overwrite": arg_bool(args, "overwrite"),
         "created": cap(done.and_then(|v| v.get("created"))),
-        "replaced": cap(done.and_then(|v| v.get("replaced"))),
+        "replaced": cap(done.or(failed).and_then(|v| v.get("replaced"))),
     })
 }
 

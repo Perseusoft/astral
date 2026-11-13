@@ -114,12 +114,14 @@ pub fn export(dirs: &[PathBuf], opts: &Options) -> Result<Outcome, ExportError> 
     let mut loaded: Vec<(Report, &PathBuf)> = Vec::new();
     let mut out = Outcome::default();
     for dir in dirs {
-        let io = |what: &str, e: &dyn std::fmt::Display| ExportError {
-            kind: ErrorKind::Io,
-            message: format!(
-                "could not {what} {}: {e}",
-                dir.join("report.json").display()
-            ),
+        let io = |what: &str, e: &dyn std::fmt::Display| {
+            ExportError::new(
+                ErrorKind::Io,
+                format!(
+                    "could not {what} {}: {e}",
+                    dir.join("report.json").display()
+                ),
+            )
         };
         let raw = std::fs::read(dir.join("report.json")).map_err(|e| io("read", &e))?;
         let report: Report = serde_json::from_slice(&raw).map_err(|e| io("parse", &e))?;
@@ -255,10 +257,7 @@ mod tests {
     #[test]
     fn export_errors_reach_run_end_and_pick_their_exit_code() {
         let dir = Path::new("/w");
-        let e = |kind, m: &str| ExportError {
-            kind,
-            message: m.into(),
-        };
+        let e = |kind, m: &str| ExportError::new(kind, m);
         let (err, code) = run_error(None, &e(ErrorKind::Conflict, "/w/A.md already exists"), dir);
         assert_eq!((code, err.kind), (Exit::Usage, RunErrorKind::Export));
         assert!(err

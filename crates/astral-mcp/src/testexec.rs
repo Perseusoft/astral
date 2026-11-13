@@ -1432,18 +1432,24 @@ impl<H: Host> Handler<H> {
         let wiki_path = arg_str_opt(args, "wikiPath").map(str::to_owned);
         let overwrite = arg_bool(args, "overwrite");
         let out2 = out.clone();
-        let (exported, failed) = tokio::task::spawn_blocking(move || {
+        let exported = tokio::task::spawn_blocking(move || {
             let mut loaded = Vec::new();
             for id in &ids {
-                let (report, dir) = testrun::read_report(&root, id)?;
+                let (report, dir) = testrun::read_report(&root, id).map_err(|e| ge::ExportError::new(ge::ErrorKind::Invalid, e))?;
                 loaded.push((id.clone(), report, dir));
             }
             let failed: Vec<String> = loaded.iter().filter(|(_, r, _)| r.status == Status::Failed).map(|(id, _, _)| id.clone()).collect();
             let runs: Vec<ge::RunInput<'_>> = loaded.iter().map(|(id, report, dir)| ge::RunInput { id, dir, report }).collect();
-            ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (e, failed)).map_err(String::from)
+            ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (e, failed))
         })
         .await
-        .map_err(|e| e.to_string())??;
+        .map_err(|e| e.to_string())?;
+        let (exported, failed) = match exported {
+            Ok(done) => done,
+            // A failed export that had replaced files says which, for the audit log.
+            Err(e) if !e.replaced.is_empty() => return Ok(Out::Failed { message: e.message, detail: json!({ "replaced": e.replaced }) }),
+            Err(e) => return Err(e.message),
+        };
         let pages: Vec<Value> = exported.pages.iter().map(|p| json!({ "title": p.title, "file": p.file, "runId": p.run_id })).collect();
         let warnings: Vec<String> = failed.iter().map(|id| format!("run {id} failed: its page starts with a warning that the walkthrough did not complete; fix the flow and export a passing run before publishing")).collect();
         Ok(Out::Plain(json!({
