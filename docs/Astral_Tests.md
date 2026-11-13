@@ -491,7 +491,7 @@ astral-test run --engine cdp --guide-export docx --guide-export-dir ./out \
 
 - **Título y nombre del archivo**: el parámetro `title` (`--guide-export-title`),
   si no el título de la guía cuando se exporta una sola ejecución, si no
-  `Guides`. El nombre se codifica con las mismas reglas que los títulos de
+  `Guides`; el título se recorta a 200 caracteres. El nombre se codifica con las mismas reglas que los títulos de
   página de la wiki (arriba), más `.docx` o `.html`. Los nombres reservados
   (`README`, `CLAUDE`, `AGENTS`…) se rechazan sobre el nombre sin extensión.
   `wikiPath` no aplica a estos formatos (es un error); `title` no aplica a la
@@ -517,13 +517,30 @@ astral-test run --engine cdp --guide-export docx --guide-export-dir ./out \
 - **Capturas y secretos**: igual que en la wiki; los pasos que teclearon un valor
   enmascarado salen sin capturas. Una captura debe ser un PNG legible: si no,
   la exportación se rechaza antes de escribir. Tope: 25 MiB por captura y
-  200 MiB por documento.
+  200 MiB por documento (se suma el tamaño de los archivos antes de leerlos; en
+  HTML cada aparición cuenta con el aumento del base64).
 - **Seguridad de la escritura**: la de la wiki (todo se comprueba antes, sin
   pisar sin `overwrite`, sin enlaces simbólicos, temporal + renombrado, se
-  deshace lo creado si falla, mismo registro de auditoría). `outDir` sigue las
-  mismas reglas; dentro de un proyecto debe ser nueva, vacía o contener sólo
-  exportaciones anteriores (archivos `.docx` y `.html`). Por defecto:
+  deshace lo creado si falla, mismo registro de auditoría, que además anota
+  `format` y `title`). Las capturas se leen sin seguir enlaces simbólicos.
+  `outDir` sigue las mismas reglas.
+- **Archivos marcados**: cada exportación lleva una marca (`<meta
+  name="generator" content="Astral guide_export">` en el HTML; `Application` en
+  `docProps/app.xml` del docx). Dentro de un proyecto, `outDir` debe ser nueva,
+  vacía o contener sólo exportaciones **marcadas** (`.docx` y `.html`; los
+  restos de un gestor de archivos `.DS_Store`, `Thumbs.db`, `desktop.ini` y
+  `.~lock.*#` se ignoran, cualquier otro archivo, como `.env`, no), y
+  `overwrite` sólo reemplaza un archivo marcado: un `index.html` o un
+  `Requirements.docx` tuyos nunca se pisan, ni con `overwrite`. Lo mismo en
+  `astral-test --guide-export-dir`. La marca se lee con lecturas acotadas (4 KiB
+  del HTML; el directorio central del ZIP y una parte pequeña) sin seguir
+  enlaces. En la carpeta de exportaciones de Astral se pisa cualquier archivo
+  regular con `overwrite`, como antes. Un docx guardado de nuevo desde Word
+  pierde la marca. Por defecto:
   `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-docx/` (o `-html`).
+- **Resultado**: `{outDir, file, title, pages, steps, images, media, bytes,
+  created, replaced, warnings, next}`; `file` es el nombre dentro de `outDir`,
+  `images` son las imágenes mostradas y `media` las distintas.
 - **Cómo publicarlo**: `docx`, súbelo a una biblioteca de documentos de
   SharePoint, a OneDrive o a los archivos de un equipo de Teams (Word en línea lo
   abre desde ahí). `html`, ábrelo en un navegador, pulsa Copy y pega en la
@@ -531,7 +548,7 @@ astral-test run --engine cdp --guide-export docx --guide-export-dir ./out \
   mano desde las capturas de la ejecución.
 - **Sin verificar**: no se abrió el `.docx` en Word (ni en Windows): se validó su
   estructura (partes, relaciones, XML bien formado) y LibreOffice (macOS) lo
-  convirtió a PDF con una página por guía. El botón Copy no se probó pulsándolo
+  convirtió a PDF (cada guía empieza en una página nueva). El botón Copy no se probó pulsándolo
   en un navegador. No se subió a SharePoint real. Cómo
   trata Microsoft Loop (u otra herramienta) las imágenes `data:` pegadas **no
   está verificado**; puede descartarlas.

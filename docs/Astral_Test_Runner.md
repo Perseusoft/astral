@@ -128,8 +128,11 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
   Word con las capturas incrustadas, para SharePoint, OneDrive o Teams) o
   `DIR/<Título>.html` (página autocontenida con un botón Copy para pegar en
   Microsoft Loop, Notion o Confluence) con todas las guías, en orden de
-  ejecución. `--guide-export-title` fija el título y el nombre del archivo (por
-  defecto: el título de la guía si sólo hay una, si no `Guides`);
+  ejecución. `--guide-export-title` fija el título y el nombre del archivo, hasta 200
+  caracteres (por defecto: el título de la guía si sólo hay una, si no
+  `Guides`); un título imposible (`README`, vacío…) falla antes de ejecutar nada
+  (salida 2); un archivo del mismo nombre que no escribió este export (sin su
+  marca) no se reemplaza ni con `--guide-export-overwrite`;
   `--guide-wiki-path` no aplica a estos formatos ni `--guide-export-title` a la
   wiki (uso erróneo, salida 2). Resto de reglas (sobrescritura, enlaces
   simbólicos, secretos, salida 1/2) como arriba; detalle en
