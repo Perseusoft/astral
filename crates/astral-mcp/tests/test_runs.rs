@@ -525,7 +525,10 @@ async fn guide_export_writes_an_azure_devops_wiki_tree() {
     // Refusals.
     for (args, want) in [
         (json!({"runIds": [plain_id], "format": "azure-devops-wiki"}), "has no guide"),
-        (json!({"runIds": ids, "format": "docx"}), "azure-devops-wiki"),
+        (json!({"runIds": ids, "format": "pdf"}), "azure-devops-wiki, docx, html"),
+        (json!({"runIds": ids, "format": "docx", "wikiPath": "G"}), "wikiPath applies"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "title": "T"}), "title applies"),
+        (json!({"runIds": ids, "format": "html", "title": "README"}), "instructions"),
         (json!({"runIds": [], "format": "azure-devops-wiki"}), "1 to 50"),
         (json!({"runIds": ["20260101-000000-nope"], "format": "azure-devops-wiki"}), "no test run"),
         (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": "relative/dir"}), "absolute"),
@@ -536,6 +539,62 @@ async fn guide_export_writes_an_azure_devops_wiki_tree() {
         let r = c.call("guide_export", args).await;
         assert!(r["isError"] == true && text(&r).contains(want), "{want}: {}", text(&r));
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_export_writes_one_docx_and_one_html() {
+    let (_host, _server, mut c, dir) = connect().await;
+    let guide = |title: &str| format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'en', title: '{title}', intro: 'Sign in and pay.'}}}});");
+    let mut ids = Vec::new();
+    for title in ["Pay: the basics", "Pay again"] {
+        let v = body(&c.call("run_script", json!({"code": guide(title), "timeoutMs": 30000})).await);
+        ids.push(v["result"]["id"].as_str().unwrap().to_owned());
+    }
+
+    // docx: default folder, the title param names the file.
+    let r = c.call("guide_export", json!({"runIds": ids, "format": "docx", "title": "Pay <&> guide"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    let exports = std::fs::canonicalize(dir.path().join("exports")).unwrap();
+    let out = PathBuf::from(v["outDir"].as_str().unwrap());
+    assert!(out.starts_with(&exports) && out.to_string_lossy().ends_with("-docx"), "{out:?}");
+    let file = PathBuf::from(v["file"].as_str().unwrap());
+    assert_eq!(file, out.join("Pay-%3C&%3E-guide.docx"));
+    assert_eq!((v["pages"].as_u64(), v["steps"].as_u64().unwrap() >= 2, v["images"].as_u64().unwrap() >= 4), (Some(2), true, true), "{v}");
+    assert!(v["next"].as_str().unwrap().contains("SharePoint document library") && v["created"] == json!(["Pay-%3C&%3E-guide.docx"]), "{v}");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "one file, nothing else");
+    let bytes = std::fs::read(&file).unwrap();
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+    let has = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
+    assert!(has("[Content_Types].xml") && has("word/document.xml") && has("word/_rels/document.xml.rels") && has("Pay: the basics") && has("Pay again"));
+    // Stored entries: every embedded picture is a PNG in the file; a screenshot shown twice is embedded once.
+    let pngs = bytes.windows(8).filter(|w| *w == b"\x89PNG\r\n\x1a\n").count() as u64;
+    assert!(pngs >= 2 && pngs <= v["images"].as_u64().unwrap(), "{pngs} {v}");
+    assert!(!has(PASSWORD));
+
+    // html: no title, two runs, "Guides"; a project folder is not involved, so the exports folder rule applies.
+    let r = c.call("guide_export", json!({"runIds": ids, "format": "html"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    let file = PathBuf::from(v["file"].as_str().unwrap());
+    assert!(file.ends_with("Guides.html") && PathBuf::from(v["outDir"].as_str().unwrap()).to_string_lossy().ends_with("-html"), "{v}");
+    let h = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(h.matches("data:image/png;base64,").count() as u64, v["images"].as_u64().unwrap());
+    assert_eq!(h.matches("<script").count(), 1);
+    assert!(h.contains("Content-Security-Policy") && h.contains("Pay: the basics") && !h.contains(PASSWORD));
+    assert!(v["next"].as_str().unwrap().contains("press Copy") && v["next"].as_str().unwrap().contains("not verified"), "{v}");
+
+    // An explicit folder: refuse a second time without overwrite, then replace; the audit says which.
+    let args = json!({"runIds": ids, "format": "html", "outDir": exports.join("mine").display().to_string(), "title": "Mine"});
+    assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
+    let r = c.call("guide_export", args.clone()).await;
+    assert!(r["isError"] == true && text(&r).contains("already exists") && text(&r).contains("Mine.html"), "{}", text(&r));
+    let mut over = args.clone();
+    over["overwrite"] = json!(true);
+    let v = body(&c.call("guide_export", over).await);
+    assert_eq!(v["replaced"], json!(["Mine.html"]));
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.lines().any(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"overwrite\":true") && l.contains("\"replaced\":[\"Mine.html\"]")), "{audit}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

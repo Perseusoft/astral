@@ -406,6 +406,111 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
     m
 }
 
+/// One numbered instruction of a step and its screenshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocItem {
+    pub text: String,
+    /// Screenshot file name inside the run folder.
+    pub shot: Option<String>,
+}
+
+/// One step of a [`Doc`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocStep {
+    /// `N. Step name`.
+    pub heading: String,
+    pub items: Vec<DocItem>,
+    /// The step's final screenshot, when no instruction has one.
+    pub fallback_shot: Option<String>,
+    /// The "This step failed." line, when the step failed.
+    pub failed: Option<String>,
+}
+
+/// A guide as structure, for the formats that are not Markdown (`docx`, a
+/// self-contained HTML page). Built from the sealed report like the Markdown:
+/// secrets are masked, and a step in which a masked value was typed has no
+/// screenshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doc {
+    /// `en` or `es`.
+    pub lang: &'static str,
+    pub title: String,
+    /// The "did not complete, do not publish" text of a failed run.
+    pub warning: Option<(String, String)>,
+    /// Intro paragraphs (blank-line separated in the source).
+    pub intro: Vec<String>,
+    pub note: Option<String>,
+    pub steps: Vec<DocStep>,
+    pub screenshot_alt: &'static str,
+    pub result_heading: &'static str,
+    pub result_alt: &'static str,
+    /// The final screenshot, else `result_text` is shown.
+    pub result_shot: Option<String>,
+    pub result_text: &'static str,
+}
+
+/// The guide of `r` as a [`Doc`].
+#[must_use]
+pub fn doc(r: &Report) -> Doc {
+    let lang = lang_of(r);
+    let (title, intro) = head(r);
+    let mut steps = Vec::new();
+    let mut last_shot: Option<&str> = None;
+    for st in &r.steps {
+        let hide = typed_secret(st);
+        let mut its = items(st);
+        if hide {
+            for i in &mut its {
+                i.shot = None;
+            }
+        }
+        let fin = final_shot(st).filter(|_| !hide);
+        let fallback_shot = if its.iter().all(|i| i.shot.is_none()) {
+            fin.map(str::to_owned)
+        } else {
+            None
+        };
+        steps.push(DocStep {
+            heading: format!("{}. {}", st.index, step_title(st, lang)),
+            items: its
+                .into_iter()
+                .map(|i| DocItem {
+                    text: i.text,
+                    shot: i.shot.map(str::to_owned),
+                })
+                .collect(),
+            fallback_shot,
+            failed: (st.status == Status::Failed)
+                .then(|| lang.pick("This step failed.", "Este paso falló.").to_owned()),
+        });
+        last_shot = if hide { None } else { fin.or(last_shot) };
+    }
+    Doc {
+        lang: if lang == Lang::Es { "es" } else { "en" },
+        title,
+        warning: warning(r, lang).map(|w| (lang.pick("Warning.", "Aviso.").to_owned(), w)),
+        intro: intro
+            .map(|i| {
+                i.trim()
+                    .split("\n\n")
+                    .map(|p| p.trim().to_owned())
+                    .filter(|p| !p.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        note: no_screenshots(r).then(|| no_screenshots_note(lang).to_owned()),
+        steps,
+        screenshot_alt: lang.pick("Screenshot", "Captura de pantalla"),
+        result_heading: lang.pick("Result", "Resultado"),
+        result_alt: lang.pick("Final result", "Resultado final"),
+        result_shot: last_shot.map(str::to_owned),
+        result_text: lang.pick(
+            "No final screenshot was recorded.",
+            "No se guardó ninguna captura final.",
+        ),
+    }
+}
+
 const STYLE: &str = "body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;color:#1c1f24;background:#fff;margin:0}\
 main{max-width:820px;margin:0 auto;padding:32px 20px 64px}h1{font-size:2rem;margin:0 0 .5em}h2{font-size:1.35rem;margin:2em 0 .6em;padding-top:.6em;border-top:1px solid #e3e6ea}\
 ol{padding-left:1.4em}li{margin:1em 0}img{display:block;max-width:100%;margin:.7em 0 0;border:1px solid #d9dde2;border-radius:8px}\
