@@ -370,7 +370,7 @@ secreto en Astral para permitirlo allí.
 | `collections_list({project?})` | Colecciones con sus pruebas en orden (`[readOnly]`, `[missing]`) y los entornos |
 | `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen en JSON (`perTest` con `runId` y `reportPath`) y escribe el informe de la colección |
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
-| `guide_export({runIds, format, outDir?, wikiPath?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)); sólo herramienta |
+| `guide_export({runIds, format, outDir?, wikiPath?, title?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps, un documento Word o una página HTML para pegar en Loop, Notion o Confluence ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)); sólo herramienta |
 
 `test_run`, `collection_run` y `guide_export` no se pueden llamar desde `run_script`.
 
@@ -393,7 +393,7 @@ herramienta: no se puede llamar desde `run_script` (como `test_run`).
 ```text
 guide_export({
   runIds: ["20261104-153012-sign-in", …],   // 1 a 50; su orden es el de las páginas
-  format: "azure-devops-wiki",              // el único formato por ahora
+  format: "azure-devops-wiki",              // o "docx" o "html" (ver "Word y HTML" más abajo)
   wikiPath: "Guías/Alta",                   // opcional: páginas padre, separadas por /
   outDir: "/ruta/absoluta/al/checkout/de/la/wiki", // opcional, ver abajo
   overwrite: false                          // por defecto no pisa nada
@@ -472,6 +472,69 @@ push`. **No copies una exportación nueva encima de la raíz de la wiki**: su
 fusiónalos a mano en ese caso. También puede subirse con un MCP de Azure
 DevOps. Sin verificar contra una wiki real de Azure DevOps: la estructura sigue
 su formato documentado y se probó en local.
+
+### Word (`docx`) y HTML para pegar (`html`)
+
+Los mismos `runIds`, en el mismo orden, pero **un solo archivo** en `outDir`:
+
+```text
+guide_export({ runIds: [...], format: "docx", title: "Alta de usuarios" })
+  → <outDir>/Alta-de-usuarios.docx
+guide_export({ runIds: [...], format: "html" })
+  → <outDir>/Guides.html           (dos o más guías y sin `title`)
+```
+
+```bash
+astral-test run --engine cdp --guide-export docx --guide-export-dir ./out \
+  --guide-export-title "Alta de usuarios" [--guide-export-overwrite]
+```
+
+- **Título y nombre del archivo**: el parámetro `title` (`--guide-export-title`),
+  si no el título de la guía cuando se exporta una sola ejecución, si no
+  `Guides`. El nombre se codifica con las mismas reglas que los títulos de
+  página de la wiki (arriba), más `.docx` o `.html`. Los nombres reservados
+  (`README`, `CLAUDE`, `AGENTS`…) se rechazan sobre el nombre sin extensión.
+  `wikiPath` no aplica a estos formatos (es un error); `title` no aplica a la
+  wiki. No se escriben `.order` ni `.attachments`.
+- **docx**: por cada ejecución, en orden, un Título 1 con el título de la guía,
+  la introducción, un Título 2 por paso (`N. nombre`) con sus instrucciones
+  numeradas y sus capturas incrustadas (PNG, escaladas al ancho útil de la
+  página A4 manteniendo la proporción y sin pasar de una página de alto), la
+  sección «Resultado» y un salto de página antes de la siguiente ejecución. Una
+  ejecución fallida conserva el aviso de «no publicar». El `.docx` se escribe a
+  mano (partes OOXML dentro de un ZIP sin compresión, sin dependencias nuevas);
+  todo el texto va escapado como XML. Una captura que se repite en una misma
+  ejecución se incrusta una sola vez.
+- **html**: una página autocontenida (`<meta charset="utf-8">`, `lang` de la
+  guía, CSS en línea, imágenes como `data:image/png;base64,…`, ninguna petición
+  externa) con un botón **Copy for Loop / Notion / Confluence** que copia el
+  artículo como `text/html` (y `text/plain` de respaldo) con la API del
+  portapapeles. El único script es estático (no contiene nada de la guía) y la
+  CSP de la página (`default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; script-src 'sha256-…'`) sólo admite ese script por su hash.
+  Todo el texto va escapado como HTML. Si el navegador no deja copiar, el
+  botón selecciona el artículo para copiarlo con Ctrl+C.
+- **Capturas y secretos**: igual que en la wiki; los pasos que teclearon un valor
+  enmascarado salen sin capturas. Una captura debe ser un PNG legible: si no,
+  la exportación se rechaza antes de escribir. Tope: 25 MiB por captura y
+  200 MiB por documento.
+- **Seguridad de la escritura**: la de la wiki (todo se comprueba antes, sin
+  pisar sin `overwrite`, sin enlaces simbólicos, temporal + renombrado, se
+  deshace lo creado si falla, mismo registro de auditoría). `outDir` sigue las
+  mismas reglas; dentro de un proyecto debe ser nueva, vacía o contener sólo
+  exportaciones anteriores (archivos `.docx` y `.html`). Por defecto:
+  `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-docx/` (o `-html`).
+- **Cómo publicarlo**: `docx`, súbelo a una biblioteca de documentos de
+  SharePoint, a OneDrive o a los archivos de un equipo de Teams (Word en línea lo
+  abre desde ahí). `html`, ábrelo en un navegador, pulsa Copy y pega en la
+  página de Loop (o Notion/Confluence); si las imágenes no llegan, insértalas a
+  mano desde las capturas de la ejecución.
+- **Sin verificar**: no se abrió el `.docx` en Word (ni en Windows): se validó su
+  estructura (partes, relaciones, XML bien formado) y LibreOffice (macOS) lo
+  convirtió a PDF con una página por guía. El botón Copy no se probó pulsándolo
+  en un navegador. No se subió a SharePoint real. Cómo
+  trata Microsoft Loop (u otra herramienta) las imágenes `data:` pegadas **no
+  está verificado**; puede descartarlas.
 
 ## Panel de Pruebas (comandos Tauri, ventana principal)
 

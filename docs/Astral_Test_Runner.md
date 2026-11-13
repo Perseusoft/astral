@@ -85,8 +85,9 @@ astral-test run [RUTA=.] [--env NOMBRE] [--test ID]... [--collection ID]
                 [--engine lite|cdp] [--cdp-url ws://…|http://…]
                 [--reporter pretty|json|junit]... [--out DIR=astral-test-results]
                 [--timeout-ms N=120000] [--bail] [--record off|steps|actions|video]
-                [--guide-export azure-devops-wiki --guide-export-dir DIR
-                 [--guide-wiki-path RUTA] [--guide-export-overwrite]]
+                [--guide-export azure-devops-wiki|docx|html --guide-export-dir DIR
+                 [--guide-wiki-path RUTA] [--guide-export-title TÍTULO]
+                 [--guide-export-overwrite]]
 astral-test list [RUTA=.] [--json]
 astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--json]
 ```
@@ -122,6 +123,17 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
   **2** si el destino se rechaza (archivo existente, enlace simbólico, nombre
   reservado) o **1** si falló la lectura o escritura (se borra lo que creó).
   Sólo un archivo existente sugiere `--guide-export-overwrite`.
+- `--guide-export docx` o `html` (con `--guide-export-dir DIR`): en lugar de una
+  carpeta de wiki, escribe **un solo archivo** `DIR/<Título>.docx` (documento
+  Word con las capturas incrustadas, para SharePoint, OneDrive o Teams) o
+  `DIR/<Título>.html` (página autocontenida con un botón Copy para pegar en
+  Microsoft Loop, Notion o Confluence) con todas las guías, en orden de
+  ejecución. `--guide-export-title` fija el título y el nombre del archivo (por
+  defecto: el título de la guía si sólo hay una, si no `Guides`);
+  `--guide-wiki-path` no aplica a estos formatos ni `--guide-export-title` a la
+  wiki (uso erróneo, salida 2). Resto de reglas (sobrescritura, enlaces
+  simbólicos, secretos, salida 1/2) como arriba; detalle en
+  [Astral_Tests.md](Astral_Tests.md#word-docx-y-html-para-pegar-html).
 - Ctrl-C detiene la prueba en curso (su informe queda marcado como detenido) y
   salta el resto.
 
