@@ -11,6 +11,8 @@ export const de: DocsDict = {
     previous: `Zurück`,
     next: `Weiter`,
     language: `Sprache`,
+    viewMarkdown: "Als Markdown anzeigen",
+    markdownSource: "Quelle: {url}",
     pages: {
       index: {
         title: `Erste Schritte`,
@@ -104,6 +106,7 @@ export const de: DocsDict = {
     prompt2: `Wenn das funktioniert, bitten Sie um einen richtigen Test:`,
     promptCode2: `Teste den Registrierungsablauf in meiner lokalen App unter http://localhost:3000.\nSchreibe ihn als Test mit einem Schritt pro Bildschirm, erwarte keine Konsolen-\noder Netzwerkfehler, zeichne die Aktionen auf und zeige mir den Bericht.`,
     next: `Weiter geht es mit den <a href="/docs/test-runs">Testläufen</a>: Dort sehen Sie, was der Agent schreibt und was er hinterlässt.`,
+    markdown: `Jede Seite der Dokumentation gibt es auch als <a href="/docs.md">Markdown</a>, damit Sie ihre URL an einen KI-Agenten weitergeben können: Hängen Sie <code>.md</code> an die URL der Seite an oder geben Sie dem Agenten <a href="/llms.txt">llms.txt</a>, ein Verzeichnis aller Seiten.`,
   },
 
   connect: {

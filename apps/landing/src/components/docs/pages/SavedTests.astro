@@ -71,11 +71,11 @@ const ruleKeys = ["horizontal-overflow", "overlap", "text-clipped", "offscreen",
     {d.whereItems.map((item) => <li set:html={r(item)} />)}
   </ul>
   <p set:html={r(d.where)} />
-  <Code code={testExample} />
+  <Code code={testExample} lang="js" />
 
   <h2 id="config">.astral/config.json</h2>
   <p set:html={r(d.config)} />
-  <Code code={configExample} />
+  <Code code={configExample} lang="json" />
   <div class="table-wrap">
     <table>
       <thead><tr><th>{d.thKey}</th><th>{d.thWhat}</th></tr></thead>
@@ -131,7 +131,7 @@ const ruleKeys = ["horizontal-overflow", "overlap", "text-clipped", "offscreen",
   <ul>
     {d.layoutWayItems.map((item) => <li set:html={r(item)} />)}
   </ul>
-  <Code code={layoutConfig} />
+  <Code code={layoutConfig} lang="json" />
   <p set:html={r(d.layout2)} />
 
   <h2 id="replay">{d.replayH}</h2>

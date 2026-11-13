@@ -33,6 +33,9 @@ export interface DocsDict {
     previous: string;
     next: string;
     language: string;
+    viewMarkdown: string;
+    /** `{url}` is replaced with the canonical HTML URL. */
+    markdownSource: string;
     pages: Record<DocsSlug, PageMeta>;
   };
   index: {
@@ -57,6 +60,7 @@ export interface DocsDict {
     prompt2: string;
     promptCode2: string;
     next: string;
+    markdown: string;
   };
   connect: {
     h1: string;
@@ -283,6 +287,8 @@ export const en: DocsDict = {
     previous: "Previous",
     next: "Next",
     language: "Language",
+    viewMarkdown: "View as Markdown",
+    markdownSource: "Source: {url}",
     pages: {
       index: {
         title: "Getting started",
@@ -393,6 +399,7 @@ export const en: DocsDict = {
     promptCode2:
       "Test the sign-up flow on my local app at http://localhost:3000.\nWrite it as a test with a step per screen, expect no console or network\nerrors, record the actions, and show me the report.",
     next: 'Continue with <a href="/docs/test-runs">test runs</a> to see what the agent writes and what it leaves behind.',
+    markdown: 'Every docs page is also available as <a href="/docs.md">Markdown</a>, so you can hand its URL to an AI agent: add <code>.md</code> to the page URL, or give the agent <a href="/llms.txt">llms.txt</a>, an index of all the pages.',
   },
 
   connect: {

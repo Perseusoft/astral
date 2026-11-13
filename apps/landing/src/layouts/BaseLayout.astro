@@ -17,6 +17,8 @@ interface Props {
   alternates?: { hreflang: string; path: string }[];
   /** Path of the `x-default` alternate. */
   defaultPath?: string;
+  /** Path of the Markdown twin of this page; adds `<link rel="alternate" type="text/markdown">`. */
+  markdownPath?: string;
 }
 
 const DEFAULT_DESCRIPTION =
@@ -34,12 +36,15 @@ const {
   ogLocale = "en_US",
   alternates = [],
   defaultPath,
+  markdownPath,
 } = Astro.props;
 
 const gaId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID ?? "G-0ESLGYLRJG";
 
-const canonical = new URL(path ?? Astro.url.pathname, Astro.site);
-const ogImage = new URL(image, Astro.site);
+// Astro.site is unset when a page is rendered through the container (the Markdown twins of the docs).
+const site = Astro.site ?? new URL("https://astrallab.dev");
+const canonical = new URL(path ?? Astro.url.pathname, site);
+const ogImage = new URL(image, site);
 
 const KEYWORDS = [
   "agentic browser",
@@ -104,9 +109,10 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     <!-- Canonical -->
     <link rel="canonical" href={canonical.href} />
     {alternates.map((a) => (
-      <link rel="alternate" hreflang={a.hreflang} href={new URL(a.path, Astro.site).href} />
+      <link rel="alternate" hreflang={a.hreflang} href={new URL(a.path, site).href} />
     ))}
-    {defaultPath && <link rel="alternate" hreflang="x-default" href={new URL(defaultPath, Astro.site).href} />}
+    {markdownPath && <link rel="alternate" type="text/markdown" href={new URL(markdownPath, site).href} />}
+    {defaultPath && <link rel="alternate" hreflang="x-default" href={new URL(defaultPath, site).href} />}
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />

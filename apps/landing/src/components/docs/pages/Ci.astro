@@ -60,7 +60,7 @@ const exitCodes = ["0", "1", "2", "3"];
 
   <h2 id="install">{d.installH}</h2>
   <p set:html={r(d.install1)} />
-  <Code code={installCode} />
+  <Code code={installCode} lang="bash" />
   <p set:html={r(d.install2)} />
 
   <h2 id="cli">{d.cliH}</h2>
@@ -110,6 +110,6 @@ const exitCodes = ["0", "1", "2", "3"];
   <p set:html={r(d.ndjson2)} />
 
   <h2 id="github-actions">{d.ghH}</h2>
-  <Code code={workflow} />
+  <Code code={workflow} lang="yaml" />
   <p set:html={r(d.gitlab)} />
 </DocsLayout>

@@ -1,9 +1,14 @@
 ---
-/** A code block. The text is a prop so braces need no escaping in the page. */
+/**
+ * A code block. The text is a prop so braces need no escaping in the page.
+ * `lang` is optional: it adds `class="language-<lang>"` to the <code>, which
+ * the Markdown twin of the page turns into the fence's info string.
+ */
 interface Props {
   code: string;
+  lang?: string;
 }
-const { code } = Astro.props;
+const { code, lang } = Astro.props;
 ---
 
-<pre><code>{code}</code></pre>
+<pre><code class={lang ? `language-${lang}` : undefined}>{code}</code></pre>
