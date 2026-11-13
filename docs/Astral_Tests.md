@@ -370,13 +370,188 @@ secreto en Astral para permitirlo allí.
 | `collections_list({project?})` | Colecciones con sus pruebas en orden (`[readOnly]`, `[missing]`) y los entornos |
 | `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen en JSON (`perTest` con `runId` y `reportPath`) y escribe el informe de la colección |
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
+| `guide_export({runIds, format, outDir?, wikiPath?, title?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps, un documento Word o una página HTML para pegar en Loop, Notion o Confluence ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)); sólo herramienta |
 
-`test_run` y `collection_run` no se pueden llamar desde `run_script`.
+`test_run`, `collection_run` y `guide_export` no se pueden llamar desde `run_script`.
 
-Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). Ayuda:
+Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
+`write-guide` (`task`, `lang?`, `url?`, `audience?`) acepta `audience`:
+`end-user` (por defecto: lenguaje llano, sin jerga interna, selectores ni ids) o
+`internal` (puede nombrar componentes, entornos e ids de pruebas). Ayuda:
 `astral.help('tests')`. Las instrucciones del servidor piden a cualquier
 agente que ofrezca guardar el flujo como prueba ligada al ticket, use
 credenciales por nombre y ofrezca `test_open_in_astral`.
+
+## Exportar una guía a Azure DevOps Wiki
+
+Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)
+deja `guide.md` y capturas en su carpeta. `guide_export` (grupo `tests`) las
+convierte en el árbol de archivos de una **wiki de Azure DevOps respaldada por git**
+(`<proyecto>.wiki`), para que una empresa lo suba con `git`. Es sólo una
+herramienta: no se puede llamar desde `run_script` (como `test_run`).
+
+```text
+guide_export({
+  runIds: ["20261104-153012-sign-in", …],   // 1 a 50; su orden es el de las páginas
+  format: "azure-devops-wiki",              // o "docx" o "html" (ver "Word y HTML" más abajo)
+  wikiPath: "Guías/Alta",                   // opcional: páginas padre, separadas por /
+  outDir: "/ruta/absoluta/al/checkout/de/la/wiki", // opcional, ver abajo
+  overwrite: false                          // por defecto no pisa nada
+})
+```
+
+Resultado en `outDir`:
+
+```text
+Guías/Alta/Cómo-iniciar-sesión.md   una página por ejecución (título = el de la guía, o el nombre de la prueba)
+Guías/Alta/.order                   nombres de página sin `.md`, uno por línea, en el orden dado
+.attachments/<página>-<hash8>-<archivo>.png   capturas, en la raíz de la wiki
+```
+
+- Las páginas se regeneran desde `report.json` (secretos ya enmascarados), no
+  desde un `guide.md` editado a mano. Sin el encabezado `# Título` (Azure DevOps
+  muestra el título del nombre de archivo), sin el enlace a la grabación ni a
+  `report.html`. Cada imagen enlaza a `/.attachments/<nombre>` (absoluto desde la
+  raíz de la wiki); `<hash8>` son 8 caracteres del hash del id de la ejecución,
+  así que dos guías con capturas del mismo nombre no chocan.
+- **Capturas y secretos**: un paso en el que se tecleó un valor enmascarado
+  (contraseña, código, credencial) se exporta **sin capturas**: las tomadas
+  después de teclear muestran el formulario con lo escrito. Sólo se conocen los
+  pasos que teclearon el secreto; uno tecleado en un paso anterior puede verse
+  en una captura posterior. Revisa las imágenes antes de publicar. (`guide.md`
+  junto al informe no cambia.)
+- Nombres de página: espacios → `-`, `-` → `%2D`, `%` → `%25`, `:` → `%3A`,
+  `<` → `%3C`, `>` → `%3E`, `*` → `%2A`, `?` → `%3F`, `|` → `%7C`, `"` → `%22`.
+  `/`, `\` y `#` pasan a `-` antes de codificar; se recortan los `.` y espacios
+  de los extremos; los nombres reservados de Windows (`CON`, `NUL`, `COM1`…)
+  llevan un `-` al final; el nombre se acorta si pasa de 235 caracteres o 240
+  bytes. Igual para cada carpeta de `wikiPath`. Dos guías con el mismo título
+  (sin distinguir mayúsculas) en la misma carpeta son un error. Se rechazan
+  títulos que den `README`, `CLAUDE`, `AGENTS`, `GEMINI`, `SECURITY`,
+  `CONTRIBUTING`, `CHANGELOG`, `LICENSE`, `copilot-instructions` o que acaben en
+  `.instructions` / `.prompt`.
+- No se crea el `.md` de las páginas padre de `wikiPath`. Si `.order` ya existe,
+  se añaden los nombres que falten sin tocar el resto (los fines de línea pasan
+  a `\n`).
+- **Seguridad de la escritura**: todo se comprueba antes de escribir. Una página
+  o adjunto existente es un error salvo `overwrite: true`, que sólo reemplaza
+  archivos regulares. Nunca se escribe a través de un enlace simbólico (ni
+  colgante) en carpetas, `.attachments`, `.order` o archivos de destino. Cada
+  archivo se escribe a un temporal y se renombra. Si una escritura falla, se
+  borran los archivos y carpetas que esta llamada creó (un archivo ya
+  reemplazado por `overwrite` no se restaura). La llamada queda en el registro de
+  auditoría con `outDir`, `overwrite` y los archivos creados y reemplazados.
+- `outDir` debe ser absoluto, sin `..`, y quedar dentro de la raíz de un proyecto
+  conocido o de la carpeta de exportaciones de Astral (los enlaces simbólicos que
+  salgan se rechazan), sin carpetas que empiecen por `.` (`.git`, `.github`,
+  `.claude`…) entre esa raíz y `outDir`. Dentro de un proyecto debe ser una
+  carpeta nueva o vacía, o una wiki ya existente (con `.order` o `.attachments`).
+  Cada carpeta de `wikiPath` que ya exista debe estar vacía, tener `.order` o
+  `.attachments`, o contener sólo páginas `.md` y carpetas.
+  Por defecto: `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-azure-devops-wiki/`
+  (con sufijo `-2`, `-3`… si ya existe).
+
+Desde `astral-test` (tras ejecutar todas las pruebas, exporta las que produjeron
+guía, en el orden de ejecución; no hay carpeta de exportaciones: la carpeta es la
+que das con `--guide-export-dir`, sin las restricciones de `outDir` pero con las
+mismas comprobaciones de escritura):
+
+```bash
+astral-test run --engine cdp --test guide-login \
+  --guide-export azure-devops-wiki --guide-export-dir ./wiki-out \
+  --guide-wiki-path "Guías/Alta" [--guide-export-overwrite]
+```
+
+Cómo publicarla. Lo mejor es que `outDir` (o `--guide-export-dir`) sea el
+**checkout del repo de la wiki** (`git clone
+https://dev.azure.com/<org>/<proyecto>/_git/<proyecto>.wiki`), añadido a Astral
+como proyecto: así `.order` se fusiona con el que ya hay y `.attachments/`
+queda en la raíz. Luego revisa los cambios y `git add -A && git commit && git
+push`. **No copies una exportación nueva encima de la raíz de la wiki**: su
+`.order` reemplazaría al existente y perderías el orden de las demás páginas;
+fusiónalos a mano en ese caso. También puede subirse con un MCP de Azure
+DevOps. Sin verificar contra una wiki real de Azure DevOps: la estructura sigue
+su formato documentado y se probó en local.
+
+### Word (`docx`) y HTML para pegar (`html`)
+
+Los mismos `runIds`, en el mismo orden, pero **un solo archivo** en `outDir`:
+
+```text
+guide_export({ runIds: [...], format: "docx", title: "Alta de usuarios" })
+  → <outDir>/Alta-de-usuarios.docx
+guide_export({ runIds: [...], format: "html" })
+  → <outDir>/Guides.html           (dos o más guías y sin `title`)
+```
+
+```bash
+astral-test run --engine cdp --guide-export docx --guide-export-dir ./out \
+  --guide-export-title "Alta de usuarios" [--guide-export-overwrite]
+```
+
+- **Título y nombre del archivo**: el parámetro `title` (`--guide-export-title`),
+  si no el título de la guía cuando se exporta una sola ejecución, si no
+  `Guides`; el título se recorta a 200 caracteres. El nombre se codifica con las mismas reglas que los títulos de
+  página de la wiki (arriba), más `.docx` o `.html`. Los nombres reservados
+  (`README`, `CLAUDE`, `AGENTS`…) se rechazan sobre el nombre sin extensión.
+  `wikiPath` no aplica a estos formatos (es un error); `title` no aplica a la
+  wiki. No se escriben `.order` ni `.attachments`.
+- **docx**: por cada ejecución, en orden, un Título 1 con el título de la guía,
+  la introducción, un Título 2 por paso (`N. nombre`) con sus instrucciones
+  numeradas y sus capturas incrustadas (PNG, escaladas al ancho útil de la
+  página A4 manteniendo la proporción y sin pasar de una página de alto), la
+  sección «Resultado» y un salto de página antes de la siguiente ejecución. Una
+  ejecución fallida conserva el aviso de «no publicar». El `.docx` se escribe a
+  mano (partes OOXML dentro de un ZIP sin compresión, sin dependencias nuevas);
+  todo el texto va escapado como XML. Una captura que se repite en una misma
+  ejecución se incrusta una sola vez.
+- **html**: una página autocontenida (`<meta charset="utf-8">`, `lang` de la
+  guía, CSS en línea, imágenes como `data:image/png;base64,…`, ninguna petición
+  externa) con un botón **Copy for Loop / Notion / Confluence** que copia el
+  artículo como `text/html` (y `text/plain` de respaldo) con la API del
+  portapapeles. El único script es estático (no contiene nada de la guía) y la
+  CSP de la página (`default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; script-src 'sha256-…'`) sólo admite ese script por su hash.
+  Todo el texto va escapado como HTML. Si el navegador no deja copiar, el
+  botón selecciona el artículo para copiarlo con Ctrl+C.
+- **Capturas y secretos**: igual que en la wiki; los pasos que teclearon un valor
+  enmascarado salen sin capturas. Una captura debe ser un PNG legible: si no,
+  la exportación se rechaza antes de escribir. Tope: 25 MiB por captura y
+  200 MiB por documento (se suma el tamaño de los archivos antes de leerlos; en
+  HTML cada aparición cuenta con el aumento del base64).
+- **Seguridad de la escritura**: la de la wiki (todo se comprueba antes, sin
+  pisar sin `overwrite`, sin enlaces simbólicos, temporal + renombrado, se
+  deshace lo creado si falla, mismo registro de auditoría, que además anota
+  `format` y `title`). Las capturas se leen sin seguir enlaces simbólicos.
+  `outDir` sigue las mismas reglas.
+- **Archivos marcados**: cada exportación lleva una marca (`<meta
+  name="generator" content="Astral guide_export">` en el HTML; `Application` en
+  `docProps/app.xml` del docx). Dentro de un proyecto, `outDir` debe ser nueva,
+  vacía o contener sólo exportaciones **marcadas** (`.docx` y `.html`; los
+  restos de un gestor de archivos `.DS_Store`, `Thumbs.db`, `desktop.ini` y
+  `.~lock.*#` se ignoran, cualquier otro archivo, como `.env`, no), y
+  `overwrite` sólo reemplaza un archivo marcado: un `index.html` o un
+  `Requirements.docx` tuyos nunca se pisan, ni con `overwrite`. Lo mismo en
+  `astral-test --guide-export-dir`. La marca se lee con lecturas acotadas (4 KiB
+  del HTML; el directorio central del ZIP y una parte pequeña) sin seguir
+  enlaces. En la carpeta de exportaciones de Astral se pisa cualquier archivo
+  regular con `overwrite`, como antes. Un docx guardado de nuevo desde Word
+  pierde la marca. Por defecto:
+  `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-docx/` (o `-html`).
+- **Resultado**: `{outDir, file, title, pages, steps, images, media, bytes,
+  created, replaced, warnings, next}`; `file` es el nombre dentro de `outDir`,
+  `images` son las imágenes mostradas y `media` las distintas.
+- **Cómo publicarlo**: `docx`, súbelo a una biblioteca de documentos de
+  SharePoint, a OneDrive o a los archivos de un equipo de Teams (Word en línea lo
+  abre desde ahí). `html`, ábrelo en un navegador, pulsa Copy y pega en la
+  página de Loop (o Notion/Confluence); si las imágenes no llegan, insértalas a
+  mano desde las capturas de la ejecución.
+- **Sin verificar**: no se abrió el `.docx` en Word (ni en Windows): se validó su
+  estructura (partes, relaciones, XML bien formado) y LibreOffice (macOS) lo
+  convirtió a PDF (cada guía empieza en una página nueva). El botón Copy no se probó pulsándolo
+  en un navegador. No se subió a SharePoint real. Cómo
+  trata Microsoft Loop (u otra herramienta) las imágenes `data:` pegadas **no
+  está verificado**; puede descartarlas.
 
 ## Panel de Pruebas (comandos Tauri, ventana principal)
 

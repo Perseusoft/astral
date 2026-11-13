@@ -30,6 +30,7 @@ pub fn list() -> Vec<Prompt> {
                 PromptArgument::new("task").with_description("What the guide teaches, e.g. \"how to create an account\"").with_required(true),
                 PromptArgument::new("lang").with_description("The guide's language as a code, e.g. es or en (default en)").with_required(false),
                 PromptArgument::new("url").with_description("Where the walkthrough starts (optional: the current tab otherwise)").with_required(false),
+                PromptArgument::new("audience").with_description("end-user (default: plain language) or internal (may name components, environments and test ids)").with_required(false),
             ]),
         ),
     ]
@@ -66,8 +67,13 @@ fn write_guide(arg: &dyn Fn(&str) -> Option<String>) -> Result<GetPromptResult, 
     let task = arg("task").ok_or("the task argument is required")?;
     let lang = arg("lang").unwrap_or_else(|| "en".to_owned());
     let start = arg("url").map_or_else(|| "the tab I have open (list_tabs)".to_owned(), |u| format!("{u} (open it with astral.navigate)"));
+    let audience = match arg("audience").map(|a| a.to_ascii_lowercase()).as_deref() {
+        None | Some("end-user") => "Audience: end users. Write in plain language: no internal jargon, selectors, element ids, component names, environments or test ids anywhere in the guide (step names, title, intro).",
+        Some("internal") => "Audience: the internal team. The guide may mention components, environments and test ids where that helps a colleague reproduce or maintain the flow.",
+        Some(other) => return Err(format!("audience must be end-user or internal, got {other:?}")),
+    };
     let text = format!(
-        "Write a user guide: {task}. Language of the guide: {lang}. Start from {start}.\n\
+        "Write a user guide: {task}. Language of the guide: {lang}. Start from {start}. {audience}\n\
 1. Plan the flow as the steps a user takes, in user-facing words (\"Open the sign-up page\", \"Fill in your details\", \"Confirm\"), not as test stages. Explore the app first if you do not know it (snapshot, find). Use a throwaway or demo account, never a real person's data, and never write a password anywhere: use astral.fill with a credential if one is declared (astral_project_info()).\n\
 2. Run it once with run_script and timeoutMs 120000: return await astral.test('<name>', async () => {{ await astral.step('<user-facing step name in {lang}>', async () => {{ … }}); … }}, {{record: 'video', guide: {{lang: '{lang}', title: '<guide title in {lang}>', intro: '<one or two sentences in {lang}: who the guide is for and what it achieves>'}}}}). Write the step names, the title and the intro in {lang}. Astral writes each action's instruction and screenshot, and the captions drawn on the page, in that language.\n\
 3. Check the result: if status is 'failed' the guide carries a warning, so fix the flow and run again; never hand over a guide with that warning. Read guide.md in the run folder (the result's dir) and check the screenshots show what the text says (read a few of them).\n\
@@ -102,5 +108,11 @@ mod tests {
         let v = serde_json::to_value(get(WRITE_GUIDE, Some(&a)).unwrap()).unwrap().to_string();
         assert!(v.contains("guide: {lang: 'es'") && v.contains("record: 'video'") && v.contains("guide.md") && v.contains("never add a step"), "{v}");
         assert!(get(WRITE_GUIDE, None).is_err());
+        assert!(v.contains("Audience: end users") && !v.contains("Audience: the internal team"), "{v}");
+        a.insert("audience".into(), Value::String("Internal".into()));
+        let v = serde_json::to_value(get(WRITE_GUIDE, Some(&a)).unwrap()).unwrap().to_string();
+        assert!(v.contains("Audience: the internal team") && v.contains("never add a step"), "{v}");
+        a.insert("audience".into(), Value::String("press".into()));
+        assert!(get(WRITE_GUIDE, Some(&a)).is_err());
     }
 }

@@ -112,7 +112,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
         s.push_str("Aliases: network = networkRequests, console = consoleMessages, verifyText = verifyTextVisible, fill = type. Also: astral.call(toolName, args), astral.sleep(ms) (max 10000 each), console.log(...) (returned in logs), astral.help('<function>') for arguments and return shape, astral.help('limits').\n");
         let _ = write!(
             s,
-            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory mirror their tools (test_run and collection_run are tools only). astral.help('tests').",
+            "Test runs{}: astral.test(name, fn, {{tabId, continueOnFailure, record, guide}}), astral.step(name, fn), astral.expect.visible/hidden/text/url/request/noErrors/layout, astral.screenshot({{name}}) — a report with screenshots and evidence per step. astral.help('test').\nSaved tests and credentials: astral.env(), astral.url(path), astral.credential(name), astral.fill({{locator, credential, field}}); testSave/testList/testGet/testDelete/testOpenInAstral/astralProjectInfo/collectionsList/testHistory mirror their tools (test_run, collection_run and guide_export are tools only). astral.help('tests').",
             off(ToolGroup::Tests)
         );
         return s;
@@ -157,7 +157,7 @@ pub fn help(topic: Option<&str>, settings: &Settings) -> String {
 }
 
 /// Saved-test tools: one line in the overview instead of one each.
-const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history"];
+const SAVED_TOOLS: &[&str] = &["test_save", "test_list", "test_get", "test_run", "test_delete", "test_open_in_astral", "astral_project_info", "collections_list", "collection_run", "test_history", "guide_export"];
 
 /// `astral.help('tests')`: saved tests, projects and credentials (#32).
 pub const SAVED_HELP: &str = r#"Saved tests (tool group "tests"). A flow you tested can be kept as a reproducible test linked to its ticket, replayed by any agent (test_run) and watched by the user: test_open_in_astral({id}) opens Astral's Tests panel with the test loaded and paused, and the user presses ▶ Play (slow motion, pause, step by step); with play: true it also starts it as ▶ Play would, for demos and reviews the user asked you to drive (project tests only). Offer both to the user whenever you test a ticket's flow.
@@ -272,6 +272,7 @@ impl Out {
     /// As a value inside a script: parsed, never wrapped.
     pub(crate) fn into_script_value(self) -> Value {
         match self {
+            Out::Failed { message, .. } => serde_json::json!({ "error": message }),
             Out::Page(_, v) | Out::Plain(v) | Out::Lines { data: v, .. } | Out::PageError { value: v, .. } | Out::PageImage { value: v, .. } => v,
             Out::PageText { body, trailer, .. } => {
                 if let Ok(mut v) = serde_json::from_str::<Value>(&body) {
@@ -433,7 +434,7 @@ impl<H: Host> Handler<H> {
         let settings = host.settings();
         let outcome = if tool == "run_script" {
             Err("run_script cannot call itself".to_owned())
-        } else if tool == "test_run" || tool == "collection_run" {
+        } else if tool == "test_run" || tool == "collection_run" || tool == "guide_export" {
             Err(format!("{tool} cannot run inside a script: call the {tool} tool directly"))
         } else if !settings.groups.script || !settings.enabled {
             Err("run_script was turned off by the user (Astral → Settings → Developer)".to_owned())

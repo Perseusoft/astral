@@ -1408,6 +1408,105 @@ impl<H: Host> Handler<H> {
         Ok(Out::Lines { what: "the recorded test runs (names and errors come from scripts and pages)".into(), body, trailer, data: json!({ "runs": runs, "dir": root.display().to_string() }) })
     }
 
+    /// `guide_export`: write guide-mode runs as Azure DevOps Wiki pages, one Word
+    /// document or one self-contained HTML page.
+    pub(crate) async fn guide_export_tool(&self, args: &Map<String, Value>) -> ToolOut {
+        use crate::guide_export as ge;
+        let format = crate::server::require(args, "format")?;
+        if !ge::FORMATS.contains(&format) {
+            return Err(format!("unsupported format {:?}: supported formats are {}", clean_text(format, 40, false), ge::FORMATS.join(", ")));
+        }
+        let ids: Vec<String> = match args.get("runIds") {
+            Some(Value::Array(a)) if (1..=50).contains(&a.len()) => a.iter().map(|v| v.as_str().map(str::to_owned).ok_or("runIds must be strings")).collect::<Result<_, _>>()?,
+            _ => return Err("runIds must be an array of 1 to 50 run ids (from test_runs_list or run_script's testRuns), in page order".into()),
+        };
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
+        let exports = root.parent().map_or_else(|| root.join("exports"), |p| p.join("exports"));
+        std::fs::create_dir_all(&exports).map_err(|e| format!("could not create Astral's exports folder {}: {e}", exports.display()))?;
+        let out = if let Some(o) = arg_str_opt(args, "outDir") {
+            let projects: Vec<PathBuf> = self.projects().await.into_iter().map(|(p, _)| p).collect();
+            ge::resolve_out_dir_for(o, &projects, &exports, format)?
+        } else {
+            let base = testrun::run_id_for(now_ms(), format);
+            (1..1000).map(|n| exports.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| std::fs::symlink_metadata(p).is_err()).ok_or("could not find a free folder name in Astral's exports folder")?
+        };
+        let wiki_path = arg_str_opt(args, "wikiPath").map(str::to_owned);
+        let doc_title = arg_str_opt(args, "title").map(str::to_owned);
+        let overwrite = arg_bool(args, "overwrite");
+        if format != ge::AZURE_DEVOPS_WIKI && wiki_path.is_some() {
+            return Err(format!("wikiPath applies to the azure-devops-wiki format only, not {format}"));
+        }
+        if format == ge::AZURE_DEVOPS_WIKI && doc_title.is_some() {
+            return Err("title applies to the docx and html formats only (a wiki page is named by its guide's title)".into());
+        }
+        let format_owned = format.to_owned();
+        // In a project a person's own index.html or Requirements.docx may sit
+        // next to ours: only a file this tool wrote is ever replaced there.
+        let rule = if std::fs::canonicalize(&exports).is_ok_and(|e| out.starts_with(e)) { ge::ReplaceRule::AnyFile } else { ge::ReplaceRule::MarkedOnly };
+        let out2 = out.clone();
+        let exported = tokio::task::spawn_blocking(move || {
+            let mut loaded = Vec::new();
+            for id in &ids {
+                let (report, dir) = testrun::read_report(&root, id).map_err(|e| ge::ExportError::new(ge::ErrorKind::Invalid, e))?;
+                loaded.push((id.clone(), report, dir));
+            }
+            let failed: Vec<String> = loaded.iter().filter(|(_, r, _)| r.status == Status::Failed).map(|(id, _, _)| id.clone()).collect();
+            let runs: Vec<ge::RunInput<'_>> = loaded.iter().map(|(id, report, dir)| ge::RunInput { id, dir, report }).collect();
+            if format_owned == ge::AZURE_DEVOPS_WIKI {
+                ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (Exported::Wiki(e), failed))
+            } else {
+                ge::export_document_with(&format_owned, &runs, doc_title.as_deref(), &out2, overwrite, rule).map(|e| (Exported::Document(e), failed))
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let (exported, failed) = match exported {
+            Ok(done) => done,
+            // A failed export that had replaced files says which, for the audit log.
+            Err(e) if !e.replaced.is_empty() => return Ok(Out::Failed { message: e.message, detail: json!({ "replaced": e.replaced }) }),
+            Err(e) => return Err(e.message),
+        };
+        let warnings: Vec<String> = failed.iter().map(|id| format!("run {id} failed: its guide starts with a warning that the walkthrough did not complete; fix the flow and export a passing run before publishing")).collect();
+        Ok(Out::Plain(match exported {
+            Exported::Wiki(exported) => {
+                let pages: Vec<Value> = exported.pages.iter().map(|p| json!({ "title": p.title, "file": p.file, "runId": p.run_id })).collect();
+                json!({
+                    "outDir": exported.dir.display().to_string(),
+                    "format": format,
+                    "pages": pages,
+                    "attachments": exported.attachments,
+                    "orderFile": exported.order_file,
+                    "created": exported.created,
+                    "replaced": exported.replaced,
+                    "warnings": warnings,
+                    "next": "Best: set outDir to a checkout of the <project>.wiki repo that Astral knows as a project (a new or empty folder, or one that already holds the wiki), so .order is merged with the pages already there; then review it, git add, commit and push. A fresh folder copied over the wiki root replaces the wiki's .order files, so merge them by hand in that case. .attachments/ must sit at the wiki root, next to the pages. Or upload the pages and attachments with an Azure DevOps MCP. The pages are regenerated from the runs' reports, not from an edited guide.md, and steps in which something secret was typed carry no screenshots.",
+                })
+            }
+            Exported::Document(e) => {
+                let next = if format == ge::DOCX {
+                    "Upload the file to a SharePoint document library, OneDrive or the files of a Teams channel (Word online opens it from there). The document is regenerated from the runs' reports, not from an edited guide.md, and steps in which something secret was typed carry no screenshots. Opening it in Word was not verified by Astral; check the pictures before sharing."
+                } else {
+                    "Open the file in a browser, press Copy and paste into the Loop page (or Notion/Confluence); if the images do not come through, insert them manually from the run's screenshots. How each tool treats pasted inline (data:) images is not verified: Microsoft Loop in particular may drop them. The page is regenerated from the runs' reports, and steps in which something secret was typed carry no screenshots."
+                };
+                json!({
+                    "outDir": e.dir.display().to_string(),
+                    "format": format,
+                    "file": e.file,
+                    "title": e.title,
+                    "pages": e.pages,
+                    "steps": e.steps,
+                    "images": e.images,
+                    "media": e.media,
+                    "bytes": e.bytes,
+                    "created": e.created,
+                    "replaced": e.replaced,
+                    "warnings": warnings,
+                    "next": next,
+                })
+            }
+        }))
+    }
+
     pub(crate) async fn test_run_get(&self, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
         let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
         let id = crate::server::require(args, "id")?.to_owned();
@@ -1488,6 +1587,12 @@ impl<H: Host> Handler<H> {
     }
 }
 
+
+/// What `guide_export` wrote.
+enum Exported {
+    Wiki(crate::guide_export::Exported),
+    Document(crate::guide_export::ExportedDoc),
+}
 
 /// What typing a credential field shows: `(secret, shown)` — the username
 /// or a plain field as is, anything else (or anything unknown) as a mask.
@@ -1658,6 +1763,11 @@ async fn write_now(r: &ActiveRun, html: bool) {
         }
     })
     .await;
+}
+
+/// An optional non-empty string argument.
+fn arg_str_opt<'a>(args: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]

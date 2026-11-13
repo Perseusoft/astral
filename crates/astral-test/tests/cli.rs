@@ -108,3 +108,19 @@ fn doctor_json_reports_checks_and_exit_code() {
     assert_eq!(v["exitCode"], 3);
     assert!(v["checks"].as_array().unwrap().iter().any(|c| c["area"] == "project" && c["level"] == "ok"));
 }
+
+#[test]
+fn guide_export_needs_its_folder_and_a_known_format() {
+    let d = project();
+    for args in [&["run", "--guide-export", "azure-devops-wiki"][..], &["run", "--guide-export-dir", "wiki"], &["run", "--guide-export", "pdf", "--guide-export-dir", "wiki"], &["run", "--guide-export", "docx", "--guide-export-dir", "wiki", "--guide-wiki-path", "G"], &["run", "--guide-export", "html", "--guide-export-dir", "wiki", "--guide-wiki-path", "G"]] {
+        assert_eq!(run_in(d.path(), args).status.code(), Some(2), "{args:?}");
+    }
+    let o = run_in(d.path(), &["run", "--guide-export", "azure-devops-wiki", "--guide-export-dir", "wiki", "--guide-wiki-path", "..", "--reporter", "json"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(lines(&o)[0]["error"]["message"].as_str().unwrap().contains("--guide-wiki-path"));
+    let o = run_in(d.path(), &["run", "--guide-export", "docx", "--guide-export-dir", "out", "--guide-export-title", "README", "--reporter", "json"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(lines(&o)[0]["error"]["message"].as_str().unwrap().contains("--guide-export-title"));
+    let help = String::from_utf8_lossy(&run_in(d.path(), &["run", "--help"]).stdout).into_owned();
+    assert!(help.contains("--guide-export") && help.contains("--guide-export-dir") && help.contains("--guide-wiki-path") && help.contains("--guide-export-title") && help.contains("docx") && help.contains("html") && help.contains("--guide-export-overwrite"), "{help}");
+}

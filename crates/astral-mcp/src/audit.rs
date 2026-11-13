@@ -2,7 +2,9 @@
 //!
 //! One JSON line per call: when, which session and client, which tool, which
 //! tab, ok or the error. Never arguments, never page content, never URLs typed
-//! by the agent — the log says *what was done*, not *what was seen*.
+//! by the agent — the log says *what was done*, not *what was seen*. The one
+//! exception is `detail`, which a tool that writes files on the user's disk
+//! (`guide_export`) fills with where it wrote and which files.
 
 use std::fs::File;
 use std::io::Write;
@@ -27,6 +29,9 @@ pub struct AuditRecord<'a> {
     /// The tool call this one was made from, e.g. `run_script:3fa2c19b`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<&'a str>,
+    /// What a file-writing tool did: folder, overwrite, files created and replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<&'a serde_json::Value>,
 }
 
 /// The log is rotated once it passes this size: the current file becomes
@@ -136,7 +141,7 @@ mod tests {
     use super::*;
 
     fn rec(n: u64) -> AuditRecord<'static> {
-        AuditRecord { ts: 1, session: n, client: None, tool: "click", tab_id: None, ok: true, error: None, via: None }
+        AuditRecord { ts: 1, session: n, client: None, tool: "click", tab_id: None, ok: true, error: None, via: None, detail: None }
     }
 
     #[test]
@@ -171,7 +176,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = AuditLog::new(dir.path().join("audit.log"));
         for ok in [true, false] {
-            log.record(&AuditRecord { ts: 1, session: 2, client: Some("claude-code"), tool: "click", tab_id: Some("p1"), ok, error: (!ok).then_some("stale ref"), via: ok.then_some("run_script:00ff") });
+            log.record(&AuditRecord { ts: 1, session: 2, client: Some("claude-code"), tool: "click", tab_id: Some("p1"), ok, error: (!ok).then_some("stale ref"), via: ok.then_some("run_script:00ff"), detail: None });
         }
         let text = std::fs::read_to_string(log.path()).unwrap();
         let lines: Vec<_> = text.lines().collect();

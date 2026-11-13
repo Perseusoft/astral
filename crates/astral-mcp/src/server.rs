@@ -981,11 +981,13 @@ impl<H: Host> ServerHandler for Handler<H> {
         let err_text = match &result {
             Err(e) => Some(e.clone()),
             Ok(Out::PageError { audit, .. }) => Some(audit.clone()),
+            Ok(Out::Failed { message, .. }) => Some(message.clone()),
             Ok(_) => None,
         };
-        self.record(&tool, tab_id, err_text.as_deref());
+        let detail = (tool == "guide_export").then(|| guide_export_audit(&args, &result));
+        self.record_full(&tool, tab_id, err_text.as_deref(), None, detail.as_ref());
         Ok(match result {
-            Ok(out @ Out::PageError { .. }) => CallToolResult::error(out.into_content()),
+            Ok(out @ (Out::PageError { .. } | Out::Failed { .. })) => CallToolResult::error(out.into_content()),
             Ok(out) => CallToolResult::success(out.into_content()),
             Err(e) => CallToolResult::error(vec![text_block(e)]),
         }
@@ -1116,6 +1118,9 @@ pub(crate) enum Out {
     PageError { what: String, value: Value, audit: String },
     /// JSON with no page content in it.
     Plain(Value),
+    /// A failure that is ours (no page content) and carries structured
+    /// `detail` for the audit log (`guide_export` after a partial write).
+    Failed { message: String, detail: Value },
     Image(Vec<u8>),
     /// Page-derived JSON (wrapped) followed by an image (`test_run_get`).
     PageImage { what: String, value: Value, png: Vec<u8> },
@@ -1140,6 +1145,7 @@ impl Out {
                 vec![text_block(s)]
             }
             Out::Plain(v) => vec![text_block(json_compact(&v))],
+            Out::Failed { message, .. } => vec![text_block(message)],
             Out::Image(png) => vec![ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")],
             Out::PageImage { what, value, png } => vec![
                 text_block(untrusted::wrap(&what, &capped(&json_compact(&value)))),
@@ -1160,12 +1166,38 @@ impl Out {
                 }
                 Value::Object(m)
             }
+            Out::Failed { message, .. } => serde_json::json!({ "error": message }),
             Out::Image(_) => Value::String("(image)".into()),
         }
     }
 }
 
 pub(crate) type ToolOut = Result<Out, String>;
+
+/// The audit detail of a `guide_export` call: where it wrote (the resolved
+/// folder when it succeeded, the requested one otherwise), whether it could
+/// overwrite, and the files it created and replaced (capped).
+fn guide_export_audit(args: &Map<String, Value>, result: &ToolOut) -> Value {
+    let cap = |v: Option<&Value>| -> Vec<Value> { v.and_then(Value::as_array).map(|a| a.iter().take(200).cloned().collect()).unwrap_or_default() };
+    let done = match result {
+        Ok(Out::Plain(v)) => Some(v),
+        _ => None,
+    };
+    // A failed export reports what it had already replaced.
+    let failed = match result {
+        Ok(Out::Failed { detail, .. }) => Some(detail),
+        _ => None,
+    };
+    let out_dir = done.and_then(|v| v.get("outDir")).and_then(Value::as_str).or_else(|| arg_str(args, "outDir")).map(|d| clean_text(d, 300, false));
+    serde_json::json!({
+        "outDir": out_dir,
+        "format": arg_str(args, "format").map(|f| clean_text(f, 40, false)),
+        "title": done.and_then(|v| v.get("title")).and_then(Value::as_str).or_else(|| arg_str(args, "title")).map(|t| clean_text(t, 200, false)),
+        "overwrite": arg_bool(args, "overwrite"),
+        "created": cap(done.and_then(|v| v.get("created"))),
+        "replaced": cap(done.or(failed).and_then(|v| v.get("replaced"))),
+    })
+}
 
 impl<H: Host> Handler<H> {
     /// Audit line + activity event for one call (or one `batch` step).
@@ -1176,6 +1208,11 @@ impl<H: Host> Handler<H> {
     /// [`Self::record`] for a call made on the agent's behalf by another tool
     /// (`via`: `run_script:<runId>`).
     pub(crate) fn record_via(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>) {
+        self.record_full(tool, tab_id, error, via, None);
+    }
+
+    /// [`Self::record_via`] with what a file-writing tool did.
+    pub(crate) fn record_full(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>, detail: Option<&Value>) {
         let ts = now_ms();
         let tool = clean_text(tool, 64, false);
         if let Some(audit) = &self.shared.audit {
@@ -1189,6 +1226,7 @@ impl<H: Host> Handler<H> {
                 ok: error.is_none(),
                 error,
                 via,
+                detail,
             });
         }
         self.shared.host.on_activity(Activity { session_id: self.session, tool, tab_id, ok: error.is_none(), ts });

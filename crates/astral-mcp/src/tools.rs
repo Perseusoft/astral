@@ -362,6 +362,7 @@ impl<H: Host> Handler<H> {
                 "run_script" => self.run_script(args).await,
                 "test_runs_list" => self.test_runs_list(args).await,
                 "test_run_get" => self.test_run_get(args, settings).await,
+                "guide_export" => self.guide_export_tool(args).await,
                 "test_save" => self.test_save(args).await,
                 "test_list" => self.test_list(args).await,
                 "test_get" => self.test_get(args).await,

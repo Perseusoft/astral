@@ -85,6 +85,9 @@ astral-test run [RUTA=.] [--env NOMBRE] [--test ID]... [--collection ID]
                 [--engine lite|cdp] [--cdp-url ws://…|http://…]
                 [--reporter pretty|json|junit]... [--out DIR=astral-test-results]
                 [--timeout-ms N=120000] [--bail] [--record off|steps|actions|video]
+                [--guide-export azure-devops-wiki|docx|html --guide-export-dir DIR
+                 [--guide-wiki-path RUTA] [--guide-export-title TÍTULO]
+                 [--guide-export-overwrite]]
 astral-test list [RUTA=.] [--json]
 astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--json]
 ```
@@ -102,6 +105,38 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
 - `--record`: la evidencia por prueba (`steps` por defecto: una captura por
   paso; `off` es lo más rápido; `actions` una por acción; `video` en `cdp`).
 - `--bail`: tras el primer fallo, el resto se informa como `skipped`.
+- `--guide-export azure-devops-wiki` con `--guide-export-dir DIR` (obligatorio):
+  al terminar todas las pruebas, exporta cada una que produjo una guía
+  (`astral.test(…, {guide})`), en orden de ejecución, como carpeta de wiki de
+  Azure DevOps (páginas, `.attachments/`, `.order`; ver
+  [Astral_Tests.md](Astral_Tests.md#exportar-una-guía-a-azure-devops-wiki)).
+  Lo mejor es que `DIR` sea el checkout del repo de la wiki, para que `.order`
+  se fusione; copiar una exportación nueva sobre la raíz de la wiki reemplaza su
+  `.order`. `--guide-wiki-path "Guías/Alta"` las cuelga de esas páginas padre;
+  `--guide-export-overwrite` permite reemplazar archivos existentes (sin él,
+  un conflicto no escribe nada). Las pruebas sin guía se omiten con un aviso en
+  stderr. De una prueba con varios `viewports` sólo se exporta la guía del
+  primero (lo demás se avisa), porque comparten título. Las capturas de la guía
+  necesitan el motor `cdp`; los pasos que teclearon un secreto se exportan sin
+  capturas. Si la exportación falla, el motivo va a `run_end.error`
+  (`kind: "export"`, añadido al mensaje de otro error si lo hay) y la salida es
+  **2** si el destino se rechaza (archivo existente, enlace simbólico, nombre
+  reservado) o **1** si falló la lectura o escritura (se borra lo que creó).
+  Sólo un archivo existente sugiere `--guide-export-overwrite`.
+- `--guide-export docx` o `html` (con `--guide-export-dir DIR`): en lugar de una
+  carpeta de wiki, escribe **un solo archivo** `DIR/<Título>.docx` (documento
+  Word con las capturas incrustadas, para SharePoint, OneDrive o Teams) o
+  `DIR/<Título>.html` (página autocontenida con un botón Copy para pegar en
+  Microsoft Loop, Notion o Confluence) con todas las guías, en orden de
+  ejecución. `--guide-export-title` fija el título y el nombre del archivo, hasta 200
+  caracteres (por defecto: el título de la guía si sólo hay una, si no
+  `Guides`); un título imposible (`README`, vacío…) falla antes de ejecutar nada
+  (salida 2); un archivo del mismo nombre que no escribió este export (sin su
+  marca) no se reemplaza ni con `--guide-export-overwrite`;
+  `--guide-wiki-path` no aplica a estos formatos ni `--guide-export-title` a la
+  wiki (uso erróneo, salida 2). Resto de reglas (sobrescritura, enlaces
+  simbólicos, secretos, salida 1/2) como arriba; detalle en
+  [Astral_Tests.md](Astral_Tests.md#word-docx-y-html-para-pegar-html).
 - Ctrl-C detiene la prueba en curso (su informe queda marcado como detenido) y
   salta el resto.
 
@@ -110,8 +145,8 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
 | Código | Significado |
 |---|---|
 | 0 | Todas las pruebas seleccionadas pasaron (las `skipped` no fallan) |
-| 1 | Al menos una prueba falló (la app no hizo lo que la prueba espera) |
-| 2 | Uso o configuración: argumentos, proyecto, `config.json`, prueba o entorno desconocidos, credencial no resoluble, prueba pedida con `--test` en un entorno protegido sin `readOnly` |
+| 1 | Al menos una prueba falló (la app no hizo lo que la prueba espera), o `--guide-export` no pudo leer o escribir su carpeta |
+| 2 | Uso o configuración: argumentos, proyecto, `config.json`, prueba o entorno desconocidos, credencial no resoluble, prueba pedida con `--test` en un entorno protegido sin `readOnly`, destino de `--guide-export` rechazado |
 | 3 | Motor: ningún navegador encontrado, no arranca, no responde o murió |
 
 Si hay varios, gana el más grave: 3 > 2 > 1.

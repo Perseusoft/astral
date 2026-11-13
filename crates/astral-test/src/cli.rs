@@ -4,6 +4,9 @@
 //! astral-test run [PATH=.] [--env NAME] [--test ID]... [--collection ID]
 //!                 [--engine lite|cdp] [--cdp-url ws://…] [--reporter pretty|json|junit]...
 //!                 [--out DIR] [--timeout-ms N] [--bail] [--record off|steps|actions|video]
+//!                 [--guide-export azure-devops-wiki --guide-export-dir DIR
+//!                  [--guide-wiki-path PATH] [--guide-export-title TITLE]
+//!                  [--guide-export-overwrite]]
 //! astral-test list [PATH=.] [--json]
 //! astral-test doctor [PATH=.] [--engine lite|cdp] [--cdp-url ws://…] [--probe] [--json]
 //! ```
@@ -33,7 +36,7 @@ pub const DEFAULT_OUT: &str = "astral-test-results";
 Engines: lite (Lightpanda, if installed: no rendering, DOM snapshots instead of screenshots) or cdp \
 (a Chrome/Chromium/Edge already installed, launched headless, or any DevTools endpoint with --cdp-url). \
 No browser is ever downloaded.\n\n\
-Exit codes: 0 all passed, 1 a test failed, 2 usage or config error, 3 engine error.\n\n\
+Exit codes: 0 all passed, 1 a test failed (or a guide export could not be written), 2 usage or config error (or a refused guide export target), 3 engine error.\n\n\
 For agents: --reporter json prints NDJSON events (run_start, test_start, step_start, step_end, test_end, run_end) on stdout; \
 a failed test_end carries the step, expected vs actual, the URL, a DOM excerpt and console errors."
 )]
@@ -42,6 +45,9 @@ pub struct Cli {
     pub command: Command,
 }
 
+// Built once from argv; boxing RunArgs would only add noise. PathBuf is larger
+// on Windows, which is where clippy flags the size difference.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Run saved tests.
@@ -100,6 +106,31 @@ impl RecordArg {
     }
 }
 
+/// Where `--guide-export` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum GuideExportFormat {
+    /// An Azure DevOps Wiki (git-backed `<project>.wiki`) folder: pages, `.attachments/`, `.order`.
+    #[value(name = "azure-devops-wiki")]
+    AzureDevopsWiki,
+    /// One Word document with the screenshots embedded (for SharePoint, OneDrive, Teams).
+    #[value(name = "docx")]
+    Docx,
+    /// One self-contained HTML page to copy into Microsoft Loop, Notion or Confluence.
+    #[value(name = "html")]
+    Html,
+}
+
+impl GuideExportFormat {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AzureDevopsWiki => astral_mcp::guide_export::AZURE_DEVOPS_WIKI,
+            Self::Docx => astral_mcp::guide_export::DOCX,
+            Self::Html => astral_mcp::guide_export::HTML,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct RunArgs {
     /// The project folder (or any folder inside it): the nearest one holding .astral/.
@@ -135,6 +166,21 @@ pub struct RunArgs {
     /// Evidence recorded per test, over each test's own setting.
     #[arg(long, value_enum)]
     pub record: Option<RecordArg>,
+    /// After the run, export every test that produced a guide (astral.test with `guide`) in this format; needs --guide-export-dir. Tests without a guide are skipped.
+    #[arg(long, value_enum, value_name = "FORMAT", requires = "guide_export_dir")]
+    pub guide_export: Option<GuideExportFormat>,
+    /// Folder the guide export is written into (the root of the wiki repo checkout, or the folder that gets the one docx or html file). Required with --guide-export.
+    #[arg(long, value_name = "DIR", requires = "guide_export")]
+    pub guide_export_dir: Option<PathBuf>,
+    /// azure-devops-wiki only: parent page titles the pages go under, /-separated, e.g. "Guides/Onboarding" (no parent page file is written).
+    #[arg(long, value_name = "PATH", requires = "guide_export")]
+    pub guide_wiki_path: Option<String>,
+    /// docx and html only: the document's title and file name (default: the guide's title when one test is exported, else "Guides").
+    #[arg(long, value_name = "TITLE", requires = "guide_export")]
+    pub guide_export_title: Option<String>,
+    /// Replace files that already exist in --guide-export-dir (default: refuse and write nothing).
+    #[arg(long, requires = "guide_export")]
+    pub guide_export_overwrite: bool,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -205,6 +251,21 @@ impl RunArgs {
                 return Err(Fatal::usage("--cdp-url drives an existing browser: it goes with --engine cdp, not lite"));
             }
         }
+        if let Some(p) = &self.guide_wiki_path {
+            astral_mcp::guide_export::wiki_folders(Some(p)).map_err(|e| Fatal::usage(format!("--guide-wiki-path: {e}")))?;
+        }
+        if let (Some(GuideExportFormat::Docx | GuideExportFormat::Html), Some(t)) = (self.guide_export, &self.guide_export_title) {
+            astral_mcp::guide_export::check_document_title(t).map_err(|e| Fatal::usage(format!("--guide-export-title: {e}")))?;
+        }
+        match self.guide_export {
+            Some(GuideExportFormat::AzureDevopsWiki) if self.guide_export_title.is_some() => {
+                return Err(Fatal::usage("--guide-export-title goes with --guide-export docx or html (a wiki page is named by its guide's title)"));
+            }
+            Some(GuideExportFormat::Docx | GuideExportFormat::Html) if self.guide_wiki_path.is_some() => {
+                return Err(Fatal::usage("--guide-wiki-path goes with --guide-export azure-devops-wiki, not docx or html"));
+            }
+            _ => {}
+        }
         for t in &self.tests {
             if !astral_mcp::saved::valid_id(t) {
                 return Err(Fatal::usage(format!("--test {t:?} is not a test id (lower-case letters, digits and -; see astral-test list)")));
@@ -274,6 +335,57 @@ mod tests {
         assert_eq!(r.record, Some(RecordArg::Off));
         assert!(r.bail);
         r.validate().unwrap();
+    }
+
+    #[test]
+    fn guide_export_flags() {
+        let r = run(&["run"]);
+        assert!(r.guide_export.is_none() && r.guide_export_dir.is_none() && !r.guide_export_overwrite);
+        let r = run(&["run", "--guide-export", "azure-devops-wiki", "--guide-export-dir", "/tmp/wiki", "--guide-wiki-path", "Guides/Onboarding", "--guide-export-overwrite"]);
+        assert_eq!(r.guide_export, Some(GuideExportFormat::AzureDevopsWiki));
+        assert_eq!(r.guide_export_dir, Some(PathBuf::from("/tmp/wiki")));
+        assert_eq!(r.guide_wiki_path.as_deref(), Some("Guides/Onboarding"));
+        assert!(r.guide_export_overwrite);
+        r.validate().unwrap();
+        // The dir is required with the format, and the other flags need the format.
+        for bad in [
+            &["run", "--guide-export", "azure-devops-wiki"][..],
+            &["run", "--guide-export-dir", "x"],
+            &["run", "--guide-wiki-path", "G"],
+            &["run", "--guide-export-overwrite"],
+            &["run", "--guide-export", "pdf", "--guide-export-dir", "x"],
+            &["run", "--guide-export-title", "T"],
+        ] {
+            assert_eq!(parse(bad).unwrap_err().exit_code(), 2, "{bad:?}");
+        }
+        assert!(run(&["run", "--guide-export", "azure-devops-wiki", "--guide-export-dir", "x", "--guide-wiki-path", ".."]).validate().unwrap_err().message.contains("--guide-wiki-path"));
+    }
+
+    #[test]
+    fn guide_export_office_formats() {
+        let r = run(&["run", "--guide-export", "docx", "--guide-export-dir", "/tmp/out", "--guide-export-title", "Onboarding"]);
+        assert_eq!(r.guide_export, Some(GuideExportFormat::Docx));
+        assert_eq!(r.guide_export_title.as_deref(), Some("Onboarding"));
+        r.validate().unwrap();
+        let r = run(&["run", "--guide-export", "html", "--guide-export-dir", "/tmp/out"]);
+        assert_eq!(r.guide_export, Some(GuideExportFormat::Html));
+        assert!(r.guide_export_title.is_none());
+        r.validate().unwrap();
+        assert_eq!((GuideExportFormat::Docx.as_str(), GuideExportFormat::Html.as_str()), ("docx", "html"));
+        // A flag of the other family is a usage error, not silently ignored.
+        for args in [
+            &["run", "--guide-export", "docx", "--guide-export-dir", "x", "--guide-wiki-path", "G"][..],
+            &["run", "--guide-export", "html", "--guide-export-dir", "x", "--guide-wiki-path", "G"],
+        ] {
+            assert!(run(args).validate().unwrap_err().message.contains("azure-devops-wiki"), "{args:?}");
+        }
+        // A title that cannot be a file name fails before any test runs.
+        for t in ["README", "CLAUDE.local", "..."] {
+            let e = run(&["run", "--guide-export", "docx", "--guide-export-dir", "x", "--guide-export-title", t]).validate().unwrap_err();
+            assert!(e.message.contains("--guide-export-title"), "{t}: {}", e.message);
+        }
+        let e = run(&["run", "--guide-export", "azure-devops-wiki", "--guide-export-dir", "x", "--guide-export-title", "T"]).validate().unwrap_err();
+        assert!(e.message.contains("docx or html"), "{}", e.message);
     }
 
     #[test]

@@ -37,6 +37,7 @@ struct Fake {
     settings: Mutex<Settings>,
     page: Mutex<Page>,
     runs: PathBuf,
+    projects: Mutex<Vec<PathBuf>>,
 }
 
 /// A tiny but well-formed PNG (the APNG assembler copies its chunks).
@@ -70,6 +71,9 @@ fn ref_of(args: &Value) -> String {
 }
 
 impl Host for Fake {
+    fn user_projects(&self) -> Vec<PathBuf> {
+        self.projects.lock().unwrap().clone()
+    }
     fn settings(&self) -> Settings {
         *self.settings.lock().unwrap()
     }
@@ -204,8 +208,8 @@ fn settings() -> Settings {
 async fn connect() -> (Arc<Fake>, McpServer<Fake>, Client, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let paths = DevPaths::in_dir(dir.path().join("dev"));
-    let host = Arc::new(Fake { hub: DevHub::new(), settings: Mutex::new(settings()), page: Mutex::default(), runs: dir.path().join("test-runs") });
-    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let host = Arc::new(Fake { hub: DevHub::new(), settings: Mutex::new(settings()), page: Mutex::default(), runs: dir.path().join("test-runs"), projects: Mutex::default() });
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(astral_mcp::audit::AuditLog::new(dir.path().join("audit.log")))).unwrap();
     let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
     let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
     tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
@@ -453,6 +457,176 @@ async fn guide_mode_writes_a_spanish_guide_and_masks_the_password() {
     assert!(host.page.lock().unwrap().marks.iter().any(|m| m["caption"] == "haz clic en «Pagar»"));
     // The secret field's on-page caption is the guide wording (the page fills it in for a sensitive field).
     assert!(host.page.lock().unwrap().marks.iter().any(|m| m["secretCaptions"]["password"].as_str().is_some_and(|c| c.starts_with("escribe tu contraseña en «"))));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_export_writes_an_azure_devops_wiki_tree() {
+    let (_host, _server, mut c, dir) = connect().await;
+    let guide = |title: &str| format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'en', title: '{title}', intro: 'Sign in and pay.'}}}});");
+    let mut ids = Vec::new();
+    for title in ["Pay: the basics", "Pay again"] {
+        let v = body(&c.call("run_script", json!({"code": guide(title), "timeoutMs": 30000})).await);
+        ids.push(v["result"]["id"].as_str().unwrap().to_owned());
+    }
+    let plain = body(&c.call("run_script", json!({"code": format!("return await astral.test('No guide here', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true}});"), "timeoutMs": 30000})).await);
+    let plain_id = plain["result"]["id"].as_str().unwrap().to_owned();
+
+    // The default folder is under the exports folder next to the runs.
+    let r = c.call("guide_export", json!({"runIds": ids, "format": "azure-devops-wiki", "wikiPath": "Guides/Onboarding"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    let out = PathBuf::from(v["outDir"].as_str().unwrap());
+    let exports = std::fs::canonicalize(dir.path().join("exports")).unwrap();
+    assert!(out.starts_with(&exports) && out.to_string_lossy().ends_with("-azure-devops-wiki"), "{out:?}");
+    // A second default export in the same second gets its own folder.
+    let v2 = body(&c.call("guide_export", json!({"runIds": ids, "format": "azure-devops-wiki"})).await);
+    let out2 = PathBuf::from(v2["outDir"].as_str().unwrap());
+    assert_ne!(out2, out, "the default folder is never reused");
+    assert!(out2.starts_with(&exports));
+    assert_eq!(v["pages"][0]["title"], "Pay: the basics");
+    assert_eq!(v["pages"][0]["file"], "Guides/Onboarding/Pay%3A-the-basics.md");
+    assert_eq!(v["pages"][1]["file"], "Guides/Onboarding/Pay-again.md");
+    assert!(v["attachments"].as_u64().unwrap() >= 2 && v["next"].as_str().unwrap().contains(".attachments"), "{v}");
+    assert_eq!(std::fs::read_to_string(out.join("Guides/Onboarding/.order")).unwrap(), "Pay%3A-the-basics\nPay-again\n");
+    assert!(!out.join("Guides.md").exists() && !out.join("Guides/Onboarding.md").exists());
+    let page = std::fs::read_to_string(out.join("Guides/Onboarding/Pay%3A-the-basics.md")).unwrap();
+    let mut links = 0;
+    for part in page.split("](").skip(1) {
+        let f = part.split(')').next().unwrap();
+        assert!(f.starts_with("/.attachments/pay-the-basics-") && f.ends_with(".png") && out.join(f.trim_start_matches('/')).is_file(), "{f}");
+        links += 1;
+    }
+    assert!(links >= 2, "{page}");
+    assert!(!page.contains(PASSWORD) && !all_text(&out).contains(PASSWORD));
+    // The two runs share file names but not attachments.
+    assert_eq!(std::fs::read_dir(out.join(".attachments")).unwrap().count() as u64, v["attachments"].as_u64().unwrap());
+
+    // An explicit folder inside the exports folder, again without overwrite: refused, nothing new.
+    let again = exports.join("mine");
+    let args = json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": again.display().to_string()});
+    assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
+    let r = c.call("guide_export", args.clone()).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("already exists") && text(&r).contains(".md"), "{}", text(&r));
+    let mut over = args.clone();
+    over["overwrite"] = json!(true);
+    assert_ne!(c.call("guide_export", over).await["isError"], true);
+
+    // The audit log says where it wrote and what.
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    let line = audit.lines().find(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"created\":[\"")).expect("an audit line with the created files");
+    let rec: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(rec["detail"]["overwrite"], false);
+    assert!(rec["detail"]["outDir"].as_str().unwrap().contains("azure-devops-wiki") && rec["detail"]["created"].as_array().unwrap().len() >= 5, "{rec}");
+    assert!(audit.lines().any(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"ok\":false")), "refusals are audited too");
+    assert!(audit.lines().any(|l| l.contains("\"overwrite\":true") && l.contains("\"replaced\":[\"")), "{audit}");
+
+    // Not callable from a script, like test_run.
+    let code = format!("return await astral.guideExport({{runIds: [{:?}], format: 'azure-devops-wiki'}});", ids[0]);
+    let r = c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await;
+    assert!(text(&r).contains("cannot run inside a script"), "{}", text(&r));
+
+    // Refusals.
+    for (args, want) in [
+        (json!({"runIds": [plain_id], "format": "azure-devops-wiki"}), "has no guide"),
+        (json!({"runIds": ids, "format": "pdf"}), "azure-devops-wiki, docx, html"),
+        (json!({"runIds": ids, "format": "docx", "wikiPath": "G"}), "wikiPath applies"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "title": "T"}), "title applies"),
+        (json!({"runIds": ids, "format": "html", "title": "README"}), "instructions"),
+        (json!({"runIds": [], "format": "azure-devops-wiki"}), "1 to 50"),
+        (json!({"runIds": ["20260101-000000-nope"], "format": "azure-devops-wiki"}), "no test run"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": "relative/dir"}), "absolute"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": format!("{}/exports/../x", dir.path().display())}), ".."),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": exports.join(".git").display().to_string()}), "dot-folder"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": std::env::temp_dir().join("astral-guide-export-elsewhere").display().to_string()}), "neither"),
+    ] {
+        let r = c.call("guide_export", args).await;
+        assert!(r["isError"] == true && text(&r).contains(want), "{want}: {}", text(&r));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_export_writes_one_docx_and_one_html() {
+    let (_host, _server, mut c, dir) = connect().await;
+    let guide = |title: &str| format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'en', title: '{title}', intro: 'Sign in and pay.'}}}});");
+    let mut ids = Vec::new();
+    for title in ["Pay: the basics", "Pay again"] {
+        let v = body(&c.call("run_script", json!({"code": guide(title), "timeoutMs": 30000})).await);
+        ids.push(v["result"]["id"].as_str().unwrap().to_owned());
+    }
+
+    // docx: default folder, the title param names the file.
+    let r = c.call("guide_export", json!({"runIds": ids, "format": "docx", "title": "Pay <&> guide"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    let exports = std::fs::canonicalize(dir.path().join("exports")).unwrap();
+    let out = PathBuf::from(v["outDir"].as_str().unwrap());
+    assert!(out.starts_with(&exports) && out.to_string_lossy().ends_with("-docx"), "{out:?}");
+    assert_eq!(v["file"], "Pay-%3C&%3E-guide.docx", "relative to outDir");
+    let file = out.join(v["file"].as_str().unwrap());
+    assert!(v["media"].as_u64().unwrap() >= 2 && v["media"].as_u64() <= v["images"].as_u64(), "{v}");
+    assert_eq!((v["pages"].as_u64(), v["steps"].as_u64().unwrap() >= 2, v["images"].as_u64().unwrap() >= 4), (Some(2), true, true), "{v}");
+    assert!(v["next"].as_str().unwrap().contains("SharePoint document library") && v["created"] == json!(["Pay-%3C&%3E-guide.docx"]), "{v}");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "one file, nothing else");
+    let bytes = std::fs::read(&file).unwrap();
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+    let has = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
+    assert!(has("[Content_Types].xml") && has("word/document.xml") && has("word/_rels/document.xml.rels") && has("Pay: the basics") && has("Pay again"));
+    // Stored entries: every embedded picture is a PNG in the file; a screenshot shown twice is embedded once.
+    let pngs = bytes.windows(8).filter(|w| *w == b"\x89PNG\r\n\x1a\n").count() as u64;
+    assert!(pngs >= 2 && pngs <= v["images"].as_u64().unwrap(), "{pngs} {v}");
+    assert!(!has(PASSWORD));
+
+    // html: no title, two runs, "Guides"; a project folder is not involved, so the exports folder rule applies.
+    let r = c.call("guide_export", json!({"runIds": ids, "format": "html"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    assert_eq!(v["file"], "Guides.html");
+    let file = PathBuf::from(v["outDir"].as_str().unwrap()).join("Guides.html");
+    assert!(file.is_file() && v["outDir"].as_str().unwrap().ends_with("-html"), "{v}");
+    let h = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(h.matches("data:image/png;base64,").count() as u64, v["images"].as_u64().unwrap());
+    assert_eq!(h.matches("<script").count(), 1);
+    assert!(h.contains("Content-Security-Policy") && h.contains("Pay: the basics") && !h.contains(PASSWORD));
+    assert!(v["next"].as_str().unwrap().contains("press Copy") && v["next"].as_str().unwrap().contains("not verified"), "{v}");
+
+    // An explicit folder: refuse a second time without overwrite, then replace; the audit says which.
+    let args = json!({"runIds": ids, "format": "html", "outDir": exports.join("mine").display().to_string(), "title": "Mine"});
+    assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
+    let r = c.call("guide_export", args.clone()).await;
+    assert!(r["isError"] == true && text(&r).contains("already exists") && text(&r).contains("Mine.html"), "{}", text(&r));
+    let mut over = args.clone();
+    over["overwrite"] = json!(true);
+    let v = body(&c.call("guide_export", over).await);
+    assert_eq!(v["replaced"], json!(["Mine.html"]));
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.lines().any(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"overwrite\":true") && l.contains("\"replaced\":[\"Mine.html\"]") && l.contains("\"format\":\"html\"") && l.contains("\"title\":\"Mine\"")), "{audit}");
+}
+
+/// In a project folder only a file this tool wrote is replaced; in Astral's exports folder any file is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_export_never_replaces_a_persons_own_file_in_a_project() {
+    let (host, _server, mut c, dir) = connect().await;
+    let proj = std::fs::canonicalize(dir.path()).unwrap().join("proj");
+    std::fs::create_dir_all(proj.join(".astral")).unwrap();
+    host.projects.lock().unwrap().push(proj.clone());
+    let code = format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'en', title: 'Pay', intro: 'Sign in and pay.'}}}});");
+    let id = body(&c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await)["result"]["id"].as_str().unwrap().to_owned();
+    let out = proj.join("docs-out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("index.html"), "mine").unwrap();
+    // A folder with someone's index.html is not a folder of exports.
+    let args = json!({"runIds": [id], "format": "html", "outDir": out.display().to_string(), "title": "index", "overwrite": true});
+    let r = c.call("guide_export", args).await;
+    assert!(r["isError"] == true && text(&r).contains("previous exports"), "{}", text(&r));
+    // In a fresh folder, an export is marked and may be replaced by the next one.
+    let fresh = proj.join("fresh");
+    let args = json!({"runIds": [id], "format": "docx", "outDir": fresh.display().to_string()});
+    assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
+    let mut over = args.clone();
+    over["overwrite"] = json!(true);
+    assert_eq!(body(&c.call("guide_export", over).await)["replaced"], json!(["Pay.docx"]));
+    assert_eq!(std::fs::read_to_string(out.join("index.html")).unwrap(), "mine");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

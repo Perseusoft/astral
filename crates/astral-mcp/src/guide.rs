@@ -131,7 +131,10 @@ fn safe_file(f: &str) -> Option<&str> {
 }
 
 /// Text as Markdown shows it literally: `<` and `>` as entities (no raw HTML),
-/// markup characters backslash-escaped, a leading `#` too.
+/// markup characters backslash-escaped (`|` and `$` too, for tables and math),
+/// a `#` that starts a line or sits right before a digit (a work-item link in
+/// Azure DevOps), and a line-start `:`, `-`, `+`, `=` or `<digits>.` (lists,
+/// setext headings, emoji and definition syntax).
 fn md(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for (i, l) in s.split('\n').enumerate() {
@@ -139,19 +142,37 @@ fn md(s: &str) -> String {
             out.push('\n');
         }
         let l = l.trim_end_matches('\r');
-        if l.trim_start().starts_with('#') {
+        let body = l.trim_start();
+        let lead = &l[..l.len() - body.len()];
+        out.push_str(lead);
+        let mut chars = body.chars().peekable();
+        let first = body.chars().next();
+        if matches!(first, Some('#' | ':' | '-' | '+' | '=')) {
             out.push('\\');
         }
-        for c in l.chars() {
+        let digits = body.chars().take_while(char::is_ascii_digit).count();
+        let mut at = 0;
+        while let Some(c) = chars.next() {
+            let ordered_dot = matches!(c, '.' | ')') && digits > 0 && at == digits;
+            let hash_digit = c == '#' && chars.peek().is_some_and(char::is_ascii_digit);
             match c {
                 '<' => out.push_str("&lt;"),
                 '>' => out.push_str("&gt;"),
-                '\\' | '[' | ']' | '!' | '`' | '*' | '_' => {
+                '\\' | '[' | ']' | '!' | '`' | '*' | '_' | '|' | '$' | '~' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                '#' if hash_digit && at != 0 => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                '.' | ')' if ordered_dot => {
                     out.push('\\');
                     out.push(c);
                 }
                 _ => out.push(c),
             }
+            at += 1;
         }
     }
     out
@@ -252,12 +273,58 @@ fn lang_of(r: &Report) -> Lang {
     Lang::from_code(r.guide.as_ref().map_or("en", |g| g.lang.as_str()))
 }
 
-/// The guide as Markdown.
+/// The page title: the guide's title, else the test's name, on one line.
+#[must_use]
+pub fn title(r: &Report) -> String {
+    head(r).0
+}
+
+/// The guide as Markdown, with images named by their file name in the run folder.
 #[must_use]
 pub fn markdown(r: &Report) -> String {
+    markdown_with(r, &|f| f.to_owned(), MdOpts::FULL)
+}
+
+/// What [`markdown_with`] leaves in.
+#[derive(Debug, Clone, Copy)]
+pub struct MdOpts {
+    /// The link to the recording.
+    pub recording: bool,
+    /// The `# Title` heading (a wiki shows the page title itself).
+    pub title: bool,
+    /// The screenshots of a step in which a secret was typed. Off, such a step
+    /// keeps its instructions but shows no picture: the screenshots taken
+    /// after typing show the form with what was typed in it.
+    pub secret_shots: bool,
+}
+
+impl MdOpts {
+    /// The guide as written next to the report.
+    pub const FULL: Self = Self {
+        recording: true,
+        title: true,
+        secret_shots: true,
+    };
+}
+
+/// A masked value was typed in this step (the report marks it with [`MASK`]).
+fn typed_secret(st: &Step) -> bool {
+    st.actions
+        .iter()
+        .any(|a| a.detail.as_deref() == Some(crate::testrun::MASK))
+}
+
+/// The guide as Markdown for a place other than the run folder: `image` maps
+/// each screenshot's file name to the link written for it.
+#[must_use]
+pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -> String {
     let lang = lang_of(r);
     let (title, intro) = head(r);
-    let mut m = format!("# {}\n\n", md(&title));
+    let mut m = if opts.title {
+        format!("# {}\n\n", md(&title))
+    } else {
+        String::new()
+    };
     if let Some(w) = warning(r, lang) {
         let _ = write!(m, "> **{}** {w}\n\n", lang.pick("Warning.", "Aviso."));
     }
@@ -270,24 +337,32 @@ pub fn markdown(r: &Report) -> String {
     let mut last_shot = None;
     for st in &r.steps {
         let _ = write!(m, "## {}. {}\n\n", st.index, md(&step_title(st, lang)));
-        let its = items(st);
+        let mut its = items(st);
+        let hide = !opts.secret_shots && typed_secret(st);
+        if hide {
+            for i in &mut its {
+                i.shot = None;
+            }
+        }
         for (i, it) in its.iter().enumerate() {
             let _ = write!(m, "{}. {}\n\n", i + 1, md(&it.text));
             if let Some(f) = it.shot {
                 let _ = write!(
                     m,
-                    "   ![{}]({f})\n\n",
-                    lang.pick("Screenshot", "Captura de pantalla")
+                    "   ![{}]({})\n\n",
+                    lang.pick("Screenshot", "Captura de pantalla"),
+                    image(f)
                 );
             }
         }
-        let fin = final_shot(st);
+        let fin = final_shot(st).filter(|_| !hide);
         if its.iter().all(|i| i.shot.is_none()) {
             if let Some(f) = fin {
                 let _ = write!(
                     m,
-                    "![{}]({f})\n\n",
-                    lang.pick("Screenshot", "Captura de pantalla")
+                    "![{}]({})\n\n",
+                    lang.pick("Screenshot", "Captura de pantalla"),
+                    image(f)
                 );
             }
         }
@@ -298,15 +373,16 @@ pub fn markdown(r: &Report) -> String {
                 lang.pick("This step failed.", "Este paso falló.")
             );
         }
-        last_shot = fin.or(last_shot);
+        last_shot = if hide { None } else { fin.or(last_shot) };
     }
     let _ = write!(m, "## {}\n\n", lang.pick("Result", "Resultado"));
     match last_shot {
         Some(f) => {
             let _ = write!(
                 m,
-                "![{}]({f})\n\n",
-                lang.pick("Final result", "Resultado final")
+                "![{}]({})\n\n",
+                lang.pick("Final result", "Resultado final"),
+                image(f)
             );
         }
         None => {
@@ -320,7 +396,7 @@ pub fn markdown(r: &Report) -> String {
             );
         }
     }
-    if let Some(f) = recording(r) {
+    if let Some(f) = opts.recording.then(|| self::recording(r)).flatten() {
         let _ = writeln!(
             m,
             "[{}]({f})",
@@ -328,6 +404,113 @@ pub fn markdown(r: &Report) -> String {
         );
     }
     m
+}
+
+/// One numbered instruction of a step and its screenshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocItem {
+    pub text: String,
+    /// Screenshot file name inside the run folder.
+    pub shot: Option<String>,
+}
+
+/// One step of a [`Doc`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocStep {
+    /// `N. Step name`.
+    pub heading: String,
+    pub items: Vec<DocItem>,
+    /// The step's final screenshot, when no instruction has one.
+    pub fallback_shot: Option<String>,
+    /// The "This step failed." line, when the step failed.
+    pub failed: Option<String>,
+}
+
+/// A guide as structure, for the formats that are not Markdown (`docx`, a
+/// self-contained HTML page). Built from the sealed report like the Markdown:
+/// secrets are masked, and a step in which a masked value was typed has no
+/// screenshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doc {
+    /// `en` or `es`.
+    pub lang: &'static str,
+    pub title: String,
+    /// The "did not complete, do not publish" text of a failed run.
+    pub warning: Option<(String, String)>,
+    /// Intro paragraphs (blank-line separated in the source).
+    pub intro: Vec<String>,
+    pub note: Option<String>,
+    pub steps: Vec<DocStep>,
+    pub screenshot_alt: &'static str,
+    pub result_heading: &'static str,
+    pub result_alt: &'static str,
+    /// The final screenshot, else `result_text` is shown.
+    pub result_shot: Option<String>,
+    pub result_text: &'static str,
+}
+
+/// The guide of `r` as a [`Doc`].
+#[must_use]
+pub fn doc(r: &Report) -> Doc {
+    let lang = lang_of(r);
+    let (title, intro) = head(r);
+    let mut steps = Vec::new();
+    let mut last_shot: Option<&str> = None;
+    for st in &r.steps {
+        let hide = typed_secret(st);
+        let mut its = items(st);
+        if hide {
+            for i in &mut its {
+                i.shot = None;
+            }
+        }
+        let fin = final_shot(st).filter(|_| !hide);
+        let fallback_shot = if its.iter().all(|i| i.shot.is_none()) {
+            fin.map(str::to_owned)
+        } else {
+            None
+        };
+        steps.push(DocStep {
+            heading: format!("{}. {}", st.index, step_title(st, lang)),
+            items: its
+                .into_iter()
+                .map(|i| DocItem {
+                    text: i.text,
+                    shot: i.shot.map(str::to_owned),
+                })
+                .collect(),
+            fallback_shot,
+            failed: (st.status == Status::Failed)
+                .then(|| lang.pick("This step failed.", "Este paso falló.").to_owned()),
+        });
+        last_shot = if hide { None } else { fin.or(last_shot) };
+    }
+    Doc {
+        lang: if lang == Lang::Es { "es" } else { "en" },
+        title,
+        warning: warning(r, lang).map(|w| (lang.pick("Warning.", "Aviso.").to_owned(), w)),
+        intro: intro
+            .map(|i| {
+                i.replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .trim()
+                    .split("\n\n")
+                    .map(|p| p.trim().to_owned())
+                    .filter(|p| !p.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        note: no_screenshots(r).then(|| no_screenshots_note(lang).to_owned()),
+        steps,
+        screenshot_alt: lang.pick("Screenshot", "Captura de pantalla"),
+        result_heading: lang.pick("Result", "Resultado"),
+        result_alt: lang.pick("Final result", "Resultado final"),
+        result_shot: last_shot.map(str::to_owned),
+        result_text: lang.pick(
+            "No final screenshot was recorded.",
+            "No se guardó ninguna captura final.",
+        ),
+    }
 }
 
 const STYLE: &str = "body{font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;color:#1c1f24;background:#fff;margin:0}\
@@ -622,6 +805,63 @@ mod tests {
         }
         let h = html(&r);
         assert!(h.contains("<style>") && !h.contains("<link") && !h.contains("<script"));
+    }
+
+    #[test]
+    fn markdown_with_maps_image_links_and_can_drop_the_recording() {
+        let mut r = run("en", Status::Passed);
+        r.video = Some(Video {
+            mp4: Some("recording.mp4".into()),
+            ..Video::default()
+        });
+        let md = markdown_with(&r, &|f| format!("/.attachments/x-{f}"), MdOpts { recording: false, title: false, secret_shots: true });
+        assert!(md.contains("](/.attachments/x-") && !md.contains("recording.mp4"), "{md}");
+        assert!(!md.starts_with("# "), "no title heading when asked: {md}");
+        assert!(markdown_with(&r, &|f| f.to_owned(), MdOpts::FULL).contains("(recording.mp4)"));
+    }
+
+    #[test]
+    fn secret_steps_can_drop_their_pictures() {
+        let mut r = run("en", Status::Passed);
+        let shots = |m: &str| m.matches("![").count();
+        let all = markdown(&r);
+        assert!(shots(&all) >= 2, "{all}");
+        r.steps[0].actions[0].detail = Some(MASK.into());
+        let hidden = markdown_with(&r, &|f| f.to_owned(), MdOpts { recording: true, title: true, secret_shots: false });
+        let step1 = hidden.split("## 2.").next().unwrap();
+        assert_eq!(shots(step1), 0, "step 1 typed a secret: {step1}");
+        assert!(shots(&hidden) < shots(&all), "other steps keep theirs: {hidden}");
+        assert_eq!(shots(&markdown(&r)), shots(&all), "guide.md next to the report is unchanged");
+    }
+
+    #[test]
+    fn md_escapes_table_math_workitem_and_line_start_syntax() {
+        for (input, want) in [
+            ("a | b", "a \\| b"),
+            ("costs $5 and $6", "costs \\$5 and \\$6"),
+            ("see #123 now", "see \\#123 now"),
+            ("#123", "\\#123"),
+            ("a # b", "a # b"),
+            (":smile: x", "\\:smile: x"),
+            ("- item", "\\- item"),
+            ("+ item", "\\+ item"),
+            ("=== x", "\\=== x"),
+            ("1. first", "1\\. first"),
+            ("12. first", "12\\. first"),
+            ("1) first", "1\\) first"),
+            ("a ~~b~~ c", "a \\~\\~b\\~\\~ c"),
+            ("see (1) there", "see (1) there"),
+            ("version 1.2", "version 1.2"),
+            ("line\n2. two", "line\n2\\. two"),
+            ("end: ok - fine", "end: ok - fine"),
+        ] {
+            assert_eq!(md(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_failed_run_carries_a_warning_marker() {
+        assert!(markdown(&run("en", Status::Failed)).contains("did not complete"));
     }
 
     #[test]

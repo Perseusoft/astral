@@ -124,6 +124,12 @@ user can open as `report.html`.
   test.
 - `test_history({id})`: a test's past runs, to tell a new failure from a flaky
   one.
+- `guide_export({runIds, format: "azure-devops-wiki" | "docx" | "html", outDir?, wikiPath?, title?})`:
+  writes guide-mode runs as an Azure DevOps Wiki folder (pages, `.attachments/`,
+  `.order`) to commit to the `<project>.wiki` repo, as one Word document
+  (`docx`: SharePoint, OneDrive, Teams) or as one self-contained HTML page with
+  a Copy button (`html`: Loop, Notion, Confluence); it never overwrites or
+  writes through symlinks, and is a tool only (not callable from `run_script`).
 - `envs.<name>.protected: true` marks a production-like env: only tests whose
   header has `readOnly: true` and that a person approved run there. The
   approval (Approve as read-only in the Tests panel) is kept outside the
