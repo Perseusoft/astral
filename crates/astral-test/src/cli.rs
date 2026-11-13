@@ -45,6 +45,9 @@ pub struct Cli {
     pub command: Command,
 }
 
+// Built once from argv; boxing RunArgs would only add noise. PathBuf is larger
+// on Windows, which is where clippy flags the size difference.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Run saved tests.
