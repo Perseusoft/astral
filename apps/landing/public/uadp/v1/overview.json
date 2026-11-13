@@ -9,7 +9,7 @@
   "links": [
     {
       "rel": "canonical",
-      "href": "https://astral.perseusoft.tech/"
+      "href": "https://astrallab.dev/"
     },
     {
       "rel": "collection",
@@ -54,8 +54,8 @@
           "value": "14 UADP services"
         }
       ],
-      "image_url": "https://astral.perseusoft.tech/logo-icon.svg",
-      "source_url": "https://astral.perseusoft.tech",
+      "image_url": "https://astrallab.dev/logo-icon.svg",
+      "source_url": "https://astrallab.dev",
       "links": [
         {
           "rel": "up",
@@ -64,7 +64,7 @@
         },
         {
           "rel": "canonical",
-          "href": "https://astral.perseusoft.tech/"
+          "href": "https://astrallab.dev/"
         },
         {
           "rel": "collection",

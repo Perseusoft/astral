@@ -9,7 +9,7 @@
   "links": [
     {
       "rel": "canonical",
-      "href": "https://astral.perseusoft.tech/docs"
+      "href": "https://astrallab.dev/docs"
     },
     {
       "rel": "up",
@@ -35,7 +35,7 @@
         },
         {
           "rel": "canonical",
-          "href": "https://astral.perseusoft.tech/docs"
+          "href": "https://astrallab.dev/docs"
         }
       ],
       "ext": {

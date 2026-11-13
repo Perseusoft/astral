@@ -9,5 +9,5 @@ export default defineConfig({
     plugins: [tailwindcss()],
   },
   output: "static",
-  site: "https://astral.perseusoft.tech",
+  site: "https://astrallab.dev",
 });

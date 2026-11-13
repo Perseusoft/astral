@@ -6,7 +6,7 @@
   "publisher": "perseusoft",
   "license": "MIT",
   "icon": "media/icon.png",
-  "homepage": "https://github.com/Perseusoft/astral/blob/main/docs/Astral_Integrations.md",
+  "homepage": "https://astrallab.dev/docs",
   "repository": {
     "type": "git",
     "url": "https://github.com/Perseusoft/astral.git",
