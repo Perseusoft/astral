@@ -13,6 +13,7 @@
 //! | [`host`] | `astral_mcp::server::Host` over a CDP browser: tabs are targets in a fresh browser context per test |
 //! | [`failure`] | what an agent needs to fix a failure: step, expected vs actual, URL, DOM excerpt, console |
 //! | [`run`] | the run: per test, replay through `astral_mcp::headless`, events, artifacts, exit code |
+//! | [`guides`] | `--guide-export`: guide runs written as an Azure DevOps Wiki folder |
 //! | [`list`] | `astral-test list`: tests, envs, collections, as text or JSON |
 //! | [`doctor`] | `astral-test doctor`: project, config, credentials and engines, checked |
 //!
@@ -29,6 +30,7 @@ pub mod doctor;
 pub mod engine;
 pub mod events;
 pub mod failure;
+pub mod guides;
 pub mod host;
 pub mod list;
 pub mod project;

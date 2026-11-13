@@ -27,6 +27,7 @@ use crate::events::{
     EnvRef, Event, Failure, FailureKind, ProjectRef, RunEnd, RunError, RunErrorKind, RunStart, RunStatus, Runner, StepEnd, StepStart, StepStatus, TestEnd, TestStart, TestStatus, Totals, ViewportRef,
 };
 use crate::failure;
+use crate::guides;
 use crate::host::BrowserHost;
 use crate::project::{self, Project, Selected, TestEntry};
 use crate::report::{self, Emitter};
@@ -200,6 +201,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     let mut totals = Totals::default();
     let mut exit = Exit::Pass;
     let mut stop_reason: Option<String> = None;
+    let mut run_dirs: Vec<PathBuf> = Vec::new();
     let total = cells.len();
     for (i, cell) in cells.iter().enumerate() {
         let sel = cell.sel;
@@ -243,6 +245,7 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
         let end = run_one(args, &proj, t, sel.env.clone(), cell, &eng, &host, &runner, &tracker, emitter, out).await;
         let status = end.status;
         let kind = end.failure.as_ref().map(|f| f.kind);
+        run_dirs.extend(end.report_dir.as_deref().map(PathBuf::from));
         totals.add(status);
         emitter.emit(&Event::TestEnd(end));
         match (status, kind) {
@@ -262,7 +265,24 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
     eng.shutdown().await;
     let (files, errs) = emitter.finish();
     let junit = files.iter().find(|p| p.ends_with("junit.xml")).map(|p| p.display().to_string());
-    let error = errs.first().map(|e| RunError { kind: RunErrorKind::Usage, message: e.clone(), hint: None });
+    let mut error = errs.first().map(|e| RunError { kind: RunErrorKind::Usage, message: e.clone(), hint: None });
+    if let Some(opts) = guides::Options::from_args(args, absolute) {
+        match guides::export(&run_dirs, &opts) {
+            Ok(o) => {
+                for n in &o.notes {
+                    eprintln!("astral-test: guide export: {n}");
+                }
+                if let Some(e) = &o.exported {
+                    eprintln!("astral-test: guide export: {} page(s), {} attachment(s) in {}", e.pages.len(), e.attachments, opts.dir.display());
+                }
+            }
+            Err(message) => {
+                let message = format!("guide export to {} failed: {message}", opts.dir.display());
+                eprintln!("astral-test: {message}");
+                error.get_or_insert(RunError { kind: RunErrorKind::Usage, message, hint: Some("nothing was written for that export; fix the cause or pass --guide-export-overwrite".into()) });
+            }
+        }
+    }
     if error.is_some() {
         exit = exit.worst(Exit::Usage);
     }
