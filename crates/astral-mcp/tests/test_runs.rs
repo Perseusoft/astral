@@ -205,7 +205,7 @@ async fn connect() -> (Arc<Fake>, McpServer<Fake>, Client, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let paths = DevPaths::in_dir(dir.path().join("dev"));
     let host = Arc::new(Fake { hub: DevHub::new(), settings: Mutex::new(settings()), page: Mutex::default(), runs: dir.path().join("test-runs") });
-    let server = McpServer::start(Arc::clone(&host), paths.clone(), None).unwrap();
+    let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(astral_mcp::audit::AuditLog::new(dir.path().join("audit.log")))).unwrap();
     let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
     let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
     tokio::spawn(async move { bridge::run(&paths, bridge_in, bridge_out).await });
@@ -472,7 +472,13 @@ async fn guide_export_writes_an_azure_devops_wiki_tree() {
     assert_ne!(r["isError"], true, "{r}");
     let v = body(&r);
     let out = PathBuf::from(v["outDir"].as_str().unwrap());
-    assert!(out.starts_with(dir.path().join("exports")) && out.to_string_lossy().ends_with("-azure-devops-wiki"), "{out:?}");
+    let exports = std::fs::canonicalize(dir.path().join("exports")).unwrap();
+    assert!(out.starts_with(&exports) && out.to_string_lossy().ends_with("-azure-devops-wiki"), "{out:?}");
+    // A second default export in the same second gets its own folder.
+    let v2 = body(&c.call("guide_export", json!({"runIds": ids, "format": "azure-devops-wiki"})).await);
+    let out2 = PathBuf::from(v2["outDir"].as_str().unwrap());
+    assert_ne!(out2, out, "the default folder is never reused");
+    assert!(out2.starts_with(&exports));
     assert_eq!(v["pages"][0]["title"], "Pay: the basics");
     assert_eq!(v["pages"][0]["file"], "Guides/Onboarding/Pay%3A-the-basics.md");
     assert_eq!(v["pages"][1]["file"], "Guides/Onboarding/Pay-again.md");
@@ -492,7 +498,7 @@ async fn guide_export_writes_an_azure_devops_wiki_tree() {
     assert_eq!(std::fs::read_dir(out.join(".attachments")).unwrap().count() as u64, v["attachments"].as_u64().unwrap());
 
     // An explicit folder inside the exports folder, again without overwrite: refused, nothing new.
-    let again = dir.path().join("exports").join("mine");
+    let again = exports.join("mine");
     let args = json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": again.display().to_string()});
     assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
     let r = c.call("guide_export", args.clone()).await;
@@ -502,6 +508,20 @@ async fn guide_export_writes_an_azure_devops_wiki_tree() {
     over["overwrite"] = json!(true);
     assert_ne!(c.call("guide_export", over).await["isError"], true);
 
+    // The audit log says where it wrote and what.
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    let line = audit.lines().find(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"created\":[\"")).expect("an audit line with the created files");
+    let rec: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(rec["detail"]["overwrite"], false);
+    assert!(rec["detail"]["outDir"].as_str().unwrap().contains("azure-devops-wiki") && rec["detail"]["created"].as_array().unwrap().len() >= 5, "{rec}");
+    assert!(audit.lines().any(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"ok\":false")), "refusals are audited too");
+    assert!(audit.lines().any(|l| l.contains("\"overwrite\":true") && l.contains("\"replaced\":[\"")), "{audit}");
+
+    // Not callable from a script, like test_run.
+    let code = format!("return await astral.guideExport({{runIds: [{:?}], format: 'azure-devops-wiki'}});", ids[0]);
+    let r = c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await;
+    assert!(text(&r).contains("cannot run inside a script"), "{}", text(&r));
+
     // Refusals.
     for (args, want) in [
         (json!({"runIds": [plain_id], "format": "azure-devops-wiki"}), "has no guide"),
@@ -510,6 +530,7 @@ async fn guide_export_writes_an_azure_devops_wiki_tree() {
         (json!({"runIds": ["20260101-000000-nope"], "format": "azure-devops-wiki"}), "no test run"),
         (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": "relative/dir"}), "absolute"),
         (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": format!("{}/exports/../x", dir.path().display())}), ".."),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": exports.join(".git").display().to_string()}), "dot-folder"),
         (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": std::env::temp_dir().join("astral-guide-export-elsewhere").display().to_string()}), "neither"),
     ] {
         let r = c.call("guide_export", args).await;

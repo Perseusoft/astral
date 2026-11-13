@@ -1540,7 +1540,7 @@
       "name": "collections_list"
     },
     {
-      "description": "Export guide-mode test runs (astral.test with guide) as an Azure DevOps Wiki folder to commit to the <project>.wiki git repo: one page per run (the guide's title) with screenshots in .attachments/ linked absolutely from the wiki root, plus .order. Pages are regenerated from the runs' reports (masked), without the recording. Never overwrites an existing file unless overwrite is true (then nothing is written on a conflict). outDir must be an absolute path inside a project (its root or a folder in it); default <data_dir>/astral/exports/<timestamp>-azure-devops-wiki/. Returns {outDir, pages: [{title, file, runId}], attachments, orderFile, warnings, next}. A run without a guide is an error.",
+      "description": "Export guide-mode test runs (astral.test with guide) as an Azure DevOps Wiki folder to commit to the <project>.wiki git repo: one page per run (the guide's title) with screenshots in .attachments/ linked absolutely from the wiki root, plus .order. Pages are regenerated from the runs' reports (secrets masked), without the title heading or the recording, and steps in which a secret was typed carry no screenshots. Everything is checked before anything is written; existing pages and attachments are an error unless overwrite is true; symlinks, dot-folders and file names such as README or CLAUDE are refused; if a write fails, the files it created are removed. outDir must be an absolute path inside a project (a new or empty folder, or a checkout of the wiki repo) or Astral's exports folder; default <data_dir>/astral/exports/<timestamp>-azure-devops-wiki/. Best: outDir = the wiki repo checkout added as a project, so .order is merged. Returns {outDir, pages: [{title, file, runId}], attachments, orderFile, created, replaced, warnings, next}. A run without a guide is an error. Not available inside run_script.",
       "group": "tests",
       "inputSchema": {
         "additionalProperties": false,
@@ -1553,7 +1553,7 @@
             "type": "string"
           },
           "outDir": {
-            "description": "Absolute folder to write into: a project root or a folder inside one. Default: Astral's exports folder, in a new timestamped subfolder",
+            "description": "Absolute folder to write into: inside a project (new, empty or an existing wiki checkout; no dot-folders) or inside Astral's exports folder. Default: a new timestamped subfolder of Astral's exports folder",
             "type": "string"
           },
           "overwrite": {

@@ -983,7 +983,8 @@ impl<H: Host> ServerHandler for Handler<H> {
             Ok(Out::PageError { audit, .. }) => Some(audit.clone()),
             Ok(_) => None,
         };
-        self.record(&tool, tab_id, err_text.as_deref());
+        let detail = (tool == "guide_export").then(|| guide_export_audit(&args, &result));
+        self.record_full(&tool, tab_id, err_text.as_deref(), None, detail.as_ref());
         Ok(match result {
             Ok(out @ Out::PageError { .. }) => CallToolResult::error(out.into_content()),
             Ok(out) => CallToolResult::success(out.into_content()),
@@ -1167,6 +1168,24 @@ impl Out {
 
 pub(crate) type ToolOut = Result<Out, String>;
 
+/// The audit detail of a `guide_export` call: where it wrote (the resolved
+/// folder when it succeeded, the requested one otherwise), whether it could
+/// overwrite, and the files it created and replaced (capped).
+fn guide_export_audit(args: &Map<String, Value>, result: &ToolOut) -> Value {
+    let cap = |v: Option<&Value>| -> Vec<Value> { v.and_then(Value::as_array).map(|a| a.iter().take(200).cloned().collect()).unwrap_or_default() };
+    let done = match result {
+        Ok(Out::Plain(v)) => Some(v),
+        _ => None,
+    };
+    let out_dir = done.and_then(|v| v.get("outDir")).and_then(Value::as_str).or_else(|| arg_str(args, "outDir")).map(|d| clean_text(d, 300, false));
+    serde_json::json!({
+        "outDir": out_dir,
+        "overwrite": arg_bool(args, "overwrite"),
+        "created": cap(done.and_then(|v| v.get("created"))),
+        "replaced": cap(done.and_then(|v| v.get("replaced"))),
+    })
+}
+
 impl<H: Host> Handler<H> {
     /// Audit line + activity event for one call (or one `batch` step).
     pub(crate) fn record(&self, tool: &str, tab_id: Option<String>, error: Option<&str>) {
@@ -1176,6 +1195,11 @@ impl<H: Host> Handler<H> {
     /// [`Self::record`] for a call made on the agent's behalf by another tool
     /// (`via`: `run_script:<runId>`).
     pub(crate) fn record_via(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>) {
+        self.record_full(tool, tab_id, error, via, None);
+    }
+
+    /// [`Self::record_via`] with what a file-writing tool did.
+    pub(crate) fn record_full(&self, tool: &str, tab_id: Option<String>, error: Option<&str>, via: Option<&str>, detail: Option<&Value>) {
         let ts = now_ms();
         let tool = clean_text(tool, 64, false);
         if let Some(audit) = &self.shared.audit {
@@ -1189,6 +1213,7 @@ impl<H: Host> Handler<H> {
                 ok: error.is_none(),
                 error,
                 via,
+                detail,
             });
         }
         self.shared.host.on_activity(Activity { session_id: self.session, tool, tab_id, ok: error.is_none(), ts });

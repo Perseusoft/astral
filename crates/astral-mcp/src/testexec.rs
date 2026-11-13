@@ -1421,13 +1421,16 @@ impl<H: Host> Handler<H> {
         };
         let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
         let exports = root.parent().map_or_else(|| root.join("exports"), |p| p.join("exports"));
+        std::fs::create_dir_all(&exports).map_err(|e| format!("could not create Astral's exports folder {}: {e}", exports.display()))?;
         let out = match arg_str_opt(args, "outDir") {
             Some(o) => {
-                let mut allowed: Vec<PathBuf> = self.projects().await.into_iter().map(|(p, _)| p).collect();
-                allowed.push(exports.clone());
-                ge::resolve_out_dir(o, &allowed)?
+                let projects: Vec<PathBuf> = self.projects().await.into_iter().map(|(p, _)| p).collect();
+                ge::resolve_out_dir(o, &projects, &exports)?
             }
-            None => exports.join(testrun::run_id_for(now_ms(), ge::AZURE_DEVOPS_WIKI)),
+            None => {
+                let base = testrun::run_id_for(now_ms(), ge::AZURE_DEVOPS_WIKI);
+                (1..1000).map(|n| exports.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| std::fs::symlink_metadata(p).is_err()).ok_or("could not find a free folder name in Astral's exports folder")?
+            }
         };
         let wiki_path = arg_str_opt(args, "wikiPath").map(str::to_owned);
         let overwrite = arg_bool(args, "overwrite");
@@ -1440,20 +1443,22 @@ impl<H: Host> Handler<H> {
             }
             let failed: Vec<String> = loaded.iter().filter(|(_, r, _)| r.status == Status::Failed).map(|(id, _, _)| id.clone()).collect();
             let runs: Vec<ge::RunInput<'_>> = loaded.iter().map(|(id, report, dir)| ge::RunInput { id, dir, report }).collect();
-            ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (e, failed))
+            ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (e, failed)).map_err(String::from)
         })
         .await
         .map_err(|e| e.to_string())??;
         let pages: Vec<Value> = exported.pages.iter().map(|p| json!({ "title": p.title, "file": p.file, "runId": p.run_id })).collect();
         let warnings: Vec<String> = failed.iter().map(|id| format!("run {id} failed: its page starts with a warning that the walkthrough did not complete; fix the flow and export a passing run before publishing")).collect();
         Ok(Out::Plain(json!({
-            "outDir": out.display().to_string(),
+            "outDir": exported.dir.display().to_string(),
             "format": format,
             "pages": pages,
             "attachments": exported.attachments,
             "orderFile": exported.order_file,
+            "created": exported.created,
+            "replaced": exported.replaced,
             "warnings": warnings,
-            "next": "Copy the contents of outDir to the root of the <project>.wiki git repo (the .attachments folder must sit at the wiki root, next to the pages), then git add, commit and push; or upload the pages and attachments with an Azure DevOps MCP. Review the pages first: they are regenerated from the runs' reports, not from an edited guide.md.",
+            "next": "Best: set outDir to a checkout of the <project>.wiki repo that Astral knows as a project (a new or empty folder, or one that already holds the wiki), so .order is merged with the pages already there; then review it, git add, commit and push. A fresh folder copied over the wiki root replaces the wiki's .order files, so merge them by hand in that case. .attachments/ must sit at the wiki root, next to the pages. Or upload the pages and attachments with an Azure DevOps MCP. The pages are regenerated from the runs' reports, not from an edited guide.md, and steps in which something secret was typed carry no screenshots.",
         })))
     }
 
