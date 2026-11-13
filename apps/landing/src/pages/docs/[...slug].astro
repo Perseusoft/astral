@@ -1,0 +1,12 @@
+---
+import DocsRoute from "../../components/docs/DocsRoute.astro";
+import { DOCS_SLUGS } from "../../i18n/locales";
+
+// English keeps the unprefixed URLs: /docs, /docs/connect, ...
+export function getStaticPaths() {
+  return DOCS_SLUGS.map((slug) => ({ params: { slug: slug === "index" ? undefined : slug }, props: { slug } }));
+}
+const { slug } = Astro.props;
+---
+
+<DocsRoute slug={slug} locale="en" />

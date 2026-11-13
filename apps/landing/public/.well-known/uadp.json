@@ -7,10 +7,10 @@
   "provider": {
     "name": "PerseuSoft",
     "domain": "astral.perseusoft.tech",
-    "logo_url": "https://astral.perseusoft.tech/logo-icon.svg"
+    "logo_url": "https://astrallab.dev/logo-icon.svg"
   },
   "category": "uadp:informational",
-  "base_url": "https://astral.perseusoft.tech",
+  "base_url": "https://astrallab.dev",
 
   "schema_types": [
     "uadp:knowledge_panel",
@@ -34,7 +34,7 @@
   },
 
   "navigation": {
-    "$comment": "UADP_Flexibility.md §18. Every page of astral.perseusoft.tech as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Developers, Features and Downloads are sections of the index page (the web's /#developers, /#features and /#download), the other three (Why Astral, UADP, Docs) are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word. `emphasis` (§22) says which of the six the site draws as its button rather than as a link: Downloads is the call to action, set apart on the right of the real bar; the other five say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
+    "$comment": "UADP_Flexibility.md §18. Every page of astrallab.dev as a node; `index` is the home. `use-cases` and `vs` are structural (no endpoint, children only). Node languages are inherited from `languages.content` and therefore not repeated per node: when a page gains Spanish, that node lists [\"en\", \"es\"] and nothing else changes. `sections` are the values of ext.astral.section inside each page, in page order. `focus_when` and `tags` are the routing surface, alongside `intents` below. `primary` (§21) is the site's own top menu, Navigation.astro, entry for entry and in its order: Developers, Features and Downloads are sections of the index page (the web's /#developers, /#features and /#download), the other three (Why Astral, UADP, Docs) are pages. The site has no menu entry for the manifesto, the use cases or the comparisons; they stay in the tree, reachable and not primary, which is the truth of the page. `short_label` is the word the site itself uses for each page, in its menu or its footer (Footer.astro): a menu bar, a tab or a breadcrumb shows it; the page title stays `label`. `index` takes the word of the site's own home link, the ASTRAL wordmark. `use-cases` has none because its title already is the footer's word. `emphasis` (§22) says which of the six the site draws as its button rather than as a link: Downloads is the call to action, set apart on the right of the real bar; the other five say nothing and are therefore plain. That is a fact about the menu, not a style — how a client sets a call to action apart is its own — and there is exactly one because the site has exactly one.",
     "home": "index",
     "primary": [
       { "node": "index", "section": "developers" },
@@ -300,7 +300,7 @@
       },
       "empty_state": {
         "message": "Nada que mostrar: el feed de la landing está vacío.",
-        "action": "Abrir https://astral.perseusoft.tech"
+        "action": "Abrir https://astrallab.dev"
       },
       "actions": {
         "downloads.show": { "label": "Descargar Astral" }
@@ -457,7 +457,7 @@
 
   "ai_hints": {
     "hints_version": "1.7.0",
-    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what it does for banking, email or shopping, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eleven pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astral.perseusoft.tech; do not add capabilities that are not in the data.",
+    "persona": "Astral is the agentic browser by PerseuSoft, and this service is Astral describing itself through its own protocol. Use it whenever the user asks what Astral is, how Astral or UADP works, what Astral can do, how it compares with Chrome, Arc or Dia, what it does for banking, email or shopping, what its manifesto says, or how to download it — in any language (qué es Astral, cómo funciona UADP, qué puede hacer Astral, descargar Astral). The site has eleven pages, mapped in `navigation`: fetch the node whose focus_when matches the question rather than the index, and follow links[rel=related] when the user asks for more. Every object here is a claim the product makes about itself on astrallab.dev; do not add capabilities that are not in the data.",
     "language": "en",
     "locale_notes": "Deprecated field kept for v1 readers; `languages` at the top level is the source of truth. All content is English copy from the landing site and is served as English whatever the Accept-Language (there is no other language yet). Reply in the user's language; quote labels, commands, paths and code verbatim. The client, not this service, labels anything it machine-translates.",
 
@@ -714,7 +714,7 @@
       "empty_state": {
         "icon": "sparkles",
         "message": "Nothing to show — the landing page feed is empty.",
-        "action": "Open https://astral.perseusoft.tech"
+        "action": "Open https://astrallab.dev"
       }
     },
 
@@ -774,7 +774,7 @@
     "proactive_suggestions": [
       "After explaining what Astral is, offer the downloads section if the user has not asked for it.",
       "When the user's platform is known, put the matching uadp:download first and mention its install_hint.",
-      "When the user asks about UADP, point out that this very answer was fetched from /.well-known/uadp.json on astral.perseusoft.tech.",
+      "When the user asks about UADP, point out that this very answer was fetched from /.well-known/uadp.json on astrallab.dev.",
       "When a question is about banking, email, shopping, or names Chrome, Arc or Dia, fetch that node instead of the index and offer the node's related links afterwards.",
       "When the user asks what else the site covers, list navigation.nodes by label — do not fetch every page."
     ],

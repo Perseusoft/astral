@@ -44,7 +44,7 @@ export async function GET() {
     lang: "en",
     total: items.length,
     links: [
-      { rel: "canonical", href: "https://astral.perseusoft.tech/" },
+      { rel: "canonical", href: "https://astrallab.dev/" },
       { rel: "collection", node: "index", href: "/uadp/v1/page", label: "Astral — The Agentic Browser" },
     ],
     release_manifest: index.release_manifest,

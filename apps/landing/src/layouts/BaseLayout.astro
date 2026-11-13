@@ -9,6 +9,14 @@ interface Props {
   imageAlt?: string;
   structuredData?: any | any[];
   noindex?: boolean;
+  /** `<html lang>`; English unless a page is translated. */
+  lang?: string;
+  /** Open Graph locale, e.g. `es_ES`. */
+  ogLocale?: string;
+  /** Translations of this page: hreflang plus its path. The first `x-default` entry is added from `defaultPath`. */
+  alternates?: { hreflang: string; path: string }[];
+  /** Path of the `x-default` alternate. */
+  defaultPath?: string;
 }
 
 const DEFAULT_DESCRIPTION =
@@ -22,6 +30,10 @@ const {
   imageAlt = "Astral — The Agentic Browser",
   structuredData,
   noindex = false,
+  lang = "en",
+  ogLocale = "en_US",
+  alternates = [],
+  defaultPath,
 } = Astro.props;
 
 const gaId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID ?? "G-0ESLGYLRJG";
@@ -67,7 +79,7 @@ const baseJsonLd = [
       priceCurrency: "USD",
     },
     description: DEFAULT_DESCRIPTION,
-    url: "https://astral.perseusoft.tech",
+    url: "https://astrallab.dev",
   },
 ];
 
@@ -76,7 +88,7 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
 ---
 
 <!doctype html>
-<html lang="en" class="dark">
+<html lang={lang} class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -91,6 +103,10 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
 
     <!-- Canonical -->
     <link rel="canonical" href={canonical.href} />
+    {alternates.map((a) => (
+      <link rel="alternate" hreflang={a.hreflang} href={new URL(a.path, Astro.site).href} />
+    ))}
+    {defaultPath && <link rel="alternate" hreflang="x-default" href={new URL(defaultPath, Astro.site).href} />}
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -121,7 +137,7 @@ const allJsonLd = [...baseJsonLd, ...extraJsonLd];
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content={imageAlt} />
     <meta property="og:site_name" content="Astral" />
-    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale" content={ogLocale} />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />

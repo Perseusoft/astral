@@ -1,0 +1,211 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import Code from "../Code.astro";
+import type { Locale } from "../../../i18n/locales";
+import { getDocs, makeR } from "../../../i18n/docs";
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const r = makeR(locale);
+const d = getDocs(locale).connect;
+
+// Source of truth: docs/Astral_Integrations.md and crates/astral-mcp/src/setup/clients.rs
+// (locations verified against each client's docs on 2026-11-09).
+// Commands, file names, JSON and links stay as they are on every locale; the
+// prose of each client (name, where, file, note) comes from the dictionary.
+const BIN = "/Applications/Astral.app/Contents/MacOS/astral-mcp";
+const json = (key: string, typed: boolean) =>
+  `{\n  "${key}": {\n    "astral": {\n${typed ? '      "type": "stdio",\n' : ""}      "command": "${BIN}",\n      "args": []\n    }\n  }\n}`;
+
+interface Client {
+  id: string;
+  command: string;
+  snippet: string;
+  source: { label: string; href: string }[];
+}
+
+const clients: Client[] = [
+  {
+    id: "claude-code",
+    command: "astral-mcp setup --client claude-code --project .",
+    snippet: `${json("mcpServers", true)}\n\n# user scope, every project:\nclaude mcp add --scope user astral -- ${BIN}`,
+    source: [{ label: "Claude Code: MCP", href: "https://code.claude.com/docs/en/mcp" }],
+  },
+  {
+    id: "codex",
+    command: "astral-mcp setup --client codex",
+    snippet: `[mcp_servers.astral]\ncommand = "${BIN}"\nargs = []`,
+    source: [{ label: "Codex: MCP", href: "https://developers.openai.com/codex/mcp" }],
+  },
+  {
+    id: "vscode",
+    command: "astral-mcp setup --client vscode --project .",
+    snippet: json("servers", true),
+    source: [
+      { label: "VS Code: MCP configuration reference", href: "https://code.visualstudio.com/docs/agents/reference/mcp-configuration" },
+      { label: "VS Code: Add MCP servers", href: "https://code.visualstudio.com/docs/agent-customization/mcp-servers" },
+    ],
+  },
+  {
+    id: "cursor",
+    command: "astral-mcp setup --client cursor",
+    snippet: json("mcpServers", false),
+    source: [{ label: "Cursor: MCP", href: "https://cursor.com/docs/mcp" }],
+  },
+  {
+    id: "windsurf",
+    command: "astral-mcp setup --client windsurf",
+    snippet: json("mcpServers", false),
+    source: [
+      { label: "Devin CLI: configuration import", href: "https://docs.devin.ai/cli/reference/configuration/read-config-from" },
+      { label: "VS Code: MCP configuration reference", href: "https://code.visualstudio.com/docs/agents/reference/mcp-configuration" },
+    ],
+  },
+  {
+    id: "antigravity",
+    command: "astral-mcp setup --client antigravity",
+    snippet: json("mcpServers", false),
+    source: [{ label: "Antigravity: MCP", href: "https://antigravity.google/docs/mcp" }],
+  },
+  {
+    id: "gemini-cli",
+    command: "astral-mcp setup --client gemini-cli",
+    snippet: json("mcpServers", false),
+    source: [
+      { label: "Gemini CLI: MCP servers", href: "https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md" },
+      { label: "Gemini CLI: configuration", href: "https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/configuration.md" },
+    ],
+  },
+  {
+    id: "jetbrains",
+    command: "astral-mcp setup --client jetbrains --print",
+    snippet: json("mcpServers", false),
+    source: [{ label: "JetBrains: AI Assistant MCP", href: "https://www.jetbrains.com/help/ai-assistant/mcp.html" }],
+  },
+  {
+    id: "orca",
+    command: "astral-mcp setup --client orca --print",
+    snippet: `# Settings → Integrations → MCP → command:\n${BIN}`,
+    source: [{ label: "Orca docs", href: "https://www.onorca.dev/docs/cli/skills" }],
+  },
+];
+
+const opencodeV2 = `{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "astral": {
+        "type": "local",
+        "command": ["${BIN}"]
+      }
+    }
+  }
+}`;
+const opencodeV1 = `{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "astral": {
+      "type": "local",
+      "command": ["${BIN}"],
+      "enabled": true
+    }
+  }
+}`;
+
+const setupCode = `"${BIN}" setup --client <name> [--project [DIR] | --global] [--print] [--dry-run] [--instructions] [--binary PATH]\n"${BIN}" setup --client all-detected --dry-run\n"${BIN}" setup --list`;
+const optionKeys = ["--client", "--project [DIR]", "--global", "--print", "--dry-run", "--instructions", "--binary PATH", "--list"];
+---
+
+<DocsLayout locale={locale} slug="connect">
+  <h1>{d.h1}</h1>
+  <p class="lead" set:html={r(d.lead)} />
+
+  <h2 id="before">{d.beforeH}</h2>
+  <ul>
+    {d.beforeItems.map((item) => <li set:html={r(item.replace("{BIN}", BIN))} />)}
+  </ul>
+
+  <h2 id="setup">{d.setupH}</h2>
+  <p set:html={r(d.setup1)} />
+  <Code code={setupCode} />
+  <p set:html={r(d.setup2)} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thOption}</th><th>{d.thEffect}</th></tr></thead>
+      <tbody>
+        {optionKeys.map((k, i) => <tr><td><code>{k}</code></td><td set:html={r(d.optionRows[i])} /></tr>)}
+      </tbody>
+    </table>
+  </div>
+  <p set:html={r(d.setup3)} />
+
+  <h2 id="clients">{d.clientsH}</h2>
+  <ul>
+    {clients.map((c) => <li><a href={`#${c.id}`}>{d.clients[c.id].name}</a></li>)}
+    <li><a href="#opencode">OpenCode</a></li>
+    <li><a href="#any">{d.anyTitle}</a></li>
+  </ul>
+
+  {clients.map((c) => (
+    <>
+      <h3 id={c.id}>{d.clients[c.id].name}</h3>
+      <Code code={c.command} />
+      <p set:html={r(d.clients[c.id].where)} />
+      <details>
+        <summary>{d.manualConfig} {d.clients[c.id].file}</summary>
+        <Code code={c.snippet} />
+        <p set:html={r(d.macPath)} />
+      </details>
+      {d.clients[c.id].note && <p set:html={r(d.clients[c.id].note)} />}
+      <p>
+        {d.source}{" "}
+        {c.source.map((s, i) => (
+          <>{i > 0 && ", "}<a href={s.href}>{s.label}</a></>
+        ))}
+        .
+      </p>
+    </>
+  ))}
+
+  <h3 id="opencode">OpenCode</h3>
+  <p set:html={r(d.opencode1)} />
+  <Code code={`opencode mcp add astral -- ${BIN}\nopencode mcp list`} />
+  <p set:html={r(d.opencode2)} />
+  <details>
+    <summary>{d.manualConfig} opencode.jsonc ({d.opencodeV2})</summary>
+    <Code code={opencodeV2} />
+  </details>
+  <details>
+    <summary>{d.manualConfig} opencode.jsonc ({d.opencodeV1})</summary>
+    <Code code={opencodeV1} />
+    <p set:html={r(d.opencodeV1Note)} />
+  </details>
+  <p set:html={r(d.opencodeSource)} />
+
+  <h3 id="any">{d.anyTitle}</h3>
+  <p>{d.any1}</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thField}</th><th>{d.thValueCol}</th></tr></thead>
+      <tbody>
+        <tr><td>{d.fieldTransport}</td><td>stdio</td></tr>
+        <tr><td>{d.fieldCommand}</td><td set:html={r(d.fieldCommandValue.replace("{BIN}", BIN))} /></tr>
+        <tr><td>{d.fieldArgs}</td><td>{d.none}</td></tr>
+        <tr><td>{d.fieldEnv}</td><td>{d.none}</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p set:html={r(d.any2)} />
+
+  <h2 id="verify">{d.verifyH}</h2>
+  <p>{d.verify1}</p>
+  <Code code={d.verifyPrompt} />
+  <p set:html={r(d.verify2)} />
+
+  <h3 id="troubleshooting">{d.troubleH}</h3>
+  <ul>
+    {d.troubleItems.map((item) => <li set:html={r(item)} />)}
+  </ul>
+</DocsLayout>

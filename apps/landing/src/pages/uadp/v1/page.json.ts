@@ -38,7 +38,7 @@ export function GET() {
     lang: "en",
     total: items.length,
     links: [
-      { rel: "canonical", href: "https://astral.perseusoft.tech/" },
+      { rel: "canonical", href: "https://astrallab.dev/" },
       { rel: "collection", node: "manifesto", href: "/uadp/v1/pages/manifesto", label: "The Agentic Web Manifesto" },
       { rel: "collection", node: "uadp", href: "/uadp/v1/pages/uadp", label: "UADP — Universal Agentic Data Protocol" },
       { rel: "collection", node: "agentic-browser", href: "/uadp/v1/pages/agentic-browser", label: "What is an Agentic Browser?" },

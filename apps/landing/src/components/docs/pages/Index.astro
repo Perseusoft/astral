@@ -1,0 +1,50 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import Code from "../Code.astro";
+import type { Locale } from "../../../i18n/locales";
+import { getDocs, makeR } from "../../../i18n/docs";
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const r = makeR(locale);
+import ClientSwitcher from "../../ClientSwitcher.tsx";
+import { fmt } from "../../../i18n/locales";
+import { tools, groups } from "../../../lib/mcp-tools";
+const d = getDocs(locale).index;
+---
+
+<DocsLayout locale={locale} slug="index">
+  <h1>{d.h1}</h1>
+  <p class="lead" set:html={r(d.lead)} />
+
+  <h2 id="what-an-agent-can-do">{d.canH}</h2>
+  <ul>
+    {d.can.map((item) => <li set:html={r(item)} />)}
+  </ul>
+  <p set:html={r(fmt(d.canTools, { tools: tools.length, groups: groups.length }))} />
+
+  <h2 id="install">{d.installH}</h2>
+  <p set:html={r(d.install)} />
+
+  <h2 id="developer-mode">{d.devH}</h2>
+  <ol>
+    {d.devSteps.map((item) => <li set:html={r(item)} />)}
+  </ol>
+  <p set:html={r(d.devAfter)} />
+
+  <h2 id="connect">{d.connectH}</h2>
+  <p set:html={r(d.connect1)} />
+  <div class="not-prose my-4">
+    <ClientSwitcher client:visible labels={d.switcher} />
+  </div>
+  <p set:html={r(d.connect2)} />
+
+  <h2 id="first-prompt">{d.promptH}</h2>
+  <p set:html={r(d.prompt1)} />
+  <Code code={d.promptCode1} />
+  <p set:html={r(d.prompt2)} />
+  <Code code={d.promptCode2} />
+  <p set:html={r(d.next)} />
+</DocsLayout>

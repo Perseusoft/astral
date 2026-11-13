@@ -1,0 +1,31 @@
+---
+/** Picks the page component of a docs slug. Shared by /docs/... and /<locale>/docs/.... */
+import type { DocsSlug, Locale } from "../../i18n/locales";
+import Index from "./pages/Index.astro";
+import Connect from "./pages/Connect.astro";
+import Tools from "./pages/Tools.astro";
+import TestRuns from "./pages/TestRuns.astro";
+import SavedTests from "./pages/SavedTests.astro";
+import Ci from "./pages/Ci.astro";
+import Guides from "./pages/Guides.astro";
+import Platforms from "./pages/Platforms.astro";
+
+interface Props {
+  slug: DocsSlug;
+  locale: Locale;
+}
+const { slug, locale } = Astro.props;
+const PAGES = {
+  index: Index,
+  connect: Connect,
+  tools: Tools,
+  "test-runs": TestRuns,
+  "saved-tests": SavedTests,
+  ci: Ci,
+  guides: Guides,
+  platforms: Platforms,
+};
+const Page = PAGES[slug];
+---
+
+<Page locale={locale} />

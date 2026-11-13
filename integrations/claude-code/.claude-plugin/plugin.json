@@ -8,7 +8,7 @@
     "email": "info@perseusoft.tech",
     "url": "https://astral.perseusoft.tech"
   },
-  "homepage": "https://github.com/Perseusoft/astral/blob/main/docs/Astral_Integrations.md",
+  "homepage": "https://astrallab.dev/docs",
   "repository": "https://github.com/Perseusoft/astral",
   "keywords": ["testing", "browser", "mcp", "e2e", "astral"]
 }
