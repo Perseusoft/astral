@@ -280,6 +280,9 @@ async fn run_inner(args: &RunArgs, emitter: &Arc<Emitter>, out: &Path, t0: Insta
                 if let Some(e) = &o.exported {
                     eprintln!("astral-test: guide export: {} page(s), {} attachment(s) in {}", e.pages.len(), e.attachments, opts.dir.display());
                 }
+                if let Some(d) = &o.document {
+                    eprintln!("astral-test: guide export: {} ({} guide(s), {} step(s), {} picture(s), {} KiB)", d.path.display(), d.pages, d.steps, d.images, d.bytes.div_ceil(1024));
+                }
             }
             Err(e) => {
                 eprintln!("astral-test: guide export to {} failed: {}", opts.dir.display(), e.message);

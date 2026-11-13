@@ -556,7 +556,7 @@ pub fn export_azure_devops_wiki(
         ..Writer::default()
     };
     if let Err(e) = write_all(&mut w, &page_dir, &attach_dir, &planned, overwrite) {
-        return Err(failed_write(&mut w, e, &rel));
+        return Err(failed_write(&mut w, &e, &rel));
     }
     Ok(Exported {
         dir: root.clone(),
@@ -570,7 +570,7 @@ pub fn export_azure_devops_wiki(
 
 /// The error of a write that failed: what it says, plus what was removed and
 /// what an `overwrite` had already replaced.
-fn failed_write(w: &mut Writer, e: ExportError, rel: &dyn Fn(&Path) -> String) -> ExportError {
+fn failed_write(w: &mut Writer, e: &ExportError, rel: &dyn Fn(&Path) -> String) -> ExportError {
     let (removed, kept) = w.rollback();
     let mut message = format!(
         "{}; the {removed} file(s) this export had created were removed",
@@ -797,7 +797,7 @@ pub fn export_document(
         .ensure_dir(&root)
         .and_then(|()| w.write(&path, &bytes, overwrite))
     {
-        return Err(failed_write(&mut w, e, &rel));
+        return Err(failed_write(&mut w, &e, &rel));
     }
     Ok(ExportedDoc {
         dir: root.clone(),

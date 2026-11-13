@@ -121,9 +121,9 @@ fn crc32(data: &[u8]) -> u32 {
         }
         *slot = c;
     }
-    !data
-        .iter()
-        .fold(!0u32, |c, &b| table[usize::from((c as u8) ^ b)] ^ (c >> 8))
+    !data.iter().fold(!0u32, |c, &b| {
+        table[usize::try_from((c ^ u32::from(b)) & 0xFF).unwrap_or(0)] ^ (c >> 8)
+    })
 }
 
 /// A ZIP archive of `entries` (name, bytes), stored without compression.
@@ -302,13 +302,8 @@ fn styles_xml() -> String {
     )
 }
 
-/// The guides as one `.docx`, and how many pictures it embeds (distinct
-/// screenshots: one relationship each).
-///
-/// # Errors
-///
-/// The document is too large for the ZIP writer.
-pub fn docx(title: &str, runs: &[DocRun]) -> Result<(Vec<u8>, usize), String> {
+/// The document body: every run's guide, picture parts collected.
+fn docx_body(runs: &[DocRun]) -> Docx {
     let mut d = Docx {
         body: String::new(),
         media: Vec::new(),
@@ -379,6 +374,17 @@ pub fn docx(title: &str, runs: &[DocRun]) -> Result<(Vec<u8>, usize), String> {
                 .push_str(&para(None, "", &runs_of(doc.result_text, ""))),
         }
     }
+    d
+}
+
+/// The guides as one `.docx`, and how many pictures it embeds (distinct
+/// screenshots: one relationship each).
+///
+/// # Errors
+///
+/// The document is too large for the ZIP writer.
+pub fn docx(title: &str, runs: &[DocRun]) -> Result<(Vec<u8>, usize), String> {
+    let d = docx_body(runs);
     let document = format!(
         "{XML_DECL}<w:document xmlns:w=\"{NS_W}\" xmlns:r=\"{NS_R}\" \
 xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" \

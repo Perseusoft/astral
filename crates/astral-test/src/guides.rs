@@ -1,10 +1,11 @@
 //! `--guide-export`: after the run, every test that produced a guide is
-//! written as an Azure DevOps Wiki folder by `astral_mcp::guide_export`, the
-//! module behind the `guide_export` MCP tool.
+//! written by `astral_mcp::guide_export`, the module behind the `guide_export`
+//! MCP tool: as an Azure DevOps Wiki folder, or all of them as one `docx` or
+//! one self-contained `html` file.
 
 use std::path::{Path, PathBuf};
 
-use astral_mcp::guide_export::{self, ErrorKind, ExportError, Exported, RunInput};
+use astral_mcp::guide_export::{self, ErrorKind, ExportError, Exported, ExportedDoc, RunInput};
 use astral_mcp::testrun::{Report, Status};
 
 use crate::cli::{GuideExportFormat, RunArgs};
@@ -15,6 +16,8 @@ use crate::Exit;
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub exported: Option<Exported>,
+    /// The `docx` or `html` file, for those formats.
+    pub document: Option<ExportedDoc>,
     /// One line per run left out or worth a second look.
     pub notes: Vec<String>,
 }
@@ -25,6 +28,8 @@ pub struct Options {
     pub format: GuideExportFormat,
     pub dir: PathBuf,
     pub wiki_path: Option<String>,
+    /// `docx` and `html`: the document's title.
+    pub title: Option<String>,
     pub overwrite: bool,
 }
 
@@ -36,6 +41,7 @@ impl Options {
             format: args.guide_export?,
             dir: absolute(args.guide_export_dir.as_deref()?),
             wiki_path: args.guide_wiki_path.clone(),
+            title: args.guide_export_title.clone(),
             overwrite: args.guide_export_overwrite,
         })
     }
@@ -153,14 +159,25 @@ pub fn export(dirs: &[PathBuf], opts: &Options) -> Result<Outcome, ExportError> 
             report: r,
         })
         .collect();
-    out.exported = Some(match opts.format {
-        GuideExportFormat::AzureDevopsWiki => guide_export::export_azure_devops_wiki(
-            &runs,
-            opts.wiki_path.as_deref(),
-            &opts.dir,
-            opts.overwrite,
-        )?,
-    });
+    match opts.format {
+        GuideExportFormat::AzureDevopsWiki => {
+            out.exported = Some(guide_export::export_azure_devops_wiki(
+                &runs,
+                opts.wiki_path.as_deref(),
+                &opts.dir,
+                opts.overwrite,
+            )?);
+        }
+        GuideExportFormat::Docx | GuideExportFormat::Html => {
+            out.document = Some(guide_export::export_document(
+                opts.format.as_str(),
+                &runs,
+                opts.title.as_deref(),
+                &opts.dir,
+                opts.overwrite,
+            )?);
+        }
+    }
     Ok(out)
 }
 
@@ -190,6 +207,7 @@ mod tests {
             format: GuideExportFormat::AzureDevopsWiki,
             dir,
             wiki_path: Some("Guides".into()),
+            title: None,
             overwrite,
         }
     }
@@ -298,5 +316,32 @@ mod tests {
         let o = export(&dirs, &opts(wiki.clone(), false)).unwrap();
         assert!(o.exported.is_none() && o.notes.iter().any(|n| n.contains("nothing was exported")));
         assert!(!wiki.exists());
+    }
+
+    #[test]
+    fn docx_and_html_write_one_file_for_all_the_guides() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = [
+            run_dir(t.path(), "b", "20261104-153012-b", Some("Second")),
+            run_dir(t.path(), "plain", "20261104-153013-p", None),
+            run_dir(t.path(), "a", "20261104-153014-a", Some("First")),
+        ];
+        for (format, ext) in [(GuideExportFormat::Docx, "docx"), (GuideExportFormat::Html, "html")] {
+            let out = t.path().join(ext);
+            let o = Options { format, dir: out.clone(), wiki_path: None, title: Some("Both: guides".into()), overwrite: false };
+            let got = export(&dirs, &o).unwrap();
+            assert!(got.exported.is_none());
+            let d = got.document.unwrap();
+            assert_eq!((d.file.as_str(), d.pages), (format!("Both%3A-guides.{ext}").as_str(), 2));
+            assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+            assert!(got.notes.iter().any(|n| n.contains("skipped") && n.contains("plain")));
+            // Again without overwrite: the file is named and nothing changes.
+            let e = export(&dirs, &o).unwrap_err();
+            assert!(e.kind == ErrorKind::Conflict && e.message.contains(&format!(".{ext}")), "{e}");
+            let (_, code) = run_error(None, &e, &out);
+            assert_eq!(code, Exit::Usage);
+            let again = export(&dirs, &Options { overwrite: true, ..o }).unwrap();
+            assert_eq!(again.document.unwrap().replaced.len(), 1);
+        }
     }
 }
