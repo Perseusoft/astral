@@ -251,6 +251,9 @@ impl RunArgs {
         if let Some(p) = &self.guide_wiki_path {
             astral_mcp::guide_export::wiki_folders(Some(p)).map_err(|e| Fatal::usage(format!("--guide-wiki-path: {e}")))?;
         }
+        if let (Some(GuideExportFormat::Docx | GuideExportFormat::Html), Some(t)) = (self.guide_export, &self.guide_export_title) {
+            astral_mcp::guide_export::check_document_title(t).map_err(|e| Fatal::usage(format!("--guide-export-title: {e}")))?;
+        }
         match self.guide_export {
             Some(GuideExportFormat::AzureDevopsWiki) if self.guide_export_title.is_some() => {
                 return Err(Fatal::usage("--guide-export-title goes with --guide-export docx or html (a wiki page is named by its guide's title)"));
@@ -372,6 +375,11 @@ mod tests {
             &["run", "--guide-export", "html", "--guide-export-dir", "x", "--guide-wiki-path", "G"],
         ] {
             assert!(run(args).validate().unwrap_err().message.contains("azure-devops-wiki"), "{args:?}");
+        }
+        // A title that cannot be a file name fails before any test runs.
+        for t in ["README", "CLAUDE.local", "..."] {
+            let e = run(&["run", "--guide-export", "docx", "--guide-export-dir", "x", "--guide-export-title", t]).validate().unwrap_err();
+            assert!(e.message.contains("--guide-export-title"), "{t}: {}", e.message);
         }
         let e = run(&["run", "--guide-export", "azure-devops-wiki", "--guide-export-dir", "x", "--guide-export-title", "T"]).validate().unwrap_err();
         assert!(e.message.contains("docx or html"), "{}", e.message);

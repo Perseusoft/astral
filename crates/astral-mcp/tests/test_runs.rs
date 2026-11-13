@@ -37,6 +37,7 @@ struct Fake {
     settings: Mutex<Settings>,
     page: Mutex<Page>,
     runs: PathBuf,
+    projects: Mutex<Vec<PathBuf>>,
 }
 
 /// A tiny but well-formed PNG (the APNG assembler copies its chunks).
@@ -70,6 +71,9 @@ fn ref_of(args: &Value) -> String {
 }
 
 impl Host for Fake {
+    fn user_projects(&self) -> Vec<PathBuf> {
+        self.projects.lock().unwrap().clone()
+    }
     fn settings(&self) -> Settings {
         *self.settings.lock().unwrap()
     }
@@ -204,7 +208,7 @@ fn settings() -> Settings {
 async fn connect() -> (Arc<Fake>, McpServer<Fake>, Client, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let paths = DevPaths::in_dir(dir.path().join("dev"));
-    let host = Arc::new(Fake { hub: DevHub::new(), settings: Mutex::new(settings()), page: Mutex::default(), runs: dir.path().join("test-runs") });
+    let host = Arc::new(Fake { hub: DevHub::new(), settings: Mutex::new(settings()), page: Mutex::default(), runs: dir.path().join("test-runs"), projects: Mutex::default() });
     let server = McpServer::start(Arc::clone(&host), paths.clone(), Some(astral_mcp::audit::AuditLog::new(dir.path().join("audit.log")))).unwrap();
     let (to_bridge, bridge_in) = tokio::io::duplex(1 << 22);
     let (bridge_out, from_bridge) = tokio::io::duplex(1 << 22);
@@ -558,8 +562,9 @@ async fn guide_export_writes_one_docx_and_one_html() {
     let exports = std::fs::canonicalize(dir.path().join("exports")).unwrap();
     let out = PathBuf::from(v["outDir"].as_str().unwrap());
     assert!(out.starts_with(&exports) && out.to_string_lossy().ends_with("-docx"), "{out:?}");
-    let file = PathBuf::from(v["file"].as_str().unwrap());
-    assert_eq!(file, out.join("Pay-%3C&%3E-guide.docx"));
+    assert_eq!(v["file"], "Pay-%3C&%3E-guide.docx", "relative to outDir");
+    let file = out.join(v["file"].as_str().unwrap());
+    assert!(v["media"].as_u64().unwrap() >= 2 && v["media"].as_u64() <= v["images"].as_u64(), "{v}");
     assert_eq!((v["pages"].as_u64(), v["steps"].as_u64().unwrap() >= 2, v["images"].as_u64().unwrap() >= 4), (Some(2), true, true), "{v}");
     assert!(v["next"].as_str().unwrap().contains("SharePoint document library") && v["created"] == json!(["Pay-%3C&%3E-guide.docx"]), "{v}");
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "one file, nothing else");
@@ -576,8 +581,9 @@ async fn guide_export_writes_one_docx_and_one_html() {
     let r = c.call("guide_export", json!({"runIds": ids, "format": "html"})).await;
     assert_ne!(r["isError"], true, "{r}");
     let v = body(&r);
-    let file = PathBuf::from(v["file"].as_str().unwrap());
-    assert!(file.ends_with("Guides.html") && PathBuf::from(v["outDir"].as_str().unwrap()).to_string_lossy().ends_with("-html"), "{v}");
+    assert_eq!(v["file"], "Guides.html");
+    let file = PathBuf::from(v["outDir"].as_str().unwrap()).join("Guides.html");
+    assert!(file.is_file() && v["outDir"].as_str().unwrap().ends_with("-html"), "{v}");
     let h = std::fs::read_to_string(&file).unwrap();
     assert_eq!(h.matches("data:image/png;base64,").count() as u64, v["images"].as_u64().unwrap());
     assert_eq!(h.matches("<script").count(), 1);
@@ -594,7 +600,33 @@ async fn guide_export_writes_one_docx_and_one_html() {
     let v = body(&c.call("guide_export", over).await);
     assert_eq!(v["replaced"], json!(["Mine.html"]));
     let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
-    assert!(audit.lines().any(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"overwrite\":true") && l.contains("\"replaced\":[\"Mine.html\"]")), "{audit}");
+    assert!(audit.lines().any(|l| l.contains("\"tool\":\"guide_export\"") && l.contains("\"overwrite\":true") && l.contains("\"replaced\":[\"Mine.html\"]") && l.contains("\"format\":\"html\"") && l.contains("\"title\":\"Mine\"")), "{audit}");
+}
+
+/// In a project folder only a file this tool wrote is replaced; in Astral's exports folder any file is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_export_never_replaces_a_persons_own_file_in_a_project() {
+    let (host, _server, mut c, dir) = connect().await;
+    let proj = std::fs::canonicalize(dir.path()).unwrap().join("proj");
+    std::fs::create_dir_all(proj.join(".astral")).unwrap();
+    host.projects.lock().unwrap().push(proj.clone());
+    let code = format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'en', title: 'Pay', intro: 'Sign in and pay.'}}}});");
+    let id = body(&c.call("run_script", json!({"code": code, "timeoutMs": 30000})).await)["result"]["id"].as_str().unwrap().to_owned();
+    let out = proj.join("docs-out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("index.html"), "mine").unwrap();
+    // A folder with someone's index.html is not a folder of exports.
+    let args = json!({"runIds": [id], "format": "html", "outDir": out.display().to_string(), "title": "index", "overwrite": true});
+    let r = c.call("guide_export", args).await;
+    assert!(r["isError"] == true && text(&r).contains("previous exports"), "{}", text(&r));
+    // In a fresh folder, an export is marked and may be replaced by the next one.
+    let fresh = proj.join("fresh");
+    let args = json!({"runIds": [id], "format": "docx", "outDir": fresh.display().to_string()});
+    assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
+    let mut over = args.clone();
+    over["overwrite"] = json!(true);
+    assert_eq!(body(&c.call("guide_export", over).await)["replaced"], json!(["Pay.docx"]));
+    assert_eq!(std::fs::read_to_string(out.join("index.html")).unwrap(), "mine");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

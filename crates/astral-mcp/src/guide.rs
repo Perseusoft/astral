@@ -491,7 +491,9 @@ pub fn doc(r: &Report) -> Doc {
         warning: warning(r, lang).map(|w| (lang.pick("Warning.", "Aviso.").to_owned(), w)),
         intro: intro
             .map(|i| {
-                i.trim()
+                i.replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .trim()
                     .split("\n\n")
                     .map(|p| p.trim().to_owned())
                     .filter(|p| !p.is_empty())

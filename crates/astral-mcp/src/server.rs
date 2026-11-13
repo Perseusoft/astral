@@ -1191,6 +1191,8 @@ fn guide_export_audit(args: &Map<String, Value>, result: &ToolOut) -> Value {
     let out_dir = done.and_then(|v| v.get("outDir")).and_then(Value::as_str).or_else(|| arg_str(args, "outDir")).map(|d| clean_text(d, 300, false));
     serde_json::json!({
         "outDir": out_dir,
+        "format": arg_str(args, "format").map(|f| clean_text(f, 40, false)),
+        "title": done.and_then(|v| v.get("title")).and_then(Value::as_str).or_else(|| arg_str(args, "title")).map(|t| clean_text(t, 200, false)),
         "overwrite": arg_bool(args, "overwrite"),
         "created": cap(done.and_then(|v| v.get("created"))),
         "replaced": cap(done.or(failed).and_then(|v| v.get("replaced"))),

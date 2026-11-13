@@ -33,7 +33,10 @@
 //! the wiki: everything is checked before the first write, the target must be
 //! missing (or a regular file with `overwrite`), a symlink is refused, the
 //! file is written to a temporary name and renamed, and a failure removes what
-//! the call created. The file stem is subject to the reserved names.
+//! the call created. The file stem is subject to the reserved names. Each file
+//! carries a marker (see [`crate::guide_office::GENERATOR`]); with
+//! [`ReplaceRule::MarkedOnly`] only a marked file is ever replaced, so a
+//! person's own `index.html` next to it is safe even with `overwrite`.
 //!
 //! # Safety of the writes
 //!
@@ -68,7 +71,11 @@ pub const FORMATS: &[&str] = &[AZURE_DEVOPS_WIKI, DOCX, HTML];
 pub const MAX_DOC_TITLE: usize = 200;
 /// One screenshot, and all of a document, in bytes.
 const MAX_SHOT_BYTES: u64 = 25 << 20;
+#[cfg(not(test))]
 const MAX_DOC_BYTES: usize = 200 << 20;
+/// Small in tests, so the size refusal is cheap to reach.
+#[cfg(test)]
+const MAX_DOC_BYTES: usize = 1 << 20;
 /// Attachments folder, at the wiki root.
 pub const ATTACHMENTS: &str = ".attachments";
 /// Page order file of a wiki folder.
@@ -392,7 +399,7 @@ pub fn resolve_out_dir(raw: &str, projects: &[PathBuf], exports: &Path) -> Resul
 
 /// [`resolve_out_dir`] for a `format`. Inside a project, a `docx` or `html`
 /// export needs the folder to be missing, empty, or to hold only previous
-/// exports (`.docx` and `.html` files); the wiki format needs a wiki tree.
+/// exports (`.docx` and `.html` files that `guide_export` wrote, recognised by their marker); the wiki format needs a wiki tree.
 ///
 /// # Errors
 ///
@@ -448,7 +455,7 @@ pub fn resolve_out_dir_for(
                 if format != AZURE_DEVOPS_WIKI {
                     if !empty && !only_exports(&resolved) {
                         return Err(format!(
-                            "{} is inside a project and is neither empty nor a folder of previous exports (only .docx and .html files): use a new or empty folder",
+                            "{} is inside a project and is neither empty nor a folder of previous exports (only .docx and .html files that guide_export wrote): use a new or empty folder",
                             resolved.display()
                         ));
                     }
@@ -467,16 +474,34 @@ pub fn resolve_out_dir_for(
     Ok(resolved)
 }
 
-/// A folder that holds only regular `.docx` and `.html` files.
+/// File names a file manager leaves in a folder; they do not count against
+/// "only previous exports".
+fn is_junk(name: &str) -> bool {
+    ["thumbs.db", "desktop.ini", ".ds_store"]
+        .iter()
+        .any(|j| name.eq_ignore_ascii_case(j))
+        || (name.starts_with(".~lock.") && name.ends_with('#'))
+}
+
+/// A folder that holds only previous exports: regular `.docx` and `.html`
+/// files that carry `guide_export`'s marker (a person's own `index.html` or
+/// `Requirements.docx` does not), and file-manager leftovers (`.DS_Store`,
+/// `Thumbs.db`, `desktop.ini`, `.~lock.*#`).
 fn only_exports(d: &Path) -> bool {
     let Ok(rd) = std::fs::read_dir(d) else {
         return false;
     };
     rd.flatten().all(|e| {
         let p = e.path();
-        std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file())
-            && p.extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("docx") || x.eq_ignore_ascii_case("html"))
+        if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file()) {
+            return false;
+        }
+        if is_junk(&e.file_name().to_string_lossy()) {
+            return true;
+        }
+        p.extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("docx") || x.eq_ignore_ascii_case("html"))
+            && marked_export(&p)
     })
 }
 
@@ -607,8 +632,9 @@ pub struct ExportedDoc {
     pub images: usize,
     /// Size of the file in bytes.
     pub bytes: usize,
-    /// `docx` only: distinct screenshots embedded (one relationship each).
-    pub media: Option<usize>,
+    /// Distinct screenshots in the document (what a docx embeds, one
+    /// relationship each).
+    pub media: usize,
     pub created: Vec<String>,
     pub replaced: Vec<String>,
 }
@@ -617,22 +643,10 @@ pub struct ExportedDoc {
 /// run's guide title, else `Guides`; each falls through to the next when
 /// nothing is left of it as a file name.
 fn document_names(title: Option<&str>, runs: &[RunInput<'_>]) -> (String, String) {
-    let clean = |t: &str| -> String {
-        let one: String = t
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
-        one.trim()
-            .chars()
-            .take(MAX_DOC_TITLE)
-            .collect::<String>()
-            .trim()
-            .to_owned()
-    };
     let mut candidates: Vec<String> = Vec::new();
-    candidates.extend(title.map(clean));
+    candidates.extend(title.map(clean_title));
     if let [only] = runs {
-        candidates.push(clean(&crate::guide::title(only.report)));
+        candidates.push(clean_title(&crate::guide::title(only.report)));
     }
     candidates
         .into_iter()
@@ -641,10 +655,132 @@ fn document_names(title: Option<&str>, runs: &[RunInput<'_>]) -> (String, String
         .unwrap_or_else(|| ("Guides".to_owned(), "Guides".to_owned()))
 }
 
+/// A document title on one line, at most [`MAX_DOC_TITLE`] characters.
+fn clean_title(t: &str) -> String {
+    let one: String = t
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    one.trim()
+        .chars()
+        .take(MAX_DOC_TITLE)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn reserved_message(title: &str, stem: &str, ext: &str) -> String {
+    format!("the title {title:?} would create {stem}.{ext}, a file name that tools read as instructions or that a repository keeps for itself; give the document another title")
+}
+
+/// Would `title` be accepted as the title of a `docx` or `html` export? Use it
+/// to reject a bad `--guide-export-title` before running anything.
+///
+/// # Errors
+///
+/// A title with nothing left as a file name, or a reserved name (`README`,
+/// `CLAUDE`, …).
+pub fn check_document_title(title: &str) -> Result<(), String> {
+    let t = clean_title(title);
+    let Some(stem) = encode_title(&t) else {
+        return Err(format!(
+            "{title:?} leaves nothing usable as a file name; give the document a title"
+        ));
+    };
+    if reserved_page(&stem) {
+        return Err(reserved_message(&t, &stem, "docx or .html"));
+    }
+    Ok(())
+}
+
+/// Why a screenshot could not be read.
+enum ReadFail {
+    NotRegular,
+    TooLarge,
+    Io(std::io::Error),
+}
+
+/// Open for reading without following a symlink at the last component (on
+/// Unix; `O_NONBLOCK` so a swapped-in FIFO cannot hang the open). Windows has
+/// no such flag here: callers `lstat` first.
+fn open_nofollow(p: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    o.open(p)
+}
+
+/// The bytes of a regular file of at most `max` bytes, opened without
+/// following a symlink; the handle's own metadata must say "regular file".
+fn read_regular(p: &Path, max: u64) -> Result<Vec<u8>, ReadFail> {
+    use std::io::Read as _;
+    let f = match open_nofollow(p) {
+        Ok(f) => f,
+        Err(e) => {
+            return Err(if lstat(p).ok().flatten().is_some_and(|m| !m.is_file()) {
+                ReadFail::NotRegular
+            } else {
+                ReadFail::Io(e)
+            })
+        }
+    };
+    let m = f.metadata().map_err(ReadFail::Io)?;
+    if !m.is_file() {
+        return Err(ReadFail::NotRegular);
+    }
+    if m.len() > max {
+        return Err(ReadFail::TooLarge);
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(m.len()).unwrap_or(0));
+    f.take(max.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(ReadFail::Io)?;
+    if buf.len() as u64 > max {
+        return Err(ReadFail::TooLarge);
+    }
+    Ok(buf)
+}
+
+/// Was this file written by `guide_export`? Bounded reads, no symlink followed.
+fn marked_export(p: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut f) = open_nofollow(p) else {
+        return false;
+    };
+    let Ok(m) = f.metadata() else { return false };
+    if !m.is_file() {
+        return false;
+    }
+    match p
+        .extension()
+        .map(|x| x.to_string_lossy().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html") => {
+            let mut head = Vec::new();
+            f.by_ref().take(4096).read_to_end(&mut head).is_ok()
+                && crate::guide_office::is_marked_html(&head)
+        }
+        Some("docx") => crate::guide_office::is_marked_docx(&mut f, m.len()),
+        _ => false,
+    }
+}
+
 /// The screenshots a guide shows, read and checked (a regular file, a PNG).
+///
+/// `total` is the running size of the document so far, across runs: each
+/// screenshot's size (from the file system, before reading it) counts once
+/// for a docx and, for an html page, once per appearance plus a third for
+/// base64. Over [`MAX_DOC_BYTES`] it refuses before reading more.
 fn load_images(
     run: &RunInput<'_>,
     doc: &crate::guide::Doc,
+    inline: bool,
+    total: &mut u64,
 ) -> Result<std::collections::BTreeMap<String, crate::guide_office::Image>, ExportError> {
     let mut files: Vec<&str> = Vec::new();
     for st in &doc.steps {
@@ -653,39 +789,62 @@ fn load_images(
     }
     files.extend(doc.result_shot.as_deref());
     let mut images = std::collections::BTreeMap::new();
-    for f in files {
-        if images.contains_key(f) {
+    for f in &files {
+        if images.contains_key(*f) {
             continue;
         }
+        let appearances = files.iter().filter(|x| *x == f).count() as u64;
         let src = run.dir.join(f);
-        let meta = lstat(&src)?.filter(|m| m.file_type().is_file());
-        let Some(meta) = meta else {
-            return Err(err(
+        let not_regular = || {
+            err(
                 ErrorKind::Invalid,
                 format!(
                     "run {}: the screenshot {} is missing or not a regular file",
                     run.id,
                     src.display()
                 ),
-            ));
+            )
         };
-        if meta.len() > MAX_SHOT_BYTES {
+        let meta = lstat(&src)?.filter(|m| m.file_type().is_file());
+        let Some(meta) = meta else {
+            return Err(not_regular());
+        };
+        let weight = if inline {
+            (meta.len() / 3 * 4 + 4).saturating_mul(appearances)
+        } else {
+            meta.len()
+        };
+        *total = total.saturating_add(weight);
+        if *total > MAX_DOC_BYTES as u64 {
             return Err(err(
                 ErrorKind::Invalid,
                 format!(
-                    "run {}: the screenshot {} is larger than {} MiB",
-                    run.id,
-                    src.display(),
-                    MAX_SHOT_BYTES >> 20
+                    "the screenshots would make the document over {} MiB: export fewer runs",
+                    MAX_DOC_BYTES >> 20
                 ),
             ));
         }
-        let bytes = std::fs::read(&src).map_err(|e| {
-            err(
-                ErrorKind::Io,
-                format!("run {}: could not read {}: {e}", run.id, src.display()),
-            )
-        })?;
+        let bytes = match read_regular(&src, MAX_SHOT_BYTES) {
+            Ok(b) => b,
+            Err(ReadFail::NotRegular) => return Err(not_regular()),
+            Err(ReadFail::TooLarge) => {
+                return Err(err(
+                    ErrorKind::Invalid,
+                    format!(
+                        "run {}: the screenshot {} is larger than {} MiB",
+                        run.id,
+                        src.display(),
+                        MAX_SHOT_BYTES >> 20
+                    ),
+                ))
+            }
+            Err(ReadFail::Io(e)) => {
+                return Err(err(
+                    ErrorKind::Io,
+                    format!("run {}: could not read {}: {e}", run.id, src.display()),
+                ))
+            }
+        };
         let Some((width, height)) = crate::guide_office::png_size(&bytes) else {
             return Err(err(
                 ErrorKind::Invalid,
@@ -693,7 +852,7 @@ fn load_images(
             ));
         };
         images.insert(
-            f.to_owned(),
+            (*f).to_owned(),
             crate::guide_office::Image {
                 bytes,
                 width,
@@ -702,6 +861,28 @@ fn load_images(
         );
     }
     Ok(images)
+}
+
+/// Which existing `docx` or `html` file an export may replace (with `overwrite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplaceRule {
+    /// Any regular file (Astral's own exports folder).
+    AnyFile,
+    /// Only a file `guide_export` wrote (recognised by its marker): a project
+    /// folder may hold a person's own `index.html` or `Requirements.docx`.
+    MarkedOnly,
+}
+
+/// The write half of [`export_document_with`]: the folder, then the file.
+fn write_document(
+    w: &mut Writer,
+    root: &Path,
+    path: &Path,
+    bytes: &[u8],
+    overwrite: bool,
+) -> Result<(), ExportError> {
+    w.ensure_dir(root)?;
+    w.write(path, bytes, overwrite)
 }
 
 /// Export `runs`, in order, as one `docx` or `html` file under `out`.
@@ -722,6 +903,24 @@ pub fn export_document(
     out: &Path,
     overwrite: bool,
 ) -> Result<ExportedDoc, ExportError> {
+    export_document_with(format, runs, title, out, overwrite, ReplaceRule::MarkedOnly)
+}
+
+/// [`export_document`] with the rule for which existing file `overwrite` may
+/// replace. A file the rule refuses is an [`ErrorKind::Invalid`] error even
+/// with `overwrite`.
+///
+/// # Errors
+///
+/// As [`export_document`].
+pub fn export_document_with(
+    format: &str,
+    runs: &[RunInput<'_>],
+    title: Option<&str>,
+    out: &Path,
+    overwrite: bool,
+    rule: ReplaceRule,
+) -> Result<ExportedDoc, ExportError> {
     if format != DOCX && format != HTML {
         return Err(err(
             ErrorKind::Invalid,
@@ -736,10 +935,11 @@ pub fn export_document(
     if reserved_page(&stem) {
         return Err(err(
             ErrorKind::Invalid,
-            format!("the title {title:?} would create {stem}.{format}, a file name that tools read as instructions or that a repository keeps for itself; give the document another title"),
+            reserved_message(&title, &stem, format),
         ));
     }
     let mut doc_runs = Vec::new();
+    let mut total = 0u64;
     for run in runs {
         if run.report.guide.is_none() {
             return Err(err(
@@ -748,19 +948,17 @@ pub fn export_document(
             ));
         }
         let doc = crate::guide::doc(run.report);
-        let images = load_images(run, &doc)?;
+        let images = load_images(run, &doc, format == HTML, &mut total)?;
         doc_runs.push(crate::guide_office::DocRun { doc, images });
     }
     let (steps, images) = crate::guide_office::counts(&doc_runs);
-    let (bytes, media) = if format == DOCX {
-        let (b, m) =
-            crate::guide_office::docx(&title, &doc_runs).map_err(|e| err(ErrorKind::Invalid, e))?;
-        (b, Some(m))
+    let media = crate::guide_office::distinct(&doc_runs);
+    let bytes = if format == DOCX {
+        crate::guide_office::docx(&title, &mut doc_runs)
+            .map_err(|e| err(ErrorKind::Invalid, e))?
+            .0
     } else {
-        (
-            crate::guide_office::html(&title, &doc_runs).into_bytes(),
-            None,
-        )
+        crate::guide_office::html(&title, &doc_runs).into_bytes()
     };
     if bytes.len() > MAX_DOC_BYTES {
         return Err(err(
@@ -781,6 +979,15 @@ pub fn export_document(
         ));
     }
     check_folder(&root)?;
+    if rule == ReplaceRule::MarkedOnly
+        && lstat(&path)?.is_some_and(|m| m.file_type().is_file())
+        && !marked_export(&path)
+    {
+        return Err(err(
+            ErrorKind::Invalid,
+            format!("{} exists and was not written by guide_export, so it is never replaced (not even with overwrite); give the document another title or choose another folder", path.display()),
+        ));
+    }
     check_file_target(&path, overwrite)?;
 
     let rel = |p: &Path| {
@@ -793,10 +1000,7 @@ pub fn export_document(
         root: root.clone(),
         ..Writer::default()
     };
-    if let Err(e) = w
-        .ensure_dir(&root)
-        .and_then(|()| w.write(&path, &bytes, overwrite))
-    {
+    if let Err(e) = write_document(&mut w, &root, &path, &bytes, overwrite) {
         return Err(failed_write(&mut w, &e, &rel));
     }
     Ok(ExportedDoc {
@@ -869,12 +1073,25 @@ fn plan_run(
                 ),
             ));
         }
-        let bytes = std::fs::read(&src).map_err(|e| {
-            err(
-                ErrorKind::Io,
-                format!("run {}: could not read {}: {e}", run.id, src.display()),
-            )
-        })?;
+        let bytes = match read_regular(&src, u64::MAX) {
+            Ok(b) => b,
+            Err(ReadFail::Io(e)) => {
+                return Err(err(
+                    ErrorKind::Io,
+                    format!("run {}: could not read {}: {e}", run.id, src.display()),
+                ))
+            }
+            Err(_) => {
+                return Err(err(
+                    ErrorKind::Invalid,
+                    format!(
+                        "run {}: the screenshot {} is missing or not a regular file",
+                        run.id,
+                        src.display()
+                    ),
+                ))
+            }
+        };
         copies.push((attach_dir.join(attachment_name(&slug, run.id, &f)), bytes));
     }
     let page_path = page_dir.join(format!("{name}.md"));
@@ -2162,7 +2379,7 @@ mod tests {
         assert_eq!((got.pages, got.steps), (2, 2));
         // Per run: one step with one action shot, plus the result picture: 2 each.
         assert_eq!(got.images, 4);
-        assert_eq!(got.media, Some(4), "two distinct screenshots per run");
+        assert_eq!(got.media, 4, "two distinct screenshots per run");
         assert_eq!(got.title, "Onboarding: <start>");
         let bytes = std::fs::read(&got.path).unwrap();
         assert_eq!(bytes.len(), got.bytes);
@@ -2188,7 +2405,7 @@ mod tests {
         let out = t.path().join("o");
         let got = export_document(HTML, &runs, None, &out, false).unwrap();
         assert_eq!(got.file, "Guides.html", "two runs and no title");
-        assert_eq!(got.media, None);
+        assert_eq!(got.media, 4);
         assert_eq!(files(&out), ["Guides.html"]);
         let h = std::fs::read_to_string(&got.path).unwrap();
         assert_eq!(h.matches("data:image/png;base64,").count(), got.images);
@@ -2260,7 +2477,8 @@ mod tests {
         for fmt in [DOCX, HTML] {
             let target = out.join(format!("First%3A-guide.{fmt}"));
             std::fs::write(&target, "mine").unwrap();
-            let e = export_document(fmt, &runs, None, &out, false).unwrap_err();
+            let e = export_document_with(fmt, &runs, None, &out, false, ReplaceRule::AnyFile)
+                .unwrap_err();
             assert_eq!(e.kind, ErrorKind::Conflict, "{fmt}");
             assert!(
                 e.message.contains("already exists") && e.message.contains(&format!(".{fmt}")),
@@ -2268,7 +2486,8 @@ mod tests {
                 e.message
             );
             assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
-            let got = export_document(fmt, &runs, None, &out, true).unwrap();
+            let got =
+                export_document_with(fmt, &runs, None, &out, true, ReplaceRule::AnyFile).unwrap();
             assert_eq!(
                 (got.created.len(), got.replaced.clone()),
                 (0, vec![got.file.clone()])
@@ -2402,19 +2621,50 @@ mod tests {
             std::fs::create_dir_all(proj.join(d)).unwrap();
         }
         std::fs::create_dir_all(&exports).unwrap();
-        std::fs::write(proj.join("prev/a.docx"), "x").unwrap();
-        std::fs::write(proj.join("prev/B.HTML"), "x").unwrap();
+        // Previous exports are the real thing, marker included.
+        let (r1, r2, d1, d2) = two_png(&root);
+        for (fmt, run) in [(DOCX, (&r1, &d1)), (HTML, (&r2, &d2))] {
+            export_document(
+                fmt,
+                &inputs(vec![(run.0, run.1.as_path())]),
+                None,
+                &proj.join("prev"),
+                false,
+            )
+            .unwrap();
+        }
+        std::fs::write(proj.join("prev/.DS_Store"), "x").unwrap();
+        std::fs::write(proj.join("prev/Thumbs.db"), "x").unwrap();
+        std::fs::write(proj.join("prev/DESKTOP.INI"), "x").unwrap();
+        std::fs::write(proj.join("prev/.~lock.First%3A-guide.docx#"), "x").unwrap();
         std::fs::write(proj.join("other/readme.md"), "x").unwrap();
         std::fs::write(proj.join("withdir/a.docx"), "x").unwrap();
         std::fs::write(proj.join("dotted/.env"), "x").unwrap();
         std::fs::write(proj.join("dotted/a.docx"), "x").unwrap();
+        // Other dotfiles, a person's own documents and an unmarked .html are refused.
+        std::fs::create_dir_all(proj.join("envs")).unwrap();
+        std::fs::write(proj.join("envs/.env"), "x").unwrap();
+        std::fs::create_dir_all(proj.join("own")).unwrap();
+        std::fs::write(proj.join("own/index.html"), "<html></html>").unwrap();
+        std::fs::create_dir_all(proj.join("mixed")).unwrap();
+        std::fs::copy(
+            proj.join("prev/First%3A-guide.docx"),
+            proj.join("mixed/ours.docx"),
+        )
+        .unwrap();
+        std::fs::write(proj.join("mixed/Requirements.docx"), "PK not ours").unwrap();
         let projects = [proj.clone()];
         for fmt in [DOCX, HTML] {
             let ok = |p: &Path| resolve_out_dir_for(&p.to_string_lossy(), &projects, &exports, fmt);
             assert!(ok(&proj.join("new/deeper")).is_ok(), "missing");
             assert!(ok(&proj.join("empty")).is_ok());
-            assert!(ok(&proj.join("prev")).is_ok(), "only previous exports");
-            for bad in ["other", "withdir", "dotted", "wiki", ""] {
+            assert!(
+                ok(&proj.join("prev")).is_ok(),
+                "only previous exports, and file-manager leftovers"
+            );
+            for bad in [
+                "other", "withdir", "dotted", "wiki", "envs", "own", "mixed", "",
+            ] {
                 let p = if bad.is_empty() {
                     proj.clone()
                 } else {
@@ -2438,6 +2688,168 @@ mod tests {
     }
 
     #[test]
+    fn in_a_project_only_a_marked_export_is_replaced_even_with_overwrite() {
+        let t = tempfile::tempdir().unwrap();
+        let (r1, _, d1, _) = two_png(t.path());
+        let runs = inputs(vec![(&r1, d1.as_path())]);
+        let out = t.path().join("proj");
+        std::fs::create_dir_all(&out).unwrap();
+        for (fmt, own) in [(DOCX, "Requirements"), (HTML, "index")] {
+            let own_file = out.join(format!("{own}.{fmt}"));
+            std::fs::write(&own_file, "a person's own file").unwrap();
+            for overwrite in [false, true] {
+                let e = export_document(fmt, &runs, Some(own), &out, overwrite).unwrap_err();
+                assert!(
+                    e.kind == ErrorKind::Invalid
+                        && e.message.contains("not written by guide_export"),
+                    "{overwrite}: {e}"
+                );
+            }
+            assert_eq!(
+                std::fs::read_to_string(&own_file).unwrap(),
+                "a person's own file"
+            );
+            // The same name in Astral's own folder follows the old rule: overwrite replaces it.
+            let got = export_document_with(fmt, &runs, Some(own), &out, true, ReplaceRule::AnyFile)
+                .unwrap();
+            assert_eq!(got.replaced, [format!("{own}.{fmt}")]);
+            // ... and now it is marked, so a project export may replace it.
+            let again = export_document(fmt, &runs, Some(own), &out, true).unwrap();
+            assert_eq!(again.replaced, [format!("{own}.{fmt}")]);
+            // Without overwrite, a marked file is the usual conflict.
+            let e = export_document(fmt, &runs, Some(own), &out, false).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Conflict);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_named_like_the_document_is_not_followed_for_its_marker() {
+        let t = tempfile::tempdir().unwrap();
+        let (r1, _, d1, _) = two_png(t.path());
+        let runs = inputs(vec![(&r1, d1.as_path())]);
+        let out = t.path().join("proj");
+        std::fs::create_dir_all(&out).unwrap();
+        let first = export_document(HTML, &runs, Some("Real"), &out, false).unwrap();
+        std::os::unix::fs::symlink(&first.path, out.join("Link.html")).unwrap();
+        assert!(
+            !marked_export(&out.join("Link.html")),
+            "a link to a marked export is not a marked file"
+        );
+        assert!(
+            !only_exports(&out),
+            "and a link in the folder means it is not a folder of exports"
+        );
+        let e = export_document(HTML, &runs, Some("Link"), &out, true).unwrap_err();
+        assert!(e.message.contains("symlink"), "{e}");
+    }
+
+    #[test]
+    fn the_size_cap_refuses_before_reading_more_screenshots() {
+        let t = tempfile::tempdir().unwrap();
+        let (r1, r2, d1, d2) = two_png(t.path());
+        // Each screenshot is a valid PNG header followed by a hole of 600 KiB.
+        for d in [&d1, &d2] {
+            for f in ["01-step1-click.png", "02-step1.png"] {
+                let mut b = png(640, 480, 0);
+                b.resize(600 << 10, 0);
+                std::fs::write(d.join(f), b).unwrap();
+            }
+        }
+        let out = t.path().join("o");
+        let runs = inputs(vec![(&r1, d1.as_path()), (&r2, d2.as_path())]);
+        // docx: 2 x 600 KiB > 1 MiB inside the first run already.
+        let e = export_document(DOCX, &runs, None, &out, false).unwrap_err();
+        assert!(
+            e.kind == ErrorKind::Invalid && e.message.contains("over 1 MiB"),
+            "{e}"
+        );
+        assert!(!out.exists());
+        // The refusal comes from the file sizes, before the bytes are read: an
+        // unreadable screenshot would otherwise fail with an I/O error first.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let unreadable = d1.join("02-step1.png");
+            std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let e = export_document(HTML, &runs, None, &out, false).unwrap_err();
+            std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(
+                e.kind == ErrorKind::Invalid && e.message.contains("over 1 MiB"),
+                "{e}"
+            );
+        }
+        // html counts base64 (a third more) and every appearance: one screenshot is 800 KiB, two cross 1 MiB.
+        let small = t.path().join("small");
+        std::fs::create_dir_all(&small).unwrap();
+        let one = [(&r1, d1.as_path())];
+        let ok = export_document(HTML, &inputs(one.to_vec()), None, &small, false);
+        assert!(
+            ok.is_err(),
+            "two screenshots of 800 KiB (base64) are over the cap"
+        );
+    }
+
+    #[test]
+    fn a_document_title_is_checked_up_front() {
+        assert!(check_document_title("Onboarding: <start>").is_ok());
+        assert!(
+            check_document_title("x".repeat(500).as_str()).is_ok(),
+            "long titles are cut"
+        );
+        for bad in [
+            "README",
+            "claude",
+            "AGENTS.override",
+            "copilot-instructions",
+            "",
+            "  ",
+            "...",
+            "\u{7}",
+        ] {
+            assert!(check_document_title(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_document_title("README")
+            .unwrap_err()
+            .contains("instructions"));
+    }
+
+    #[test]
+    fn a_failed_document_write_removes_the_folder_and_file_it_created() {
+        let t = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(t.path()).unwrap().join("a/b");
+        let mut w = Writer {
+            root: root.clone(),
+            ..Writer::default()
+        };
+        // The first half succeeds and creates the folders ...
+        w.ensure_dir(&root).unwrap();
+        assert!(root.is_dir());
+        // ... the second fails: a folder sits where the file goes (appeared after the check).
+        let target = root.join("Doc.docx");
+        std::fs::create_dir(&target).unwrap();
+        let e = w.write(&target, b"bytes", true).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Conflict, "{e}");
+        std::fs::remove_dir(&target).unwrap();
+        // A file this call had written before the failure is removed too.
+        w.write(&root.join("Earlier.docx"), b"x", false).unwrap();
+        let rel = |p: &Path| p.display().to_string();
+        let failed = failed_write(&mut w, &e, &rel);
+        assert!(
+            failed
+                .message
+                .contains("1 file(s) this export had created were removed"),
+            "{}",
+            failed.message
+        );
+        assert!(
+            !root.exists() && !root.parent().unwrap().exists(),
+            "the folders it created are gone"
+        );
+        assert!(files(t.path()).is_empty());
+    }
+
+    #[test]
     fn a_failed_document_write_removes_the_folder_it_created() {
         let t = tempfile::tempdir().unwrap();
         let (r1, _, d1, _) = two_png(t.path());
@@ -2448,5 +2860,46 @@ mod tests {
         let e = export_document(DOCX, &runs, None, &blocker.join("out"), false).unwrap_err();
         assert!(matches!(e.kind, ErrorKind::Invalid | ErrorKind::Io), "{e}");
         assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_screenshot_that_is_a_symlink_is_not_followed() {
+        let t = tempfile::tempdir().unwrap();
+        let real = t.path().join("real.png");
+        std::fs::write(&real, png(1, 1, 0)).unwrap();
+        let link = t.path().join("link.png");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(read_regular(&real, 1 << 20).is_ok());
+        assert!(matches!(
+            read_regular(&link, 1 << 20),
+            Err(ReadFail::NotRegular)
+        ));
+        assert!(matches!(read_regular(&real, 10), Err(ReadFail::TooLarge)));
+        assert!(matches!(
+            read_regular(t.path(), 10),
+            Err(ReadFail::NotRegular) | Err(ReadFail::Io(_))
+        ));
+        // Through the exporters: wiki and document alike refuse it.
+        let (r1, _, d1, _) = two_png(t.path());
+        std::fs::remove_file(d1.join("01-step1-click.png")).unwrap();
+        std::os::unix::fs::symlink(&real, d1.join("01-step1-click.png")).unwrap();
+        let e = export_document(
+            HTML,
+            &inputs(vec![(&r1, d1.as_path())]),
+            None,
+            &t.path().join("o"),
+            false,
+        )
+        .unwrap_err();
+        assert!(e.message.contains("not a regular file"), "{e}");
+        let e = export_azure_devops_wiki(
+            &inputs(vec![(&r1, d1.as_path())]),
+            None,
+            &t.path().join("w"),
+            false,
+        )
+        .unwrap_err();
+        assert!(e.message.contains("not a regular file"), "{e}");
     }
 }

@@ -118,6 +118,9 @@ fn guide_export_needs_its_folder_and_a_known_format() {
     let o = run_in(d.path(), &["run", "--guide-export", "azure-devops-wiki", "--guide-export-dir", "wiki", "--guide-wiki-path", "..", "--reporter", "json"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(lines(&o)[0]["error"]["message"].as_str().unwrap().contains("--guide-wiki-path"));
+    let o = run_in(d.path(), &["run", "--guide-export", "docx", "--guide-export-dir", "out", "--guide-export-title", "README", "--reporter", "json"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(lines(&o)[0]["error"]["message"].as_str().unwrap().contains("--guide-export-title"));
     let help = String::from_utf8_lossy(&run_in(d.path(), &["run", "--help"]).stdout).into_owned();
     assert!(help.contains("--guide-export") && help.contains("--guide-export-dir") && help.contains("--guide-wiki-path") && help.contains("--guide-export-title") && help.contains("docx") && help.contains("html") && help.contains("--guide-export-overwrite"), "{help}");
 }

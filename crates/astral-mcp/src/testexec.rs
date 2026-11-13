@@ -1440,6 +1440,9 @@ impl<H: Host> Handler<H> {
             return Err("title applies to the docx and html formats only (a wiki page is named by its guide's title)".into());
         }
         let format_owned = format.to_owned();
+        // In a project a person's own index.html or Requirements.docx may sit
+        // next to ours: only a file this tool wrote is ever replaced there.
+        let rule = if std::fs::canonicalize(&exports).is_ok_and(|e| out.starts_with(e)) { ge::ReplaceRule::AnyFile } else { ge::ReplaceRule::MarkedOnly };
         let out2 = out.clone();
         let exported = tokio::task::spawn_blocking(move || {
             let mut loaded = Vec::new();
@@ -1452,7 +1455,7 @@ impl<H: Host> Handler<H> {
             if format_owned == ge::AZURE_DEVOPS_WIKI {
                 ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (Exported::Wiki(e), failed))
             } else {
-                ge::export_document(&format_owned, &runs, doc_title.as_deref(), &out2, overwrite).map(|e| (Exported::Document(e), failed))
+                ge::export_document_with(&format_owned, &runs, doc_title.as_deref(), &out2, overwrite, rule).map(|e| (Exported::Document(e), failed))
             }
         })
         .await
@@ -1488,11 +1491,12 @@ impl<H: Host> Handler<H> {
                 json!({
                     "outDir": e.dir.display().to_string(),
                     "format": format,
-                    "file": e.path.display().to_string(),
+                    "file": e.file,
                     "title": e.title,
                     "pages": e.pages,
                     "steps": e.steps,
                     "images": e.images,
+                    "media": e.media,
                     "bytes": e.bytes,
                     "created": e.created,
                     "replaced": e.replaced,

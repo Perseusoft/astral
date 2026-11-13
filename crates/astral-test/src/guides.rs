@@ -169,6 +169,8 @@ pub fn export(dirs: &[PathBuf], opts: &Options) -> Result<Outcome, ExportError> 
             )?);
         }
         GuideExportFormat::Docx | GuideExportFormat::Html => {
+            // A folder of one's own may hold an index.html or Requirements.docx:
+            // only a file this export wrote is ever replaced.
             out.document = Some(guide_export::export_document(
                 opts.format.as_str(),
                 &runs,
@@ -342,6 +344,25 @@ mod tests {
             assert_eq!(code, Exit::Usage);
             let again = export(&dirs, &Options { overwrite: true, ..o }).unwrap();
             assert_eq!(again.document.unwrap().replaced.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_file_of_your_own_is_never_replaced_even_with_overwrite() {
+        let t = tempfile::tempdir().unwrap();
+        let dirs = [run_dir(t.path(), "a", "20261104-153014-a", Some("First"))];
+        for (format, ext, own) in [(GuideExportFormat::Docx, "docx", "Requirements"), (GuideExportFormat::Html, "html", "index")] {
+            let out = t.path().join(ext);
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::write(out.join(format!("{own}.{ext}")), "mine").unwrap();
+            let o = Options { format, dir: out.clone(), wiki_path: None, title: Some(own.into()), overwrite: true };
+            let e = export(&dirs, &o).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
+            assert!(e.message.contains("not written by guide_export"), "{e}");
+            let (err, code) = run_error(None, &e, &out);
+            assert_eq!(code, Exit::Usage);
+            assert!(err.hint.is_none(), "overwrite would not help, so no hint");
+            assert_eq!(std::fs::read_to_string(out.join(format!("{own}.{ext}"))).unwrap(), "mine");
         }
     }
 }

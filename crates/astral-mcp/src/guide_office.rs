@@ -70,6 +70,102 @@ pub fn counts(runs: &[DocRun]) -> (usize, usize) {
     (steps, images)
 }
 
+/// Distinct screenshots across the runs (what a docx embeds).
+#[must_use]
+pub fn distinct(runs: &[DocRun]) -> usize {
+    runs.iter().map(|r| r.images.len()).sum()
+}
+
+/// What marks a file as written by `guide_export`: the `generator` meta of an
+/// HTML page, the `Application` of a docx's `docProps/app.xml`.
+pub const GENERATOR: &str = "Astral guide_export";
+const HTML_MARKER: &str = "<meta name=\"generator\" content=\"Astral guide_export\">";
+const APP_MARKER: &str = "<Application>Astral guide_export</Application>";
+const APP_PART: &str = "docProps/app.xml";
+
+/// Is this the start of an HTML page `guide_export` wrote? Give it the first
+/// bytes of the file (4 KiB is enough: the marker is in the head).
+#[must_use]
+pub fn is_marked_html(prefix: &[u8]) -> bool {
+    let head = &prefix[..prefix.len().min(4096)];
+    String::from_utf8_lossy(head).contains(HTML_MARKER)
+}
+
+/// Is this a docx `guide_export` wrote? Reads the end of the archive and its
+/// central directory (at most 1 MiB), then `docProps/app.xml` if it is a small
+/// stored entry; nothing else is read or inflated.
+pub fn is_marked_docx<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> bool {
+    marked_docx(r, len).unwrap_or(false)
+}
+
+fn marked_docx<R: std::io::Read + std::io::Seek>(r: &mut R, len: u64) -> Option<bool> {
+    use std::io::SeekFrom;
+    let le16 = |b: &[u8], o: usize| usize::from(u16::from_le_bytes([b[o], b[o + 1]]));
+    let le32 =
+        |b: &[u8], o: usize| u64::from(u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]));
+    if len < 22 {
+        return Some(false);
+    }
+    let tail_len = len.min(22 + 65_535);
+    r.seek(SeekFrom::Start(len - tail_len)).ok()?;
+    let mut tail = vec![0u8; usize::try_from(tail_len).ok()?];
+    r.read_exact(&mut tail).ok()?;
+    let eocd = (0..=tail.len() - 22)
+        .rev()
+        .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])?;
+    let (n, cd_size, cd_off) = (
+        le16(&tail, eocd + 10),
+        le32(&tail, eocd + 12),
+        le32(&tail, eocd + 16),
+    );
+    if cd_size > 1 << 20 || cd_off.checked_add(cd_size)? > len {
+        return Some(false);
+    }
+    r.seek(SeekFrom::Start(cd_off)).ok()?;
+    let mut cd = vec![0u8; usize::try_from(cd_size).ok()?];
+    r.read_exact(&mut cd).ok()?;
+    let mut p = 0usize;
+    for _ in 0..n {
+        if p + 46 > cd.len() || le32(&cd, p) != 0x0201_4b50 {
+            return Some(false);
+        }
+        let (method, size, nlen, xlen, clen) = (
+            le16(&cd, p + 10),
+            le32(&cd, p + 24),
+            le16(&cd, p + 28),
+            le16(&cd, p + 30),
+            le16(&cd, p + 32),
+        );
+        let off = le32(&cd, p + 42);
+        let name = cd.get(p + 46..p + 46 + nlen)?;
+        if name == APP_PART.as_bytes() {
+            if method != 0
+                || size > 4096
+                || le32(&cd, p + 20) != size
+                || off.checked_add(30 + 512 + size)? > len + 512
+            {
+                return Some(false);
+            }
+            let mut lh = [0u8; 30];
+            r.seek(SeekFrom::Start(off)).ok()?;
+            r.read_exact(&mut lh).ok()?;
+            if le32(&lh, 0) != 0x0403_4b50 {
+                return Some(false);
+            }
+            let skip = u64::try_from(le16(&lh, 26) + le16(&lh, 28)).ok()?;
+            if off + 30 + skip + size > len {
+                return Some(false);
+            }
+            r.seek(SeekFrom::Start(off + 30 + skip)).ok()?;
+            let mut data = vec![0u8; usize::try_from(size).ok()?];
+            r.read_exact(&mut data).ok()?;
+            return Some(String::from_utf8_lossy(&data).contains(APP_MARKER));
+        }
+        p += 46 + nlen + xlen + clen;
+    }
+    Some(false)
+}
+
 fn shot(r: &DocRun, f: Option<&str>) -> bool {
     f.is_some_and(|f| r.images.contains_key(f))
 }
@@ -222,16 +318,17 @@ pub fn fit_emu(w: u32, h: u32) -> (u64, u64) {
     )
 }
 
-/// `text` as `w:r` runs, a line break between its lines.
+/// `text` as `w:r` runs: a line break for each `\\n`, `\\r\\n` or lone `\\r`, a tab for each `\\t`.
 fn runs_of(text: &str, props: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = String::new();
-    for (i, line) in text.lines().enumerate() {
+    for (i, line) in text.split('\n').enumerate() {
         let br = if i > 0 { "<w:br/>" } else { "" };
-        let _ = write!(
-            out,
-            "<w:r>{props}{br}<w:t xml:space=\"preserve\">{}</w:t></w:r>",
-            xml_esc(line)
-        );
+        let body: Vec<String> = line
+            .split('\t')
+            .map(|seg| format!("<w:t xml:space=\"preserve\">{}</w:t>", xml_esc(seg)))
+            .collect();
+        let _ = write!(out, "<w:r>{props}{br}{}</w:r>", body.join("<w:tab/>"));
     }
     out
 }
@@ -251,16 +348,18 @@ struct Docx {
 }
 
 impl Docx {
-    fn picture(&mut self, run: usize, r: &DocRun, file: &str, alt: &str) {
-        let Some(img) = r.images.get(file) else {
+    fn picture(&mut self, run: usize, r: &mut DocRun, file: &str, alt: &str) {
+        let Some(img) = r.images.get_mut(file) else {
             return;
         };
         let rid = if let Some(id) = self.rids.get(&(run, file.to_owned())) {
             id.clone()
         } else {
             let n = self.media.len() + 1;
-            self.media
-                .push((format!("media/image{n}.png"), img.bytes.clone()));
+            self.media.push((
+                format!("media/image{n}.png"),
+                std::mem::take(&mut img.bytes),
+            ));
             let id = format!("rId{}", n + 1);
             self.rids.insert((run, file.to_owned()), id.clone());
             id
@@ -303,15 +402,16 @@ fn styles_xml() -> String {
 }
 
 /// The document body: every run's guide, picture parts collected.
-fn docx_body(runs: &[DocRun]) -> Docx {
+fn docx_body(runs: &mut [DocRun]) -> Docx {
     let mut d = Docx {
         body: String::new(),
         media: Vec::new(),
         rids: BTreeMap::new(),
         drawings: 0,
     };
-    for (n, r) in runs.iter().enumerate() {
-        let doc = &r.doc;
+    for (n, r) in runs.iter_mut().enumerate() {
+        let doc = r.doc.clone();
+        let doc = &doc;
         if n > 0 {
             d.body
                 .push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
@@ -383,7 +483,7 @@ fn docx_body(runs: &[DocRun]) -> Docx {
 /// # Errors
 ///
 /// The document is too large for the ZIP writer.
-pub fn docx(title: &str, runs: &[DocRun]) -> Result<(Vec<u8>, usize), String> {
+pub fn docx(title: &str, runs: &mut [DocRun]) -> Result<(Vec<u8>, usize), String> {
     let d = docx_body(runs);
     let document = format!(
         "{XML_DECL}<w:document xmlns:w=\"{NS_W}\" xmlns:r=\"{NS_R}\" \
@@ -411,11 +511,13 @@ xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>{
 <Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/>\
 <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
 <Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\
-<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>"
+<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>\
+<Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/></Types>"
     );
     let root_rels = format!(
         "{XML_DECL}<Relationships xmlns=\"{PKG_REL}\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"word/document.xml\"/>\
-<Relationship Id=\"rId2\" Type=\"{PKG_REL}/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>"
+<Relationship Id=\"rId2\" Type=\"{PKG_REL}/metadata/core-properties\" Target=\"docProps/core.xml\"/>\
+<Relationship Id=\"rId3\" Type=\"{REL}/extended-properties\" Target=\"docProps/app.xml\"/></Relationships>"
     );
     let core = format!(
         "{XML_DECL}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
@@ -426,6 +528,10 @@ xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title></cp:corePr
         ("[Content_Types].xml".into(), content_types.into_bytes()),
         ("_rels/.rels".into(), root_rels.into_bytes()),
         ("docProps/core.xml".into(), core.into_bytes()),
+        (
+            APP_PART.into(),
+            format!("{XML_DECL}<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">{APP_MARKER}</Properties>").into_bytes(),
+        ),
         ("word/document.xml".into(), document.into_bytes()),
         ("word/styles.xml".into(), styles_xml().into_bytes()),
         ("word/_rels/document.xml.rels".into(), rels.into_bytes()),
@@ -465,14 +571,19 @@ pub fn script_hash() -> String {
 }
 
 fn html_text(s: &str) -> String {
-    html_esc(s).replace('\n', "<br>")
+    html_esc(&s.replace("\r\n", "\n").replace('\r', "\n")).replace('\n', "<br>")
 }
 
-fn html_img(r: &DocRun, file: &str, alt: &str) -> String {
+/// Base64 of each distinct image, computed once however often it is shown.
+type B64Cache = BTreeMap<(usize, String), String>;
+
+fn html_img(cache: &mut B64Cache, n: usize, r: &DocRun, file: &str, alt: &str) -> String {
     r.images.get(file).map_or_else(String::new, |i| {
+        let data = cache
+            .entry((n, file.to_owned()))
+            .or_insert_with(|| b64(&i.bytes));
         format!(
-            "<img src=\"data:image/png;base64,{}\" alt=\"{}\" width=\"{}\" height=\"{}\" style=\"max-width:100%;height:auto\">",
-            b64(&i.bytes),
+            "<img src=\"data:image/png;base64,{data}\" alt=\"{}\" width=\"{}\" height=\"{}\" style=\"max-width:100%;height:auto\">",
             html_esc(alt),
             i.width,
             i.height
@@ -487,7 +598,7 @@ fn html_img(r: &DocRun, file: &str, alt: &str) -> String {
 pub fn html(title: &str, runs: &[DocRun]) -> String {
     let lang = runs.first().map_or("en", |r| r.doc.lang);
     let mut h = format!(
-        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
+        "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">{HTML_MARKER}\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src '{}'; base-uri 'none'; form-action 'none'\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>{HTML_STYLE}</style></head><body><main>\
 <div class=\"bar\"><button id=\"copy\" type=\"button\">Copy for Loop / Notion / Confluence</button><span id=\"status\" role=\"status\"></span></div>\
@@ -495,7 +606,8 @@ pub fn html(title: &str, runs: &[DocRun]) -> String {
         script_hash(),
         html_esc(title)
     );
-    for r in runs {
+    let mut cache = B64Cache::new();
+    for (n, r) in runs.iter().enumerate() {
         let d = &r.doc;
         let _ = write!(
             h,
@@ -525,14 +637,18 @@ pub fn html(title: &str, runs: &[DocRun]) -> String {
                     let img = it
                         .shot
                         .as_deref()
-                        .map(|f| html_img(r, f, d.screenshot_alt))
+                        .map(|f| html_img(&mut cache, n, r, f, d.screenshot_alt))
                         .unwrap_or_default();
                     let _ = write!(h, "<li>{}{img}</li>", html_text(&it.text));
                 }
                 h.push_str("</ol>");
             }
             if let Some(f) = &st.fallback_shot {
-                let _ = write!(h, "<p>{}</p>", html_img(r, f, d.screenshot_alt));
+                let _ = write!(
+                    h,
+                    "<p>{}</p>",
+                    html_img(&mut cache, n, r, f, d.screenshot_alt)
+                );
             }
             if let Some(f) = &st.failed {
                 let _ = write!(h, "<p><strong>{}</strong></p>", html_esc(f));
@@ -545,7 +661,7 @@ pub fn html(title: &str, runs: &[DocRun]) -> String {
             .filter(|f| r.images.contains_key(*f))
         {
             Some(f) => {
-                let _ = write!(h, "<p>{}</p>", html_img(r, f, d.result_alt));
+                let _ = write!(h, "<p>{}</p>", html_img(&mut cache, n, r, f, d.result_alt));
             }
             None => {
                 let _ = write!(h, "<p>{}</p>", html_esc(d.result_text));
@@ -724,8 +840,9 @@ pub(crate) mod tests {
 
     #[test]
     fn docx_has_the_package_parts_one_relationship_per_image_and_escaped_text() {
-        let runs = [run("A <b> & \"q\" 'x'"), run("Second")];
-        let (bytes, media) = docx("T <&\">", &runs).unwrap();
+        let mut runs = [run("A <b> & \"q\" 'x'"), run("Second")];
+        let counted = (counts(&runs), distinct(&runs));
+        let (bytes, media) = docx("T <&\">", &mut runs).unwrap();
         let parts = unzip(&bytes);
         let names: Vec<&str> = parts.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names[0], "[Content_Types].xml");
@@ -772,7 +889,7 @@ pub(crate) mod tests {
         // 2 + 1 + 1 pictures per run (a.png, b.png fallback, b.png result): 6 shown, 4 embedded.
         assert_eq!(xml.matches("<w:drawing>").count(), 6);
         assert_eq!(xml.matches("r:embed=\"").count(), 6);
-        assert_eq!(counts(&runs), (4, 6));
+        assert_eq!(counted, ((4, 6), 4));
         // Between runs, not after the last: one page break.
         assert_eq!(xml.matches("w:br w:type=\"page\"").count(), 1);
         assert_eq!(xml.matches("w:val=\"Heading1\"").count(), 2);
@@ -801,8 +918,8 @@ pub(crate) mod tests {
     #[test]
     fn docx_text_drops_characters_xml_cannot_hold() {
         assert_eq!(xml_esc("a\u{0}b\u{8}c\u{1b}d\u{fffe}e\tf"), "abcde\tf");
-        let runs = [run("Bell \u{7} title")];
-        let (bytes, _) = docx("t", &runs).unwrap();
+        let mut runs = [run("Bell \u{7} title")];
+        let (bytes, _) = docx("t", &mut runs).unwrap();
         let xml = String::from_utf8(
             unzip(&bytes)
                 .into_iter()
@@ -826,7 +943,7 @@ pub(crate) mod tests {
             "This walkthrough did not complete: step 2 failed. Do not publish this guide as it is."
                 .into(),
         ));
-        let (bytes, _) = docx("Pay", std::slice::from_ref(&r)).unwrap();
+        let (bytes, _) = docx("Pay", &mut [r.clone()]).unwrap();
         let xml = String::from_utf8(
             unzip(&bytes)
                 .into_iter()
@@ -900,5 +1017,99 @@ pub(crate) mod tests {
         r.doc.lang = "es";
         let h = html("Hola", &[r]);
         assert!(h.contains("<html lang=\"es\">") && h.contains("<section lang=\"es\">"));
+    }
+
+    #[test]
+    fn docx_moves_picture_bytes_into_media_and_marks_itself() {
+        let mut runs = [run("A")];
+        let (bytes, media) = docx("A", &mut runs).unwrap();
+        assert_eq!(media, 2);
+        assert!(
+            runs[0].images.values().all(|i| i.bytes.is_empty()),
+            "bytes were moved, not cloned"
+        );
+        let mut cur = std::io::Cursor::new(bytes.clone());
+        assert!(is_marked_docx(&mut cur, bytes.len() as u64));
+        let parts = unzip(&bytes);
+        let get = |n: &str| {
+            String::from_utf8(parts.iter().find(|(p, _)| p == n).unwrap().1.clone()).unwrap()
+        };
+        well_formed(&get("docProps/app.xml"));
+        assert!(get("[Content_Types].xml").contains("/docProps/app.xml"));
+        assert!(get("_rels/.rels").contains("extended-properties"));
+    }
+
+    #[test]
+    fn the_docx_marker_reader_refuses_anything_that_is_not_ours() {
+        let marked =
+            |z: &[u8]| is_marked_docx(&mut std::io::Cursor::new(z.to_vec()), z.len() as u64);
+        let app = format!("<Properties><Application>Someone else</Application></Properties>");
+        let other = zip_stored(&[("docProps/app.xml".into(), app.into_bytes())]).unwrap();
+        assert!(!marked(&other));
+        let none = zip_stored(&[(
+            "word/document.xml".into(),
+            b"<Application>Astral guide_export</Application>".to_vec(),
+        )])
+        .unwrap();
+        assert!(!marked(&none), "the marker only counts in docProps/app.xml");
+        let ours =
+            zip_stored(&[("docProps/app.xml".into(), APP_MARKER.as_bytes().to_vec())]).unwrap();
+        assert!(marked(&ours));
+        // Garbage, short and truncated input never panic.
+        assert!(!marked(b"PK"));
+        assert!(!marked(&vec![0x50; 100]));
+        assert!(!marked(&ours[..ours.len() - 10]));
+        let mut lie = ours.clone();
+        let n = lie.len();
+        lie[n - 6..n - 2].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(
+            !marked(&lie),
+            "a central directory that points past the file"
+        );
+        // An oversized entry is not read.
+        let big = zip_stored(&[("docProps/app.xml".into(), vec![b'x'; 5000])]).unwrap();
+        assert!(!marked(&big));
+    }
+
+    #[test]
+    fn the_html_marker_is_in_the_first_4_kib() {
+        let h = html("T", &[run("A")]);
+        assert!(is_marked_html(h.as_bytes()));
+        assert!(
+            h.find(HTML_MARKER).unwrap() < 4096
+                && is_marked_html(&h.as_bytes()[..h.len().min(4096)])
+        );
+        assert!(!is_marked_html(b"<!doctype html><title>index</title>"));
+        let late = format!("{}{HTML_MARKER}", " ".repeat(5000));
+        assert!(!is_marked_html(late.as_bytes()));
+    }
+
+    #[test]
+    fn tabs_and_lone_carriage_returns_in_text() {
+        let mut r = run("T");
+        r.doc.intro = vec!["a\tb\rc\r\nd\ne".into()];
+        let (bytes, _) = docx("T", &mut [r.clone()]).unwrap();
+        let xml = String::from_utf8(
+            unzip(&bytes)
+                .into_iter()
+                .find(|(n, _)| n == "word/document.xml")
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        assert!(xml.contains("<w:t xml:space=\"preserve\">a</w:t><w:tab/><w:t xml:space=\"preserve\">b</w:t></w:r><w:r><w:br/><w:t xml:space=\"preserve\">c</w:t></w:r><w:r><w:br/><w:t xml:space=\"preserve\">d</w:t></w:r><w:r><w:br/><w:t xml:space=\"preserve\">e</w:t>"), "{xml}");
+        assert!(!xml.contains('\r') && !xml.contains('\t'));
+        let h = html("T", &[r]);
+        assert!(h.contains("a\tb<br>c<br>d<br>e"), "{h}");
+        assert!(!h.contains('\r'));
+    }
+
+    #[test]
+    fn html_encodes_each_distinct_image_once() {
+        // The same screenshot shown three times is base64-encoded once (cache) and appears three times.
+        let r = run("A");
+        let h = html("A", &[r.clone()]);
+        let uri = format!("data:image/png;base64,{}", b64(&r.images["b.png"].bytes));
+        assert_eq!(h.matches(&uri).count(), 2);
     }
 }
