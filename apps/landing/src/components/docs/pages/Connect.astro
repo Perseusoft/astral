@@ -129,7 +129,7 @@ const optionKeys = ["--client", "--project [DIR]", "--global", "--print", "--dry
 
   <h2 id="setup">{d.setupH}</h2>
   <p set:html={r(d.setup1)} />
-  <Code code={setupCode} />
+  <Code code={setupCode} lang="bash" />
   <p set:html={r(d.setup2)} />
   <div class="table-wrap">
     <table>
@@ -151,11 +151,11 @@ const optionKeys = ["--client", "--project [DIR]", "--global", "--print", "--dry
   {clients.map((c) => (
     <>
       <h3 id={c.id}>{d.clients[c.id].name}</h3>
-      <Code code={c.command} />
+      <Code code={c.command} lang="bash" />
       <p set:html={r(d.clients[c.id].where)} />
       <details>
         <summary>{d.manualConfig} {d.clients[c.id].file}</summary>
-        <Code code={c.snippet} />
+        <Code code={c.snippet} lang={c.id === "codex" ? "toml" : c.id === "claude-code" ? undefined : "json"} />
         <p set:html={r(d.macPath)} />
       </details>
       {d.clients[c.id].note && <p set:html={r(d.clients[c.id].note)} />}
@@ -163,23 +163,22 @@ const optionKeys = ["--client", "--project [DIR]", "--global", "--print", "--dry
         {d.source}{" "}
         {c.source.map((s, i) => (
           <>{i > 0 && ", "}<a href={s.href}>{s.label}</a></>
-        ))}
-        .
+        ))}.
       </p>
     </>
   ))}
 
   <h3 id="opencode">OpenCode</h3>
   <p set:html={r(d.opencode1)} />
-  <Code code={`opencode mcp add astral -- ${BIN}\nopencode mcp list`} />
+  <Code code={`opencode mcp add astral -- ${BIN}\nopencode mcp list`} lang="bash" />
   <p set:html={r(d.opencode2)} />
   <details>
     <summary>{d.manualConfig} opencode.jsonc ({d.opencodeV2})</summary>
-    <Code code={opencodeV2} />
+    <Code code={opencodeV2} lang="jsonc" />
   </details>
   <details>
     <summary>{d.manualConfig} opencode.jsonc ({d.opencodeV1})</summary>
-    <Code code={opencodeV1} />
+    <Code code={opencodeV1} lang="jsonc" />
     <p set:html={r(d.opencodeV1Note)} />
   </details>
   <p set:html={r(d.opencodeSource)} />

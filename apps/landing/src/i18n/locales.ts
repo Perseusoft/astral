@@ -44,6 +44,11 @@ export function docsPath(locale: Locale, slug: DocsSlug | string = "index"): str
   return slug === "index" ? `${prefix}/docs` : `${prefix}/docs/${slug}`;
 }
 
+/** Path of the Markdown twin of a docs page: `/docs.md`, `/docs/connect.md`, `/es/docs/connect.md`. */
+export function docsMarkdownPath(locale: Locale, slug: DocsSlug | string = "index"): string {
+  return `${docsPath(locale, slug)}.md`;
+}
+
 /** Points the internal docs links of an HTML fragment (written with English paths) at a locale. */
 export function localizeLinks(html: string, locale: Locale): string {
   if (locale === DEFAULT_LOCALE) return html;
