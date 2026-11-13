@@ -446,6 +446,8 @@ Guías/Alta/.order                   nombres de página sin `.md`, uno por líne
   salgan se rechazan), sin carpetas que empiecen por `.` (`.git`, `.github`,
   `.claude`…) entre esa raíz y `outDir`. Dentro de un proyecto debe ser una
   carpeta nueva o vacía, o una wiki ya existente (con `.order` o `.attachments`).
+  Cada carpeta de `wikiPath` que ya exista debe estar vacía, tener `.order` o
+  `.attachments`, o contener sólo páginas `.md` y carpetas.
   Por defecto: `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-azure-devops-wiki/`
   (con sufijo `-2`, `-3`… si ya existe).
 

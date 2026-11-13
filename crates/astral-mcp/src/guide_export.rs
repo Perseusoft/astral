@@ -615,6 +615,23 @@ fn plan_run(
     })
 }
 
+/// An existing `wikiPath` folder is fine when it is empty, holds `.order` or
+/// `.attachments`, or holds only folders and `.md` pages (a parent page folder
+/// such as `Guides/`, which has no `.order` of its own when it only has a
+/// sub folder).
+fn wiki_like(d: &Path) -> bool {
+    if d.join(ORDER).exists() || d.join(ATTACHMENTS).exists() {
+        return true;
+    }
+    let Ok(rd) = std::fs::read_dir(d) else {
+        return false;
+    };
+    rd.flatten().all(|e| {
+        let p = e.path();
+        p.is_dir() || p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md"))
+    })
+}
+
 /// Everything that can refuse the export, before anything is written.
 fn check_targets(
     root: &Path,
@@ -635,11 +652,10 @@ fn check_targets(
     for d in dirs.iter().skip(1) {
         if let Ok(Some(m)) = lstat(d) {
             if m.is_dir() && !m.file_type().is_symlink() {
-                let empty = std::fs::read_dir(d).is_ok_and(|mut r| r.next().is_none());
-                if !empty && !d.join(ORDER).exists() && !d.join(ATTACHMENTS).exists() {
+                if !wiki_like(d) {
                     return Err(err(
                         ErrorKind::Invalid,
-                        format!("{} exists and is neither empty nor a wiki folder (no {ORDER} or {ATTACHMENTS} in it): choose another wikiPath", d.display()),
+                        format!("{} exists and is neither empty nor a wiki folder (no {ORDER} or {ATTACHMENTS}, and not only .md pages and folders): choose another wikiPath", d.display()),
                     ));
                 }
             }
@@ -1431,6 +1447,7 @@ mod tests {
         std::fs::create_dir_all(out.join("Guides")).unwrap();
         std::fs::write(out.join("Guides/.order"), "Old\n").unwrap();
         std::fs::create_dir_all(out.join("Empty")).unwrap();
+        std::fs::create_dir_all(out.join("Parent/Child")).unwrap();
         let input = [RunInput {
             id: &r.id,
             dir: &d,
@@ -1441,6 +1458,7 @@ mod tests {
         assert!(!out.join("src/One.md").exists());
         export_azure_devops_wiki(&input, Some("Guides"), &out, true).unwrap();
         export_azure_devops_wiki(&input, Some("Empty"), &out, true).unwrap();
+        export_azure_devops_wiki(&input, Some("Parent/Child"), &out, true).unwrap();
         export_azure_devops_wiki(&input, Some("Brand/New"), &out, true).unwrap();
     }
 
