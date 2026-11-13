@@ -109,12 +109,19 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
   (`astral.test(…, {guide})`), en orden de ejecución, como carpeta de wiki de
   Azure DevOps (páginas, `.attachments/`, `.order`; ver
   [Astral_Tests.md](Astral_Tests.md#exportar-una-guía-a-azure-devops-wiki)).
-  `--guide-wiki-path "Guías/Alta"` las cuelga de esas páginas padre;
+  Lo mejor es que `DIR` sea el checkout del repo de la wiki, para que `.order`
+  se fusione; copiar una exportación nueva sobre la raíz de la wiki reemplaza su
+  `.order`. `--guide-wiki-path "Guías/Alta"` las cuelga de esas páginas padre;
   `--guide-export-overwrite` permite reemplazar archivos existentes (sin él,
   un conflicto no escribe nada). Las pruebas sin guía se omiten con un aviso en
-  stderr. Si la exportación falla, el resultado es el código 2 con el motivo en
-  `run_end.error`. Una prueba con varios `viewports` produce guías con el mismo
-  título y la exportación falla: usa pruebas con guía sin `viewports`. Las capturas de la guía necesitan el motor `cdp`.
+  stderr. De una prueba con varios `viewports` sólo se exporta la guía del
+  primero (lo demás se avisa), porque comparten título. Las capturas de la guía
+  necesitan el motor `cdp`; los pasos que teclearon un secreto se exportan sin
+  capturas. Si la exportación falla, el motivo va a `run_end.error`
+  (`kind: "export"`, añadido al mensaje de otro error si lo hay) y la salida es
+  **2** si el destino se rechaza (archivo existente, enlace simbólico, nombre
+  reservado) o **1** si falló la lectura o escritura (se borra lo que creó).
+  Sólo un archivo existente sugiere `--guide-export-overwrite`.
 - Ctrl-C detiene la prueba en curso (su informe queda marcado como detenido) y
   salta el resto.
 
@@ -123,8 +130,8 @@ astral-test doctor [RUTA=.] [--engine lite|cdp] [--cdp-url …] [--probe] [--jso
 | Código | Significado |
 |---|---|
 | 0 | Todas las pruebas seleccionadas pasaron (las `skipped` no fallan) |
-| 1 | Al menos una prueba falló (la app no hizo lo que la prueba espera) |
-| 2 | Uso o configuración: argumentos, proyecto, `config.json`, prueba o entorno desconocidos, credencial no resoluble, prueba pedida con `--test` en un entorno protegido sin `readOnly` |
+| 1 | Al menos una prueba falló (la app no hizo lo que la prueba espera), o `--guide-export` no pudo leer o escribir su carpeta |
+| 2 | Uso o configuración: argumentos, proyecto, `config.json`, prueba o entorno desconocidos, credencial no resoluble, prueba pedida con `--test` en un entorno protegido sin `readOnly`, destino de `--guide-export` rechazado |
 | 3 | Motor: ningún navegador encontrado, no arranca, no responde o murió |
 
 Si hay varios, gana el más grave: 3 > 2 > 1.

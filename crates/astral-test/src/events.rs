@@ -395,6 +395,8 @@ pub enum RunErrorKind {
     Usage,
     Config,
     Engine,
+    /// `--guide-export` could not write its folder.
+    Export,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -75,6 +75,9 @@ client must be set up (`astral-mcp setup --client <name>`).
 - `.astral/config.json` `collections` group tests; `collections_list()` and
   `collection_run({id, env?})` run a group; `test_history({id})` shows a
   test's past runs.
+- `guide_export({runIds, format: "azure-devops-wiki", outDir?, wikiPath?})`
+  writes guide-mode runs as an Azure DevOps Wiki folder to commit to the
+  `<project>.wiki` repo; it refuses to overwrite or write through symlinks.
 - An env with `envs.<name>.protected: true` (production-like) only runs tests
   whose header has `readOnly: true` and that a person approved. In the app
   and over MCP the approval is kept outside the project and lost when the test

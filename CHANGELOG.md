@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Export a guide to an Azure DevOps Wiki: the new `guide_export` tool (Tests group) and `astral-test run --guide-export azure-devops-wiki --guide-export-dir <dir>` write guide-mode runs as the folder layout of a git-backed wiki (one page per guide, screenshots in `.attachments/`, a `.order` file), ready to commit to the `<project>.wiki` repo. Existing files are never overwritten unless asked. The `write-guide` prompt takes an `audience` (`end-user` or `internal`).
+- Export a guide to an Azure DevOps Wiki: the new `guide_export` tool (Tests group) and `astral-test run --guide-export azure-devops-wiki --guide-export-dir <dir>` write guide-mode runs as the folder layout of a git-backed wiki (one page per guide, screenshots in `.attachments/`, a `.order` file), ready to commit to the `<project>.wiki` repo. Everything is checked before anything is written, existing files are never overwritten unless asked, symlinks are never followed, and steps in which something secret was typed are exported without screenshots. The `write-guide` prompt takes an `audience` (`end-user` or `internal`).
 
 ## [0.2.4] - 2026-11-12
 

@@ -370,9 +370,9 @@ secreto en Astral para permitirlo allí.
 | `collections_list({project?})` | Colecciones con sus pruebas en orden (`[readOnly]`, `[missing]`) y los entornos |
 | `collection_run({id, env?, project?, slowMoMs?, record?})` | Ejecuta la colección en orden en una pestaña visible y espera; devuelve el resumen en JSON (`perTest` con `runId` y `reportPath`) y escribe el informe de la colección |
 | `test_history({id, env?, limit?, project?})` | Historial local de la prueba, más reciente primero |
-| `guide_export({runIds, format, outDir?, wikiPath?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)) |
+| `guide_export({runIds, format, outDir?, wikiPath?, overwrite?})` | Exporta ejecuciones en modo guía como carpeta de una wiki de Azure DevOps ([ver abajo](#exportar-una-guía-a-azure-devops-wiki)); sólo herramienta |
 
-`test_run` y `collection_run` no se pueden llamar desde `run_script`.
+`test_run`, `collection_run` y `guide_export` no se pueden llamar desde `run_script`.
 
 Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
 `write-guide` (`task`, `lang?`, `url?`, `audience?`) acepta `audience`:
@@ -387,14 +387,15 @@ credenciales por nombre y ofrezca `test_open_in_astral`.
 Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)
 deja `guide.md` y capturas en su carpeta. `guide_export` (grupo `tests`) las
 convierte en el árbol de archivos de una **wiki de Azure DevOps respaldada por git**
-(`<proyecto>.wiki`), para que una empresa lo suba con `git`.
+(`<proyecto>.wiki`), para que una empresa lo suba con `git`. Es sólo una
+herramienta: no se puede llamar desde `run_script` (como `test_run`).
 
 ```text
 guide_export({
   runIds: ["20261104-153012-sign-in", …],   // 1 a 50; su orden es el de las páginas
   format: "azure-devops-wiki",              // el único formato por ahora
   wikiPath: "Guías/Alta",                   // opcional: páginas padre, separadas por /
-  outDir: "/ruta/absoluta/al/proyecto/wiki",// opcional, ver abajo
+  outDir: "/ruta/absoluta/al/checkout/de/la/wiki", // opcional, ver abajo
   overwrite: false                          // por defecto no pisa nada
 })
 ```
@@ -408,28 +409,50 @@ Guías/Alta/.order                   nombres de página sin `.md`, uno por líne
 ```
 
 - Las páginas se regeneran desde `report.json` (secretos ya enmascarados), no
-  desde un `guide.md` editado a mano. Cada imagen enlaza a
-  `/.attachments/<nombre>` (absoluto desde la raíz de la wiki, como exige Azure
-  DevOps); `<hash8>` son 8 caracteres del hash del id de la ejecución, así que
-  dos guías con capturas del mismo nombre no chocan. El enlace a la grabación y
-  a `report.html` no se exportan.
-- Nombres de página: espacios → `-`, `-` → `%2D`, `:` → `%3A`, `<` → `%3C`,
-  `>` → `%3E`, `*` → `%2A`, `?` → `%3F`, `|` → `%7C`, `"` → `%22`. `/`, `\` y `#`
-  pasan a `-` antes de codificar; se recortan los `.` y espacios de los extremos
-  y el nombre se acorta si pasa de 235 caracteres. Igual para cada carpeta de
-  `wikiPath`. Dos guías con el mismo título en la misma carpeta son un error.
+  desde un `guide.md` editado a mano. Sin el encabezado `# Título` (Azure DevOps
+  muestra el título del nombre de archivo), sin el enlace a la grabación ni a
+  `report.html`. Cada imagen enlaza a `/.attachments/<nombre>` (absoluto desde la
+  raíz de la wiki); `<hash8>` son 8 caracteres del hash del id de la ejecución,
+  así que dos guías con capturas del mismo nombre no chocan.
+- **Capturas y secretos**: un paso en el que se tecleó un valor enmascarado
+  (contraseña, código, credencial) se exporta **sin capturas**: las tomadas
+  después de teclear muestran el formulario con lo escrito. Sólo se conocen los
+  pasos que teclearon el secreto; uno tecleado en un paso anterior puede verse
+  en una captura posterior. Revisa las imágenes antes de publicar. (`guide.md`
+  junto al informe no cambia.)
+- Nombres de página: espacios → `-`, `-` → `%2D`, `%` → `%25`, `:` → `%3A`,
+  `<` → `%3C`, `>` → `%3E`, `*` → `%2A`, `?` → `%3F`, `|` → `%7C`, `"` → `%22`.
+  `/`, `\` y `#` pasan a `-` antes de codificar; se recortan los `.` y espacios
+  de los extremos; los nombres reservados de Windows (`CON`, `NUL`, `COM1`…)
+  llevan un `-` al final; el nombre se acorta si pasa de 235 caracteres o 240
+  bytes. Igual para cada carpeta de `wikiPath`. Dos guías con el mismo título
+  (sin distinguir mayúsculas) en la misma carpeta son un error. Se rechazan
+  títulos que den `README`, `CLAUDE`, `AGENTS`, `GEMINI`, `SECURITY`,
+  `CONTRIBUTING`, `CHANGELOG`, `LICENSE`, `copilot-instructions` o que acaben en
+  `.instructions` / `.prompt`.
 - No se crea el `.md` de las páginas padre de `wikiPath`. Si `.order` ya existe,
-  se añaden los nombres que falten sin tocar el resto.
-- Nunca se sobrescribe una página o adjunto existente salvo `overwrite: true`;
-  sin él, falla nombrando el archivo **antes** de escribir nada. Una ejecución
-  sin guía es un error que nombra su id.
+  se añaden los nombres que falten sin tocar el resto (los fines de línea pasan
+  a `\n`).
+- **Seguridad de la escritura**: todo se comprueba antes de escribir. Una página
+  o adjunto existente es un error salvo `overwrite: true`, que sólo reemplaza
+  archivos regulares. Nunca se escribe a través de un enlace simbólico (ni
+  colgante) en carpetas, `.attachments`, `.order` o archivos de destino. Cada
+  archivo se escribe a un temporal y se renombra. Si una escritura falla, se
+  borran los archivos y carpetas que esta llamada creó (un archivo ya
+  reemplazado por `overwrite` no se restaura). La llamada queda en el registro de
+  auditoría con `outDir`, `overwrite` y los archivos creados y reemplazados.
 - `outDir` debe ser absoluto, sin `..`, y quedar dentro de la raíz de un proyecto
-  conocido (o de una carpeta de él) o de la carpeta de exportaciones de Astral;
-  los enlaces simbólicos que salgan se rechazan. Por defecto:
-  `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-azure-devops-wiki/`.
+  conocido o de la carpeta de exportaciones de Astral (los enlaces simbólicos que
+  salgan se rechazan), sin carpetas que empiecen por `.` (`.git`, `.github`,
+  `.claude`…) entre esa raíz y `outDir`. Dentro de un proyecto debe ser una
+  carpeta nueva o vacía, o una wiki ya existente (con `.order` o `.attachments`).
+  Por defecto: `<data_dir>/astral/exports/<AAAAMMDD-HHMMSS>-azure-devops-wiki/`
+  (con sufijo `-2`, `-3`… si ya existe).
 
 Desde `astral-test` (tras ejecutar todas las pruebas, exporta las que produjeron
-guía, en el orden de ejecución):
+guía, en el orden de ejecución; no hay carpeta de exportaciones: la carpeta es la
+que das con `--guide-export-dir`, sin las restricciones de `outDir` pero con las
+mismas comprobaciones de escritura):
 
 ```bash
 astral-test run --engine cdp --test guide-login \
@@ -437,13 +460,16 @@ astral-test run --engine cdp --test guide-login \
   --guide-wiki-path "Guías/Alta" [--guide-export-overwrite]
 ```
 
-Cómo publicarla: clona el repo de la wiki (`git clone
-https://dev.azure.com/<org>/<proyecto>/_git/<proyecto>.wiki`), copia el
-**contenido** de la carpeta exportada en su raíz (`.attachments/` debe quedar
-junto a las páginas, no dentro de una subcarpeta), y `git add -A && git commit
-&& git push`. También puede subirse con un MCP de Azure DevOps. Sin
-verificar contra una wiki real de Azure DevOps: la estructura sigue su
-formato documentado y se probó en local.
+Cómo publicarla. Lo mejor es que `outDir` (o `--guide-export-dir`) sea el
+**checkout del repo de la wiki** (`git clone
+https://dev.azure.com/<org>/<proyecto>/_git/<proyecto>.wiki`), añadido a Astral
+como proyecto: así `.order` se fusiona con el que ya hay y `.attachments/`
+queda en la raíz. Luego revisa los cambios y `git add -A && git commit && git
+push`. **No copies una exportación nueva encima de la raíz de la wiki**: su
+`.order` reemplazaría al existente y perderías el orden de las demás páginas;
+fusiónalos a mano en ese caso. También puede subirse con un MCP de Azure
+DevOps. Sin verificar contra una wiki real de Azure DevOps: la estructura sigue
+su formato documentado y se probó en local.
 
 ## Panel de Pruebas (comandos Tauri, ventana principal)
 

@@ -337,7 +337,9 @@ pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, opts: MdOpts) -
         let mut its = items(st);
         let hide = !opts.secret_shots && typed_secret(st);
         if hide {
-            its.iter_mut().for_each(|i| i.shot = None);
+            for i in &mut its {
+                i.shot = None;
+            }
         }
         for (i, it) in its.iter().enumerate() {
             let _ = write!(m, "{}. {}\n\n", i + 1, md(&it.text));

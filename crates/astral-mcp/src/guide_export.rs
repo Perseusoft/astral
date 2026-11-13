@@ -64,9 +64,22 @@ const MAX_ATTACHMENT_NAME: usize = 120;
 
 /// Page names (lower case, without `.md`) that tools read as instructions or
 /// that mean something in a repository.
-const RESERVED_PAGES: &[&str] = &["claude", "agents", "gemini", "readme", "security", "contributing", "changelog", "license", "copilot-instructions"];
+const RESERVED_PAGES: &[&str] = &[
+    "claude",
+    "agents",
+    "gemini",
+    "readme",
+    "security",
+    "contributing",
+    "changelog",
+    "license",
+    "copilot-instructions",
+];
 /// Names Windows cannot create, whatever the extension.
-const WINDOWS_RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"];
+const WINDOWS_RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 
 /// Why an export did not happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +115,10 @@ impl From<ExportError> for String {
 }
 
 fn err(kind: ErrorKind, message: impl Into<String>) -> ExportError {
-    ExportError { kind, message: message.into() }
+    ExportError {
+        kind,
+        message: message.into(),
+    }
 }
 
 /// One run to export, in page order.
@@ -158,8 +174,20 @@ pub struct Exported {
 /// Returns `None` when nothing is left (the caller picks a fallback).
 #[must_use]
 pub fn encode_title(title: &str) -> Option<String> {
-    let cleaned: String = title.chars().map(|c| if matches!(c, '/' | '\\' | '#') || c.is_control() { '-' } else { c }).collect();
-    let mut chars: Vec<char> = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.').chars().collect();
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '#') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut chars: Vec<char> = cleaned
+        .trim_matches(|c: char| c.is_whitespace() || c == '.')
+        .chars()
+        .collect();
     loop {
         let enc = encode_chars(&chars);
         if enc.chars().count() <= MAX_ENCODED && enc.len() <= MAX_ENCODED_BYTES {
@@ -211,13 +239,21 @@ fn reserved_page(name: &str) -> bool {
 ///
 /// A segment with nothing left after sanitising (e.g. `..`), or too many.
 pub fn wiki_folders(wiki_path: Option<&str>) -> Result<Vec<String>, String> {
-    let Some(p) = wiki_path else { return Ok(Vec::new()) };
+    let Some(p) = wiki_path else {
+        return Ok(Vec::new());
+    };
     let mut out = Vec::new();
     for seg in p.split('/').map(str::trim).filter(|s| !s.is_empty()) {
-        out.push(encode_title(seg).ok_or_else(|| format!("wikiPath segment {seg:?} is not a valid page title"))?);
+        out.push(
+            encode_title(seg)
+                .ok_or_else(|| format!("wikiPath segment {seg:?} is not a valid page title"))?,
+        );
     }
     if out.len() > MAX_FOLDERS {
-        return Err(format!("wikiPath has {} levels; at most {MAX_FOLDERS}", out.len()));
+        return Err(format!(
+            "wikiPath has {} levels; at most {MAX_FOLDERS}",
+            out.len()
+        ));
     }
     Ok(out)
 }
@@ -250,8 +286,24 @@ fn run_hash(run_id: &str) -> String {
 
 /// `<page-slug>-<hash8>-<original name>`, ASCII only, no spaces.
 fn attachment_name(slug: &str, run_id: &str, file: &str) -> String {
-    let orig: String = file.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
-    let orig: String = orig.chars().rev().take(MAX_ATTACHMENT_NAME).collect::<Vec<_>>().into_iter().rev().collect();
+    let orig: String = file
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let orig: String = orig
+        .chars()
+        .rev()
+        .take(MAX_ATTACHMENT_NAME)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!("{slug}-{}-{orig}", run_hash(run_id))
 }
 
@@ -308,32 +360,39 @@ pub fn resolve_out_dir(raw: &str, projects: &[PathBuf], exports: &Path) -> Resul
     let resolved = canonical_with_tail(p)?;
     let canon = |a: &Path| std::fs::canonicalize(a).ok();
     let exports_c = canon(exports);
-    let (root, in_project) = match exports_c.filter(|e| resolved.starts_with(e)) {
-        Some(e) => (e, false),
-        None => {
-            let best = projects.iter().filter_map(|a| canon(a)).filter(|a| resolved.starts_with(a)).max_by_key(|a| a.components().count());
-            match best {
-                Some(b) => (b, true),
-                None => {
-                    return Err(format!(
-                        "outDir must be inside a project folder or inside Astral's exports folder ({}); {raw:?} is neither (symlinks are followed)",
-                        std::iter::once(exports.display().to_string()).chain(projects.iter().map(|a| a.display().to_string())).collect::<Vec<_>>().join(", ")
-                    ));
-                }
-            }
-        }
+    let (root, in_project) = if let Some(e) = exports_c.filter(|e| resolved.starts_with(e)) {
+        (e, false)
+    } else {
+        let best = projects
+            .iter()
+            .filter_map(|a| canon(a))
+            .filter(|a| resolved.starts_with(a))
+            .max_by_key(|a| a.components().count());
+        let Some(b) = best else {
+            return Err(format!(
+                "outDir must be inside a project folder or inside Astral's exports folder ({}); {raw:?} is neither (symlinks are followed)",
+                std::iter::once(exports.display().to_string()).chain(projects.iter().map(|a| a.display().to_string())).collect::<Vec<_>>().join(", ")
+            ));
+        };
+        (b, true)
     };
     let below = resolved.strip_prefix(&root).unwrap_or(&resolved);
-    if let Some(dot) = below.components().find(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+    if let Some(dot) = below
+        .components()
+        .find(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
         return Err(format!("outDir must not go through a dot-folder ({}): exports never write into .git, .github, .claude and the like", dot.as_os_str().to_string_lossy()));
     }
     if in_project {
         match std::fs::symlink_metadata(&resolved) {
             Err(_) => {}
-            Ok(m) if !m.is_dir() => return Err(format!("{} exists and is not a folder", resolved.display())),
+            Ok(m) if !m.is_dir() => {
+                return Err(format!("{} exists and is not a folder", resolved.display()))
+            }
             Ok(_) => {
                 let empty = std::fs::read_dir(&resolved).is_ok_and(|mut d| d.next().is_none());
-                if !empty && !resolved.join(ORDER).exists() && !resolved.join(ATTACHMENTS).exists() {
+                if !empty && !resolved.join(ORDER).exists() && !resolved.join(ATTACHMENTS).exists()
+                {
                     return Err(format!(
                         "{} is inside a project and is neither empty nor a wiki folder (no {ORDER} or {ATTACHMENTS} in it): use a new or empty folder, or the checkout of the wiki repo",
                         resolved.display()
@@ -359,7 +418,10 @@ fn lstat(p: &Path) -> Result<Option<std::fs::Metadata>, ExportError> {
     match std::fs::symlink_metadata(p) {
         Ok(m) => Ok(Some(m)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(err(ErrorKind::Io, format!("could not inspect {}: {e}", p.display()))),
+        Err(e) => Err(err(
+            ErrorKind::Io,
+            format!("could not inspect {}: {e}", p.display()),
+        )),
     }
 }
 
@@ -374,20 +436,32 @@ fn lstat(p: &Path) -> Result<Option<std::fs::Metadata>, ExportError> {
 /// [`ErrorKind::Conflict`]: a page or attachment exists and `overwrite` is
 /// off. [`ErrorKind::Io`]: reading a screenshot or writing failed (what this
 /// call had created is removed).
-pub fn export_azure_devops_wiki(runs: &[RunInput<'_>], wiki_path: Option<&str>, out: &Path, overwrite: bool) -> Result<Exported, ExportError> {
+pub fn export_azure_devops_wiki(
+    runs: &[RunInput<'_>],
+    wiki_path: Option<&str>,
+    out: &Path,
+    overwrite: bool,
+) -> Result<Exported, ExportError> {
     if runs.is_empty() {
         return Err(err(ErrorKind::Invalid, "no runs to export"));
     }
     let folders = wiki_folders(wiki_path).map_err(|e| err(ErrorKind::Invalid, e))?;
     let root = canonical_with_tail(out).map_err(|e| err(ErrorKind::Invalid, e))?;
     let page_dir = folders.iter().fold(root.clone(), |p, f| p.join(f));
-    let rel_dir: String = folders.iter().map(|f| format!("{f}/")).collect();
+    let rel_dir = folders.iter().fold(String::new(), |mut a, f| {
+        a.push_str(f);
+        a.push('/');
+        a
+    });
     let attach_dir = root.join(ATTACHMENTS);
 
     let mut planned: Vec<Planned> = Vec::new();
     for run in runs {
         let p = plan_run(run, &page_dir, &rel_dir, &attach_dir)?;
-        if let Some(q) = planned.iter().find(|q| q.name.to_lowercase() == p.name.to_lowercase()) {
+        if let Some(q) = planned
+            .iter()
+            .find(|q| q.name.to_lowercase() == p.name.to_lowercase())
+        {
             return Err(err(
                 ErrorKind::Invalid,
                 format!("runs {} and {} have the same page title {:?}: titles must be unique in a wiki folder (give each guide its own title)", q.page.run_id, run.id, p.page.title),
@@ -397,16 +471,33 @@ pub fn export_azure_devops_wiki(runs: &[RunInput<'_>], wiki_path: Option<&str>, 
     }
     check_targets(&root, &folders, &attach_dir, &page_dir, &planned, overwrite)?;
 
-    let mut w = Writer { root: root.clone(), ..Writer::default() };
+    let mut w = Writer {
+        root: root.clone(),
+        ..Writer::default()
+    };
     if let Err(e) = write_all(&mut w, &page_dir, &attach_dir, &planned) {
         let (removed, kept) = w.rollback();
-        let mut message = format!("{}; the {removed} file(s) this export had created were removed", e.message);
+        let mut message = format!(
+            "{}; the {removed} file(s) this export had created were removed",
+            e.message
+        );
         if kept > 0 {
-            let _ = write!(message, " ({kept} existing file(s) it had already replaced are not restored)");
+            let _ = write!(
+                message,
+                " ({kept} existing file(s) it had already replaced are not restored)"
+            );
         }
-        return Err(ExportError { kind: e.kind, message });
+        return Err(ExportError {
+            kind: e.kind,
+            message,
+        });
     }
-    let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
+    let rel = |p: &Path| {
+        p.strip_prefix(&root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
     Ok(Exported {
         dir: root.clone(),
         attachments: planned.iter().map(|p| p.copies.len()).sum(),
@@ -419,7 +510,12 @@ pub fn export_azure_devops_wiki(runs: &[RunInput<'_>], wiki_path: Option<&str>, 
 
 /// One run's page: its name, rewritten Markdown and the screenshots to copy
 /// (read now, so a missing one is found before anything is written).
-fn plan_run(run: &RunInput<'_>, page_dir: &Path, rel_dir: &str, attach_dir: &Path) -> Result<Planned, ExportError> {
+fn plan_run(
+    run: &RunInput<'_>,
+    page_dir: &Path,
+    rel_dir: &str,
+    attach_dir: &Path,
+) -> Result<Planned, ExportError> {
     if run.report.guide.is_none() {
         return Err(err(
             ErrorKind::Invalid,
@@ -427,7 +523,9 @@ fn plan_run(run: &RunInput<'_>, page_dir: &Path, rel_dir: &str, attach_dir: &Pat
         ));
     }
     let title = crate::guide::title(run.report);
-    let name = encode_title(&title).or_else(|| encode_title(&run.report.name)).unwrap_or_else(|| "Guide".into());
+    let name = encode_title(&title)
+        .or_else(|| encode_title(&run.report.name))
+        .unwrap_or_else(|| "Guide".into());
     if reserved_page(&name) {
         return Err(err(
             ErrorKind::Invalid,
@@ -445,29 +543,69 @@ fn plan_run(run: &RunInput<'_>, page_dir: &Path, rel_dir: &str, attach_dir: &Pat
             }
             format!("/{ATTACHMENTS}/{}", attachment_name(&slug, run.id, f))
         },
-        crate::guide::MdOpts { recording: false, title: false, secret_shots: false },
+        crate::guide::MdOpts {
+            recording: false,
+            title: false,
+            secret_shots: false,
+        },
     );
     let mut copies = Vec::new();
     for f in used.into_inner() {
         let src = run.dir.join(&f);
         let meta = lstat(&src)?;
         if !meta.is_some_and(|m| m.file_type().is_file()) {
-            return Err(err(ErrorKind::Invalid, format!("run {}: the screenshot {} is missing or not a regular file", run.id, src.display())));
+            return Err(err(
+                ErrorKind::Invalid,
+                format!(
+                    "run {}: the screenshot {} is missing or not a regular file",
+                    run.id,
+                    src.display()
+                ),
+            ));
         }
-        let bytes = std::fs::read(&src).map_err(|e| err(ErrorKind::Io, format!("run {}: could not read {}: {e}", run.id, src.display())))?;
+        let bytes = std::fs::read(&src).map_err(|e| {
+            err(
+                ErrorKind::Io,
+                format!("run {}: could not read {}: {e}", run.id, src.display()),
+            )
+        })?;
         copies.push((attach_dir.join(attachment_name(&slug, run.id, &f)), bytes));
     }
     let page_path = page_dir.join(format!("{name}.md"));
-    for p in copies.iter().map(|(d, _)| d).chain(std::iter::once(&page_path)) {
+    for p in copies
+        .iter()
+        .map(|(d, _)| d)
+        .chain(std::iter::once(&page_path))
+    {
         if p.as_os_str().len() > MAX_PATH_BYTES {
-            return Err(err(ErrorKind::Invalid, format!("run {}: the path {} is too long", run.id, p.display())));
+            return Err(err(
+                ErrorKind::Invalid,
+                format!("run {}: the path {} is too long", run.id, p.display()),
+            ));
         }
     }
-    Ok(Planned { page: Page { run_id: run.id.to_owned(), title, file: format!("{rel_dir}{name}.md") }, page_path, name, markdown, copies })
+    Ok(Planned {
+        page: Page {
+            run_id: run.id.to_owned(),
+            title,
+            file: format!("{rel_dir}{name}.md"),
+        },
+        page_path,
+        name,
+        markdown,
+        copies,
+    })
 }
 
 /// Everything that can refuse the export, before anything is written.
-fn check_targets(root: &Path, folders: &[String], attach_dir: &Path, page_dir: &Path, planned: &[Planned], overwrite: bool) -> Result<(), ExportError> {
+fn check_targets(
+    root: &Path,
+    folders: &[String],
+    attach_dir: &Path,
+    page_dir: &Path,
+    planned: &[Planned],
+    overwrite: bool,
+) -> Result<(), ExportError> {
     // Folders: each one that exists must be a real folder, not a link.
     let mut dirs = vec![root.to_path_buf()];
     dirs.extend(folders.iter().scan(root.to_path_buf(), |p, f| {
@@ -478,21 +616,47 @@ fn check_targets(root: &Path, folders: &[String], attach_dir: &Path, page_dir: &
     for d in &dirs {
         if let Some(m) = lstat(d)? {
             if m.file_type().is_symlink() {
-                return Err(err(ErrorKind::Invalid, format!("{} is a symlink: an export never writes through links", d.display())));
+                return Err(err(
+                    ErrorKind::Invalid,
+                    format!(
+                        "{} is a symlink: an export never writes through links",
+                        d.display()
+                    ),
+                ));
             }
             if !m.is_dir() {
-                return Err(err(ErrorKind::Invalid, format!("{} exists and is not a folder", d.display())));
+                return Err(err(
+                    ErrorKind::Invalid,
+                    format!("{} exists and is not a folder", d.display()),
+                ));
             }
         }
     }
-    let taken = |p: &Path| err(ErrorKind::Conflict, format!("{} already exists (pass overwrite: true to replace it)", p.display()));
+    let taken = |p: &Path| {
+        err(
+            ErrorKind::Conflict,
+            format!(
+                "{} already exists (pass overwrite: true to replace it)",
+                p.display()
+            ),
+        )
+    };
     let file_target = |p: &Path, replaceable: bool| -> Result<(), ExportError> {
         let Some(m) = lstat(p)? else { return Ok(()) };
         if m.file_type().is_symlink() {
-            return Err(err(ErrorKind::Invalid, format!("{} is a symlink: an export never writes through links", p.display())));
+            return Err(err(
+                ErrorKind::Invalid,
+                format!(
+                    "{} is a symlink: an export never writes through links",
+                    p.display()
+                ),
+            ));
         }
         if !m.is_file() {
-            return Err(err(ErrorKind::Invalid, format!("{} exists and is not a regular file", p.display())));
+            return Err(err(
+                ErrorKind::Invalid,
+                format!("{} exists and is not a regular file", p.display()),
+            ));
         }
         if replaceable {
             Ok(())
@@ -534,14 +698,28 @@ impl Writer {
             }
         }
         for m in missing.into_iter().rev() {
-            std::fs::create_dir(&m).map_err(|e| err(ErrorKind::Io, format!("could not create {}: {e}", m.display())))?;
+            std::fs::create_dir(&m).map_err(|e| {
+                err(
+                    ErrorKind::Io,
+                    format!("could not create {}: {e}", m.display()),
+                )
+            })?;
             self.dirs.push(m);
         }
-        let (Ok(canon), Ok(root)) = (std::fs::canonicalize(dir), std::fs::canonicalize(&self.root)) else {
-            return Err(err(ErrorKind::Io, format!("could not resolve {}", dir.display())));
+        let (Ok(canon), Ok(root)) = (
+            std::fs::canonicalize(dir),
+            std::fs::canonicalize(&self.root),
+        ) else {
+            return Err(err(
+                ErrorKind::Io,
+                format!("could not resolve {}", dir.display()),
+            ));
         };
         if !canon.starts_with(&root) {
-            return Err(err(ErrorKind::Invalid, format!("{} resolves outside the output folder", dir.display())));
+            return Err(err(
+                ErrorKind::Invalid,
+                format!("{} resolves outside the output folder", dir.display()),
+            ));
         }
         Ok(())
     }
@@ -553,26 +731,44 @@ impl Writer {
         use std::io::Write as _;
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
         self.seq += 1;
-        let tmp = dir.join(format!(".astral-export-{}-{}.tmp", std::process::id(), self.seq));
-        let io = |what: &str, p: &Path, e: std::io::Error| err(ErrorKind::Io, format!("{what} {}: {e}", p.display()));
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| io("could not create", &tmp, e))?;
+        let tmp = dir.join(format!(
+            ".astral-export-{}-{}.tmp",
+            std::process::id(),
+            self.seq
+        ));
+        let io = |what: &str, p: &Path, e: std::io::Error| {
+            err(ErrorKind::Io, format!("{what} {}: {e}", p.display()))
+        };
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| io("could not create", &tmp, e))?;
         let wrote = f.write_all(bytes).and_then(|()| f.flush());
         drop(f);
-        let result = wrote.map_err(|e| io("could not write", &tmp, e)).and_then(|()| {
-            let existing = lstat(path)?;
-            if let Some(m) = &existing {
-                if !(overwrite && m.file_type().is_file()) {
-                    return Err(err(ErrorKind::Conflict, format!("{} appeared while exporting and was not replaced", path.display())));
+        let result = wrote
+            .map_err(|e| io("could not write", &tmp, e))
+            .and_then(|()| {
+                let existing = lstat(path)?;
+                if let Some(m) = &existing {
+                    if !(overwrite && m.file_type().is_file()) {
+                        return Err(err(
+                            ErrorKind::Conflict,
+                            format!(
+                                "{} appeared while exporting and was not replaced",
+                                path.display()
+                            ),
+                        ));
+                    }
                 }
-            }
-            std::fs::rename(&tmp, path).map_err(|e| io("could not write", path, e))?;
-            if existing.is_some() {
-                self.replaced.push(path.to_path_buf());
-            } else {
-                self.created.push(path.to_path_buf());
-            }
-            Ok(())
-        });
+                std::fs::rename(&tmp, path).map_err(|e| io("could not write", path, e))?;
+                if existing.is_some() {
+                    self.replaced.push(path.to_path_buf());
+                } else {
+                    self.created.push(path.to_path_buf());
+                }
+                Ok(())
+            });
         if result.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -581,7 +777,11 @@ impl Writer {
 
     /// Remove what this call created; returns (files removed, replaced files kept).
     fn rollback(&mut self) -> (usize, usize) {
-        let removed = self.created.drain(..).filter(|p| std::fs::remove_file(p).is_ok()).count();
+        let removed = self
+            .created
+            .drain(..)
+            .filter(|p| std::fs::remove_file(p).is_ok())
+            .count();
         for d in self.dirs.drain(..).rev() {
             let _ = std::fs::remove_dir(&d);
         }
@@ -589,7 +789,12 @@ impl Writer {
     }
 }
 
-fn write_all(w: &mut Writer, page_dir: &Path, attach_dir: &Path, planned: &[Planned]) -> Result<(), ExportError> {
+fn write_all(
+    w: &mut Writer,
+    page_dir: &Path,
+    attach_dir: &Path,
+    planned: &[Planned],
+) -> Result<(), ExportError> {
     w.ensure_dir(page_dir)?;
     w.ensure_dir(attach_dir)?;
     for p in planned {
@@ -603,7 +808,12 @@ fn write_all(w: &mut Writer, page_dir: &Path, attach_dir: &Path, planned: &[Plan
     let existing = match std::fs::read_to_string(&order) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(err(ErrorKind::Io, format!("could not read {}: {e}", order.display()))),
+        Err(e) => {
+            return Err(err(
+                ErrorKind::Io,
+                format!("could not read {}: {e}", order.display()),
+            ))
+        }
     };
     let text = merged_order(&existing, &names);
     if text != existing {
@@ -636,7 +846,13 @@ mod tests {
     fn run(id: &str, title: Option<&str>, shots: &[&str], guide: bool) -> Report {
         let mut r = Report::new(id.into(), "Create account".into(), 0, "t".into());
         if guide {
-            r.guide = Some(GuideInfo { md: "guide.md".into(), html: "guide.html".into(), lang: "en".into(), title: title.map(str::to_owned), intro: None });
+            r.guide = Some(GuideInfo {
+                md: "guide.md".into(),
+                html: "guide.html".into(),
+                lang: "en".into(),
+                title: title.map(str::to_owned),
+                intro: None,
+            });
         }
         let actions = shots
             .iter()
@@ -667,7 +883,16 @@ mod tests {
             failed_assertion: None,
             assertions: vec![],
             actions,
-            evidence: Evidence { screenshots: vec![Shot { file: "02-step1.png".into(), name: "final".into(), auto: true, bytes: 1, ts: 0 }], ..Evidence::default() },
+            evidence: Evidence {
+                screenshots: vec![Shot {
+                    file: "02-step1.png".into(),
+                    name: "final".into(),
+                    auto: true,
+                    bytes: 1,
+                    ts: 0,
+                }],
+                ..Evidence::default()
+            },
         });
         r
     }
@@ -689,7 +914,12 @@ mod tests {
                 if p.is_dir() && !p.is_symlink() {
                     walk(&p, base, out);
                 } else {
-                    out.push(p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"));
+                    out.push(
+                        p.strip_prefix(base)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
                 }
             }
         }
@@ -703,7 +933,20 @@ mod tests {
 
     /// Two guide runs sharing screenshot names.
     fn two(t: &Path) -> (Report, Report, PathBuf, PathBuf) {
-        let (r1, r2) = (run("20261104-153012-a", Some("First: guide"), &["01-step1-click.png"], true), run("20261104-153013-b", Some("Second"), &["01-step1-click.png"], true));
+        let (r1, r2) = (
+            run(
+                "20261104-153012-a",
+                Some("First: guide"),
+                &["01-step1-click.png"],
+                true,
+            ),
+            run(
+                "20261104-153013-b",
+                Some("Second"),
+                &["01-step1-click.png"],
+                true,
+            ),
+        );
         let (d1, d2) = (folder(t, &r1.id), folder(t, &r2.id));
         (r1, r2, d1, d2)
     }
@@ -727,7 +970,16 @@ mod tests {
 
     #[test]
     fn windows_reserved_names_get_a_suffix() {
-        for (title, want) in [("con", "con-"), ("NUL", "NUL-"), ("Com1", "Com1-"), ("lpt9", "lpt9-"), ("aux.txt", "aux.txt-"), ("CONSOLE", "CONSOLE"), ("COM10", "COM10"), ("COM", "COM")] {
+        for (title, want) in [
+            ("con", "con-"),
+            ("NUL", "NUL-"),
+            ("Com1", "Com1-"),
+            ("lpt9", "lpt9-"),
+            ("aux.txt", "aux.txt-"),
+            ("CONSOLE", "CONSOLE"),
+            ("COM10", "COM10"),
+            ("COM", "COM"),
+        ] {
             assert_eq!(encode_title(title).as_deref(), Some(want), "{title}");
         }
     }
@@ -740,28 +992,68 @@ mod tests {
         assert_eq!(encode_title(" . "), None);
         let long = "ñ-".repeat(300);
         let enc = encode_title(&long).unwrap();
-        assert!(enc.chars().count() <= 235 && enc.len() <= 240 && !enc.ends_with('.'), "{} chars {} bytes", enc.chars().count(), enc.len());
+        assert!(
+            enc.chars().count() <= 235 && enc.len() <= 240 && !enc.ends_with('.'),
+            "{} chars {} bytes",
+            enc.chars().count(),
+            enc.len()
+        );
         let wide = "漢".repeat(200);
         assert!(encode_title(&wide).unwrap().len() <= 240);
         assert!(wiki_folders(Some("..")).is_err());
-        assert_eq!(wiki_folders(Some(" Guides / On-boarding //")).unwrap(), ["Guides", "On%2Dboarding"]);
+        assert_eq!(
+            wiki_folders(Some(" Guides / On-boarding //")).unwrap(),
+            ["Guides", "On%2Dboarding"]
+        );
     }
 
     #[test]
     fn reserved_page_names_are_refused() {
         let t = tempfile::tempdir().unwrap();
-        for title in ["readme", "CLAUDE", "Agents", "gemini", "Security", "CONTRIBUTING", "Changelog", "License", "copilot-instructions", "Style.instructions", "fix.PROMPT"] {
+        for title in [
+            "readme",
+            "CLAUDE",
+            "Agents",
+            "gemini",
+            "Security",
+            "CONTRIBUTING",
+            "Changelog",
+            "License",
+            "copilot-instructions",
+            "Style.instructions",
+            "fix.PROMPT",
+        ] {
             let r = run("20261104-153012-a", Some(title), &[], true);
             let d = folder(t.path(), &r.id);
             let out = t.path().join("w");
-            let e = export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &out, false).unwrap_err();
+            let e = export_azure_devops_wiki(
+                &[RunInput {
+                    id: &r.id,
+                    dir: &d,
+                    report: &r,
+                }],
+                None,
+                &out,
+                false,
+            )
+            .unwrap_err();
             assert_eq!(e.kind, ErrorKind::Invalid, "{title}: {e}");
             assert!(!out.exists(), "{title}");
         }
         // A name that merely contains a reserved word is fine.
         let r = run("20261104-153012-a", Some("Read me"), &[], true);
         let d = folder(t.path(), &r.id);
-        export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &t.path().join("ok"), false).unwrap();
+        export_azure_devops_wiki(
+            &[RunInput {
+                id: &r.id,
+                dir: &d,
+                report: &r,
+            }],
+            None,
+            &t.path().join("ok"),
+            false,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -769,22 +1061,48 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let (r1, r2, d1, d2) = two(t.path());
         let out = t.path().join("wiki");
-        let runs = [RunInput { id: &r1.id, dir: &d1, report: &r1 }, RunInput { id: &r2.id, dir: &d2, report: &r2 }];
+        let runs = [
+            RunInput {
+                id: &r1.id,
+                dir: &d1,
+                report: &r1,
+            },
+            RunInput {
+                id: &r2.id,
+                dir: &d2,
+                report: &r2,
+            },
+        ];
         let got = export_azure_devops_wiki(&runs, Some("Guides/Onboarding"), &out, false).unwrap();
         assert_eq!(got.attachments, 4);
         assert_eq!(got.pages[0].file, "Guides/Onboarding/First%3A-guide.md");
         assert_eq!(got.pages[0].title, "First: guide");
         assert_eq!(got.order_file, "Guides/Onboarding/.order");
-        assert!(got.replaced.is_empty() && got.created.len() == 7, "{:?}", got.created);
+        assert!(
+            got.replaced.is_empty() && got.created.len() == 7,
+            "{:?}",
+            got.created
+        );
         let f = files(&out);
-        let atts: Vec<_> = f.iter().filter(|x| x.starts_with(".attachments/")).collect();
+        let atts: Vec<_> = f
+            .iter()
+            .filter(|x| x.starts_with(".attachments/"))
+            .collect();
         assert_eq!(atts.len(), 4, "{f:?}");
         assert!(atts.iter().all(|a| a.is_ascii() && !a.contains(' ')));
-        assert!(atts.iter().any(|a| a.starts_with(".attachments/first-guide-")) && atts.iter().any(|a| a.starts_with(".attachments/second-")));
+        assert!(
+            atts.iter()
+                .any(|a| a.starts_with(".attachments/first-guide-"))
+                && atts.iter().any(|a| a.starts_with(".attachments/second-"))
+        );
         assert!(!f.iter().any(|x| x.contains(".tmp")), "{f:?}");
-        assert_eq!(std::fs::read_to_string(out.join("Guides/Onboarding/.order")).unwrap(), "First%3A-guide\nSecond\n");
+        assert_eq!(
+            std::fs::read_to_string(out.join("Guides/Onboarding/.order")).unwrap(),
+            "First%3A-guide\nSecond\n"
+        );
         assert!(!out.join("Guides.md").exists(), "no parent page file");
-        let page = std::fs::read_to_string(out.join("Guides/Onboarding/First%3A-guide.md")).unwrap();
+        let page =
+            std::fs::read_to_string(out.join("Guides/Onboarding/First%3A-guide.md")).unwrap();
         assert!(!page.starts_with("# "), "no H1: {page}");
         let mut links = 0;
         for part in page.split("](").skip(1) {
@@ -800,16 +1118,36 @@ mod tests {
     #[test]
     fn a_step_that_typed_a_secret_shows_no_pictures() {
         let t = tempfile::tempdir().unwrap();
-        let mut r = run("20261104-153012-a", Some("Sign in"), &["01-step1-click.png"], true);
+        let mut r = run(
+            "20261104-153012-a",
+            Some("Sign in"),
+            &["01-step1-click.png"],
+            true,
+        );
         r.steps[0].actions[0].detail = Some(MASK.into());
         r.steps[0].actions[0].guide_shot = Some("01-step1-click.png".into());
         let d = folder(t.path(), &r.id);
-        let got = export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &t.path().join("w"), false).unwrap();
+        let got = export_azure_devops_wiki(
+            &[RunInput {
+                id: &r.id,
+                dir: &d,
+                report: &r,
+            }],
+            None,
+            &t.path().join("w"),
+            false,
+        )
+        .unwrap();
         assert_eq!(got.attachments, 0, "{got:?}");
         let page = std::fs::read_to_string(t.path().join("w").join(&got.pages[0].file)).unwrap();
-        assert!(!page.contains(".attachments") && !page.contains("!["), "{page}");
+        assert!(
+            !page.contains(".attachments") && !page.contains("!["),
+            "{page}"
+        );
         assert!(page.contains("Click"), "instructions stay: {page}");
-        assert!(!files(&t.path().join("w")).iter().any(|f| f.ends_with(".png")));
+        assert!(!files(&t.path().join("w"))
+            .iter()
+            .any(|f| f.contains(".png")));
     }
 
     #[test]
@@ -820,13 +1158,34 @@ mod tests {
         let out = t.path().join("w");
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join(".order"), "Zed\r\nSecond\r\nAlpha").unwrap();
-        let runs = [RunInput { id: &r.id, dir: &d, report: &r }];
+        let runs = [RunInput {
+            id: &r.id,
+            dir: &d,
+            report: &r,
+        }];
         export_azure_devops_wiki(&runs, None, &out, false).unwrap();
-        assert_eq!(std::fs::read_to_string(out.join(".order")).unwrap(), "Zed\nSecond\nAlpha\n");
+        assert_eq!(
+            std::fs::read_to_string(out.join(".order")).unwrap(),
+            "Zed\nSecond\nAlpha\n"
+        );
         let r2 = run("20261104-153013-b", Some("Third"), &[], true);
-        let runs = [RunInput { id: &r.id, dir: &d, report: &r }, RunInput { id: &r2.id, dir: &d, report: &r2 }];
+        let runs = [
+            RunInput {
+                id: &r.id,
+                dir: &d,
+                report: &r,
+            },
+            RunInput {
+                id: &r2.id,
+                dir: &d,
+                report: &r2,
+            },
+        ];
         export_azure_devops_wiki(&runs, None, &out, true).unwrap();
-        assert_eq!(std::fs::read_to_string(out.join(".order")).unwrap(), "Zed\nSecond\nAlpha\nThird\n");
+        assert_eq!(
+            std::fs::read_to_string(out.join(".order")).unwrap(),
+            "Zed\nSecond\nAlpha\nThird\n"
+        );
     }
 
     #[test]
@@ -836,10 +1195,24 @@ mod tests {
         let out = t.path().join("wiki");
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("Second.md"), "mine").unwrap();
-        let runs = [RunInput { id: &r1.id, dir: &d1, report: &r1 }, RunInput { id: &r2.id, dir: &d2, report: &r2 }];
+        let runs = [
+            RunInput {
+                id: &r1.id,
+                dir: &d1,
+                report: &r1,
+            },
+            RunInput {
+                id: &r2.id,
+                dir: &d2,
+                report: &r2,
+            },
+        ];
         let e = export_azure_devops_wiki(&runs, None, &out, false).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Conflict);
-        assert!(e.message.contains("Second.md") && e.message.contains("overwrite"), "{e}");
+        assert!(
+            e.message.contains("Second.md") && e.message.contains("overwrite"),
+            "{e}"
+        );
         assert_eq!(files(&out), ["Second.md"], "nothing else was written");
         std::fs::remove_file(out.join("Second.md")).unwrap();
         export_azure_devops_wiki(&runs[..1], None, &out, false).unwrap();
@@ -854,18 +1227,81 @@ mod tests {
     #[test]
     fn a_run_without_a_guide_or_with_a_duplicate_title_is_refused() {
         let t = tempfile::tempdir().unwrap();
-        let (with, without) = (run("20261104-153012-a", Some("One"), &[], true), run("20261104-153099-nog", None, &[], false));
+        let (with, without) = (
+            run("20261104-153012-a", Some("One"), &[], true),
+            run("20261104-153099-nog", None, &[], false),
+        );
         let dir = folder(t.path(), &with.id);
         let out = t.path().join("w");
-        let err = export_azure_devops_wiki(&[RunInput { id: &with.id, dir: &dir, report: &with }, RunInput { id: &without.id, dir: &dir, report: &without }], None, &out, false).unwrap_err();
-        assert!(err.message.contains("20261104-153099-nog") && err.message.contains("no guide"), "{err}");
+        let err = export_azure_devops_wiki(
+            &[
+                RunInput {
+                    id: &with.id,
+                    dir: &dir,
+                    report: &with,
+                },
+                RunInput {
+                    id: &without.id,
+                    dir: &dir,
+                    report: &without,
+                },
+            ],
+            None,
+            &out,
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("20261104-153099-nog") && err.message.contains("no guide"),
+            "{err}"
+        );
         assert!(!out.exists());
         let twin = run("20261104-153013-b", Some("ONE"), &[], true);
-        let err = export_azure_devops_wiki(&[RunInput { id: &with.id, dir: &dir, report: &with }, RunInput { id: &twin.id, dir: &dir, report: &twin }], None, &out, false).unwrap_err();
+        let err = export_azure_devops_wiki(
+            &[
+                RunInput {
+                    id: &with.id,
+                    dir: &dir,
+                    report: &with,
+                },
+                RunInput {
+                    id: &twin.id,
+                    dir: &dir,
+                    report: &twin,
+                },
+            ],
+            None,
+            &out,
+            false,
+        )
+        .unwrap_err();
         assert!(err.message.contains("same page title"), "{err}");
-        let (a, b) = (run("20261104-153014-c", Some("Ünï"), &[], true), run("20261104-153015-d", Some("ÜNÏ"), &[], true));
-        let err = export_azure_devops_wiki(&[RunInput { id: &a.id, dir: &dir, report: &a }, RunInput { id: &b.id, dir: &dir, report: &b }], None, &out, false).unwrap_err();
-        assert!(err.message.contains("same page title"), "Unicode case folding: {err}");
+        let (a, b) = (
+            run("20261104-153014-c", Some("Ünï"), &[], true),
+            run("20261104-153015-d", Some("ÜNÏ"), &[], true),
+        );
+        let err = export_azure_devops_wiki(
+            &[
+                RunInput {
+                    id: &a.id,
+                    dir: &dir,
+                    report: &a,
+                },
+                RunInput {
+                    id: &b.id,
+                    dir: &dir,
+                    report: &b,
+                },
+            ],
+            None,
+            &out,
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("same page title"),
+            "Unicode case folding: {err}"
+        );
         assert!(!out.exists());
         assert!(export_azure_devops_wiki(&[], None, &out, false).is_err());
     }
@@ -875,7 +1311,17 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let r = run("20261104-153012-a", None, &[], true);
         let d = folder(t.path(), &r.id);
-        let got = export_azure_devops_wiki(&[RunInput { id: &r.id, dir: &d, report: &r }], None, &t.path().join("w"), false).unwrap();
+        let got = export_azure_devops_wiki(
+            &[RunInput {
+                id: &r.id,
+                dir: &d,
+                report: &r,
+            }],
+            None,
+            &t.path().join("w"),
+            false,
+        )
+        .unwrap();
         assert_eq!(got.pages[0].title, "Create account");
         assert_eq!(got.pages[0].file, "Create-account.md");
     }
@@ -884,16 +1330,26 @@ mod tests {
     fn rollback_removes_what_was_created_and_keeps_the_rest() {
         let t = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(t.path()).unwrap();
-        let mut w = Writer { root: root.clone(), ..Writer::default() };
+        let mut w = Writer {
+            root: root.clone(),
+            ..Writer::default()
+        };
         std::fs::write(root.join("mine.md"), "old").unwrap();
         w.ensure_dir(&root.join("a/b")).unwrap();
         w.write(&root.join("a/b/x.md"), b"x", false).unwrap();
         w.write(&root.join("mine.md"), b"new", true).unwrap();
-        assert!(w.write(&root.join("mine.md"), b"again", false).is_err(), "never replaces without overwrite");
+        assert!(
+            w.write(&root.join("mine.md"), b"again", false).is_err(),
+            "never replaces without overwrite"
+        );
         let (removed, kept) = w.rollback();
         assert_eq!((removed, kept), (1, 1));
         assert_eq!(files(&root), ["mine.md"]);
-        assert_eq!(std::fs::read_to_string(root.join("mine.md")).unwrap(), "new", "a replaced file is not restored");
+        assert_eq!(
+            std::fs::read_to_string(root.join("mine.md")).unwrap(),
+            "new",
+            "a replaced file is not restored"
+        );
         assert!(!root.join("a").exists());
     }
 
@@ -905,16 +1361,37 @@ mod tests {
         let (r1, _r2, d1, _d2) = two(t.path());
         let out = t.path().join("wiki");
         std::fs::create_dir_all(out.join(".attachments")).unwrap();
-        std::fs::set_permissions(out.join(".attachments"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(
+            out.join(".attachments"),
+            std::fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
         if std::fs::write(out.join(".attachments/probe"), "x").is_ok() {
             return; // running as root: permissions do not stop it
         }
-        let e = export_azure_devops_wiki(&[RunInput { id: &r1.id, dir: &d1, report: &r1 }], Some("Guides"), &out, false).unwrap_err();
-        std::fs::set_permissions(out.join(".attachments"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = export_azure_devops_wiki(
+            &[RunInput {
+                id: &r1.id,
+                dir: &d1,
+                report: &r1,
+            }],
+            Some("Guides"),
+            &out,
+            false,
+        )
+        .unwrap_err();
+        std::fs::set_permissions(
+            out.join(".attachments"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         assert_eq!(e.kind, ErrorKind::Io);
         assert!(e.message.contains("were removed"), "{e}");
         assert_eq!(files(&out), Vec::<String>::new());
-        assert!(!out.join("Guides").exists(), "the page folder it created is gone");
+        assert!(
+            !out.join("Guides").exists(),
+            "the page folder it created is gone"
+        );
     }
 
     #[test]
@@ -934,20 +1411,52 @@ mod tests {
         assert!(ok(&proj.join("wiki")).is_ok(), "an existing wiki tree");
         assert!(ok(&proj.join("docs")).is_ok(), "empty docs");
         std::fs::write(proj.join("docs/a.md"), "x").unwrap();
-        assert!(ok(&proj.join("docs")).unwrap_err().contains("neither empty nor a wiki"));
-        assert!(ok(&proj).unwrap_err().contains("neither empty nor a wiki"), "the project root has other things in it");
+        assert!(ok(&proj.join("docs"))
+            .unwrap_err()
+            .contains("neither empty nor a wiki"));
+        assert!(
+            ok(&proj).unwrap_err().contains("neither empty nor a wiki"),
+            "the project root has other things in it"
+        );
         assert!(ok(&exports.join("whatever")).is_ok());
         assert!(ok(&exports).is_ok());
-        assert!(resolve_out_dir("wiki", &projects, &exports).unwrap_err().contains("absolute"));
-        assert!(resolve_out_dir(&format!("{}/docs/../../x", proj.display()), &projects, &exports).unwrap_err().contains(".."));
+        assert!(resolve_out_dir("wiki", &projects, &exports)
+            .unwrap_err()
+            .contains("absolute"));
+        assert!(resolve_out_dir(
+            &format!("{}/docs/../../x", proj.display()),
+            &projects,
+            &exports
+        )
+        .unwrap_err()
+        .contains(".."));
         assert!(ok(&root.join("elsewhere")).unwrap_err().contains("neither"));
         assert!(ok(&root).is_err());
-        assert!(ok(&root.join("proj-evil")).is_err(), "prefix of a sibling name");
-        for dot in [".git", ".github", ".claude", ".cursor", ".vscode", "docs/.hidden"] {
-            assert!(ok(&proj.join(dot).join("wiki")).unwrap_err().contains("dot-folder"), "{dot}");
+        assert!(
+            ok(&root.join("proj-evil")).is_err(),
+            "prefix of a sibling name"
+        );
+        for dot in [
+            ".git",
+            ".github",
+            ".claude",
+            ".cursor",
+            ".vscode",
+            "docs/.hidden",
+        ] {
+            assert!(
+                ok(&proj.join(dot).join("wiki"))
+                    .unwrap_err()
+                    .contains("dot-folder"),
+                "{dot}"
+            );
         }
-        assert!(ok(&exports.join(".hidden")).unwrap_err().contains("dot-folder"));
-        assert!(resolve_out_dir(&proj.to_string_lossy(), &[], &exports).unwrap_err().contains("neither"));
+        assert!(ok(&exports.join(".hidden"))
+            .unwrap_err()
+            .contains("dot-folder"));
+        assert!(resolve_out_dir(&proj.to_string_lossy(), &[], &exports)
+            .unwrap_err()
+            .contains("neither"));
     }
 
     #[cfg(unix)]
@@ -955,7 +1464,11 @@ mod tests {
     fn out_dir_refuses_symlinks_that_leave_or_dangle() {
         let t = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(t.path()).unwrap();
-        let (proj, outside, exports) = (root.join("proj"), root.join("outside"), root.join("exports"));
+        let (proj, outside, exports) = (
+            root.join("proj"),
+            root.join("outside"),
+            root.join("exports"),
+        );
         for d in [&proj, &outside, &exports] {
             std::fs::create_dir_all(d).unwrap();
         }
@@ -968,7 +1481,10 @@ mod tests {
         let e = res(&proj.join("dangling")).unwrap_err();
         assert!(e.contains("dangling"), "{e}");
         let e = res(&proj.join("dangling/wiki")).unwrap_err();
-        assert!(e.contains("dangling"), "a dangling link is not a folder that does not exist yet: {e}");
+        assert!(
+            e.contains("dangling"),
+            "a dangling link is not a folder that does not exist yet: {e}"
+        );
         assert_eq!(res(&root.join("inside/wiki")).unwrap(), proj.join("wiki"));
     }
 
@@ -985,52 +1501,105 @@ mod tests {
         std::fs::write(outside.join("victim.txt"), "keep me").unwrap();
         plant(&out, &outside);
         let (before_out, before_outside) = (files(&out), files(&outside));
-        let e = export_azure_devops_wiki(&[RunInput { id: &r1.id, dir: &d1, report: &r1 }], wiki_path, &out, true).unwrap_err();
+        let e = export_azure_devops_wiki(
+            &[RunInput {
+                id: &r1.id,
+                dir: &d1,
+                report: &r1,
+            }],
+            wiki_path,
+            &out,
+            true,
+        )
+        .unwrap_err();
         assert!(e.message.contains(expect), "{e}");
-        assert_eq!(files(&out), before_out, "nothing written in the output folder");
+        assert_eq!(
+            files(&out),
+            before_out,
+            "nothing written in the output folder"
+        );
         assert_eq!(files(&outside), before_outside, "nothing written outside");
-        assert_eq!(std::fs::read_to_string(outside.join("victim.txt")).unwrap(), "keep me");
+        assert_eq!(
+            std::fs::read_to_string(outside.join("victim.txt")).unwrap(),
+            "keep me"
+        );
     }
 
     /// The attachment file name the first run of `two` gets.
     #[cfg(unix)]
     fn first_attachment() -> String {
-        attachment_name(&page_slug("First: guide"), "20261104-153012-a", "01-step1-click.png")
+        attachment_name(
+            &page_slug("First: guide"),
+            "20261104-153012-a",
+            "01-step1-click.png",
+        )
     }
 
     #[cfg(unix)]
     #[test]
     fn a_symlinked_page_folder_is_refused() {
         use std::os::unix::fs::symlink;
-        refused(|out, outside| symlink(outside, out.join("Guides")).unwrap(), Some("Guides"), "symlink");
-        refused(|out, outside| symlink(outside, out.join("Guides")).unwrap(), Some("Guides/Deeper"), "symlink");
+        refused(
+            |out, outside| symlink(outside, out.join("Guides")).unwrap(),
+            Some("Guides"),
+            "symlink",
+        );
+        refused(
+            |out, outside| symlink(outside, out.join("Guides")).unwrap(),
+            Some("Guides/Deeper"),
+            "symlink",
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn a_symlinked_attachments_folder_is_refused() {
         use std::os::unix::fs::symlink;
-        refused(|out, outside| symlink(outside, out.join(".attachments")).unwrap(), None, "symlink");
-        refused(|out, outside| symlink(outside.join("nowhere"), out.join(".attachments")).unwrap(), None, "symlink");
+        refused(
+            |out, outside| symlink(outside, out.join(".attachments")).unwrap(),
+            None,
+            "symlink",
+        );
+        refused(
+            |out, outside| symlink(outside.join("nowhere"), out.join(".attachments")).unwrap(),
+            None,
+            "symlink",
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn a_symlinked_order_file_is_refused_and_its_target_untouched() {
         use std::os::unix::fs::symlink;
-        refused(|out, outside| symlink(outside.join("victim.txt"), out.join(".order")).unwrap(), None, ".order");
-        refused(|out, outside| symlink(outside.join("nowhere.txt"), out.join(".order")).unwrap(), None, "symlink");
+        refused(
+            |out, outside| symlink(outside.join("victim.txt"), out.join(".order")).unwrap(),
+            None,
+            ".order",
+        );
+        refused(
+            |out, outside| symlink(outside.join("nowhere.txt"), out.join(".order")).unwrap(),
+            None,
+            "symlink",
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn a_dangling_symlink_as_page_or_attachment_name_is_refused() {
         use std::os::unix::fs::symlink;
-        refused(|out, outside| symlink(outside.join("planted"), out.join("First%3A-guide.md")).unwrap(), None, "symlink");
+        refused(
+            |out, outside| symlink(outside.join("planted"), out.join("First%3A-guide.md")).unwrap(),
+            None,
+            "symlink",
+        );
         refused(
             |out, outside| {
                 std::fs::create_dir_all(out.join(".attachments")).unwrap();
-                symlink(outside.join("planted"), out.join(".attachments").join(first_attachment())).unwrap();
+                symlink(
+                    outside.join("planted"),
+                    out.join(".attachments").join(first_attachment()),
+                )
+                .unwrap();
             },
             None,
             "symlink",
@@ -1039,7 +1608,11 @@ mod tests {
         refused(
             |out, outside| {
                 std::fs::create_dir_all(out.join("Guides")).unwrap();
-                symlink(outside.join("planted"), out.join("Guides/First%3A-guide.md")).unwrap();
+                symlink(
+                    outside.join("planted"),
+                    out.join("Guides/First%3A-guide.md"),
+                )
+                .unwrap();
             },
             Some("Guides"),
             "symlink",

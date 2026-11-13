@@ -1422,15 +1422,12 @@ impl<H: Host> Handler<H> {
         let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
         let exports = root.parent().map_or_else(|| root.join("exports"), |p| p.join("exports"));
         std::fs::create_dir_all(&exports).map_err(|e| format!("could not create Astral's exports folder {}: {e}", exports.display()))?;
-        let out = match arg_str_opt(args, "outDir") {
-            Some(o) => {
-                let projects: Vec<PathBuf> = self.projects().await.into_iter().map(|(p, _)| p).collect();
-                ge::resolve_out_dir(o, &projects, &exports)?
-            }
-            None => {
-                let base = testrun::run_id_for(now_ms(), ge::AZURE_DEVOPS_WIKI);
-                (1..1000).map(|n| exports.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| std::fs::symlink_metadata(p).is_err()).ok_or("could not find a free folder name in Astral's exports folder")?
-            }
+        let out = if let Some(o) = arg_str_opt(args, "outDir") {
+            let projects: Vec<PathBuf> = self.projects().await.into_iter().map(|(p, _)| p).collect();
+            ge::resolve_out_dir(o, &projects, &exports)?
+        } else {
+            let base = testrun::run_id_for(now_ms(), ge::AZURE_DEVOPS_WIKI);
+            (1..1000).map(|n| exports.join(if n == 1 { base.clone() } else { format!("{base}-{n}") })).find(|p| std::fs::symlink_metadata(p).is_err()).ok_or("could not find a free folder name in Astral's exports folder")?
         };
         let wiki_path = arg_str_opt(args, "wikiPath").map(str::to_owned);
         let overwrite = arg_bool(args, "overwrite");

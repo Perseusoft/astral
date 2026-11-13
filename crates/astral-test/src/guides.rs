@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use astral_mcp::guide_export::{self, Exported, RunInput};
+use astral_mcp::guide_export::{self, ErrorKind, ExportError, Exported, RunInput};
 use astral_mcp::testrun::{Report, Status};
 
 use crate::cli::{GuideExportFormat, RunArgs};
+use crate::events::{RunError, RunErrorKind};
+use crate::Exit;
 
 /// What the export did, for the console.
 #[derive(Debug, Default)]
@@ -39,6 +41,66 @@ impl Options {
     }
 }
 
+/// A run folder of the run, with what made it.
+#[derive(Debug, Clone)]
+pub struct RunDir {
+    pub test_id: String,
+    pub viewport: Option<String>,
+    pub dir: PathBuf,
+}
+
+/// The folders to export, in run order: the first viewport run of each test
+/// (a test with several viewports gives guides with the same title). A note
+/// for every viewport run left out.
+#[must_use]
+pub fn first_viewport(runs: Vec<RunDir>) -> (Vec<PathBuf>, Vec<String>) {
+    let mut seen: Vec<String> = Vec::new();
+    let (mut dirs, mut notes) = (Vec::new(), Vec::new());
+    for r in runs {
+        if seen.contains(&r.test_id) {
+            notes.push(format!(
+                "skipped {}: only the first viewport of {} is exported",
+                r.dir.display(),
+                r.test_id
+            ));
+        } else {
+            seen.push(r.test_id);
+            dirs.push(r.dir);
+        }
+    }
+    (dirs, notes)
+}
+
+/// The `run_end.error` for a failed export and the exit code it asks for. An
+/// error already there is kept and the export's is appended to its message.
+///
+/// A refused target (a file that exists, a symlink, a reserved name) is a
+/// usage problem, exit 2; failing to read or write is a run failure, exit 1.
+/// Only an existing file earns the `--guide-export-overwrite` hint.
+#[must_use]
+pub fn run_error(prev: Option<RunError>, e: &ExportError, dir: &Path) -> (RunError, Exit) {
+    let message = format!("guide export to {} failed: {}", dir.display(), e.message);
+    let hint = (e.kind == ErrorKind::Conflict).then(|| "pass --guide-export-overwrite to replace the existing files, or use another --guide-export-dir; nothing was written".to_owned());
+    let code = if e.kind == ErrorKind::Io {
+        Exit::Failure
+    } else {
+        Exit::Usage
+    };
+    let err = match prev {
+        Some(p) => RunError {
+            kind: p.kind,
+            message: format!("{}; {message}", p.message),
+            hint: p.hint.or(hint),
+        },
+        None => RunError {
+            kind: RunErrorKind::Export,
+            message,
+            hint,
+        },
+    };
+    (err, code)
+}
+
 /// Export the runs in `dirs` (their run folders, in run order).
 ///
 /// Runs without a guide are skipped and noted; nothing to export is not an
@@ -48,14 +110,19 @@ impl Options {
 ///
 /// A run folder whose `report.json` cannot be read, or the export itself (an
 /// existing file without `--guide-export-overwrite`, a repeated page title, I/O).
-pub fn export(dirs: &[PathBuf], opts: &Options) -> Result<Outcome, String> {
+pub fn export(dirs: &[PathBuf], opts: &Options) -> Result<Outcome, ExportError> {
     let mut loaded: Vec<(Report, &PathBuf)> = Vec::new();
     let mut out = Outcome::default();
     for dir in dirs {
-        let raw = std::fs::read(dir.join("report.json"))
-            .map_err(|e| format!("could not read {}: {e}", dir.join("report.json").display()))?;
-        let report: Report = serde_json::from_slice(&raw)
-            .map_err(|e| format!("could not parse {}: {e}", dir.join("report.json").display()))?;
+        let io = |what: &str, e: &dyn std::fmt::Display| ExportError {
+            kind: ErrorKind::Io,
+            message: format!(
+                "could not {what} {}: {e}",
+                dir.join("report.json").display()
+            ),
+        };
+        let raw = std::fs::read(dir.join("report.json")).map_err(|e| io("read", &e))?;
+        let report: Report = serde_json::from_slice(&raw).map_err(|e| io("parse", &e))?;
         if report.guide.is_none() {
             out.notes.push(format!(
                 "skipped {} (no guide: the test does not use astral.test(..., {{guide}}))",
@@ -152,9 +219,76 @@ mod tests {
         // A second export without overwrite names the file and fails.
         let err = export(&dirs, &opts(wiki, false)).unwrap_err();
         assert!(
-            err.contains("Second.md") && err.contains("already exists"),
+            err.kind == ErrorKind::Conflict
+                && err.message.contains("Second.md")
+                && err.message.contains("already exists"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn only_the_first_viewport_of_a_test_is_exported() {
+        let r = |t: &str, v: Option<&str>| RunDir {
+            test_id: t.into(),
+            viewport: v.map(str::to_owned),
+            dir: PathBuf::from(format!("/out/{t}@{}", v.unwrap_or("-"))),
+        };
+        let (dirs, notes) = first_viewport(vec![
+            r("a", Some("mobile")),
+            r("a", Some("desktop")),
+            r("b", None),
+            r("a", Some("tablet")),
+        ]);
+        assert_eq!(
+            dirs,
+            [PathBuf::from("/out/a@mobile"), PathBuf::from("/out/b@-")]
+        );
+        assert_eq!(notes.len(), 2);
+        assert!(
+            notes[0].contains("a@desktop")
+                && notes[0].contains("first viewport")
+                && notes[1].contains("a@tablet"),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn export_errors_reach_run_end_and_pick_their_exit_code() {
+        let dir = Path::new("/w");
+        let e = |kind, m: &str| ExportError {
+            kind,
+            message: m.into(),
+        };
+        let (err, code) = run_error(None, &e(ErrorKind::Conflict, "/w/A.md already exists"), dir);
+        assert_eq!((code, err.kind), (Exit::Usage, RunErrorKind::Export));
+        assert!(err
+            .hint
+            .as_deref()
+            .unwrap()
+            .contains("--guide-export-overwrite"));
+        let (err, code) = run_error(None, &e(ErrorKind::Invalid, "/w/.order is a symlink"), dir);
+        assert_eq!(code, Exit::Usage);
+        assert!(
+            err.hint.is_none(),
+            "no overwrite hint for a refusal that overwrite does not fix"
+        );
+        let (err, code) = run_error(None, &e(ErrorKind::Io, "disk full"), dir);
+        assert_eq!(code, Exit::Failure);
+        assert!(err.hint.is_none());
+        // Another error is kept and the export's is appended.
+        let prev = RunError {
+            kind: RunErrorKind::Usage,
+            message: "junit failed".into(),
+            hint: None,
+        };
+        let (err, _) = run_error(Some(prev), &e(ErrorKind::Io, "disk full"), dir);
+        assert!(
+            err.message
+                .starts_with("junit failed; guide export to /w failed: disk full"),
+            "{}",
+            err.message
+        );
+        assert_eq!(err.kind, RunErrorKind::Usage);
     }
 
     #[test]

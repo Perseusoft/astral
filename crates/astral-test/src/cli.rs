@@ -35,7 +35,7 @@ pub const DEFAULT_OUT: &str = "astral-test-results";
 Engines: lite (Lightpanda, if installed: no rendering, DOM snapshots instead of screenshots) or cdp \
 (a Chrome/Chromium/Edge already installed, launched headless, or any DevTools endpoint with --cdp-url). \
 No browser is ever downloaded.\n\n\
-Exit codes: 0 all passed, 1 a test failed, 2 usage or config error, 3 engine error.\n\n\
+Exit codes: 0 all passed, 1 a test failed (or a guide export could not be written), 2 usage or config error (or a refused guide export target), 3 engine error.\n\n\
 For agents: --reporter json prints NDJSON events (run_start, test_start, step_start, step_end, test_end, run_end) on stdout; \
 a failed test_end carries the step, expected vs actual, the URL, a DOM excerpt and console errors."
 )]
