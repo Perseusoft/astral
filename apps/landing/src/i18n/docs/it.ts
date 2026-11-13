@@ -11,6 +11,8 @@ export const it: DocsDict = {
     previous: `Precedente`,
     next: `Successiva`,
     language: `Lingua`,
+    viewMarkdown: "Visualizza come Markdown",
+    markdownSource: "Fonte: {url}",
     pages: {
       index: {
         title: `Per iniziare`,
@@ -104,6 +106,7 @@ export const it: DocsDict = {
     prompt2: `Quando funziona, chiedi un vero test:`,
     promptCode2: `Testa il flusso di registrazione sulla mia app locale a http://localhost:3000.\nScrivilo come un test con un passaggio per schermata, aspettati nessun errore\ndi console o di rete, registra le azioni e mostrami il report.`,
     next: `Continua con le <a href="/docs/test-runs">esecuzioni di test</a> per vedere cosa scrive l’agente e cosa lascia.`,
+    markdown: `Ogni pagina della documentazione è disponibile anche in <a href="/docs.md">Markdown</a>, così puoi passarne l’URL a un agente IA: aggiungi <code>.md</code> all’URL della pagina, oppure dai all’agente <a href="/llms.txt">llms.txt</a>, un indice di tutte le pagine.`,
   },
 
   connect: {
