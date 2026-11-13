@@ -651,13 +651,11 @@ fn check_targets(
     // output root: an export must not write pages into a source folder.
     for d in dirs.iter().skip(1) {
         if let Ok(Some(m)) = lstat(d) {
-            if m.is_dir() && !m.file_type().is_symlink() {
-                if !wiki_like(d) {
-                    return Err(err(
+            if m.is_dir() && !m.file_type().is_symlink() && !wiki_like(d) {
+                return Err(err(
                         ErrorKind::Invalid,
                         format!("{} exists and is neither empty nor a wiki folder (no {ORDER} or {ATTACHMENTS}, and not only .md pages and folders): choose another wikiPath", d.display()),
                     ));
-                }
             }
         }
     }
