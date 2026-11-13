@@ -624,6 +624,19 @@ pub const CATALOG: &[ToolSpec] = &[
         ],
     },
     ToolSpec {
+        name: "guide_export",
+        group: ToolGroup::Tests,
+        needs_tab: false,
+        description: "Export guide-mode test runs (astral.test with guide) as an Azure DevOps Wiki folder to commit to the <project>.wiki git repo: one page per run (the guide's title) with screenshots in .attachments/ linked absolutely from the wiki root, plus .order. Pages are regenerated from the runs' reports (masked), without the recording. Never overwrites an existing file unless overwrite is true (then nothing is written on a conflict). outDir must be an absolute path inside a project (its root or a folder in it); default <data_dir>/astral/exports/<timestamp>-azure-devops-wiki/. Returns {outDir, pages: [{title, file, runId}], attachments, orderFile, warnings, next}. A run without a guide is an error.",
+        args: &[
+            ("runIds", r#"{"type":"array","minItems":1,"maxItems":50,"items":{"type":"string"},"description":"Run ids from test_runs_list or run_script's testRuns; their order is the pages' order"}"#, true),
+            ("format", r#"{"type":"string","enum":["azure-devops-wiki"],"description":"Export format (only azure-devops-wiki for now)"}"#, true),
+            ("outDir", r#"{"type":"string","description":"Absolute folder to write into: a project root or a folder inside one. Default: Astral's exports folder, in a new timestamped subfolder"}"#, false),
+            ("wikiPath", r#"{"type":"string","description":"Parent page titles the pages go under, /-separated, e.g. \"Guides/Onboarding\" (folders are created; no parent page file is written)"}"#, false),
+            ("overwrite", r#"{"type":"boolean","description":"Replace pages and attachments that already exist (default false: refuse and write nothing)"}"#, false),
+        ],
+    },
+    ToolSpec {
         name: "test_save",
         group: ToolGroup::Tests,
         needs_tab: false,

@@ -55,6 +55,7 @@ pub mod collections;
 pub mod errors;
 pub mod feed;
 pub mod guide;
+pub mod guide_export;
 pub mod headless;
 pub mod history;
 pub mod hub;

@@ -252,9 +252,23 @@ fn lang_of(r: &Report) -> Lang {
     Lang::from_code(r.guide.as_ref().map_or("en", |g| g.lang.as_str()))
 }
 
-/// The guide as Markdown.
+/// The page title: the guide's title, else the test's name, on one line.
+#[must_use]
+pub fn title(r: &Report) -> String {
+    head(r).0
+}
+
+/// The guide as Markdown, with images named by their file name in the run folder.
 #[must_use]
 pub fn markdown(r: &Report) -> String {
+    markdown_with(r, &|f| f.to_owned(), true)
+}
+
+/// The guide as Markdown for a place other than the run folder: `image` maps
+/// each screenshot's file name to the link written for it, and the recording
+/// link is left out unless `recording`.
+#[must_use]
+pub fn markdown_with(r: &Report, image: &dyn Fn(&str) -> String, recording: bool) -> String {
     let lang = lang_of(r);
     let (title, intro) = head(r);
     let mut m = format!("# {}\n\n", md(&title));
@@ -276,8 +290,9 @@ pub fn markdown(r: &Report) -> String {
             if let Some(f) = it.shot {
                 let _ = write!(
                     m,
-                    "   ![{}]({f})\n\n",
-                    lang.pick("Screenshot", "Captura de pantalla")
+                    "   ![{}]({})\n\n",
+                    lang.pick("Screenshot", "Captura de pantalla"),
+                    image(f)
                 );
             }
         }
@@ -286,8 +301,9 @@ pub fn markdown(r: &Report) -> String {
             if let Some(f) = fin {
                 let _ = write!(
                     m,
-                    "![{}]({f})\n\n",
-                    lang.pick("Screenshot", "Captura de pantalla")
+                    "![{}]({})\n\n",
+                    lang.pick("Screenshot", "Captura de pantalla"),
+                    image(f)
                 );
             }
         }
@@ -305,8 +321,9 @@ pub fn markdown(r: &Report) -> String {
         Some(f) => {
             let _ = write!(
                 m,
-                "![{}]({f})\n\n",
-                lang.pick("Final result", "Resultado final")
+                "![{}]({})\n\n",
+                lang.pick("Final result", "Resultado final"),
+                image(f)
             );
         }
         None => {
@@ -320,7 +337,7 @@ pub fn markdown(r: &Report) -> String {
             );
         }
     }
-    if let Some(f) = recording(r) {
+    if let Some(f) = recording.then(|| self::recording(r)).flatten() {
         let _ = writeln!(
             m,
             "[{}]({f})",
@@ -622,6 +639,18 @@ mod tests {
         }
         let h = html(&r);
         assert!(h.contains("<style>") && !h.contains("<link") && !h.contains("<script"));
+    }
+
+    #[test]
+    fn markdown_with_maps_image_links_and_can_drop_the_recording() {
+        let mut r = run("en", Status::Passed);
+        r.video = Some(Video {
+            mp4: Some("recording.mp4".into()),
+            ..Video::default()
+        });
+        let md = markdown_with(&r, &|f| format!("/.attachments/x-{f}"), false);
+        assert!(md.contains("](/.attachments/x-") && !md.contains("recording.mp4"), "{md}");
+        assert!(markdown_with(&r, &|f| f.to_owned(), true).contains("(recording.mp4)"));
     }
 
     #[test]

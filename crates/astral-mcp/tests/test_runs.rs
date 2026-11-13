@@ -456,6 +456,68 @@ async fn guide_mode_writes_a_spanish_guide_and_masks_the_password() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guide_export_writes_an_azure_devops_wiki_tree() {
+    let (_host, _server, mut c, dir) = connect().await;
+    let guide = |title: &str| format!("return await astral.test('Login and payment', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true, guide: {{lang: 'en', title: '{title}', intro: 'Sign in and pay.'}}}});");
+    let mut ids = Vec::new();
+    for title in ["Pay: the basics", "Pay again"] {
+        let v = body(&c.call("run_script", json!({"code": guide(title), "timeoutMs": 30000})).await);
+        ids.push(v["result"]["id"].as_str().unwrap().to_owned());
+    }
+    let plain = body(&c.call("run_script", json!({"code": format!("return await astral.test('No guide here', async () => {{{FLOW}}}, {{tabId: 'p1', continueOnFailure: true}});"), "timeoutMs": 30000})).await);
+    let plain_id = plain["result"]["id"].as_str().unwrap().to_owned();
+
+    // The default folder is under the exports folder next to the runs.
+    let r = c.call("guide_export", json!({"runIds": ids, "format": "azure-devops-wiki", "wikiPath": "Guides/Onboarding"})).await;
+    assert_ne!(r["isError"], true, "{r}");
+    let v = body(&r);
+    let out = PathBuf::from(v["outDir"].as_str().unwrap());
+    assert!(out.starts_with(dir.path().join("exports")) && out.to_string_lossy().ends_with("-azure-devops-wiki"), "{out:?}");
+    assert_eq!(v["pages"][0]["title"], "Pay: the basics");
+    assert_eq!(v["pages"][0]["file"], "Guides/Onboarding/Pay%3A-the-basics.md");
+    assert_eq!(v["pages"][1]["file"], "Guides/Onboarding/Pay-again.md");
+    assert!(v["attachments"].as_u64().unwrap() >= 2 && v["next"].as_str().unwrap().contains(".attachments"), "{v}");
+    assert_eq!(std::fs::read_to_string(out.join("Guides/Onboarding/.order")).unwrap(), "Pay%3A-the-basics\nPay-again\n");
+    assert!(!out.join("Guides.md").exists() && !out.join("Guides/Onboarding.md").exists());
+    let page = std::fs::read_to_string(out.join("Guides/Onboarding/Pay%3A-the-basics.md")).unwrap();
+    let mut links = 0;
+    for part in page.split("](").skip(1) {
+        let f = part.split(')').next().unwrap();
+        assert!(f.starts_with("/.attachments/pay-the-basics-") && f.ends_with(".png") && out.join(f.trim_start_matches('/')).is_file(), "{f}");
+        links += 1;
+    }
+    assert!(links >= 2, "{page}");
+    assert!(!page.contains(PASSWORD) && !all_text(&out).contains(PASSWORD));
+    // The two runs share file names but not attachments.
+    assert_eq!(std::fs::read_dir(out.join(".attachments")).unwrap().count() as u64, v["attachments"].as_u64().unwrap());
+
+    // An explicit folder inside the exports folder, again without overwrite: refused, nothing new.
+    let again = dir.path().join("exports").join("mine");
+    let args = json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": again.display().to_string()});
+    assert_ne!(c.call("guide_export", args.clone()).await["isError"], true);
+    let r = c.call("guide_export", args.clone()).await;
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("already exists") && text(&r).contains(".md"), "{}", text(&r));
+    let mut over = args.clone();
+    over["overwrite"] = json!(true);
+    assert_ne!(c.call("guide_export", over).await["isError"], true);
+
+    // Refusals.
+    for (args, want) in [
+        (json!({"runIds": [plain_id], "format": "azure-devops-wiki"}), "has no guide"),
+        (json!({"runIds": ids, "format": "docx"}), "azure-devops-wiki"),
+        (json!({"runIds": [], "format": "azure-devops-wiki"}), "1 to 50"),
+        (json!({"runIds": ["20260101-000000-nope"], "format": "azure-devops-wiki"}), "no test run"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": "relative/dir"}), "absolute"),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": format!("{}/exports/../x", dir.path().display())}), ".."),
+        (json!({"runIds": ids, "format": "azure-devops-wiki", "outDir": std::env::temp_dir().join("astral-guide-export-elsewhere").display().to_string()}), "neither"),
+    ] {
+        let r = c.call("guide_export", args).await;
+        assert!(r["isError"] == true && text(&r).contains(want), "{want}: {}", text(&r));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_secret_named_field_never_sends_its_text_to_the_page() {
     for guide in [false, true] {
         let (host, _server, mut c, dir) = connect().await;

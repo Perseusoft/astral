@@ -1408,6 +1408,55 @@ impl<H: Host> Handler<H> {
         Ok(Out::Lines { what: "the recorded test runs (names and errors come from scripts and pages)".into(), body, trailer, data: json!({ "runs": runs, "dir": root.display().to_string() }) })
     }
 
+    /// `guide_export`: write guide-mode runs as Azure DevOps Wiki pages.
+    pub(crate) async fn guide_export_tool(&self, args: &Map<String, Value>) -> ToolOut {
+        use crate::guide_export as ge;
+        let format = crate::server::require(args, "format")?;
+        if !ge::FORMATS.contains(&format) {
+            return Err(format!("unsupported format {:?}: supported formats are {}", clean_text(format, 40, false), ge::FORMATS.join(", ")));
+        }
+        let ids: Vec<String> = match args.get("runIds") {
+            Some(Value::Array(a)) if (1..=50).contains(&a.len()) => a.iter().map(|v| v.as_str().map(str::to_owned).ok_or("runIds must be strings")).collect::<Result<_, _>>()?,
+            _ => return Err("runIds must be an array of 1 to 50 run ids (from test_runs_list or run_script's testRuns), in page order".into()),
+        };
+        let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
+        let exports = root.parent().map_or_else(|| root.join("exports"), |p| p.join("exports"));
+        let out = match arg_str_opt(args, "outDir") {
+            Some(o) => {
+                let mut allowed: Vec<PathBuf> = self.projects().await.into_iter().map(|(p, _)| p).collect();
+                allowed.push(exports.clone());
+                ge::resolve_out_dir(o, &allowed)?
+            }
+            None => exports.join(testrun::run_id_for(now_ms(), ge::AZURE_DEVOPS_WIKI)),
+        };
+        let wiki_path = arg_str_opt(args, "wikiPath").map(str::to_owned);
+        let overwrite = arg_bool(args, "overwrite");
+        let out2 = out.clone();
+        let (exported, failed) = tokio::task::spawn_blocking(move || {
+            let mut loaded = Vec::new();
+            for id in &ids {
+                let (report, dir) = testrun::read_report(&root, id)?;
+                loaded.push((id.clone(), report, dir));
+            }
+            let failed: Vec<String> = loaded.iter().filter(|(_, r, _)| r.status == Status::Failed).map(|(id, _, _)| id.clone()).collect();
+            let runs: Vec<ge::RunInput<'_>> = loaded.iter().map(|(id, report, dir)| ge::RunInput { id, dir, report }).collect();
+            ge::export_azure_devops_wiki(&runs, wiki_path.as_deref(), &out2, overwrite).map(|e| (e, failed))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let pages: Vec<Value> = exported.pages.iter().map(|p| json!({ "title": p.title, "file": p.file, "runId": p.run_id })).collect();
+        let warnings: Vec<String> = failed.iter().map(|id| format!("run {id} failed: its page starts with a warning that the walkthrough did not complete; fix the flow and export a passing run before publishing")).collect();
+        Ok(Out::Plain(json!({
+            "outDir": out.display().to_string(),
+            "format": format,
+            "pages": pages,
+            "attachments": exported.attachments,
+            "orderFile": exported.order_file,
+            "warnings": warnings,
+            "next": "Copy the contents of outDir to the root of the <project>.wiki git repo (the .attachments folder must sit at the wiki root, next to the pages), then git add, commit and push; or upload the pages and attachments with an Azure DevOps MCP. Review the pages first: they are regenerated from the runs' reports, not from an edited guide.md.",
+        })))
+    }
+
     pub(crate) async fn test_run_get(&self, args: &Map<String, Value>, settings: &Settings) -> ToolOut {
         let root = self.shared.host.test_runs_dir().ok_or("this Astral has no test runs folder")?;
         let id = crate::server::require(args, "id")?.to_owned();
@@ -1658,6 +1707,11 @@ async fn write_now(r: &ActiveRun, html: bool) {
         }
     })
     .await;
+}
+
+/// An optional non-empty string argument.
+fn arg_str_opt<'a>(args: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    args.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]
