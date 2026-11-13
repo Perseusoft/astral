@@ -1,0 +1,105 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import Code from "../Code.astro";
+import type { Locale } from "../../../i18n/locales";
+import { getDocs, makeR } from "../../../i18n/docs";
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const r = makeR(locale);
+const d = getDocs(locale).guides;
+
+// A real guide.md the feature produced for a Spanish guide. It is sample output
+// (what the tool writes), so it is not translated on any locale.
+const guideCode = `await astral.test('Create a customer', async () => {
+  await astral.step('Open the customers page', () =>
+    astral.navigate({url: 'http://127.0.0.1:4555/'}));
+  // ...the rest of the flow
+}, {
+  record: 'video',
+  guide: {lang: 'es', title: 'Crear un cliente', intro: 'Cómo dar de alta un cliente nuevo.'}
+});`;
+
+const guideMd = `# Cómo crear una cuenta
+
+Esta guía te lleva por el registro paso a paso.
+
+## 1. Abre la página de registro
+
+1. Ve a https://your-app.example/register
+
+   ![Captura de pantalla](01-step1-navigate.png)
+
+## 2. Rellena tus datos
+
+1. Escribe «Ana Guía» en «Name»
+
+   ![Captura de pantalla](03-step2-type.png)
+
+2. Escribe «ana@devlab.test» en «Email»
+
+   ![Captura de pantalla](04-step2-type.png)
+
+3. Escribe tu contraseña en «Password»
+
+   ![Captura de pantalla](05-step2-type.png)
+
+4. Escribe tu contraseña en «Confirm password»
+
+   ![Captura de pantalla](06-step2-type.png)
+
+## 3. Crea la cuenta
+
+1. Haz clic en «Create account»
+
+   ![Captura de pantalla](08-step3-click-before.png)
+
+## Resultado
+
+![Resultado final](10-step3-final.png)
+
+[Ver la grabación](recording.mp4)`;
+---
+
+<DocsLayout locale={locale} slug="guides">
+  <h1>{d.h1}</h1>
+  <p><span class="badge">{d.badge}</span></p>
+  <p class="lead" set:html={r(d.lead)} />
+
+  <h2 id="what-you-get">{d.getH}</h2>
+  <p set:html={r(d.get1)} />
+  <ul>
+    {d.getItems.map((item) => <li set:html={r(item)} />)}
+  </ul>
+
+  <h2 id="ask-your-agent">{d.askH}</h2>
+  <p set:html={r(d.ask1)} />
+  <ul>
+    {d.askArgs.map((item) => <li set:html={r(item)} />)}
+  </ul>
+  <p set:html={r(d.ask2)} />
+
+  <h2 id="the-option">{d.optionH}</h2>
+  <p set:html={r(d.option1)} />
+  <Code code={guideCode} />
+  <p set:html={r(d.option2)} />
+
+  <h2 id="languages">{d.langH}</h2>
+  <p set:html={r(d.lang)} />
+
+  <h2 id="passwords">{d.pwH}</h2>
+  <p set:html={r(d.pw)} />
+
+  <h2 id="failed-runs">{d.failedH}</h2>
+  <p set:html={r(d.failed)} />
+
+  <h2 id="example">{d.exampleH}</h2>
+  <p set:html={r(d.example1)} />
+  <Code code={guideMd} />
+  <p set:html={r(d.example2)} />
+
+  <h2 id="platforms">{d.platformsH}</h2>
+  <p set:html={r(d.platforms)} />
+</DocsLayout>

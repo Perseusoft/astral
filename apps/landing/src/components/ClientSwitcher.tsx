@@ -89,12 +89,35 @@ export const CLIENTS: readonly McpClient[] = [
   },
 ];
 
+/** Strings of the switcher. The home page uses the English defaults; the translated docs pass their own. */
+export interface SwitcherLabels {
+  ariaLabel: string;
+  copy: string;
+  copied: string;
+  /** `{command}` is replaced with the command. */
+  copyCommand: string;
+  commandCopied: string;
+  printsOnly: string;
+  /** Replaces `where` per client id. */
+  where?: Record<string, string>;
+}
+
+const DEFAULT_LABELS: SwitcherLabels = {
+  ariaLabel: "MCP client",
+  copy: "Copy",
+  copied: "Copied",
+  copyCommand: "Copy command: {command}",
+  commandCopied: "Command copied",
+  printsOnly: "prints only",
+};
+
 function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
   return Promise.reject(new Error("clipboard unavailable"));
 }
 
-export default function ClientSwitcher() {
+export default function ClientSwitcher(props: { labels?: SwitcherLabels }) {
+  const labels = () => props.labels ?? DEFAULT_LABELS;
   const [selected, setSelected] = createSignal(0);
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -139,7 +162,7 @@ export default function ClientSwitcher() {
     <div class="rounded-2xl border border-white/[0.08] bg-[#0d0a1a]/80">
       <div
         role="tablist"
-        aria-label="MCP client"
+        aria-label={labels().ariaLabel}
         class="flex flex-wrap gap-1.5 border-b border-white/[0.06] p-3"
         onKeyDown={onKeyDown}
       >
@@ -191,18 +214,18 @@ export default function ClientSwitcher() {
             type="button"
             onClick={copy}
             class="flex flex-shrink-0 items-center rounded-r-lg border-l border-white/[0.07] px-3 text-[11px] font-medium text-gray-400 transition-colors hover:bg-white/[0.04] hover:text-[#00C9DB] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00C9DB]"
-            aria-label={copied() ? "Command copied" : `Copy command: ${client().command}`}
+            aria-label={copied() ? labels().commandCopied : labels().copyCommand.replace("{command}", client().command)}
           >
-            {copied() ? "Copied" : "Copy"}
+            {copied() ? labels().copied : labels().copy}
           </button>
         </div>
         <p class="mt-3 text-xs leading-relaxed text-gray-400" aria-live="polite">
           <Show when={client().printOnly}>
             <span class="mr-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-              prints only
+              {labels().printsOnly}
             </span>
           </Show>
-          {client().where}
+          {labels().where?.[client().id] ?? client().where}
         </p>
       </div>
     </div>

@@ -1,0 +1,91 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import Code from "../Code.astro";
+import type { Locale } from "../../../i18n/locales";
+import { getDocs, makeR } from "../../../i18n/docs";
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const r = makeR(locale);
+const d = getDocs(locale).testRuns;
+
+// Script the agent writes: code, never translated.
+const exampleCode = `return await astral.test('Login demo', async () => {
+  await astral.step('Open the store', () => astral.navigate({url: 'http://localhost:3000/'}));
+  await astral.step('Sign in', async () => {
+    await astral.type({locator: {role: 'textbox', name: 'Username'}, text: 'demo'});
+    await astral.type({locator: {role: 'textbox', name: 'Password'}, text: 'demo', submit: true});
+    await astral.expect.visible({role: 'button', name: 'Sign out'});
+    await astral.expect.noErrors();
+  });
+  await astral.step('Pay', async () => {
+    await astral.click({locator: {role: 'button', name: 'Pay'}});
+    await astral.expect.request({urlContains: '/api/', method: 'POST', status: '2xx'});
+  });
+}, {continueOnFailure: true, record: 'actions'});`;
+
+const expectCalls = [
+  "expect.visible(locator)",
+  "expect.hidden(locator)",
+  "expect.text(locator, 'contains')</code> / <code>expect.text('text')",
+  "expect.url('/dashboard')</code> / <code>expect.url(/regex/)",
+  "expect.request({urlContains, method, status})",
+  "expect.noErrors({kinds, waitMs, ignoreStatus, ignore})",
+  "expect.layout({rules, ignore})",
+];
+const recordModes = ["'off'", "'steps'", "'actions'", "'video'"];
+---
+
+<DocsLayout locale={locale} slug="test-runs">
+  <h1>{d.h1}</h1>
+  <p class="lead" set:html={r(d.lead)} />
+  <p set:html={r(d.intro)} />
+
+  <h2 id="example">{d.exampleH}</h2>
+  <Code code={exampleCode} />
+  <p set:html={r(d.example)} />
+
+  <h2 id="test-and-step">{d.testStepH}</h2>
+  <p set:html={r(d.test)} />
+  <p set:html={r(d.step)} />
+  <p set:html={r(d.scriptTest)} />
+
+  <h2 id="expect">{d.expectH}</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thCall}</th><th>{d.thPasses}</th></tr></thead>
+      <tbody>
+        {expectCalls.map((call, i) => (
+          <tr><td><code set:html={call} /></td><td set:html={r(d.expectRows[i])} /></tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p set:html={r(d.locator)} />
+
+  <h2 id="record">{d.recordH}</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thMode}</th><th>{d.thCaptured}</th></tr></thead>
+      <tbody>
+        {recordModes.map((m, i) => (
+          <tr><td><code>{m}</code>{d.recordDefault[i] && ` ${d.recordDefault[i]}`}</td><td set:html={r(d.recordRows[i])} /></tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p set:html={r(d.markers)} />
+
+  <h2 id="evidence">{d.evidenceH}</h2>
+  <p set:html={r(d.evidence1)} />
+  <ul>
+    {d.evidenceItems.map((item) => <li set:html={r(item)} />)}
+  </ul>
+  <p set:html={r(d.evidence2)} />
+
+  <h2 id="tickets">{d.ticketsH}</h2>
+  <p set:html={r(d.tickets1)} />
+  <p set:html={r(d.tickets2)} />
+</DocsLayout>

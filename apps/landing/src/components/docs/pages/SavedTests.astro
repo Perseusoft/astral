@@ -1,0 +1,139 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import Code from "../Code.astro";
+import type { Locale } from "../../../i18n/locales";
+import { getDocs, makeR } from "../../../i18n/docs";
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const r = makeR(locale);
+const d = getDocs(locale).savedTests;
+
+// Code and configuration: never translated.
+const configExample = `{
+  "project": "shop",
+  "envs": {
+    "local":   { "baseUrl": "http://localhost:3000" },
+    "staging": { "baseUrl": "https://staging.example.com" },
+    "prod":    { "baseUrl": "https://www.example.com", "protected": true }
+  },
+  "defaultEnv": "local",
+  "collections": {
+    "smoke": { "name": "Smoke", "tests": ["login", "checkout"] }
+  },
+  "credentials": {
+    "shop.demo": {
+      "username": "demo@example.com",
+      "password": { "keychain": "shop.demo.password" }
+    }
+  }
+}`;
+
+const testExample = `return await astral.test('Login', async () => {
+  await astral.step('Open the login page', () => astral.navigate({url: astral.url('/login')}));
+  await astral.step('Sign in', async () => {
+    await astral.fill({locator: {role: 'textbox', name: 'Email'}, credential: 'shop.demo', field: 'username'});
+    await astral.fill({locator: {role: 'textbox', name: 'Password', exact: true}, credential: 'shop.demo', field: 'password'});
+    await astral.click({locator: {role: 'button', name: 'Sign in'}});
+    await astral.expect.url('/account');
+  });
+}, {record: 'actions'});`;
+
+const layoutConfig = `{
+  "collections": {
+    "rwd": { "name": "Responsive", "tests": ["home", "checkout"], "viewports": ["mobile", "tablet", "desktop"], "layoutCheck": true }
+  },
+  "layout": { "ignore": [".chat-widget", "#cookie-banner"] }
+}`;
+
+const refShapes = `{ "keychain": "<id>" }
+{ "env": "ASTRAL_TEST_<NAME>" }
+{ "local": "<key>" }`;
+
+const configKeys = ["envs", "defaultEnv", "collections", "credentials", "layout"];
+const refKeys = ["keychain", "env", "local"];
+const presets = [
+  ["mobile", "390 × 844", "3"],
+  ["tablet", "820 × 1180", "2"],
+  ["desktop", "1440 × 900", "1"],
+];
+const ruleKeys = ["horizontal-overflow", "overlap", "text-clipped", "offscreen", "tap-target", "small-text"];
+---
+
+<DocsLayout locale={locale} slug="saved-tests">
+  <h1>{d.h1}</h1>
+  <p class="lead" set:html={r(d.lead)} />
+
+  <h2 id="where">{d.whereH}</h2>
+  <ul>
+    {d.whereItems.map((item) => <li set:html={r(item)} />)}
+  </ul>
+  <p set:html={r(d.where)} />
+  <Code code={testExample} />
+
+  <h2 id="config">.astral/config.json</h2>
+  <p set:html={r(d.config)} />
+  <Code code={configExample} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thKey}</th><th>{d.thWhat}</th></tr></thead>
+      <tbody>
+        {configKeys.map((k, i) => <tr><td><code>{k}</code></td><td set:html={r(d.configRows[i])} /></tr>)}
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="credentials">{d.credH}</h2>
+  <p set:html={r(d.cred1)} />
+  <Code code={refShapes} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thRef}</th><th>{d.thValue}</th></tr></thead>
+      <tbody>
+        {refKeys.map((k, i) => <tr><td><code>{k}</code></td><td set:html={r(d.refRows[i])} /></tr>)}
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    {d.credItems.map((item) => <li set:html={r(item)} />)}
+  </ul>
+
+  <h2 id="protected">{d.protectedH}</h2>
+  <p set:html={r(d.protected)} />
+
+  <h2 id="viewports">{d.viewportsH}</h2>
+  <p set:html={r(d.viewports1)} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thPreset}</th><th>{d.thSize}</th><th>{d.thRatio}</th><th>{d.thTouch}</th></tr></thead>
+      <tbody>
+        {presets.map(([name, size, ratio], i) => (
+          <tr><td><code>{name}</code></td><td>{size}</td><td>{ratio}</td><td>{i < 2 ? d.yes : d.no}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p set:html={r(d.viewports2)} />
+
+  <h2 id="layout">{d.layoutH}</h2>
+  <p set:html={r(d.layout1)} />
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{d.thRule}</th><th>{d.thFinds}</th></tr></thead>
+      <tbody>
+        {ruleKeys.map((k, i) => <tr><td><code>{k}</code></td><td set:html={r(d.ruleRows[i])} /></tr>)}
+      </tbody>
+    </table>
+  </div>
+  <p>{d.layoutWays}</p>
+  <ul>
+    {d.layoutWayItems.map((item) => <li set:html={r(item)} />)}
+  </ul>
+  <Code code={layoutConfig} />
+  <p set:html={r(d.layout2)} />
+
+  <h2 id="replay">{d.replayH}</h2>
+  <p set:html={r(d.replay)} />
+</DocsLayout>

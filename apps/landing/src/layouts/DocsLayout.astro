@@ -2,32 +2,50 @@
 import BaseLayout from "./BaseLayout.astro";
 import Navigation from "../components/Navigation.astro";
 import Footer from "../components/Footer.astro";
-import { DOCS_PAGES } from "../components/docs/nav";
+import LanguageSwitcher from "../components/docs/LanguageSwitcher.astro";
+import { getDocs } from "../i18n/docs";
+import { DOCS_SLUGS, LOCALES, LOCALE_INFO, docsPath, type DocsSlug, type Locale } from "../i18n/locales";
 
 interface Props {
-  title: string;
-  description: string;
+  locale: Locale;
+  slug: DocsSlug;
 }
 
-const { title, description } = Astro.props;
-const path = Astro.url.pathname.replace(/\/$/, "") || "/docs";
-const index = DOCS_PAGES.findIndex((p) => p.href === path);
-const prev = index > 0 ? DOCS_PAGES[index - 1] : undefined;
-const next = index >= 0 && index < DOCS_PAGES.length - 1 ? DOCS_PAGES[index + 1] : undefined;
-const current = DOCS_PAGES[index]?.title ?? "Docs";
+const { locale, slug } = Astro.props;
+const ui = getDocs(locale).ui;
+const info = LOCALE_INFO[locale];
+const pages = DOCS_SLUGS.map((s) => ({ slug: s, href: docsPath(locale, s), ...ui.pages[s] }));
+const path = docsPath(locale, slug);
+const index = DOCS_SLUGS.indexOf(slug);
+const prev = index > 0 ? pages[index - 1] : undefined;
+const next = index < pages.length - 1 ? pages[index + 1] : undefined;
+const current = pages[index].title;
+const alternates = LOCALES.map((l) => ({ hreflang: LOCALE_INFO[l].hreflang, path: docsPath(l, slug) }));
 ---
 
-<BaseLayout title={`${title} · Astral docs`} description={description} path={path}>
+<BaseLayout
+  title={`${current} · ${ui.titleSuffix}`}
+  description={pages[index].description}
+  path={path}
+  lang={info.htmlLang}
+  ogLocale={info.ogLocale}
+  alternates={alternates}
+  defaultPath={docsPath("en", slug)}
+>
   <Navigation currentPage="docs" />
   <div class="mx-auto flex max-w-6xl flex-col gap-6 px-5 pb-20 pt-24 lg:flex-row lg:gap-12 lg:px-8 lg:pt-28">
+    <div class="lg:hidden">
+      <LanguageSwitcher locale={locale} slug={slug} label={ui.language} />
+    </div>
+
     <!-- Mobile: collapsible page list -->
     <details class="rounded-xl border border-white/[0.08] bg-white/[0.02] lg:hidden">
       <summary class="cursor-pointer select-none px-4 py-3 text-sm font-medium text-gray-200">
-        Docs: <span class="text-[#FFB84D]">{current}</span>
+        {ui.docsPrefix}: <span class="text-[#FFB84D]">{current}</span>
       </summary>
-      <nav aria-label="Docs pages" class="border-t border-white/[0.06] px-2 py-2">
+      <nav aria-label={ui.pagesAria} class="border-t border-white/[0.06] px-2 py-2">
         <ul>
-          {DOCS_PAGES.map((p) => (
+          {pages.map((p) => (
             <li>
               <a
                 href={p.href}
@@ -44,37 +62,43 @@ const current = DOCS_PAGES[index]?.title ?? "Docs";
 
     <!-- Desktop: sticky sidebar -->
     <aside class="hidden w-56 flex-shrink-0 lg:block">
-      <nav aria-label="Docs pages" class="sticky top-28">
-        <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Documentation</p>
-        <ul class="space-y-1">
-          {DOCS_PAGES.map((p) => (
-            <li>
-              <a
-                href={p.href}
-                aria-current={p.href === path ? "page" : undefined}
-                class={`block rounded-lg px-3 py-2 text-sm transition ${p.href === path ? "bg-[#FF7A3D]/10 font-medium text-[#FFB84D]" : "text-gray-400 hover:bg-white/[0.04] hover:text-white"}`}
-              >
-                {p.title}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <div class="sticky top-28">
+        <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-500">{ui.language}</p>
+        <div class="mb-6">
+          <LanguageSwitcher locale={locale} slug={slug} label={ui.language} />
+        </div>
+        <nav aria-label={ui.pagesAria}>
+          <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">{ui.documentation}</p>
+          <ul class="space-y-1">
+            {pages.map((p) => (
+              <li>
+                <a
+                  href={p.href}
+                  aria-current={p.href === path ? "page" : undefined}
+                  class={`block rounded-lg px-3 py-2 text-sm transition ${p.href === path ? "bg-[#FF7A3D]/10 font-medium text-[#FFB84D]" : "text-gray-400 hover:bg-white/[0.04] hover:text-white"}`}
+                >
+                  {p.title}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </div>
     </aside>
 
     <main class="min-w-0 flex-1">
       <article class="doc-prose">
         <slot />
       </article>
-      <nav aria-label="Previous and next page" class="mt-16 flex flex-col gap-3 border-t border-white/[0.06] pt-6 sm:flex-row sm:justify-between">
+      <nav aria-label={ui.prevNextAria} class="mt-16 flex flex-col gap-3 border-t border-white/[0.06] pt-6 sm:flex-row sm:justify-between">
         {prev ? (
           <a href={prev.href} class="rounded-xl border border-white/[0.08] px-4 py-3 text-sm text-gray-400 transition hover:border-[#FFB84D]/40 hover:text-white">
-            <span class="block text-xs text-gray-500">Previous</span>{prev.title}
+            <span class="block text-xs text-gray-500">{ui.previous}</span>{prev.title}
           </a>
         ) : <span />}
         {next && (
           <a href={next.href} class="rounded-xl border border-white/[0.08] px-4 py-3 text-sm text-gray-400 transition hover:border-[#FFB84D]/40 hover:text-white sm:text-right">
-            <span class="block text-xs text-gray-500">Next</span>{next.title}
+            <span class="block text-xs text-gray-500">{ui.next}</span>{next.title}
           </a>
         )}
       </nav>

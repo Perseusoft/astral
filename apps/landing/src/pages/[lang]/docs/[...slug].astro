@@ -1,0 +1,17 @@
+---
+import DocsRoute from "../../../components/docs/DocsRoute.astro";
+import { DOCS_SLUGS, PREFIXED_LOCALES } from "../../../i18n/locales";
+
+// /es/docs, /pt/docs/connect, ...: one page per prefixed locale and slug.
+export function getStaticPaths() {
+  return PREFIXED_LOCALES.flatMap((lang) =>
+    DOCS_SLUGS.map((slug) => ({
+      params: { lang, slug: slug === "index" ? undefined : slug },
+      props: { slug, locale: lang },
+    })),
+  );
+}
+const { slug, locale } = Astro.props;
+---
+
+<DocsRoute slug={slug} locale={locale} />

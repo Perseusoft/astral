@@ -1,0 +1,57 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import Code from "../Code.astro";
+import type { Locale } from "../../../i18n/locales";
+import { getDocs, makeR } from "../../../i18n/docs";
+
+interface Props {
+  locale: Locale;
+}
+const { locale } = Astro.props;
+const r = makeR(locale);
+const d = getDocs(locale).platforms;
+---
+
+<DocsLayout locale={locale} slug="platforms">
+  <h1>{d.h1}</h1>
+  <p class="lead" set:html={r(d.lead)} />
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>{d.thPlatform}</th><th>{d.thTools}</th><th>{d.thStatus}</th></tr>
+      </thead>
+      <tbody>
+        {d.platforms.map((row) => (
+          <tr>
+            <td>{row.name}</td>
+            <td set:html={r(row.tools)} />
+            <td set:html={r(row.status)} />
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  <p set:html={r(d.old)} />
+
+  <h2 id="recording">{d.recordingH}</h2>
+  <p set:html={r(d.recording)} />
+
+  <h2 id="differences">{d.diffH}</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th></th><th>macOS</th><th>Linux</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>{d.diffCredentials}</td><td>macOS Keychain</td><td>Secret Service (GNOME Keyring, KWallet)</td></tr>
+        <tr><td>{d.diffPerf}</td><td colspan="2" set:html={r(d.diffPerfText)} /></tr>
+        <tr><td>{d.diffVideo}</td><td>MP4</td><td>{d.diffVideoLinux}</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="runner">{d.runnerH}</h2>
+  <p set:html={r(d.runner)} />
+</DocsLayout>
