@@ -382,6 +382,65 @@ Prompt MCP: `create-test-for-ticket` (`ticket`, `flow?`, `env?`). El prompt
 agente que ofrezca guardar el flujo como prueba ligada al ticket, use
 credenciales por nombre y ofrezca `test_open_in_astral`.
 
+## Sesiones de tarea (#58)
+
+Una sesión de tarea es un registro local que une el trabajo en un ticket con
+un proyecto, un entorno, criterios de aceptación, pruebas guardadas y
+ejecuciones, para poder responder «qué está verificado y si esa evidencia
+sigue siendo del código actual». Vive en
+`<data_dir>/astral/tasks/<id>.json` (`"schema": 1`, escritura atómica, 0600,
+nunca un symlink, como máximo 500 tareas de 256 KiB), fuera del repo. No guarda
+contenido de páginas, archivos ni secretos: los textos pasan por el redactor y
+se tratan siempre como datos, nunca como instrucciones.
+
+| Herramienta (grupo `tests`) | Qué hace |
+|---|---|
+| `task_create({title, ticket?, env?, criteria?, project?})` | Crea la tarea (el proyecto debe ser conocido; `env` debe existir en `.astral/config.json`) y guarda el commit actual como `baseCommit`. Los criterios (`c1`, `c2`, …) nacen `unverified` |
+| `task_list({status?, project?})` | Filas compactas: id, título, estado, criterios aprobados/total, `updatedAt` |
+| `task_get({id})` | Resumen compacto y determinista: criterios con su evidencia, `missing`, ejecuciones enlazadas y el estado de git ahora |
+| `task_update({id, status?, title?, ticket?, env?, notes?, addCriteria?, setCriterion?, linkTests?, linkRuns?, addLinks?, unlink?})` | Cambia la tarea. `setCriterion: {id, state, reason?, evidence?: [runId]}` |
+| `task_delete({id})` | Borra sólo el archivo de la tarea, nunca ejecuciones ni pruebas |
+
+Estados de la tarea: `pending`, `investigating`, `validating`,
+`ready_for_review`, `done`. Estados de un criterio: `unverified`, `passed`,
+`failed`, `not_run`, `unsupported`, `accepted_exception`.
+
+- `passed` exige al menos una ejecución en `evidence` que exista y haya
+  pasado: no se puede marcar verificado sólo con texto. `accepted_exception`
+  exige un `reason` (quién lo aceptó y por qué). Quitar el último enlace a una
+  ejecución que respaldaba un criterio `passed` lo devuelve a `unverified`.
+- `addLinks` guarda URLs explícitas (sólo http/https, sin credenciales ni
+  parámetros sensibles), por ejemplo la pestaña de la app.
+
+### Git en cada ejecución
+
+Cada ejecución de un proyecto guarda en `report.json` el campo opcional
+`git: {head, dirty, changed}`: el commit (`HEAD`) y cuántas rutas tenía sin
+confirmar el árbol al empezar. Nunca nombres de archivo ni contenido. Se obtiene
+con `git rev-parse HEAD` y `git status --porcelain=v1`, sin shell y con límite
+de tiempo; fuera de un repositorio, o sin git, el campo no aparece. Los
+informes anteriores siguen leyéndose. `report.html` muestra una línea
+(«Commit abc1234, 2 uncommitted changes» o «Commit unknown») y
+`test-history.jsonl` añade `gitHead` y `gitDirty`.
+
+### Evidencia: actual o no
+
+`task_get` marca cada ejecución con `evidence`, comparando su `git` con el
+estado del repositorio ahora:
+
+| Valor | Significa |
+|---|---|
+| `current` | Mismo commit y ni la ejecución ni el repositorio tienen cambios sin confirmar |
+| `uncommitted` | Mismo commit, pero la ejecución o el repositorio tienen cambios sin confirmar |
+| `stale` | La ejecución es de otro commit |
+| `unknown` | Sin datos de git en la ejecución o en el repositorio ahora |
+| `deleted` | La carpeta de la ejecución se podó (se conservan las 50 más recientes) |
+
+Una tarea sólo debería darse por verificada con evidencia `current`; si no, se
+vuelven a ejecutar las pruebas. Las herramientas respetan el alcance de
+proyectos de la sesión: una tarea de un proyecto que el cliente no puede usar
+no se lista ni se abre.
+
 ## Exportar una guía a Azure DevOps Wiki
 
 Una ejecución en modo guía (`astral.test(nombre, fn, {guide: {lang, title, intro}})`)

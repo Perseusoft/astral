@@ -130,6 +130,7 @@ pub fn render(r: &Report) -> String {
             r.env.as_deref().map(|e| format!(" · env <code>{}</code>", esc(e))).unwrap_or_default()
         );
     }
+    let _ = write!(h, "<div class=\"meta\">{}</div>", r.git.as_ref().map_or_else(|| "Commit unknown".to_owned(), |g| esc(&g.line())));
     let s = &r.totals;
     h.push_str("<div class=\"summary\">");
     for (label, n, class) in [
