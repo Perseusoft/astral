@@ -129,7 +129,15 @@ fn start_logging() -> Option<std::path::PathBuf> {
     }
 }
 
-fn main() {
+/// Everything that used to run at the top of `main`: the what's-new state, the
+/// log file, the panic hook, `.env`, the configuration and the agent.
+///
+/// It runs as the first thing a *plugin* does, after the single-instance plugin
+/// (`main`), because a second launch (a clicked link on Windows or Linux) must
+/// hand its arguments over and exit without touching anything of the running
+/// instance: `start_logging` rotates and truncates `astral.log`, and
+/// `whats_new::prepare` writes state.
+fn boot<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     // Before logging, because logging creates `astral.log` — the file that
     // tells an upgrade from an older build apart from a fresh install. See
     // `commands/whats_new.rs`.
@@ -194,22 +202,35 @@ fn main() {
 
     // Create the AstralMind orchestrator.
     let mind = AstralMind::new(config, sentinel);
+    tauri::Manager::manage(app, AgentState { mind });
+}
 
+fn main() {
     let builder = tauri::Builder::default();
 
     // Default browser (#83): a second launch (a link clicked while Astral is
     // already running, on Windows and Linux where the OS starts the program
     // again with the URL as an argument) hands its arguments to the running
-    // instance and exits. It must be the first plugin. Release builds only: a
+    // instance and exits. It must be the first plugin. Not on macOS, where the
+    // OS itself routes a link to the running app (`RunEvent::Opened`). Release builds only: a
     // debug build is a developer's, and several of them (a worktree next to the
     // owner's own dev app) have to be able to run side by side.
-    #[cfg(not(debug_assertions))]
+    #[cfg(all(not(debug_assertions), not(target_os = "macos")))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
         default_browser::handle_incoming(app, default_browser::urls_from_args(&argv));
         default_browser::focus_main_window(app);
     }));
 
     let app = builder
+        // Right after single-instance, so a second launch has already exited.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("astral-boot")
+                .setup(|app, _api| {
+                    boot(app);
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         // The native folder picker for Settings → Developer → Projects. The
         // capability grants `dialog:allow-open` only; the chosen path is
@@ -220,9 +241,8 @@ fn main() {
         // it the endpoint, the public key and the whole block are inert, which
         // is how the configuration came to be complete and the feature absent.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AgentState { mind })
         // Links the OS hands us before the frontend can open them wait here.
-        .manage(default_browser::LinkQueue::default())
+        .manage(default_browser::LinkQueue::<tauri::ipc::Channel<String>>::default())
         // Picture-in-Picture state, plus the main window's own `Destroyed`
         // hook. That hook is what makes "quitting Astral closes PiP" true:
         // Tauri keeps the process alive while any window remains, so a PiP
@@ -263,7 +283,7 @@ fn main() {
             commands::ping::ping,
             commands::default_browser::default_browser_status,
             commands::default_browser::default_browser_set,
-            commands::default_browser::default_browser_take_pending,
+            commands::default_browser::default_browser_subscribe,
             commands::fetch_url::fetch_url,
             commands::prism::prism_refract,
             commands::prism::prism_shareable,
@@ -444,7 +464,7 @@ fn main() {
             // macOS delivers a clicked link as an Apple Event, not an argument.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
-                default_browser::handle_incoming(app, urls.iter().map(|u| u.as_str()));
+                default_browser::handle_incoming(app, urls.iter().take(default_browser::MAX_URLS_PER_LAUNCH).map(|u| u.as_str()));
             }
             #[cfg(not(target_os = "macos"))]
             let _ = app;

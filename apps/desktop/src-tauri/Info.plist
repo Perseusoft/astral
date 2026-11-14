@@ -7,7 +7,8 @@
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Astral converts your speech to text so you can talk to your AI agent hands-free.</string>
     <!-- Default browser (#83): lets macOS list Astral as a browser and hand it
-         http(s) links and HTML files. -->
+         http(s) links. HTML is declared as an alternate only: a local file is
+         refused by the app, so Astral must not be offered as its default. -->
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -30,7 +31,7 @@
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
-            <string>Default</string>
+            <string>Alternate</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.html</string>

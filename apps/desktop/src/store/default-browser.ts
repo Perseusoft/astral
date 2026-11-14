@@ -7,17 +7,17 @@
  * validated as http(s); each opens in a new browser panel through the same path
  * as any other (`dataStore.spawnBrowserPanel`).
  *
- * Rust holds links that arrive before this listens, and gives them back from
- * `default_browser_take_pending`. Listening comes first and taking second, so a
- * link is either in that list or delivered as an event, never lost.
+ * Links reach this window through a `Channel` it hands to Rust, not through an
+ * app-wide event: only the main window can obtain the channel, while any webview
+ * allowed to emit events could forge an event. `default_browser_subscribe`
+ * returns the links that arrived before it was called and keeps the channel for
+ * the rest, in one step, so a link is delivered exactly once.
  */
 
 import { createSignal } from 'solid-js';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { isTauri } from '../lib/platform';
 import { dataStore } from './data';
-
-export const OPEN_URL_EVENT = 'default-browser:open-url';
 
 export interface DefaultBrowserStatus {
   /** `null` when this OS or machine cannot tell. */
@@ -36,7 +36,8 @@ export interface DefaultBrowserSetResult {
 
 export const defaultBrowserStatusCommand = (): Promise<DefaultBrowserStatus> => invoke('default_browser_status');
 export const defaultBrowserSetCommand = (): Promise<DefaultBrowserSetResult> => invoke('default_browser_set');
-export const defaultBrowserTakePending = (): Promise<string[]> => invoke('default_browser_take_pending');
+export const defaultBrowserSubscribe = (onLink: Channel<string>): Promise<string[]> =>
+  invoke('default_browser_subscribe', { onLink });
 
 const [status, setStatus] = createSignal<DefaultBrowserStatus | null>(null);
 export const defaultBrowserStatus = status;
@@ -78,31 +79,26 @@ export function openIncomingUrl(url: unknown): string | null {
 }
 
 /**
- * Listen for links from the OS and open the ones that were waiting. Call once
+ * Subscribe to links from the OS and open the ones that were waiting. Call once
  * from the app shell; returns the cleanup. A no-op outside Tauri.
  */
 export function installDefaultBrowserBridge(): () => void {
   if (typeof window === 'undefined' || !isTauri()) return () => {};
   let disposed = false;
-  let stop: (() => void) | null = null;
+  const channel = new Channel<string>();
+  channel.onmessage = (url) => {
+    if (!disposed) openIncomingUrl(url);
+  };
   void (async () => {
     try {
-      const { listen } = await import('@tauri-apps/api/event');
-      const unlisten = await listen<string>(OPEN_URL_EVENT, (e) => {
-        openIncomingUrl(e.payload);
-      });
-      if (disposed) {
-        unlisten();
-        return;
+      for (const url of await defaultBrowserSubscribe(channel)) {
+        if (!disposed) openIncomingUrl(url);
       }
-      stop = unlisten;
-      for (const url of await defaultBrowserTakePending()) openIncomingUrl(url);
     } catch (error) {
       console.warn('[default-browser] bridge unavailable:', error);
     }
   })();
   return () => {
     disposed = true;
-    stop?.();
   };
 }

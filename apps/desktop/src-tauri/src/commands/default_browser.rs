@@ -2,12 +2,15 @@
 //!
 //! The OS-specific rules differ and are worth stating once:
 //!
-//!  * **macOS** (12+): `NSWorkspace setDefaultApplicationAtURL:toOpenURLsWithScheme:`
-//!    for `http` and `https`; the system shows its own confirmation. Status asks
+//!  * **macOS**: `NSWorkspace setDefaultApplicationAtURL:toOpenURLsWithScheme:`
+//!    for `http` and `https` (macOS 12 and later; on 10.15 to 11 the selector is
+//!    missing, the setter says so and the user chooses in System Settings); the
+//!    system shows its own confirmation. Status asks
 //!    `NSWorkspace URLForApplicationToOpenURL:` and compares the bundle id.
 //!    Only an installed `.app` can be made the default, not a bare dev binary.
 //!  * **Windows 10/11**: an app may not set itself as the default. The setter
-//!    opens Windows Settings on the default-apps page for Astral and reports
+//!    opens Windows Settings on the default-apps page for Astral (`registeredAppUser`,
+//!    or `registeredAppMachine` for a per-machine install) and reports
 //!    `openedSettings: true`. Status reads the `UserChoice` ProgId of http and
 //!    https. Not verified on Windows (compiled in CI only).
 //!  * **Linux**: `xdg-settings set|get default-web-browser <file>`, run without
@@ -16,6 +19,8 @@
 //! All three commands are callable by the main window only.
 
 use serde::Serialize;
+
+use tauri::ipc::Channel;
 
 use crate::default_browser::LinkQueue;
 
@@ -63,12 +68,13 @@ pub async fn default_browser_set(webview: tauri::Webview, app: tauri::AppHandle)
     platform::set(&app).await
 }
 
-/// The frontend is listening for `default-browser:open-url`: hand over the links
-/// that arrived before it was, and from now on deliver them as events.
+/// The main window hands over a channel; links the OS opened before this call
+/// are returned, and later ones arrive through the channel. The channel, not an
+/// app-wide event, because only the main window can obtain it.
 #[tauri::command]
-pub fn default_browser_take_pending(webview: tauri::Webview, queue: tauri::State<'_, LinkQueue>) -> Result<Vec<String>, String> {
+pub fn default_browser_subscribe(webview: tauri::Webview, on_link: Channel<String>, queue: tauri::State<'_, LinkQueue>) -> Result<Vec<String>, String> {
     main_only(&webview)?;
-    Ok(queue.mark_ready())
+    Ok(queue.subscribe(on_link))
 }
 
 fn platform_name() -> String {
@@ -83,8 +89,16 @@ mod platform {
 
     const SCHEMES: [&str; 2] = ["http", "https"];
 
+    /// `setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:` is
+    /// macOS 12+, and the app supports 10.15: asking an older `NSWorkspace` for
+    /// it would raise an unrecognised-selector exception.
+    fn can_set() -> bool {
+        use objc2::runtime::NSObjectProtocol;
+        NSWorkspace::sharedWorkspace().respondsToSelector(objc2::sel!(setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:))
+    }
+
     pub fn status(identifier: &str) -> DefaultBrowserStatus {
-        DefaultBrowserStatus { is_default: is_default(identifier), can_set_directly: true, platform: platform_name() }
+        DefaultBrowserStatus { is_default: is_default(identifier), can_set_directly: can_set(), platform: platform_name() }
     }
 
     fn is_default(identifier: &str) -> Option<bool> {
@@ -101,6 +115,9 @@ mod platform {
     }
 
     pub async fn set(_app: &tauri::AppHandle) -> Result<DefaultBrowserSetResult, String> {
+        if !can_set() {
+            return Err("this version of macOS cannot do it from Astral: choose Astral under System Settings, Desktop & Dock, Default web browser".into());
+        }
         let bundle_url = NSBundle::mainBundle().bundleURL();
         let is_app = bundle_url.path().is_some_and(|p| p.to_string().ends_with(".app"));
         if !is_app {
@@ -120,7 +137,7 @@ mod platform {
 mod platform {
     use super::*;
     use tauri_plugin_opener::OpenerExt;
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    use winreg::{enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}, RegKey};
 
     fn prog_id(scheme: &str) -> Option<String> {
         let key = format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice");
@@ -139,8 +156,10 @@ mod platform {
     pub async fn set(app: &tauri::AppHandle) -> Result<DefaultBrowserSetResult, String> {
         // Windows 10/11 refuse a programmatic change; this opens the page where
         // the user picks Astral (listed through `RegisteredApplications`).
+        let registered = |hive| RegKey::predef(hive).open_subkey(r"Software\RegisteredApplications").and_then(|k| k.get_value::<String, _>("Astral")).is_ok();
+        let uri = crate::default_browser::windows_settings_uri(registered(HKEY_CURRENT_USER), registered(HKEY_LOCAL_MACHINE));
         app.opener()
-            .open_url("ms-settings:defaultapps?registeredAppUser=Astral", None::<&str>)
+            .open_url(uri, None::<&str>)
             .map_err(|e| format!("could not open Windows Settings: {e}"))?;
         Ok(DefaultBrowserSetResult { requested: false, opened_settings: true })
     }

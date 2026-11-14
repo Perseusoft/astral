@@ -27,7 +27,15 @@ const DefaultBrowserRow: Component = () => {
     if (!s || s.isDefault === null) return t('settings.default_browser.unknown');
     return s.isDefault ? t('settings.default_browser.yes') : t('settings.default_browser.no');
   };
-  const label = () => (status()?.canSetDirectly === false ? t('settings.default_browser.open_settings') : t('settings.default_browser.make'));
+  const isWindows = () => status()?.platform === 'windows';
+  const label = () => (isWindows() ? t('settings.default_browser.open_settings') : t('settings.default_browser.make'));
+  // Off Windows, `canSetDirectly: false` means the system call is missing
+  // (macOS before 12, Linux without `xdg-settings`): say so, no button.
+  const manual = () => {
+    const s = status();
+    return !!s && !s.canSetDirectly && s.platform !== 'windows' && s.isDefault !== true;
+  };
+  const showButton = () => status()?.isDefault !== true && !manual();
 
   const onClick = async () => {
     setBusy(true);
@@ -35,7 +43,9 @@ const DefaultBrowserRow: Component = () => {
     try {
       await makeDefaultBrowser();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      // Rust's wording is English and technical; the row says it in the user's language.
+      console.warn('[default-browser] could not set:', e);
+      setError(t('settings.default_browser.failed'));
     } finally {
       setBusy(false);
     }
@@ -62,13 +72,18 @@ const DefaultBrowserRow: Component = () => {
           <div data-testid="default-browser-status" style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'line-height': '1.4' }}>
             {line()}
           </div>
+          <Show when={manual()}>
+            <div style={{ 'font-size': 'var(--font-caption)', color: 'var(--text-muted)', 'margin-top': '4px' }}>
+              {t('settings.default_browser.manual')}
+            </div>
+          </Show>
           <Show when={error()}>
             <div role="alert" style={{ 'font-size': 'var(--font-caption)', color: 'var(--danger, #e5484d)', 'margin-top': '4px' }}>
               {error()}
             </div>
           </Show>
         </div>
-        <Show when={status()?.isDefault !== true}>
+        <Show when={showButton()}>
           <button
             type="button"
             disabled={busy()}

@@ -7,20 +7,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * bridge listens before it takes what Rust queued.
  */
 const invoke = vi.fn();
-const handlers: Record<string, (e: { payload: unknown }) => void> = {};
 const order: string[] = [];
+const channels: Array<{ onmessage: (m: string) => void }> = [];
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => {
     order.push(`invoke:${String(args[0])}`);
     return invoke(...args);
   },
-}));
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn(async (name: string, cb: (e: { payload: unknown }) => void) => {
-    order.push(`listen:${name}`);
-    handlers[name] = cb;
-    return () => {};
-  }),
+  Channel: class {
+    onmessage: (m: string) => void = () => {};
+    constructor() {
+      channels.push(this);
+    }
+  },
 }));
 
 const { dataStore } = await import('./data');
@@ -35,6 +34,7 @@ describe('default browser bridge', () => {
   beforeEach(() => {
     invoke.mockReset();
     order.length = 0;
+    channels.length = 0;
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
   });
 
@@ -48,16 +48,29 @@ describe('default browser bridge', () => {
     expect(browserUrls().length).toBe(before + 1);
   });
 
-  it('listens first, then opens what Rust queued, and opens later events directly', async () => {
+  it('opens the link in an ordinary tab: default profile, no browserProfile', () => {
+    const id = bridge.openIncomingUrl('https://example.com/profile');
+    const panel = dataStore.panels.find((p) => p.id === id);
+    expect(panel?.kind).toBe('browser');
+    expect(panel && 'browserProfile' in panel).toBe(false);
+  });
+
+  it('hands Rust a channel, opens what was queued, and opens later messages directly', async () => {
     invoke.mockResolvedValue(['https://queued.example/']);
     const before = browserUrls().length;
     const stop = bridge.installDefaultBrowserBridge();
     await settle();
-    expect(order).toEqual([`listen:${bridge.OPEN_URL_EVENT}`, 'invoke:default_browser_take_pending']);
+    expect(order).toEqual(['invoke:default_browser_subscribe']);
+    expect(invoke.mock.calls[0][1]).toEqual({ onLink: channels[0] });
     expect(browserUrls()).toContain('https://queued.example/');
-    handlers[bridge.OPEN_URL_EVENT]({ payload: 'https://live.example/' });
+    channels[0].onmessage('https://live.example/');
+    expect(browserUrls().length).toBe(before + 2);
+    // A message that is not http(s) is dropped even if Rust sent it.
+    channels[0].onmessage('javascript:alert(1)');
     expect(browserUrls().length).toBe(before + 2);
     stop();
+    channels[0].onmessage('https://after-stop.example/');
+    expect(browserUrls().length).toBe(before + 2);
   });
 
   it('reads the status through default_browser_status', async () => {

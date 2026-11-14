@@ -1386,6 +1386,8 @@ export default {
   'settings.default_browser.unknown': 'Astral cannot tell whether it is your default browser on this system.',
   'settings.default_browser.make': 'Make Astral the default browser',
   'settings.default_browser.open_settings': 'Open Windows Settings to choose Astral',
+  'settings.default_browser.manual': 'Astral cannot change this from here on this system. Choose Astral as the default web browser in your system settings.',
+  'settings.default_browser.failed': 'Astral could not change the default browser. Choose it in your system settings instead.',
   'settings.link_open': 'When you click a link',
   'settings.link_open.hint':
     'Astral is the browser, so links stay inside it. Read turns the page into a UADP panel; Browser mode loads the real page in an Astral browser panel.',
