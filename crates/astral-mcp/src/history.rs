@@ -50,6 +50,12 @@ pub struct HistoryEntry {
     /// The collection run it was part of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collection_run_id: Option<String>,
+    /// The project's commit when it ran (40 hex), if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_head: Option<String>,
+    /// The tree had uncommitted changes when it ran.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub git_dirty: bool,
 }
 
 /// `<data_dir>/astral/test-history.jsonl`, from the test runs folder
@@ -181,6 +187,8 @@ mod tests {
             at,
             duration_ms: 10,
             collection_run_id: None,
+            git_head: None,
+            git_dirty: false,
         }
     }
 

@@ -124,6 +124,13 @@ user can open as `report.html`.
   test.
 - `test_history({id})`: a test's past runs, to tell a new failure from a flaky
   one.
+- Task sessions tie a ticket to a project, env, acceptance criteria, saved
+  tests and runs: `task_create({title, ticket?, env?, criteria?})`,
+  `task_update({id, setCriterion: {id: "c1", state, evidence: [runId]}, linkTests, ...})`,
+  `task_get({id})`, `task_list()`, `task_delete({id})` (not callable from
+  `run_script`). A criterion is `passed` only with a passing run of a linked
+  test; `task_get` shows `verified` (current|outdated|none) per criterion from
+  the run's git commit. Commit before running tests, or the run is not current.
 - `guide_export({runIds, format: "azure-devops-wiki" | "docx" | "html", outDir?, wikiPath?, title?})`:
   writes guide-mode runs as an Azure DevOps Wiki folder (pages, `.attachments/`,
   `.order`) to commit to the `<project>.wiki` repo, as one Word document

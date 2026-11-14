@@ -374,6 +374,11 @@ impl<H: Host> Handler<H> {
                 "collections_list" => self.collections_list(args).await,
                 "collection_run" => self.collection_run_tool(args).await,
                 "test_history" => self.test_history_tool(args).await,
+                "task_create" => self.task_create(args).await,
+                "task_list" => self.task_list(args).await,
+                "task_get" => self.task_get(args).await,
+                "task_update" => self.task_update(args).await,
+                "task_delete" => self.task_delete(args).await,
                 "network_requests" => {
                     refresh_capture(host, id).await;
                     let (q, detail, include_bodies) = listing::network_query(args)?;
