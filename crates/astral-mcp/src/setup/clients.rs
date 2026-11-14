@@ -283,9 +283,9 @@ mod tests {
 
     #[test]
     fn quoting() {
-        assert_eq!(shell_quote("/Applications/Astral.app/Contents/MacOS/astral-mcp"), "/Applications/Astral.app/Contents/MacOS/astral-mcp");
-        assert_eq!(shell_quote("/Users/a b/astral-mcp"), "'/Users/a b/astral-mcp'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(quote_posix("/Applications/Astral.app/Contents/MacOS/astral-mcp"), "/Applications/Astral.app/Contents/MacOS/astral-mcp");
+        assert_eq!(quote_posix("/Users/a b/astral-mcp"), "'/Users/a b/astral-mcp'");
+        assert_eq!(quote_posix("it's"), r"'it'\''s'");
     }
 
     #[test]
