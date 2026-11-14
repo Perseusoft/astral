@@ -47,6 +47,11 @@ import { Elysia } from "elysia";
 /* ── A provider that answers without a network, a key, or a bill ───────── */
 
 const STUB_MODEL = "stub/operator-model";
+// Not "stub": `llm/providers.ts` keeps a process-wide 60 s cooldown keyed by
+// provider id, and `content-language.test.ts` also uses "stub" and deliberately
+// fails it (timeout, HTTP error). Sharing the id inherits that cooldown and the
+// route answers 503 "All LLM providers failed or are in cooldown".
+const PROVIDER_ID = "operator-tier-stub";
 
 const providerServer = Bun.serve({
   port: 0,
@@ -62,15 +67,22 @@ const providerServer = Bun.serve({
 });
 
 const endpoint = `http://127.0.0.1:${providerServer.port}/v1`;
-process.env.LLM_PROVIDER_CHAIN = "stub";
-process.env.LLM_STUB_API_KEY = "stub-key";
-process.env.LLM_STUB_ENDPOINT = endpoint;
-process.env.LLM_STUB_MODEL = STUB_MODEL;
+process.env.LLM_PROVIDER_CHAIN = PROVIDER_ID;
 
 const { config } = await import("../src/config.js");
 (config as { providers: unknown[] }).providers = [
-  { id: "stub", endpoint, model: STUB_MODEL, apiKey: "stub-key" },
+  { id: PROVIDER_ID, endpoint, model: STUB_MODEL, apiKey: "stub-key" },
 ];
+
+// A private in-memory metering store. The process-wide one belongs to whichever
+// file touched it first, usually in a temp dir that file removes in its own
+// `afterAll`: when it ran before this file, the routes answered 500 "disk I/O
+// error". The previous store goes back in `afterAll`.
+const { MeteringStore } = await import("../src/metering/store.js");
+const { swapMeteringStoreForTests } = await import("../src/metering/meter.js");
+const previousStore = swapMeteringStoreForTests(
+  new MeteringStore({ path: ":memory:", autoCleanup: false })
+);
 
 const { OPERATOR_TIER } = await import("../src/metering/tier.js");
 const { chatRoutes } = await import("../src/routes/chat.js");
@@ -80,13 +92,33 @@ const { webSearchOnly } = await import("../src/agent/web-executor.js");
 /** Assembled as `src/index.ts` assembles it, so the hooks compose as they ship. */
 const gateway = new Elysia().use(chatRoutes).use(llmRoutes);
 
-afterAll(() => providerServer.stop(true));
+afterAll(() => {
+  providerServer.stop(true);
+  swapMeteringStoreForTests(previousStore);
+});
+
+let caller = 0;
+
+/**
+ * Every call is a fresh caller. The free-tier allowance is 3 a day per device
+ * and per address, kept in one metering DB for the whole process, and an
+ * anonymous request lands in the shared header-less bucket that any earlier
+ * file may already have emptied (402 `quota_exhausted`). A new device id and a
+ * new address per request makes this file independent of file order.
+ */
+function freshCaller(): Record<string, string> {
+  caller++;
+  return {
+    "x-astral-device-id": crypto.randomUUID(),
+    "x-forwarded-for": `198.51.100.${caller}`,
+  };
+}
 
 async function post(path: string, payload: unknown): Promise<Record<string, unknown>> {
   const res = await gateway.handle(
     new Request(`http://localhost${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...freshCaller() },
       body: JSON.stringify(payload),
     })
   );
