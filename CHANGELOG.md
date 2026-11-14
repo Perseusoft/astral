@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-11-16
+
 ### Added
 
 - Task sessions (#58): five new tools in the Tests group (`task_create`, `task_list`, `task_get`, `task_update`, `task_delete`) keep a local record that ties a development task to a project, an env, acceptance criteria, saved tests and test runs. A criterion can only be marked `passed` with a run that exists and passed as evidence. Every test run of a project now records the project's git commit and whether the tree had uncommitted changes (a count, never file names), shown in the report and in the run history, so `task_get` can say for each run whether its evidence is current, from uncommitted changes, stale, unknown or deleted. Not verified on Windows.
@@ -329,7 +331,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First public preview of Astral.
 
-[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Perseusoft/astral/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/Perseusoft/astral/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/Perseusoft/astral/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/Perseusoft/astral/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Perseusoft/astral/compare/v0.2.1...v0.2.2

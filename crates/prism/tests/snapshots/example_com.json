@@ -1,7 +1,7 @@
 {
   "derived": {
     "by": "client",
-    "engine": "prism/0.2.4",
+    "engine": "prism/0.2.5",
     "from": "https://example.com/",
     "method": "declared",
     "signals": [
