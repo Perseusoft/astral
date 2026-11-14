@@ -114,6 +114,12 @@ export const nativeOcclusion = {
     return false;
   },
 
+  /** Id of the first open popup crossing `rect`, or `null`. */
+  overlappingPopupId(rect: Rect): string | null {
+    for (const [id, p] of popups()) if (intersects(p, rect)) return id;
+    return null;
+  },
+
   /** Test seam. */
   resetForTests(): void {
     setSurfaces(new Map());
