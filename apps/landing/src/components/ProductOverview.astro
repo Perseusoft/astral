@@ -1,0 +1,11 @@
+---
+const benefits = [
+  { number: '01', title: 'See what your agent sees.', body: 'Work in real browser tabs. Inspect the same page, requests and console errors while your agent works.', link: '#developers', label: 'Explore the developer workflow' },
+  { number: '02', title: 'Keep the test. Not just the chat.', body: 'Save reproducible tests in your repo, with screenshots and step reports. Replay them without a model call for each run.', link: '#tests', label: 'Explore saved tests' },
+  { number: '03', title: 'Keep credentials in the keychain.', body: 'Tests reference a credential by name. Astral types it on the project’s origins without passing the secret to your agent.', link: '#compare', label: 'See what makes Astral different' },
+];
+---
+<section id="features" class="overview-section" aria-labelledby="overview-title">
+  <div class="section-intro"><p class="eyebrow">LESS HANDOFF. MORE BUILDING.</p><h2 id="overview-title">From “it should work”<br />to seeing it work.</h2><p>A browser built for the loop between you, your app and your coding agent.</p></div>
+  <div class="benefit-grid">{benefits.map((item) => <article><span class="benefit-number">{item.number}</span><h3>{item.title}</h3><p>{item.body}</p><a href={item.link}>{item.label} <span aria-hidden="true">↗</span></a></article>)}</div>
+</section>

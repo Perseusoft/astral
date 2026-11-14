@@ -32,7 +32,7 @@ const tools = toolDownloads();
       </h2>
       <p class="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-gray-400">
         Native desktop builds for macOS, Windows, and Linux. Free download, runs locally —
-        your private keys and data never leave your device.
+        credentials stay in your OS keychain.
       </p>
     </div>
 
@@ -125,7 +125,8 @@ const tools = toolDownloads();
 
     <!-- Developer tools. Rows come from src/data/downloads.ts; unavailable ones
          are disabled and carry no link. -->
-    <div id="developer-downloads" class="mt-20 scroll-mt-24">
+    <details id="developer-downloads" class="mt-10 scroll-mt-24 rounded-xl border border-white/10 p-6">
+      <summary class="cursor-pointer font-medium text-gray-200">Developer tools & availability</summary>
       <div class="reveal text-center">
         <h3 class="text-sm font-semibold uppercase tracking-widest text-gray-400">Developer tools</h3>
         <p class="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-gray-500">
@@ -172,7 +173,7 @@ const tools = toolDownloads();
           </li>
         ))}
       </ul>
-    </div>
+    </details>
   </div>
 </section>
 

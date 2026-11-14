@@ -6,7 +6,7 @@ interface Props {
 const { currentPage = "home" } = Astro.props;
 ---
 
-<nav class="fixed top-0 z-50 w-full border-b border-white/[0.04] bg-[#0a0a14]/80 backdrop-blur-xl">
+<nav aria-label="Main navigation" class="fixed top-0 z-50 w-full border-b border-white/[0.04] bg-[#0a0a14]/80 backdrop-blur-xl">
   <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
     <a href="/" class="flex items-center gap-2.5">
       <img src="/logo-icon-flat.svg" alt="" class="h-7 w-7" />
@@ -16,7 +16,7 @@ const { currentPage = "home" } = Astro.props;
     </a>
 
     <!-- Desktop nav -->
-    <div class="hidden sm:flex items-center gap-6 text-sm">
+    <div class="hidden lg:flex items-center gap-6 text-sm">
       <a href="/#developers" class="text-gray-400 hover:text-[#FFB84D] transition">Developers</a>
       <a href="/#features" class={`transition ${currentPage === "home" ? "text-[#FFB84D]" : "text-gray-400 hover:text-[#FFB84D]"}`}>Features</a>
       <a
@@ -37,19 +37,16 @@ const { currentPage = "home" } = Astro.props;
       >
         Docs
       </a>
-      <a
-        href="/#download"
-        class="rounded-lg border border-[#FF7A3D]/25 bg-[#FF7A3D]/10 px-4 py-1.5 font-medium text-[#FFB84D] transition hover:bg-[#FF7A3D]/20"
-      >
-        Downloads
-      </a>
+      <a href="/#download" class="rounded-lg bg-[#FFB84D] px-4 py-2 font-semibold text-[#0a0a14] hover:bg-[#ffcb7c] transition">Download</a>
     </div>
 
     <!-- Mobile hamburger -->
     <button
       id="mobile-menu-btn"
-      class="sm:hidden p-2 text-gray-400 hover:text-[#FFB84D] transition"
+      class="lg:hidden p-2 text-gray-400 hover:text-[#FFB84D] transition"
       aria-label="Open menu"
+      aria-expanded="false"
+      aria-controls="mobile-menu"
     >
       <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
         <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
@@ -58,7 +55,7 @@ const { currentPage = "home" } = Astro.props;
   </div>
 
   <!-- Mobile nav panel -->
-  <div id="mobile-menu" class="hidden sm:hidden border-t border-white/[0.04] bg-[#0a0a14]/95 backdrop-blur-xl px-6 py-4 space-y-3">
+  <div id="mobile-menu" class="hidden lg:hidden border-t border-white/[0.04] bg-[#0a0a14]/95 backdrop-blur-xl px-6 py-4 space-y-3">
     <a href="/#developers" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Developers</a>
     <a href="/#features" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Features</a>
     <a href="/agentic-browser" class="block text-sm text-gray-400 hover:text-[#FFB84D] transition py-1">Why Astral</a>
@@ -71,7 +68,18 @@ const { currentPage = "home" } = Astro.props;
 <script>
   const btn = document.getElementById("mobile-menu-btn");
   const menu = document.getElementById("mobile-menu");
-  btn?.addEventListener("click", () => {
-    menu?.classList.toggle("hidden");
+  function setMenu(open: boolean) {
+    menu?.classList.toggle("hidden", !open);
+    btn?.setAttribute("aria-expanded", String(open));
+    btn?.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  }
+  btn?.addEventListener("click", () => setMenu(btn.getAttribute("aria-expanded") !== "true"));
+  menu?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setMenu(false)));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && btn?.getAttribute("aria-expanded") === "true") {
+      setMenu(false);
+      btn.focus();
+    }
   });
+  window.matchMedia("(min-width: 1024px)").addEventListener("change", () => setMenu(false));
 </script>
