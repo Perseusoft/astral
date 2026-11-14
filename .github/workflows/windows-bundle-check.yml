@@ -15,6 +15,8 @@ name: Windows bundle check
 #   * The astral-mcp sidecar config is not merged (release.yml merges it, see
 #     scripts/ci/build-sidecar.sh): it changes what is bundled, not the
 #     installer's registry keys, which are what this checks.
+#   * Only the MSI's Registry table is inspected. The NSIS installer is covered by
+#     building it and by the strings `tests/shipped_config.rs` pins in its hook.
 #   * The installers are not installed or run. Not verified on a real Windows
 #     machine; this only proves they build and that the MSI carries the
 #     "registered application" keys.
@@ -96,7 +98,9 @@ jobs:
           while ($true) {
             $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
             if ($null -eq $record) { break }
-            $rows += ('{0} | {1} | {2}' -f $record.StringData(1), $record.StringData(2), $record.StringData(3))
+            $col = @{}
+            foreach ($n in 1..3) { $col[$n] = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @($n)) }
+            $rows += ('{0} | {1} | {2}' -f $col[1], $col[2], $col[3])
           }
           $rows | ForEach-Object { Write-Host $_ }
           $text = $rows -join "`n"

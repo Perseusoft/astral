@@ -73,6 +73,20 @@ describe('default browser bridge', () => {
     expect(browserUrls().length).toBe(before + 2);
   });
 
+  it('opens a link that arrives before the queued list after that list, in order', async () => {
+    let resolve!: (v: string[]) => void;
+    invoke.mockReturnValue(new Promise<string[]>((r) => (resolve = r)));
+    const stop = bridge.installDefaultBrowserBridge();
+    await settle();
+    const start = browserUrls().length;
+    channels[0].onmessage('https://live-first.example/');
+    expect(browserUrls().length).toBe(start);
+    resolve(['https://queued-first.example/']);
+    await settle();
+    expect(browserUrls().slice(start)).toEqual(['https://queued-first.example/', 'https://live-first.example/']);
+    stop();
+  });
+
   it('reads the status through default_browser_status', async () => {
     invoke.mockResolvedValue({ isDefault: false, canSetDirectly: true, platform: 'macos' });
     const s = await bridge.refreshDefaultBrowserStatus();

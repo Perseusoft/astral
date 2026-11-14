@@ -3,15 +3,17 @@
  *
  * Two halves. Settings asks Rust whether Astral is the default and asks it to
  * become so (`default_browser_status`, `default_browser_set`). And links the OS
- * hands to Astral arrive from Rust as `default-browser:open-url` events, already
- * validated as http(s); each opens in a new browser panel through the same path
+ * hands to Astral arrive from Rust over a channel, already validated as
+ * http(s); each opens in a new browser panel through the same path
  * as any other (`dataStore.spawnBrowserPanel`).
  *
  * Links reach this window through a `Channel` it hands to Rust, not through an
  * app-wide event: only the main window can obtain the channel, while any webview
  * allowed to emit events could forge an event. `default_browser_subscribe`
  * returns the links that arrived before it was called and keeps the channel for
- * the rest, in one step, so a link is delivered exactly once.
+ * the rest, in one step, so a link is delivered exactly once. A reload of this
+ * window drops the channel on the Rust side (page-load hook) and the bridge
+ * subscribes again when the app starts.
  */
 
 import { createSignal } from 'solid-js';
@@ -86,8 +88,13 @@ export function installDefaultBrowserBridge(): () => void {
   if (typeof window === 'undefined' || !isTauri()) return () => {};
   let disposed = false;
   const channel = new Channel<string>();
+  // Messages that arrive before the queued list has been opened wait, so links
+  // open in the order they came in.
+  let backlog: string[] | null = [];
   channel.onmessage = (url) => {
-    if (!disposed) openIncomingUrl(url);
+    if (disposed) return;
+    if (backlog) backlog.push(url);
+    else openIncomingUrl(url);
   };
   void (async () => {
     try {
@@ -96,6 +103,10 @@ export function installDefaultBrowserBridge(): () => void {
       }
     } catch (error) {
       console.warn('[default-browser] bridge unavailable:', error);
+    } finally {
+      const waiting = backlog ?? [];
+      backlog = null;
+      for (const url of waiting) if (!disposed) openIncomingUrl(url);
     }
   })();
   return () => {

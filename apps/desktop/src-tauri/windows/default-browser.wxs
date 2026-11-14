@@ -5,8 +5,11 @@
   Default apps for http and https. HKMU is HKLM for an all-users
   install and HKCU for a per-user one. The component is added to the product
   feature through bundle.windows.wix.componentRefs, and its keys are removed on
-  uninstall. `[#Path]` is the installed main binary (the File Id Tauri's own
-  template gives it).
+  uninstall. The exe is addressed as the INSTALLDIR property plus its file name
+  (`astral-desktop.exe`, the crate's binary; shipped_config pins that), not as a
+  file reference: a registry value may not point at a file of another component
+  (Tauri's main component owns the exe), which fails light.exe with ICE69.
+  INSTALLDIR is the directory Id Tauri's main.wxs uses.
   No preprocessor variables here: the defines of Tauri's main.wxs do not exist in a
   fragment, which compiles on its own (the 64-bit component follows `-arch x64`).
   Not verified on Windows: built by the release workflow only.
@@ -18,10 +21,10 @@
         <RegistryKey Root="HKMU" Key="Software\Clients\StartMenuInternet\Astral" ForceDeleteOnUninstall="yes">
           <RegistryValue Type="string" Value="Astral" KeyPath="yes" />
           <RegistryKey Key="DefaultIcon">
-            <RegistryValue Type="string" Value="[#Path],0" />
+            <RegistryValue Type="string" Value="[INSTALLDIR]astral-desktop.exe,0" />
           </RegistryKey>
           <RegistryKey Key="shell\open\command">
-            <RegistryValue Type="string" Value="&quot;[#Path]&quot;" />
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]astral-desktop.exe&quot;" />
           </RegistryKey>
           <RegistryKey Key="Capabilities">
             <RegistryValue Type="string" Name="ApplicationName" Value="Astral" />
@@ -40,10 +43,10 @@
           <RegistryValue Type="string" Value="Astral URL" />
           <RegistryValue Type="string" Name="URL Protocol" Value="" />
           <RegistryKey Key="DefaultIcon">
-            <RegistryValue Type="string" Value="[#Path],0" />
+            <RegistryValue Type="string" Value="[INSTALLDIR]astral-desktop.exe,0" />
           </RegistryKey>
           <RegistryKey Key="shell\open\command">
-            <RegistryValue Type="string" Value="&quot;[#Path]&quot; --astral-url &quot;%1&quot;" />
+            <RegistryValue Type="string" Value="&quot;[INSTALLDIR]astral-desktop.exe&quot; --astral-url &quot;%1&quot;" />
           </RegistryKey>
         </RegistryKey>
       </Component>

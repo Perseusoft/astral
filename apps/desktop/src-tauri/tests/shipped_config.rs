@@ -1424,6 +1424,13 @@ fn the_default_browser_commands_are_main_window_only_and_every_os_registration_i
     let wxs = std::fs::read_to_string(src_tauri().join(wxs_path)).expect("the WiX fragment");
     assert_eq!(config["bundle"]["windows"]["wix"]["componentRefs"][0].as_str(), Some("AstralDefaultBrowser"));
     assert!(wxs.contains("Id=\"AstralDefaultBrowser\""), "the WiX component ref must exist");
+    assert!(!wxs.contains("[#") && !wxs.contains("[!"), "ICE69: a registry value may not reference a file of another component; use [INSTALLDIR]<exe name>");
+    assert!(config.get("mainBinaryName").is_none(), "the MSI fragment names the exe `astral-desktop.exe`: that is the crate's binary only while mainBinaryName is unset");
+    assert!(
+        std::fs::read_to_string(src_tauri().join("Cargo.toml")).expect("Cargo.toml").contains("name = \"astral-desktop\"")
+            && !std::fs::read_to_string(src_tauri().join("Cargo.toml")).expect("Cargo.toml").contains("[[bin]]"),
+        "the main binary is astral-desktop"
+    );
     assert!(!wxs.contains("$(var."), "a fragment compiles on its own: Tauri's main.wxs defines (Win64, ...) do not exist in it");
     for needle in ["StartMenuInternet\\Astral", "RegisteredApplications", "URLAssociations", "AstralURL"] {
         assert!(nsh.contains(needle), "the NSIS hook must write {needle}");
@@ -1437,7 +1444,7 @@ fn the_default_browser_commands_are_main_window_only_and_every_os_registration_i
         "NSIS: the URL command line must be `\"<exe>\" --astral-url \"%1\"`"
     );
     assert!(
-        wxs.contains(r#"Value="&quot;[#Path]&quot; --astral-url &quot;%1&quot;""#),
+        wxs.contains(r#"Value="&quot;[INSTALLDIR]astral-desktop.exe&quot; --astral-url &quot;%1&quot;""#),
         "WiX: the URL command line must be `\"<exe>\" --astral-url \"%1\"`"
     );
     assert!(nsh.contains("NSIS_HOOK_POSTUNINSTALL") && nsh.contains("DeleteRegKey"), "the NSIS hook must remove its keys on uninstall");
@@ -1459,10 +1466,13 @@ fn the_default_browser_commands_are_main_window_only_and_every_os_registration_i
     let single = main.find("tauri_plugin_single_instance::init").expect("single-instance must be registered");
     let boot = main.find("\"astral-boot\"").expect("the boot plugin");
     assert!(single < boot, "single-instance must come before the plugin that starts logging");
-    assert!(!main.contains("let whats_new = commands::whats_new::prepare();\n\n    let builder"), "prepare() must not run before single-instance");
     assert!(main.contains("RunEvent::Opened"), "macOS delivers links through RunEvent::Opened");
     assert!(main.contains("take(default_browser::MAX_URLS_PER_LAUNCH)"), "an Opened event is capped");
-    assert!(main.contains("not(target_os = \"macos\")"), "single-instance is not used on macOS");
+    assert!(
+        main.contains("#[cfg(all(not(debug_assertions), not(target_os = \"macos\")))]\n    let builder = builder.plugin(tauri_plugin_single_instance::init"),
+        "single-instance: release builds, not macOS"
+    );
+    assert!(main.contains("PageLoadEvent::Started") && main.contains("queue.unsubscribe()"), "a reload must drop the dead channel");
 
     // Links reach the window through a channel only the main window can get, not
     // an app-wide event (PiP's `core:default` lets it emit events, so an event

@@ -175,6 +175,13 @@ impl<S: LinkSink> LinkQueue<S> {
         }
     }
 
+    /// The page that held the channel is gone (a reload): links queue again until
+    /// the next [`LinkQueue::subscribe`]. A send to a dead page still reports
+    /// success, so the channel cannot be left in place to find out.
+    pub fn unsubscribe(&self) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).sink = None;
+    }
+
     /// The frontend is listening: take the channel and hand back everything held,
     /// in arrival order. One lock covers both steps, so a link is either in the
     /// returned list or delivered through the channel after it, never both and
@@ -377,6 +384,22 @@ mod tests {
         q.push("https://b.example/".into());
         // The undelivered links are held for the next subscriber.
         assert_eq!(q.inner.lock().unwrap().pending.len(), 2);
+    }
+
+    #[test]
+    fn after_a_reload_links_queue_until_the_page_subscribes_again() {
+        let q = LinkQueue::<Collect>::default();
+        let first = Collect::default();
+        q.subscribe(first.clone());
+        q.push("https://before.example/".into());
+        // The main window reloads: its channel is dead but would still accept sends.
+        q.unsubscribe();
+        q.push("https://during.example/".into());
+        assert_eq!(*first.0.lock().unwrap(), vec!["https://before.example/".to_string()], "nothing goes to the old channel");
+        let second = Collect::default();
+        assert_eq!(q.subscribe(second.clone()), vec!["https://during.example/".to_string()]);
+        q.push("https://after.example/".into());
+        assert_eq!(*second.0.lock().unwrap(), vec!["https://after.example/".to_string()]);
     }
 
     #[test]
