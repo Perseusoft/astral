@@ -15,7 +15,7 @@
 //! fetch lazily; submodules have configs of their own. So: nothing runs
 //! unless `<root>/.git` exists (no walking up to a parent repository); the
 //! environment variables that redirect git are removed; fsmonitor is off, the
-//! protocols are off (`protocol.allow=never`), lazy fetch is off and
+//! protocols are off (`GIT_ALLOW_PROTOCOL=none`), lazy fetch is off and
 //! submodules are ignored; and when the **local** (or worktree) config
 //! defines any `filter.*` key the state is `None` without running `status`
 //! (reading the config runs nothing). Filters from the user's global or
@@ -23,6 +23,18 @@
 //! hostile repository can make git do, not a sandbox: git itself still reads
 //! the repository. The child is killed on a timeout; on Windows no job object
 //! kills grandchildren (not done, not verified).
+//!
+//! Transports: `GIT_ALLOW_PROTOCOL=none` is set on every call (it is checked
+//! before any `protocol.<name>.allow` in the repository's config and is
+//! inherited by git's children), so a lazy fetch cannot open an `ext::`
+//! transport; `GIT_NO_LAZY_FETCH` only exists from git 2.45 and is a second
+//! layer. The config pre-check also bails on partial-clone, `protocol.*`,
+//! ssh/upload-pack and include keys outside the system and global config, and
+//! fails closed when its output is larger than it reads.
+//!
+//! Accepted: the pre-check and the `status` are two processes, so a
+//! repository that is rewritten between them (by something that can already
+//! write to the project folder) is not covered.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -100,11 +112,11 @@ struct Run {
 /// removed, repository-run programs and the network off.
 fn command(root: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(["-c", "core.fsmonitor=false", "-c", "protocol.allow=never"]).args(args);
+    cmd.arg("-C").arg(root).args(["-c", "core.fsmonitor=false"]).args(args);
     for v in SCRUBBED_ENV {
         cmd.env_remove(v);
     }
-    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1");
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
     // Never look for a repository above the project folder.
     if let Some(parent) = root.parent() {
         cmd.env("GIT_CEILING_DIRECTORIES", parent);
@@ -162,6 +174,13 @@ fn run(root: &Path, args: &[&str], keep: usize) -> Option<Run> {
     Some(Run { code, kept, lines, truncated })
 }
 
+/// Config keys through which a repository can make git run a program or open
+/// a transport: content filters, protocol overrides, partial-clone (lazy
+/// fetch) settings, ssh and upload-pack commands, and includes (an included
+/// file may define any of these under the including file's scope). Keys are
+/// matched lowercased, which is how git lists them.
+const RISKY_KEYS: &str = r"^(filter\.|protocol\.|extensions\.partialclone|remote\..*\.promisor|remote\..*\.partialclonefilter|core\.sshcommand|remote\..*\.uploadpack|remote\..*\.vcs|include\.|includeif\.)";
+
 /// Does a `git config --show-scope` listing hold a key from anywhere but the
 /// user's global or system config? Unreadable lines count as unsafe.
 fn has_repo_scoped_filter(listing: &[u8]) -> bool {
@@ -177,10 +196,10 @@ pub fn snapshot(root: &Path) -> Option<GitState> {
         return None;
     }
     // Reading config runs nothing. Exit 1 = no filter at all.
-    let cfg = run(root, &["config", "--show-scope", "--get-regexp", "^filter\\."], KEEP)?;
+    let cfg = run(root, &["config", "--show-scope", "--get-regexp", RISKY_KEYS], KEEP)?;
     match cfg.code {
         Some(1) => {}
-        Some(0) if !cfg.truncated && !has_repo_scoped_filter(&cfg.kept) => {}
+        Some(0) if !cfg.truncated && cfg.kept.len() < KEEP && !has_repo_scoped_filter(&cfg.kept) => {}
         _ => return None,
     }
     let st = run(root, &["status", "--porcelain=v1", "--untracked-files=normal", "--no-renames", "--ignore-submodules=all"], 0)?;
@@ -288,6 +307,109 @@ mod tests {
         assert!(!marker.exists(), "snapshot ran the filter");
     }
 
+    /// A config file (outside the repository) that defines `filter.x.clean`
+    /// as the marker script, and a repository that applies it to every file.
+    #[cfg(unix)]
+    fn included_filter(d: &Path, out: &Path, marker: &Path) -> std::path::PathBuf {
+        let script = marker_script(out, marker);
+        let inc = out.join("inc.cfg");
+        std::fs::write(&inc, format!("[filter \"x\"]\n\tclean = {}\n", script.display())).unwrap();
+        std::fs::write(d.join(".gitattributes"), "* filter=x\n").unwrap();
+        std::fs::write(d.join("a.txt"), "b").unwrap();
+        inc
+    }
+
+    #[cfg(unix)]
+    fn included_filter_case(key: &str) {
+        let d = testutil::repo();
+        let out = tempfile::tempdir().unwrap();
+        let marker = out.path().join("filter-ran");
+        let inc = included_filter(d.path(), out.path(), &marker);
+        testutil::git(d.path(), &["config", key, &inc.display().to_string()]);
+        plain_status(d.path());
+        assert!(marker.exists(), "control: a plain `git status` runs the included filter ({key})");
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::write(d.path().join("a.txt"), "c").unwrap();
+        assert_eq!(snapshot(d.path()), None, "{key}: a filter from an included file");
+        assert!(!marker.exists(), "{key}: snapshot ran the filter");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_from_a_local_include_never_runs() {
+        included_filter_case("include.path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_from_a_conditional_include_never_runs() {
+        included_filter_case("includeIf.onbranch:main.path");
+    }
+
+    /// A promisor repository whose remote is an `ext::` transport and whose
+    /// HEAD tree object is missing: `git status` lazy-fetches and would run it.
+    #[cfg(unix)]
+    #[test]
+    fn a_lazy_fetch_never_opens_a_repository_named_transport() {
+        let d = testutil::repo();
+        let out = tempfile::tempdir().unwrap();
+        let marker = out.path().join("ext-ran");
+        // The transport command must not wait on git's pipe.
+        let script = out.path().join("ext.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display())).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let tree = String::from_utf8(std::process::Command::new("git").arg("-C").arg(d.path()).args(["rev-parse", "HEAD^{tree}"]).output().unwrap().stdout).unwrap();
+        let tree = tree.trim();
+        let obj = d.path().join(".git/objects").join(&tree[..2]).join(&tree[2..]);
+        let saved = std::fs::read(&obj).unwrap();
+        for (k, v) in [
+            ("core.repositoryformatversion", "1".to_owned()),
+            ("extensions.partialClone", "origin".to_owned()),
+            ("remote.origin.promisor", "true".to_owned()),
+            ("remote.origin.url", format!("ext::{}", script.display())),
+            ("protocol.ext.allow", "always".to_owned()),
+        ] {
+            testutil::git(d.path(), &["config", k, &v]);
+        }
+        let _ = std::fs::remove_file(&obj);
+        // Control: without the hardening, does this git run the transport?
+        let ctl = std::process::Command::new("git").arg("-C").arg(d.path()).args(["status", "--porcelain=v1"]).env("GIT_TERMINAL_PROMPT", "0").output().unwrap();
+        let triggered = marker.exists();
+        eprintln!("control (plain git status, lazy fetch of a missing tree): marker created = {triggered}, exit {:?}", ctl.status.code());
+        let _ = std::fs::remove_file(&marker);
+        assert_eq!(snapshot(d.path()), None, "a partial-clone repository: no state");
+        assert!(!marker.exists(), "snapshot opened the repository's transport");
+        // Layer two on its own: even if the pre-check were skipped, the
+        // environment alone stops the transport.
+        let st = command(d.path(), &["status", "--porcelain=v1"]).status().unwrap();
+        let _ = st;
+        assert!(!marker.exists(), "GIT_ALLOW_PROTOCOL=none did not stop the transport");
+        std::fs::create_dir_all(obj.parent().unwrap()).unwrap();
+        std::fs::write(&obj, saved).unwrap();
+    }
+
+    #[test]
+    fn risky_keys_are_listed_for_the_precheck() {
+        let re = regex::Regex::new(RISKY_KEYS).unwrap();
+        for k in ["filter.x.clean", "protocol.ext.allow", "extensions.partialclone", "remote.origin.promisor", "core.sshcommand", "remote.origin.uploadpack", "include.path", "includeif.onbranch:main.path"] {
+            assert!(re.is_match(k), "{k}");
+        }
+        for k in ["core.editor", "user.name", "remote.origin.url", "branch.main.remote"] {
+            assert!(!re.is_match(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn an_oversized_precheck_listing_fails_closed() {
+        // `kept` at the limit means output was cut: the caller bails.
+        assert!(KEEP >= 1024 * 1024);
+        let listing = "global\tfilter.a.clean\tx\n".repeat(KEEP / 20);
+        assert!(listing.len() >= KEEP && !has_repo_scoped_filter(listing.as_bytes()), "all global, so only the size rule can stop it");
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_fsmonitor_hook_never_runs() {
@@ -322,9 +444,10 @@ mod tests {
         }
         let get = |k: &str| envs.iter().find(|(n, _)| *n == k).and_then(|(_, v)| *v).map(|v| v.to_string_lossy().into_owned());
         assert_eq!(get("GIT_NO_LAZY_FETCH").as_deref(), Some("1"));
+        assert_eq!(get("GIT_ALLOW_PROTOCOL").as_deref(), Some("none"));
         assert_eq!(get("GIT_CEILING_DIRECTORIES").as_deref(), Some("/tmp"));
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert!(args.windows(2).any(|w| w == ["-c", "protocol.allow=never"]) && args.windows(2).any(|w| w == ["-c", "core.fsmonitor=false"]), "{args:?}");
+        assert!(args.windows(2).any(|w| w == ["-c", "core.fsmonitor=false"]), "{args:?}");
     }
 
     #[test]

@@ -430,20 +430,29 @@ Cada ejecución de un proyecto guarda en `report.json` el campo opcional
 confirmar el árbol al empezar. Nunca nombres de archivo ni contenido (si hay
 demasiadas rutas para contarlas, `dirty` es true y no hay `changed`). El informe
 guarda además `projectRootId`, para no comparar nunca commits de repositorios
-distintos. Se obtiene con `git config --get-regexp ^filter\.`,
+distintos. Se obtiene con `git config --get-regexp` (sobre las claves de riesgo),
 `git status --porcelain=v1` y `git rev-parse HEAD`, sin shell y con límite de
 tiempo. Qué se garantiza y qué no: `git status` puede ejecutar programas que el
 propio repositorio nombra (filtros `filter.<driver>.clean`, el hook de
-fsmonitor, una descarga perezosa en clones parciales). Por eso no se ejecuta
-nada si `<raíz>/.git` no existe (no se sube a un repositorio padre), se
-eliminan las variables `GIT_*` que redirigen git, se desactivan fsmonitor, los
-protocolos de red (`protocol.allow=never`) y la descarga perezosa, se ignoran
-los submódulos, y si la configuración **local** (o del worktree) define algún
-`filter.*` el estado es «desconocido» sin llegar a ejecutar `status` (los
-filtros globales, como git-lfs, se permiten). Es una mitigación de lo que un
-repositorio hostil puede provocar, no un sandbox. Si git falla, no hay `.git`,
-o hay un filtro local, el campo no aparece. En Windows no se mata el árbol de
-procesos hijos del git que se pasa de tiempo (no hecho, no verificado). Los
+fsmonitor, una descarga perezosa en clones parciales que abre un transporte
+como `ext::`). Por eso no se ejecuta nada si `<raíz>/.git` no existe (no se
+sube a un repositorio padre), se eliminan las variables `GIT_*` que redirigen
+git, se desactivan fsmonitor y la descarga perezosa, se ponen
+`GIT_ALLOW_PROTOCOL=none` (la variable pesa más que cualquier
+`protocol.<nombre>.allow` del repositorio y la heredan los procesos hijos) y
+`GIT_NO_LAZY_FETCH=1` (sólo existe desde git 2.45), se ignoran los submódulos,
+y si fuera de la configuración de sistema y global hay claves `filter.*`,
+`protocol.*`, `extensions.partialclone`, `remote.*.promisor`,
+`remote.*.uploadpack`, `core.sshcommand` o `include.*`/`includeif.*` (un
+fichero incluido puede definir cualquiera de ellas), el estado es
+«desconocido» sin llegar a ejecutar `status`; también si el listado es más
+grande de lo que se lee. Los filtros globales, como git-lfs, se permiten. La
+comprobación y el `status` son dos procesos: un repositorio reescrito entre
+ambos por algo que ya puede escribir en la carpeta del proyecto no queda
+cubierto (aceptado). Es una mitigación de lo que un repositorio hostil puede
+provocar, no un sandbox. Si git falla, no hay `.git` o hay una clave de
+riesgo, el campo no aparece. En Windows no se mata el árbol de procesos hijos
+del git que se pasa de tiempo (no hecho, no verificado). Los
 informes anteriores siguen leyéndose. `report.html` muestra una línea
 («Commit abc1234, 2 uncommitted changes» o «Commit unknown») y
 `test-history.jsonl` añade `gitHead` y `gitDirty`.
