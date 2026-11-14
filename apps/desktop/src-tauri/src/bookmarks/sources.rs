@@ -12,8 +12,16 @@
 //! | Edge | `Microsoft Edge` | `Microsoft\Edge\User Data` | `microsoft-edge` |
 //! | Brave | `BraveSoftware/Brave-Browser` | `BraveSoftware\Brave-Browser\User Data` | `BraveSoftware/Brave-Browser` |
 //! | Arc | `Arc/User Data` | `Packages\TheBrowserCompany.Arc_*\LocalCache\Local\Arc\User Data` | — |
+//! | Opera | `com.operasoftware.Opera` | `%APPDATA%\Opera Software\Opera Stable` | `opera` |
+//! | Opera GX | `com.operasoftware.OperaGX` | `%APPDATA%\Opera Software\Opera GX Stable` | — |
+//! | Vivaldi | `Vivaldi` | `Vivaldi\User Data` | `vivaldi` |
 //! | Firefox | `Firefox/profiles.ini` | `%APPDATA%\Mozilla\Firefox\profiles.ini` | `~/.mozilla/firefox`, snap, flatpak |
 //! | Safari | `~/Library/Safari/Bookmarks.plist` | — | — |
+//!
+//! Opera and Opera GX keep `Bookmarks` directly in their data folder (id
+//! `opera:root`), and newer builds may also have `Default`/`Profile N`; both are
+//! detected. Opera's Speed Dial lives under `custom_root`, which is not a
+//! bookmark folder and is not imported.
 //!
 //! Chromium profiles are `Default` and `Profile N` directories holding a
 //! `Bookmarks` file, named from `Local State`. Arc keeps its sidebar outside
@@ -162,10 +170,19 @@ fn chromium_bases(loc: &Locations, platform: Platform) -> Vec<(Source, PathBuf)>
                 out.push((Source::Edge, c.join("Microsoft Edge")));
                 out.push((Source::Brave, c.join("BraveSoftware/Brave-Browser")));
                 out.push((Source::Arc, c.join("Arc/User Data")));
+                out.push((Source::Opera, c.join("com.operasoftware.Opera")));
+                out.push((Source::OperaGx, c.join("com.operasoftware.OperaGX")));
+                out.push((Source::Vivaldi, c.join("Vivaldi")));
             }
         }
         Platform::Windows => {
+            // Opera keeps its data in Roaming (%APPDATA%), not Local.
+            if let Some(c) = &loc.config {
+                out.push((Source::Opera, c.join("Opera Software").join("Opera Stable")));
+                out.push((Source::OperaGx, c.join("Opera Software").join("Opera GX Stable")));
+            }
             if let Some(l) = &loc.local {
+                out.push((Source::Vivaldi, l.join("Vivaldi").join("User Data")));
                 out.push((Source::Chrome, l.join("Google").join("Chrome").join("User Data")));
                 out.push((Source::Edge, l.join("Microsoft").join("Edge").join("User Data")));
                 out.push((Source::Brave, l.join("BraveSoftware").join("Brave-Browser").join("User Data")));
@@ -187,6 +204,8 @@ fn chromium_bases(loc: &Locations, platform: Platform) -> Vec<(Source, PathBuf)>
                 out.push((Source::Chrome, c.join("google-chrome")));
                 out.push((Source::Edge, c.join("microsoft-edge")));
                 out.push((Source::Brave, c.join("BraveSoftware/Brave-Browser")));
+                out.push((Source::Opera, c.join("opera")));
+                out.push((Source::Vivaldi, c.join("vivaldi")));
             }
         }
     }
@@ -210,15 +229,26 @@ fn chromium_profiles(browser: Source, base: &Path) -> Vec<Candidate> {
         .collect();
     // Default first, then Profile 1, Profile 2, … numerically.
     dirs.sort_by_key(|n| (n != "Default", n.trim_start_matches("Profile ").parse::<u32>().unwrap_or(0), n.clone()));
-    dirs.into_iter()
+    let mut out = Vec::new();
+    // Opera keeps the file in the data folder itself; listed first.
+    if matches!(browser, Source::Opera | Source::OperaGx) && base.join("Bookmarks").is_file() {
+        out.push(Candidate {
+            id: format!("{}:root", browser.as_str()),
+            browser,
+            profile: None,
+            path: base.join("Bookmarks"),
+            format: Format::Chromium,
+        });
+    }
+    out.extend(dirs.into_iter()
         .map(|dir| Candidate {
             id: format!("{}:{dir}", browser.as_str()),
             browser,
             profile: Some(names.get(&dir).cloned().unwrap_or_else(|| dir.clone())),
             path: base.join(&dir).join("Bookmarks"),
             format: Format::Chromium,
-        })
-        .collect()
+        }));
+    out
 }
 
 /// A browser whose folder exists but cannot be listed: one entry, no profile.
@@ -333,6 +363,43 @@ mod tests {
 
         // Nothing for Safari off macOS.
         assert!(detect(&loc, Platform::Linux).iter().all(|c| c.browser != Source::Safari));
+    }
+
+    #[test]
+    fn detects_opera_flat_layout_and_vivaldi_profiles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let support = tmp.path().join("support");
+        touch(&support.join("com.operasoftware.Opera/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&support.join("com.operasoftware.OperaGX/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&support.join("com.operasoftware.OperaGX/Profile 1/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&support.join("Vivaldi/Default/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&support.join("Vivaldi/Profile 1/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&support.join("Vivaldi/Local State"), r#"{"profile":{"info_cache":{"Default":{"name":"Work"}}}}"#);
+        let loc = Locations { home: None, config: Some(support), local: None };
+        let found = detect(&loc, Platform::Mac);
+        let ids: Vec<_> = found.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["opera:root", "opera_gx:root", "opera_gx:Profile 1", "vivaldi:Default", "vivaldi:Profile 1"]);
+        let labels: Vec<_> = found.iter().map(Candidate::label).collect();
+        assert_eq!(labels, ["Opera", "Opera GX", "Opera GX (Profile 1)", "Vivaldi (Work)", "Vivaldi (Profile 1)"]);
+        // Chrome-style folders are not mistaken for a flat Opera layout.
+        assert!(found.iter().filter(|c| c.id.ends_with(":root")).all(|c| c.browser != Source::Vivaldi));
+    }
+
+    #[test]
+    fn opera_paths_per_platform() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (roaming, local, cfg) = (tmp.path().join("Roaming"), tmp.path().join("Local"), tmp.path().join(".config"));
+        touch(&roaming.join("Opera Software/Opera Stable/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&roaming.join("Opera Software/Opera GX Stable/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&local.join("Vivaldi/User Data/Default/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&cfg.join("opera/Bookmarks"), chromium::tests::FIXTURE);
+        touch(&cfg.join("vivaldi/Default/Bookmarks"), chromium::tests::FIXTURE);
+        let win = Locations { home: None, config: Some(roaming), local: Some(local) };
+        let ids: Vec<_> = detect(&win, Platform::Windows).into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["opera:root", "opera_gx:root", "vivaldi:Default"]);
+        let lin = Locations { home: None, config: Some(cfg), local: None };
+        let ids: Vec<_> = detect(&lin, Platform::Linux).into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["opera:root", "vivaldi:Default"]);
     }
 
     #[cfg(unix)]

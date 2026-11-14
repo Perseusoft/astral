@@ -23,7 +23,7 @@
 //!
 //! ```ts
 //! type BookmarkKind = 'bookmark' | 'folder';
-//! type BookmarkSource = 'chrome' | 'edge' | 'brave' | 'arc' | 'firefox' | 'safari' | 'html' | 'astral';
+//! type BookmarkSource = 'chrome' | 'edge' | 'brave' | 'arc' | 'opera' | 'opera_gx' | 'vivaldi' | 'firefox' | 'safari' | 'html' | 'astral';
 //! interface Bookmark {
 //!   id: string;                 // UUID, stable forever (also across a future sync)
 //!   parentId: string | null;    // null only for the two roots
@@ -156,6 +156,9 @@ pub enum Source {
     Edge,
     Brave,
     Arc,
+    Opera,
+    OperaGx,
+    Vivaldi,
     Firefox,
     Safari,
     Html,
@@ -170,6 +173,9 @@ impl Source {
             Source::Edge => "edge",
             Source::Brave => "brave",
             Source::Arc => "arc",
+            Source::Opera => "opera",
+            Source::OperaGx => "opera_gx",
+            Source::Vivaldi => "vivaldi",
             Source::Firefox => "firefox",
             Source::Safari => "safari",
             Source::Html => "html",
@@ -185,6 +191,9 @@ impl Source {
             Source::Edge => "Edge",
             Source::Brave => "Brave",
             Source::Arc => "Arc",
+            Source::Opera => "Opera",
+            Source::OperaGx => "Opera GX",
+            Source::Vivaldi => "Vivaldi",
             Source::Firefox => "Firefox",
             Source::Safari => "Safari",
             Source::Html => "HTML",
@@ -199,6 +208,9 @@ impl Source {
             "edge" => Source::Edge,
             "brave" => Source::Brave,
             "arc" => Source::Arc,
+            "opera" => Source::Opera,
+            "opera_gx" => Source::OperaGx,
+            "vivaldi" => Source::Vivaldi,
             "firefox" => Source::Firefox,
             "safari" => Source::Safari,
             "html" => Source::Html,

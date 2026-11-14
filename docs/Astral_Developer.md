@@ -10,6 +10,9 @@ resume una pieza y enlaza a su documento o código de referencia.
 > sistemas y en Linux con un WebKitGTK anterior a 2.40. La grabación en MP4
 > usa AVFoundation y es sólo macOS; en el resto queda el PNG animado. Detalle
 > por sistema en [Astral_Tests.md](Astral_Tests.md#plataformas-34).
+>
+> Qué está implementado, verificado y distribuido en cada sistema, pieza por
+> pieza: [Matriz de plataformas y capacidades](#9-matriz-de-plataformas-y-capacidades).
 
 ## 1. Conectar un agente
 
@@ -132,3 +135,52 @@ panel propio y píldora en la barra superior.
 - Diseño: [Astral_Plugins.md](Astral_Plugins.md)
 - Guía para autores, contrato `astral-plugin/1` y suite de conformidad:
   [Astral_Plugins_SDK.md](Astral_Plugins_SDK.md)
+
+## 9. Matriz de plataformas y capacidades
+
+Fuente única para README, la landing y [Astral_Integrations.md](Astral_Integrations.md):
+si una promesa pública no cabe en esta tabla, la tabla manda. Comprobado el
+2026-11-14 contra el código, los workflows de CI y las descargas publicadas, no
+contra otros documentos.
+
+Tres estados distintos, que no se deducen unos de otros:
+
+- **I, implementado**: el código existe y compila para ese sistema (`cfg` por
+  sistema en `devmcp/engine/mod.rs`; los tests unitarios corren en CI).
+- **V, verificado**: algo lo ha ejercido de extremo a extremo en ese sistema:
+  un job de CI **bloqueante**, o una verificación manual documentada. Un job
+  `continue-on-error` informa pero no cuenta como verificado.
+- **D, distribuido**: está dentro de un artefacto que un usuario puede
+  descargar hoy.
+
+`—` = no soportado en ese sistema. Una letra ausente significa que ese estado
+no se cumple, no que no se sepa.
+
+| Capacidad | macOS | Linux | Windows | Evidencia y notas |
+|---|---|---|---|---|
+| Modo Desarrollador: servidor MCP y motor de página | I V D | I V D (X11; Wayland no) | I D | Motor elegido en compilación por `cfg`: `mac.rs` (WKWebView), `gtk.rs` (WebKitGTK, exige ≥ 2.40 en ejecución; si no, `platformSupported` es falso), `cdp.rs` (WebView2); `stub.rs` en otros Unix. V: job `desktop-e2e` de CI (`collections_e2e` por el puente MCP) en macOS y Ubuntu, bloqueante; en Windows es `continue-on-error` (#34). Linux además a mano en contenedor ([Astral_Tests.md](Astral_Tests.md#verificación-en-linux)). D: `release.yml` comprueba que `astral-mcp` va dentro del `.dmg` (con `codesign`), del `.deb` y el AppImage (`check-linux-bundles.sh`) y del `.msi` y el instalador NSIS. |
+| Cajón de DevTools (Problems, Network, Console, Performance) | I D | I D | I D | El feed lo captura el motor en los tres. La interfaz Solid no tiene cobertura de CI (los tests `*.client-spec.tsx` no corren en CI); el feed se probó a mano con `devtools_feed_e2e` sólo en Linux (documentado). Sin V documentada en macOS ni Windows para la interfaz. |
+| Test runs e informe (`report.html`, capturas, red y consola) | I V D | I V D | I D | V en macOS y Linux: `collections_e2e` en CI ejecuta pruebas contra DevLab; informes con evidencia, `test_runs_e2e` a mano en Linux (34/34). Windows: sin V. |
+| Vídeo de las pruebas | MP4: I D | MP4: —; PNG animado: I V | MP4: —; PNG animado: I | `video.rs` (AVFoundation) es sólo macOS; el resto recurre al PNG animado (`engine/mod.rs`, `cdp.rs`, `gtk.rs`). El MP4 no tiene cobertura de CI. |
+| Pruebas guardadas y colecciones (`.astral/`, ▶ Play, entornos protegidos) | I V D | I V D | I D | `collections_e2e` y `saved_tests_e2e`; `desktop-e2e` bloqueante en macOS y Ubuntu, informativo en Windows. Credenciales del llavero: V sólo a mano en Linux (Secret Service, `engine_e2e`). |
+| Rendimiento de la página (`page_performance`) | I D (sin CLS, tareas largas ni memoria) | I V D (igual que macOS) | I D (completo por CDP) | Detalle en [Astral_Tests.md](Astral_Tests.md#plataformas-34). Linux: `engine_e2e` a mano. Lo no expuesto se marca «no soportado», nunca 0. |
+| Runner `astral-test` (CI y local) | I V D | I V D | I D | Job `e2e-runner` de `ci.yml` (Ubuntu, macOS bloqueantes; Windows informativo) con Chrome. D: `release.yml` (`build-astral-test` + `upload-astral-test`); el `latest.json` publicado (v0.2.3) lista macOS arm64 e Intel, Linux x64 y Windows x64. El binario de Windows es opcional por release (`optional: true`). |
+| Extensión de VS Code / Open VSX | I | I | I | `integrations/vscode/` (versión 0.1.0). Pruebas unitarias con *fixtures*; sin test de integración en un VS Code real. **No publicada**: ningún workflow publica (`publish:vsce` / `publish:ovsx` son manuales para mantenedores) y la landing la marca como no disponible. Rutas de Windows sin verificar. |
+| Plugin de Claude Code | I | I | I | `integrations/claude-code/` y `.claude-plugin/marketplace.json`; pasa `claude plugin validate`. **No distribuido**: el marketplace es el propio repositorio, que es privado, así que `/plugin install astral --marketplace Perseusoft/astral` sólo funciona con acceso al repo. |
+
+Lo que esta matriz no establece:
+
+- **Windows**: nada está verificado en una máquina real; la columna V de Windows
+  está vacía a propósito (#34).
+- **Wayland** en Linux, y WebKitGTK por debajo de 2.40 (modo Desarrollador
+  desactivado en ejecución).
+- Los instaladores Linux y Windows se comprueban por su contenido en el
+  workflow de release; que el instalador arranque y funcione en una máquina
+  limpia no se ha comprobado en este documento.
+- Si Visual Studio Marketplace u Open VSX tienen ya algún listado de
+  `perseusoft.astral-tests` no se ha consultado: aquí «no publicada» significa
+  que el repositorio no tiene ningún mecanismo que la publique y que la landing
+  no enlaza a ningún listado.
+
+Al cambiar una promesa pública (README, landing, tienda, notas de versión),
+actualiza primero esta tabla.

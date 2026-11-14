@@ -421,6 +421,10 @@ impl<H: Host> Handler<H> {
         report.record = record;
         report.guide = guide;
         report.client = self.shared.client_name(self.session);
+        if let Some(r) = s.project.as_ref().and_then(|p| p.root.clone()) {
+            report.project_root_id = Some(crate::project::root_id(&r));
+            report.git = tokio::task::spawn_blocking(move || crate::gitstate::snapshot(&r)).await.ok().flatten();
+        }
         if let Some(sv) = &s.saved {
             report.test_id = Some(sv.test_id.clone());
             report.ticket.clone_from(&sv.ticket);
@@ -638,7 +642,7 @@ impl<H: Host> Handler<H> {
         ));
         self.shared.notify_subscribed(&crate::server::test_run_resource_uri(&sealed.id));
         if let Some(sv) = &s.saved {
-            self.record_history(s, if sealed.stopped { "stopped" } else { sealed.status.as_str() }, Some(&sealed.id), sealed.started_at, sealed.duration_ms);
+            self.record_history(s, if sealed.stopped { "stopped" } else { sealed.status.as_str() }, Some(&sealed.id), sealed.started_at, sealed.duration_ms, sealed.git.as_ref());
             self.shared.host.on_test_finished(TestFinished {
                 run_id: sv.control.run_id.clone(),
                 test_id: sv.test_id.clone(),
@@ -673,7 +677,7 @@ impl<H: Host> Handler<H> {
     }
 
     /// Add a finished replay to the local run history (#36). Best effort.
-    fn record_history(&self, s: &TestSession, status: &str, report_id: Option<&str>, at: i64, duration_ms: u64) {
+    fn record_history(&self, s: &TestSession, status: &str, report_id: Option<&str>, at: i64, duration_ms: u64, git: Option<&crate::gitstate::GitState>) {
         let (Some(sv), Some(runs)) = (&s.saved, self.shared.host.test_runs_dir()) else { return };
         let entry = crate::history::HistoryEntry {
             test_id: sv.test_id.clone(),
@@ -685,6 +689,8 @@ impl<H: Host> Handler<H> {
             at,
             duration_ms,
             collection_run_id: sv.collection_run.clone(),
+            git_head: git.and_then(|g| g.head.clone()),
+            git_dirty: git.is_some_and(|g| g.dirty),
         };
         if let Err(e) = crate::history::append(&crate::history::history_path(&runs), &entry) {
             tracing::warn!(error = %e, "devmcp: could not add to the test run history");
@@ -700,7 +706,7 @@ impl<H: Host> Handler<H> {
         }
         let stopped = sv.control.stopped();
         let now = now_ms();
-        self.record_history(s, if stopped { "stopped" } else { "failed" }, None, now, 0);
+        self.record_history(s, if stopped { "stopped" } else { "failed" }, None, now, 0, None);
         self.shared.host.on_test_finished(TestFinished {
             run_id: sv.control.run_id.clone(),
             test_id: sv.test_id.clone(),
